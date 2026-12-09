@@ -110,10 +110,21 @@ const eventFiles = (aggregate: AggregateModel, typesPath: string): GeneratedFile
 const portsType = (owner: AggregateModel | ReadModelModel): string =>
   `generated.${portsTypeName(owner.name)}`;
 
+// A command's upcasts end at its payload as the caller gives it, which is what a scheduled command
+// stores.
 const commandFiles = (aggregate: AggregateModel, typesPath: string): GeneratedFile[] =>
-  aggregate.commands.map((command) =>
-    render(plusTypesPath(command.path), typesPath, {
+  aggregate.commands.map((command) => {
+    // A module that only renames the command has no chain to check.
+    const upcasts = command.upcasts?.chain === true ? command.upcasts : null;
+    const typesFile = plusTypesPath(command.path);
+    return render(typesFile, typesPath, {
       imports: { generated: true, module: command.path },
+      extraTypes:
+        upcasts === null
+          ? []
+          : [
+              `type UpcastModule = typeof import("${importPath({ from: typesFile, to: upcasts.path })}");`,
+            ],
       namespace: "Command",
       members: [
         ["PayloadArgs", "core.CommandPayloadArgs"],
@@ -136,9 +147,18 @@ const commandFiles = (aggregate: AggregateModel, typesPath: string): GeneratedFi
             "core.RejectionCodeOf<Module>",
           ]),
         ],
+        ["Upcasts", "core.CommandUpcasts<core.PayloadInputOf<Module>>"],
+        ...(upcasts === null
+          ? []
+          : ([
+              [
+                "UpcastsCheck",
+                "core.CommandUpcastsCheck<core.PayloadInputOf<Module>, UpcastModule>",
+              ],
+            ] as const)),
       ],
-    }),
-  );
+    });
+  });
 
 const storedEvent = (aggregate: AggregateModel, eventKey: string): string =>
   `core.StoredEventOf<generated.${eventsTypeName(aggregate.name)}, "${eventKey}">`;

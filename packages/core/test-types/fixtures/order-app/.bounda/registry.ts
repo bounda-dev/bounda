@@ -5,6 +5,7 @@ import * as customerState from "../app/domain/customer/state.ts";
 import type * as orderAuditLog from "../app/domain/order/audit-log.ts";
 import * as cancelOrder from "../app/domain/order/commands/cancel-order.ts";
 import * as payOrder from "../app/domain/order/commands/pay-order.ts";
+import * as payOrderUpcasts from "../app/domain/order/commands/pay-order.upcast.ts";
 import * as placeOrder from "../app/domain/order/commands/place-order.ts";
 import * as orderContacts from "../app/domain/order/contacts.ts";
 import * as orderAuditLogMemory from "../app/domain/order/infrastructure/audit-log/memory.ts";
@@ -96,7 +97,7 @@ export const registry = {
       },
       recipients: { mailer: orderMailer },
       returns: { contacts: orderContacts },
-      commands: { cancelOrder: { module: cancelOrder }, payOrder: { module: payOrder }, placeOrder: { module: placeOrder } },
+      commands: { cancelOrder: { module: cancelOrder }, payOrder: { module: payOrder, upcasts: payOrderUpcasts }, placeOrder: { module: placeOrder } },
       policies: { archiveOnOrderCreated: { module: archiveOnOrderCreated }, auditSettlement: { module: auditSettlement }, boundaAuditOnPersonalDataForgotten: { module: boundaAuditOnPersonalDataForgotten, source: "bounda" }, boundaAuditOnProcessingRestrictionLifted: { module: boundaAuditOnProcessingRestrictionLifted, source: "bounda" }, customerGreetOnCustomerRegistered: { module: customerGreetOnCustomerRegistered, source: "customer" }, notifyOnOrderPlaced: { module: notifyOnOrderPlaced }, sendReceiptOnOrderPaid: { module: sendReceiptOnOrderPaid } },
       processes: {
         orderPayment: {
@@ -108,6 +109,7 @@ export const registry = {
       },
       literals: {
         upcasts: { orderPlaced: { formerly: ["OrderCreated"], merged: ["OrderSubmitted"] }, orderNoteAdded: { formerly: ["OrderCommented"], merged: null } },
+        commands: { payOrder: { formerly: ["SettleOrder"] } },
         policies: { archiveOnOrderCreated: { on: null }, auditSettlement: { on: ["OrderPaid", "OrderCancelled"] }, boundaAuditOnPersonalDataForgotten: { on: null }, boundaAuditOnProcessingRestrictionLifted: { on: null }, customerGreetOnCustomerRegistered: { on: null }, notifyOnOrderPlaced: { on: null }, sendReceiptOnOrderPaid: { on: null } },
       },
     },

@@ -96,6 +96,7 @@ const relativePaths = (model: ProjectModel): Record<string, unknown> => ({
       command.key,
       command.typeName,
       command.relativePath,
+      command.upcasts?.relativePath ?? null,
     ]),
     policies: aggregate.policies.map((policy) => [
       policy.key,
@@ -166,6 +167,7 @@ describe("discoverProject on the order-app fixture", () => {
               "registerCustomer",
               "RegisterCustomer",
               "app/domain/customer/commands/register-customer.ts",
+              null,
             ],
           ],
           policies: [],
@@ -238,9 +240,14 @@ describe("discoverProject on the order-app fixture", () => {
             },
           ],
           commands: [
-            ["cancelOrder", "CancelOrder", "app/domain/order/commands/cancel-order.ts"],
-            ["payOrder", "PayOrder", "app/domain/order/commands/pay-order.ts"],
-            ["placeOrder", "PlaceOrder", "app/domain/order/commands/place-order.ts"],
+            ["cancelOrder", "CancelOrder", "app/domain/order/commands/cancel-order.ts", null],
+            [
+              "payOrder",
+              "PayOrder",
+              "app/domain/order/commands/pay-order.ts",
+              "app/domain/order/commands/pay-order.upcast.ts",
+            ],
+            ["placeOrder", "PlaceOrder", "app/domain/order/commands/place-order.ts", null],
           ],
           policies: [
             [
@@ -1286,6 +1293,113 @@ describe("discoverProject and renamed event types", () => {
           ["orderPlaced", ["orderPlaced"]],
         ],
       ],
+    ]);
+  });
+});
+
+describe("discoverProject and evolved commands", () => {
+  const formerly = (value: string): string => `export const formerly = ${value};\n`;
+  const UPCASTS = "export const upcasts = [(payload) => payload];\n";
+
+  it("ties a command's upcast module to the command next to it: upcasts, formerly or both", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      "app/domain/order/commands/cancel-order.ts",
+      "app/domain/order/commands/pay-order.ts",
+      ["app/domain/order/commands/pay-order.upcast.ts", formerly('["SettleOrder"]')],
+      "app/domain/order/commands/place-order.ts",
+      ["app/domain/order/commands/place-order.upcast.ts", UPCASTS],
+      "app/domain/order/commands/ship-order.ts",
+      [
+        "app/domain/order/commands/ship-order.upcast.ts",
+        `${formerly('["SendOrder", "DispatchOrder"] as const')}${UPCASTS}`,
+      ],
+    ]);
+    const model = await discoverProject({ root });
+    expect(
+      model.aggregates[0]?.commands.map((command) => [
+        command.key,
+        command.upcasts?.chain ?? null,
+        command.upcasts?.formerly ?? null,
+        command.upcasts?.relativePath ?? null,
+      ]),
+    ).toEqual([
+      ["cancelOrder", null, null, null],
+      ["payOrder", false, ["SettleOrder"], "app/domain/order/commands/pay-order.upcast.ts"],
+      ["placeOrder", true, [], "app/domain/order/commands/place-order.upcast.ts"],
+      [
+        "shipOrder",
+        true,
+        ["SendOrder", "DispatchOrder"],
+        "app/domain/order/commands/ship-order.upcast.ts",
+      ],
+    ]);
+  });
+
+  it("refuses a command's upcast module that merges, retires, re-exports, holds nothing, computes formerly or has no command", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      "app/domain/order/commands/merge-order.ts",
+      [
+        "app/domain/order/commands/merge-order.upcast.ts",
+        `${formerly('["JoinOrder"]')}export const merged = ["FuseOrder"];\n`,
+      ],
+      "app/domain/order/commands/retire-order.ts",
+      ["app/domain/order/commands/retire-order.upcast.ts", "export const retired = true;\n"],
+      "app/domain/order/commands/star-order.ts",
+      ["app/domain/order/commands/star-order.upcast.ts", 'export * from "./history";\n'],
+      "app/domain/order/commands/empty-order.ts",
+      ["app/domain/order/commands/empty-order.upcast.ts", "export const helper = 1;\n"],
+      "app/domain/order/commands/computed-order.ts",
+      [
+        "app/domain/order/commands/computed-order.upcast.ts",
+        `const names = ["OldOrder"];\nexport const formerly = names;\n${UPCASTS}`,
+      ],
+      ["app/domain/order/commands/ghost-order.upcast.ts", UPCASTS],
+      ["app/domain/order/commands/Bad.upcast.ts", UPCASTS],
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      "app/domain/order/commands/Bad.upcast.ts: Command names must be kebab-case (lower-case letters, digits and dashes)",
+      'app/domain/order/commands/computed-order.upcast.ts: export "formerly" as an array of string literals, oldest first, declared alone in a const statement of its own, with nothing after the literal but as or satisfies, so bounda generate can read it: export const formerly = ["PlaceOrder"]',
+      'app/domain/order/commands/empty-order.upcast.ts: exports neither "upcasts" nor "formerly": an upcast module holds the command\'s schema history, its former names, or both',
+      "app/domain/order/commands/ghost-order.upcast.ts: an upcast module needs the command ghost-order.ts next to it",
+      'app/domain/order/commands/merge-order.upcast.ts: exports "merged", but commands are not merged: a command\'s upcast module exports "upcasts", "formerly" or both',
+      'app/domain/order/commands/retire-order.upcast.ts: exports "retired", but commands are not retired, only removed with their module: a command\'s upcast module exports "upcasts", "formerly" or both',
+      'app/domain/order/commands/star-order.upcast.ts: re-exports a module with "export *", whose exports bounda generate cannot read: export "upcasts" and "formerly" by name',
+    ]);
+  });
+
+  it("holds formerly to the rules boot holds it to, across the app, in the same words", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      "app/domain/order/commands/pay-order.ts",
+      "app/domain/order/commands/place-order.ts",
+      [
+        "app/domain/order/commands/place-order.upcast.ts",
+        formerly('["submit-order", "SubmitOrder", "SubmitOrder", "RegisterUser"]'),
+      ],
+      "app/domain/order/commands/ship-order.ts",
+      ["app/domain/order/commands/ship-order.upcast.ts", formerly('"SendOrder"')],
+      "app/domain/customer/customer-registered.ts",
+      "app/domain/customer/commands/register-customer.ts",
+      [
+        "app/domain/customer/commands/register-customer.upcast.ts",
+        formerly('["SubmitOrder", "PayOrder", "SignUp"]'),
+      ],
+      "app/domain/customer/commands/rename-customer.ts",
+      ["app/domain/customer/commands/rename-customer.upcast.ts", formerly("[]")],
+      "app/domain/customer/commands/register-user.ts",
+      ["app/domain/customer/commands/register-user.upcast.ts", formerly('["SignUp"]')],
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/customer/commands/register-customer.upcast.ts: formerly names "PayOrder", which is a command of the aggregate "order" now; a name is current or former',
+      'app/domain/customer/commands/register-user.upcast.ts: formerly names "SignUp", which RegisterCustomer names too; a stored command runs as one command',
+      'app/domain/customer/commands/rename-customer.upcast.ts: export "formerly" must be a non-empty array of the command types it was stored under, oldest first',
+      'app/domain/order/commands/place-order.upcast.ts: formerly names "submit-order", which is no command type such as "PlaceOrder"',
+      'app/domain/order/commands/place-order.upcast.ts: formerly names "SubmitOrder", which RegisterCustomer names too; a stored command runs as one command',
+      'app/domain/order/commands/place-order.upcast.ts: formerly names "SubmitOrder" twice',
+      'app/domain/order/commands/place-order.upcast.ts: formerly names "RegisterUser", which is a command of the aggregate "customer" now; a name is current or former',
+      'app/domain/order/commands/ship-order.upcast.ts: export "formerly" must be a non-empty array of the command types it was stored under, oldest first',
     ]);
   });
 });

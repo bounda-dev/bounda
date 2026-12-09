@@ -49,9 +49,9 @@ export interface CommandLiterals {
 
 export interface AggregateLiterals {
   readonly upcasts?: Readonly<Record<string, LineageLiterals>>;
-  readonly policies?: Readonly<Record<string, OnLiteral>>;
   // Keyed like `commands`; only commands with an upcast module have one.
   readonly commands?: Readonly<Record<string, CommandLiterals>>;
+  readonly policies?: Readonly<Record<string, OnLiteral>>;
 }
 
 export interface ReadModelLiterals {
