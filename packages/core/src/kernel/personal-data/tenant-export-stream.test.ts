@@ -677,7 +677,9 @@ describe("streamTenantExport", () => {
       person: null,
     });
     const parts = await exported();
-    expect(of(parts, "scheduledCommand").map(({ scheduledCommand }) => scheduledCommand)).toEqual([
+    expect(
+      of(parts, "scheduledCommand").map(({ scheduledCommand }) => scheduledCommand),
+    ).toStrictEqual([
       {
         dedupeKey: "command:a",
         type: "RemindCustomer",

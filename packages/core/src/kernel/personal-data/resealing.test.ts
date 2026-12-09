@@ -1347,6 +1347,42 @@ describe("planEventReseal of a retired type", () => {
       }),
     ).toBe("unsealable");
   });
+
+  it("leaves unsealable the state of a retired process whose sets mark it only for somebody the event does not name", () => {
+    const { aggregates, processes } = runtimes({});
+    const customer = aggregates.byName.customer as unknown as { retiredProcesses: Set<string> };
+    customer.retiredProcesses = new Set(["onboarding"]);
+    const retiring = {
+      ...aggregates,
+      storedMarks: storedMarksOf(
+        [
+          {
+            aggregateType: "process:customer.onboarding",
+            type: "ProcessHandled",
+            fingerprint: marksSetFingerprint(byField),
+            marks: byField,
+            firstSeenAt: "2026-01-01T00:00:00.000Z",
+            sealedThrough: null,
+            begins: false,
+          },
+        ],
+        aggregates,
+      ),
+    };
+    const lifecycle = (state: object) =>
+      planEventReseal({
+        event: event({
+          aggregateType: "process:customer.onboarding",
+          type: "ProcessHandled",
+          person: "c-1",
+          payload: { step: "x", state },
+        }),
+        aggregates: retiring,
+        processes,
+      });
+    expect(lifecycle({ customerId: "c-2", address: "Bilbao" })).toBe("unsealable");
+    expect(lifecycle({ customerId: "c-2" })).toBeNull();
+  });
 });
 
 describe("planUpcastReseal", () => {

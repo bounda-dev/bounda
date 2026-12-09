@@ -203,6 +203,13 @@ const renames: readonly (readonly [string, Names, Names, string])[] = [
     { aggregate: "purchase", aggregateFormerly: ["order"], process: "payment" },
     "purchase.payment",
   ],
+  // Its identity stays the oldest name the store recorded, not the first its formerly lists now.
+  [
+    "a process whose former names were reordered",
+    { aggregate: "order", process: "billing", processFormerly: ["payment", "charge"] },
+    { aggregate: "order", process: "billing", processFormerly: ["charge", "payment"] },
+    "order.billing",
+  ],
 ];
 
 describe.each([
@@ -431,6 +438,26 @@ describe.each([
         status: "discarded",
       });
       expect(seen).toEqual([]);
+    });
+
+    it("hands out the deadline it set, not yet due, in the tenant's export under the name it was set by", async () => {
+      const open = storeOf();
+      const old = await start(open, registryOf({ aggregate: "order", process: "payment" }));
+      await send(old.app, "placeOrder");
+      await old.app.stop();
+
+      const { app } = await start(open, retiring[retired]);
+      await app.freezeTenant("default");
+      const deadlines: unknown[] = [];
+      for await (const part of await app.exportTenant("default")) {
+        if (part.kind === "scheduledCommand") deadlines.push(part.scheduledCommand);
+      }
+      expect(deadlines).toMatchObject([
+        {
+          type: PROCESS_DEADLINE_COMMAND,
+          payload: { process: "order.payment", aggregateId: "o-1" },
+        },
+      ]);
     });
   });
 });

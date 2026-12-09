@@ -1083,7 +1083,7 @@ describe("validateRegistry", () => {
         aggregates: {
           purchase: {
             ...order,
-            state: { formerly: ["order", "sale"] },
+            state: { formerly: ["order", "sale", "deal"] },
             retiredProcesses: {
               orderPayment: { retired: true },
               refund: { retired: false } as never,
@@ -1100,7 +1100,7 @@ describe("validateRegistry", () => {
       new ConfigurationError(
         [
           "Invalid registry:",
-          '  aggregates.purchase.state: exports "formerly" but no "aggregateId": commands would read the aggregate\'s id from "purchaseId" from now on, the field named after it; export the field they read it from, aggregateId = "saleId" if it is the one of its last name',
+          '  aggregates.purchase.state: exports "formerly" but no "aggregateId": commands would read the aggregate\'s id from "purchaseId" from now on, the field named after it; export the field they read it from, aggregateId = "dealId" if it is the one of its last name',
           "  aggregates.purchase.retiredProcesses.orderPayment: is also aggregates.purchase.processes.orderPayment; a process is current or retired",
           '  aggregates.purchase.retiredProcesses.refund: export "retired" must be true',
           "  retiredAggregates.purchase: is also aggregates.purchase; an aggregate is current or retired",
@@ -1139,6 +1139,91 @@ describe("validateRegistry", () => {
         ].join("\n"),
       ),
     );
+  });
+
+  it("refuses a formerly bounda generate read otherwise, of a process, current or retired, or of a retired aggregate", () => {
+    const why =
+      "run bounda generate again if the module changed since it ran; otherwise declare formerly alone, as a literal of what the module exports, and change it nowhere";
+    expect(() =>
+      validateRegistry({
+        aggregates: {
+          purchase: {
+            ...order,
+            processes: { charge: renamedPayment(["payment"]) },
+            retiredProcesses: { refund: { retired: true, formerly: ["rebate"] } },
+            literals: { processes: { charge: { formerly: ["fee"] }, refund: { formerly: null } } },
+          },
+        },
+        retiredAggregates: {
+          invoice: {
+            state: { retired: true, formerly: ["bill"] },
+            literals: { state: { formerly: ["receipt"] } },
+          },
+        },
+        readModels: {},
+      }),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          `  aggregates.purchase.processes.charge: exports formerly = ["payment"] but bounda generate read ["fee"]: ${why}`,
+          `  aggregates.purchase.retiredProcesses.refund: exports formerly = ["rebate"] but bounda generate read none: ${why}`,
+          `  retiredAggregates.invoice.state: exports formerly = ["bill"] but bounda generate read ["receipt"]: ${why}`,
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("refuses a former name at the path of the aggregate or the retired process that lists it", () => {
+    expect(() =>
+      validateRegistry({
+        aggregates: {
+          purchase: {
+            ...order,
+            state: { aggregateId: "orderId", formerly: ["invoice"] },
+            processes: { charge: renamedPayment(["payment"]) },
+            retiredProcesses: { refund: { retired: true, formerly: ["charge"] } },
+          },
+        },
+        retiredAggregates: { invoice: { state: { retired: true }, literals: {} } },
+        readModels: {},
+      }),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  aggregates.purchase.retiredProcesses.refund: formerly names "charge", which is a process of the aggregate "purchase" now; a name is current or former',
+          '  aggregates.purchase.state: formerly names "invoice", which is a retired aggregate of the app; a name is retired or former',
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("rejects an aggregateId that names no payload field", () => {
+    expect(() =>
+      validateRegistry(withOrder({ state: { initialState: {}, aggregateId: 7 as never } })),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  aggregates.order.state: export "aggregateId" must be the name of a payload field',
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("takes a policy of the runtime's own events kept in its folder", () => {
+    const registry = withOrder({
+      policies: {
+        ...order.policies,
+        boundaAuditOnPersonalDataForgotten: {
+          module: { handler: noop },
+          source: "bounda",
+          key: "auditOnPersonalDataForgotten",
+        },
+      },
+    });
+    expect(() => validateRegistry(registry)).not.toThrow();
   });
 
   it("refuses a projection of a retired aggregate's events", () => {

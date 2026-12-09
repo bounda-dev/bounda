@@ -451,7 +451,7 @@ describe("delayedRunUnderCurrentNames", () => {
     byName: { [remind.name]: remind, [remind.identity]: remind },
   } as unknown as LetterNames["policies"];
 
-  it("names the policy, the event and the aggregate a delayed run keeps as they are now", () => {
+  it("names the policy, the event and the aggregate a delayed run keeps as they are now, the policy as kept without the policies to name it by", () => {
     const run = {
       policy: remind.identity,
       eventId: "e-1",
@@ -472,6 +472,11 @@ describe("delayedRunUnderCurrentNames", () => {
       aggregateType: "gone",
     };
     expect(delayedRunUnderCurrentNames({ aggregates, policies }, gone)).toEqual(gone);
+    expect(delayedRunUnderCurrentNames({ aggregates }, run)).toEqual({
+      ...run,
+      eventType: "OrderPlaced",
+      aggregateType: "order",
+    });
   });
 });
 
@@ -591,6 +596,7 @@ describe("letterUnderCurrentName", () => {
     expect(storedHandler(names, "policy", notify.name)).toBe(notify.identity);
     expect(storedHandler(names, undefined, payment.name)).toBe(payment.identity);
     expect(storedHandler(names, "process", notify.name)).toBe(notify.name);
+    expect(storedHandler(names, "process", payment.name)).toBe(payment.identity);
     expect(storedHandler(names, "scheduled", "PlaceOrder")).toBe("PlaceOrder");
     expect(storedHandler(names, "scheduled", notify.name)).toBe(notify.name);
     expect(storedHandler(names, "recipient", payment.name)).toBe(payment.name);

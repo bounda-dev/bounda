@@ -891,6 +891,37 @@ describe("policies and the aggregate whose events they react to", () => {
     expect(reacted).toEqual(["order saw ledger.OrderPlaced from ledger/"]);
   });
 
+  it("runs every policy an aggregate keeps in the folder of another for one of its events", async () => {
+    reacted.length = 0;
+    const keyed = (action: string) => ({
+      module: {
+        handler: () => {
+          reacted.push(action);
+        },
+      },
+      source: "ledger",
+      key: `${action}OnOrderPlaced`,
+    });
+    const harness = await createReactiveHarness({
+      registry: {
+        ...twoAggregates,
+        aggregates: {
+          ...twoAggregates.aggregates,
+          order: {
+            ...orderAggregateEntry(),
+            policies: {
+              ledgerNotifyOnOrderPlaced: keyed("notify"),
+              ledgerAuditOnOrderPlaced: keyed("audit"),
+            },
+          },
+        },
+      },
+    });
+    await harness.pipeline.dispatch({ type: "Record", payload: { ledgerId: "l-1" } });
+    await harness.dispatcher.runUntilIdle();
+    expect(reacted.toSorted()).toEqual(["audit", "notify"]);
+  });
+
   it("refuses a policy whose trigger is not an event of its aggregate, or whose aggregate is gone", () => {
     const withPolicy = (policy: Registry["aggregates"][string]["policies"][string]): Registry => ({
       ...twoAggregates,

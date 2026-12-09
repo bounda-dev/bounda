@@ -129,6 +129,33 @@ describe("buildRecipients", () => {
     expect(Object.keys(mailer?.handlers ?? {})).toEqual(Object.keys(handlers));
   });
 
+  it("holds a recipient of a renamed aggregate's port by the key it had under each former name too", () => {
+    const registry = registryWith({
+      mailer: { ...handlers, recipient: { ...MAILCHIMP, formerly: ["customer.newsletter"] } },
+    });
+    const customer = registry.aggregates.customer as Registry["aggregates"][string];
+    const recipients = buildRecipients({
+      registry: {
+        ...registry,
+        aggregates: {
+          customer: {
+            ...customer,
+            state: { aggregateId: "customerId", formerly: ["client", "patron"] },
+          },
+        },
+      },
+      categories,
+      ports: {
+        byAggregate: { customer: { mailer: "mailer port", crm: "crm port" } },
+        byReadModel: { customers: { audience: "audience port" } },
+      },
+    });
+    const mailer = recipients.byPort["customer.mailer"];
+    expect(mailer?.formerly).toEqual(["customer.newsletter", "client.mailer", "patron.mailer"]);
+    expect(recipients.byPort["client.mailer"]).toBe(mailer);
+    expect(recipients.byPort["patron.mailer"]).toBe(mailer);
+  });
+
   it("refuses a declaration that is no object, or is an array or null", () => {
     for (const recipient of ["Mailchimp", null, [MAILCHIMP]]) {
       refused(

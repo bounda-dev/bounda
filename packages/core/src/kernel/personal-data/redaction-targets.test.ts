@@ -154,6 +154,11 @@ describe("checkRedactionTargets", () => {
         "process:customer.unknown.ProcessHandled",
         "the app runs no such process",
       ],
+      [
+        { aggregateType: "process:onboarding", type: "ProcessHandled" },
+        "process:onboarding.ProcessHandled",
+        "the app runs no such process",
+      ],
     ];
     for (const [changed, named, why] of cases) {
       const message = `cannot reach ${named}: ${why}`;
