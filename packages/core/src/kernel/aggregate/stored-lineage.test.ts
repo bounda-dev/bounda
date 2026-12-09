@@ -8,15 +8,24 @@ import { silentLogger } from "../../contracts/logger.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { orderAggregateEntry } from "../test-support.ts";
 import { buildAggregates } from "./build-aggregates.ts";
-import { EVENT_LINEAGE, recordEventLineages, storedLineageOf } from "./stored-lineage.ts";
+import { COMMAND_LINEAGE } from "./command-lineage.ts";
+import { EVENT_LINEAGE, recordLineages, storedLineageOf } from "./stored-lineage.ts";
 
 // `OrderPlaced` was stored as `OrderCreated`, then `OrderMade`, and took `OrderImported` in;
-// `OrderNoted`, once `NoteAdded`, is retired.
+// `OrderNoted`, once `NoteAdded`, is retired. `PayOrder` was scheduled as `ChargeOrder`, then
+// `SettleOrder`.
 const aggregates = buildAggregates({
   registry: {
     aggregates: {
       order: {
         ...orderAggregateEntry(),
+        commands: {
+          ...orderAggregateEntry().commands,
+          payOrder: {
+            ...orderAggregateEntry().commands.payOrder,
+            upcasts: { formerly: ["ChargeOrder", "SettleOrder"] },
+          },
+        },
         retired: { orderNoted: { retired: true } },
         upcasts: {
           orderPlaced: { formerly: ["OrderCreated", "OrderMade"], merged: ["OrderImported"] },
@@ -37,17 +46,40 @@ const row = (name: string, identity: string, role: LineageRole): LineageName => 
   role,
 });
 
+const command = (name: string, identity: string, role: LineageRole): LineageName => ({
+  kind: COMMAND_LINEAGE,
+  scope: "",
+  name,
+  identity,
+  role,
+});
+
+// Every command's lineage as the store records it once a start passed on a store that held none.
+const COMMANDS = [
+  command("ArchiveOrder", "ArchiveOrder", "current"),
+  command("BreakOrder", "BreakOrder", "current"),
+  command("ChargeOrder", "ChargeOrder", "former"),
+  command("PayOrder", "ChargeOrder", "current"),
+  command("PlaceOrder", "PlaceOrder", "current"),
+  command("SettleOrder", "ChargeOrder", "former"),
+  command("TouchOrder", "TouchOrder", "current"),
+];
+
 const identities = (resolved: ReturnType<typeof storedLineageOf>) =>
   Object.fromEntries(
     [...(resolved.aggregates.byName.order?.lineage ?? [])].map(([name, of]) => [name, of.identity]),
   );
 
 describe("storedLineageOf", () => {
-  it("records every name of each event's lineage, by its role, on a store that recorded none, and keys each as before", () => {
+  it("records every name of each event's and command's lineage, by its role, on a store that recorded none, and keys each as before", () => {
     const resolved = storedLineageOf({ aggregates, names: [] });
     expect(resolved.aggregates).toBe(aggregates);
     expect(resolved.problems).toEqual([]);
+    expect(resolved.commandProblems).toEqual([]);
+    expect(aggregates.commandsByType.PayOrder?.command.identity).toBe("ChargeOrder");
+    expect(aggregates.commandsByType.PlaceOrder?.command.identity).toBe("PlaceOrder");
     expect(resolved.changes).toEqual([
+      ...COMMANDS,
       row("NoteAdded", "NoteAdded", "former"),
       row("OrderArchived", "OrderArchived", "current"),
       row("OrderCreated", "OrderCreated", "former"),
@@ -86,6 +118,76 @@ describe("storedLineageOf", () => {
     const again = storedLineageOf({ aggregates: resolved.aggregates, names });
     expect(again.aggregates).toBe(resolved.aggregates);
     expect(again.changes).toEqual(resolved.changes);
+  });
+
+  it("keys each command by the identity the store recorded for its lineage, wherever the runtime reaches it", () => {
+    // `SettleOrder` was scheduled before `ChargeOrder`'s name was listed first.
+    const names = [command("SettleOrder", "SettleOrder", "current")];
+    const resolved = storedLineageOf({ aggregates, names });
+    expect(resolved.commandProblems).toEqual([]);
+    const order = resolved.aggregates.byName.order;
+    expect(order?.commands.payOrder?.identity).toBe("SettleOrder");
+    expect(resolved.aggregates.commandsByType.PayOrder?.command.identity).toBe("SettleOrder");
+    expect(resolved.aggregates.commandsByType.PayOrder?.aggregate).toBe(order);
+    for (const name of ["ChargeOrder", "PayOrder", "SettleOrder"]) {
+      expect(resolved.aggregates.commandLineage.get(name)?.command).toBe(order?.commands.payOrder);
+    }
+    expect(resolved.aggregates.commandsByType.PlaceOrder?.command.identity).toBe("PlaceOrder");
+    expect(identities(resolved)).toEqual(identities(storedLineageOf({ aggregates, names: [] })));
+    expect(resolved.changes.filter(({ kind }) => kind === COMMAND_LINEAGE)).toEqual([
+      command("ArchiveOrder", "ArchiveOrder", "current"),
+      command("BreakOrder", "BreakOrder", "current"),
+      command("ChargeOrder", "SettleOrder", "former"),
+      command("PayOrder", "SettleOrder", "current"),
+      command("PlaceOrder", "PlaceOrder", "current"),
+      command("SettleOrder", "SettleOrder", "former"),
+      command("TouchOrder", "TouchOrder", "current"),
+    ]);
+  });
+
+  it("says what of the commands' lineages refuses, apart from the events', and leaves a command removed alone", () => {
+    const problemsOf = (names: readonly LineageName[]) => {
+      const resolved = storedLineageOf({ aggregates, names });
+      expect(resolved.problems).toEqual([]);
+      return resolved.commandProblems;
+    };
+    expect(problemsOf([command("CancelOrder", "CancelOrder", "current")])).toEqual([]);
+    expect(
+      problemsOf([
+        command("PlaceOrder", "PlaceOrder", "former"),
+        command("TouchOrder", "PlaceOrder", "current"),
+      ]),
+    ).toEqual([
+      'PlaceOrder, TouchOrder: the store holds "PlaceOrder" and "TouchOrder" as names of one command, so two commands cannot take them: keep each in the formerly of one command, and give a new command a name the store never held; if this code is older than a rename of them, deploy the newer code: roll forward, never back',
+    ]);
+    expect(
+      problemsOf([
+        command("ChargeOrder", "ChargeOrder", "current"),
+        command("SettleOrder", "SettleOrder", "current"),
+      ]),
+    ).toEqual([
+      'PayOrder: the store holds "ChargeOrder" and "SettleOrder" as names of different commands: list in formerly only the names the command had itself',
+    ]);
+    expect(
+      problemsOf([
+        command("ArchiveOrder", "ArchiveOrder", "former"),
+        command("ShelveOrder", "ArchiveOrder", "current"),
+      ]),
+    ).toEqual([
+      'ArchiveOrder: it takes "ArchiveOrder", which the store holds as a name of the command "ShelveOrder", which this code does not declare: if ArchiveOrder is that command renamed back, list "ShelveOrder" in its formerly; if it is a new command, give it a name the store never held; if this code is older than the rename, deploy the newer code: roll forward, never back',
+    ]);
+    expect(
+      problemsOf([
+        command("ChargeOrder", "ChargeOrder", "former"),
+        command("SettleOrder", "ChargeOrder", "former"),
+        command("RefundOrder", "ChargeOrder", "current"),
+      ]),
+    ).toEqual([
+      'PayOrder: it takes "ChargeOrder" and "SettleOrder", which the store holds as names of the command "RefundOrder", which this code does not declare: if PayOrder is that command renamed back, list "RefundOrder" in its formerly; if it is a new command, give it a name the store never held; if this code is older than the rename, deploy the newer code: roll forward, never back',
+    ]);
+    expect(problemsOf([command("BreakOrder", "BreakOrder", "retired")])).toEqual([
+      'BreakOrder: the store holds "BreakOrder" as retired, which only a newer Bounda records of a command: deploy the newer code: roll forward, never back',
+    ]);
   });
 
   it("says what refuses each conflict, naming the aggregate and the event, in code-point order", () => {
@@ -149,7 +251,7 @@ describe("storedLineageOf", () => {
   });
 });
 
-describe("recordEventLineages", () => {
+describe("recordLineages", () => {
   // A store whose lineages read as `names`, which keeps what each call records.
   const storeOf = (names: readonly LineageName[]) => {
     const recorded: RecordLineageArgs[] = [];
@@ -167,13 +269,14 @@ describe("recordEventLineages", () => {
   it("records what the store holds otherwise as it reads now, not as a start read it", async () => {
     // Another start recorded `OrderPaid` and every name of `OrderPlaced`'s lineage since.
     const { recorded, eventStore } = storeOf([
+      ...COMMANDS,
       row("OrderCreated", "OrderCreated", "former"),
       row("OrderImported", "OrderCreated", "merged"),
       row("OrderMade", "OrderCreated", "former"),
       row("OrderPaid", "OrderPaid", "current"),
       row("OrderPlaced", "OrderCreated", "current"),
     ]);
-    await recordEventLineages({ eventStore, aggregates, logger: silentLogger });
+    await recordLineages({ eventStore, aggregates, logger: silentLogger });
     expect(recorded).toEqual([
       {
         names: [
@@ -187,15 +290,19 @@ describe("recordEventLineages", () => {
 
   it("records nothing when the store holds every lineage as declared", async () => {
     const { recorded, eventStore } = storeOf(storedLineageOf({ aggregates, names: [] }).changes);
-    await recordEventLineages({ eventStore, aggregates, logger: silentLogger });
+    await recordLineages({ eventStore, aggregates, logger: silentLogger });
     expect(recorded).toEqual([]);
   });
 
   it("records nothing over lineages recorded since that refuse the code, and warns saying so", async () => {
-    // A start since retired `OrderArchived`.
-    const { recorded, eventStore } = storeOf([row("OrderArchived", "OrderArchived", "retired")]);
+    // A start since retired `OrderArchived`, and renamed `ArchiveOrder` `ShelveOrder`.
+    const { recorded, eventStore } = storeOf([
+      row("OrderArchived", "OrderArchived", "retired"),
+      command("ArchiveOrder", "ArchiveOrder", "former"),
+      command("ShelveOrder", "ArchiveOrder", "current"),
+    ]);
     const warnings: unknown[] = [];
-    await recordEventLineages({
+    await recordLineages({
       eventStore,
       aggregates,
       logger: { ...silentLogger, warn: (message, fields) => warnings.push([message, fields]) },
@@ -203,10 +310,11 @@ describe("recordEventLineages", () => {
     expect(recorded).toEqual([]);
     expect(warnings).toEqual([
       [
-        "the event lineages recorded since this instance started refuse its code, which records none of its own: deploy the newer code",
+        "the lineages recorded since this instance started refuse its code, which records none of its own: deploy the newer code",
         {
           problems: [
             'order.OrderArchived: "OrderArchived" was retired, so no event takes its name again: give the event another, with "OrderArchived" in its formerly if it reads the events retired under it',
+            'ArchiveOrder: it takes "ArchiveOrder", which the store holds as a name of the command "ShelveOrder", which this code does not declare: if ArchiveOrder is that command renamed back, list "ShelveOrder" in its formerly; if it is a new command, give it a name the store never held; if this code is older than the rename, deploy the newer code: roll forward, never back',
           ],
         },
       ],

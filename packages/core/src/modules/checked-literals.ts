@@ -33,6 +33,11 @@ export const checkedLiterals: CheckedLiteralsFunction = <R extends Registry>(reg
       ...(aggregate.upcasts === undefined
         ? {}
         : { upcasts: mapValues(aggregate.upcasts, (module) => frozen(module, LINEAGE_EXPORTS)) }),
+      commands: mapValues(aggregate.commands, (command) =>
+        command.upcasts === undefined
+          ? command
+          : { ...command, upcasts: frozen(command.upcasts, ["formerly"]) },
+      ),
       policies: mapValues(aggregate.policies, (policy) => ({
         ...policy,
         module: frozen(policy.module, ["on"]),

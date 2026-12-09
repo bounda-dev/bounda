@@ -87,6 +87,15 @@ export type {
   RejectionCodeOf,
 } from "./command.ts";
 export type {
+  CommandLineageProblem,
+  CommandLineageProblemsArgs,
+  CommandLineageProblemsFunction,
+  DeclaredCommand,
+  RefusedCommandExport,
+  RefusedCommandExportProblemFunction,
+} from "./command-lineage.ts";
+export { commandLineageProblems, refusedCommandExportProblem } from "./command-lineage.ts";
+export type {
   AdequacyScopeOf,
   AdequateLocation,
   DataArea,
@@ -316,6 +325,10 @@ export type {
   Registry,
 } from "./registry.ts";
 export type {
+  CommandUpcast,
+  CommandUpcastContext,
+  CommandUpcasts,
+  CommandUpcastsCheck,
   StateUpcastsCheck,
   Upcast,
   UpcastContext,

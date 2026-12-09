@@ -39,9 +39,19 @@ export interface LineageLiterals {
   readonly merged: readonly string[] | null;
 }
 
+/**
+ * What `bounda generate` read of a `commands/<command>.upcast.ts` module's `formerly`, `null` for
+ * one that does not export it.
+ */
+export interface CommandLiterals {
+  readonly formerly: readonly string[] | null;
+}
+
 export interface AggregateLiterals {
   readonly upcasts?: Readonly<Record<string, LineageLiterals>>;
   readonly policies?: Readonly<Record<string, OnLiteral>>;
+  // Keyed like `commands`; only commands with an upcast module have one.
+  readonly commands?: Readonly<Record<string, CommandLiterals>>;
 }
 
 export interface ReadModelLiterals {
@@ -82,13 +92,13 @@ export interface AggregateEntry {
   readonly processes: Readonly<Record<string, ProcessEntry>>;
   /**
    * Written by the generator on every entry: what it read of each upcast module's `formerly` and
-   * `merged` and of each policy's `on`, keyed like `upcasts` and `policies`. The app refuses to
-   * start, with `ConfigurationError`, while a module exports anything else: one changed since the
-   * generator ran, or that declares one of them in a form it did not read as the module runs, and
-   * builds from what it compared whatever the modules hold later. Every start, `createApp` and
-   * `createTestApp` included, refuses a registry with an entry that lacks it, as
-   * `checkGeneratedRegistry` does; a module it leaves out is not compared, so one built by hand
-   * gives each entry `literals: {}`.
+   * `merged`, of each policy's `on` and of each command's upcast module's `formerly`, keyed like
+   * `upcasts`, `policies` and `commands`. The app refuses to start, with `ConfigurationError`,
+   * while a module exports anything else: one changed since the generator ran, or that declares
+   * one of them in a form it did not read as the module runs, and builds from what it compared
+   * whatever the modules hold later. Every start, `createApp` and `createTestApp` included,
+   * refuses a registry with an entry that lacks it, as `checkGeneratedRegistry` does; a module it
+   * leaves out is not compared, so one built by hand gives each entry `literals: {}`.
    */
   readonly literals: AggregateLiterals;
 }

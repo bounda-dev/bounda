@@ -462,6 +462,114 @@ describe("validateRegistry", () => {
     );
   });
 
+  it("checks a command's upcast module: its shape, what the generator read of its formerly, and neither merged nor retired", () => {
+    const upcast = (payload: unknown): unknown => payload;
+    const withUpcasts = (
+      upcasts: unknown,
+      literals: Registry["aggregates"][string]["literals"] = {},
+    ): Registry =>
+      withOrder({
+        commands: { placeOrder: { module: { handler: noop }, upcasts: upcasts as never } },
+        literals,
+      });
+    for (const upcasts of [
+      { upcasts: [upcast] },
+      { formerly: ["SubmitOrder"] },
+      { upcasts: [upcast, upcast], formerly: ["SubmitOrder", "SendOrder"] },
+    ]) {
+      expect(() => validateRegistry(withUpcasts(upcasts))).not.toThrow();
+    }
+    expect(() =>
+      validateRegistry(
+        withUpcasts(
+          { formerly: ["SubmitOrder"] },
+          { commands: { placeOrder: { formerly: null } } },
+        ),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  aggregates.order.commands.placeOrder.upcasts: exports formerly = ["SubmitOrder"] but bounda generate read none: run bounda generate again if the module changed since it ran; otherwise declare formerly alone, as a literal of what the module exports, and change it nowhere',
+        ].join("\n"),
+      ),
+    );
+    expect(() =>
+      validateRegistry(
+        withUpcasts(
+          { formerly: ["SubmitOrder"] },
+          { commands: { placeOrder: { formerly: ["SubmitOrder"] } } },
+        ),
+      ),
+    ).not.toThrow();
+    const refused = (upcasts: unknown) => () => validateRegistry(withUpcasts(upcasts));
+    expect(refused({ upcasts: [] })).toThrow(
+      new ConfigurationError(
+        'Invalid registry:\n  aggregates.order.commands.placeOrder.upcasts: export "upcasts" must be a non-empty array of functions, oldest version first',
+      ),
+    );
+    expect(refused({ upcasts: [upcast, "v2"] })).toThrow(/must be a non-empty array of functions/);
+    expect(refused({})).toThrow(
+      new ConfigurationError(
+        'Invalid registry:\n  aggregates.order.commands.placeOrder.upcasts: missing export "upcasts" or "formerly"',
+      ),
+    );
+    expect(refused({ formerly: ["SubmitOrder"], merged: ["SendOrder"], retired: true })).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  aggregates.order.commands.placeOrder.upcasts: exports "merged", but commands are not merged: a command\'s upcast module exports "upcasts", "formerly" or both',
+          '  aggregates.order.commands.placeOrder.upcasts: exports "retired", but commands are not retired, only removed with their module: a command\'s upcast module exports "upcasts", "formerly" or both',
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("refuses a command's former name that is malformed, repeated, a command's now or another's former, across the app", () => {
+    const command = (formerly?: unknown) => ({
+      module: { handler: noop },
+      ...(formerly === undefined ? {} : { upcasts: { formerly } as never }),
+    });
+    expect(() =>
+      validateRegistry({
+        aggregates: {
+          order: {
+            ...order,
+            commands: {
+              placeOrder: command(["submit-order", "SubmitOrder", "SubmitOrder", "RegisterUser"]),
+              payOrder: command(),
+            },
+          },
+          customer: {
+            events: { customerRegistered: { evolve: noop } },
+            commands: {
+              registerCustomer: command(["SubmitOrder", "PayOrder", "SignUp"]),
+              renameCustomer: command([]),
+              registerUser: command(["SignUp"]),
+            },
+            policies: {},
+            processes: {},
+            literals: {},
+          },
+        },
+        readModels: { orderSummary },
+      }),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Invalid registry:",
+          '  aggregates.order.commands.placeOrder.upcasts: formerly names "submit-order", which is no command type such as "PlaceOrder"',
+          '  aggregates.order.commands.placeOrder.upcasts: formerly names "SubmitOrder" twice',
+          '  aggregates.order.commands.placeOrder.upcasts: formerly names "RegisterUser", which is a command of the aggregate "customer" now; a name is current or former',
+          '  aggregates.customer.commands.registerCustomer.upcasts: formerly names "SubmitOrder", which PlaceOrder names too; a stored command runs as one command',
+          '  aggregates.customer.commands.registerCustomer.upcasts: formerly names "PayOrder", which is a command of the aggregate "order" now; a name is current or former',
+          '  aggregates.customer.commands.renameCustomer.upcasts: export "formerly" must be a non-empty array of the command types it was stored under, oldest first',
+          '  aggregates.customer.commands.registerUser.upcasts: formerly names "SignUp", which RegisterCustomer names too; a stored command runs as one command',
+        ].join("\n"),
+      ),
+    );
+  });
+
   it("takes rejections only as a function", () => {
     const rejections = () => ({ AlreadyPlaced: "Order already placed" });
     expect(() =>
@@ -772,6 +880,30 @@ describe("validateRegistry", () => {
     );
     on.push("OrderPaid");
     expect(checked.aggregates.order?.policies.notify?.module.on).toEqual(["OrderPlaced"]);
+    const formerly = ["SubmitOrder"];
+    const withCommand = validateRegistry(
+      withOrder({
+        commands: { placeOrder: { module: { handler: noop }, upcasts: { formerly } } },
+        literals: { commands: { placeOrder: { formerly: ["SubmitOrder"] } } },
+      }),
+    );
+    formerly.push("SendOrder");
+    expect(withCommand.aggregates.order?.commands.placeOrder?.upcasts?.formerly).toEqual([
+      "SubmitOrder",
+    ]);
+    expect(() =>
+      validateRegistry(
+        withOrder({
+          commands: {
+            placeOrder: {
+              module: { handler: noop },
+              upcasts: { formerly: iteratingAs(["SubmitOrder"], ["SendOrder"]) },
+            },
+          },
+          literals: { commands: { placeOrder: { formerly: ["SubmitOrder"] } } },
+        }),
+      ),
+    ).toThrow(/exports formerly = \["SendOrder"\] but bounda generate read \["SubmitOrder"\]/);
   });
 
   it("takes a state fingerprint only with something in it", () => {

@@ -5,6 +5,13 @@ import {
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "./bounda-events.ts";
 import { checkedLiterals } from "./checked-literals.ts";
+import type { CommandEntry } from "./command.ts";
+import {
+  commandLineageProblems,
+  type DeclaredCommand,
+  type RefusedCommandExport,
+  refusedCommandExportProblem,
+} from "./command-lineage.ts";
 import { checkGeneratedRegistry } from "./generated.ts";
 import {
   formerNameProblem,
@@ -18,7 +25,7 @@ import { capitalize } from "./naming.ts";
 import type { PortModules } from "./port.ts";
 import type { ProcessEntry } from "./process.ts";
 import { projectedTypes, projectionTriggers } from "./projection.ts";
-import type { Registry } from "./registry.ts";
+import type { CommandLiterals, Registry } from "./registry.ts";
 
 interface Problem {
   readonly path: string;
@@ -117,6 +124,12 @@ const requireImplementations = (
 // The exports an event's upcast module may have besides `upcasts`, which a state's may not.
 const EVENT_ONLY_EXPORTS = ["formerly", "merged", "retired"] as const;
 
+const isUpcastChain = (upcasts: unknown): boolean =>
+  Array.isArray(upcasts) && upcasts.length > 0 && upcasts.every(isFunction);
+
+const UPCAST_CHAIN_PROBLEM =
+  'export "upcasts" must be a non-empty array of functions, oldest version first';
+
 const validateStateUpcasts = (problems: Problem[], process: ProcessEntry, path: string): void => {
   const module = process.stateUpcasts as object;
   const besides = EVENT_ONLY_EXPORTS.filter((name) => Reflect.get(module, name) !== undefined);
@@ -132,11 +145,8 @@ const validateStateUpcasts = (problems: Problem[], process: ProcessEntry, path: 
   const upcasts: unknown = Reflect.get(module, "upcasts");
   if (upcasts === undefined) {
     problems.push({ path, message: 'missing export "upcasts"' });
-  } else if (!Array.isArray(upcasts) || upcasts.length === 0 || !upcasts.every(isFunction)) {
-    problems.push({
-      path,
-      message: 'export "upcasts" must be a non-empty array of functions, oldest version first',
-    });
+  } else if (!isUpcastChain(upcasts)) {
+    problems.push({ path, message: UPCAST_CHAIN_PROBLEM });
   }
   const deadlines: unknown = Reflect.get(module, "deadlines");
   if (
@@ -152,6 +162,31 @@ const validateStateUpcasts = (problems: Problem[], process: ProcessEntry, path: 
       message:
         'export "deadlines" must be an object of the names deadlines had before to the ones they have now',
     });
+  }
+};
+
+const REFUSED_COMMAND_EXPORTS: readonly RefusedCommandExport[] = ["merged", "retired"];
+
+// A command's upcast module; what it exports as `formerly` is held to the app's other commands
+// once every aggregate is read.
+const validateCommandUpcasts = (
+  problems: Problem[],
+  path: string,
+  module: NonNullable<CommandEntry["upcasts"]>,
+  read: CommandLiterals | undefined,
+): void => {
+  const upcasts: unknown = Reflect.get(module, "upcasts");
+  const formerly: unknown = Reflect.get(module, "formerly");
+  if (read !== undefined) requireAsRead(problems, path, "formerly", formerly, read.formerly);
+  for (const exported of REFUSED_COMMAND_EXPORTS) {
+    if (Reflect.get(module, exported) !== undefined) {
+      problems.push({ path, message: refusedCommandExportProblem(exported) });
+    }
+  }
+  if (upcasts === undefined && formerly === undefined) {
+    problems.push({ path, message: 'missing export "upcasts" or "formerly"' });
+  } else if (upcasts !== undefined && !isUpcastChain(upcasts)) {
+    problems.push({ path, message: UPCAST_CHAIN_PROBLEM });
   }
 };
 
@@ -224,10 +259,7 @@ const validateAggregate = (
     }
     if (upcasts === undefined && !hasNames) {
       problems.push({ path, message: 'missing export "upcasts", "formerly" or "merged"' });
-    } else if (
-      upcasts !== undefined &&
-      (!Array.isArray(upcasts) || upcasts.length === 0 || !upcasts.every(isFunction))
-    ) {
+    } else if (upcasts !== undefined && !isUpcastChain(upcasts)) {
       problems.push({
         path,
         message: 'export "upcasts" must be a non-empty array of functions, oldest version first',
@@ -254,6 +286,14 @@ const validateAggregate = (
         path,
         message: 'export "rejections" must be a function returning a message for each code',
       });
+    }
+    if (entry.upcasts !== undefined) {
+      validateCommandUpcasts(
+        problems,
+        `${path}.upcasts`,
+        entry.upcasts,
+        aggregate.literals?.commands?.[key],
+      );
     }
   }
   for (const [key, policy] of Object.entries(aggregate.policies)) {
@@ -427,6 +467,18 @@ export const validateRegistry: ValidateRegistryFunction = (given) => {
   const problems: Problem[] = [];
   for (const [name, aggregate] of Object.entries(registry.aggregates)) {
     validateAggregate(problems, name, aggregate);
+  }
+  const commands: DeclaredCommand[] = Object.entries(registry.aggregates).flatMap(
+    ([aggregate, entry]) =>
+      Object.entries(entry.commands).map(([key, command]) => ({
+        aggregate,
+        key,
+        formerly:
+          command.upcasts === undefined ? undefined : Reflect.get(command.upcasts, "formerly"),
+      })),
+  );
+  for (const { aggregate, key, message } of commandLineageProblems({ commands })) {
+    problems.push({ path: `aggregates.${aggregate}.commands.${key}.upcasts`, message });
   }
   for (const [name, readModel] of Object.entries(registry.readModels)) {
     validateReadModel(problems, name, readModel, registry.aggregates);

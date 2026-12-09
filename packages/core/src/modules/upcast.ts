@@ -64,20 +64,86 @@ export interface UpcastsError<Message extends string> {
   readonly [upcastsError]: Message;
 }
 
-// How a chain's errors name what it upcasts, and the type its upcasts are declared against.
+/**
+ * What a scheduled command's upcast may know about the stored command it is upgrading, besides its
+ * payload: the name it was stored under, the aggregate it was sent to and when it was scheduled.
+ * Read-only, and it carries no metadata.
+ */
+export interface CommandUpcastContext {
+  /**
+   * The type the command was stored under: the current one or one of its `formerly`.
+   */
+  readonly type: string;
+  readonly aggregateId: string;
+  /**
+   * When the command was scheduled, as an ISO 8601 string; for one stored before Bounda recorded
+   * that, when it was due.
+   */
+  readonly timestamp: string;
+}
+
+/**
+ * One step of a scheduled command's schema history: turns the payload as version `n` stored it
+ * into the payload of version `n + 1`, given the context of the stored command. Pure and
+ * synchronous; a step that needs no context may declare only the payload.
+ */
+export type CommandUpcast<From, To> = (payload: From, context: CommandUpcastContext) => To;
+
+/**
+ * The `upcasts` export of `commands/<command>.upcast.ts`: one function per schema version the
+ * command's payload has had, oldest first, the last one producing the payload the command takes
+ * today, as its caller gives it. A command with `n` upcasts is scheduled with `schemaVersion`
+ * `n + 1`, and a scheduled command stored with version `v` is passed through the upcasts from
+ * index `v - 1` on before it runs.
+ *
+ * Declare the export with `satisfies Command.Upcasts` or `as const`: annotating it with this type
+ * hides the individual links, so the generated check refuses it.
+ */
+export type CommandUpcasts<Final> = readonly [
+  ...CommandUpcast<never, unknown>[],
+  CommandUpcast<never, Final>,
+];
+
+/**
+ * A `commands/<command>.upcast.ts` module: the command's schema history, `upcasts`, the names it
+ * was stored under before, `formerly`, oldest first, or both. Commands scheduled under a former
+ * name run as this one, through `upcasts` from the version they were stored in, which counts on
+ * across a rename.
+ */
+export type CommandUpcastsModule =
+  | { readonly upcasts: CommandUpcasts<unknown>; readonly formerly?: readonly string[] }
+  | { readonly upcasts?: undefined; readonly formerly: readonly string[] };
+
+// How a chain's errors name what it upcasts, the type its upcasts are declared against and the
+// context each link is given.
 interface ChainWords {
   readonly event: {
     readonly carried: "payload";
     readonly current: "the event's current payload";
     readonly empty: "an event that never changed has no upcast module";
     readonly declared: "Event.Upcasts";
+    readonly context: "an UpcastContext";
   };
   readonly state: {
     readonly carried: "state";
     readonly current: "the process's current state";
     readonly empty: "a process state that never changed has no state.upcast.ts";
     readonly declared: "Process.StateUpcasts";
+    readonly context: "an UpcastContext";
   };
+  readonly command: {
+    readonly carried: "payload";
+    readonly current: "the command's current payload";
+    readonly empty: "a command that never changed has no upcast module";
+    readonly declared: "Command.Upcasts";
+    readonly context: "a CommandUpcastContext";
+  };
+}
+
+interface ChainContexts {
+  readonly event: UpcastContext;
+  readonly state: UpcastContext;
+  readonly command: CommandUpcastContext;
 }
 
 type ChainOf = keyof ChainWords;
@@ -90,7 +156,7 @@ type LinkCheck<
   Of extends ChainOf,
 > = Links extends readonly [infer Link, ...infer Rest]
   ? Link extends (...args: infer Args) => infer Result
-    ? Link extends Upcast<never, unknown>
+    ? Link extends (payload: never, context: ChainContexts[Of]) => unknown
       ? Index extends readonly []
         ? NextLink<Rest, Payload, Result, Index, Of>
         : Args extends readonly []
@@ -98,7 +164,7 @@ type LinkCheck<
           : [Previous] extends [Args[0]]
             ? NextLink<Rest, Payload, Result, Index, Of>
             : UpcastsError<`upcasts[${Index["length"]}] does not accept what the previous upcast returns`>
-      : UpcastsError<`upcasts[${Index["length"]}] asks for more than an upcast is given: the ${ChainWords[Of]["carried"]} and an UpcastContext`>
+      : UpcastsError<`upcasts[${Index["length"]}] asks for more than an upcast is given: the ${ChainWords[Of]["carried"]} and ${ChainWords[Of]["context"]}`>
     : UpcastsError<`upcasts[${Index["length"]}] is not a function`>
   : true;
 
@@ -114,7 +180,7 @@ type NextLink<
     : UpcastsError<`the last upcast does not return ${ChainWords[Of]["current"]}`>
   : LinkCheck<Rest, Payload, Result, [...Index, unknown], Of>;
 
-// What `UpcastsCheck` and `StateUpcastsCheck` hold `upcasts` to: the chain itself when every link
+// What `UpcastsCheck`, `StateUpcastsCheck` and `CommandUpcastsCheck` hold `upcasts` to: the chain itself when every link
 // fits, else the error.
 export type ChainCheck<Links, Payload, Of extends ChainOf = "event"> = Links extends readonly []
   ? UpcastsError<`upcasts is empty: ${ChainWords[Of]["empty"]}`>
@@ -184,4 +250,17 @@ export type StateUpcastsCheck<
   State,
   Module extends ExpectedModule<State, Module, "state", Deadline> & { readonly upcasts: unknown },
   Deadline extends string = never,
+> = Module;
+
+/**
+ * Checks a `commands/<command>.upcast.ts` module link by link, as `UpcastsCheck` does an event's:
+ * each upcast must take no more than the payload and a `CommandUpcastContext`, each after the first
+ * must accept what the one before returns, the last must return the command's current `Payload`
+ * as its caller gives it, and `upcasts` must be a tuple (declare it with
+ * `satisfies Command.Upcasts` or `as const`). The generated `+types` file already uses it for
+ * every command whose upcast module exports `upcasts`.
+ */
+export type CommandUpcastsCheck<
+  Payload,
+  Module extends ExpectedModule<Payload, Module, "command"> & { readonly upcasts: unknown },
 > = Module;

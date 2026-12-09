@@ -93,6 +93,42 @@ describe("resolveLineages", () => {
     });
   });
 
+  it("keeps the lineages of commands, one scope across the app, apart from those of events of the same names", () => {
+    const command = (head: string, formerly: readonly string[] = []): DeclaredLineage => ({
+      kind: "command",
+      scope: "",
+      names: [
+        { name: head, role: "current" },
+        ...formerly.map((name) => ({ name, role: "former" as const })),
+      ],
+    });
+    const asCommand = { kind: "command", scope: "" };
+    // The event `PayOrder`, and the command `PayOrder`, renamed `SettleOrder`.
+    const stored = [
+      row("PayOrder", "PayOrder", "current"),
+      row("PayOrder", "PayOrder", "former", asCommand),
+      row("SettleOrder", "PayOrder", "current", asCommand),
+    ];
+    expect(resolve([declared("PayOrder"), command("SettleOrder", ["PayOrder"])], stored)).toEqual({
+      identities: ["PayOrder", "PayOrder"],
+      conflicts: [],
+      changes: [],
+    });
+    expect(
+      resolve([declared("PayOrder"), command("SettleOrder"), command("PayOrder")], stored)
+        .conflicts,
+    ).toEqual([
+      {
+        kind: "command",
+        scope: "",
+        head: "SettleOrder",
+        conflict: "split",
+        heads: ["PayOrder", "SettleOrder"],
+        names: ["PayOrder", "SettleOrder"],
+      },
+    ]);
+  });
+
   it("refuses two lineages that hold names of one the store recorded, as when a former name is taken out of formerly and declared anew", () => {
     const stored = [row("X", "X", "former"), row("Y", "X", "current")];
     const resolved = resolve([declared("Y"), declared("X")], stored);

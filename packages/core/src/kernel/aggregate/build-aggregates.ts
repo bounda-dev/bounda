@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ResolvedConfig } from "../../config/types.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { createEventBuilders } from "../../modules/event.ts";
-import { lineageOf } from "../../modules/lineage.ts";
+import { formerlyOf, lineageOf } from "../../modules/lineage.ts";
 import { capitalize } from "../../modules/naming.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import { notPersonal, person, personal } from "../../modules/personal.ts";
@@ -16,6 +16,7 @@ import type {
   AggregateRuntime,
   AggregateSnapshotRuntime,
   AggregatesRuntime,
+  CommandOf,
   CommandRuntime,
   EventRuntime,
 } from "./runtime.ts";
@@ -64,15 +65,22 @@ const buildCommands = (name: string, entry: AggregateEntry): Record<string, Comm
     Object.entries(entry.commands).map(([key, command]) => {
       const path = `aggregates.${name}.commands.${key}`;
       const schema = compileSchema(command.module.payload, path);
+      const upcasts = command.upcasts?.upcasts ?? [];
+      const formerly = formerlyOf(command.upcasts);
+      const type = capitalize(key);
       return [
         key,
         {
           key,
-          type: capitalize(key),
+          type,
           schema,
           handler: command.module.handler as CommandRuntime["handler"],
           rejections: (command.module.rejections ?? null) as CommandRuntime["rejections"],
           personal: personalMarksOf({ schema, path }),
+          upcasts,
+          schemaVersion: upcasts.length + 1,
+          formerly,
+          identity: formerly[0] ?? type,
         },
       ];
     }),
@@ -146,17 +154,20 @@ export interface BuildAggregatesFunction {
   (args: BuildAggregatesArgs): AggregatesRuntime;
 }
 
+export interface IndexCommandsFunction {
+  (
+    byName: AggregatesRuntime["byName"],
+  ): Pick<AggregatesRuntime, "commandsByType" | "commandLineage">;
+}
+
 /**
- * Command type names must be unique across aggregates, since `app.commands` is one flat namespace.
+ * The aggregates' commands by type and by every name they may be stored under, a current name
+ * winning over a former one, which `validateRegistry` refuses anyway. Command type names must be
+ * unique across aggregates, since `app.commands` is one flat namespace.
  */
-export const buildAggregates: BuildAggregatesFunction = ({ registry, ports, config }) => {
-  const byName = Object.fromEntries(
-    Object.entries(registry.aggregates).map(([name, entry]) => [
-      name,
-      buildAggregate(name, entry, ports[name] ?? {}, config),
-    ]),
-  );
-  const commandsByType: Record<string, AggregatesRuntime["commandsByType"][string]> = {};
+export const indexCommands: IndexCommandsFunction = (byName) => {
+  const commandsByType: Record<string, CommandOf> = {};
+  const commandLineage = new Map<string, CommandOf>();
   for (const aggregate of Object.values(byName)) {
     for (const command of Object.values(aggregate.commands)) {
       const existing = commandsByType[command.type];
@@ -166,11 +177,23 @@ export const buildAggregates: BuildAggregatesFunction = ({ registry, ports, conf
         );
       }
       commandsByType[command.type] = { aggregate, command };
+      for (const name of command.formerly) commandLineage.set(name, { aggregate, command });
     }
   }
+  for (const [type, of] of Object.entries(commandsByType)) commandLineage.set(type, of);
+  return { commandsByType, commandLineage };
+};
+
+export const buildAggregates: BuildAggregatesFunction = ({ registry, ports, config }) => {
+  const byName = Object.fromEntries(
+    Object.entries(registry.aggregates).map(([name, entry]) => [
+      name,
+      buildAggregate(name, entry, ports[name] ?? {}, config),
+    ]),
+  );
   return {
     byName,
-    commandsByType,
+    ...indexCommands(byName),
     storedMarks: NO_STORED_MARKS,
     categories: new Set(categoryNamesOf(registry)),
   };
