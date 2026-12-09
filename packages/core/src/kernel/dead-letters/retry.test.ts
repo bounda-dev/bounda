@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { NewDeadLetter, StoredDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
-import { testDeadLetter } from "../../adapter/testing/fixtures.ts";
+import { testDeadLetter, testSealedValue } from "../../adapter/testing/fixtures.ts";
 import {
   CommandAheadError,
   DeadLetterNotRetriableError,
@@ -63,6 +63,21 @@ describe("the retry of a scheduled command's dead letter", () => {
     expect(payOrderUpcasts).toEqual([
       { type: "SettleOrder", aggregateId: "o-1", timestamp: "2026-01-01T00:00:00.000Z" },
     ]);
+  });
+
+  it("refuses, under the command's current name, one filed under a former name whose person was forgotten since", async () => {
+    const harness = await createReactiveHarness({ registry: renamedCommandRegistry });
+    const letter = await filed(harness, "SettleOrder", {
+      orderId: "o-1",
+      total: testSealedValue("c-1", "1"),
+    });
+    await expect(harness.retries.retry(letter)).rejects.toThrow(
+      new DeadLetterNotRetriableError(
+        'Command "PayOrder" holds personal data of a person forgotten since',
+      ),
+    );
+    expect(paidOrders).toEqual([]);
+    expect(await statusOf(harness, letter)).toBe("failed");
   });
 
   it("rejects, leaving the letter failed, one newer code scheduled: in a version past its own or under a name it recorded", async () => {

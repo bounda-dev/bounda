@@ -224,7 +224,7 @@ export const createDeadLetterRetry: CreateDeadLetterRetryFunction = ({
     if (forgotten) {
       throw runtimeText(
         new DeadLetterNotRetriableError(
-          `Command "${letter.eventType}" holds personal data of a person forgotten since`,
+          `Command "${of.command.type}" holds personal data of a person forgotten since`,
         ),
       );
     }
