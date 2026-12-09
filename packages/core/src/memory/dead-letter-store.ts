@@ -102,7 +102,16 @@ export const createKeptDeadLetterStore: CreateKeptDeadLetterStoreFunction = ({ r
     },
     reseal: async (
       id,
-      { person, statePerson, readPersons, errorMessage, errorStack, payload, persons },
+      {
+        person,
+        statePerson,
+        readPersons,
+        errorMessage,
+        errorStack,
+        payload,
+        persons,
+        schemaVersion,
+      },
     ) => {
       const existing = letters.get(id);
       if (existing === undefined) return;
@@ -125,6 +134,7 @@ export const createKeptDeadLetterStore: CreateKeptDeadLetterStoreFunction = ({ r
           ...(errorStack === undefined ? {} : { errorStack }),
           ...(payload === undefined ? {} : { payload }),
           ...(persons === undefined ? {} : { persons }),
+          ...(schemaVersion === undefined ? {} : { schemaVersion }),
         }),
       );
     },

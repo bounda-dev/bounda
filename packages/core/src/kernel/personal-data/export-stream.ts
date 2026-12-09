@@ -13,6 +13,12 @@ import {
 import { outcomeUnderCurrentNames } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
+import {
+  letterCommandOf,
+  type StoredCommand,
+  type StoredCommands,
+  scheduledCommandOf,
+} from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
@@ -30,6 +36,7 @@ import { recipientsOf } from "../recipients/listing.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { openAnswer } from "./answers.ts";
 import type { PersonalCategories } from "./categories.ts";
+import { commandAsHeld } from "./command-shapes.ts";
 import { openCommandPayload, sealedKeys } from "./commands.ts";
 import { type OpenTextFunction, openTextWith, textPersons } from "./errors.ts";
 import { type Envelopes, envelopesIn, openedUnder, redactedIn } from "./event-store.ts";
@@ -66,6 +73,11 @@ export interface StreamPersonalDataArgs {
    */
   readonly storage: AppStorage;
   readonly aggregates: AggregatesRuntime;
+  /**
+   * What tells a scheduled command, or its letter, that newer code scheduled, which fails the
+   * export whole.
+   */
+  readonly storedCommands: StoredCommands;
   readonly failureUnderCurrentName: (
     failure: StoredSubscriberFailure,
   ) => Promise<StoredSubscriberFailure>;
@@ -124,6 +136,8 @@ interface Marked {
   readonly categories: ExportedCategories;
 }
 
+const NOTHING_MARKED: Marked = { data: {}, categories: {} };
+
 export const WITHHELD_FOR_OTHERS = { reason: "rights-of-others", article: "15(4)" } as const;
 
 export const TEXT_FIELDS = ["errorMessage", "errorStack"] as const;
@@ -131,7 +145,7 @@ export const TEXT_FIELDS = ["errorMessage", "errorStack"] as const;
 export const ANSWER_FIELDS = ["idempotencyKey", "outcome"] as const;
 
 const markedFields = (marks: PersonalMarks | null, payload: unknown): Marked => {
-  if (marks === null || !isRecord(payload)) return { data: {}, categories: {} };
+  if (marks === null || !isRecord(payload)) return NOTHING_MARKED;
   const fields = marks.fields.filter((field) => payload[field] !== undefined);
   return {
     data: Object.fromEntries(fields.map((field) => [field, payload[field]])),
@@ -298,6 +312,7 @@ async function* exportedRedactions(
 export const streamPersonalData: StreamPersonalDataFunction = async ({
   storage,
   aggregates: started,
+  storedCommands,
   failureUnderCurrentName,
   processes,
   readModels,
@@ -381,16 +396,23 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       personId,
     );
   };
-  const commandMarks = (type: string): PersonalMarks | null =>
-    aggregates.commandsByType[type]?.command.personal ?? null;
-  // Each key read once a page, and let go with it.
+  // Each key read once a page, and let go with it. A stored command's data is read in the shape
+  // its command takes now; one newer code stored fails the export whole.
   const opener = () => {
     const keyOf = sealedKeys(storage.personalKeys);
     return {
       openText: openTextWith(keyOf),
-      openedData: async (type: string, payload: unknown): Promise<Marked> => {
+      openedData: async (
+        stored: StoredCommand,
+        payload: unknown,
+      ): Promise<{ readonly type: string; readonly data: Marked }> => {
+        const of = await storedCommands.of(stored);
         const opened = await openCommandPayload({ payload, keys: storage.personalKeys, keyOf });
-        return heldFields(commandMarks(type), opened.payload, opened.envelopes, personId);
+        const held = commandAsHeld({ of, stored, ...opened, person: personId });
+        return {
+          type: of?.command.type ?? stored.type,
+          data: heldFields(held.marks, held.payload, held.envelopes, personId),
+        };
       },
     };
   };
@@ -452,11 +474,14 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
     const sealedUnder = textPersons(letter);
     const theirs = sealedUnder.includes(personId);
     const text = theirs ? await exportedText(openText, sealedUnder, letter) : null;
-    const data = await openedData(letter.eventType, letter.payload);
+    const { type, data } =
+      letter.kind === "scheduled"
+        ? await openedData(letterCommandOf(letter), letter.payload)
+        : { type: letter.handler, data: NOTHING_MARKED };
     return {
       id: letter.id,
       kind: letter.kind,
-      handler: letter.handler,
+      handler: type,
       ...text?.values,
       ...data,
       restricted: [
@@ -513,12 +538,12 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       (entries) => {
         const { openedData } = opener();
         return built(entries, async (entry) => {
-          const data = await openedData(entry.command.type, entry.command.payload);
+          const { type, data } = await openedData(scheduledCommandOf(entry), entry.command.payload);
           return {
             kind: "scheduledCommand",
             scheduledCommand: {
               commandId: scheduledCommandId(entry.dedupeKey) ?? entry.dedupeKey,
-              type: entry.command.type,
+              type,
               executeAt: entry.executeAt,
               ...(entry.scheduledAt === undefined ? {} : { scheduledAt: entry.scheduledAt }),
               ...data,

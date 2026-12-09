@@ -50,9 +50,19 @@ export interface PortModel extends ModuleRef {
   readonly returns: boolean;
 }
 
+// A command's `commands/<command>.upcast.ts`.
+export interface CommandUpcastModel extends ModuleRef {
+  // Whether it exports `upcasts`: one that only renames its command exports `formerly` alone.
+  readonly chain: boolean;
+  // The types the command was stored under before, oldest first; empty without `formerly`, since an
+  // empty one is refused.
+  readonly formerly: readonly string[];
+}
+
 export interface CommandModel extends ModuleRef {
   readonly key: string;
   readonly typeName: string;
+  readonly upcasts: CommandUpcastModel | null;
 }
 
 export interface PolicyModel extends ModuleRef {

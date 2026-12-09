@@ -30,7 +30,7 @@ export interface CreatePostgresqlDeadLetterStoreFunction {
 }
 
 const COLUMNS =
-  '"id", "kind", "handler", "event_id", "event_type", "aggregate_type", "aggregate_id", "person", "error_type", "error_name", "error_code", "error_message", "error_stack", "attempts", "first_failed_at", "last_failed_at", "status", "resolved_at", "payload", "persons", "state_person", "read_persons", "instance_id"';
+  '"id", "kind", "handler", "event_id", "event_type", "aggregate_type", "aggregate_id", "person", "error_type", "error_name", "error_code", "error_message", "error_stack", "attempts", "first_failed_at", "last_failed_at", "status", "resolved_at", "payload", "persons", "state_person", "read_persons", "instance_id", "schema_version", "scheduled_at"';
 
 const toLetter = (row: Record<string, unknown>): StoredDeadLetter => ({
   id: String(row.id),
@@ -65,6 +65,12 @@ const toLetter = (row: Record<string, unknown>): StoredDeadLetter => ({
     ? {}
     : { resolvedAt: String(row.resolved_at) }),
   ...(row.payload === null || row.payload === undefined ? {} : { payload: row.payload }),
+  ...(row.schema_version === null || row.schema_version === undefined
+    ? {}
+    : { schemaVersion: Number(row.schema_version) }),
+  ...(row.scheduled_at === null || row.scheduled_at === undefined
+    ? {}
+    : { scheduledAt: String(row.scheduled_at) }),
   ...((row.persons as KeyedPerson[]).length === 0 ? {} : { persons: row.persons as KeyedPerson[] }),
 });
 
@@ -108,7 +114,7 @@ export const createPostgresqlDeadLetterStore: CreatePostgresqlDeadLetterStoreFun
   return {
     add: async (letter) => {
       await db.run(
-        `INSERT INTO ${table} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'failed', NULL, $17, $18, $19, $20, $21) ON CONFLICT ("id") DO NOTHING`,
+        `INSERT INTO ${table} (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'failed', NULL, $17, $18, $19, $20, $21, $22, $23) ON CONFLICT ("id") DO NOTHING`,
         [
           letter.id,
           letter.kind,
@@ -131,6 +137,8 @@ export const createPostgresqlDeadLetterStore: CreatePostgresqlDeadLetterStoreFun
           letter.statePerson ?? null,
           postgresqlDialect.encode("json", letter.readPersons ?? []),
           letter.instanceId ?? null,
+          letter.schemaVersion ?? null,
+          letter.scheduledAt ?? null,
         ],
       );
       return (await get(letter.id)) as StoredDeadLetter;
@@ -169,10 +177,19 @@ export const createPostgresqlDeadLetterStore: CreatePostgresqlDeadLetterStoreFun
     remove: (id) => db.run(`DELETE FROM ${table} WHERE "id" = $1`, [id]),
     reseal: (
       id,
-      { person, statePerson, readPersons, errorMessage, errorStack, payload, persons },
+      {
+        person,
+        statePerson,
+        readPersons,
+        errorMessage,
+        errorStack,
+        payload,
+        persons,
+        schemaVersion,
+      },
     ) =>
       db.run(
-        `UPDATE ${table} SET "person" = $1, "error_message" = $2, "error_stack" = $3, "payload" = $4, "persons" = $5, "state_person" = $7, "read_persons" = $8 WHERE "id" = $6`,
+        `UPDATE ${table} SET "person" = $1, "error_message" = $2, "error_stack" = $3, "payload" = $4, "persons" = $5, "state_person" = $7, "read_persons" = $8, "schema_version" = COALESCE($9::integer, "schema_version") WHERE "id" = $6`,
         [
           person,
           encodeErrorText(errorMessage),
@@ -182,6 +199,7 @@ export const createPostgresqlDeadLetterStore: CreatePostgresqlDeadLetterStoreFun
           id,
           statePerson ?? null,
           postgresqlDialect.encode("json", readPersons ?? []),
+          schemaVersion ?? null,
         ],
       ),
     listByPerson: async ({ person, after, limit }) =>

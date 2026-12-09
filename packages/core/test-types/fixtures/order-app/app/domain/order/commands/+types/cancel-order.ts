@@ -18,4 +18,5 @@ export declare namespace Command {
     generated.OrderPorts,
     core.RejectionCodeOf<Module>
   >;
+  type Upcasts = core.CommandUpcasts<core.PayloadInputOf<Module>>;
 }

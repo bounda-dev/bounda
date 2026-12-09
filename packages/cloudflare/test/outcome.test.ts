@@ -1,5 +1,6 @@
 import {
   CategoryAheadError,
+  CommandAheadError,
   DomainError,
   ForgetLedgerUnavailableError,
   NotFoundError,
@@ -174,6 +175,28 @@ describe("refused", () => {
       code: "NOT_FOUND",
       message: "Gone",
       aheadCategory: "health",
+    });
+    expect(other.constructor).toBe(Error);
+  });
+
+  it("throws a scheduled command newer code wrote again as the CommandAheadError it was", async () => {
+    const command = { command: "PayOrder", schemaVersion: 3, known: 2 };
+    const outcome = await settle(() => Promise.reject(new CommandAheadError(command)));
+    expect(outcome).toMatchObject({
+      ok: false,
+      refusal: { code: "SCHEMA_AHEAD", aheadCommand: command },
+    });
+    const error = refused((outcome as { readonly refusal: RpcRefusal }).refusal);
+    expect(error).toBeInstanceOf(CommandAheadError);
+    expect({ ...error, message: error.message }).toStrictEqual({
+      ...new CommandAheadError(command),
+      message: new CommandAheadError(command).message,
+    });
+    const other = refused({
+      name: "NotFoundError",
+      code: "NOT_FOUND",
+      message: "Gone",
+      aheadCommand: command,
     });
     expect(other.constructor).toBe(Error);
   });

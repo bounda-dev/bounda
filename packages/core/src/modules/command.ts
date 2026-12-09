@@ -3,6 +3,7 @@ import type { DomainError } from "../contracts/errors.ts";
 import type { HandlerState } from "./aggregate.ts";
 import type { EventBuilders, EventModules } from "./event.ts";
 import type { CommandPayloadFunction } from "./payload.ts";
+import type { CommandUpcastsModule } from "./upcast.ts";
 
 export interface CommandModule {
   readonly payload?: CommandPayloadFunction;
@@ -38,6 +39,8 @@ export interface RejectFunction<Code extends string> {
 
 export interface CommandEntry {
   readonly module: CommandModule;
+  // `commands/<command>.upcast.ts`, for a command whose payload changed shape or that was renamed.
+  readonly upcasts?: CommandUpcastsModule;
 }
 
 /**

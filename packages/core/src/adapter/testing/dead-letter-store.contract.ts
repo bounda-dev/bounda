@@ -116,6 +116,37 @@ export const deadLetterStoreContract: DeadLetterStoreContractFunction = ({ creat
       expect((await store.list({ kind: "scheduled" }))[0]?.payload).toEqual(payload);
     });
 
+    it("keeps the schema version of a dropped command's payload and when it was scheduled, and none for a letter without them", async () => {
+      await store.add(
+        letter("cmd", {
+          kind: "scheduled",
+          handler: "PlaceOrder",
+          eventType: "PlaceOrder",
+          payload: { orderId: "o-1" },
+          schemaVersion: 3,
+          scheduledAt: "2026-01-01T00:00:00.000Z",
+        }),
+      );
+      await store.add(
+        letter("earlier", {
+          kind: "scheduled",
+          handler: "PlaceOrder",
+          payload: { orderId: "o-2" },
+        }),
+      );
+      expect(await store.get("cmd")).toMatchObject({
+        schemaVersion: 3,
+        scheduledAt: "2026-01-01T00:00:00.000Z",
+      });
+      expect((await store.list({ kind: "scheduled" })).map(({ id }) => id)).toEqual([
+        "cmd",
+        "earlier",
+      ]);
+      expect((await store.list({ kind: "scheduled" }))[0]).toMatchObject({ schemaVersion: 3 });
+      expect(await store.get("earlier")).not.toHaveProperty("schemaVersion");
+      expect(await store.get("earlier")).not.toHaveProperty("scheduledAt");
+    });
+
     it("hands out payloads as JSON keeps them, which changing does not change the store", async () => {
       await store.add(
         letter("cmd", {
@@ -684,6 +715,38 @@ export const deadLetterStoreContract: DeadLetterStoreContractFunction = ({ creat
       expect((await store.listByPerson({ person: "c-1" })).map(({ id }) => id)).toEqual(["p"]);
       expect((await store.forget("c-2")).map(({ id }) => id)).toEqual(["s"]);
       expect(await store.forget("c-1")).toEqual([]);
+    });
+
+    it("reseals a scheduled letter's payload in another schema version, and keeps its version when none is given", async () => {
+      await store.add(
+        letter("s", {
+          kind: "scheduled",
+          handler: "RemindCustomer",
+          payload: { mail: "a" },
+          schemaVersion: 1,
+        }),
+      );
+      await store.add(
+        letter("t", { kind: "scheduled", payload: { email: "b" }, schemaVersion: 2 }),
+      );
+      await store.reseal("s", {
+        person: "c-1",
+        errorMessage: sealed("c-1", "1"),
+        payload: { email: sealed("c-1", "1") },
+        persons: [held("c-1", "1")],
+        schemaVersion: 2,
+      });
+      await store.reseal("t", {
+        person: "c-1",
+        errorMessage: sealed("c-1", "1"),
+        payload: { email: sealed("c-1", "1") },
+        persons: [held("c-1", "1")],
+      });
+      expect(await store.get("s")).toMatchObject({
+        payload: { email: sealed("c-1", "1") },
+        schemaVersion: 2,
+      });
+      expect(await store.get("t")).toMatchObject({ schemaVersion: 2 });
     });
 
     it("reseals what a letter leaves out as none", async () => {

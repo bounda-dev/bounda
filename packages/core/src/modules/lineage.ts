@@ -1,6 +1,5 @@
 import { capitalize, toKebabCase } from "./naming.ts";
 import type { Registry } from "./registry.ts";
-import type { UpcastsModule } from "./upcast.ts";
 
 // What an event stored under a type is read as now.
 export interface EventLineage {
@@ -17,14 +16,15 @@ export interface EventLineage {
 }
 
 export interface NamesOfFunction {
-  (module: UpcastsModule | undefined): readonly string[];
+  (module: Readonly<Partial<Record<LineageExport, unknown>>> | undefined): readonly string[];
 }
 
 const namesIn = (names: unknown): readonly string[] =>
   Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
 
-// The names an `<event>.upcast.ts` module says its event was stored under before, oldest first;
-// what is not a name is left out, for `validateRegistry` to refuse.
+// The names an `<event>.upcast.ts` or a `commands/<command>.upcast.ts` module says its event or
+// command was stored under before, oldest first; what is not a name is left out, for
+// `validateRegistry` to refuse.
 export const formerlyOf: NamesOfFunction = (module) => namesIn(module?.formerly);
 
 // The names of the types an `<event>.upcast.ts` module says were merged into its event, as

@@ -26,8 +26,8 @@ interface Marked {
   readonly events?: Readonly<Record<string, PersonalMarks | null>>;
   readonly commands?: Readonly<Record<string, PersonalMarks | null>>;
   readonly process?: PersonalMarks | null;
-  // The names an event had before, oldest first, and those of the types merged into it, by its
-  // type.
+  // The names an event or a command had before, oldest first, and those of the types merged into
+  // an event, by its type.
   readonly formerly?: Readonly<Record<string, readonly string[]>>;
   readonly merged?: Readonly<Record<string, readonly string[]>>;
   readonly versions?: Readonly<Record<string, number>>;
@@ -98,7 +98,10 @@ const runtimes = ({
     }),
   );
   const commandRuntimes = Object.fromEntries(
-    Object.entries(commands).map(([type, personal]) => [type, { type, personal }]),
+    Object.entries(commands).map(([type, personal]) => [
+      type,
+      { type, personal, identity: formerly[type]?.[0] ?? type },
+    ]),
   );
   const aggregates = {
     byName: {
@@ -178,6 +181,21 @@ describe("walkFingerprint", () => {
     expect(marksFingerprint(versioned(2))).toEqual(marksFingerprint(versioned(1)));
     expect(walkFingerprint(runtimes({ events: { CustomerRegistered: null } }))).toBeNull();
     expect(walkFingerprint(versioned(3))).not.toEqual(walkFingerprint(versioned(2)));
+  });
+
+  it("names the schema version of a marked command with upcasts too, which the marks alone do not", () => {
+    const marks = { person: null, fields: ["email"], categories: {} };
+    const versioned = (schemaVersion: number) => {
+      const { aggregates, processes } = runtimes({ commands: { RemindCustomer: marks } });
+      const customer = aggregates.byName.customer as unknown as {
+        commands: Record<string, object>;
+      };
+      customer.commands.RemindCustomer = { ...customer.commands.RemindCustomer, schemaVersion };
+      return { aggregates, processes };
+    };
+    expect(walkFingerprint(versioned(1))).toEqual(marksFingerprint(versioned(1)));
+    expect(walkFingerprint(versioned(2))).not.toEqual(walkFingerprint(versioned(1)));
+    expect(marksFingerprint(versioned(2))).toEqual(marksFingerprint(versioned(1)));
   });
 
   it("names an event at its first schema version by its marks alone, as a store that recorded it holds it", () => {
@@ -283,6 +301,21 @@ describe("marksFingerprint", () => {
     });
     expect(marksFingerprint(reshaped)).toEqual(marksFingerprint(before));
     expect(walkFingerprint(reshaped)).not.toEqual(walkFingerprint(before));
+  });
+
+  it("names a renamed command as its first name, so a rename keeps the fingerprints", () => {
+    const marks: PersonalMarks = { person: null, fields: ["email"], categories: {} };
+    const before = runtimes({ commands: { RegisterCustomer: marks } });
+    const renamed = runtimes({
+      commands: { SignUpCustomer: marks },
+      formerly: { SignUpCustomer: ["RegisterCustomer"] },
+    });
+    for (const fingerprint of [marksFingerprint, walkFingerprint]) {
+      expect(fingerprint(renamed)).toEqual(fingerprint(before));
+    }
+    expect(marksFingerprint(runtimes({ commands: { SignUpCustomer: marks } }))).not.toEqual(
+      marksFingerprint(before),
+    );
   });
 
   it("is null when nothing is marked, and names each set of marks apart, whatever their order", () => {

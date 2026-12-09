@@ -84,8 +84,8 @@ const FORGET_LEDGER_LATEST = 16;
 
 // PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 17,
-  postgresql: 18,
+  sqlite: 18,
+  postgresql: 19,
 };
 
 // The storage migration that adds the counts of forgotten persons by recipient, and the one after,
@@ -117,6 +117,11 @@ const OPENINGS: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> =
 const LINEAGE: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
   sqlite: 17,
   postgresql: 18,
+};
+// The one that adds the schema version of scheduled commands and letters.
+const COMMAND_VERSIONS: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
+  sqlite: 18,
+  postgresql: 19,
 };
 
 const latestOf = (dialect: StorageSchemaContractArgs["dialect"]) => [
@@ -754,6 +759,63 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         } as const;
         await storage.eventStore.recordLineage({ names: [name] });
         expect(await storage.eventStore.lineageNames()).toEqual([name]);
+      });
+      expect(await shapeOf(target, dialect)).toEqual(shape);
+      expect((await versionsOf(target)).map(({ scope, version }) => ({ scope, version }))).toEqual(
+        latestOf(dialect),
+      );
+    });
+
+    it("adds, at its own version, the schema version of scheduled commands and letters: 1 for a command stored before, none for a letter filed before", async () => {
+      const target = await create();
+      const scheduled = {
+        command: testCommand("1"),
+        executeAt: new Date("2026-01-02T00:00:00.000Z"),
+        scheduledAt: new Date("2026-01-01T00:00:00.000Z"),
+        context: testContext,
+      };
+      const letter = {
+        ...testDeadLetter("d-1"),
+        kind: "scheduled",
+        payload: { total: 1 },
+      } as const;
+      await opened(target.adapter, async (storage) => {
+        await storage.scheduler.schedule({ ...scheduled, dedupeKey: "k-1" });
+        await storage.deadLetterStore.add(letter);
+      });
+      const shape = await shapeOf(target, dialect);
+      const table = (name: "scheduledCommands" | "deadLetters") =>
+        `"${storageTableNameFor({ prefix: target.prefix, table: name })}"`;
+      // As the version before left the tables.
+      await target.execute(
+        `ALTER TABLE ${table("scheduledCommands")} DROP COLUMN "schema_version"`,
+      );
+      await target.execute(`ALTER TABLE ${table("deadLetters")} DROP COLUMN "schema_version"`);
+      await target.execute(`ALTER TABLE ${table("deadLetters")} DROP COLUMN "scheduled_at"`);
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${COMMAND_VERSIONS[dialect]}`,
+      );
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.scheduler.get("k-1")).toMatchObject({
+          dedupeKey: "k-1",
+          schemaVersion: 1,
+        });
+        const before = await storage.deadLetterStore.get("d-1");
+        expect(before).toMatchObject({ id: "d-1", payload: { total: 1 } });
+        expect(before).not.toHaveProperty("schemaVersion");
+        expect(before).not.toHaveProperty("scheduledAt");
+        await storage.scheduler.schedule({ ...scheduled, dedupeKey: "k-2", schemaVersion: 3 });
+        expect(await storage.scheduler.get("k-2")).toMatchObject({ schemaVersion: 3 });
+        await storage.deadLetterStore.add({
+          ...letter,
+          id: "d-2",
+          schemaVersion: 3,
+          scheduledAt: "2026-01-01T00:00:00.000Z",
+        });
+        expect(await storage.deadLetterStore.get("d-2")).toMatchObject({
+          schemaVersion: 3,
+          scheduledAt: "2026-01-01T00:00:00.000Z",
+        });
       });
       expect(await shapeOf(target, dialect)).toEqual(shape);
       expect((await versionsOf(target)).map(({ scope, version }) => ({ scope, version }))).toEqual(

@@ -163,9 +163,9 @@ dead letter with `errorType: "retriable_exhausted"`.
   knows: `scope` (`storage`, `checkpoints` or `forget-ledger`), its `version`, and `supported`,
   the newest this version knows. The app does not start and nothing is written: Bounda never takes
   a schema back. Run that version or a later one, or restore a backup taken before it migrated.
-- **`SCHEMA_AHEAD`** (`SchemaAheadError`, `CategoryAheadError`; waited out, never given up). A
-  read met an event newer code wrote after the app started, in a schema version past the one this
-  code reads or of a type it has no module for
+- **`SCHEMA_AHEAD`** (`SchemaAheadError`, `CategoryAheadError`, `CommandAheadError`; waited out,
+  never given up). A read met an event newer code wrote after the app started, in a schema version
+  past the one this code reads or of a type it has no module for
   ([what the runtime checks](/guides/changing-events/#what-the-runtime-checks)), or a process's
   lifecycle event whose state is in a version past the one its
   [`state.upcast.ts`](/guides/changing-events/#a-processs-state) reaches: `SchemaAheadError`,
@@ -173,15 +173,20 @@ dead letter with `errorType: "retriable_exhausted"`.
   the version this code reads, `null` when it has no module for the type; `freezeTenant` rejects
   with it too while the forget ledger holds a redaction that names an event's fields in such a
   version ([across releases](/guides/personal-data/#redactions-across-releases)), `redaction` its
-  id, `null` otherwise, which this code leaves for newer code to apply. Or a forget would take
-  keys newer code gave in a personal-data category this code does not declare
+  id, `null` otherwise, which this code leaves for newer code to apply. Or a forget would take keys
+  newer code gave in a personal-data category this code does not declare
   ([changing a category](/guides/personal-data/#changing-a-category)): `CategoryAheadError`, with
-  `category`. A command, a forget of a person as a whole or a tenant's forget fails with it; a
-  policy, process, scheduled command, deadline or delayed policy tries again every
-  `dispatcher.backoff.baseDelay`, spending none of its attempts, and never becomes a dead letter
-  for it; the retention and the forget ledger's reconciliation hold and try again later, spending
-  none either; a projection or other subscriber stops before the event; a rebuild or an export
-  stops whole. Deploy the newer code on every instance: roll forward, never back.
+  `category`. Or a scheduled command, or its dead letter, is one newer code scheduled, in a schema
+  version past the one this code reads, or under a name this code does not declare that the store
+  records for one of its commands, or recorded after the app started: `CommandAheadError`, with
+  `command`, `schemaVersion` and `known`, `null` when this code has no command of that name;
+  `deadLetters.retry` rejects with it and leaves the letter `failed`. A command, a forget of a
+  person as a whole or a tenant's forget fails with it; a policy, process, scheduled command,
+  deadline or delayed policy tries again every `dispatcher.backoff.baseDelay`, spending none of its
+  attempts, and never becomes a dead letter for it; the retention and the forget ledger's
+  reconciliation hold and try again later, spending none either; a projection or other subscriber
+  stops before the event; a rebuild or an export stops whole. Deploy the newer code on every
+  instance: roll forward, never back.
 - **`CLAIM_LOST`** (`ClaimLostError`; handled by the runtime). A reaction's inbox claim expired and
   another instance took it over. The attempt writes nothing; the other instance's run is the one
   that counts.

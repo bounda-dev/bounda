@@ -258,9 +258,10 @@ const setsOf = async (adapter: Adapter, type = "NoteTaken") =>
     ({ marks }) => marks,
   );
 
-// The names of the customer's lineages the store recorded, `NoteTaken:current`.
+// The names of the customer's event lineages the store recorded, `NoteTaken:current`.
 const lineageOf = async (adapter: Adapter): Promise<readonly string[]> =>
   (await (await storageOf(adapter)).eventStore.lineageNames())
+    .filter(({ kind }) => kind === "event")
     .map(({ name, role }) => `${name}:${role}`)
     .sort();
 
@@ -731,7 +732,7 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
       "ReminderSent:retired",
     ]);
     expect(warnings).toEqual([
-      "the event lineages recorded since this instance started refuse its code, which records none of its own: deploy the newer code",
+      "the lineages recorded since this instance started refuse its code, which records none of its own: deploy the newer code",
     ]);
     await expect(start(adapter, "default")).rejects.toThrow(
       'customer.NoteTaken: "NoteTaken" was retired, so no event takes its name again',

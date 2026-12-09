@@ -337,6 +337,42 @@ describe("emitRegistry", () => {
     expect(typesOf(model)).not.toContain("UpcastModule");
   });
 
+  it("checks the upcast chain in the +types of a command only where its upcast module exports upcasts", () => {
+    const order = model.aggregates[0] as ProjectModel["aggregates"][number];
+    const withCommand = (chain: boolean): ProjectModel => ({
+      ...model,
+      aggregates: [
+        {
+          ...order,
+          commands: [
+            {
+              key: "payOrder",
+              typeName: "PayOrder",
+              path: "/project/app/domain/order/commands/pay-order.ts",
+              relativePath: "app/domain/order/commands/pay-order.ts",
+              upcasts: {
+                path: "/project/app/domain/order/commands/pay-order.upcast.ts",
+                relativePath: "app/domain/order/commands/pay-order.upcast.ts",
+                chain,
+                formerly: ["SettleOrder"],
+              },
+            },
+          ],
+        },
+        ...model.aggregates.slice(1),
+      ],
+    });
+    const typesOf = (project: ProjectModel) =>
+      emitProject({ model: project }).find((file) =>
+        slashed(file.path).endsWith("order/commands/+types/pay-order.ts"),
+      )?.content ?? "";
+    expect(typesOf(withCommand(true))).toContain(
+      'type UpcastModule = typeof import("../pay-order.upcast.ts");',
+    );
+    expect(typesOf(withCommand(false))).not.toContain("UpcastModule");
+    expect(typesOf(withCommand(false))).toContain("Upcasts");
+  });
+
   it("types the state's upcasts and renamed deadlines in the +types of a process's index.ts, checks them only where it has a state.upcast.ts, and lists that under stateUpcasts", () => {
     const order = model.aggregates[0] as ProjectModel["aggregates"][number];
     const followUp = order.processes[0] as ProjectModel["aggregates"][number]["processes"][number];

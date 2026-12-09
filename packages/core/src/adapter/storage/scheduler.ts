@@ -17,6 +17,11 @@ export interface ScheduledCommand {
    * for an entry stored before Bounda recorded it.
    */
   readonly scheduledAt?: string;
+  /**
+   * The schema version of the command's payload, which its upcasts bring to the current one when
+   * it runs: 1 for an entry stored before Bounda recorded it.
+   */
+  readonly schemaVersion: number;
   readonly context: CausationContext;
   readonly attempts: number;
   readonly persons?: readonly KeyedPerson[];
@@ -50,6 +55,11 @@ export interface ScheduleArgs {
    * exactly what it holds keeps the time it was first scheduled.
    */
   readonly scheduledAt: Date;
+  /**
+   * The schema version the payload is written in, part of the command: 1 when left out, as for
+   * the runtime's own commands.
+   */
+  readonly schemaVersion?: number;
   readonly context: CausationContext;
   /**
    * When the key already holds this very command with this context, leave the entry as it is,
@@ -112,6 +122,12 @@ export interface ResealScheduledArgs {
   readonly from: unknown;
   readonly payload: unknown;
   readonly persons: readonly KeyedPerson[];
+  /**
+   * For a command rewritten in its current shape: the schema version it was read in, which the
+   * entry must still hold too, and the one `payload` is written in. The entry keeps its own when
+   * left out.
+   */
+  readonly schemaVersion?: { readonly from: number; readonly to: number };
 }
 
 export interface ListScheduledArgs {
@@ -167,11 +183,11 @@ export interface Scheduler {
    */
   renew(args: RenewScheduledArgs): Promise<void>;
   /**
-   * Replaces the payload and `persons` of the command under `dedupeKey`, only while its payload is
-   * still `from`, and keeps the rest of the entry, its time, attempts, revision and claim
-   * included: the same command with its personal fields sealed, which a claim taken before it
-   * still completes. Only the runtime calls it, for commands stored before their schema marked
-   * those fields.
+   * Replaces the payload and `persons` of the command under `dedupeKey`, and its schema version
+   * when `schemaVersion` is given, only while its payload is still `from`, and keeps the rest of
+   * the entry, its time, attempts, revision and claim included: the same command with its personal
+   * fields sealed, which a claim taken before it still completes. Only the runtime calls it, for
+   * commands stored before their schema marked those fields.
    */
   reseal(args: ResealScheduledArgs): Promise<void>;
   /**

@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import {
   BOUNDA_AGGREGATE,
+  commandLineageProblems,
   formerNameProblem,
   type LineageExport,
   lineageProblems,
@@ -10,6 +11,8 @@ import {
   mergedReactionProblem,
   policyTrigger,
   RECIPIENT_HANDLERS,
+  type RefusedCommandExport,
+  refusedCommandExportProblem,
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "@bounda-dev/core";
 import {
@@ -28,6 +31,7 @@ import { readExports } from "./literal-export.ts";
 import type {
   AggregateModel,
   CommandModel,
+  CommandUpcastModel,
   EventModel,
   GenerateWarning,
   ImplementationModel,
@@ -143,6 +147,11 @@ interface Context {
    */
   readonly aggregates: ReadonlySet<string>;
   readonly warnings: GenerateWarning[];
+  /**
+   * What each command's upcast module exports as `formerly`, as written, by the module's path: the
+   * names are held to every command of the app once all are found.
+   */
+  readonly commandFormerly: Map<string, string | readonly string[]>;
 }
 
 const moduleRef = (context: Context, path: string): ModuleRef => ({
@@ -172,29 +181,6 @@ const rejectPortFile = (context: Context, path: string, name: string): boolean =
   if (!name.includes(".")) return false;
   context.problems.add(path, PORTS_HINT);
   return true;
-};
-
-const discoverCommands = async (
-  context: Context,
-  directory: string,
-): Promise<readonly CommandModel[]> => {
-  const listing = await list(directory);
-  rejectOthers(context, directory, listing);
-  for (const name of listing.directories) {
-    context.problems.add(join(directory, name), `a command is a file; ${PORTS_HINT}`);
-  }
-  const commands: CommandModel[] = [];
-  for (const name of listing.modules) {
-    const path = join(directory, `${name}.ts`);
-    if (rejectPortFile(context, path, name)) continue;
-    if (!checkName(context, path, name, "Command")) continue;
-    commands.push({
-      ...moduleRef(context, path),
-      key: keyOf(name),
-      typeName: typeNameOf(keyOf(name)),
-    });
-  }
-  return commands.sort(byKey);
 };
 
 interface PolicyFolder {
@@ -872,6 +858,85 @@ const checkLineage = (
   }
 };
 
+const REFUSED_COMMAND_EXPORTS: readonly RefusedCommandExport[] = ["merged", "retired"];
+
+// A command's `commands/<command>.upcast.ts`: its schema history, its former names as a literal,
+// or both.
+const discoverCommandUpcast = (
+  context: Context,
+  path: string,
+  text: string,
+): CommandUpcastModel | null => {
+  const exports = readExports(text);
+  if (exports.reExportsAll) {
+    context.problems.add(path, reExportProblem(`${UPCASTS_EXPORT}" and "${FORMERLY_EXPORT}`));
+    return null;
+  }
+  const refused = REFUSED_COMMAND_EXPORTS.filter((exported) => exports.names.has(exported));
+  for (const exported of refused) context.problems.add(path, refusedCommandExportProblem(exported));
+  const formerly = exports.literalOf(FORMERLY_EXPORT);
+  if (formerly.kind === "computed") {
+    context.problems.add(
+      path,
+      `export "${FORMERLY_EXPORT}" as an array of string literals, oldest first, ${LONE_CONST}, so bounda generate can read it: export const formerly = ["PlaceOrder"]`,
+    );
+  }
+  if (refused.length > 0 || formerly.kind === "computed") return null;
+  const chain = exports.names.has(UPCASTS_EXPORT);
+  if (formerly.kind === "absent" && !chain) {
+    context.problems.add(
+      path,
+      `exports neither "${UPCASTS_EXPORT}" nor "${FORMERLY_EXPORT}": an upcast module holds the command's schema history, its former names, or both`,
+    );
+    return null;
+  }
+  if (formerly.kind === "literal") context.commandFormerly.set(path, formerly.value);
+  return {
+    ...moduleRef(context, path),
+    chain,
+    // `checkCommandLineage` refuses a string.
+    formerly: formerly.kind === "literal" && Array.isArray(formerly.value) ? formerly.value : [],
+  };
+};
+
+const discoverCommands = async (
+  context: Context,
+  directory: string,
+): Promise<readonly CommandModel[]> => {
+  const listing = await list(directory);
+  rejectOthers(context, directory, listing);
+  for (const name of listing.directories) {
+    context.problems.add(join(directory, name), `a command is a file; ${PORTS_HINT}`);
+  }
+  const names = new Set(listing.modules);
+  const upcasts = new Map<string, CommandUpcastModel>();
+  for (const module of listing.modules.filter((name) => name.endsWith(UPCAST_SUFFIX))) {
+    const path = join(directory, `${module}.ts`);
+    const name = module.slice(0, -UPCAST_SUFFIX.length);
+    if (!checkName(context, path, name, "Command")) continue;
+    if (!names.has(name)) {
+      context.problems.add(path, `an upcast module needs the command ${name}.ts next to it`);
+      continue;
+    }
+    const upcast = discoverCommandUpcast(context, path, await readFile(path, "utf8"));
+    if (upcast !== null) upcasts.set(name, upcast);
+  }
+  const commands: CommandModel[] = [];
+  for (const name of listing.modules) {
+    if (name.endsWith(UPCAST_SUFFIX)) continue;
+    const path = join(directory, `${name}.ts`);
+    if (rejectPortFile(context, path, name)) continue;
+    if (!checkName(context, path, name, "Command")) continue;
+    commands.push({
+      ...moduleRef(context, path),
+      key: keyOf(name),
+      typeName: typeNameOf(keyOf(name)),
+      upcasts: upcasts.get(name) ?? null,
+    });
+  }
+  return commands.sort(byKey);
+};
+
 const discoverAggregate = async (
   context: Context,
   directory: string,
@@ -1291,6 +1356,28 @@ const checkTypeNames = (
   }
 };
 
+// Holds the former names of the app's commands to boot's rules, in the order the registry lists
+// them: by aggregate, then by key.
+const checkCommandLineage = (context: Context, aggregates: readonly AggregateModel[]): void => {
+  const paths = new Map<string, string>();
+  const commands = aggregates.flatMap((aggregate) =>
+    aggregate.commands.map((command) => {
+      const at = JSON.stringify([aggregate.name, command.key]);
+      if (command.upcasts !== null) paths.set(at, command.upcasts.path);
+      return {
+        aggregate: aggregate.name,
+        key: command.key,
+        formerly:
+          command.upcasts === null ? undefined : context.commandFormerly.get(command.upcasts.path),
+      };
+    }),
+  );
+  for (const { aggregate, key, message } of commandLineageProblems({ commands })) {
+    // Only a module that exports `formerly` has a problem with it.
+    context.problems.add(paths.get(JSON.stringify([aggregate, key])) as string, message);
+  }
+};
+
 const checkUniqueNames = (
   context: Context,
   aggregates: readonly AggregateModel[],
@@ -1313,6 +1400,7 @@ const checkUniqueNames = (
   for (const aggregate of aggregates) {
     for (const command of aggregate.commands) claim(command.key, command.path, "command");
   }
+  checkCommandLineage(context, aggregates);
   for (const readModel of readModels) {
     for (const query of readModel.queries) claim(query.key, query.path, "query");
   }
@@ -1556,8 +1644,8 @@ export const AUDIT_FILE = "bounda.audit.ts";
 export const PERSONAL_DATA_FILE = "bounda.personal-data.ts";
 
 // No module is imported: the only text read is what the modules at an aggregate's or a read
-// model's root export, the `formerly` and `merged` of an upcast module and the `on` of a policy or
-// a projection, as literals, and the interface a port declares.
+// model's root export, the `formerly` and `merged` of an upcast module, an event's or a command's,
+// and the `on` of a policy or a projection, as literals, and the interface a port declares.
 export const discoverProject: DiscoverProjectFunction = async ({ root, appDir = "app" }) => {
   const problems = createProblemCollector();
   const app = join(root, appDir);
@@ -1573,6 +1661,7 @@ export const discoverProject: DiscoverProjectFunction = async ({ root, appDir = 
     root,
     problems,
     warnings: [],
+    commandFormerly: new Map(),
     aggregates: new Set(
       (await exists(domain)) ? (await list(domain)).directories.map((name) => keyOf(name)) : [],
     ),

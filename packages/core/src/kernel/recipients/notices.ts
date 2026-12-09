@@ -130,7 +130,7 @@ export interface CreateRecipientNoticesArgs {
   readonly recipients: RecipientsRuntime;
   // Whose lineage names the types a `PersonalDataRedacted` copied as they read now: notices read
   // the store as written, which leaves payloads as stored.
-  readonly aggregates: Pick<AggregatesRuntime, "byName">;
+  readonly aggregates: Pick<AggregatesRuntime, "byName" | "commandLineage">;
   readonly storage: Pick<AppStorage, "eventStore" | "recipients" | "personalKeys">;
   /**
    * What the port's calls return of whom: read as the notice's, and never refused, since telling
@@ -206,7 +206,7 @@ const disclosedTo = (
 // The event as a recipient's handler is told of it: what it copied of the app's types handed out as
 // every event of the app reads.
 const handedOutEvent = (
-  aggregates: Pick<AggregatesRuntime, "byName">,
+  aggregates: Pick<AggregatesRuntime, "byName" | "commandLineage">,
   event: StoredEvent,
 ): StoredEvent => {
   const payload = handedOutPayload(event, { aggregates });

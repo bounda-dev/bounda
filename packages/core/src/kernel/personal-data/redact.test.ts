@@ -43,6 +43,7 @@ const aggregates = {
     },
   },
   commandsByType: {},
+  commandLineage: new Map(),
   storedMarks: NO_STORED_MARKS,
   categories: new Set(["default"]),
 } as unknown as AggregatesRuntime;
@@ -310,6 +311,7 @@ describe("redact", () => {
           } satisfies RedactionScrubPayload,
         },
         executeAt: at.toISOString(),
+        schemaVersion: 1,
         context: startedBy("c", undefined),
         attempts: 0,
       },

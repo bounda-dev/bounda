@@ -7,6 +7,8 @@ import {
   type LineageConflict,
   resolveLineages,
 } from "../shared/stored-lineages.ts";
+import { indexCommands } from "./build-aggregates.ts";
+import { COMMAND_LINEAGE, commandProblemOf, declaredCommandsOf } from "./command-lineage.ts";
 import type { AggregateRuntime, AggregatesRuntime } from "./runtime.ts";
 
 // What the names of an event type's lineage are recorded as, scoped by their aggregate.
@@ -76,13 +78,17 @@ export interface StoredLineageOfArgs {
 export interface StoredLineage {
   /**
    * With the identity the store recorded for each event's lineage, which every mark and walk of it
-   * is keyed by.
+   * is keyed by, and for each command's.
    */
   readonly aggregates: AggregatesRuntime;
   /**
-   * What refuses the start, as `checkStoredTypes` lists it.
+   * What of the events' lineages refuses the start, as `checkStoredTypes` lists it.
    */
   readonly problems: readonly string[];
+  /**
+   * What of the commands' lineages refuses the start, as `checkStoredCommands` lists it.
+   */
+  readonly commandProblems: readonly string[];
   /**
    * What a start that passes records: none when the store holds the lineages as declared.
    */
@@ -94,16 +100,18 @@ export interface StoredLineageOfFunction {
 }
 
 /**
- * The lineages of the aggregates' events against those the store recorded: the identity each keeps
- * across renames, retirements and merges, what of them the store refuses, and what to record. The
- * aggregates as given when no identity differs, as on a store that recorded none.
+ * The lineages of the aggregates' events and commands against those the store recorded: the
+ * identity each keeps across renames, retirements and merges, what of them the store refuses, and
+ * what to record. The aggregates as given when no identity differs, as on a store that recorded
+ * none.
  */
 export const storedLineageOf: StoredLineageOfFunction = ({ aggregates, names }) => {
   const declared = Object.values(aggregates.byName).flatMap((aggregate) =>
     declaredOf(aggregate).map((lineage) => ({ aggregate: aggregate.name, lineage })),
   );
+  const commands = declaredCommandsOf(aggregates);
   const { identities, conflicts, changes } = resolveLineages({
-    declared: declared.map(({ lineage }) => lineage),
+    declared: [...declared.map(({ lineage }) => lineage), ...commands],
     stored: names,
   });
   const identityOf = new Map(
@@ -112,13 +120,26 @@ export const storedLineageOf: StoredLineageOfFunction = ({ aggregates, names }) 
       identities[index],
     ]),
   );
-  const problems = conflicts.map(problemOf).sort(codePointOrder);
-  const changed = Object.values(aggregates.byName).some((aggregate) =>
-    [...aggregate.lineage.values()].some(
-      (of) => identityOf.get(JSON.stringify([aggregate.name, of.type])) !== of.identity,
-    ),
+  const commandIdentityOf = new Map(
+    commands.map((lineage, index) => [lineage.names[0]?.name, identities[declared.length + index]]),
   );
-  if (!changed) return { aggregates, problems, changes };
+  const problemsOf = (kind: string, of: (conflict: LineageConflict) => string) =>
+    conflicts
+      .filter((conflict) => conflict.kind === kind)
+      .map(of)
+      .sort(codePointOrder);
+  const problems = problemsOf(EVENT_LINEAGE, problemOf);
+  const commandProblems = problemsOf(COMMAND_LINEAGE, commandProblemOf);
+  const changed =
+    Object.values(aggregates.byName).some((aggregate) =>
+      [...aggregate.lineage.values()].some(
+        (of) => identityOf.get(JSON.stringify([aggregate.name, of.type])) !== of.identity,
+      ),
+    ) ||
+    Object.values(aggregates.commandsByType).some(
+      ({ command }) => commandIdentityOf.get(command.type) !== command.identity,
+    );
+  if (!changed) return { aggregates, problems, commandProblems, changes };
   const byName = Object.fromEntries(
     Object.values(aggregates.byName).map((aggregate) => [
       aggregate.name,
@@ -133,48 +154,48 @@ export const storedLineageOf: StoredLineageOfFunction = ({ aggregates, names }) 
             },
           ]),
         ),
+        commands: Object.fromEntries(
+          Object.entries(aggregate.commands).map(([key, command]) => [
+            key,
+            { ...command, identity: commandIdentityOf.get(command.type) ?? command.identity },
+          ]),
+        ),
       },
     ]),
   );
   return {
-    aggregates: {
-      ...aggregates,
-      byName,
-      commandsByType: Object.fromEntries(
-        Object.entries(aggregates.commandsByType).map(([type, { aggregate, command }]) => [
-          type,
-          { aggregate: byName[aggregate.name] ?? aggregate, command },
-        ]),
-      ),
-    },
+    aggregates: { ...aggregates, byName, ...indexCommands(byName) },
     problems,
+    commandProblems,
     changes,
   };
 };
 
-export interface RecordEventLineagesArgs {
+export interface RecordLineagesArgs {
   readonly eventStore: Pick<EventStore, "lineageNames" | "recordLineage">;
   readonly aggregates: AggregatesRuntime;
   readonly logger: Logger;
 }
 
-export interface RecordEventLineagesFunction {
-  (args: RecordEventLineagesArgs): Promise<void>;
+export interface RecordLineagesFunction {
+  (args: RecordLineagesArgs): Promise<void>;
 }
 
-// What a start records of its events' lineages, from the store read again: another start may have
-// recorded since this one read it, a frozen tenant's long before the thaw, and what refuses this
-// code stays as recorded, or a new event could take a name a retirement or a rename left.
-export const recordEventLineages: RecordEventLineagesFunction = async ({
+// What a start records of its events' and commands' lineages, from the store read again: another
+// start may have recorded since this one read it, a frozen tenant's long before the thaw, and what
+// refuses this code stays as recorded, or a new event or command could take a name a retirement
+// or a rename left.
+export const recordLineages: RecordLineagesFunction = async ({
   eventStore,
   aggregates,
   logger,
 }) => {
   const now = storedLineageOf({ aggregates, names: await eventStore.lineageNames() });
-  if (now.problems.length > 0) {
+  const problems = [...now.problems, ...now.commandProblems];
+  if (problems.length > 0) {
     logger.warn(
-      "the event lineages recorded since this instance started refuse its code, which records none of its own: deploy the newer code",
-      { problems: now.problems },
+      "the lineages recorded since this instance started refuse its code, which records none of its own: deploy the newer code",
+      { problems },
     );
     return;
   }

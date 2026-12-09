@@ -211,7 +211,9 @@ const leadingTablesStatements = (tables: StorageTables): readonly string[] => [
     "persons" jsonb NOT NULL DEFAULT '[]',
     "state_person" text,
     "read_persons" jsonb NOT NULL DEFAULT '[]',
-    "instance_id" text
+    "instance_id" text,
+    "schema_version" integer,
+    "scheduled_at" text
   )`,
   `CREATE INDEX IF NOT EXISTS ${indexName(tables.deadLetters, "listing")} ON ${tables.deadLetters} ("status", "first_failed_at", "id")`,
   `CREATE INDEX IF NOT EXISTS ${indexName(tables.deadLetters, "person")} ON ${tables.deadLetters} ("person")`,
@@ -231,7 +233,8 @@ const leadingTablesStatements = (tables: StorageTables): readonly string[] => [
     "revision" integer NOT NULL DEFAULT 0,
     "claim_id" text,
     "persons" jsonb NOT NULL DEFAULT '[]',
-    "scheduled_at" text
+    "scheduled_at" text,
+    "schema_version" integer NOT NULL DEFAULT 1
   )`,
   `CREATE INDEX IF NOT EXISTS ${indexName(tables.scheduledCommands, "execute_at")} ON ${tables.scheduledCommands} ("execute_at")`,
   `CREATE INDEX IF NOT EXISTS ${indexName(tables.scheduledCommands, "unclaimed")} ON ${tables.scheduledCommands} ("execute_at") WHERE "claimed_at" IS NULL`,

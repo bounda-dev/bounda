@@ -56,7 +56,12 @@ const collectImports = (model: ProjectModel): readonly ImportEntry[] => {
       }
     }
     addPorts(aggregate);
-    for (const command of aggregate.commands) add(command.key, aggregate.name, command.path);
+    for (const command of aggregate.commands) {
+      add(command.key, aggregate.name, command.path);
+      if (command.upcasts !== null) {
+        add(joinKeys(command.key, "upcasts"), aggregate.name, command.upcasts.path);
+      }
+    }
     for (const policy of aggregate.policies) add(policy.key, aggregate.name, policy.path);
     for (const process of aggregate.processes) {
       add(process.key, aggregate.name, process.path);
@@ -130,6 +135,15 @@ const sourceOf = (owner: OwnerEntry): string =>
 const emitEntries = (owners: readonly OwnerEntry[], aliases: Aliases): string =>
   record(
     owners.map((owner) => [owner.key, `{ module: ${aliases.of(owner.path)}${sourceOf(owner)} }`]),
+  );
+
+// A command's upcast module sits in its entry, next to the module it upcasts for.
+const emitCommands = (aggregate: AggregateModel, aliases: Aliases): string =>
+  record(
+    aggregate.commands.map((command) => [
+      command.key,
+      `{ module: ${aliases.of(command.path)}${command.upcasts === null ? "" : `, upcasts: ${aliases.of(command.upcasts.path)}`} }`,
+    ]),
   );
 
 /**
@@ -249,11 +263,14 @@ const literalsOf = (parts: readonly string[], indent: string): string[] =>
     ? [`${indent}literals: {},`]
     : [`${indent}literals: {`, ...parts.map((part) => `${indent}  ${part},`), `${indent}},`];
 
-// What the generator read of each upcast module's `formerly` and `merged`, and of each policy's
-// `on`, which the start holds the modules to. An empty `formerly` or `merged` is refused, so one
-// left empty is one the module does not export.
+// What the generator read of each upcast module's `formerly` and `merged`, an event's or a
+// command's, and of each policy's `on`, which the start holds the modules to. An empty `formerly`
+// or `merged` is refused, so one left empty is one the module does not export.
 const emitAggregateLiterals = (aggregate: AggregateModel, indent: string): string[] => {
   const upcasts = [...aggregate.events, ...aggregate.retired].flatMap(({ key, upcasts }) =>
+    upcasts === null ? [] : [[key, upcasts] as const],
+  );
+  const commands = aggregate.commands.flatMap(({ key, upcasts }) =>
     upcasts === null ? [] : [[key, upcasts] as const],
   );
   const names = (value: readonly string[]): string => literal(value.length === 0 ? null : value);
@@ -267,6 +284,13 @@ const emitAggregateLiterals = (aggregate: AggregateModel, indent: string): strin
                 key,
                 `{ formerly: ${names(formerly)}, merged: ${names(merged)} }`,
               ]),
+            )}`,
+          ]),
+      ...(commands.length === 0
+        ? []
+        : [
+            `commands: ${record(
+              commands.map(([key, { formerly }]) => [key, `{ formerly: ${names(formerly)} }`]),
             )}`,
           ]),
       ...(aggregate.policies.length === 0
@@ -321,7 +345,7 @@ const emitAggregate = (
     ...emitPorts(aggregate, aliases, indent),
     ...emitRecipients(aggregate, aliases, indent),
     ...emitReturns(aggregate, aliases, indent),
-    `${indent}commands: ${emitEntries(aggregate.commands, aliases)},`,
+    `${indent}commands: ${emitCommands(aggregate, aliases)},`,
     `${indent}policies: ${emitEntries(aggregate.policies, aliases)},`,
     `${indent}processes: ${emitProcesses(aggregate, aliases, indent)},`,
     ...emitAggregateLiterals(aggregate, indent),

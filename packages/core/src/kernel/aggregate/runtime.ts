@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type { NewEvent, StoredEvent } from "../../contracts/event.ts";
 import type { EventLineage } from "../../modules/lineage.ts";
-import type { Upcast } from "../../modules/upcast.ts";
+import type { CommandUpcast, Upcast } from "../../modules/upcast.ts";
 import type { PersonalMarks } from "../personal-data/marks.ts";
 import type { StoredMarks } from "../personal-data/stored-marks.ts";
 
@@ -47,6 +47,31 @@ export interface CommandRuntime {
    * `null` for a command without personal marks.
    */
   readonly personal: PersonalMarks | null;
+  /**
+   * The command's schema history, oldest first; empty for a command whose payload never changed.
+   */
+  readonly upcasts: readonly CommandUpcast<never, unknown>[];
+  /**
+   * `upcasts.length + 1`: what the command is scheduled with.
+   */
+  readonly schemaVersion: number;
+  /**
+   * The names it was stored under before, oldest first, as its upcast module's `formerly` lists
+   * them.
+   */
+  readonly formerly: readonly string[];
+  // What keys the command across renames, so what is keyed by it survives them: the identity the
+  // store recorded for its lineage, as `storedLineageOf` gives it, and until one is recorded the
+  // first of its `formerly`, or its current name when it has none.
+  readonly identity: string;
+}
+
+/**
+ * A command with the aggregate it belongs to.
+ */
+export interface CommandOf {
+  readonly aggregate: AggregateRuntime;
+  readonly command: CommandRuntime;
 }
 
 /**
@@ -96,9 +121,10 @@ export interface AggregateRuntime {
  */
 export interface AggregatesRuntime {
   readonly byName: Readonly<Record<string, AggregateRuntime>>;
-  readonly commandsByType: Readonly<
-    Record<string, { readonly aggregate: AggregateRuntime; readonly command: CommandRuntime }>
-  >;
+  readonly commandsByType: Readonly<Record<string, CommandOf>>;
+  // Every type a command may be stored under, current and former, by name: what one scheduled
+  // under it runs as now. `commandsByType` holds only current names, for what dispatches.
+  readonly commandLineage: ReadonlyMap<string, CommandOf>;
   /**
    * The marks the store recorded for event types, read at the start: none until the store is open.
    * What a retired type marks, which no schema says any more.

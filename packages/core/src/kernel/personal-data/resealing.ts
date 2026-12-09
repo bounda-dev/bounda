@@ -43,8 +43,8 @@ export interface MarksFingerprintFunction {
   (args: MarksFingerprintArgs): string | null;
 }
 
-// An event's schema version, or a process state's, is named once it has upcasts: what is stored in
-// an older shape is rewritten in the current one, which a new upcast changes.
+// An event's, a process state's or a command's schema version is named once it has upcasts: what
+// is stored in an older shape is rewritten in the current one, which a new upcast changes.
 const entryOf = (
   name: string,
   marks: PersonalMarks | null,
@@ -97,7 +97,12 @@ const fingerprintOf = (
       }
     }
     for (const command of Object.values(aggregate.commands)) {
-      add(entryOf(`command:${aggregate.name}.${command.type}`, command.personal));
+      const named = `command:${aggregate.name}.${command.identity}`;
+      add(
+        versions
+          ? entryOf(named, command.personal, command.schemaVersion)
+          : entryOf(named, command.personal),
+      );
     }
   }
   for (const process of processes.all) {
@@ -114,9 +119,9 @@ const fingerprintOf = (
 export const marksFingerprint: MarksFingerprintFunction = (args) => fingerprintOf(args, false);
 
 /**
- * The marks, and the schema version of every marked event, and of every marked process state,
- * with upcasts: what the backfill walks once for, since a new upcast changes the shape what it
- * holds is rewritten in. `null` when nothing is marked.
+ * The marks, and the schema version of every marked event, process state and command with
+ * upcasts: what the backfill walks once for, since a new upcast changes the shape what it holds is
+ * rewritten in. `null` when nothing is marked.
  */
 export const walkFingerprint: MarksFingerprintFunction = (args) => fingerprintOf(args, true);
 
@@ -653,11 +658,12 @@ export interface PlanUpcastResealFunction {
   (args: UpcastRewriteArgs): UpcastPlan | BareRewrite | "unsealable" | null;
 }
 
+export interface UndeclaredInFunction {
+  (schema: z.ZodType | null, payload: Readonly<Record<string, unknown>>): readonly string[];
+}
+
 // The keys of the current shape the schema does not declare; none unless it is an object's.
-const undeclaredIn = (
-  schema: z.ZodType | null,
-  payload: Readonly<Record<string, unknown>>,
-): readonly string[] =>
+export const undeclaredIn: UndeclaredInFunction = (schema, payload) =>
   Object.keys(payload).filter((field) => schema instanceof z.ZodObject && !(field in schema.shape));
 
 interface Undeclared {

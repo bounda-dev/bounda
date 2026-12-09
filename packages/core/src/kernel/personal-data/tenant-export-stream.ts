@@ -14,6 +14,12 @@ import { type ExportOutcome, MAX_ACCESS_PERSONS } from "../../modules/audit.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
 import { letterUnderCurrentName, outcomeUnderCurrentNames } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import {
+  letterCommandOf,
+  type StoredCommand,
+  type StoredCommands,
+  scheduledCommandOf,
+} from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
@@ -26,6 +32,7 @@ import { recipientsOfPage } from "../recipients/listing.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { openAnswer } from "./answers.ts";
 import type { PersonalCategories } from "./categories.ts";
+import { type CommandAsHeld, commandAsHeld } from "./command-shapes.ts";
 import { openCommandPayload, sealedKeys } from "./commands.ts";
 import { openTextWith, textPersons } from "./errors.ts";
 import { type Envelopes, envelopesIn, openedUnder, redactedIn } from "./event-store.ts";
@@ -71,6 +78,11 @@ export interface StreamTenantExportArgs {
    */
   readonly storage: AppStorage;
   readonly aggregates: AggregatesRuntime;
+  /**
+   * What tells a scheduled command, or its letter, that newer code scheduled, which fails the
+   * export whole.
+   */
+  readonly storedCommands: StoredCommands;
   readonly failureUnderCurrentName: (
     failure: StoredSubscriberFailure,
   ) => Promise<StoredSubscriberFailure>;
@@ -235,6 +247,7 @@ async function* mergedIds(
 export const streamTenantExport: StreamTenantExportFunction = async ({
   storage,
   aggregates: started,
+  storedCommands,
   failureUnderCurrentName,
   processes,
   readModels,
@@ -359,8 +372,24 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
       })
       .map(([field]) => field);
   };
-  const commandMarks = (type: string): PersonalMarks | null =>
-    aggregates.commandsByType[type]?.command.personal ?? null;
+  // A stored command in the shape its command takes now, under its current name; one newer code
+  // stored fails the export whole.
+  const commandOf = async (
+    stored: StoredCommand,
+    payload: unknown,
+    keyOf: ReturnType<typeof sealedKeys>,
+  ): Promise<
+    CommandAsHeld & { readonly type: string; readonly categories: ExportedCategories }
+  > => {
+    const of = await storedCommands.of(stored);
+    const opened = await openCommandPayload({ payload, keys: storage.personalKeys, keyOf });
+    const held = commandAsHeld({ of, stored, ...opened });
+    return {
+      ...held,
+      type: of?.command.type ?? stored.type,
+      categories: categoriesOf(held.marks, held.payload, held.envelopes),
+    };
+  };
   // A process's lifecycle event holds the fields its state marks, in that state.
   const eventCategories = (event: StoredEvent): ExportedCategories => {
     const process = processOfStream(event.aggregateType);
@@ -483,18 +512,17 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
         const keyOf = sealedKeys(storage.personalKeys);
         const restrictionsOf = restrictionsOfPage();
         return built(entries, async (entry) => {
-          const { payload, envelopes } = await openCommandPayload({
-            payload: entry.command.payload,
-            keys: storage.personalKeys,
-            keyOf,
-          });
+          const {
+            type,
+            payload,
+            categories: of,
+          } = await commandOf(scheduledCommandOf(entry), entry.command.payload, keyOf);
           const persons = distinct(entry.persons);
-          const of = categoriesOf(commandMarks(entry.command.type), payload, envelopes);
           return {
             kind: "scheduledCommand",
             scheduledCommand: {
               dedupeKey: entry.dedupeKey,
-              type: entry.command.type,
+              type,
               aggregateId: entry.command.aggregateId,
               payload,
               executeAt: entry.executeAt,
@@ -538,20 +566,22 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
         const keyOf = sealedKeys(storage.personalKeys);
         const restrictionsOf = restrictionsOfPage();
         return built(letters, async (letter) => {
+          // A scheduled command's payload is handed out in its current shape, which its version
+          // no longer names.
           const {
             errorMessage: _errorMessage,
             errorStack: _errorStack,
             payload: stored,
             persons: _persons,
+            schemaVersion: _schemaVersion,
             ...rest
           } = letterUnderCurrentName(aggregates, letter);
-          const { payload: opened, envelopes } = await openCommandPayload({
-            payload: stored,
-            keys: storage.personalKeys,
-            keyOf,
-          });
+          const held =
+            letter.kind === "scheduled"
+              ? await commandOf(letterCommandOf(letter), stored, keyOf)
+              : null;
+          const of = held?.categories ?? {};
           const persons = distinct(letter.persons);
-          const of = categoriesOf(commandMarks(letter.eventType), opened, envelopes);
           const restricted = [
             ...restrictedOf(of, await restrictionsOfAll(restrictionsOf, persons), true),
             ...textRestricted(await restrictionsOfAll(restrictionsOf, textPersons(letter)), letter),
@@ -561,7 +591,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
             deadLetter: {
               ...rest,
               ...(await openedText(keyOf, letter)),
-              ...(stored === undefined ? {} : { payload: opened }),
+              ...(held === null || stored === undefined ? {} : { payload: held.payload }),
               persons,
               categories: of,
               restricted,

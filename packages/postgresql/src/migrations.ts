@@ -549,6 +549,21 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
           [],
         ),
     },
+    // The schema version of a scheduled command's payload, 1 for those stored before, and that of a
+    // scheduled letter's with when its command was scheduled, none for letters filed before.
+    {
+      version: 19,
+      migrate: async (tx) => {
+        await tx.run(
+          `ALTER TABLE ${tables.scheduledCommands} ADD COLUMN IF NOT EXISTS "schema_version" integer NOT NULL DEFAULT 1`,
+          [],
+        );
+        await tx.run(
+          `ALTER TABLE ${tables.deadLetters} ADD COLUMN IF NOT EXISTS "schema_version" integer, ADD COLUMN IF NOT EXISTS "scheduled_at" text`,
+          [],
+        );
+      },
+    },
   ],
 });
 

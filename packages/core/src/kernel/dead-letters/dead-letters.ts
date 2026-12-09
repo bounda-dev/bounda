@@ -1,3 +1,4 @@
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import type {
   DeadLetter,
   ListDeadLettersArgs,
@@ -40,15 +41,20 @@ export interface DeadLetters {
   /**
    * The letters of the store, process ones with how many events are `parked` behind them, with
    * the error's message and stack opened, and a scheduled command's payload with its personal
-   * fields opened: `null` for what was sealed under a person forgotten since. A letter that names
-   * a person whose processing is restricted, or holds fields a forgetting kept under a legal
-   * obligation, keeps them sealed, reading as `null`, and says `restricted`, unless
-   * `includeRestricted` names the basis it is read on.
+   * fields opened: `null` for what was sealed under a person forgotten since. A scheduled
+   * command's letter names the command as it runs now, its payload as it was stored, in the
+   * `schemaVersion` it gives, and a `handler` that names a command takes the letters filed under
+   * any of its names. A letter that names a person whose processing is restricted, or holds fields
+   * a forgetting kept under a legal obligation, keeps them sealed, reading as `null`, and says
+   * `restricted`, unless `includeRestricted` names the basis it is read on.
    */
   list(
     args?: ListDeadLettersArgs,
     options?: IncludeRestrictedOptions,
   ): Promise<readonly DeadLetter[]>;
+  /**
+   * How many letters `list` gives with these `args`, all its pages together.
+   */
   count(args?: ListDeadLettersArgs): Promise<number>;
   /**
    * One letter of the store, as `list` gives it.
@@ -60,16 +66,18 @@ export interface DeadLetters {
    * marks the letter `retried`: a policy's, a scheduled command's or that of a process event that
    * follows its instance's timeout in the same transaction as what the run writes, any other
    * process's once its instance has drained what was parked, since a retry cut short there is
-   * taken up again by retrying the same letter. A scheduled command its aggregate now rejects
-   * counts as retried, as the scheduler would have settled it. Rejects with the handler's error
-   * when it fails again, and the letter stays `failed`. Rejects without running anything with
-   * `NotFoundError` when the letter, or the event or process instance it names, is missing, and
-   * with `DeadLetterNotRetriableError` when the app as it now is cannot retry it, or the person
-   * whose personal fields a scheduled command holds was forgotten since. Rejects with
+   * taken up again by retrying the same letter. A scheduled command filed under a former name, or
+   * in an older schema version, runs as the command it became, through its upcasts. A scheduled
+   * command its aggregate now rejects counts as retried, as the scheduler would have settled it.
+   * Rejects with the handler's error when it fails again, and the letter stays `failed`, as it does
+   * with `CommandAheadError` for a scheduled command newer code wrote. Rejects without running
+   * anything with `NotFoundError` when the letter, or the event or process instance it names, is
+   * missing, and with `DeadLetterNotRetriableError` when the app as it now is cannot retry it, or
+   * the person whose personal fields a scheduled command holds was forgotten since. Rejects with
    * `DeadLetterSettledError` a letter that is no longer `failed`, or that another retry or a
-   * discard settled while this one ran: a retry marked in its own transaction then writes
-   * nothing, any other process's has already handled its events. Whoever retries acts in what
-   * the run writes, the client's actor (`as`) taking the place of the one the failed run had.
+   * discard settled while this one ran: a retry marked in its own transaction then writes nothing,
+   * any other process's has already handled its events. Whoever retries acts in what the run
+   * writes, the client's actor (`as`) taking the place of the one the failed run had.
    */
   retry(id: string): Promise<DeadLetter>;
   /**
@@ -84,8 +92,9 @@ export interface DeadLetters {
 
 export interface CreateDeadLettersArgs {
   readonly storage: AppStorage;
-  // Whose lineage names the event of a letter written before a rename as it reads now.
-  readonly aggregates: Pick<AggregatesRuntime, "byName">;
+  // Whose lineages name the event or the command of a letter written before a rename as it reads
+  // now.
+  readonly aggregates: Pick<AggregatesRuntime, "byName" | "commandLineage">;
   readonly retries: DeadLetterRetry;
   readonly processes: Pick<ProcessDeadLetters, "parkedBehind" | "stillParked" | "abandon">;
   readonly clock: Clock;
@@ -108,6 +117,11 @@ export interface CreateDeadLettersFunction {
   (args: CreateDeadLettersArgs): DeadLetters;
 }
 
+// A letter's place in the store's order, which `list` keeps: oldest `firstFailedAt` first, then by
+// `id`.
+const byFiling = (a: StoredDeadLetter, b: StoredDeadLetter): number =>
+  codePointOrder(a.firstFailedAt, b.firstFailedAt) || codePointOrder(a.id, b.id);
+
 // The persons the error's text is sealed under, and those whose fields a payload holds.
 const personsOf = (
   letter: Pick<StoredDeadLetter, "person" | "statePerson" | "readPersons" | "persons">,
@@ -126,6 +140,38 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
   recordAccess,
   vouch,
 }) => {
+  // What the store is asked for a `handler` filter: a scheduled command's letters keep the name
+  // their command had when they were filed, so any name of its lineage asks for every one.
+  const filedUnder = (args: ListDeadLettersArgs): readonly ListDeadLettersArgs[] => {
+    const { kind, handler } = args;
+    const of =
+      handler === undefined || (kind !== undefined && kind !== "scheduled")
+        ? undefined
+        : aggregates.commandLineage.get(handler);
+    if (of === undefined) return [args];
+    const others = [of.command.type, ...of.command.formerly].filter((name) => name !== handler);
+    return [
+      args,
+      ...others.map((name) => ({ ...args, kind: "scheduled" as const, handler: name })),
+    ];
+  };
+
+  // Each name's letters through the page asked for, merged in the store's order.
+  const listed = async (args: ListDeadLettersArgs = {}): Promise<readonly StoredDeadLetter[]> => {
+    const asked = filedUnder(args);
+    if (asked.length === 1) return storage.deadLetterStore.list(args);
+    const offset = args.offset ?? 0;
+    const through = args.limit === undefined ? undefined : offset + args.limit;
+    const pages = await Promise.all(
+      asked.map(({ limit: _limit, offset: _offset, ...filter }) =>
+        storage.deadLetterStore.list(
+          through === undefined ? filter : { ...filter, limit: through },
+        ),
+      ),
+    );
+    return pages.flat().sort(byFiling).slice(offset, through);
+  };
+
   const failedLetter = async (id: string): Promise<StoredDeadLetter> => {
     const letter = await storage.deadLetterStore.get(id);
     if (letter === null) throw runtimeText(new NotFoundError(`Dead letter "${id}" not found`));
@@ -239,7 +285,7 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
           });
       const { includeRestricted, letters } = await checked(record([]), async () => ({
         includeRestricted: checkIncludeRestricted("deadLetters.list", asked),
-        letters: await storage.deadLetterStore.list(args),
+        letters: await listed(args),
       }));
       const view = restrictionViewOf(includeRestricted);
       // Each person's key and restrictions read once for the whole page.
@@ -253,7 +299,12 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
         return read;
       });
     },
-    count: (args) => storage.deadLetterStore.count(args),
+    count: async (args = {}) => {
+      const counts = await Promise.all(
+        filedUnder(args).map((asked) => storage.deadLetterStore.count(asked)),
+      );
+      return counts.reduce((sum, count) => sum + count, 0);
+    },
     get: async (id, options) => {
       const asked = options?.includeRestricted;
       const letThrough = new Set<string>();

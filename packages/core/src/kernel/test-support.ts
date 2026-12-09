@@ -18,8 +18,9 @@ import { memory } from "../memory/index.ts";
 import { createMemoryTenancyStore } from "../memory/tenancy-store.ts";
 import { createMemoryTenantKeyStore } from "../memory/tenant-key-store.ts";
 import type { RejectFunction } from "../modules/command.ts";
-import type { CommandPayloadArgs, PayloadArgs } from "../modules/payload.ts";
+import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
+import type { CommandUpcastContext } from "../modules/upcast.ts";
 import { buildAggregates } from "./aggregate/build-aggregates.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
@@ -186,6 +187,64 @@ export const orderRegistry: Registry = stamped({
   aggregates: { order: orderAggregate },
   readModels: {},
 });
+
+/**
+ * What the `payOrder` handler of `renamedCommandRegistry` was given, and the context of each run of
+ * its upcast, reset by whoever reads them.
+ */
+export const paidOrders: unknown[] = [];
+export const payOrderUpcasts: CommandUpcastContext[] = [];
+
+/**
+ * An order aggregate whose `payOrder` command was `SettleOrder`, whose version 1 took `total` where
+ * the command takes `amount` now: what scheduled before the rename and the change runs as it.
+ */
+export const renamedCommandRegistry: Registry = stamped({
+  aggregates: {
+    order: {
+      events: {
+        orderPaid: {
+          payload: ({ z }: EventPayloadArgs) =>
+            z.object({ orderId: z.string(), amount: z.number() }),
+          evolve: ({ state }: { state: object }) => state,
+        },
+      },
+      commands: {
+        payOrder: {
+          module: {
+            payload: ({ z }: CommandPayloadArgs) =>
+              z.object({ orderId: z.string(), amount: z.number() }),
+            handler: ({
+              command,
+              events,
+            }: {
+              command: { payload: { orderId: string; amount: number } };
+              events: Record<string, (payload?: unknown) => unknown>;
+            }) => {
+              paidOrders.push(command.payload);
+              return [events.orderPaid?.(command.payload)];
+            },
+          },
+          upcasts: {
+            formerly: ["SettleOrder"],
+            upcasts: [
+              (
+                payload: { readonly orderId: string; readonly total: number },
+                context: CommandUpcastContext,
+              ) => {
+                payOrderUpcasts.push(context);
+                return { orderId: payload.orderId, amount: payload.total };
+              },
+            ],
+          },
+        },
+      },
+      policies: {},
+      processes: {},
+    },
+  },
+  readModels: {},
+} as unknown as HandBuiltRegistry);
 
 export interface JobHandlerArgs {
   readonly signal: AbortSignal;

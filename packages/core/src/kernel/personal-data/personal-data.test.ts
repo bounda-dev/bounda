@@ -542,7 +542,10 @@ describe("personal data in an app", () => {
     };
     await storage.idempotencyStore.put({
       key: "earlier-1",
-      answer: { fingerprint: await fingerprintOf({ type: "ConfirmCustomer", payload }), outcome },
+      answer: {
+        fingerprint: await fingerprintOf({ identity: "ConfirmCustomer", payload }),
+        outcome,
+      },
       expiresAt: "2026-01-02T00:00:00.000Z",
       persons: [],
       now: clock.now(),

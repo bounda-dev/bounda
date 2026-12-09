@@ -10,6 +10,7 @@ import { buildAggregates } from "./aggregate/build-aggregates.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
 import { createCommandPipeline } from "./command/pipeline.ts";
+import { createStoredCommands } from "./command/stored-commands.ts";
 import { createRestrictedRetries } from "./dead-letters/restricted.ts";
 import { createDeadLetterRetry, type DeadLetterRetry } from "./dead-letters/retry.ts";
 import { createDispatcher, type Dispatcher } from "./dispatch/dispatcher.ts";
@@ -201,10 +202,16 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
     intentions,
     recordAccess,
   });
+  // No start read the store: a name it records later than this is one newer code scheduled.
+  const storedCommands = createStoredCommands({
+    aggregates,
+    eventStore: storage.eventStore,
+    started: [],
+  });
   const retries = createDeadLetterRetry({
     storage,
     pipeline,
-    aggregates,
+    storedCommands,
     policies,
     policyExecutor,
     processes,
@@ -225,6 +232,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
     tracer: tracer,
     storage,
     aggregates,
+    storedCommands,
     pipeline,
     processes,
     delayedPolicies: createDelayedPolicies({

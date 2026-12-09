@@ -452,6 +452,7 @@ describe("sqlite adapter on a file", () => {
       ["storage", 15],
       ["storage", 16],
       ["storage", 17],
+      ["storage", 18],
     ]);
   });
 

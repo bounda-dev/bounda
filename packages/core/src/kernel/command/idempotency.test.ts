@@ -173,7 +173,10 @@ describe("a command dispatched with an idempotency key", () => {
     };
     const winner = {
       key: "req-1",
-      answer: { fingerprint: await fingerprintOf(placeOrder), outcome },
+      answer: {
+        fingerprint: await fingerprintOf({ ...placeOrder, identity: placeOrder.type }),
+        outcome,
+      },
       expiresAt: "2026-01-02T00:00:00.000Z",
       persons: [],
       now,
@@ -212,7 +215,13 @@ describe("a command dispatched with an idempotency key", () => {
       looked += 1;
       return looked === 1
         ? null
-        : { ...winner, answer: { outcome, fingerprint: await fingerprintOf(broken) } };
+        : {
+            ...winner,
+            answer: {
+              outcome,
+              fingerprint: await fingerprintOf({ ...broken, identity: broken.type }),
+            },
+          };
     };
     await expect(
       harness.pipeline.dispatch({ ...broken, ...withKey("req-2") }),

@@ -223,7 +223,9 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
               ? {}
               : { options: { processRestricted: restricted, ...command.options } }),
             context: { ...context, depth: context.depth + 1 },
-            commandId: commandIds(command.type),
+            commandId: commandIds(
+              aggregates.commandsByType[command.type]?.command.identity ?? command.type,
+            ),
             within,
             signal: abandoned.signal,
           }),

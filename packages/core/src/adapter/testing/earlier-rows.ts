@@ -222,6 +222,7 @@ export const expectEarlierRowsTakenIn: ExpectEarlierRowsTakenInFunction = async 
   expect(scheduled).toMatchObject({
     dedupeKey: "s-1",
     command: { type: "PlaceOrder", aggregateId: "1", payload: SCHEDULED_PAYLOAD },
+    schemaVersion: 1,
     context: testContext,
   });
   if (version === "0.2.0") return;
@@ -231,6 +232,7 @@ export const expectEarlierRowsTakenIn: ExpectEarlierRowsTakenInFunction = async 
     errorMessage: '{"quoted": true}',
     payload: SCHEDULED_PAYLOAD,
   });
+  expect(await storage.deadLetterStore.get("dl-scheduled")).not.toHaveProperty("schemaVersion");
   expect(
     (await storage.deadLetterStore.listByPerson({ person: "p-2" })).map(({ id }) => id),
   ).toEqual(["dl-scheduled"]);

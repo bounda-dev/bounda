@@ -640,7 +640,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
             key,
             ...(await filingsOf(key)),
             fingerprint: await fingerprintOf({
-              type,
+              identity: runtime.identity,
               payload,
               delayMs: options.delay === undefined ? undefined : parseDuration(options.delay),
               actor,
@@ -691,6 +691,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
         command: { type, payload: stored, aggregateId },
         executeAt,
         scheduledAt: clock.now(),
+        schemaVersion: runtime.schemaVersion,
         context: {
           correlationId: command.metadata.correlationId,
           causationId: command.metadata.causationId,

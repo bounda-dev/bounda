@@ -21,6 +21,7 @@ import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { failureUnderCurrentName } from "../aggregate/lineage.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
+import { createStoredCommands } from "../command/stored-commands.ts";
 import { type AppStorage, appStorage } from "../events/app-event-store.ts";
 import { buildReadModels } from "../read-model/build-read-models.ts";
 import { sealedTable } from "../read-model/sealed-table.ts";
@@ -217,6 +218,11 @@ const setup = async () => {
     streamTenantExport({
       storage,
       aggregates,
+      storedCommands: createStoredCommands({
+        aggregates,
+        eventStore: storage.eventStore,
+        started: [],
+      }),
       failureUnderCurrentName: failureUnderCurrentName({
         eventStore: written.eventStore,
         aggregates,

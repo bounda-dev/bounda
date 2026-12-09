@@ -5,6 +5,7 @@ import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { CommandPipeline } from "../command/pipeline.ts";
+import type { StoredCommands } from "../command/stored-commands.ts";
 import { createDeadLetterRetention, type DeadLetterRetention } from "../dead-letters/retention.ts";
 import { createDeadLetterRetry, type DeadLetterRetry } from "../dead-letters/retry.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
@@ -22,6 +23,7 @@ export interface CreateDeadLetterHandlingArgs {
   readonly written: GuardedStorage;
   readonly pipeline: CommandPipeline;
   readonly aggregates: AggregatesRuntime;
+  readonly storedCommands: StoredCommands;
   readonly policies: PoliciesRuntime;
   readonly policyExecutor: PolicyExecutor;
   readonly processRunner: ProcessRunner;
@@ -49,6 +51,7 @@ export const createDeadLetterHandling: CreateDeadLetterHandlingFunction = ({
   written,
   pipeline,
   aggregates,
+  storedCommands,
   policies,
   policyExecutor,
   processRunner: processes,
@@ -64,7 +67,7 @@ export const createDeadLetterHandling: CreateDeadLetterHandlingFunction = ({
   const retries = createDeadLetterRetry({
     storage,
     pipeline,
-    aggregates,
+    storedCommands,
     policies,
     policyExecutor,
     processes,
@@ -73,11 +76,12 @@ export const createDeadLetterHandling: CreateDeadLetterHandlingFunction = ({
     ids,
     clock,
   });
-  const handlersOf: Readonly<Record<DeadLetterKind, Readonly<Record<string, unknown>>>> = {
-    policy: policies.byName,
-    process: processDefinitions.byName,
-    scheduled: aggregates.commandsByType,
-    recipient: recipients.byPort,
+  // A scheduled command's letter by any name the command had: one filed before a rename has it.
+  const handlersOf: Readonly<Record<DeadLetterKind, (handler: string) => boolean>> = {
+    policy: (handler) => policies.byName[handler] !== undefined,
+    process: (handler) => processDefinitions.byName[handler] !== undefined,
+    scheduled: (handler) => aggregates.commandLineage.has(handler),
+    recipient: (handler) => recipients.byPort[handler] !== undefined,
   };
   const letterRetention = createDeadLetterRetention({
     store: written.deadLetterStore,
@@ -85,7 +89,7 @@ export const createDeadLetterHandling: CreateDeadLetterHandlingFunction = ({
     persons: storage.persons,
     keys: storage.personalKeys,
     // A kind no release writes, cast by a store, has no handler.
-    handles: (kind, handler) => handlersOf[kind]?.[handler] !== undefined,
+    handles: (kind, handler) => handlersOf[kind]?.(handler) ?? false,
     retentionMs: config.runtime.deadLetters.retentionMs,
     clock,
     logger,

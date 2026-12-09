@@ -1,6 +1,8 @@
 import {
   BoundaError,
   CategoryAheadError,
+  CommandAheadError,
+  type CommandAheadErrorArgs,
   SchemaAheadError,
   type SchemaAheadErrorArgs,
   TenantForgottenError,
@@ -40,6 +42,11 @@ export interface RpcRefusal {
    * itself.
    */
   readonly aheadCategory?: string;
+  /**
+   * The scheduled command newer code wrote, set on a `CommandAheadError`, which comes back as
+   * itself.
+   */
+  readonly aheadCommand?: CommandAheadErrorArgs;
 }
 
 /**
@@ -90,6 +97,15 @@ export const refusalOf: RefusalOfFunction = (error) => {
     ...(fenced === undefined ? {} : { fenced }),
     ...(ahead === undefined ? {} : { ahead }),
     ...(error instanceof CategoryAheadError ? { aheadCategory: error.category } : {}),
+    ...(error instanceof CommandAheadError
+      ? {
+          aheadCommand: {
+            command: error.command,
+            schemaVersion: error.schemaVersion,
+            known: error.known,
+          },
+        }
+      : {}),
   };
 };
 
@@ -124,10 +140,14 @@ export const refused: RefusedFunction = ({
   fenced,
   ahead,
   aheadCategory,
+  aheadCommand,
 }) => {
   if (ahead !== undefined && code === "SCHEMA_AHEAD") return new SchemaAheadError(ahead);
   if (aheadCategory !== undefined && code === "SCHEMA_AHEAD") {
     return new CategoryAheadError(aheadCategory);
+  }
+  if (aheadCommand !== undefined && code === "SCHEMA_AHEAD") {
+    return new CommandAheadError(aheadCommand);
   }
   if (fenced !== undefined && code === "TENANT_FROZEN") {
     return new TenantFrozenError(fenced.tenant, fenced.since);

@@ -22,10 +22,11 @@ import type { CommandsFacade, QueriesFacade, Registry } from "../modules/registr
 import { validateRegistry } from "../modules/validate.ts";
 import type { AppEnv, AppRegistry, EnvSection } from "../register/index.ts";
 import { buildAggregates } from "./aggregate/build-aggregates.ts";
+import { checkStoredCommands } from "./aggregate/command-lineage.ts";
 import { failureUnderCurrentName } from "./aggregate/lineage.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
-import { recordEventLineages, storedLineageOf } from "./aggregate/stored-lineage.ts";
+import { recordLineages, storedLineageOf } from "./aggregate/stored-lineage.ts";
 import { checkStoredTypes } from "./aggregate/stored-types.ts";
 import { createAppliedAgain } from "./app/applied-again.ts";
 import { createBackfill, takeBackfillLease } from "./app/backfill.ts";
@@ -61,6 +62,7 @@ import { createTenantLiveness } from "./app/tenant-liveness.ts";
 import { createTenantOperations } from "./app/tenant-operations.ts";
 import { createThaw } from "./app/thaw.ts";
 import { watchedApp } from "./app/witnessed.ts";
+import { createStoredCommands } from "./command/stored-commands.ts";
 import type { DeadLetters } from "./dead-letters/dead-letters.ts";
 import { createRestrictedRetries } from "./dead-letters/restricted.ts";
 import {
@@ -997,6 +999,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const lineage = storedLineageOf({ aggregates: registered, names: storedLineageNames });
     const markedBefore = withStoredMarks(lineage.aggregates, await adapted.eventStore.marksOf());
     const stored = checkStoredTypes({ types: storedTypes, aggregates: markedBefore, lineage });
+    checkStoredCommands(lineage);
     const walked = walkFingerprint({ aggregates: markedBefore, processes: processDefinitions });
     // What a start that fails closes before what it opened earlier.
     const closing = (close: () => Promise<void>): void => {
@@ -1012,6 +1015,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // What every start recorded the event types to mark, which a retired type, or a field no longer
     // marked, still holds sealed: read before what needs keys and a ledger is decided.
     const aggregates = withStoredMarks(lineage.aggregates, await adapted.eventStore.marksOf());
+    // What the store recorded at the start tells a command newer code added since from one removed.
+    const storedCommands = createStoredCommands({
+      aggregates,
+      eventStore: adapted.eventStore,
+      started: storedLineageNames,
+    });
     const marksPersonal =
       marksPersonalFields({ aggregates, processes: processDefinitions }) ||
       readModelsMarkPersonal(registry);
@@ -1436,6 +1445,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       written,
       pipeline,
       aggregates,
+      storedCommands,
       policies,
       policyExecutor,
       processRunner: processes,
@@ -1688,6 +1698,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       storage,
       paused: fences.frozen,
       aggregates,
+      storedCommands,
       pipeline,
       processes,
       delayedPolicies: createDelayedPolicies({
@@ -1810,7 +1821,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // start from then on; a forgotten tenant's start writes nothing.
     if (lineage.changes.length > 0 && fenceAtStart !== "forgotten" && !tenantForgotten()) {
       await thaw.unlessFrozen(() =>
-        recordEventLineages({ eventStore: adapted.eventStore, aggregates: registered, logger }),
+        recordLineages({ eventStore: adapted.eventStore, aggregates: registered, logger }),
       );
     }
     const lifecycle = createLifecycle({
@@ -1904,6 +1915,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         opened: adapted,
         readModels,
         aggregates,
+        storedCommands,
         processes: processDefinitions,
         sealing,
         failureUnderCurrentName: failureNames,

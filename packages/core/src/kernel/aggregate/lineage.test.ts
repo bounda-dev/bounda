@@ -2,11 +2,18 @@ import { describe, expect, it } from "vitest";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
-import { BOUNDA_AGGREGATE, PERSONAL_DATA_REDACTED_EVENT } from "../../modules/bounda-events.ts";
+import {
+  BOUNDA_AGGREGATE,
+  PERSONAL_DATA_FORGOTTEN_EVENT,
+  PERSONAL_DATA_REDACTED_EVENT,
+  SCHEDULED_COMMAND_FAILED_EVENT,
+} from "../../modules/bounda-events.ts";
 import type { EventLineage } from "../../modules/lineage.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { PROCESS_EVENTS } from "../process/lifecycle.ts";
 import {
+  commandsUnderCurrentNames,
+  commandTypeOfStored,
   currentNamesIn,
   dispatchUnderCurrentNames,
   failureUnderCurrentName,
@@ -25,13 +32,22 @@ const lineageOf = (names: Readonly<Record<string, string>>): ReadonlyMap<string,
     ]),
   );
 
-// `order.OrderCreated` became `OrderPlaced`; `invoice.OrderCreated` is an event of its own.
+// `order.OrderCreated` became `OrderPlaced`; `invoice.OrderCreated` is an event of its own. The
+// command `SettleOrder` of `order` became `PayOrder`.
+const payOrder = {
+  aggregate: { name: "order" },
+  command: { type: "PayOrder", identity: "SettleOrder" },
+};
 const aggregates = {
   byName: {
     order: { lineage: lineageOf({ OrderCreated: "OrderPlaced", OrderPlaced: "OrderPlaced" }) },
     invoice: { lineage: lineageOf({ OrderCreated: "OrderCreated" }) },
   },
-} as unknown as Pick<AggregatesRuntime, "byName">;
+  commandLineage: new Map([
+    ["SettleOrder", payOrder],
+    ["PayOrder", payOrder],
+  ]),
+} as unknown as Pick<AggregatesRuntime, "byName" | "commandLineage">;
 
 const event = (overrides: Partial<StoredEvent>): StoredEvent => ({
   id: "e-1",
@@ -76,6 +92,51 @@ describe("lineageIdentityOf", () => {
   });
 });
 
+describe("commandTypeOfStored", () => {
+  it("reads a command's former name as its current one, and anything else as it is", () => {
+    expect(commandTypeOfStored(aggregates, "SettleOrder")).toBe("PayOrder");
+    expect(commandTypeOfStored(aggregates, "PayOrder")).toBe("PayOrder");
+    expect(commandTypeOfStored(aggregates, "ArchiveOrder")).toBe("ArchiveOrder");
+    expect(commandTypeOfStored(aggregates, "bounda.ProcessDeadline")).toBe(
+      "bounda.ProcessDeadline",
+    );
+  });
+});
+
+describe("commandsUnderCurrentNames", () => {
+  it("names the commands a forgetting cancelled and those whose letters it removed as they run now, keeping the payload when none changes", () => {
+    const payload = {
+      personId: "c-1",
+      cancelledCommands: [
+        { commandId: "k-1", type: "SettleOrder" },
+        { commandId: "k-2", type: "ArchiveOrder" },
+      ],
+      removedDeadLetters: [{ id: "l-1", commandType: "SettleOrder" }],
+    };
+    expect(commandsUnderCurrentNames(aggregates, payload)).toEqual({
+      personId: "c-1",
+      cancelledCommands: [
+        { commandId: "k-1", type: "PayOrder" },
+        { commandId: "k-2", type: "ArchiveOrder" },
+      ],
+      removedDeadLetters: [{ id: "l-1", commandType: "PayOrder" }],
+    });
+    const current = { personId: "c-1", cancelledCommands: [], removedDeadLetters: [] };
+    expect(commandsUnderCurrentNames(aggregates, current)).toBe(current);
+    const named = {
+      cancelledCommands: [{ commandId: "k-1", type: "PayOrder" }],
+      removedDeadLetters: [{ id: "l-1", commandType: "ArchiveOrder" }],
+    };
+    expect(commandsUnderCurrentNames(aggregates, named)).toBe(named);
+    expect(
+      commandsUnderCurrentNames(aggregates, {
+        ...named,
+        removedDeadLetters: [{ id: "l-1", commandType: "SettleOrder" }],
+      }),
+    ).toEqual({ ...named, removedDeadLetters: [{ id: "l-1", commandType: "PayOrder" }] });
+  });
+});
+
 describe("qualifiedUnderCurrentName", () => {
   it("names a qualified former name under its current one, and leaves anything else as it is", () => {
     expect(qualifiedUnderCurrentName(aggregates, "order.OrderCreated")).toBe("order.OrderPlaced");
@@ -91,6 +152,29 @@ describe("qualifiedUnderCurrentName", () => {
 });
 
 describe("currentNamesIn", () => {
+  it("names the commands of a forgetting as they run now, and of no app's event that holds lists of the same names", () => {
+    const payload = {
+      cancelledCommands: [{ commandId: "k-1", type: "SettleOrder" }],
+      removedDeadLetters: [{ id: "l-1", commandType: "SettleOrder" }],
+    };
+    expect(
+      currentNamesIn(
+        event({ aggregateType: BOUNDA_AGGREGATE, type: PERSONAL_DATA_FORGOTTEN_EVENT, payload }),
+        { aggregates },
+      ),
+    ).toEqual({
+      cancelledCommands: [{ commandId: "k-1", type: "PayOrder" }],
+      removedDeadLetters: [{ id: "l-1", commandType: "PayOrder" }],
+    });
+    for (const [aggregateType, type] of [
+      ["order", PERSONAL_DATA_FORGOTTEN_EVENT],
+      [BOUNDA_AGGREGATE, "OrderArchived"],
+    ] as const) {
+      const kept = event({ aggregateType, type, payload });
+      expect(currentNamesIn(kept, { aggregates })).toBe(kept.payload);
+    }
+  });
+
   const processes = (takes: readonly string[]) =>
     ({
       byName: {
@@ -164,6 +248,44 @@ describe("currentNamesIn", () => {
     expect(currentNamesIn(parked, { aggregates })).toBe(parked.payload);
   });
 
+  it("names the command of a ScheduledCommandFailed and those of a PersonalDataForgotten as they run now", () => {
+    const failed = event({
+      type: SCHEDULED_COMMAND_FAILED_EVENT,
+      payload: { commandType: "SettleOrder", errorName: "ValidationError", attempts: 1 },
+    });
+    expect(currentNamesIn(failed, { aggregates })).toEqual({
+      commandType: "PayOrder",
+      errorName: "ValidationError",
+      attempts: 1,
+    });
+    for (const kept of [
+      event({ type: SCHEDULED_COMMAND_FAILED_EVENT, payload: { commandType: "PayOrder" } }),
+      event({ type: SCHEDULED_COMMAND_FAILED_EVENT, payload: {} }),
+    ]) {
+      expect(currentNamesIn(kept, { aggregates })).toBe(kept.payload);
+    }
+    const forgotten = event({
+      aggregateType: BOUNDA_AGGREGATE,
+      type: PERSONAL_DATA_FORGOTTEN_EVENT,
+      payload: {
+        personId: "c-1",
+        cancelledCommands: [{ commandId: "k-1", type: "SettleOrder" }],
+        removedDeadLetters: [],
+      },
+    });
+    expect(currentNamesIn(forgotten, { aggregates })).toEqual({
+      personId: "c-1",
+      cancelledCommands: [{ commandId: "k-1", type: "PayOrder" }],
+      removedDeadLetters: [],
+    });
+    // An app's event named as one of the runtime's names no command.
+    const named = event({
+      type: PERSONAL_DATA_FORGOTTEN_EVENT,
+      payload: { cancelledCommands: [{ commandId: "k-1", type: "SettleOrder" }] },
+    });
+    expect(currentNamesIn(named, { aggregates })).toBe(named.payload);
+  });
+
   it("leaves every other event's payload alone", () => {
     const other = event({
       payload: { events: [{ aggregateType: "order", type: "OrderCreated" }] },
@@ -217,7 +339,7 @@ describe("dispatchUnderCurrentNames", () => {
 
 describe("letterUnderCurrentName", () => {
   it("names a policy's or process's letter's event as it reads now, and no other letter's", () => {
-    const letter = { aggregateType: "order", eventType: "OrderCreated" };
+    const letter = { handler: "h", aggregateType: "order", eventType: "OrderCreated" };
     for (const kind of ["policy", "process"] as const) {
       expect(letterUnderCurrentName(aggregates, { ...letter, kind })).toEqual({
         ...letter,
@@ -227,6 +349,25 @@ describe("letterUnderCurrentName", () => {
     }
     for (const kind of ["scheduled", "recipient"] as const) {
       const kept = { ...letter, kind };
+      expect(letterUnderCurrentName(aggregates, kept)).toBe(kept);
+    }
+  });
+
+  it("names a scheduled command's letter's command as it runs now, and its aggregate when it was filed without one", () => {
+    const letter = {
+      kind: "scheduled" as const,
+      handler: "SettleOrder",
+      aggregateType: "order",
+      eventType: "SettleOrder",
+    };
+    const current = { ...letter, handler: "PayOrder", eventType: "PayOrder" };
+    expect(letterUnderCurrentName(aggregates, letter)).toEqual(current);
+    expect(letterUnderCurrentName(aggregates, { ...letter, aggregateType: "" })).toEqual(current);
+    expect(letterUnderCurrentName(aggregates, { ...current, aggregateType: "" })).toEqual(current);
+    for (const kept of [
+      current,
+      { ...letter, handler: "ArchiveOrder", eventType: "ArchiveOrder", aggregateType: "" },
+    ]) {
       expect(letterUnderCurrentName(aggregates, kept)).toBe(kept);
     }
   });

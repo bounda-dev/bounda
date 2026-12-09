@@ -85,6 +85,17 @@ export interface StoredDeadLetter {
    */
   readonly payload?: unknown;
   /**
+   * Only on `scheduled` letters: the schema version `payload` is written in, which the command's
+   * upcasts bring to the current one when it is retried. Absent on a letter filed before Bounda
+   * recorded it, which holds version 1.
+   */
+  readonly schemaVersion?: number;
+  /**
+   * Only on `scheduled` letters: when the dropped command was scheduled. Absent on a letter filed
+   * before Bounda recorded it, or whose entry was stored before Bounda recorded that time.
+   */
+  readonly scheduledAt?: string;
+  /**
    * Only on `scheduled` letters whose payload holds personal fields sealed: whose they are, with
    * the key each is sealed under, as the scheduled command named them. What `forget` removes a
    * letter by: a policy or process letter names nobody here, so a forget leaves it, its instance
@@ -98,10 +109,17 @@ export type NewDeadLetter = Omit<StoredDeadLetter, "status" | "resolvedAt">;
 /**
  * What `reseal` writes again of a letter: whom it names and what it holds of them.
  */
-export type ResealedDeadLetter = Pick<
-  StoredDeadLetter,
-  "person" | "statePerson" | "readPersons" | "errorMessage" | "errorStack" | "payload" | "persons"
->;
+export interface ResealedDeadLetter
+  extends Pick<
+    StoredDeadLetter,
+    "person" | "statePerson" | "readPersons" | "errorMessage" | "errorStack" | "payload" | "persons"
+  > {
+  /**
+   * The schema version `payload` is written in, for a scheduled command's payload rewritten in its
+   * current shape; the letter keeps its own when left out.
+   */
+  readonly schemaVersion?: number;
+}
 
 /**
  * A dead letter as `app.deadLetters` hands it out: the error's message and stack opened with
@@ -199,8 +217,8 @@ export interface DeadLetterStore {
   remove(id: string): Promise<void>;
   /**
    * Writes the letter's `person`, `statePerson`, `errorMessage`, `errorStack`, `payload` and
-   * `persons` as given, one left out as none, and nothing else of it; a letter the store does not
-   * hold is skipped. Only the runtime calls it, for letters filed before their schema marked what
+   * `persons` as given, one left out as none, and its `schemaVersion` when given, and nothing else
+   * of it; a letter the store does not hold is skipped. Only the runtime calls it, for letters filed before their schema marked what
    * they hold.
    */
   reseal(id: string, letter: ResealedDeadLetter): Promise<void>;

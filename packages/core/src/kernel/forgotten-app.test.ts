@@ -311,7 +311,7 @@ describe("the runner of a forgotten tenant", () => {
     let lowered = false;
     const recording = createRecordingLogger();
     const runner = createForgottenRunner({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -366,7 +366,7 @@ describe("the runner of a forgotten tenant", () => {
     const counted: unknown[] = [];
     let discharged = 0;
     const runner = createForgottenRunner({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       storage: {
         ...storage,
@@ -439,7 +439,7 @@ describe("the runner of a forgotten tenant", () => {
     );
     let discharged = 0;
     const runner = createForgottenRunner({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -482,7 +482,7 @@ describe("the runner of a forgotten tenant", () => {
     let discharges = 0;
     const retained: string[] = [];
     const runner = createForgottenRunner({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -541,7 +541,7 @@ describe("the runner of a forgotten tenant", () => {
     const records: (Date | null)[] = [at("00:00:30"), at("00:02:00"), null];
     const tried: string[] = [];
     const runner = createForgottenRunner({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -594,7 +594,7 @@ describe("the runner of a forgotten tenant", () => {
     const adapter = memory();
     const storage = await adapter.createStorage();
     const runner = createForgottenRunner({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -632,7 +632,7 @@ describe("the runner of a forgotten tenant", () => {
     let discharges = 0;
     let retains = 0;
     const runner = createForgottenRunner({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),

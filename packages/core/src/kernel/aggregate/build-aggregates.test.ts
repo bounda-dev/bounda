@@ -108,6 +108,66 @@ describe("buildAggregates", () => {
     expect(order?.events.orderPlaced?.schemaVersion).toBe(2);
   });
 
+  it("takes a command's schema version from its upcasts, and runs a command stored under any of its names as it", () => {
+    const upcast = (payload: unknown): unknown => payload;
+    const { byName, commandsByType, commandLineage } = buildAggregates({
+      registry: {
+        aggregates: {
+          order: {
+            ...orderAggregate,
+            commands: {
+              ...orderAggregate.commands,
+              placeOrder: {
+                ...orderAggregate.commands.placeOrder,
+                upcasts: { upcasts: [upcast, upcast], formerly: ["SubmitOrder", "SendOrder"] },
+              },
+              payOrder: {
+                ...orderAggregate.commands.payOrder,
+                upcasts: { formerly: ["SettleOrder"] },
+              },
+            },
+          },
+        } as Registry["aggregates"],
+        readModels: {},
+      },
+      ports,
+    });
+    const order = byName.order;
+    expect(order?.commands.placeOrder).toMatchObject({
+      type: "PlaceOrder",
+      upcasts: [upcast, upcast],
+      schemaVersion: 3,
+      formerly: ["SubmitOrder", "SendOrder"],
+      identity: "SubmitOrder",
+    });
+    expect(order?.commands.payOrder).toMatchObject({
+      upcasts: [],
+      schemaVersion: 1,
+      formerly: ["SettleOrder"],
+      identity: "SettleOrder",
+    });
+    expect(order?.commands.archiveOrder).toMatchObject({
+      upcasts: [],
+      schemaVersion: 1,
+      formerly: [],
+      identity: "ArchiveOrder",
+    });
+    expect(commandsByType.SubmitOrder).toBeUndefined();
+    expect(
+      Object.fromEntries(
+        [...commandLineage].map(([name, of]) => [name, `${of.aggregate.name}.${of.command.key}`]),
+      ),
+    ).toEqual({
+      SubmitOrder: "order.placeOrder",
+      SendOrder: "order.placeOrder",
+      SettleOrder: "order.payOrder",
+      ...Object.fromEntries(
+        Object.entries(commandsByType).map(([type, of]) => [type, `order.${of.command.key}`]),
+      ),
+    });
+    expect(commandLineage.get("PlaceOrder")).toBe(commandsByType.PlaceOrder);
+  });
+
   it("defaults the aggregate id field and the initial state without a state module", () => {
     const registry: Registry = {
       aggregates: {

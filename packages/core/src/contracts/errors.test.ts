@@ -3,6 +3,7 @@ import {
   BoundaError,
   CategoryAheadError,
   ChainDepthExceededError,
+  CommandAheadError,
   ConcurrencyError,
   ConfigurationError,
   DeadLetterNotRetriableError,
@@ -217,6 +218,22 @@ describe("errors", () => {
     expect(error.category).toBe("profile");
     expect(error.message).toBe(
       'Personal data of the category "profile" was given a key by newer code, and this code does not declare the category: forgetting it now could forget what that code keeps. Deploy that code on every instance; roll forward, never back',
+    );
+  });
+
+  it("say which command newer code scheduled, in which version, and up to which this code reads it, if at all", () => {
+    const error = new CommandAheadError({ command: "PayOrder", schemaVersion: 3, known: 2 });
+    expect(error).toBeInstanceOf(BoundaError);
+    expect(error.code).toBe("SCHEMA_AHEAD");
+    expect(error.name).toBe("CommandAheadError");
+    expect([error.command, error.schemaVersion, error.known]).toEqual(["PayOrder", 3, 2]);
+    expect(error.message).toBe(
+      'Command "PayOrder" was scheduled with schema version 3 by newer code, and this code reads it up to schema version 2. Deploy that code on every instance; roll forward, never back',
+    );
+    expect(
+      new CommandAheadError({ command: "SettleOrder", schemaVersion: 1, known: null }).message,
+    ).toBe(
+      'Command "SettleOrder" was scheduled with schema version 1 by newer code, and this code has no command "SettleOrder". Deploy that code on every instance; roll forward, never back',
     );
   });
 

@@ -1,0 +1,204 @@
+import { describe, expect, it } from "vitest";
+import type { CommandOf } from "../aggregate/runtime.ts";
+import type { StoredCommand } from "../command/stored-commands.ts";
+import { commandAsHeld } from "./command-shapes.ts";
+
+const marks = { person: null, fields: ["email"], categories: {} };
+
+const commandOf = (
+  upcasts: readonly ((payload: never, context: never) => unknown)[],
+  personal: object | null = marks,
+): CommandOf =>
+  ({
+    aggregate: {},
+    command: {
+      type: "NotifyCustomer",
+      personal,
+      upcasts,
+      schemaVersion: upcasts.length + 1,
+    },
+  }) as unknown as CommandOf;
+
+const stored = (schemaVersion: number): StoredCommand => ({
+  type: "RemindCustomer",
+  aggregateId: "c-1",
+  timestamp: "2026-06-01T00:00:00.000Z",
+  schemaVersion,
+});
+
+const contact = { person: "c-1", category: "contact" };
+
+const renaming = commandOf([({ mail, ...rest }: { mail: string }) => ({ ...rest, email: mail })]);
+
+describe("commandAsHeld", () => {
+  it("reads a command stored in its current shape as it is, with the marks of now", () => {
+    const payload = { email: "ada@example.com" };
+    expect(
+      commandAsHeld({
+        of: commandOf([]),
+        stored: stored(1),
+        payload,
+        envelopes: { email: contact },
+      }),
+    ).toEqual({ payload, envelopes: { email: contact }, shared: [], marks });
+  });
+
+  it("brings one stored in an older shape to the current one, each envelope standing for the fields its value feeds there", () => {
+    expect(
+      commandAsHeld({
+        of: renaming,
+        stored: stored(1),
+        payload: { mail: "ada@example.com", note: "ring twice" },
+        envelopes: { mail: contact },
+      }),
+    ).toEqual({
+      payload: { note: "ring twice", email: "ada@example.com" },
+      envelopes: { email: contact },
+      shared: [],
+      marks,
+    });
+  });
+
+  it("takes an envelope as feeding every field of the current shape where the upcasts cannot tell which", () => {
+    const choosy = commandOf([
+      ({ mail }: { mail: string }) => {
+        if (mail !== "ada@example.com") throw new Error("not Ada");
+        return { email: mail, note: "known" };
+      },
+    ]);
+    expect(
+      commandAsHeld({
+        of: choosy,
+        stored: stored(1),
+        payload: { mail: "ada@example.com" },
+        envelopes: { mail: contact },
+      }).envelopes,
+    ).toEqual({ email: contact, note: contact });
+  });
+
+  it("keeps for a field fed by the stored one of its own name that one's envelope", () => {
+    const joining = commandOf([
+      ({ first, name }: { first: string; name: string }) => ({ name: `${first} ${name}` }),
+    ]);
+    const other = { person: "c-9", category: "default" };
+    expect(
+      commandAsHeld({
+        of: joining,
+        stored: stored(1),
+        payload: { first: "Ada", name: "Lovelace" },
+        envelopes: { first: other, name: contact },
+      }).envelopes,
+    ).toEqual({ name: contact });
+  });
+
+  it("names the fields the values of several persons feed, each standing for the person judged with their envelope", () => {
+    const joining = commandOf([
+      ({ mail, backup }: { mail: string; backup: string }) => ({
+        email: mail,
+        label: `${mail} or ${backup}`,
+      }),
+    ]);
+    const other = { person: "c-2", category: "default" };
+    const held = (person?: string) =>
+      commandAsHeld({
+        of: joining,
+        stored: stored(1),
+        payload: { mail: "ada@example.com", backup: "bob@example.com" },
+        envelopes: { mail: contact, backup: other },
+        ...(person === undefined ? {} : { person }),
+      });
+    expect(held()).toMatchObject({
+      envelopes: { email: contact, label: contact },
+      shared: ["label"],
+    });
+    expect(held("c-2").envelopes).toEqual({ email: contact, label: other });
+    expect(held("c-1").envelopes).toEqual({ email: contact, label: contact });
+  });
+
+  it("follows a stored payload through the upcasts after its version alone, each told what it upcasts", () => {
+    const twice = commandOf([
+      ({ mail }: { mail: string }) => ({ email: mail }),
+      ({ email }: { email: string }, { timestamp }: { timestamp: string }) => ({
+        contact: email,
+        since: timestamp.slice(0, 10),
+      }),
+    ]);
+    expect(
+      commandAsHeld({
+        of: twice,
+        stored: stored(2),
+        payload: { email: "ada@example.com" },
+        envelopes: { email: contact },
+      }),
+    ).toEqual({
+      payload: { contact: "ada@example.com", since: "2026-06-01" },
+      envelopes: { contact },
+      shared: [],
+      marks,
+    });
+  });
+
+  it("holds no envelope for a payload its upcasts bring to anything but fields", () => {
+    expect(
+      commandAsHeld({
+        of: commandOf([() => "flat"]),
+        stored: stored(1),
+        payload: { mail: "ada@example.com" },
+        envelopes: { mail: contact },
+      }),
+    ).toEqual({ payload: "flat", envelopes: {}, shared: [], marks });
+  });
+
+  it("takes every field in the clear as personal, as stored, where the upcasts throw or newer code stored it", () => {
+    const throwing = commandOf([
+      () => {
+        throw new Error("cannot read it");
+      },
+    ]);
+    const payload = { mail: "ada@example.com", note: "ring twice", secret: "x" };
+    const asStored = {
+      payload,
+      envelopes: { secret: contact },
+      shared: [],
+      marks: { person: null, fields: ["email", "mail", "note"], categories: {} },
+    };
+    expect(
+      commandAsHeld({ of: throwing, stored: stored(1), payload, envelopes: { secret: contact } }),
+    ).toEqual(asStored);
+    expect(
+      commandAsHeld({ of: renaming, stored: stored(3), payload, envelopes: { secret: contact } }),
+    ).toEqual(asStored);
+    const named = { person: "customerId", fields: ["email"], categories: { email: "contact" } };
+    expect(
+      commandAsHeld({
+        of: commandOf(throwing.command.upcasts, named),
+        stored: stored(1),
+        payload: { customerId: "c-1" },
+        envelopes: {},
+      }).marks,
+    ).toEqual({ ...named, fields: ["email", "customerId"] });
+    expect(
+      commandAsHeld({
+        of: commandOf(throwing.command.upcasts, null),
+        stored: stored(1),
+        payload,
+        envelopes: { secret: contact },
+      }).marks,
+    ).toEqual({ person: null, fields: ["mail", "note"], categories: {} });
+    expect(
+      commandAsHeld({
+        of: commandOf(throwing.command.upcasts, null),
+        stored: stored(1),
+        payload: "flat",
+        envelopes: {},
+      }).marks,
+    ).toEqual({ person: null, fields: [], categories: {} });
+  });
+
+  it("reads one this code does not declare as stored, by its envelopes alone", () => {
+    const payload = { mail: "ada@example.com" };
+    expect(
+      commandAsHeld({ of: undefined, stored: stored(1), payload, envelopes: { mail: contact } }),
+    ).toEqual({ payload, envelopes: { mail: contact }, shared: [], marks: null });
+  });
+});

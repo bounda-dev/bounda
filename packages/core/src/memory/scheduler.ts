@@ -28,6 +28,7 @@ const toScheduled = ({
   command,
   executeAt,
   scheduledAt,
+  schemaVersion,
   context,
   attempts,
   persons,
@@ -40,6 +41,7 @@ const toScheduled = ({
   },
   executeAt,
   ...(scheduledAt === undefined ? {} : { scheduledAt }),
+  schemaVersion,
   context: jsonCopy(context),
   attempts,
   ...(persons === undefined ? {} : { persons: jsonCopy(persons) }),
@@ -47,6 +49,7 @@ const toScheduled = ({
 
 const sameCommand = (a: ScheduledCommand, b: ScheduledCommand): boolean =>
   JSON.stringify(a.command) === JSON.stringify(b.command) &&
+  a.schemaVersion === b.schemaVersion &&
   JSON.stringify(a.context) === JSON.stringify(b.context) &&
   JSON.stringify(a.persons ?? []) === JSON.stringify(b.persons ?? []);
 
@@ -69,6 +72,7 @@ export const createKeptScheduler: CreateKeptSchedulerFunction = () => {
       command,
       executeAt,
       scheduledAt,
+      schemaVersion = 1,
       context,
       keepTimingOfSameCommand,
       persons = [],
@@ -82,6 +86,7 @@ export const createKeptScheduler: CreateKeptSchedulerFunction = () => {
         },
         executeAt: executeAt.toISOString(),
         scheduledAt: scheduledAt.toISOString(),
+        schemaVersion,
         context: jsonCopy(context),
         attempts: 0,
         ...(persons.length === 0 ? {} : { persons: jsonCopy(persons) }),
@@ -169,13 +174,15 @@ export const createKeptScheduler: CreateKeptSchedulerFunction = () => {
     renew: async ({ claim, now }) => {
       entries.set(claim.dedupeKey, { ...heldBy(claim), claimedAt: now.toISOString() });
     },
-    reseal: async ({ dedupeKey, from, payload, persons }) => {
+    reseal: async ({ dedupeKey, from, payload, persons, schemaVersion }) => {
       const entry = entries.get(dedupeKey);
       if (entry === undefined || toJson(entry.command.payload) !== toJson(from)) return;
+      if (schemaVersion !== undefined && entry.schemaVersion !== schemaVersion.from) return;
       const { persons: _persons, ...rest } = entry;
       entries.set(dedupeKey, {
         ...rest,
         command: { ...entry.command, payload: jsonCopy(payload) },
+        ...(schemaVersion === undefined ? {} : { schemaVersion: schemaVersion.to }),
         ...(persons.length === 0 ? {} : { persons: jsonCopy(persons) }),
       });
     },

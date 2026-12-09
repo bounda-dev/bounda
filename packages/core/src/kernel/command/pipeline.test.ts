@@ -534,11 +534,43 @@ describe("command pipeline", () => {
         command: { type: "PlaceOrder", payload: { orderId: "o-1", total: 42 }, aggregateId: "o-1" },
         executeAt: "2026-01-01T00:05:00.000Z",
         scheduledAt: "2026-01-01T00:00:00.000Z",
+        schemaVersion: 1,
         context: { correlationId: "id-1", causationId: "id-1", depth: 0 },
         attempts: 0,
       },
     ]);
     clock.advance(1);
+  });
+
+  it("schedules a command at the schema version its upcasts bring payloads to", async () => {
+    const order = orderRegistry.aggregates.order as Registry["aggregates"][string];
+    const upcast = (payload: unknown): unknown => payload;
+    const { pipeline, storage } = await createKernelHarness({
+      registry: {
+        ...orderRegistry,
+        aggregates: {
+          order: {
+            ...order,
+            commands: {
+              ...order.commands,
+              placeOrder: {
+                ...(order.commands
+                  .placeOrder as Registry["aggregates"][string]["commands"][string]),
+                upcasts: { upcasts: [upcast, upcast] },
+              },
+            },
+          },
+        },
+      },
+    });
+    await pipeline.dispatch({
+      type: "PlaceOrder",
+      payload: { orderId: "o-1", total: 42 },
+      options: { delay: "5m" },
+    });
+    expect(await storage.scheduler.list()).toMatchObject([
+      { dedupeKey: "command:id-1", schemaVersion: 3 },
+    ]);
   });
 
   it("propagates the causal context and rejects chains that are too deep", async () => {

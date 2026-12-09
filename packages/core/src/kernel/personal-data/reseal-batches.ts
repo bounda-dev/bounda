@@ -7,11 +7,24 @@ import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import {
+  letterCommandOf,
+  type StoredCommand,
+  scheduledCommandOf,
+} from "../command/stored-commands.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { foldProcess, PROCESS_EVENTS, processAggregateType } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { openAnswer } from "./answers.ts";
 import type { AtRestSealer } from "./at-rest.ts";
+import {
+  type CommandRewrite,
+  type CommandRewritePlan,
+  type LeftCommand,
+  planCommandRewrite,
+  rewriteCommand,
+} from "./command-rewrite.ts";
+import { type KeyOfFunction, openCommandPayload, sealedKeys } from "./commands.ts";
 import { isSealed, type PersonalKey } from "./crypto.ts";
 import { isEarlierAnswer } from "./earlier-answers.ts";
 import { sealUnderAll } from "./errors.ts";
@@ -76,18 +89,22 @@ export interface ResealBatches {
    */
   events(events: readonly StoredEvent[], rewrite: boolean, marks: StoredMarks): Promise<Sealed>;
   /**
-   * The same for the payloads of scheduled commands.
+   * The same for the payloads of scheduled commands; with `rewrite`, first writes in its current
+   * shape, sealed, each one of a marked command stored in an older one, as `planCommandRewrite`
+   * says, and leaves it, counted as left, when it says the command stays as stored. Without it, and for one
+   * newer code stored, an entry in another shape than its command's is left as it is.
    */
-  commands(entries: readonly ScheduledCommand[]): Promise<Sealed>;
+  commands(entries: readonly ScheduledCommand[], rewrite: boolean): Promise<Sealed>;
   /**
-   * The same for dead letters: a scheduled letter's payload and its error text, and the error text
-   * of a policy or process letter that failed before `started`, in milliseconds, whose work names
-   * someone now, as `marks` name them for a retired type.
+   * The same for dead letters: a scheduled letter's payload, as `commands` with `rewrite`, and its
+   * error text, and the error text of a policy or process letter that failed before `started`, in
+   * milliseconds, whose work names someone now, as `marks` name them for a retired type.
    */
   letters(
     letters: readonly StoredDeadLetter[],
     started: number,
     marks: StoredMarks,
+    rewrite: boolean,
   ): Promise<Sealed>;
   /**
    * Erases each remembered answer sealed under other marks than these, or that no key opens any
@@ -144,6 +161,8 @@ interface LetterPlan {
   // Whom the letter names once resealed.
   readonly person: string;
   readonly payload: ResealPlan<Record<string, unknown>> | null;
+  // In place of `payload`, for a scheduled letter stored in an older shape than its command's.
+  readonly rewrite: CommandRewrite | null;
   // Whether the text of its error is sealed too: it is in the clear and the work names someone
   // now.
   readonly text: boolean;
@@ -153,6 +172,13 @@ interface LetterPlan {
 }
 
 const qualified = (event: StoredEvent): string => `${event.aggregateType}.${event.type}`;
+
+// What of a letter its reseal writes again, compared as read twice from one store.
+const payloadHeld = ({ payload, schemaVersion }: StoredDeadLetter): string =>
+  JSON.stringify([payload ?? null, schemaVersion ?? null]);
+
+const textHeld = ({ person, errorMessage, errorStack }: StoredDeadLetter): string =>
+  JSON.stringify([person, errorMessage, errorStack ?? null]);
 
 const mergedPersons = (
   persons: readonly KeyedPerson[],
@@ -413,13 +439,67 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     );
   };
 
-  const commands = async (entries: readonly ScheduledCommand[]): Promise<Sealed> => {
+  // A command's payload stored in an older shape than its marked command's, opened outside the
+  // transaction that rewrites it, as the keys of its persons are read: `null` for any other, and
+  // for every one while an instance on other marks runs, or newer code stored it.
+  const rewritePlan = async (
+    stored: StoredCommand,
+    payload: unknown,
+    keyOf: KeyOfFunction,
+    rewrite: boolean,
+  ): Promise<CommandRewritePlan | "other"> => {
+    const of = aggregates.commandLineage.get(stored.type);
+    const known = of?.command.schemaVersion ?? stored.schemaVersion;
+    if (of === undefined || stored.schemaVersion === known) return "other";
+    if (!rewrite || stored.schemaVersion > known || of.command.personal === null) return null;
+    const opened = await openCommandPayload({ payload, keys: outside, keyOf });
+    return planCommandRewrite({ of, stored, payload, opened });
+  };
+
+  const warnLeft = (fields: Readonly<Record<string, unknown>>, left: LeftCommand): void => {
+    if (left.left === "throws") {
+      logger.warn(
+        "a scheduled command stored in an older shape stays as stored, its upcasts throwing; it fails when it runs",
+        { ...fields, error: left.error },
+      );
+    } else {
+      logger.warn(
+        "a scheduled command stored in an older shape stays as stored, the values of several persons feeding a field of its current shape; it runs as stored",
+        { ...fields, shared: left.fields },
+      );
+    }
+  };
+
+  const commands = async (
+    entries: readonly ScheduledCommand[],
+    rewrite: boolean,
+  ): Promise<Sealed> => {
     const owned: Owned<{ entry: ScheduledCommand; plan: ResealPlan<Record<string, unknown>> }>[] =
       [];
+    const rewrites: Owned<{ entry: ScheduledCommand; rewrite: CommandRewrite }>[] = [];
     const nameless: ScheduledCommand[] = [];
+    const keyOf = sealedKeys(outside);
+    let left = 0;
     for (const entry of entries) {
+      const stored = scheduledCommandOf(entry);
+      const rewritten = await rewritePlan(stored, entry.command.payload, keyOf, rewrite);
+      if (rewritten === "unsealable") nameless.push(entry);
+      else if (rewritten !== null && rewritten !== "other" && "left" in rewritten) {
+        left += 1;
+        warnLeft(
+          { dedupeKey: entry.dedupeKey, command: stored.type, schemaVersion: stored.schemaVersion },
+          rewritten,
+        );
+      } else if (rewritten !== null && rewritten !== "other") {
+        rewrites.push({
+          person: rewritten.person,
+          item: { entry, rewrite: rewritten },
+          others: rewritten.persons,
+        });
+      }
+      if (rewritten !== "other") continue;
       const plan = planPayloadReseal({
-        marks: aggregates.commandsByType[entry.command.type]?.command.personal ?? null,
+        marks: aggregates.commandLineage.get(stored.type)?.command.personal ?? null,
         payload: entry.command.payload,
         aggregateId: entry.command.aggregateId,
       });
@@ -447,8 +527,25 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       }
       return { ...NOTHING_SEALED, resealed, discarded };
     });
+    const rewrote = await perPerson(rewrites, async (items, transaction, keys) => {
+      let discarded = 0;
+      for (const { entry, rewrite: plan } of items) {
+        const written = await rewriteCommand(plan, (person, category) =>
+          keys.payload(person, category, entry.scheduledAt ?? null),
+        );
+        if (written.discarded) discarded += 1;
+        await transaction.scheduler.reseal({
+          dedupeKey: entry.dedupeKey,
+          from: entry.command.payload,
+          payload: written.payload,
+          persons: mergedPersons(entry.persons ?? [], written.sealedFor),
+          schemaVersion: { from: entry.schemaVersion, to: plan.schemaVersion },
+        });
+      }
+      return { ...NOTHING_SEALED, resealed: items.length, discarded };
+    });
     return addSealed(
-      sealed,
+      addSealed(sealed, { ...rewrote, left: rewrote.left + left }),
       unsealable(
         nameless.length,
         nameless.map((entry) => entry.command.type),
@@ -531,13 +628,29 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     letter: StoredDeadLetter,
     started: number,
     marked: AggregatesRuntime,
-  ): Promise<LetterPlan | "unsealable" | null> => {
-    const payload = planPayloadReseal({
-      marks: aggregates.commandsByType[letter.handler]?.command.personal ?? null,
-      payload: letter.payload,
-      aggregateId: letter.aggregateId,
-    });
+    keyOf: KeyOfFunction,
+    rewrite: boolean,
+  ): Promise<LetterPlan | "unsealable" | LeftCommand | null> => {
+    const stored = letterCommandOf(letter);
+    const rewritten =
+      letter.kind === "scheduled"
+        ? await rewritePlan(stored, letter.payload, keyOf, rewrite)
+        : "other";
+    if (rewritten === null || rewritten === "unsealable") return rewritten;
+    if (rewritten !== "other" && "left" in rewritten) return rewritten;
+    const payload =
+      rewritten === "other"
+        ? planPayloadReseal({
+            marks:
+              letter.kind === "scheduled"
+                ? (aggregates.commandLineage.get(stored.type)?.command.personal ?? null)
+                : null,
+            payload: letter.payload,
+            aggregateId: letter.aggregateId,
+          })
+        : null;
     if (payload === "unsealable") return "unsealable";
+    const ofRewrite = rewritten === "other" ? null : rewritten;
     // A letter that names nobody keeps its text in the clear.
     let text: string | null = null;
     let ofState: string | null = null;
@@ -545,24 +658,42 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     if (letter.kind === "process" && earlier && letter.statePerson === undefined) {
       ofState = await instanceStatePerson(letter);
     }
-    if (letter.person === null && letter.kind === "scheduled") text = payload?.person ?? null;
+    const ofPayload = payload?.person ?? ofRewrite?.person ?? null;
+    if (letter.person === null && letter.kind === "scheduled") text = ofPayload;
     else if (letter.person === null && earlier) {
       text = (await personOfWork(letter, marked)) ?? ofState;
     }
     const statePerson = ofState === (letter.person ?? text) ? null : ofState;
-    const person = payload?.person ?? text ?? (statePerson === null ? null : letter.person);
+    const person = ofPayload ?? text ?? (statePerson === null ? null : letter.person);
     if (person === null) return null;
-    return { letter, person, payload, text: text !== null, statePerson };
+    return { letter, person, payload, rewrite: ofRewrite, text: text !== null, statePerson };
   };
 
+  // Resolves to whether a value was sealed under a key no store keeps, `null` when it wrote nothing:
+  // the letter is gone, or neither its payload nor its text is as the plan read them.
   const resealLetter = async (
-    { letter, person: named, payload, text, statePerson }: LetterPlan,
+    { letter, person: named, payload, rewrite, text, statePerson }: LetterPlan,
     transaction: StorageTransaction,
     keys: ResealKeys,
-  ): Promise<boolean> => {
-    let { person, errorMessage, errorStack, payload: stored, persons } = letter;
+  ): Promise<boolean | null> => {
+    // The plan read the letter before this transaction: what was written since, a text a redaction
+    // sealed for good, is kept as it is now, never written over with what was read.
+    const now = await transaction.deadLetterStore.get(letter.id);
+    if (now === null) return null;
+    const payloadAsRead = payloadHeld(now) === payloadHeld(letter);
+    const textAsRead = textHeld(now) === textHeld(letter);
+    if (!payloadAsRead && !textAsRead) return null;
+    let { person, errorMessage, errorStack, payload: stored, persons } = now;
     let discarded = false;
-    if (payload !== null) {
+    if (payloadAsRead && rewrite !== null) {
+      const written = await rewriteCommand(rewrite, (of, category) =>
+        keys.payload(of, category, letter.firstFailedAt),
+      );
+      discarded ||= written.discarded;
+      stored = written.payload;
+      persons = mergedPersons(persons ?? [], written.sealedFor);
+    }
+    if (payloadAsRead && payload !== null) {
       const opened = await payload.opened(keys.open);
       if (opened !== null) {
         const chosen = await chosenFor(opened.categories, (category) =>
@@ -574,7 +705,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         persons = personsAfter(persons, payload.person, sealed, opened.movedFrom);
       }
     }
-    if (text) {
+    if (textAsRead && text) {
       const { keys: under, discarded: thrownAway } = await keys.errorText(
         named,
         letter.lastFailedAt,
@@ -585,26 +716,28 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       errorMessage = await sealUnderAll(under, named, errorMessage);
       if (errorStack !== undefined) errorStack = await sealUnderAll(under, named, errorStack);
     }
-    if (statePerson !== null) {
+    const sealedForState = textAsRead ? statePerson : null;
+    if (sealedForState !== null) {
       const { keys: under, discarded: thrownAway } = await keys.errorText(
-        statePerson,
+        sealedForState,
         letter.lastFailedAt,
       );
       discarded ||= thrownAway;
-      errorMessage = await sealUnderAll(under, statePerson, errorMessage);
+      errorMessage = await sealUnderAll(under, sealedForState, errorMessage);
       if (errorStack !== undefined) {
-        errorStack = await sealUnderAll(under, statePerson, errorStack);
+        errorStack = await sealUnderAll(under, sealedForState, errorStack);
       }
     }
-    const ofState = statePerson ?? letter.statePerson;
+    const ofState = sealedForState ?? now.statePerson;
     await transaction.deadLetterStore.reseal(letter.id, {
       person,
       ...(ofState === undefined ? {} : { statePerson: ofState }),
-      ...(letter.readPersons === undefined ? {} : { readPersons: letter.readPersons }),
+      ...(now.readPersons === undefined ? {} : { readPersons: now.readPersons }),
       errorMessage,
       ...(errorStack === undefined ? {} : { errorStack }),
       ...(stored === undefined ? {} : { payload: stored }),
       ...(persons === undefined ? {} : { persons }),
+      ...(payloadAsRead && rewrite !== null ? { schemaVersion: rewrite.schemaVersion } : {}),
     });
     return discarded;
   };
@@ -615,30 +748,52 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     batch: readonly StoredDeadLetter[],
     started: number,
     marks: StoredMarks,
+    rewrite: boolean,
   ): Promise<Sealed> => {
     const marked = { ...aggregates, storedMarks: marks };
     const owned: Owned<LetterPlan>[] = [];
     const nameless: StoredDeadLetter[] = [];
-    const plans = await Promise.all(batch.map((letter) => planLetter(letter, started, marked)));
+    const keyOf = sealedKeys(outside);
+    let left = 0;
+    const plans = await Promise.all(
+      batch.map((letter) => planLetter(letter, started, marked, keyOf, rewrite)),
+    );
     plans.forEach((plan, index) => {
-      if (plan === "unsealable") nameless.push(batch[index] as StoredDeadLetter);
-      else if (plan !== null) {
+      const letter = batch[index] as StoredDeadLetter;
+      if (plan === "unsealable") nameless.push(letter);
+      else if (plan !== null && "left" in plan) {
+        left += 1;
+        warnLeft(
+          {
+            letterId: letter.id,
+            command: letter.eventType,
+            schemaVersion: letter.schemaVersion ?? 1,
+          },
+          plan,
+        );
+      } else if (plan !== null) {
         owned.push({
           person: plan.person,
           item: plan,
-          others: plan.statePerson === null ? [] : [plan.statePerson],
+          others: [
+            ...(plan.statePerson === null ? [] : [plan.statePerson]),
+            ...(plan.rewrite?.persons ?? []),
+          ],
         });
       }
     });
     const sealed = await perPerson(owned, async (items, transaction, keys) => {
       let discarded = 0;
+      let unwritten = 0;
       for (const plan of items) {
-        if (await resealLetter(plan, transaction, keys)) discarded += 1;
+        const written = await resealLetter(plan, transaction, keys);
+        if (written === null) unwritten += 1;
+        else if (written) discarded += 1;
       }
-      return { ...NOTHING_SEALED, resealed: items.length, discarded };
+      return { ...NOTHING_SEALED, resealed: items.length - unwritten, discarded, left: unwritten };
     });
     return addSealed(
-      sealed,
+      { ...sealed, left: sealed.left + left },
       unsealable(
         nameless.length,
         nameless.map((letter) => letter.handler),

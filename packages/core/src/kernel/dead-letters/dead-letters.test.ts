@@ -9,6 +9,7 @@ import { SCHEDULED_COMMAND_FAILED_EVENT } from "../../modules/bounda-events.ts";
 import type { RejectFunction } from "../../modules/command.ts";
 import type { PayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import type { CommandOf } from "../aggregate/runtime.ts";
 import { PROCESS_DEADLINE_COMMAND } from "../process/deadlines.ts";
 import { PROCESS_EVENTS } from "../process/lifecycle.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
@@ -152,7 +153,7 @@ const setUp = async () => {
     config: { runtime: { policies: { retry: { strategy: "none" } } } },
   });
   const deadLetters: DeadLetters = createDeadLetters({
-    aggregates: { byName: {} },
+    aggregates: { byName: {}, commandLineage: new Map() },
     tracer,
     recordAccess: unrecordedAccess,
     storage: harness.storage,
@@ -282,7 +283,7 @@ describe("deadLetters", () => {
       config: { runtime: { policies: { retry: { strategy: "none" }, timeout: "1h" } } },
     });
     const deadLetters = createDeadLetters({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       recordAccess: unrecordedAccess,
       storage: harness.storage,
@@ -594,7 +595,7 @@ describe("deadLetters", () => {
       config: { runtime: { policies: { retry: { strategy: "none" } } } },
     });
     const deadLetters = createDeadLetters({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       recordAccess: unrecordedAccess,
       storage: harness.storage,
@@ -659,7 +660,7 @@ describe("deadLetters", () => {
       config: { runtime: { policies: { retry: { strategy: "none" } } } },
     });
     const deadLetters = createDeadLetters({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       recordAccess: unrecordedAccess,
       storage: harness.storage,
@@ -968,5 +969,72 @@ describe("deadLetters", () => {
       eventId: "e-none",
     });
     await expect(deadLetters.retry("pi")).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe("listing the letters of a renamed command", () => {
+  it("takes, for a handler, the letters filed under any of the command's names, in the store's order, page by page", async () => {
+    const { harness } = await setUp();
+    const payOrder = {
+      aggregate: { name: "order" },
+      command: { type: "PayOrder", formerly: ["SettleOrder"] },
+    } as unknown as CommandOf;
+    const deadLetters = createDeadLetters({
+      aggregates: {
+        byName: {},
+        commandLineage: new Map([
+          ["PayOrder", payOrder],
+          ["SettleOrder", payOrder],
+        ]),
+      },
+      tracer,
+      recordAccess: unrecordedAccess,
+      storage: harness.storage,
+      retries: harness.retries,
+      processes: harness.processes,
+      clock: harness.clock,
+      logger: createRecordingLogger().logger,
+      errorText: "omit",
+    });
+    const filed = (id: string, handler: string, day: number) =>
+      harness.storage.deadLetterStore.add({
+        id,
+        kind: "scheduled",
+        handler,
+        eventId: `command:${id}`,
+        eventType: handler,
+        aggregateType: "order",
+        aggregateId: "o-1",
+        person: null,
+        errorType: "terminal",
+        errorName: "Error",
+        errorMessage: "x",
+        attempts: 1,
+        firstFailedAt: `2026-01-0${day}T00:00:00.000Z`,
+        lastFailedAt: `2026-01-0${day}T00:00:00.000Z`,
+        payload: { orderId: "o-1" },
+      });
+    await filed("z", "SettleOrder", 3);
+    await filed("b", "PayOrder", 2);
+    await filed("d", "SettleOrder", 2);
+    await filed("y", "SettleOrder", 1);
+    await filed("e", "ShipOrder", 1);
+    const ids = async (args: Parameters<DeadLetters["list"]>[0]) =>
+      (await deadLetters.list(args)).map(({ id, handler }) => `${id}:${handler}`);
+    expect(await ids({ handler: "PayOrder" })).toEqual([
+      "y:PayOrder",
+      "b:PayOrder",
+      "d:PayOrder",
+      "z:PayOrder",
+    ]);
+    expect(await ids({ kind: "scheduled", handler: "SettleOrder", offset: 1, limit: 2 })).toEqual([
+      "b:PayOrder",
+      "d:PayOrder",
+    ]);
+    expect(await ids({ handler: "PayOrder", offset: 3 })).toEqual(["z:PayOrder"]);
+    expect(await ids({ kind: "policy", handler: "PayOrder" })).toEqual([]);
+    expect(await ids({ handler: "ShipOrder" })).toEqual(["e:ShipOrder"]);
+    expect(await deadLetters.count({ handler: "SettleOrder" })).toBe(4);
+    expect(await deadLetters.count({ kind: "scheduled", handler: "ShipOrder" })).toBe(1);
   });
 });

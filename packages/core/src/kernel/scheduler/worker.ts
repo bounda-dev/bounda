@@ -6,7 +6,7 @@ import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { ClaimedCommand, ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { ResolvedConfig, ResolvedRetryConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { ScheduledClaimLostError } from "../../contracts/errors.ts";
+import { NotFoundError, ScheduledClaimLostError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -19,6 +19,11 @@ import {
   RETRY_RESTRICTED_COMMAND,
   scheduledCommandId,
 } from "../command/pipeline.ts";
+import {
+  type StoredCommands,
+  scheduledCommandOf,
+  upcastCommand,
+} from "../command/stored-commands.ts";
 import type { RestrictedRetries } from "../dead-letters/restricted.ts";
 import type { DeadLetterRetention } from "../dead-letters/retention.ts";
 import type { SubscriberFailureRetention } from "../dispatch/failure-retention.ts";
@@ -50,6 +55,7 @@ import { createMutex } from "../shared/mutex.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import type { Restored, RestoreWatch } from "../shared/restores.ts";
 import { classifyFailure, errorIdentity, errorLabel, retryDelayMs } from "../shared/retry.ts";
+import { runtimeText } from "../shared/runtime-text.ts";
 import { appendSystemEvent, type ScheduledCommandFailedPayload } from "../system-events.ts";
 import {
   ATTRIBUTES,
@@ -93,6 +99,10 @@ export interface CreateScheduledCommandWorkerArgs {
   // Whether the runs wait: a run that finds it so does nothing.
   readonly paused?: () => boolean;
   readonly aggregates: AggregatesRuntime;
+  /**
+   * What a scheduled command stored under a former name, or in an older schema version, runs as.
+   */
+  readonly storedCommands: StoredCommands;
   readonly pipeline: CommandPipeline;
   readonly processes: ProcessDeadlines;
   readonly delayedPolicies: DelayedPolicies;
@@ -250,6 +260,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
   storage,
   paused,
   aggregates,
+  storedCommands,
   pipeline,
   processes,
   delayedPolicies,
@@ -352,8 +363,13 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     return isRestrictedRetry(entry) ? reactive : [];
   };
 
+  // By any name the command had: one scheduled before a rename runs as the command it became.
   const aggregateOf = (entry: ScheduledCommand): string | undefined =>
-    aggregates.commandsByType[entry.command.type]?.aggregate.name;
+    aggregates.commandLineage.get(entry.command.type)?.aggregate.name;
+
+  // What telemetry and logs name an entry by: its command's current name, else as stored.
+  const nameOf = (entry: ScheduledCommand): string =>
+    aggregates.commandLineage.get(entry.command.type)?.command.type ?? entry.command.type;
 
   const retryOf = (entry: ScheduledCommand): ResolvedRetryConfig => {
     if (delayedPolicies.isDelayedPolicy(entry)) return delayedPolicies.retryOf(entry);
@@ -400,7 +416,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       aggregateId: entry.command.aggregateId,
       type: SCHEDULED_COMMAND_FAILED_EVENT,
       payload: {
-        commandType: entry.command.type,
+        commandType: nameOf(entry),
         ...errorIdentity(error),
         attempts,
       } satisfies ScheduledCommandFailedPayload,
@@ -477,13 +493,15 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       firstFailedAt: now,
       lastFailedAt: now,
       payload: entry.command.payload,
+      schemaVersion: entry.schemaVersion,
+      ...(entry.scheduledAt === undefined ? {} : { scheduledAt: entry.scheduledAt }),
       ...(entry.persons === undefined ? {} : { persons: entry.persons }),
     };
   };
 
   const dropped = (entry: ScheduledCommand, letter: NewDeadLetter, error: unknown): void => {
-    deadLettered(letter);
     if (letter.kind === "policy") {
+      deadLettered(letter);
       logger.warn("policy dead-lettered", {
         policy: letter.handler,
         eventId: letter.eventId,
@@ -494,8 +512,9 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       });
       return;
     }
+    deadLettered({ ...letter, handler: nameOf(entry) });
     logger.warn("scheduled command dropped", {
-      command: entry.command.type,
+      command: nameOf(entry),
       dedupeKey: entry.dedupeKey,
       letterId: letter.id,
       reason: letter.errorType,
@@ -583,9 +602,9 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     traced({
       tracer,
       errorText: config.runtime.telemetry.errorText,
-      name: `bounda.scheduled ${entry.command.type}`,
+      name: `bounda.scheduled ${nameOf(entry)}`,
       attributes: {
-        [ATTRIBUTES.commandType]: entry.command.type,
+        [ATTRIBUTES.commandType]: nameOf(entry),
         [ATTRIBUTES.aggregateId]: entry.command.aggregateId,
         [ATTRIBUTES.correlationId]: entry.context.correlationId,
         [ATTRIBUTES.attempt]: entry.attempts + 1,
@@ -640,6 +659,11 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             actor: entry.context.actor,
           });
         } else {
+          const stored = scheduledCommandOf(entry);
+          const of = await storedCommands.of(stored);
+          if (of === undefined) {
+            throw runtimeText(new NotFoundError(`Unknown command "${entry.command.type}"`));
+          }
           const { payload, forgotten, opened } = await openCommandPayload({
             payload: entry.command.payload,
             keys: storage.personalKeys,
@@ -649,14 +673,14 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
           // forget removed after the seal read it, has it dropped here, never run.
           if (forgotten) {
             logger.warn("scheduled command dropped: its person was forgotten", {
-              command: entry.command.type,
+              command: of.command.type,
               dedupeKey: entry.dedupeKey,
             });
             return;
           }
           await pipeline.dispatchUnattended({
-            type: entry.command.type,
-            payload,
+            type: of.command.type,
+            payload: upcastCommand({ of, stored, payload }),
             opened,
             context: entry.context,
             commandId: scheduledCommandId(entry.dedupeKey),
@@ -697,7 +721,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         );
         await storage.scheduler.defer({ claim: entry, executeAt });
         logger.warn("scheduled command waits for code that knows what newer code wrote", {
-          command: entry.command.type,
+          command: nameOf(entry),
           dedupeKey: entry.dedupeKey,
           executeAt: executeAt.toISOString(),
           error,
@@ -717,7 +741,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
           retryAt,
         });
         logger.warn("scheduled command failed; rescheduled", {
-          command: entry.command.type,
+          command: nameOf(entry),
           attempts,
           retryAt: retryAt.toISOString(),
           error,

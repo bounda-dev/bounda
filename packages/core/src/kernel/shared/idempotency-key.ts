@@ -63,20 +63,21 @@ export const deriveDeadLetterId: DeriveDeadLetterIdFunction = ({ kind, handler, 
   uuidV5([kind, handler, subject, "dead-letter"].join(":"), NAMESPACE);
 
 export interface CreateReactionCommandIdsFunction {
-  (idempotencyKey: string): (commandType: string) => string;
+  (idempotencyKey: string): (command: string) => string;
 }
 
 /**
  * Ids for the commands one run of a reaction dispatches: a UUID v5 of its idempotency key, the
- * command type and how many commands of that type the run dispatched before. A retry that
- * dispatches the same commands gives them the same ids, so a scheduled one is stored once.
+ * identity of the command's lineage, its type until it is renamed, and how many commands of that
+ * lineage the run dispatched before. A retry that dispatches the same commands gives them the same
+ * ids, across a rename too, so a scheduled one is stored once.
  */
 export const createReactionCommandIds: CreateReactionCommandIdsFunction = (idempotencyKey) => {
   const dispatched = new Map<string, number>();
-  return (commandType) => {
-    const ordinal = dispatched.get(commandType) ?? 0;
-    dispatched.set(commandType, ordinal + 1);
-    return uuidV5([idempotencyKey, "command", commandType, ordinal].join(":"), NAMESPACE);
+  return (command) => {
+    const ordinal = dispatched.get(command) ?? 0;
+    dispatched.set(command, ordinal + 1);
+    return uuidV5([idempotencyKey, "command", command, ordinal].join(":"), NAMESPACE);
   };
 };
 

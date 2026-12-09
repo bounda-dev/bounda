@@ -67,8 +67,9 @@ handled again, but a handler that fails midway runs again, so calls it makes out
 - **Inbox**: the ledger of which handler has handled which event.
 - **Dead letter**: an event or scheduled command a handler gave up on after its retries, kept with
   the error until someone **retries** or **discards** it with `bounda dead-letters`.
-- **Upcaster**: a module next to an event that turns old payloads into today's shape as they are
-  read ([Changing an event's shape](/guides/changing-events/)).
+- **Upcaster**: a function in an upcast module next to an event, a command or a process's state
+  that turns what an older version stored into today's shape as it is read
+  ([Changing an event's shape](/guides/changing-events/)).
 
 ## Code around the domain
 

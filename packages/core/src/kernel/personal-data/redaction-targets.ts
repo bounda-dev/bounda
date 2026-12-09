@@ -7,7 +7,12 @@ import {
   type PersonalDataRedactedPayload,
   type RedactedEvent,
 } from "../../modules/bounda-events.ts";
-import { type CurrentNamesArgs, currentNamesIn, typeOfStored } from "../aggregate/lineage.ts";
+import {
+  type CurrentNamesArgs,
+  commandsUnderCurrentNames,
+  currentNamesIn,
+  typeOfStored,
+} from "../aggregate/lineage.ts";
 import { probeContext, probedFrom, probeUpcasts } from "../aggregate/null-reads.ts";
 import type { AggregateRuntime, AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
 import { stateHistoryOf } from "../aggregate/stored-types.ts";
@@ -269,8 +274,8 @@ export interface HandedOutPayloadFunction {
 }
 
 // The payload of one of the runtime's events as it is handed out: a `PersonalDataRedacted`'s
-// targets as `handedOut` hands them out, any other's as `currentNamesIn` names it. The same
-// payload, by identity, when nothing changes.
+// targets as `handedOut` hands them out and its commands under their current names, any other's as
+// `currentNamesIn` names it. The same payload, by identity, when nothing changes.
 export const handedOutPayload: HandedOutPayloadFunction = (event, args) => {
   if (event.aggregateType !== BOUNDA_AGGREGATE || event.type !== PERSONAL_DATA_REDACTED_EVENT) {
     return currentNamesIn(event, args);
@@ -278,7 +283,10 @@ export const handedOutPayload: HandedOutPayloadFunction = (event, args) => {
   const redacted = event.payload as PersonalDataRedactedPayload;
   if (!Array.isArray(redacted.events)) return event.payload;
   const events = targetsAs(redacted.events, (target) => handedOut(args.aggregates, target));
-  return events === redacted.events ? event.payload : { ...redacted, events };
+  return commandsUnderCurrentNames(
+    args.aggregates,
+    events === redacted.events ? redacted : { ...redacted, events },
+  );
 };
 
 export interface CheckRedactionTargetsArgs {
