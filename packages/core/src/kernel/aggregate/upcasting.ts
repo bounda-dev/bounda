@@ -136,8 +136,8 @@ const redactedAway = (event: StoredEvent, fields: readonly string[]): StoredEven
       };
 };
 
-// Through the upcasts after `from`. What a redaction sealed for good, or an envelope, names is held in
-// a record.
+// The feeds of an event stored at version `from` of `shape`, through the upcasts after it. What a
+// redaction sealed for good, or an envelope, names is held in a record.
 const feedsOf = (shape: ShapeRuntime, from: number): Feeds => {
   const fedFrom = (read: StoredEvent, changed: StoredEvent) => ({
     upcast: (holder: Readonly<Record<string, unknown>>) =>

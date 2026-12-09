@@ -528,11 +528,12 @@ describe("streamTenantExport", () => {
       ],
     });
     const order = async () => of(await exported(), "event")[0]?.event;
-    expect(await order()).toMatchObject({
-      payload: { customerId: "c-1", note: "ring twice", total: 10 },
-      categories: { note: "default" },
-      restricted: [],
-    });
+    const held = await order();
+    expect([held?.payload, held?.categories, held?.restricted]).toEqual([
+      { customerId: "c-1", note: "ring twice", total: 10 },
+      { note: "default" },
+      [],
+    ]);
     await restrict("c-1", ["invoices"]);
     expect((await order())?.restricted).toEqual([]);
     await restrict("c-1", ["default"]);

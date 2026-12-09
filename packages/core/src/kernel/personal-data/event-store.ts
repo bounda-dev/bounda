@@ -151,9 +151,7 @@ export interface CarryOpeningFunction {
   (args: CarryOpeningArgs): StoredEvent;
 }
 
-/**
- * `to`, opened as `from` was, and `hidden` with it.
- */
+// `to`, opened as `from` was, and `hidden` with it.
 export const carryOpening: CarryOpeningFunction = ({
   from,
   to,
