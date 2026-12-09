@@ -2,6 +2,7 @@ import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.t
 import type { EventStore, LineageName } from "../../adapter/storage/event-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import { CommandAheadError } from "../../contracts/errors.ts";
+import { isCommandType } from "../../modules/command-lineage.ts";
 import type { CommandUpcastContext } from "../../modules/upcast.ts";
 import { COMMAND_LINEAGE } from "../aggregate/command-lineage.ts";
 import type { AggregatesRuntime, CommandOf } from "../aggregate/runtime.ts";
@@ -66,8 +67,11 @@ export const createStoredCommands: CreateStoredCommandsFunction = ({
   eventStore,
   started,
 }) => {
-  const startedWith = new Set(
-    started.filter(({ kind }) => kind === COMMAND_LINEAGE).map(({ name }) => name),
+  // A name's identity never changes once recorded, so only one recorded since the start is read.
+  const startedAs = new Map(
+    started
+      .filter(({ kind }) => kind === COMMAND_LINEAGE)
+      .map(({ name, identity }) => [name, identity]),
   );
   const identities = new Set(
     [...aggregates.commandLineage.values()].map(({ command }) => command.identity),
@@ -82,13 +86,18 @@ export const createStoredCommands: CreateStoredCommandsFunction = ({
         }
         return of;
       }
-      const recorded = (await eventStore.lineageNames()).find(
+      const ahead = () => new CommandAheadError({ command: type, schemaVersion, known: null });
+      const identity = startedAs.get(type);
+      if (identity !== undefined) {
+        if (identities.has(identity)) throw ahead();
+        return undefined;
+      }
+      // The runtime's own commands, `bounda.ProcessDeadline` and the like, are never recorded.
+      if (!isCommandType(type)) return undefined;
+      const recorded = (await eventStore.lineageNames()).some(
         ({ kind, name }) => kind === COMMAND_LINEAGE && name === type,
       );
-      if (recorded === undefined) return undefined;
-      if (identities.has(recorded.identity) || !startedWith.has(type)) {
-        throw new CommandAheadError({ command: type, schemaVersion, known: null });
-      }
+      if (recorded) throw ahead();
       return undefined;
     },
   };

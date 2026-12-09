@@ -85,6 +85,11 @@ describe("createStoredCommands", () => {
     await expect(renamed.commands.of(stored("ChargeOrder", 4))).rejects.toThrow(
       new CommandAheadError({ command: "ChargeOrder", schemaVersion: 4, known: null }),
     );
+    const renamedBefore = storedCommands([name("ChargeOrder", "SettleOrder")], []);
+    await expect(renamedBefore.commands.of(stored("ChargeOrder"))).rejects.toBeInstanceOf(
+      CommandAheadError,
+    );
+    expect(renamedBefore.reads()).toBe(0);
     const added = storedCommands(
       [name("ArchiveOrder", "ArchiveOrder", "event")],
       [name("ArchiveOrder", "ArchiveOrder")],
@@ -102,7 +107,15 @@ describe("createStoredCommands", () => {
       [name("ArchiveOrder", "ArchiveOrder")],
     );
     expect(await removed.commands.of(stored("ArchiveOrder"))).toBeUndefined();
-    expect(removed.reads()).toBe(1);
+    expect(removed.reads()).toBe(0);
+  });
+
+  it("reads the store only for a name of a command it did not hold at its start, never for the runtime's own", async () => {
+    const { commands, reads } = storedCommands([], [name("bounda.ProcessDeadline", "x")]);
+    expect(await commands.of(stored("bounda.ProcessDeadline"))).toBeUndefined();
+    expect(reads()).toBe(0);
+    expect(await commands.of(stored("ArchiveOrder"))).toBeUndefined();
+    expect(reads()).toBe(1);
   });
 });
 

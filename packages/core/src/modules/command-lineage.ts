@@ -3,6 +3,13 @@ import { capitalize } from "./naming.ts";
 // The shape of a command's type, which its file name gives: `place-order.ts` is `PlaceOrder`.
 const COMMAND_TYPE = /^[A-Z][A-Za-z0-9]*$/;
 
+export interface IsCommandTypeFunction {
+  (name: string): boolean;
+}
+
+// Whether a name is one a command of an app can take, which none of the runtime's own does.
+export const isCommandType: IsCommandTypeFunction = (name) => COMMAND_TYPE.test(name);
+
 /**
  * A command of the app, as `commandLineageProblems` reads it.
  */
@@ -64,7 +71,7 @@ export const commandLineageProblems: CommandLineageProblemsFunction = ({ command
     }
     const seen = new Set<string>();
     for (const name of formerly as readonly unknown[]) {
-      if (typeof name !== "string" || !COMMAND_TYPE.test(name)) {
+      if (typeof name !== "string" || !isCommandType(name)) {
         problem(
           `formerly names ${JSON.stringify(name)}, which is no command type such as "PlaceOrder"`,
         );
