@@ -668,6 +668,9 @@ export const deadlines = { nextReminder: "followUp" } satisfies Process.RenamedD
   from the state, and so does the step a deadline reached is caused by.
 - A deadline renamed twice names both its former names, `{ reminder: "followUp", nextReminder:
   "followUp" }`, never one onto the other.
+- A name stays in `deadlines` as long as an instance may hold a deadline reached or failed under
+  it: taken out, those are read under the old name again, and a deadline reached under it can run
+  again.
 - Boot refuses a target that is no `deadline()` of the state now, a former name that is one, and
   `timeout`, which keeps its name; the generated `+types` refuse the same.
 
