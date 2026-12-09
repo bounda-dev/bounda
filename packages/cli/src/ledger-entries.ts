@@ -69,7 +69,9 @@ const isRestrictions = (value: unknown): boolean =>
 const isRestriction = (value: unknown, personId: string): value is LedgerRestriction => {
   const type = fieldOf(value, "type");
   const payload = fieldOf(value, "payload");
+  const follows = fieldOf(value, "follows");
   if (fieldOf(payload, "personId") !== personId) return false;
+  if (follows !== undefined && follows !== null && typeof follows !== "string") return false;
   const categories = isCategories(fieldOf(payload, "categories"));
   if (type === PROCESSING_RESTRICTED_EVENT) {
     return (

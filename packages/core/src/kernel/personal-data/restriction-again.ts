@@ -1,5 +1,9 @@
 import type { StorageTransaction } from "../../adapter/adapter.ts";
-import type { ForgetLedgerEntry, LedgerRestriction } from "../../adapter/storage/forget-ledger.ts";
+import type {
+  ForgetLedger,
+  ForgetLedgerEntry,
+  LedgerRestriction,
+} from "../../adapter/storage/forget-ledger.ts";
 import type { StoredRestriction } from "../../adapter/storage/person-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -15,7 +19,7 @@ import type { ProcessingRestriction, RestrictionGround } from "../../modules/per
 import { addressed } from "../recipients/addressing.ts";
 import { startedBy } from "../shared/causation.ts";
 import { appendSystemEvent } from "../system-events.ts";
-import { refusalRowOf } from "./redaction-withdrawal.ts";
+import { entryHeld, refusalRowOf } from "./redaction-withdrawal.ts";
 import {
   type Announced,
   callOffLifts,
@@ -44,13 +48,9 @@ import { transactRetrying } from "./transact.ts";
 
 type Restricting = ForgetLedgerEntry & { readonly restriction: LedgerRestriction };
 
-// Where the database stands by an entry its reconciliation reads. `written`, of an intention:
-// where it was written, or past it, having gone back to no copy since, so it finds the rows it was
-// planned on, or others that overtook it. `behind`: a copy from before the entry, where every
-// change the ledger holds is committed again, one that changes nothing by now too: a change
-// committed after it may be dated before it, and is decided by the changes the stream holds. Left
-// out by a hand that applies the entry, which knows neither: a change dated after the entry that
-// the stream holds supersedes it then.
+// Where the database stands by an entry its reconciliation reads: `written`, where an intention
+// was written or past it, having gone back to no copy since; `behind`, a copy from before the
+// entry. A hand that applies an entry knows neither, and leaves it out.
 export type Stands = "written" | "behind";
 
 export interface RestrictAgainArgs {
@@ -61,7 +61,11 @@ export interface RestrictAgainArgs {
   readonly concurrencyRetries: number;
   readonly intentions: RestrictionArgsBase["intentions"];
   readonly entry: Restricting;
-  readonly stands?: Stands;
+  readonly stands?: Stands | undefined;
+  // What the ledger the entry was read from says each of the person's changes followed.
+  readonly followed?: FollowedFunction | undefined;
+  // What each lift that waits, as `awaitsOthers` says, followed.
+  readonly waiting?: Followed | undefined;
   // Who commits it again, by hand; `undefined` for the reconciliation.
   readonly actor?: string | undefined;
   readonly portOf: RestrictionArgsBase["portOf"];
@@ -129,6 +133,84 @@ const liftedBy = (
 const unplaced = (entry: Restricting): boolean =>
   entry.committed === false && entry.reached === undefined;
 
+export interface AwaitsOthersFunction {
+  <Entry extends ForgetLedgerEntry>(
+    entry: Entry,
+  ): entry is Entry & { readonly restriction: LedgerRestriction };
+}
+
+// A lift, or its announcement, the ledger never read committing, which says what it followed:
+// away from the database it was written on, whether it committed is told by what the person's
+// other changes followed, since of two that followed the same one, one at most committed. A copy
+// decides it once it holds every change the ledger does.
+export const awaitsOthers: AwaitsOthersFunction = <Entry extends ForgetLedgerEntry>(
+  entry: Entry,
+): entry is Entry & { readonly restriction: LedgerRestriction } =>
+  entry.committed === false &&
+  entry.appliedAgain === undefined &&
+  entry.restriction !== undefined &&
+  entry.restriction.type !== PROCESSING_RESTRICTED_EVENT &&
+  entry.restriction.follows !== undefined;
+
+export interface FollowedFunction {
+  (event: Pick<StoredEvent, "id" | "timestamp">): Promise<string | null | undefined>;
+}
+
+export interface FollowedInFunction {
+  (ledger: Pick<ForgetLedger, "read">): FollowedFunction;
+}
+
+// What the ledger says the change of an event followed, `undefined` when it does not say.
+export const followedIn: FollowedInFunction = (ledger) => async (event) =>
+  (await entryHeld(ledger, { eventId: event.id, forgottenAt: event.timestamp }))?.restriction
+    ?.follows;
+
+// What each of a person's changes of restrictions followed, by its event's id.
+export type Followed = ReadonlyMap<string, string | null | undefined>;
+
+interface Beside {
+  // What each change the person's stream holds followed.
+  readonly committed: Followed;
+  // What each lift that waits followed, the entry among them or not.
+  readonly waiting: Followed;
+}
+
+// Read before the transaction that decides by it, which never waits for a ledger: `null` for an
+// entry the person's other changes tell nothing of.
+const besideOf = async (
+  stores: Pick<StorageTransaction, "eventStore" | "persons">,
+  entry: Restricting,
+  stands: Stands | undefined,
+  followed: FollowedFunction | undefined,
+  waiting: Followed = new Map(),
+): Promise<Beside | null> => {
+  if (followed === undefined || stands === "written" || !awaitsOthers(entry)) return null;
+  const [, changes] = await stateOf(stores, entry.personId);
+  const committed = new Map<string, string | null | undefined>();
+  for (const event of changes) committed.set(event.id, await followed(event));
+  return { committed, waiting };
+};
+
+// A change committed between the read of what the others followed and the transaction: read again.
+const STALE = "stale";
+
+// Whether the person's other changes tell that the entry never committed. Of the changes that
+// followed the same one, one at most committed: one the stream holds, or one that waits and that
+// another change followed, as it does the entry when it is the one. Of those that wait with none
+// followed, nothing says which committed: the first the ledger took is committed, as the database
+// they were written on does, and the stream tells of the others from then on.
+const overtakenBeside = (
+  { eventId, restriction }: Restricting,
+  { committed, waiting }: Beside,
+): boolean => {
+  const followed = [...committed.values(), ...waiting.values()];
+  if (followed.includes(eventId)) return false;
+  return (
+    [...committed.values()].includes(restriction.follows) ||
+    [...waiting].some(([id, follows]) => follows === restriction.follows && followed.includes(id))
+  );
+};
+
 type Restricted = Extract<LedgerRestriction, { readonly type: typeof PROCESSING_RESTRICTED_EVENT }>;
 type Lifted = Extract<
   LedgerRestriction,
@@ -174,9 +256,9 @@ const givenBy = (
 // An intention on the database it was written on, as its own transaction would have found it:
 // committed while no change of the person's restrictions committed since, and the rows plan it as
 // it was recorded. Nor is it committed before a change dated after it, which committed between its
-// plan and the ledger taking it: the dates would not follow the commits. A lift of categories, or
-// its announcement, is refused by a person restricted as a whole on any ground, as `unrestrict`
-// refuses it: the entry does not say which it was asked of.
+// plan and the ledger taking it: the dates would not follow the commits. A lift, or its
+// announcement, tells such a change by the one it followed, and one that does not say it is left to
+// whoever asked.
 const settledAgain = (
   entry: Restricting,
   { rows, changes }: AgainState,
@@ -201,8 +283,8 @@ const settledAgain = (
   const takes = rows.filter(matchesAny(grounds, categories));
   const planned =
     latest &&
-    sameAs(groundsOf(takes), grounds) &&
-    !(categories !== null && rows.some((row) => row.category === null));
+    (changes.at(-1)?.id ?? null) === restriction.follows &&
+    sameAs(groundsOf(takes), grounds);
   if (restriction.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT) {
     return planned ? UNCHANGING : OVERTAKEN;
   }
@@ -301,11 +383,17 @@ const againOn = async (
   stores: AgainStores,
   entry: Restricting,
   stands: Stands | undefined,
-): Promise<Again | Refused | null> => {
+  beside: Beside | null,
+): Promise<Again | Refused | typeof STALE | null> => {
   // Refused by the change that gave it up, or by a reconciliation that found it overtaken.
   if ((await stores.checkpointStore.get(refusalRowOf(entry.eventId))) > 0) return null;
   const [rows, held] = await stateOf(stores, entry.personId);
   if (held.some((event) => event.id === entry.eventId)) return null;
+  if (beside !== null) {
+    if (held.some((event) => !beside.committed.has(event.id))) return STALE;
+    // Nothing is refused for it, nor withdrawn: a ledger that reads on may tell otherwise.
+    if (overtakenBeside(entry, beside)) return null;
+  }
   const since = settles(entry, stands)
     ? held.filter((event) => event.position > entry.reached.position)
     : null;
@@ -316,13 +404,14 @@ const againOn = async (
 };
 
 export interface RestrictionDueFunction {
-  (stores: AgainStores, entry: Restricting): Promise<boolean>;
+  (stores: AgainStores, entry: Restricting, followed?: FollowedFunction): Promise<boolean>;
 }
 
 // Whether committing the entry again changes anything, read on the stores given, of which nothing
 // says where they stand by it.
-export const restrictionDue: RestrictionDueFunction = async (stores, entry) =>
-  (await againOn(stores, entry, undefined)) !== null;
+export const restrictionDue: RestrictionDueFunction = async (stores, entry, followed) =>
+  (await againOn(stores, entry, undefined, await besideOf(stores, entry, undefined, followed))) !==
+  null;
 
 // The row alone, as the store takes it or gives it.
 const cellOf = ({
@@ -332,11 +421,9 @@ const cellOf = ({
   readonly categories: readonly string[] | null;
 } => ({ ground, categories: category === null ? null : [category] });
 
-// What a change committed again leaves of the lifts announced, and since when each row is held,
-// once its event is in the stream: decided by every change the stream holds, in the order of their
-// dates, since the ledger hands them out to a copy in the order it took them. A restriction calls
-// off the lifts announced of its ground; a lift takes those of what it names, and of a ground it
-// leaves nothing of. A row is held since the restriction that added it, when the stream holds it.
+// Sets the lifts announced and each row's `since` by every change the stream holds, in the order
+// of their dates: the ledger hands the changes to a copy in the order it took them, so the one
+// just committed may be dated before others the copy holds.
 const replay = async (transaction: StorageTransaction, personId: string): Promise<void> => {
   const [rows, changes] = await stateOf(transaction, personId);
   let left: readonly StoredRestriction[] = [];
@@ -382,18 +469,11 @@ const replay = async (transaction: StorageTransaction, personId: string): Promis
   }
 };
 
-/**
- * Commits again a change of restrictions the ledger holds and the store does not, with its id and
- * time, and resolves to the event it appended, decided in the transaction that commits it. A
- * restriction adds what it names, beside what the person holds; a lift takes what it names; an
- * announcement schedules its lifts. The event of a restriction or a lift says what the person
- * holds once it is done, whatever the entry recorded. An intention whose commit never happened is
- * committed the same way, since it is what was asked. Resolves `null` for one not due. An
- * intention another change overtook on the database it was written on is refused there instead: a
- * lift or its announcement is left to whoever asked, and resolves `null`; a restriction is asked
- * again under a new intention, unless a lift of its ground was made or announced since, and
- * resolves to the event that appended, if any.
- */
+// Commits again a change of restrictions the ledger holds and the store does not, with its id and
+// time, decided in the transaction that commits it, and resolves to the event appended, `null` for
+// one not due. An intention another change overtook where it was written is refused there
+// instead; a restriction so refused is asked again under a new intention, and resolves to that
+// event.
 export const restrictAgain: RestrictAgainFunction = async ({
   storage,
   ids,
@@ -403,63 +483,75 @@ export const restrictAgain: RestrictAgainFunction = async ({
   intentions,
   entry,
   stands,
+  followed,
+  waiting,
   actor,
   portOf,
 }) => {
   const { personId, eventId, forgottenAt, restriction } = entry;
   const refuse = (transaction: StorageTransaction): Promise<void> =>
     transaction.checkpointStore.set(refusalRowOf(eventId), Date.parse(forgottenAt));
-  const committed = await transactRetrying({
-    storage,
-    concurrencyRetries,
-    work: async (transaction): Promise<StoredEvent | Anew | null> => {
-      const again = await againOn(transaction, entry, stands);
-      if (again === null) return null;
-      if (again === OVERTAKEN) {
-        await refuse(transaction);
-        return null;
-      }
-      if ("anew" in again) return again;
-      const before = await transaction.persons.restrictions(personId);
-      for (const row of again.takes) await transaction.persons.unrestrict(personId, cellOf(row));
-      for (const given of again.gives) {
-        await transaction.persons.restrict(personId, { ...given, since: new Date(given.since) });
-      }
-      // The read side keeps what the last restriction or lift its stream holds says, and what an
-      // entry recorded is what the person held where it was planned.
-      const left = processingRestrictionsOf(await transaction.persons.restrictions(personId));
-      const done: LedgerRestriction =
-        restriction.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT
-          ? restriction
-          : ({
-              ...restriction,
-              payload: { ...restriction.payload, restrictions: left },
-            } as LedgerRestriction);
-      const event = await appendSystemEvent({
-        eventStore: transaction.eventStore,
-        categories: transaction.personalKeys,
-        ids,
-        clock,
-        aggregateType: BOUNDA_AGGREGATE,
-        aggregateId: personId,
-        type: restriction.type,
-        payload: await addressed(transaction, done, portOf),
-        person: personId,
-        context: startedBy(ids.next(), actor),
-        identity: { id: eventId, timestamp: forgottenAt },
-      });
-      if (restriction.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT) {
-        await scheduleLifts(transaction, event, restriction, liftKeysOf(restriction));
-      } else if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
-        const { ground, categories } = restriction.payload;
-        await callOffLifts(transaction, personId, ground, before, categories);
-      } else {
-        await lifted(transaction, event, restriction.payload, before, clock.now());
-      }
-      if (!settles(entry, stands)) await replay(transaction, personId);
-      return event;
-    },
-  });
+  type Committed = StoredEvent | Anew | typeof STALE | null;
+  const decided = async (): Promise<Committed> => {
+    const beside = await besideOf(storage, entry, stands, followed, waiting);
+    return transactRetrying({
+      storage,
+      concurrencyRetries,
+      work: (transaction) => committedIn(transaction, beside),
+    });
+  };
+  const committedIn = async (
+    transaction: StorageTransaction,
+    beside: Beside | null,
+  ): Promise<Committed> => {
+    const again = await againOn(transaction, entry, stands, beside);
+    if (again === null || again === STALE) return again;
+    if (again === OVERTAKEN) {
+      await refuse(transaction);
+      return null;
+    }
+    if ("anew" in again) return again;
+    const before = await transaction.persons.restrictions(personId);
+    for (const row of again.takes) await transaction.persons.unrestrict(personId, cellOf(row));
+    for (const given of again.gives) {
+      await transaction.persons.restrict(personId, { ...given, since: new Date(given.since) });
+    }
+    // The read side keeps what the last restriction or lift its stream holds says, and what an
+    // entry recorded is what the person held where it was planned.
+    const left = processingRestrictionsOf(await transaction.persons.restrictions(personId));
+    const done: LedgerRestriction =
+      restriction.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT
+        ? restriction
+        : ({
+            ...restriction,
+            payload: { ...restriction.payload, restrictions: left },
+          } as LedgerRestriction);
+    const event = await appendSystemEvent({
+      eventStore: transaction.eventStore,
+      categories: transaction.personalKeys,
+      ids,
+      clock,
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: personId,
+      type: restriction.type,
+      payload: await addressed(transaction, done, portOf),
+      person: personId,
+      context: startedBy(ids.next(), actor),
+      identity: { id: eventId, timestamp: forgottenAt },
+    });
+    if (restriction.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT) {
+      await scheduleLifts(transaction, event, restriction, liftKeysOf(restriction));
+    } else if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
+      const { ground, categories } = restriction.payload;
+      await callOffLifts(transaction, personId, ground, before, categories);
+    } else {
+      await lifted(transaction, event, restriction.payload, before, clock.now());
+    }
+    if (!settles(entry, stands)) await replay(transaction, personId);
+    return event;
+  };
+  let committed = await decided();
+  while (committed === STALE) committed = await decided();
   if (committed === null || !("anew" in committed)) return committed;
   // Refused only once asked again: a process that stops in between asks again, which adds nothing
   // to what it already restricted.

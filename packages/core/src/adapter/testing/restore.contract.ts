@@ -21,7 +21,12 @@ import type { KeyWrapperDefinition } from "../../kernel/personal-data/key-wrappe
 import { pruneTenantForgetLedger } from "../../kernel/personal-data/ledger-prune.ts";
 import { masterKey } from "../../kernel/personal-data/master-key.ts";
 import { FORGET_LEDGER_GRACE_MS } from "../../kernel/personal-data/reconciliation.ts";
+import { refusalRowOf } from "../../kernel/personal-data/redaction-withdrawal.ts";
 import { RESEAL_SWITCH_MS } from "../../kernel/personal-data/reseal.ts";
+import {
+  LIFT_RESTRICTION_COMMAND,
+  liftRestrictionKey,
+} from "../../kernel/personal-data/restriction.ts";
 import { listStrandedForgetLedgerEntries } from "../../kernel/personal-data/stranded.ts";
 import {
   defineTenantKeyStore,
@@ -530,6 +535,9 @@ const BACKGROUND_WAIT_MS = 20_000;
 const START = new Date("2026-11-09T09:00:00.000Z");
 // Longer than the scenario runs for, so no periodic reconciliation hides a restore the app missed.
 const RECONCILE_EVERY_MS = 24 * 60 * 60_000;
+const LIFTED = "ProcessingRestrictionLifted";
+// What ends the id of an intention's withdrawal.
+const REFUSED = ":refused";
 // When the scheduled commands written before the copy fall due.
 const NOTE_DELAY_MS = 60 * 60_000;
 
@@ -579,8 +587,18 @@ interface Started {
  * A ledger whose reads fail while `failing` is set.
  */
 const faultyLedger = (source: ForgetLedgerSource) => {
-  // `marksFailing` fails the raised marks alone, `entriesFailing` the reads of entries alone.
-  const state = { failing: false, marksFailing: false, entriesFailing: false };
+  // `marksFailing` fails the raised marks alone, `entriesFailing` the reads of entries alone, and
+  // `withdrawalsFailing` the appends of a withdrawal alone. `appended` runs once the ledger took
+  // an append, before the app that made it goes on.
+  const state = {
+    failing: false,
+    marksFailing: false,
+    entriesFailing: false,
+    withdrawalsFailing: false,
+    appended: undefined as
+      | ((entries: readonly ForgetLedgerEntry[]) => Promise<unknown>)
+      | undefined,
+  };
   // Each ledger the apps opened, as it is, for what a test writes to it directly.
   const opened: ForgetLedger[] = [];
   const down = (): void => {
@@ -596,7 +614,11 @@ const faultyLedger = (source: ForgetLedgerSource) => {
       ...inner,
       append: async (entries, options) => {
         down();
-        return inner.append(entries, options);
+        if (state.withdrawalsFailing && entries.some(({ eventId }) => eventId.endsWith(REFUSED))) {
+          throw new Error("the ledger takes no withdrawal");
+        }
+        await inner.append(entries, options);
+        await state.appended?.(entries);
       },
       read: async (readArgs) => {
         down();
@@ -2987,6 +3009,274 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         expect((await restored.exportPersonalData("dee")).restrictions).toEqual([
           { ground: "accuracy-contested", categories: null, since: day(4) },
           { ground: "legal-claims", categories: ["marketing"], since: day(2) },
+        ]);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    // The changes of ana's restrictions the stream holds, by their events' ids.
+    const changesOf = async ({ app }: Started, person: string): Promise<readonly string[]> =>
+      (await app.events.read({ limit: 1_000 }))
+        .filter(
+          (event) =>
+            event.aggregateType === "bounda" &&
+            event.aggregateId === person &&
+            event.type !== "PersonalDataForgotten",
+        )
+        .map(({ id }) => id);
+
+    // A lift of ana's restriction that another change of hers overtakes between its intention and
+    // its transaction, which then lifts both: resolves to the intention it gave up.
+    const overtakenLift = async (
+      started: Started,
+      { state, opened }: ReturnType<typeof faultyLedger>,
+      clock: FixedClock,
+    ): Promise<ForgetLedgerEntry> => {
+      await started.app.restrict("ana", { ground: "legal-claims" });
+      await started.app.runUntilIdle();
+      // The instance that lifts runs half a minute ahead of the one that restricts meanwhile.
+      clock.advance(30_000);
+      state.appended = async (entries) => {
+        if (!entries.some(({ restriction }) => restriction?.type === LIFTED)) return;
+        state.appended = undefined;
+        clock.set(new Date(clock.now().getTime() - 30_000));
+        await started.app.restrict("ana", { ground: "accuracy-contested" });
+      };
+      const { eventIds } = await started.app.unrestrict("ana", { notice: "given" });
+      expect((await started.app.exportPersonalData("ana")).restrictions).toEqual([]);
+      const [givenUp, ...rest] = ((await opened[0]?.read({ limit: 100 })) ?? []).filter(
+        ({ restriction, eventId }) => restriction?.type === LIFTED && !eventIds.includes(eventId),
+      );
+      expect(rest).toEqual([]);
+      if (givenUp === undefined) throw new Error("no lift was given up");
+      return givenUp;
+    };
+
+    it(
+      "refuses in its transaction a change of restrictions another one overtook, withdraws it in the ledger and plans it again after that one, so neither its reconciliation nor a restored copy's commits it",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const ledger = faultyLedger(target.forgetLedger);
+        const first = await start(target.storage, ledger.definition, BEFORE_ROTATION, clock);
+        await write(first, "ana");
+        await target.backUp();
+        const givenUp = await overtakenLift(first, ledger, clock);
+        expect(givenUp).toMatchObject({ committed: false });
+        const stores = await openedAs(first.app.config.storage).createStorage();
+        expect(await stores.checkpointStore.get(refusalRowOf(givenUp.eventId))).toBe(
+          Date.parse(givenUp.forgottenAt),
+        );
+        const held = async (): Promise<readonly ForgetLedgerEntry[]> =>
+          (await ledger.opened[0]?.read({ limit: 100 })) ?? [];
+        expect((await held()).map(({ eventId }) => eventId)).toContain(
+          `${givenUp.eventId}${REFUSED}`,
+        );
+        // Each says the change it was planned after: the one given up and the one that overtook it
+        // the same one, and the one planned again that one.
+        const [restricted, overtook, lifted] = await changesOf(first, "ana");
+        const follows = async (eventId: string | undefined) =>
+          (await held()).find((entry) => entry.eventId === eventId)?.restriction?.follows;
+        expect(givenUp.restriction?.follows).toBe(restricted);
+        expect(await follows(overtook)).toBe(restricted);
+        expect(await follows(lifted)).toBe(overtook);
+
+        // Restricted as when the lift given up was planned: its reconciliation commits nothing.
+        await first.app.restrict("ana", { ground: "legal-claims" });
+        await first.app.runUntilIdle();
+        clock.advance(FORGET_LEDGER_GRACE_MS + RECONCILE_EVERY_MS);
+        await first.app.runUntilIdle();
+        const changes = await changesOf(first, "ana");
+        expect(changes).toHaveLength(4);
+        const restrictions = (await first.app.exportPersonalData("ana")).restrictions;
+        expect(restrictions).toMatchObject([{ ground: "legal-claims", categories: null }]);
+        await first.app.stop();
+
+        const restored = await start(
+          await target.restore(),
+          ledger.definition,
+          BEFORE_ROTATION,
+          clock,
+        );
+        await restored.app.runUntilIdle();
+        expect(await changesOf(restored, "ana")).toEqual(changes);
+        expect((await restored.app.exportPersonalData("ana")).restrictions).toEqual(restrictions);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "commits at the restored start no lift another change overtook, though the ledger took no withdrawal of it and it is dated after the restriction made since, and withdraws nothing",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const ledger = faultyLedger(target.forgetLedger);
+        const first = await start(target.storage, ledger.definition, BEFORE_ROTATION, clock);
+        await write(first, "ana");
+        await target.backUp();
+        ledger.state.withdrawalsFailing = true;
+        const givenUp = await overtakenLift(first, ledger, clock);
+        await first.app.restrict("ana", { ground: "legal-claims" });
+        await first.app.runUntilIdle();
+        const changes = await changesOf(first, "ana");
+        const restrictions = (await first.app.exportPersonalData("ana")).restrictions;
+        expect(restrictions).toMatchObject([{ ground: "legal-claims", categories: null }]);
+        expect(Date.parse(givenUp.forgottenAt)).toBeGreaterThan(
+          Date.parse(restrictions[0]?.since ?? ""),
+        );
+        await first.app.stop();
+        ledger.state.withdrawalsFailing = false;
+
+        const restored = await start(
+          await target.restore(),
+          ledger.definition,
+          BEFORE_ROTATION,
+          clock,
+        );
+        await restored.app.runUntilIdle();
+        expect(await changesOf(restored, "ana")).toEqual(changes);
+        expect((await restored.app.exportPersonalData("ana")).restrictions).toEqual(restrictions);
+        expect(
+          ((await ledger.opened.at(-1)?.read({ limit: 100 })) ?? []).filter(({ eventId }) =>
+            eventId.endsWith(REFUSED),
+          ),
+        ).toEqual([]);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "commits at the restored start the first of two lifts planned after the same change, which the ledger read neither committing, and not the other, which nothing applies then",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const { definition, state, opened } = faultyLedger(target.forgetLedger);
+        const first = await start(target.storage, definition, BEFORE_ROTATION, clock);
+        await write(first, "ana");
+        await target.backUp();
+        await first.app.restrict("ana", { ground: "legal-claims" });
+        await first.app.restrict("ana", { ground: "accuracy-contested" });
+        await first.app.runUntilIdle();
+        // The ledger takes the intention of each lift and answers too late for it to commit.
+        for (const ground of ["legal-claims", "accuracy-contested"] as const) {
+          state.appended = async (entries) => {
+            if (!entries.some(({ restriction }) => restriction?.type === LIFTED)) return;
+            state.appended = undefined;
+            throw new Error("the ledger answered too late");
+          };
+          await expect(first.app.unrestrict("ana", { notice: "given", ground })).rejects.toThrow();
+        }
+        const lifts = ((await opened[0]?.read({ limit: 100 })) ?? []).filter(
+          ({ restriction }) => restriction?.type === LIFTED,
+        );
+        expect(lifts.map(({ committed }) => committed)).toEqual([false, false]);
+        expect(lifts[0]?.restriction?.follows).toBe(lifts[1]?.restriction?.follows);
+        await first.app.stop();
+
+        const storage = await target.restore();
+        const restored = await start(storage, definition, BEFORE_ROTATION, clock);
+        await restored.app.runUntilIdle();
+        expect((await restored.app.exportPersonalData("ana")).restrictions).toMatchObject([
+          { ground: "accuracy-contested", categories: null },
+        ]);
+        const changes = await changesOf(restored, "ana");
+        expect(changes).toContain(lifts[0]?.eventId);
+        expect(changes).not.toContain(lifts[1]?.eventId);
+        await restored.app.stop();
+
+        const project: ProjectConfig = () => ({
+          storage,
+          runtime: {
+            personalData: {
+              keyWrapper: BEFORE_ROTATION,
+              tenantKeys,
+              forgetLedger: { store: definition },
+            },
+          },
+        });
+        const listed = await listStrandedForgetLedgerEntries({
+          config: project,
+          registry,
+          env,
+          now: clock.now(),
+        });
+        expect(listed.entries).toEqual([]);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "leaves at the restored start each restriction since the change that made it and the lifts announced that no later one called off, though the ledger hands the changes out against the order of their dates, and lifts then what comes due",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const { definition, opened } = faultyLedger(target.forgetLedger);
+        const first = await start(target.storage, definition, BEFORE_ROTATION, clock);
+        await write(first, "ana");
+        const day = (n: number) =>
+          new Date(START.getTime() - (5 - n) * 24 * 60 * 60_000).toISOString();
+        const liftsAt = new Date(START.getTime() + 24 * 60 * 60_000).toISOString();
+        const change = (n: number, restriction: LedgerRestriction): ForgetLedgerEntry => ({
+          personId: "ana",
+          categories: null,
+          eventId: `019a6b1e-0000-7000-8000-00000000a7c${n}`,
+          forgottenAt: day(n),
+          reason: "requested",
+          restriction,
+        });
+        const restricted = (ground: RestrictionGround, n: number): ForgetLedgerEntry =>
+          change(n, {
+            type: "ProcessingRestricted",
+            payload: {
+              personId: "ana",
+              ground,
+              categories: null,
+              restrictions: [{ ground, categories: null, since: day(n) }],
+            },
+          });
+        // Legal claims on the first day, accuracy on the second, the lift of both announced on
+        // the third and legal claims restricted again on the fourth, which calls its lift off:
+        // each landed alone, the latest first.
+        for (const entry of [
+          restricted("legal-claims", 4),
+          change(3, {
+            type: "ProcessingRestrictionLiftAnnounced",
+            payload: {
+              personId: "ana",
+              grounds: ["accuracy-contested", "legal-claims"],
+              categories: null,
+              liftsAt,
+            },
+          }),
+          restricted("accuracy-contested", 2),
+          restricted("legal-claims", 1),
+        ]) {
+          await opened[0]?.append([entry]);
+        }
+        await target.backUp();
+        await first.app.stop();
+
+        const restored = await start(await target.restore(), definition, BEFORE_ROTATION, clock);
+        await restored.app.runUntilIdle();
+        expect(await changesOf(restored, "ana")).toEqual(
+          [4, 3, 2, 1].map((n) => `019a6b1e-0000-7000-8000-00000000a7c${n}`),
+        );
+        expect((await restored.app.exportPersonalData("ana")).restrictions).toEqual([
+          { ground: "accuracy-contested", categories: null, since: day(2) },
+          { ground: "legal-claims", categories: null, since: day(1) },
+        ]);
+        const stores = await openedAs(restored.app.config.storage).createStorage();
+        expect(
+          (await stores.scheduler.list())
+            .filter(({ command }) => command.type === LIFT_RESTRICTION_COMMAND)
+            .map(({ dedupeKey, executeAt }) => ({ dedupeKey, executeAt })),
+        ).toEqual([
+          { dedupeKey: liftRestrictionKey("ana", "accuracy-contested", null), executeAt: liftsAt },
+        ]);
+        clock.set(new Date(liftsAt));
+        await restored.app.runUntilIdle();
+        expect((await restored.app.exportPersonalData("ana")).restrictions).toEqual([
+          { ground: "legal-claims", categories: null, since: day(1) },
         ]);
       },
       RESTORE_CASE_TIMEOUT_MS,

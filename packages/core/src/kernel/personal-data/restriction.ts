@@ -504,12 +504,10 @@ const datedPast = (head: StoredEvent | undefined, id: string, now: Date): string
 // A change given up for the one its rows plan now.
 const GIVEN_UP = "given-up";
 
-// The change is planned on the rows as they stand, written to the ledger with the id and time its
-// event will have, and committed while the rows still plan the same and no other change of the
-// person's restrictions committed since; anything else plans it again, under a new intention, as a
-// forgetting that finds a key given meanwhile does. The intention given up is refused where the
-// transaction that found it so commits, so nothing commits it again though the rows come back to
-// what it was planned on, and withdrawn in the ledger, for a copy restored from before that.
+// Two changes of a person's restrictions planned after the same one never both commit: the one
+// that finds another committed since is given up and planned again, which `follows` in each
+// intention tells a restored copy by. The intention given up is refused in the transaction that
+// finds it so: rows that come back to what it was planned on would otherwise commit it later.
 export const change = async ({
   storage,
   ids,
@@ -537,7 +535,7 @@ export const change = async ({
         eventId: id,
         forgottenAt: at,
         reason: "requested",
-        restriction: planned.restriction,
+        restriction: { ...planned.restriction, follows: head?.id ?? null },
       });
     }
     const changed = await throughFreeze<Changed | typeof GIVEN_UP>({

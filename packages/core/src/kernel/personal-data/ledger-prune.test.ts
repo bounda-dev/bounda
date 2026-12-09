@@ -176,10 +176,12 @@ const database = ({
                   : 0,
     },
     eventStore: {
-      // Each entry's event is the person's of the same suffix: `e-1` is `p-1`'s.
+      // Each entry's event is the person's of the same suffix: `e-1` is `p-1`'s, whose stream
+      // also holds the `events` given.
       readOne: async ({ aggregateType, aggregateId, eventId }: Stream & { eventId: string }) =>
         aggregateType === BOUNDA_AGGREGATE
-          ? aggregateId === eventId.replace("e-", "p-") && held.includes(eventId)
+          ? (aggregateId === eventId.replace("e-", "p-") && held.includes(eventId)) ||
+            (aggregateId === "p-1" && events.some(({ id }) => id === eventId))
             ? ({ id: eventId } as StoredEvent)
             : null
           : (stored.find(
@@ -1083,6 +1085,58 @@ describe("pruning intentions nothing applies, with no app running", () => {
     });
     // Its refusal row in the database, though the ledger never took the withdrawal.
     expect(await pruned([intention], [intention.eventId])).toEqual(REMOVED);
+  });
+
+  it("removes the intention of a lift, or of its announcement, once a change the database holds followed the same one as it, as the ledger says, though that change is dated before it", async () => {
+    const ground = "accuracy-contested";
+    const lifting = { personId: "p-1", grounds: [ground], categories: null } as const;
+    const restricted = {
+      type: PROCESSING_RESTRICTED_EVENT,
+      payload: {
+        personId: "p-1",
+        ground,
+        categories: null,
+        restrictions: [{ ground, categories: null, since: at(4) }],
+      },
+    } as const;
+    const pruned = async (restriction: LedgerRestriction, follows: string | undefined) => {
+      const ledger = await landedLedgerWith([
+        entry("0", 4, {
+          personId: "p-1",
+          restriction: follows === undefined ? restricted : { ...restricted, follows },
+        }),
+        entry("1", 3, {
+          committed: false,
+          reached: { generation: 0, position: 0 },
+          restriction: { ...restriction, follows: "e-first" },
+        }),
+        entry("2", -1),
+      ]);
+      const held = {
+        events: [{ ...restricted, id: "e-0", timestamp: at(4) } as unknown as StoredEvent],
+        restrictions: [{ ground, category: null, since: at(4) }],
+      } as const;
+      return prune({
+        ledger,
+        forgotten: unknown,
+        withStorage: opening(database(held)).withStorage,
+        keepForMs: KEEP_FOR_MS,
+        now: NOW,
+        rules: () => RULES,
+      });
+    };
+    for (const restriction of [
+      { type: PROCESSING_RESTRICTION_LIFTED_EVENT, payload: { ...lifting, restrictions: [] } },
+      {
+        type: PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+        payload: { ...lifting, liftsAt: at(-7) },
+      },
+    ] as const) {
+      expect(await pruned(restriction, "e-first")).toEqual({ ...REMOVED, entries: 2 });
+      // Another change, or none the ledger tells of, followed the one it did.
+      expect(await pruned(restriction, "e-elsewhere")).toEqual({ ...KEPT, entries: 1 });
+      expect(await pruned(restriction, undefined)).toEqual({ ...KEPT, entries: 1 });
+    }
   });
 
   it("removes a change of restrictions' intention, with its withdrawal, once the ledger holds that its change gave it up, though it would still restrict the person", async () => {

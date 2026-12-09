@@ -16,20 +16,29 @@ import type { TenantFenceStore } from "./tenant-fence.ts";
 /**
  * A change of a person's restrictions as the ledger keeps it: the event that records it, with its
  * payload, which holds ids, grounds, category names and times, and every restriction the person
- * has after it, so a restore that lost it applies it again as it stands.
+ * had after it where it was planned. A restore that lost it commits it again beside what the
+ * person holds there: a restriction adds what it names, a lift takes what it names, and the event
+ * committed says what the person holds then. `follows` is the id of the event of the person's
+ * latest change of restrictions when the runtime planned this one, `null` when they had none: two
+ * changes planned after the same one never both commit, which tells a restore the lift a process
+ * left unfinished from the change that overtook it. Absent from an entry the stream wrote, and
+ * from one written before Bounda kept it.
  */
 export type LedgerRestriction =
   | {
       readonly type: typeof PROCESSING_RESTRICTED_EVENT;
       readonly payload: ProcessingRestrictedPayload;
+      readonly follows?: string | null;
     }
   | {
       readonly type: typeof PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT;
       readonly payload: ProcessingRestrictionLiftAnnouncedPayload;
+      readonly follows?: string | null;
     }
   | {
       readonly type: typeof PROCESSING_RESTRICTION_LIFTED_EVENT;
       readonly payload: ProcessingRestrictionLiftedPayload;
+      readonly follows?: string | null;
     };
 
 /**

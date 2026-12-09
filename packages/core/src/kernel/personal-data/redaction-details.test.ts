@@ -622,7 +622,7 @@ describe("redact, in detail", () => {
         ).registerCustomer?.({ customerId: "ana", email: "ana@example.com", plan: "pro" });
       })();
       await expect(started).rejects.toThrow(
-        'The id generator gave "c-1:refused", which ends with ":refused", as the forget ledger names the withdrawal of a refused redaction: give ids that never end with it',
+        'The id generator gave "c-1:refused", which ends with ":refused", as the forget ledger names the withdrawal of a redaction refused or of a change of restrictions given up: give ids that never end with it',
       );
     });
 

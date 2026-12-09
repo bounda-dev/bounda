@@ -92,6 +92,8 @@ describe("parseLedgerEntries", () => {
         reached: { position: 4, generation: 1, restores: 2 },
       },
       { ...base, eventId: "e-4", restriction: lifted },
+      { ...base, eventId: "e-4b", restriction: { ...lifted, follows: "e-2" }, committed: false },
+      { ...base, eventId: "e-4c", restriction: { ...restricted, follows: null } },
       { ...base, eventId: "e-5", redaction },
       {
         ...base,
@@ -196,6 +198,8 @@ describe("parseLedgerEntries", () => {
       { ...base, restriction: { ...lifted, type: "PersonalDataForgotten" } },
       { ...base, restriction: { ...restricted, payload: { ...payload, personId: "c-2" } } },
       { ...base, restriction: { ...restricted, payload: "restricted" } },
+      { ...base, restriction: { ...restricted, follows: 2 } },
+      { ...base, restriction: { ...lifted, follows: { eventId: "e-2" } } },
       { ...base, restriction: { ...restricted, payload: { ...payload, ground: "none" } } },
       { ...base, restriction: { ...restricted, payload: { ...payload, categories: "a" } } },
       { ...base, restriction: { ...restricted, payload: { ...payload, restrictions: {} } } },

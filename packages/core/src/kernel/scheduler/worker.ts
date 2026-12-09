@@ -671,6 +671,18 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     { scheduler }: Pick<UnitOfWork, "scheduler">,
   ): Promise<void> => scheduler.defer({ claim: entry, executeAt: new Date(entry.executeAt) });
 
+  // A lift an announcement scheduled waits while the forget ledger is not read through: a copy
+  // restored from before the restriction that called the lift off still holds its entry, which
+  // the reconciliation cancels once it commits that restriction again. It counts no attempt.
+  const awaitsLedger = (entry: ScheduledCommand): boolean =>
+    isRestrictionLift(entry) && reconciliation?.reconciled() === false;
+
+  const deferPastReconciliation = (entry: ClaimedCommand): Promise<void> =>
+    storage.scheduler.defer({
+      claim: entry,
+      executeAt: new Date(clock.now().getTime() + config.runtime.dispatcher.backoff.baseDelayMs),
+    });
+
   const execute = async (entry: ClaimedCommand): Promise<void> => {
     // Read once, so a give-up names the person the handler read, whatever a forget did since.
     let event: StoredEvent | undefined;
@@ -851,6 +863,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         try {
           const late = clock.now().getTime() - claimedAt.getTime() > startWithinMs;
           if (isRedactionScrub(entry)) await settleScrub(entry);
+          else if (awaitsLedger(entry)) await deferPastReconciliation(entry);
           else if (!late && ready(entry)) await execute(entry);
           else await deferToItsTime(entry, storage);
         } catch (error) {

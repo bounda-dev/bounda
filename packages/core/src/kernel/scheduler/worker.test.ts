@@ -12,7 +12,13 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
+import { buildPersonalCategories } from "../personal-data/categories.ts";
 import { REDACTION_SCRUB_COMMAND } from "../personal-data/redaction.ts";
+import {
+  liftRestrictionKey,
+  restrictProcessing,
+  unrestrictProcessing,
+} from "../personal-data/restriction.ts";
 import { DELAYED_POLICY_COMMAND } from "../policy/delayed.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
 import { ATTRIBUTES, METRICS } from "../telemetry.ts";
@@ -211,6 +217,65 @@ describe("scheduled command worker", () => {
     });
     await harness.worker.runOnce();
     expect(steps).toEqual(["sweep", "declare", "settled", "claim"]);
+  });
+
+  it("holds a lift come due, counting no attempt, while the forget ledger is not read through, and runs it once it is", async () => {
+    let reconciled = false;
+    const harness = await createReactiveHarness({
+      registry: orderRegistry,
+      reconciliation: {
+        reconcile: async () => 0,
+        drain: async () => 0,
+        sweep: async () => 0,
+        nextDueAt: () => null,
+        reconciled: () => reconciled,
+        status: async () => ({}) as never,
+        undone: () => 0,
+        past: () => 0,
+        declared: () => {},
+        restored: async () => {},
+      },
+    });
+    const { storage, clock } = harness;
+    const change = {
+      storage,
+      ids: harness.ids,
+      clock,
+      logger: harness.logger,
+      concurrencyRetries: 2,
+      personId: "c-1",
+      categories: buildPersonalCategories({
+        module: { automatedDecisions: {}, categories: {} },
+        retention: null,
+      }),
+      intentions: { record: async () => {}, withdraw: async () => {} },
+      portOf: (port: string) => port,
+    };
+    await restrictProcessing({ ...change, options: { ground: "accuracy-contested" } });
+    await unrestrictProcessing({ ...change, options: { notice: "1d" } });
+    const key = liftRestrictionKey("c-1", "accuracy-contested", null);
+    clock.advance(24 * 60 * 60 * 1_000);
+
+    await harness.worker.runOnce();
+    expect(await storage.persons.restrictions("c-1")).toHaveLength(1);
+    expect(await storage.scheduler.get(key)).toMatchObject({
+      attempts: 0,
+      executeAt: new Date(clock.now().getTime() + 1_000).toISOString(),
+    });
+    // Claimed again once it comes due, and held again.
+    clock.advance(1_000);
+    await harness.worker.runOnce();
+    expect(await storage.persons.restrictions("c-1")).toHaveLength(1);
+    expect(await storage.scheduler.get(key)).toMatchObject({
+      attempts: 0,
+      executeAt: new Date(clock.now().getTime() + 1_000).toISOString(),
+    });
+
+    reconciled = true;
+    clock.advance(1_000);
+    await harness.worker.runOnce();
+    expect(await storage.persons.restrictions("c-1")).toEqual([]);
+    expect(await storage.scheduler.get(key)).toBeNull();
   });
 
   it("declares nothing a reconciliation found without a restore watch to count it", async () => {

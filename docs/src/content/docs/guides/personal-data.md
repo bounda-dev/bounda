@@ -2489,13 +2489,45 @@ restriction the ledger no longer holds, [pruned](#the-forget-ledger) since, is r
 ground is.
 
 A change whose process stopped before its commit is settled by the next reconciliation of that
-database. It commits it, with its id and time, when no other change of the person's restrictions
-committed since. Otherwise a lift or an announcement is left to whoever asked, who was never
-answered, and a restriction is asked again beside what the person holds, in a new event dated
-then, unless a lift of its ground was made or announced since. A copy restored before that
-reconciliation cannot tell whether the change ever committed: it commits a restriction beside what
-the person holds, and a lift or an announcement as it was asked, short of what a later change
+database, which an intention tells by the restores the database had counted when it was written:
+one that counted another since is a copy, whatever its position and its clock say. It commits the
+change, with its id and time, when no other change of the person's restrictions committed since.
+A lift or an announcement tells that by the person's latest change when it was planned, which
+every intention records as `follows` in its `restriction`. Otherwise a lift or an announcement is
+left to whoever asked, who was never answered, and a restriction is asked again beside what the
+person holds, in a new event dated then, unless a lift of its ground was made or announced since.
+An intention that does not say where the database stood, written with the warning `where the
+database stood could not be kept with the intention`, is never taken for one planned on the
+restrictions the person holds: a restriction is added to them, and a lift or an announcement is
+left to whoever asked. So is a lift or an announcement whose intention does not say what it
+followed, as one read from a ledger that does not keep it.
+
+A copy restored before that reconciliation cannot tell by its own rows whether the change ever
+committed. It commits a restriction beside what the person holds. A lift or an announcement the
+ledger never read committing is decided by what each change followed, since of two changes planned
+after the same one, one at most committed. The copy decides such a lift once it has read the
+ledger through:
+
+- it commits it when no other change followed the same one, or when another change followed the
+  lift itself, which only a committed one can be;
+- it leaves it when a change the copy holds followed the same one, or when another such lift did
+  that a later change followed: the lift never committed. The copy refuses nothing for it and
+  withdraws nothing in the ledger, since that would be a decision taken on a copy;
+- when two such lifts followed the same change and nothing says which committed, it commits the
+  first the ledger took and leaves the other, as the database they were written on does with two
+  whose processes stopped.
+
+`bounda forget-ledger apply` and the prune decide such a lift the same way, by the changes the
+database holds. A lift or an announcement whose intention does not say what it followed is decided
+on a copy by the dates alone: it is committed, and gives back what each restriction dated after it
 restricted.
+
+A lift an announcement scheduled lifts nothing once a `restrict` on its ground called the
+announcement off, though a worker had claimed its entry before the restriction cancelled it. While
+the forget ledger is not read through, as at the start, after a reconciliation that failed or once
+a restore is counted, a lift come due waits, counting no attempt: a copy from before the
+restriction that called it off still holds its entry, which the reconciliation cancels when it
+commits that restriction again.
 
 ### From the command line
 
@@ -3840,7 +3872,9 @@ environment, the tenant (`default` for an app that names none), `keepForMs` and
 reason and the fingerprints included, which the reconciliation decides by, and `committed: false`
 on an intention until the same entry is appended without it, in the same call or a later one,
 after which it reads committed whatever is appended again, and an intention's `reached`, where the
-database stood when it was written, which it may drop once the entry is committed, and a
+database stood when it was written, which it may drop once the entry is committed, and the
+`follows` of a change of restrictions, in its `restriction`, which it keeps once the entry is
+committed though the commit appended does not say it, and a
 disclosure's `transfer` as it was appended, never derived again, which `ledgerDisclosureOf` from
 `@bounda-dev/core/adapter` reads back, and `null` for one it cannot read, one stored before
 disclosures kept their transfer included, whose transfer nothing derives, which must never be read
@@ -4330,8 +4364,8 @@ later is, and tells no other: the database keeps the time of the latest restore 
 copy brings back as it held it. An intention whose
 commit never came is applied again and is no restore: a process that stopped, or a transaction
 that failed, between the intention and the commit leaves no count behind. An intention keeps where
-the database stood when it was written, its newest event and its restore generation, after
-raising the ledger's mark to that generation: a database at a lower generation, or holding fewer
+the database stood when it was written, its newest event, its restore generation and the restores
+it had counted, after raising the ledger's mark to that generation: a database at a lower generation, or holding fewer
 events, which are only ever appended, went back since, a restore whether the intention committed
 or not, unless the intention was written by the time the latest restore was counted, which it tells
 already. A commit the ledger does not take as it returns, or while a call to it hangs, is

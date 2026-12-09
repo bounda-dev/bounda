@@ -45,25 +45,30 @@ export interface RefusalRowOfFunction {
   (intentionId: string): string;
 }
 
-// The checkpoint a strict transaction commits for the intention it refused, in place of the
-// redaction, at the intention's time: a transaction that takes the intention after it, as a
-// reconciliation's, finds it and applies nothing, since transactions run one at a time.
+// The checkpoint a strict transaction commits for the intention it refused, of a redaction or of a
+// change of restrictions, in place of its event, at the intention's time: a transaction that takes
+// the intention after it, as a reconciliation's, finds it and applies nothing, since transactions
+// run one at a time.
 export const refusalRowOf: RefusalRowOfFunction = (intentionId) => `${REFUSED_ROW}${intentionId}`;
 
-// Whether the ledger holds the entry `eventId` at `forgottenAt`.
-const holds = async (
-  ledger: Pick<ForgetLedger, "read">,
-  { eventId, forgottenAt }: Pick<ForgetLedgerEntry, "eventId" | "forgottenAt">,
-): Promise<boolean> => {
+export interface EntryHeldFunction {
+  (
+    ledger: Pick<ForgetLedger, "read">,
+    entry: Pick<ForgetLedgerEntry, "eventId" | "forgottenAt">,
+  ): Promise<ForgetLedgerEntry | null>;
+}
+
+// The entry `eventId` the ledger holds at `forgottenAt`, `null` when it holds none.
+export const entryHeld: EntryHeldFunction = async (ledger, { eventId, forgottenAt }) => {
   let after: ForgetLedgerPosition = { forgottenAt, eventId: "" };
   for (;;) {
     const page = await ledger.read({ after, limit: WITHDRAWAL_PAGE });
     for (const next of page) {
-      if (next.forgottenAt !== forgottenAt || byCodeUnit(next.eventId, eventId) > 0) return false;
-      if (next.eventId === eventId) return true;
+      if (next.forgottenAt !== forgottenAt || byCodeUnit(next.eventId, eventId) > 0) return null;
+      if (next.eventId === eventId) return next;
     }
     const last = page.at(-1);
-    if (last === undefined || page.length < WITHDRAWAL_PAGE) return false;
+    if (last === undefined || page.length < WITHDRAWAL_PAGE) return null;
     after = { forgottenAt: last.forgottenAt, eventId: last.eventId };
   }
 };
@@ -87,9 +92,9 @@ export interface TidyRedactionRowsFunction {
   (args: TidyRedactionRowsArgs): Promise<number>;
 }
 
-// The intention a row a redaction keeps is of: a refused one's, one applied in part, whose row
-// holds its time, or one that waits, whose row names it; `null` for any other row, or one whose
-// time is none, which the runtime never wrote.
+// The intention a row is kept for: a refused one's, of a redaction or of a change of restrictions,
+// or a redaction's applied in part, whose row holds its time, or one that waits, whose row names
+// it; `null` for any other row, or one whose time is none, which the runtime never wrote.
 const intentionOfRow = ({
   subscriber,
   position,
@@ -105,9 +110,9 @@ const intentionOfRow = ({
     : { eventId, forgottenAt: at.toISOString() };
 };
 
-// Removes the rows redactions keep whose intention no ledger the database reads holds any more,
-// pruned or expired, which nothing applies then, and resolves to how many: a refused one's, one
-// applied in part, and one that waits.
+// Removes the rows kept for an intention no ledger the database reads holds any more, pruned or
+// expired, which nothing applies then, and resolves to how many: a refused one's, of a redaction or
+// of a change of restrictions, and a redaction's applied in part or that waits.
 export const tidyRedactionRows: TidyRedactionRowsFunction = async ({
   checkpoints,
   inForce,
@@ -126,7 +131,7 @@ export const tidyRedactionRows: TidyRedactionRowsFunction = async ({
       const intention = intentionOfRow(row);
       if (intention === null) continue;
       let held = false;
-      for (const ledger of ledgers) held ||= await holds(ledger, intention);
+      for (const ledger of ledgers) held ||= (await entryHeld(ledger, intention)) !== null;
       if (held) continue;
       await checkpoints.remove(row.subscriber);
       removed += 1;
@@ -163,7 +168,7 @@ export const withoutWithdrawalIds: WithoutWithdrawalIdsFunction = (ids) => ({
     const id = ids.next();
     if (id.endsWith(WITHDRAWN)) {
       throw new ConfigurationError(
-        `The id generator gave "${id}", which ends with "${WITHDRAWN}", as the forget ledger names the withdrawal of a refused redaction: give ids that never end with it`,
+        `The id generator gave "${id}", which ends with "${WITHDRAWN}", as the forget ledger names the withdrawal of a redaction refused or of a change of restrictions given up: give ids that never end with it`,
       );
     }
     return id;

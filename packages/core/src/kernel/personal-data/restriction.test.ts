@@ -307,6 +307,36 @@ describe("restrictProcessing", () => {
     });
   });
 
+  it("says in each intention the person's change of restrictions it follows, none for the first, and the one that overtook it once planned again", async () => {
+    const first = await setup();
+    const other = await setup(first.storage, categories, "other");
+    await first.restrict("c-1", { ground: "legal-claims" });
+    await first.unrestrict("c-1", { notice: "7d" });
+    const record = first.intentions.record;
+    first.intentions.record = async (entry) => {
+      first.intentions.record = record;
+      await record(entry);
+      await other.restrict("c-1", { ground: "accuracy-contested" });
+    };
+    await first.restrict("c-1", { ground: "objection-pending" });
+    const [restricted, announced, givenUp, again] = first.recorded;
+    expect(first.withdrawn).toEqual([givenUp?.eventId]);
+    expect(first.recorded.map(({ restriction }) => restriction?.follows)).toEqual([
+      null,
+      restricted?.eventId,
+      announced?.eventId,
+      other.recorded[0]?.eventId,
+    ]);
+    expect(other.recorded.map(({ restriction }) => restriction?.follows)).toEqual([
+      announced?.eventId,
+    ]);
+    // The events say nothing of it.
+    const { payload } = (
+      await first.storage.eventStore.readAll({ afterPosition: 0, limit: 10 })
+    ).at(-1) ?? { payload: null };
+    expect(again?.restriction?.payload).toEqual(payload);
+  });
+
   it("cancels the lift announced on its ground, and only that one", async () => {
     const { storage, restrict, unrestrict } = await setup();
     await restrict("c-1", { ground: "accuracy-contested" });

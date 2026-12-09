@@ -758,6 +758,7 @@ describe("defineConfig", () => {
     expectTypeOf<LedgerRestriction["type"]>().toEqualTypeOf<
       "ProcessingRestricted" | "ProcessingRestrictionLiftAnnounced" | "ProcessingRestrictionLifted"
     >();
+    expectTypeOf<LedgerRestriction["follows"]>().toEqualTypeOf<string | null | undefined>();
     expectTypeOf<PruneForgetLedgerArgs>().toEqualTypeOf<{ readonly before: string }>();
     // Removed: a forget ledger shows every write to the next read, and one that says otherwise is
     // refused.

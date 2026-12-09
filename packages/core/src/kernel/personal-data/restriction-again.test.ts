@@ -3,6 +3,7 @@ import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedgerEntry, LedgerRestriction } from "../../adapter/storage/forget-ledger.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
+import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import type {
   ProcessingRestriction,
@@ -12,6 +13,7 @@ import type {
 } from "../../modules/personal-data.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import { buildPersonalCategories } from "./categories.ts";
+import { refusalRowOf } from "./redaction-withdrawal.ts";
 import {
   LIFT_RESTRICTION_COMMAND,
   liftRestrictionKey,
@@ -19,7 +21,15 @@ import {
   restrictProcessing,
   unrestrictProcessing,
 } from "./restriction.ts";
-import { restrictAgain, type Stands } from "./restriction-again.ts";
+import {
+  awaitsOthers,
+  type FollowedFunction,
+  followedIn,
+  restrictAgain,
+  restrictionDue,
+  type Stands,
+} from "./restriction-again.ts";
+import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const categories = buildPersonalCategories({
   module: {
@@ -758,5 +768,259 @@ describe("restrictAgain", () => {
     ).toMatchObject({
       id: "e-2",
     });
+  });
+
+  const T4 = "2026-01-04T00:00:00.000Z";
+  const T5 = "2026-01-05T00:00:00.000Z";
+  const following = <Entry extends { readonly restriction: LedgerRestriction }>(
+    entry: Entry,
+    follows: string | null,
+  ) => ({ ...entry, restriction: { ...entry.restriction, follows } });
+  // Read from a ledger that says what each of the person's changes followed.
+  const read = (
+    storage: Storage,
+    entry: Parameters<typeof restrictAgain>[0]["entry"],
+    stands: Stands | undefined,
+    followed: FollowedFunction,
+  ) =>
+    restrictAgain({
+      storage,
+      ids: createSequentialIdGenerator(),
+      clock: createFixedClock(),
+      logger: createRecordingLogger().logger,
+      concurrencyRetries: 1,
+      intentions: { record: async () => {}, withdraw: async () => {} },
+      entry,
+      ...(stands === undefined ? {} : { stands }),
+      followed,
+      portOf: (port) => port,
+    });
+  const saying =
+    (said: Readonly<Record<string, string | null | undefined>>): FollowedFunction =>
+    async ({ id }) =>
+      said[id];
+  // A person restricted on two grounds, the second after the first, and a lift of the first whose
+  // clock ran ahead: it is dated after both.
+  const twiceRestricted = async (): Promise<Storage> => {
+    const storage = await memory().createStorage();
+    await again(storage, restrictedEntry("e-1", T1));
+    await again(storage, restricting("e-3", T2, "accuracy-contested", null), "behind");
+    return storage;
+  };
+  const BOTH = [
+    { ground: "accuracy-contested", category: null, since: T2 },
+    { ground: "legal-claims", category: null, since: T1 },
+  ];
+  const KEPT = { ground: "accuracy-contested", categories: null, since: T2 } as const;
+
+  it("commits no lift, or its announcement, the ledger never read committing once another change followed the one it did, on a copy as by hand, and refuses nothing", async () => {
+    for (const stands of [undefined, "behind"] as const) {
+      for (const left of [
+        liftedEntry("e-2", T3, ["legal-claims"], [KEPT]),
+        announcedEntry("e-2", T3, ["legal-claims"]),
+      ]) {
+        const storage = await twiceRestricted();
+        const entry = following(placed(left), "e-1");
+        const followed = saying({ "e-1": null, "e-3": "e-1" });
+        expect(await read(storage, entry, stands, followed)).toBeNull();
+        expect(await restrictionDue(storage, entry, followed)).toBe(false);
+        expect(await rowsOf(storage)).toEqual(BOTH);
+        expect(await storage.scheduler.list()).toEqual([]);
+        expect(await storage.checkpointStore.get(refusalRowOf("e-2"))).toBe(0);
+        // The ledger is not asked of a database that stands where the lift was written: what the
+        // lift followed and its stream decide.
+        const unasked: FollowedFunction = async () => {
+          throw new Error("the ledger was asked");
+        };
+        const written = { ...following(entry, "e-3"), reached: { position: 2, generation: 0 } };
+        expect(await read(storage, written, "written", unasked)).toMatchObject({ id: "e-2" });
+      }
+    }
+  });
+
+  it("commits such a lift while no other change followed the one it did, or one followed it, or the ledger does not say", async () => {
+    for (const [said, later] of [
+      [{ "e-1": "e-0", "e-3": null }, false],
+      [{ "e-1": null, "e-3": undefined }, false],
+      [{ "e-1": null, "e-3": "e-1", "e-4": "e-2" }, true],
+    ] as const) {
+      const storage = await twiceRestricted();
+      if (later) await again(storage, restricting("e-4", T4, "objection-pending", null), "behind");
+      const entry = following(placed(liftedEntry("e-2", T3, ["legal-claims"], [])), "e-1");
+      // By hand, the change dated after it supersedes it.
+      expect(await restrictionDue(storage, entry, saying(said))).toBe(!later);
+      expect(await read(storage, entry, "behind", saying(said))).toMatchObject({ id: "e-2" });
+      expect((await rowsOf(storage)).map(({ ground }) => ground)).not.toContain("legal-claims");
+    }
+  });
+
+  it("asks the ledger nothing of a restriction, of a change it read committing, of one that names another, nor of one that does not say what it followed", async () => {
+    const lift = placed(liftedEntry("e-2", T3, ["legal-claims"], []));
+    const awaited = following(lift, "e-1");
+    expect(awaitsOthers(awaited)).toBe(true);
+    expect(awaitsOthers(following(lift, null))).toBe(true);
+    expect(
+      awaitsOthers(following(placed(announcedEntry("e-2", T3, ["legal-claims"])), "e-1")),
+    ).toBe(true);
+    expect(awaitsOthers(lift)).toBe(false);
+    expect(awaitsOthers(following(liftedEntry("e-2", T3, ["legal-claims"], []), "e-1"))).toBe(
+      false,
+    );
+    expect(awaitsOthers({ ...awaited, appliedAgain: { eventId: "e-0", forgottenAt: T1 } })).toBe(
+      false,
+    );
+    expect(awaitsOthers(following(placed(restrictedEntry("e-2", T3)), "e-1"))).toBe(false);
+    expect(
+      awaitsOthers({
+        personId: "c-1",
+        eventId: "e-2",
+        forgottenAt: T3,
+        categories: null,
+        reason: "requested",
+        committed: false,
+      }),
+    ).toBe(false);
+    // Committed again on a copy, whatever the others followed.
+    const followed = saying({ "e-1": null, "e-3": "e-1" });
+    for (const entry of [
+      lift,
+      following(liftedEntry("e-2", T3, ["legal-claims"], []), "e-1"),
+      following(placed(restricting("e-2", T3, "objection-pending", null)), "e-1"),
+    ]) {
+      const storage = await twiceRestricted();
+      expect(await read(storage, entry, "behind", followed)).toMatchObject({ id: "e-2" });
+    }
+  });
+
+  it("commits where it was written a lift, or its announcement, of a category of one ground, the person restricted as a whole on another, while the change it followed is their latest, and neither once another committed before the ledger took it, nor one that does not say what it followed", async () => {
+    const invoices = ["invoices"] as ProcessingRestriction["categories"];
+    const payload = { personId: "c-1", grounds: ["legal-claims"], categories: invoices } as const;
+    for (const restriction of [
+      { type: "ProcessingRestrictionLifted", payload: { ...payload, restrictions: [KEPT] } },
+      {
+        type: "ProcessingRestrictionLiftAnnounced",
+        payload: { ...payload, liftsAt: "2026-01-10T00:00:00.000Z" },
+      },
+    ] as const) {
+      for (const [follows, commits] of [
+        ["e-3", true],
+        ["e-1", false],
+        [undefined, false],
+      ] as const) {
+        const storage = await memory().createStorage();
+        await again(storage, restricting("e-1", T1, "legal-claims", invoices));
+        await again(storage, restricting("e-3", T2, "accuracy-contested", null), "behind");
+        const written = {
+          ...changeEntry("e-5", T3, restriction),
+          committed: false as const,
+          reached: { position: 2, generation: 0 },
+        };
+        const entry = follows === undefined ? written : following(written, follows);
+        expect((await again(storage, entry, "written"))?.id ?? null).toBe(commits ? "e-5" : null);
+        expect((await storage.checkpointStore.get(refusalRowOf("e-5"))) > 0).toBe(!commits);
+      }
+    }
+  });
+
+  it("refuses where it was written a lift, or its announcement, of a ground the person holds nothing of, though it followed their latest change, or none of a person with none", async () => {
+    const held = { ground: "legal-claims", categories: null, since: T1 } as const;
+    for (const left of [
+      liftedEntry("e-5", T3, ["accuracy-contested"], [held]),
+      announcedEntry("e-5", T3, ["accuracy-contested"]),
+    ]) {
+      for (const follows of ["e-1", null]) {
+        const storage = await memory().createStorage();
+        if (follows !== null) await again(storage, restrictedEntry("e-1", T1));
+        const entry = {
+          ...following(left, follows),
+          committed: false as const,
+          reached: { position: follows === null ? 0 : 1, generation: 0 },
+        };
+        expect(await again(storage, entry, "written")).toBeNull();
+        expect(await storage.checkpointStore.get(refusalRowOf("e-5"))).toBe(Date.parse(T3));
+        expect(await rowsOf(storage)).toHaveLength(follows === null ? 0 : 1);
+      }
+    }
+  });
+
+  it("commits a lift though another that waits with it followed the same change, unless a change, committed or waiting too, followed that one, and whatever followed the same one once a change followed it", async () => {
+    const entry = following(placed(liftedEntry("e-5", T4, ["legal-claims"], [KEPT])), "e-3");
+    const waitingWith = async (
+      waiting: Readonly<Record<string, string | null>>,
+      said: Readonly<Record<string, string | null>> = {},
+      prepared: (storage: Storage) => Promise<unknown> = async () => {},
+    ) => {
+      const storage = await twiceRestricted();
+      await prepared(storage);
+      const committed = await restrictAgain({
+        storage,
+        ids: createSequentialIdGenerator(),
+        clock: createFixedClock(),
+        logger: createRecordingLogger().logger,
+        concurrencyRetries: 1,
+        intentions: { record: async () => {}, withdraw: async () => {} },
+        entry,
+        stands: "behind",
+        followed: saying({ "e-1": null, "e-3": "e-1", ...said }),
+        waiting: new Map(Object.entries(waiting)),
+        portOf: (port) => port,
+      });
+      // Nothing is refused for one left.
+      expect(await storage.checkpointStore.get(refusalRowOf("e-5"))).toBe(0);
+      return committed?.id ?? null;
+    };
+    const later = (storage: Storage) =>
+      again(storage, restricting("e-4", T5, "objection-pending", null), "behind");
+    // Nothing says which of the two committed: the first read is.
+    expect(await waitingWith({ "e-6": "e-3" })).toBe("e-5");
+    expect(await waitingWith({})).toBe("e-5");
+    expect(await waitingWith({ "e-5": "e-3" })).toBe("e-5");
+    // The other committed, as the change that followed it says, which waits too or is committed.
+    expect(await waitingWith({ "e-6": "e-3", "e-7": "e-6" })).toBeNull();
+    expect(await waitingWith({ "e-6": "e-3" }, { "e-4": "e-6" }, later)).toBeNull();
+    // One that followed another change tells nothing, though a change followed it.
+    expect(await waitingWith({ "e-6": "e-1", "e-7": "e-6" })).toBe("e-5");
+    // It committed itself, as the change that followed it says.
+    expect(await waitingWith({ "e-6": "e-3", "e-7": "e-6", "e-8": "e-5" })).toBe("e-5");
+    expect(await waitingWith({ "e-6": "e-3", "e-7": "e-6" }, { "e-4": "e-5" }, later)).toBe("e-5");
+  });
+
+  it("reads again what the others followed when a change commits before its transaction, and decides by that one too", async () => {
+    const storage = await twiceRestricted();
+    const entry = following(placed(liftedEntry("e-2", T5, ["legal-claims"], [])), "e-3");
+    let asked = 0;
+    const followed: FollowedFunction = async ({ id }) => {
+      asked += 1;
+      // Another instance restricts the person, having planned it after the same change.
+      if (asked === 2) {
+        await again(storage, restricting("e-4", T4, "objection-pending", null), "behind");
+      }
+      return { "e-1": null, "e-3": "e-1", "e-4": "e-3" }[id];
+    };
+    expect(await read(storage, entry, "behind", followed)).toBeNull();
+    expect(asked).toBe(5);
+    expect((await rowsOf(storage)).map(({ ground }) => ground)).toEqual([
+      "accuracy-contested",
+      "legal-claims",
+      "objection-pending",
+    ]);
+  });
+
+  it("reads what a change followed from the entry the ledger holds of its event, and nothing of one it does not hold or that does not say", async () => {
+    const ledger = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
+    await ledger.append([
+      following(restrictedEntry("e-1", T1), null),
+      following(restricting("e-2", T2, "accuracy-contested", null), "e-1"),
+      restricting("e-3", T3, "objection-pending", null),
+      { personId: "c-1", eventId: "e-5", forgottenAt: T3, categories: null, reason: "requested" },
+    ]);
+    const followed = followedIn(ledger);
+    expect(await followed({ id: "e-1", timestamp: T1 })).toBeNull();
+    expect(await followed({ id: "e-2", timestamp: T2 })).toBe("e-1");
+    expect(await followed({ id: "e-3", timestamp: T3 })).toBeUndefined();
+    expect(await followed({ id: "e-2", timestamp: T3 })).toBeUndefined();
+    expect(await followed({ id: "e-4", timestamp: T2 })).toBeUndefined();
+    // An entry of another kind says nothing.
+    expect(await followed({ id: "e-5", timestamp: T3 })).toBeUndefined();
   });
 });

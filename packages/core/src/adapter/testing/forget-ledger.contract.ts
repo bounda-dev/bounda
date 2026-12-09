@@ -202,6 +202,37 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await readAll(ledger, 10)).toEqual(entries);
     });
 
+    it("keeps the change an intention of a change of restrictions follows, none too, once its commit, which does not say it, is appended", async () => {
+      const lifted = {
+        type: "ProcessingRestrictionLifted",
+        payload: {
+          personId: "p-2",
+          grounds: ["accuracy-contested"],
+          categories: null,
+          restrictions: [],
+        },
+      } as const;
+      const change = (eventId: string, minute: number) => ({
+        personId: "p-2",
+        eventId,
+        forgottenAt: new Date(Date.UTC(2026, 10, 7, 12, minute)).toISOString(),
+        categories: null,
+        reason: "requested" as const,
+      });
+      const followed: ForgetLedgerEntry[] = [
+        { ...change("e-1", 1), restriction: { ...lifted, follows: null } },
+        { ...change("e-2", 2), restriction: { ...lifted, follows: "e-1" } },
+      ];
+      const intentions = followed.map((entry) => ({ ...entry, committed: false as const }));
+      await ledger.append(intentions);
+      expect(await readAll(ledger, 10)).toEqual(intentions);
+      await ledger.append([
+        { ...change("e-1", 1), restriction: lifted },
+        { ...change("e-2", 2), restriction: lifted },
+      ]);
+      expect(await readAll(ledger, 10)).toEqual(followed);
+    });
+
     it("keeps the redaction an entry records, however many events it names, with the schema version each names its fields in, and the current shape's names beside", async () => {
       const events = Array.from({ length: 40 }, (_, index) => ({
         id: `event-with-a-long-id-${index}`,
