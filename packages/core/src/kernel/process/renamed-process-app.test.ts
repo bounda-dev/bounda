@@ -6,7 +6,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
-import { DeadLetterNotRetriableError, ValidationError } from "../../contracts/errors.ts";
+import {
+  DeadLetterNotRetriableError,
+  NotFoundError,
+  ValidationError,
+} from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -315,6 +319,48 @@ describe.each([
           fields: { process: name, letterId: letter?.id },
         },
       ]);
+    });
+
+    it("names the process as it is now when it refuses to retry a letter the code before filed for an event it does not handle, or for an instance it never opened", async () => {
+      const open = storeOf();
+      const old = await start(open, before);
+      await send(old.app, "placeOrder");
+      await send(old.app, "archiveOrder");
+      await send(old.app, "payOrder", "o-2");
+      await old.app.stop();
+
+      const renamed = await start(open, after);
+      const storage = await renamed.adapter.createStorage();
+      const file = async (id: string, orderId: string, type: string): Promise<void> => {
+        const { events } = await storage.eventStore.load({
+          aggregateType: "order",
+          aggregateId: orderId,
+        });
+        await storage.deadLetterStore.add({
+          id,
+          kind: "process",
+          handler: "order.payment",
+          eventId: events.find((event) => event.type === type)?.id ?? "",
+          eventType: type,
+          aggregateType: "order",
+          aggregateId: orderId,
+          errorType: "terminal",
+          person: null,
+          errorName: "Error",
+          errorMessage: "x",
+          attempts: 1,
+          firstFailedAt: START.toISOString(),
+          lastFailedAt: START.toISOString(),
+        });
+      };
+      await file("archived", "o-1", "OrderArchived");
+      await file("paid", "o-2", "OrderPaid");
+      await expect(renamed.app.deadLetters.retry("archived")).rejects.toThrow(
+        new DeadLetterNotRetriableError(`Process "${name}" no longer handles OrderArchived`),
+      );
+      await expect(renamed.app.deadLetters.retry("paid")).rejects.toThrow(
+        new NotFoundError(`Process "${name}" has no instance for ${is.aggregate}:o-2`),
+      );
     });
   });
 });
