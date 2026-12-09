@@ -1,5 +1,7 @@
 import type {
   EmptyPayload,
+  ProcessDeadlineFields,
+  ProcessRenamedDeadlines,
   ProcessStateInputOf,
   ProcessStateOf,
   StateUpcastsCheck,
@@ -7,9 +9,12 @@ import type {
   Upcasts,
 } from "@bounda-dev/core";
 import { describe, expectTypeOf, it } from "vitest";
-import type { ChainCheck, UpcastsError } from "../src/modules/upcast.ts";
+import type { ChainCheck, RenamesCheck, UpcastsError } from "../src/modules/upcast.ts";
 import type { Process as OrderPayment } from "./fixtures/order-app/app/domain/order/processes/order-payment/+types/index.ts";
-import { upcasts } from "./fixtures/order-app/app/domain/order/processes/order-payment/state.upcast.ts";
+import {
+  deadlines,
+  upcasts,
+} from "./fixtures/order-app/app/domain/order/processes/order-payment/state.upcast.ts";
 
 type Module =
   typeof import("./fixtures/order-app/app/domain/order/processes/order-payment/index.ts");
@@ -53,11 +58,31 @@ describe("Process.StateUpcasts", () => {
   });
 });
 
+describe("Process.RenamedDeadlines", () => {
+  it("takes each name a deadline had before onto a deadline field of the state now", () => {
+    expectTypeOf<OrderPayment.RenamedDeadlines>().toEqualTypeOf<ProcessRenamedDeadlines<Module>>();
+    expectTypeOf<OrderPayment.RenamedDeadlines>().toEqualTypeOf<
+      Readonly<Record<string, "nextReminder">>
+    >();
+    expectTypeOf(deadlines).toEqualTypeOf<{ reminder: "nextReminder" }>();
+  });
+
+  it("refuses a target that is no deadline field of the state now", () => {
+    // @ts-expect-error `reminders` is a field of the state, but no deadline()
+    const wrong = { reminder: "reminders" } satisfies OrderPayment.RenamedDeadlines;
+    void wrong;
+  });
+});
+
 describe("StateUpcastsCheck", () => {
   it("checks the line the generator emits against the fixture's state.upcast.ts", () => {
     expectTypeOf<OrderPayment.StateUpcastsCheck>().toEqualTypeOf<StateUpcastModule>();
     expectTypeOf<
-      StateUpcastsCheck<ProcessStateInputOf<Module>, StateUpcastModule>
+      StateUpcastsCheck<
+        ProcessStateInputOf<Module>,
+        StateUpcastModule,
+        ProcessDeadlineFields<Module>
+      >
     >().toEqualTypeOf<StateUpcastModule>();
   });
 
@@ -111,5 +136,42 @@ describe("StateUpcastsCheck", () => {
       UpcastsError<"upcasts[0] asks for more than an upcast is given: the state and an UpcastContext">
     >();
     expectTypeOf<[Last, Empty, Plain, Annotated, Bare, Asking]>().not.toBeAny();
+  });
+
+  it("holds deadlines to names a deadline had before, each onto a deadline of the state now", () => {
+    const renames = {
+      upcasts: [v1] as const,
+      deadlines: { reminder: "nudge", firstReminder: "nudge" } as const,
+    };
+    expectTypeOf<StateUpcastsCheck<Current, typeof renames, "nudge">>().toEqualTypeOf<
+      typeof renames
+    >();
+    const elsewhere = { upcasts: [v1] as const, deadlines: { reminder: "total" } as const };
+    // @ts-expect-error `total` is no deadline of the state now
+    type Elsewhere = StateUpcastsCheck<Current, typeof elsewhere, "nudge">;
+    expectTypeOf<RenamesCheck<typeof elsewhere.deadlines, "nudge">>().toEqualTypeOf<{
+      readonly reminder: UpcastsError<"deadlines.reminder names total, which is no deadline() of the state now">;
+    }>();
+    const now = { upcasts: [v1] as const, deadlines: { nudge: "nudge" } as const };
+    // @ts-expect-error `nudge` is a deadline of the state now
+    type Now = StateUpcastsCheck<Current, typeof now, "nudge">;
+    expectTypeOf<RenamesCheck<typeof now.deadlines, "nudge">>().toEqualTypeOf<{
+      readonly nudge: UpcastsError<"deadlines.nudge: nudge is a deadline() of the state now, so it cannot be a name one had before">;
+    }>();
+    const timeout = { upcasts: [v1] as const, deadlines: { timeout: "nudge" } as const };
+    // @ts-expect-error the timeout keeps its name
+    type Timeout = StateUpcastsCheck<Current, typeof timeout, "nudge">;
+    expectTypeOf<RenamesCheck<typeof timeout.deadlines, "nudge">>().toEqualTypeOf<{
+      readonly timeout: UpcastsError<"deadlines.timeout: the timeout is no deadline() of the state, and keeps its name">;
+    }>();
+    const plain = { upcasts: [v1] as const, deadlines: { reminder: "nudge" } };
+    // @ts-expect-error a plain object forgets the names
+    type Plain = StateUpcastsCheck<Current, typeof plain, "nudge">;
+    expectTypeOf<RenamesCheck<typeof plain.deadlines, "nudge">>().toEqualTypeOf<{
+      readonly reminder: UpcastsError<"deadlines.reminder is a plain string: declare deadlines with `satisfies Process.RenamedDeadlines` or `as const`">;
+    }>();
+    // @ts-expect-error a state with no deadline renames none
+    type None = StateUpcastsCheck<Current, typeof renames>;
+    expectTypeOf<[Elsewhere, Now, Timeout, Plain, None]>().not.toBeAny();
   });
 });

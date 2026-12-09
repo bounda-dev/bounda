@@ -234,6 +234,7 @@ const processFiles = (
           ["StateArgs", "core.ProcessStateArgs"],
           ["CorrelateArgs", "core.ProcessCorrelateArgs<generated.Events>"],
           ["StateUpcasts", "core.Upcasts<core.ProcessStateInputOf<Module>>"],
+          ["RenamedDeadlines", "core.ProcessRenamedDeadlines<Module>"],
           ...(stateUpcasts === null
             ? []
             : ([
@@ -242,6 +243,7 @@ const processFiles = (
                   generic("core.StateUpcastsCheck", [
                     "core.ProcessStateInputOf<Module>",
                     "StateUpcastModule",
+                    "core.ProcessDeadlineFields<Module>",
                   ]),
                 ],
               ] as const)),

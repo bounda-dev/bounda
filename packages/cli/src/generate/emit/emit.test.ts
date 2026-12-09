@@ -337,7 +337,7 @@ describe("emitRegistry", () => {
     expect(typesOf(model)).not.toContain("UpcastModule");
   });
 
-  it("types the state's upcasts in the +types of a process's index.ts, checks their chain only where it has a state.upcast.ts, and lists that under stateUpcasts", () => {
+  it("types the state's upcasts and renamed deadlines in the +types of a process's index.ts, checks them only where it has a state.upcast.ts, and lists that under stateUpcasts", () => {
     const order = model.aggregates[0] as ProjectModel["aggregates"][number];
     const followUp = order.processes[0] as ProjectModel["aggregates"][number]["processes"][number];
     const withStateUpcasts: ProjectModel = {
@@ -367,13 +367,17 @@ describe("emitRegistry", () => {
     const check = [
       "  type StateUpcastsCheck = core.StateUpcastsCheck<",
       "    core.ProcessStateInputOf<Module>,",
-      "    StateUpcastModule",
+      "    StateUpcastModule,",
+      "    core.ProcessDeadlineFields<Module>",
       "  >;",
     ].join("\n");
     expect(content).toContain('type Module = typeof import("../index.ts");');
     expect(content).toContain(stateUpcastModule);
     expect(content).toContain(
-      "  type StateUpcasts = core.Upcasts<core.ProcessStateInputOf<Module>>;",
+      [
+        "  type StateUpcasts = core.Upcasts<core.ProcessStateInputOf<Module>>;",
+        "  type RenamedDeadlines = core.ProcessRenamedDeadlines<Module>;",
+      ].join("\n"),
     );
     expect(content).toContain(check);
     // Without one, the file is the same but for the check and the module it checks.

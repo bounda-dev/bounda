@@ -9,8 +9,10 @@ export declare namespace Process {
   type StateArgs = core.ProcessStateArgs;
   type CorrelateArgs = core.ProcessCorrelateArgs<generated.Events>;
   type StateUpcasts = core.Upcasts<core.ProcessStateInputOf<Module>>;
+  type RenamedDeadlines = core.ProcessRenamedDeadlines<Module>;
   type StateUpcastsCheck = core.StateUpcastsCheck<
     core.ProcessStateInputOf<Module>,
-    StateUpcastModule
+    StateUpcastModule,
+    core.ProcessDeadlineFields<Module>
   >;
 }

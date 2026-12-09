@@ -2,10 +2,16 @@ import type { Process } from "./+types/index";
 
 interface StateV1 {
   readonly reminderCount: number;
-  readonly nextReminder: string | null;
+  readonly reminder: string | null;
   readonly customerId: string | null;
 }
 
 export const upcasts = [
-  ({ reminderCount, ...state }: StateV1) => ({ ...state, reminders: reminderCount }),
+  ({ reminderCount, reminder, ...state }: StateV1) => ({
+    ...state,
+    reminders: reminderCount,
+    nextReminder: reminder,
+  }),
 ] satisfies Process.StateUpcasts;
+
+export const deadlines = { reminder: "nextReminder" } satisfies Process.RenamedDeadlines;

@@ -336,7 +336,7 @@ const discoverStateUpcast = async (context: Context, path: string): Promise<Modu
   if (besides.length > 0) {
     context.problems.add(
       path,
-      `exports ${quoted(besides)}: state.upcast.ts exports only "${UPCASTS_EXPORT}", the schema history of the process's state`,
+      `exports ${quoted(besides)}: state.upcast.ts exports only "${UPCASTS_EXPORT}" and "deadlines", the schema history of the process's state`,
     );
     return null;
   }
