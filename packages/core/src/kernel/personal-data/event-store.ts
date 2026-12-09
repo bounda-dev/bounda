@@ -93,8 +93,8 @@ export interface EnvelopedField {
 
 export type Envelopes = Readonly<Record<string, EnvelopedField>>;
 
-// The fields each event handed out held sealed, by the event.
-const envelopes = new WeakMap<StoredEvent, Envelopes>();
+// The fields each event handed out held sealed, by the event, or what tells them.
+const envelopes = new WeakMap<StoredEvent, Envelopes | (() => Envelopes)>();
 
 export interface EnvelopesInFunction {
   (event: StoredEvent): Envelopes;
@@ -102,10 +102,13 @@ export interface EnvelopesInFunction {
 
 /**
  * The fields `event` held sealed in the store, by name, as their envelopes say: what a type no
- * schema marks any more, as a retired one, holds personal. None for an event this store did not
- * hand out.
+ * schema marks any more, as a retired one, holds personal. In a copy an upcast made, by the fields
+ * of its shape each value gives. None for an event this store did not hand out.
  */
-export const envelopesIn: EnvelopesInFunction = (event) => envelopes.get(event) ?? {};
+export const envelopesIn: EnvelopesInFunction = (event) => {
+  const held = envelopes.get(event);
+  return typeof held === "function" ? held() : (held ?? {});
+};
 
 // Each event handed out with a field opened under a key a forgetting kept, by the event: the same
 // event with those fields `null`, as work that names no basis for them reads it.
@@ -131,33 +134,40 @@ export interface WithoutRetainedFunction {
  */
 export const withoutRetained: WithoutRetainedFunction = (event) => retainedHidden(event) ?? event;
 
+export interface CarryOpeningArgs {
+  readonly from: StoredEvent;
+  // A copy of `from` made after it was handed out, as an upcast makes.
+  readonly to: StoredEvent;
+  // The same copy made of `from`'s fields kept under an erasure exemption read as `null`.
+  readonly hidden?: StoredEvent | undefined;
+  // The fields of the copy that what a redaction sealed for good in `from` gives; those same
+  // fields when absent.
+  readonly redacted?: readonly string[] | undefined;
+  // What tells `from`'s envelopes by the fields of the copy; `from`'s as they are when absent.
+  readonly envelopes?: (() => Envelopes) | undefined;
+}
+
 export interface CarryOpeningFunction {
-  (
-    from: StoredEvent,
-    to: StoredEvent,
-    hidden?: StoredEvent,
-    redacted?: readonly string[],
-  ): StoredEvent;
+  (args: CarryOpeningArgs): StoredEvent;
 }
 
 /**
- * `to`, a copy of `from` made after it was handed out, as an upcast makes, opened as `from` was;
- * `hidden`, the same copy made of `from`'s fields kept under an erasure exemption read as `null`;
- * `redacted`, the fields of the copy that what a redaction sealed for good in `from` gives, those
- * same fields when absent.
+ * `to`, opened as `from` was, and `hidden` with it.
  */
-export const carryOpening: CarryOpeningFunction = (
+export const carryOpening: CarryOpeningFunction = ({
   from,
   to,
   hidden,
   redacted = redactedIn(from),
-) => {
+  envelopes: tell,
+}) => {
+  const fed = tell ?? envelopesIn(from);
   openings.set(to, openedUnder(from));
   sealedForGood.set(to, redacted);
-  envelopes.set(to, envelopesIn(from));
+  envelopes.set(to, fed);
   if (hidden !== undefined) {
     sealedForGood.set(hidden, redacted);
-    envelopes.set(hidden, envelopesIn(from));
+    envelopes.set(hidden, fed);
     openings.set(
       hidden,
       openedUnder(from).filter(({ retained }) => retained !== true),

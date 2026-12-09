@@ -5,6 +5,7 @@ import { probedFrom, probeValue, probing } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { shapeRuntimeOf } from "../aggregate/stored-types.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import type { EnvelopedField, Envelopes } from "./event-store.ts";
 
 // An event stored in an older shape than its type's current one, or a lifecycle event than its
 // process's state's, and the upcasts between: over its payload, or the state it carries.
@@ -510,4 +511,29 @@ export const redactedFeeds: RedactedFeedsFunction = ({
   const fields = [...fed].filter((field) => marked.includes(field));
   if (fields.length > 0) return { fields, guessed: false };
   return { fields: marked.filter((field) => current[field] === null), guessed: true };
+};
+
+export interface FedEnvelopesArgs extends Omit<RedactedFeedsArgs, "redacted"> {
+  // By the stored field that holds each.
+  readonly envelopes: Envelopes;
+}
+
+export interface FedEnvelopesFunction {
+  (args: FedEnvelopesArgs): Envelopes;
+}
+
+// The envelopes of an event stored in an older shape, by the fields of the current one. A marked
+// field takes the envelope of a stored field whose value gives it, as `redactedFeeds` tells it, so
+// that one that reads `null` gives it too: its own name's if that gives it, or else the first's.
+// Every envelope keeps its stored name where no value gives that field.
+export const fedEnvelopes: FedEnvelopesFunction = ({ envelopes, ...args }) => {
+  const held = Object.entries(envelopes);
+  const fed = new Map<string, EnvelopedField>();
+  for (const [field, enveloped] of held) {
+    const { fields, guessed } = redactedFeeds({ ...args, redacted: [field] });
+    if (guessed) continue;
+    for (const given of fields) if (!fed.has(given) || given === field) fed.set(given, enveloped);
+  }
+  for (const [field, enveloped] of held) if (!fed.has(field)) fed.set(field, enveloped);
+  return Object.fromEntries(fed);
 };

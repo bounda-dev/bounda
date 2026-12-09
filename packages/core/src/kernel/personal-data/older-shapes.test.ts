@@ -21,6 +21,7 @@ import { isSealed } from "./crypto.ts";
 import {
   changedBy,
   fedBy,
+  fedEnvelopes,
   olderShapeOf,
   redactedFeeds,
   shapeHolding,
@@ -2316,5 +2317,51 @@ describe("redactedFeeds", () => {
         "address",
       ]),
     ).toEqual({ fields: ["address"], guessed: true });
+  });
+});
+
+describe("fedEnvelopes", () => {
+  type Shape = Readonly<Record<string, unknown>>;
+  const ANN = { person: "ann", category: "contact" };
+  const BOB = { person: "bob", category: "default" };
+  const fed = (
+    upcast: (payload: Shape) => Shape,
+    payload: Shape,
+    envelopes: Readonly<Record<string, typeof ANN>>,
+  ) => fedEnvelopes({ upcast, payload, current: upcast(payload), marked: ["note"], envelopes });
+
+  it("gives a marked field the envelope of the stored field whose value gives it, though it reads null, and keeps each under its stored name", () => {
+    const renamed = ({ remark, ...payload }: Shape) => ({ ...payload, note: remark });
+    for (const remark of ["ring twice", null]) {
+      expect(fed(renamed, { remark, total: 10 }, { remark: ANN })).toEqual({
+        note: ANN,
+        remark: ANN,
+      });
+    }
+  });
+
+  it("gives a field several give the envelope of its own name, or else the first, and none a stored name whose value gives it nothing", () => {
+    const joined = ({ remark, gift, note, ...payload }: Shape) => ({
+      ...payload,
+      note: [remark, gift, note].filter((part) => part !== undefined).join(" / "),
+    });
+    expect(fed(joined, { remark: "ring", note: "twice" }, { remark: ANN, note: BOB })).toEqual({
+      note: BOB,
+      remark: ANN,
+    });
+    expect(fed(joined, { remark: "ring", gift: "twice" }, { remark: ANN, gift: BOB })).toEqual({
+      note: ANN,
+      remark: ANN,
+      gift: BOB,
+    });
+    const overwritten = ({ remark, ...payload }: Shape) => ({ ...payload, note: remark });
+    expect(fed(overwritten, { note: "twice", remark: "ring" }, { note: BOB, remark: ANN })).toEqual(
+      { note: ANN, remark: ANN },
+    );
+  });
+
+  it("gives no marked field the upcasts leave null what gives no marked field", () => {
+    const passed = ({ remark, ...payload }: Shape) => ({ ...payload, note: remark ?? null });
+    expect(fed(passed, { gift: "flowers" }, { gift: BOB })).toEqual({ gift: BOB });
   });
 });

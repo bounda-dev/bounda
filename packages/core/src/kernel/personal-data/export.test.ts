@@ -537,7 +537,7 @@ describe("exportPersonalData", () => {
     expect(await order("c-2")).toBeUndefined();
   });
 
-  it("names no field an upcast took out of the payload, though the store held it sealed for the person", async () => {
+  it("names a sealed field an upcast renamed by its current name, in the category its envelope names, which a restriction of that category covers", async () => {
     const { exportOf, storage, written } = await setup(renamed);
     const remark = await seal({
       key: await storage.personalKeys.create("c-1", "default"),
@@ -558,11 +558,29 @@ describe("exportPersonalData", () => {
         }),
       ],
     });
-    const [placed] = (await exportOf("c-1")).events;
-    expect([placed?.data, placed?.categories]).toEqual([
+    const placed = async () => (await exportOf("c-1")).events[0];
+    const held = await placed();
+    expect([held?.data, held?.categories, held?.restricted]).toEqual([
       { note: "ring twice" },
-      { note: "invoices" },
+      { note: "default" },
+      [],
     ]);
+    const restrict = (category: string) =>
+      storage.persons.restrict("c-1", {
+        ground: "objection-pending",
+        categories: [category],
+        since: new Date("2026-01-03T00:00:00.000Z"),
+      });
+    await restrict("invoices");
+    expect((await placed())?.restricted).toEqual([]);
+    await restrict("default");
+    expect((await placed())?.restricted).toEqual(["note"]);
+    // Forgotten, the value reads `null`, still of the category its envelope names.
+    for (const { key } of await storage.personalKeys.list("c-1")) {
+      await storage.personalKeys.remove("c-1", key.fingerprint);
+    }
+    const forgotten = await placed();
+    expect([forgotten?.data, forgotten?.categories]).toEqual([{ note: null }, { note: "default" }]);
   });
 
   it("includes the scheduled commands and dead letters that hold the person's fields, opened", async () => {
