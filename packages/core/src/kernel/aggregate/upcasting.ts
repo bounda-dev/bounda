@@ -4,12 +4,12 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import {
   carryOpening,
-  type Envelopes,
   envelopesIn,
+  type FedEnvelopes,
   redactedIn,
   retainedHidden,
 } from "../personal-data/event-store.ts";
-import { fedEnvelopes, redactedFeeds } from "../personal-data/older-shapes.ts";
+import { fedEnvelopes, redactedFeeds, undeclaredIn } from "../personal-data/older-shapes.ts";
 import { handedOutPayload } from "../personal-data/redaction-targets.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { isRecord } from "../shared/merge-fields.ts";
@@ -118,7 +118,7 @@ interface Feeds {
     redacted: readonly string[],
   ) => readonly string[];
   // The envelopes of `event`, by the fields of `changed` their values give.
-  readonly envelopes: (event: StoredEvent, changed: StoredEvent) => Envelopes;
+  readonly envelopes: (event: StoredEvent, changed: StoredEvent) => FedEnvelopes;
 }
 
 // The event with each of `fields` its holder holds `null`, as a redaction that sealed it for good
@@ -149,8 +149,12 @@ const feedsOf = (shape: ShapeRuntime, from: number): Feeds => {
   return {
     redacted: (read, changed, redacted) =>
       redactedFeeds({ ...fedFrom(read, changed), redacted }).fields,
-    envelopes: (read, changed) =>
-      fedEnvelopes({ ...fedFrom(read, changed), envelopes: envelopesIn(read) }),
+    envelopes: (read, changed) => {
+      const { marked, ...args } = fedFrom(read, changed);
+      const undeclared = args.current === null ? [] : undeclaredIn(shape.schema, args.current);
+      const personal = [...marked, ...undeclared];
+      return fedEnvelopes({ ...args, envelopes: envelopesIn(read), personal });
+    },
   };
 };
 

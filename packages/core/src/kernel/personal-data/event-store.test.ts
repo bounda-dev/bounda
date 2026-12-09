@@ -25,6 +25,7 @@ import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { keysOver, newStoredKey, removeKeys } from "../test-support.ts";
 import { createDisposableKey, isSealed, seal } from "./crypto.ts";
 import {
+  carryOpening,
   envelopesIn,
   hidingRetained,
   openedUnder,
@@ -1286,5 +1287,54 @@ describe("withPersonalData on a process's lifecycle events", () => {
         persons: [{ person: "c-1", fingerprint }],
       }),
     ).rejects.toThrow(ForgottenSinceLoadError);
+  });
+});
+
+describe("carryOpening", () => {
+  const event = (id: string): StoredEvent => ({
+    ...pendingEvent({ aggregateId: "c-1", version: 1, id }),
+    position: 1,
+  });
+
+  it("tells a copy's envelopes once, when first asked for, and a copy of that copy by the same telling", () => {
+    const from = event("e-1");
+    const to = event("e-2");
+    const hidden = event("e-3");
+    const note = { person: "c-1", category: "invoices" };
+    let told = 0;
+    carryOpening({
+      from,
+      to,
+      hidden,
+      envelopes: () => {
+        told += 1;
+        return { envelopes: { note }, shared: {} };
+      },
+    });
+    const again = carryOpening({ from: to, to: event("e-4") });
+    expect(told).toBe(0);
+
+    expect([envelopesIn(to), envelopesIn(to), envelopesIn(hidden), envelopesIn(again)]).toEqual(
+      Array(4).fill({ note }),
+    );
+    expect(told).toBe(1);
+  });
+
+  it("tells a field the values of several persons give by each one's envelope, the field's own first", () => {
+    const to = event("e-2");
+    const own = { person: "c-1", category: "invoices" };
+    const extra = { person: "c-1", category: "default" };
+    const remark = { person: "c-2", category: "contact" };
+    carryOpening({
+      from: event("e-1"),
+      to,
+      envelopes: () => ({ envelopes: { note: own }, shared: { note: [extra, remark, own] } }),
+    });
+
+    expect([envelopesIn(to, "c-1"), envelopesIn(to, "c-2"), envelopesIn(to, "c-3")]).toEqual([
+      { note: own },
+      { note: remark },
+      { note: own },
+    ]);
   });
 });

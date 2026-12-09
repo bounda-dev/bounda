@@ -540,6 +540,105 @@ describe("streamTenantExport", () => {
     expect((await order())?.restricted).toEqual(["note"]);
   });
 
+  it("names a sealed field an upcast moved where the schema declares no field by the category its envelope names", async () => {
+    const memoed = {
+      ...renamed,
+      aggregates: {
+        ...renamed.aggregates,
+        order: {
+          ...renamed.aggregates.order,
+          upcasts: {
+            orderPlaced: {
+              upcasts: [
+                ({ remark, ...payload }: { readonly remark?: unknown }) => ({
+                  ...payload,
+                  memo: remark,
+                }),
+              ],
+            },
+          },
+        },
+      },
+    } as Registry;
+    const { exported, storage, written } = await setup(memoed);
+    const remark = await seal({
+      key: await storage.personalKeys.create("c-1", "invoices"),
+      person: "c-1",
+      category: "invoices",
+      value: "ring twice",
+    });
+    await written.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateId: "o-1",
+          version: 1,
+          person: "c-1",
+          payload: { customerId: "c-1", remark, total: 10 },
+        }),
+      ],
+    });
+    expect(of(await exported(), "event")[0]?.event.categories).toEqual({ memo: "invoices" });
+  });
+
+  it("restricts a field an upcast made of the values of two persons by the restrictions of either", async () => {
+    const joined = {
+      ...renamed,
+      aggregates: {
+        ...renamed.aggregates,
+        order: {
+          ...renamed.aggregates.order,
+          upcasts: {
+            orderPlaced: {
+              upcasts: [
+                ({ remark, gift, ...payload }: Readonly<Record<string, unknown>>) => ({
+                  ...payload,
+                  note: `${remark} / ${gift}`,
+                }),
+              ],
+            },
+          },
+        },
+      },
+    } as Registry;
+    const { exported, restrict, storage, written } = await setup(joined);
+    const sealedFor = async (person: string, value: string) =>
+      seal({
+        key: await storage.personalKeys.create(person, "default"),
+        person,
+        category: "default",
+        value,
+      });
+    // Written past the runtime: the gift's envelope names another person.
+    await written.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateId: "o-1",
+          version: 1,
+          person: "c-1",
+          payload: {
+            customerId: "c-1",
+            remark: await sealedFor("c-1", "ring twice"),
+            gift: await sealedFor("c-2", "flowers"),
+            total: 10,
+          },
+        }),
+      ],
+    });
+    const order = async () => of(await exported(), "event")[0]?.event;
+    expect(await order()).toMatchObject({
+      payload: { note: "ring twice / flowers" },
+      restricted: [],
+    });
+    await restrict("c-2", ["default"]);
+    expect((await order())?.restricted).toEqual(["note"]);
+  });
+
   it("names the fields of a process's lifecycle event its state marks, none of one that carries no state, and none of a process it does not have", async () => {
     const { exported, written } = await setup();
     for (const process of ["customer.watch", "customer.gone"]) {

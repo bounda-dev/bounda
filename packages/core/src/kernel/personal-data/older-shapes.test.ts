@@ -2324,13 +2324,18 @@ describe("fedEnvelopes", () => {
   type Shape = Readonly<Record<string, unknown>>;
   const ANN = { person: "ann", category: "contact" };
   const BOB = { person: "bob", category: "default" };
-  const fed = (
+  const fedWith = (
     upcast: (payload: Shape) => Shape,
     payload: Shape,
     envelopes: Readonly<Record<string, typeof ANN>>,
-  ) => fedEnvelopes({ upcast, payload, current: upcast(payload), marked: ["note"], envelopes });
+  ) => fedEnvelopes({ upcast, payload, current: upcast(payload), personal: ["note"], envelopes });
+  const fed = (...args: Parameters<typeof fedWith>) => fedWith(...args).envelopes;
+  const joined = ({ remark, gift, note, ...payload }: Shape) => ({
+    ...payload,
+    note: [remark, gift, note].filter((part) => part !== undefined).join(" / "),
+  });
 
-  it("gives a marked field the envelope of the stored field whose value gives it, though it reads null, and keeps each under its stored name", () => {
+  it("gives a personal field the envelope of the stored field whose value gives it, though it reads null, and keeps each under its stored name", () => {
     const renamed = ({ remark, ...payload }: Shape) => ({ ...payload, note: remark });
     for (const remark of ["ring twice", null]) {
       expect(fed(renamed, { remark, total: 10 }, { remark: ANN })).toEqual({
@@ -2341,10 +2346,6 @@ describe("fedEnvelopes", () => {
   });
 
   it("gives a field several give the envelope of its own name, or else the first, and none a stored name whose value gives it nothing", () => {
-    const joined = ({ remark, gift, note, ...payload }: Shape) => ({
-      ...payload,
-      note: [remark, gift, note].filter((part) => part !== undefined).join(" / "),
-    });
     expect(fed(joined, { remark: "ring", note: "twice" }, { remark: ANN, note: BOB })).toEqual({
       note: BOB,
       remark: ANN,
@@ -2360,7 +2361,16 @@ describe("fedEnvelopes", () => {
     );
   });
 
-  it("gives no marked field the upcasts leave null what gives no marked field", () => {
+  it("lists every envelope that gives a field the values of several persons give, and no field one person's alone give", () => {
+    const given = { remark: "ring", gift: "twice" };
+    expect(fedWith(joined, given, { remark: ANN, gift: BOB }).shared).toEqual({
+      note: [ANN, BOB],
+    });
+    const again = { person: "ann", category: "default" };
+    expect(fedWith(joined, given, { remark: ANN, gift: again }).shared).toEqual({});
+  });
+
+  it("gives no personal field the upcasts leave null what gives no personal field", () => {
     const passed = ({ remark, ...payload }: Shape) => ({ ...payload, note: remark ?? null });
     expect(fed(passed, { gift: "flowers" }, { gift: BOB })).toEqual({ gift: BOB });
   });

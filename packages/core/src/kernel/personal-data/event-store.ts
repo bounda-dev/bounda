@@ -93,22 +93,46 @@ export interface EnvelopedField {
 
 export type Envelopes = Readonly<Record<string, EnvelopedField>>;
 
+// What a copy an upcast made holds sealed, by the fields of its shape: one envelope each, and for a
+// field the values of several persons give, every envelope that gives it.
+export interface FedEnvelopes {
+  readonly envelopes: Envelopes;
+  readonly shared: Readonly<Record<string, readonly EnvelopedField[]>>;
+}
+
 // The fields each event handed out held sealed, by the event, or what tells them.
-const envelopes = new WeakMap<StoredEvent, Envelopes | (() => Envelopes)>();
+const envelopes = new WeakMap<StoredEvent, Envelopes | (() => FedEnvelopes)>();
+
+const fedIn = (event: StoredEvent): FedEnvelopes => {
+  const held = envelopes.get(event);
+  return typeof held === "function" ? held() : { envelopes: held ?? {}, shared: {} };
+};
 
 export interface EnvelopesInFunction {
-  (event: StoredEvent): Envelopes;
+  (event: StoredEvent, person?: string): Envelopes;
 }
 
 /**
  * The fields `event` held sealed in the store, by name, as their envelopes say: what a type no
  * schema marks any more, as a retired one, holds personal. In a copy an upcast made, by the fields
- * of its shape each value gives. None for an event this store did not hand out.
+ * of its shape each value gives, a field the values of several persons give standing for `person`
+ * with their envelope, if one is theirs. None for an event this store did not hand out.
  */
-export const envelopesIn: EnvelopesInFunction = (event) => {
-  const held = envelopes.get(event);
-  return typeof held === "function" ? held() : (held ?? {});
+export const envelopesIn: EnvelopesInFunction = (event, person) => {
+  const { envelopes: fed, shared } = fedIn(event);
+  const theirs = Object.entries(shared).flatMap(([field, all]) => {
+    if (fed[field]?.person === person) return [];
+    const own = all.find((enveloped) => enveloped.person === person);
+    return own === undefined ? [] : [[field, own] as const];
+  });
+  return theirs.length === 0 ? fed : { ...fed, ...Object.fromEntries(theirs) };
 };
+
+export interface SharedInFunction {
+  (event: StoredEvent): FedEnvelopes["shared"];
+}
+
+export const sharedIn: SharedInFunction = (event) => fedIn(event).shared;
 
 // Each event handed out with a field opened under a key a forgetting kept, by the event: the same
 // event with those fields `null`, as work that names no basis for them reads it.
@@ -144,12 +168,21 @@ export interface CarryOpeningArgs {
   // fields when absent.
   readonly redacted?: readonly string[] | undefined;
   // What tells `from`'s envelopes by the fields of the copy; `from`'s as they are when absent.
-  readonly envelopes?: (() => Envelopes) | undefined;
+  readonly envelopes?: (() => FedEnvelopes) | undefined;
 }
 
 export interface CarryOpeningFunction {
   (args: CarryOpeningArgs): StoredEvent;
 }
+
+// Told at most once, however often an export asks, since the telling runs the upcasts again.
+const toldOnce = (tell: () => FedEnvelopes): (() => FedEnvelopes) => {
+  let told: FedEnvelopes | undefined;
+  return () => {
+    told ??= tell();
+    return told;
+  };
+};
 
 // `to`, opened as `from` was, and `hidden` with it.
 export const carryOpening: CarryOpeningFunction = ({
@@ -159,7 +192,7 @@ export const carryOpening: CarryOpeningFunction = ({
   redacted = redactedIn(from),
   envelopes: tell,
 }) => {
-  const fed = tell ?? envelopesIn(from);
+  const fed = tell === undefined ? (envelopes.get(from) ?? {}) : toldOnce(tell);
   openings.set(to, openedUnder(from));
   sealedForGood.set(to, redacted);
   envelopes.set(to, fed);

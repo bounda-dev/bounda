@@ -204,6 +204,27 @@ const renamed: Registry = {
   },
 } as Registry;
 
+// The same orders, their remark kept since in a memo the schema does not declare.
+const memoed: Registry = {
+  ...registry,
+  aggregates: {
+    ...registry.aggregates,
+    order: {
+      ...registry.aggregates.order,
+      upcasts: {
+        orderPlaced: {
+          upcasts: [
+            ({ remark, ...payload }: { readonly remark?: unknown }) => ({
+              ...payload,
+              memo: remark,
+            }),
+          ],
+        },
+      },
+    },
+  },
+} as Registry;
+
 const setup = async (from: Registry = registry) => {
   const aggregates = buildAggregates({ registry: from, ports: {} });
   // A read model of its own adapter, as `readModels` in the configuration may give it.
@@ -581,6 +602,88 @@ describe("exportPersonalData", () => {
     }
     const forgotten = await placed();
     expect([forgotten?.data, forgotten?.categories]).toEqual([{ note: null }, { note: "default" }]);
+  });
+
+  it("names a sealed field an upcast moved where the schema declares no field, in the category its envelope names", async () => {
+    const { exportOf, storage, written } = await setup(memoed);
+    const remark = await seal({
+      key: await storage.personalKeys.create("c-1", "invoices"),
+      person: "c-1",
+      category: "invoices",
+      value: "ring twice",
+    });
+    await written.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateId: "o-1",
+          version: 1,
+          person: "c-1",
+          payload: { customerId: "c-1", remark, total: 10 },
+        }),
+      ],
+    });
+    const [placed] = (await exportOf("c-1")).events;
+    expect([placed?.data, placed?.categories]).toEqual([
+      { memo: "ring twice" },
+      { memo: "invoices" },
+    ]);
+  });
+
+  it("names a field an upcast made of the values of two persons by the category of the person's own", async () => {
+    const joined = {
+      ...memoed,
+      aggregates: {
+        ...memoed.aggregates,
+        order: {
+          ...memoed.aggregates.order,
+          upcasts: {
+            orderPlaced: {
+              upcasts: [
+                ({ remark, gift, ...payload }: Readonly<Record<string, unknown>>) => ({
+                  ...payload,
+                  note: `${remark} / ${gift}`,
+                }),
+              ],
+            },
+          },
+        },
+      },
+    } as Registry;
+    const { exportOf, storage, written } = await setup(joined);
+    const sealedFor = async (person: string, category: string, value: string) =>
+      seal({
+        key: await storage.personalKeys.create(person, category),
+        person,
+        category,
+        value,
+      });
+    // Written past the runtime: the remark's envelope names another person.
+    await written.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateId: "o-1",
+          version: 1,
+          person: "c-1",
+          payload: {
+            customerId: "c-1",
+            remark: await sealedFor("c-2", "default", "ring twice"),
+            gift: await sealedFor("c-1", "invoices", "flowers"),
+            total: 10,
+          },
+        }),
+      ],
+    });
+    const [placed] = (await exportOf("c-1")).events;
+    expect([placed?.data, placed?.categories]).toEqual([
+      { note: "ring twice / flowers" },
+      { note: "invoices" },
+    ]);
   });
 
   it("includes the scheduled commands and dead letters that hold the person's fields, opened", async () => {

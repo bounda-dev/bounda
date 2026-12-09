@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import { contextOf } from "../aggregate/as-stored.ts";
@@ -5,7 +6,7 @@ import { probedFrom, probeValue, probing } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { shapeRuntimeOf } from "../aggregate/stored-types.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import type { EnvelopedField, Envelopes } from "./event-store.ts";
+import type { EnvelopedField, Envelopes, FedEnvelopes } from "./event-store.ts";
 
 // An event stored in an older shape than its type's current one, or a lifecycle event than its
 // process's state's, and the upcasts between: over its payload, or the state it carries.
@@ -513,27 +514,43 @@ export const redactedFeeds: RedactedFeedsFunction = ({
   return { fields: marked.filter((field) => current[field] === null), guessed: true };
 };
 
-export interface FedEnvelopesArgs extends Omit<RedactedFeedsArgs, "redacted"> {
+export interface UndeclaredInFunction {
+  (schema: z.ZodType | null, payload: Readonly<Record<string, unknown>>): readonly string[];
+}
+
+// The keys of the current shape the schema does not declare; none unless it is an object's.
+export const undeclaredIn: UndeclaredInFunction = (schema, payload) =>
+  Object.keys(payload).filter((field) => schema instanceof z.ZodObject && !(field in schema.shape));
+
+export interface FedEnvelopesArgs extends Omit<RedactedFeedsArgs, "redacted" | "marked"> {
   // By the stored field that holds each.
   readonly envelopes: Envelopes;
+  // The fields of the current shape an envelope may stand for: those it marks, and those its schema
+  // does not declare, which the walk writes sealed too.
+  readonly personal: readonly string[];
 }
 
 export interface FedEnvelopesFunction {
-  (args: FedEnvelopesArgs): Envelopes;
+  (args: FedEnvelopesArgs): FedEnvelopes;
 }
 
-// The envelopes of an event stored in an older shape, by the fields of the current one. A marked
+// The envelopes of an event stored in an older shape, by the fields of the current one. A personal
 // field takes the envelope of a stored field whose value gives it, as `redactedFeeds` tells it, so
 // that one that reads `null` gives it too: its own name's if that gives it, or else the first's.
 // Every envelope keeps its stored name where no value gives that field.
-export const fedEnvelopes: FedEnvelopesFunction = ({ envelopes, ...args }) => {
+export const fedEnvelopes: FedEnvelopesFunction = ({ envelopes, personal, ...args }) => {
   const held = Object.entries(envelopes);
   const fed = new Map<string, EnvelopedField>();
+  const givers = new Map<string, EnvelopedField[]>();
   for (const [field, enveloped] of held) {
-    const { fields, guessed } = redactedFeeds({ ...args, redacted: [field] });
+    const { fields, guessed } = redactedFeeds({ ...args, marked: personal, redacted: [field] });
     if (guessed) continue;
-    for (const given of fields) if (!fed.has(given) || given === field) fed.set(given, enveloped);
+    for (const given of fields) {
+      if (!fed.has(given) || given === field) fed.set(given, enveloped);
+      givers.set(given, [...(givers.get(given) ?? []), enveloped]);
+    }
   }
   for (const [field, enveloped] of held) if (!fed.has(field)) fed.set(field, enveloped);
-  return Object.fromEntries(fed);
+  const shared = [...givers].filter(([, all]) => new Set(all.map(({ person }) => person)).size > 1);
+  return { envelopes: Object.fromEntries(fed), shared: Object.fromEntries(shared) };
 };

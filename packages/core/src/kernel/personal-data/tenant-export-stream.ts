@@ -42,7 +42,7 @@ import type { PersonalCategories } from "./categories.ts";
 import { type CommandAsHeld, commandAsHeld } from "./command-shapes.ts";
 import { openCommandPayload, sealedKeys } from "./commands.ts";
 import { openTextWith, textPersons } from "./errors.ts";
-import { type Envelopes, envelopesIn, openedUnder, redactedIn } from "./event-store.ts";
+import { type Envelopes, envelopesIn, openedUnder, redactedIn, sharedIn } from "./event-store.ts";
 import type { ExportedCategories, ExportedRestricted, ExportedTransfer } from "./export.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { personalDataInformation } from "./information.ts";
@@ -360,26 +360,37 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
       ),
     );
   // Each field is restricted by the person its envelope names, else the event's: one event may hold
-  // values sealed for more than one person, as an envelope a payload carried in names another.
+  // values sealed for more than one person, as an envelope a payload carried in names another. One
+  // the values of several persons give is restricted by any of theirs, each in its own category.
   const eventRestricted = async (
     event: StoredEvent,
     of: ExportedCategories,
     restrictionsOf: (person: string) => Promise<PersonRestrictions>,
   ): Promise<ExportedRestricted> => {
     const envelopes = envelopesIn(event);
-    const ownerOf = (field: string): string | null => envelopes[field]?.person ?? event.person;
-    const owners = [...new Set(Object.keys(of).map(ownerOf))];
+    const shared = sharedIn(event);
+    const holdersOf = (field: string, category: string) =>
+      shared[field] ?? [{ person: envelopes[field]?.person ?? event.person, category }];
+    const owners = [
+      ...new Set(
+        Object.entries(of).flatMap(([field, category]) =>
+          holdersOf(field, category).map(({ person }) => person),
+        ),
+      ),
+    ];
     const restrictions = await restrictionsOfAll(restrictionsOf, owners);
     const opened = openedUnder(event);
     return Object.entries(of)
-      .filter(([field, category]) => {
-        const owner = ownerOf(field);
-        const { whole, requested, kept } = restrictions[owners.indexOf(owner)] ?? NOT_RESTRICTED;
-        const retained = opened.some(
-          ({ person, retained: held }) => person === owner && held === true,
-        );
-        return whole || requested.has(category) || (retained && kept.has(category));
-      })
+      .filter(([field, category]) =>
+        holdersOf(field, category).some((holder) => {
+          const { whole, requested, kept } =
+            restrictions[owners.indexOf(holder.person)] ?? NOT_RESTRICTED;
+          const retained = opened.some(
+            ({ person, retained: held }) => person === holder.person && held === true,
+          );
+          return whole || requested.has(holder.category) || (retained && kept.has(holder.category));
+        }),
+      )
       .map(([field]) => field);
   };
   // A stored command in the shape its command takes now, under its current name; one newer code

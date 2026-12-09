@@ -9,7 +9,8 @@ import { commandAsHeld } from "./command-shapes.ts";
 import type { OpenedPayload } from "./commands.ts";
 import { isSealed, seal } from "./crypto.ts";
 import { fieldCategory, personNamedBy } from "./marks.ts";
-import { type ChosenKey, undeclaredIn } from "./resealing.ts";
+import { undeclaredIn } from "./older-shapes.ts";
+import type { ChosenKey } from "./resealing.ts";
 
 export interface PlanCommandRewriteArgs {
   readonly of: CommandOf;
