@@ -717,6 +717,38 @@ export const deadLetterStoreContract: DeadLetterStoreContractFunction = ({ creat
       expect(await store.forget("c-1")).toEqual([]);
     });
 
+    it("reseals a scheduled letter's payload in another schema version, and keeps its version when none is given", async () => {
+      await store.add(
+        letter("s", {
+          kind: "scheduled",
+          handler: "RemindCustomer",
+          payload: { mail: "a" },
+          schemaVersion: 1,
+        }),
+      );
+      await store.add(
+        letter("t", { kind: "scheduled", payload: { email: "b" }, schemaVersion: 2 }),
+      );
+      await store.reseal("s", {
+        person: "c-1",
+        errorMessage: sealed("c-1", "1"),
+        payload: { email: sealed("c-1", "1") },
+        persons: [held("c-1", "1")],
+        schemaVersion: 2,
+      });
+      await store.reseal("t", {
+        person: "c-1",
+        errorMessage: sealed("c-1", "1"),
+        payload: { email: sealed("c-1", "1") },
+        persons: [held("c-1", "1")],
+      });
+      expect(await store.get("s")).toMatchObject({
+        payload: { email: sealed("c-1", "1") },
+        schemaVersion: 2,
+      });
+      expect(await store.get("t")).toMatchObject({ schemaVersion: 2 });
+    });
+
     it("reseals what a letter leaves out as none", async () => {
       await store.add(
         letter("s", {

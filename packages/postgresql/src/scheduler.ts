@@ -187,14 +187,16 @@ export const createPostgresqlScheduler: CreatePostgresqlSchedulerFunction = ({ d
       );
       if (renewed.length === 0) throw new ScheduledClaimLostError(claim.dedupeKey);
     },
-    reseal: ({ dedupeKey, from, payload, persons }) =>
+    reseal: ({ dedupeKey, from, payload, persons, schemaVersion }) =>
       db.run(
-        `UPDATE ${table} SET "payload" = $1, "persons" = $2 WHERE "dedupe_key" = $3 AND "payload" = $4::jsonb`,
+        `UPDATE ${table} SET "payload" = $1, "persons" = $2, "schema_version" = COALESCE($5::integer, "schema_version") WHERE "dedupe_key" = $3 AND "payload" = $4::jsonb AND ($6::integer IS NULL OR "schema_version" = $6::integer)`,
         [
           postgresqlDialect.encode("json", payload),
           postgresqlDialect.encode("json", persons),
           dedupeKey,
           postgresqlDialect.encode("json", from),
+          schemaVersion?.to ?? null,
+          schemaVersion?.from ?? null,
         ],
       ),
     list: async ({ limit, offset = 0 } = {}) =>

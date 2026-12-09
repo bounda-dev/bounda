@@ -30,23 +30,25 @@ export interface OlderShapeOfFunction {
   (args: OlderShapeOfArgs): OlderShape | null;
 }
 
-type Upcast = (payload: unknown, context: UpcastContext) => unknown;
+export interface OlderShapeThroughFunction {
+  <Context>(
+    steps: readonly ((payload: never, context: Context) => unknown)[],
+    context: Context,
+  ): OlderShape;
+}
 
-// The upcasts of an event of the app stored in an older shape than its type's current one, under
-// any name of its lineage, or of a lifecycle event stored in an older shape than its process's
-// state's; `null` for any other.
-export const olderShapeOf: OlderShapeOfFunction = ({ event, aggregates }) => {
-  const runtime = shapeRuntimeOf({ aggregates, event });
-  const from = event.metadata.schemaVersion;
-  if (runtime === null || from >= runtime.schemaVersion) return null;
-  const steps = runtime.upcasts.slice(from - 1);
-  const context = contextOf(event);
+// The shapes a payload takes through `steps`, the upcasts after the version it was stored in, each
+// given `context`: an event's, or a scheduled command's.
+export const olderShapeThrough: OlderShapeThroughFunction = <Context>(
+  steps: readonly ((payload: never, context: Context) => unknown)[],
+  context: Context,
+): OlderShape => {
   const through = (first: unknown, taken: typeof steps): unknown[] | null => {
     let shape = first;
     const shapes = [shape];
     try {
       for (const step of taken) {
-        shape = (step as Upcast)(shape, context);
+        shape = (step as (payload: unknown, context: Context) => unknown)(shape, context);
         shapes.push(shape);
       }
     } catch {
@@ -65,6 +67,16 @@ export const olderShapeOf: OlderShapeOfFunction = ({ event, aggregates }) => {
       return shapes === null ? null : shapes.at(-1);
     },
   };
+};
+
+// The upcasts of an event of the app stored in an older shape than its type's current one, under
+// any name of its lineage, or of a lifecycle event stored in an older shape than its process's
+// state's; `null` for any other.
+export const olderShapeOf: OlderShapeOfFunction = ({ event, aggregates }) => {
+  const runtime = shapeRuntimeOf({ aggregates, event });
+  const from = event.metadata.schemaVersion;
+  if (runtime === null || from >= runtime.schemaVersion) return null;
+  return olderShapeThrough<UpcastContext>(runtime.upcasts.slice(from - 1), contextOf(event));
 };
 
 export interface ShapeHoldingFunction {

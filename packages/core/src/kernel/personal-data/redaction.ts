@@ -23,6 +23,11 @@ import { storedTypeOf } from "../aggregate/as-stored.ts";
 import type { AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
 import { holderOf, shapeRuntimeOf, withHolder } from "../aggregate/stored-types.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
+import {
+  letterCommandOf,
+  type StoredCommand,
+  scheduledCommandOf,
+} from "../command/stored-commands.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { addressed } from "../recipients/addressing.ts";
@@ -39,6 +44,7 @@ import {
 } from "../shared/value-search.ts";
 import { appendSystemEvent } from "../system-events.ts";
 import type { StoredCategoryName } from "./categories.ts";
+import { commandAsHeld } from "./command-shapes.ts";
 import {
   heldCommandFields,
   type KeyOfFunction,
@@ -1141,16 +1147,20 @@ export interface ScrubStoresFunction {
   (args: ScrubStoresArgs): Promise<ScrubbedStores>;
 }
 
-// The fields of a stored payload that hold the person's data, opened.
+// The fields of a stored command's payload that hold the person's data, opened, in the shape its
+// command takes now.
 const heldOpened = async (
   { keys, aggregates, personId }: ScrubStoresArgs,
   keyOf: KeyOfFunction,
-  type: string,
-  stored: unknown,
+  stored: StoredCommand,
+  payload: unknown,
 ): Promise<{ readonly payload: unknown; readonly fields: readonly string[] }> => {
-  const { payload, envelopes } = await openCommandPayload({ payload: stored, keys, keyOf });
-  const marks = aggregates.commandsByType[type]?.command.personal ?? null;
-  return { payload, fields: heldCommandFields({ marks, payload, envelopes, person: personId }) };
+  const opened = await openCommandPayload({ payload, keys, keyOf });
+  const held = commandAsHeld({ of: aggregates.commandLineage.get(stored.type), stored, ...opened });
+  return {
+    payload: held.payload,
+    fields: heldCommandFields({ ...held, person: personId }),
+  };
 };
 
 // The scheduled commands whose fields of the person hold a redacted value are cancelled: a command
@@ -1165,7 +1175,7 @@ const cancelHolding = async (
     const { payload, fields } = await heldOpened(
       args,
       keyOf,
-      entry.command.type,
+      scheduledCommandOf(entry),
       entry.command.payload,
     );
     if (!holdsRedacted(payload, fields, matcher)) continue;
@@ -1190,7 +1200,12 @@ const sealLetters = async (
   const removed: RemovedDeadLetter[] = [];
   for (const letter of await transaction.deadLetterStore.listByPerson({ person: personId })) {
     if (letter.kind === "scheduled") {
-      const { payload, fields } = await heldOpened(args, keyOf, letter.handler, letter.payload);
+      const { payload, fields } = await heldOpened(
+        args,
+        keyOf,
+        letterCommandOf(letter),
+        letter.payload,
+      );
       if (holdsRedacted(payload, fields, matcher)) {
         await transaction.deadLetterStore.remove(letter.id);
         removed.push({ id: letter.id, commandType: letter.handler });

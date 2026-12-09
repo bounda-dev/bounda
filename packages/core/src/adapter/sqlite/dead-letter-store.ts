@@ -189,10 +189,19 @@ export const createSqliteDeadLetterStore: CreateSqliteDeadLetterStoreFunction = 
     remove: (id) => db.run(`DELETE FROM ${table} WHERE "id" = ?`, [id]),
     reseal: (
       id,
-      { person, statePerson, readPersons, errorMessage, errorStack, payload, persons },
+      {
+        person,
+        statePerson,
+        readPersons,
+        errorMessage,
+        errorStack,
+        payload,
+        persons,
+        schemaVersion,
+      },
     ) =>
       db.run(
-        `UPDATE ${table} SET "person" = ?, "state_person" = ?, "read_persons" = ?, "error_message" = ?, "error_stack" = ?, "payload" = ?, "persons" = ? WHERE "id" = ?`,
+        `UPDATE ${table} SET "person" = ?, "state_person" = ?, "read_persons" = ?, "error_message" = ?, "error_stack" = ?, "payload" = ?, "persons" = ?, "schema_version" = COALESCE(?, "schema_version") WHERE "id" = ?`,
         [
           person,
           statePerson ?? null,
@@ -201,6 +210,7 @@ export const createSqliteDeadLetterStore: CreateSqliteDeadLetterStoreFunction = 
           errorStack === undefined ? null : encodeErrorText(errorStack),
           payload === undefined ? null : JSON.stringify(payload),
           JSON.stringify(persons ?? []),
+          schemaVersion ?? null,
           id,
         ],
       ),

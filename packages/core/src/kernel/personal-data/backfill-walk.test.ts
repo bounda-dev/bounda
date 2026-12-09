@@ -32,6 +32,14 @@ const START = new Date("2026-06-01T00:00:00.000Z");
 // `CustomerRegistered` was `CustomerSignedUp`.
 const signedUp = { type: "CustomerRegistered", retired: false, identity: "CustomerSignedUp" };
 
+const shipOrder = {
+  command: {
+    personal: { person: "customerId", fields: ["address"], categories: {} },
+    schemaVersion: 1,
+    upcasts: [],
+  },
+};
+
 const aggregates = {
   byName: {
     customer: {
@@ -70,11 +78,8 @@ const aggregates = {
       },
     },
   },
-  commandsByType: {
-    ShipOrder: {
-      command: { personal: { person: "customerId", fields: ["address"], categories: {} } },
-    },
-  },
+  commandsByType: { ShipOrder: shipOrder },
+  commandLineage: new Map([["ShipOrder", shipOrder]]),
   storedMarks: NO_STORED_MARKS,
   categories: new Set(["default"]),
 } as unknown as AggregatesRuntime;

@@ -109,10 +109,17 @@ export type NewDeadLetter = Omit<StoredDeadLetter, "status" | "resolvedAt">;
 /**
  * What `reseal` writes again of a letter: whom it names and what it holds of them.
  */
-export type ResealedDeadLetter = Pick<
-  StoredDeadLetter,
-  "person" | "statePerson" | "readPersons" | "errorMessage" | "errorStack" | "payload" | "persons"
->;
+export interface ResealedDeadLetter
+  extends Pick<
+    StoredDeadLetter,
+    "person" | "statePerson" | "readPersons" | "errorMessage" | "errorStack" | "payload" | "persons"
+  > {
+  /**
+   * The schema version `payload` is written in, for a scheduled command's payload rewritten in its
+   * current shape; the letter keeps its own when left out.
+   */
+  readonly schemaVersion?: number;
+}
 
 /**
  * A dead letter as `app.deadLetters` hands it out: the error's message and stack opened with
@@ -210,8 +217,8 @@ export interface DeadLetterStore {
   remove(id: string): Promise<void>;
   /**
    * Writes the letter's `person`, `statePerson`, `errorMessage`, `errorStack`, `payload` and
-   * `persons` as given, one left out as none, and nothing else of it; a letter the store does not
-   * hold is skipped. Only the runtime calls it, for letters filed before their schema marked what
+   * `persons` as given, one left out as none, and its `schemaVersion` when given, and nothing else
+   * of it; a letter the store does not hold is skipped. Only the runtime calls it, for letters filed before their schema marked what
    * they hold.
    */
   reseal(id: string, letter: ResealedDeadLetter): Promise<void>;

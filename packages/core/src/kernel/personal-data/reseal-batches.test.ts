@@ -26,7 +26,11 @@ import { sealedKeys } from "./commands.ts";
 import { isSealed, seal, unseal } from "./crypto.ts";
 import { openTextWith } from "./errors.ts";
 import { withPersonalData } from "./event-store.ts";
-import { type CreateResealBatchesArgs, createResealBatches } from "./reseal-batches.ts";
+import {
+  type CreateResealBatchesArgs,
+  createResealBatches,
+  NOTHING_SEALED,
+} from "./reseal-batches.ts";
 import { marksSetFingerprint, NO_STORED_MARKS, storedMarksOf } from "./stored-marks.ts";
 import { createPersonalKeyWrapping } from "./wrapped-keys.ts";
 
@@ -45,6 +49,28 @@ const customer = {
   retired: new Set(),
 };
 const order = { name: "order", snapshot: null, retired: new Set() };
+
+const marked = (personal: object) => ({ command: { personal, schemaVersion: 1, upcasts: [] } });
+
+const commands = {
+  RemindCustomer: marked({ person: null, fields: ["email"], categories: {} }),
+  // Once `RemindCustomer`, which took a `mail`, or `NotifyCustomer`, which threw it away.
+  ContactCustomer: {
+    command: {
+      personal: { person: null, fields: ["email"], categories: {} },
+      schemaVersion: 2,
+      schema: null,
+      upcasts: [
+        ({ mail }: { mail: string }) => {
+          if (mail === "unreadable") throw new Error("cannot read it");
+          return { email: mail };
+        },
+      ],
+    },
+  },
+  NameCustomer: marked({ person: null, fields: ["nickname"], categories: { nickname: "profile" } }),
+  ShipOrder: marked({ person: "customerId", fields: ["address"], categories: {} }),
+};
 
 const aggregates = {
   byName: {
@@ -68,17 +94,8 @@ const aggregates = {
       },
     },
   },
-  commandsByType: {
-    RemindCustomer: { command: { personal: { person: null, fields: ["email"], categories: {} } } },
-    NameCustomer: {
-      command: {
-        personal: { person: null, fields: ["nickname"], categories: { nickname: "profile" } },
-      },
-    },
-    ShipOrder: {
-      command: { personal: { person: "customerId", fields: ["address"], categories: {} } },
-    },
-  },
+  commandsByType: commands,
+  commandLineage: new Map(Object.entries(commands)),
   storedMarks: NO_STORED_MARKS,
   categories: new Set(["default"]),
 } as unknown as AggregatesRuntime;
@@ -503,7 +520,7 @@ describe("resealing a field moved to another category", () => {
         { person: "c-2", fingerprint: stored.fingerprint },
       ],
     });
-    expect((await reseal.commands(await storage.scheduler.list())).resealed).toBe(1);
+    expect((await reseal.commands(await storage.scheduler.list(), true)).resealed).toBe(1);
     const [entry] = await storage.scheduler.list();
     const profile = await storage.personalKeys.get("c-1", "profile");
     expect(entry?.persons).toEqual([
@@ -530,7 +547,7 @@ describe("resealing a field moved to another category", () => {
       scheduledAt: new Date("2026-02-01T00:00:00.000Z"),
       context: { correlationId: "c", causationId: "c", depth: 0 },
     });
-    expect((await reseal.commands(await storage.scheduler.list())).resealed).toBe(1);
+    expect((await reseal.commands(await storage.scheduler.list(), true)).resealed).toBe(1);
     const [entry] = await storage.scheduler.list();
     const key = await storage.personalKeys.get("c-1", "default");
     expect(entry?.persons).toEqual([{ person: "c-1", fingerprint: key?.fingerprint }]);
@@ -588,7 +605,7 @@ describe("resealing a field moved to another category", () => {
 
     expect((await reseal.events(await all(storage), true, NO_STORED_MARKS)).resealed).toBe(0);
     expect((await all(storage))[0]?.payload).toEqual({ nickname });
-    expect((await reseal.commands(await storage.scheduler.list())).resealed).toBe(0);
+    expect((await reseal.commands(await storage.scheduler.list(), true)).resealed).toBe(0);
     expect((await storage.scheduler.get("a"))?.command.payload).toEqual({ nickname });
     expect(
       (
@@ -596,6 +613,7 @@ describe("resealing a field moved to another category", () => {
           await storage.deadLetterStore.list(),
           Date.parse("2026-01-03T00:00:00.000Z"),
           NO_STORED_MARKS,
+          true,
         )
       ).resealed,
     ).toBe(1);
@@ -774,6 +792,32 @@ describe("resealing a retired type's events", () => {
 });
 
 describe("resealing scheduled commands", () => {
+  it("writes, once asked to, a command stored in an older shape in its current one, sealed, leaving one whose upcasts throw and one newer code stored", async () => {
+    const { storage, reseal, opened } = await setup();
+    const schedule = (dedupeKey: string, mail: string, schemaVersion = 1) =>
+      storage.scheduler.schedule({
+        dedupeKey,
+        command: { type: "ContactCustomer", aggregateId: "c-1", payload: { mail } },
+        executeAt: new Date("2026-02-01T00:00:00.000Z"),
+        scheduledAt: new Date("2026-02-01T00:00:00.000Z"),
+        schemaVersion,
+        context: { correlationId: "c", causationId: "c", depth: 0 },
+      });
+    await schedule("a", "ada@example.com");
+    await schedule("b", "unreadable");
+    await schedule("c", "newer@example.com", 3);
+    const before = await storage.scheduler.list();
+
+    expect(await reseal.commands(before, false)).toEqual(NOTHING_SEALED);
+    expect(await storage.scheduler.list()).toEqual(before);
+    expect(await reseal.commands(before, true)).toMatchObject({ resealed: 1, left: 1 });
+    const [a, b, c] = await storage.scheduler.list();
+    expect(a).toMatchObject({ schemaVersion: 2, persons: [{ person: "c-1" }] });
+    expect(await opened(fieldOf(a?.command.payload, "email"))).toBe("ada@example.com");
+    expect(a?.command.payload).not.toHaveProperty("mail");
+    expect([b, c]).toEqual(before.slice(1));
+  });
+
   it("seals each payload under its person, keeping the persons it named, and counts what names nobody", async () => {
     const { storage, reseal, append, opened } = await setup();
     const old = await openedKey(await newStoredKey());
@@ -794,7 +838,7 @@ describe("resealing scheduled commands", () => {
     await schedule("c", "RemindCustomer", "c-9", { email: "gone@example.com" });
     await schedule("d", "Unmarked", "x", { email: "x@example.com" });
 
-    expect(await reseal.commands(await storage.scheduler.list())).toEqual({
+    expect(await reseal.commands(await storage.scheduler.list(), true)).toEqual({
       resealed: 2,
       discarded: 1,
       unsealable: 1,
@@ -829,7 +873,7 @@ describe("resealing scheduled commands", () => {
       });
     await schedule("after", "2026-01-06T00:00:00.000Z");
     await schedule("before", "2026-01-04T00:00:00.000Z");
-    expect((await reseal.commands(await storage.scheduler.list())).discarded).toBe(1);
+    expect((await reseal.commands(await storage.scheduler.list(), true)).discarded).toBe(1);
     const keyOf = async (dedupeKey: string) =>
       (fieldOf((await storage.scheduler.get(dedupeKey))?.command.payload, "email") as SealedValue)
         .$personal.key;
@@ -872,6 +916,7 @@ describe("resealing dead letters", () => {
       letter("scheduled", {
         kind: "scheduled",
         handler: "RemindCustomer",
+        eventType: "RemindCustomer",
         eventId: "command:r",
         payload: { email: "ada@example.com" },
       }),
@@ -888,13 +933,14 @@ describe("resealing dead letters", () => {
       letter("nameless", {
         kind: "scheduled",
         handler: "ShipOrder",
+        eventType: "ShipOrder",
         aggregateId: "o-1",
         payload: { customerId: "", address: "Bilbao" },
       }),
     );
 
     expect(
-      await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS),
+      await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS, true),
     ).toEqual({
       resealed: 2,
       discarded: 0,
@@ -940,12 +986,13 @@ describe("resealing dead letters", () => {
       letter("scheduled", {
         kind: "scheduled",
         handler: "RemindCustomer",
+        eventType: "RemindCustomer",
         eventId: "command:r",
         payload: { email: "ada@example.com" },
       }),
     );
     expect(
-      await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS),
+      await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS, true),
     ).toMatchObject({
       resealed: 2,
       discarded: 2,
@@ -966,6 +1013,7 @@ describe("resealing dead letters", () => {
       await storage.deadLetterStore.list(),
       started,
       NO_STORED_MARKS,
+      true,
     );
     expect(watched.letters).toStrictEqual([{ person: "c-1", errorMessage: expect.anything() }]);
   });
@@ -976,7 +1024,7 @@ describe("resealing dead letters", () => {
     await storage.personalKeys.add("c-1", "default", await newStoredKey());
     const profile = await storage.personalKeys.add("c-1", "profile", await newStoredKey());
     await storage.deadLetterStore.add(letter("policy"));
-    await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS);
+    await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS, true);
     const policy = await storage.deadLetterStore.get("policy");
     expect(policy?.errorMessage).toMatchObject({
       $personal: { person: "c-1", category: "profile", key: profile.fingerprint },
@@ -994,6 +1042,7 @@ describe("resealing dead letters", () => {
       letter("scheduled", {
         kind: "scheduled",
         handler: "RemindCustomer",
+        eventType: "RemindCustomer",
         eventId: "command:r",
         person: "c-1",
         errorMessage: sealedText,
@@ -1005,12 +1054,13 @@ describe("resealing dead letters", () => {
       letter("unmarked", {
         kind: "scheduled",
         handler: "Unmarked",
+        eventType: "Unmarked",
         eventId: "command:u",
         payload: { email: "ada@example.com" },
       }),
     );
     expect(
-      await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS),
+      await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS, true),
     ).toMatchObject({
       resealed: 1,
     });
@@ -1034,6 +1084,7 @@ describe("resealing dead letters", () => {
       letter("scheduled", {
         kind: "scheduled",
         handler: "RemindCustomer",
+        eventType: "RemindCustomer",
         eventId: "command:r",
         payload: { email: "ada@example.com" },
         firstFailedAt: "2026-01-01T00:00:00.000Z",
@@ -1041,7 +1092,7 @@ describe("resealing dead letters", () => {
       }),
     );
     expect(
-      await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS),
+      await reseal.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS, true),
     ).toMatchObject({
       resealed: 1,
       discarded: 1,
@@ -1399,6 +1450,7 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       await storage.deadLetterStore.list(),
       started,
       NO_STORED_MARKS,
+      true,
     );
     expect(sealed.resealed).toBe(10);
     expect(sealed.discarded).toBe(1);
@@ -1447,7 +1499,7 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
     expect(await opened(after.get("l-1")?.errorMessage ?? "")).toBe("agent +34 away");
     expect(await opened(after.get("l-12")?.errorMessage ?? "")).toBeNull();
     expect(
-      (await batches.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS))
+      (await batches.letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS, true))
         .resealed,
     ).toBe(0);
   });
@@ -1485,6 +1537,7 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       await storage.deadLetterStore.list(),
       started,
       NO_STORED_MARKS,
+      true,
     );
     expect(sealed.resealed).toBe(0);
     expect(await storage.deadLetterStore.get("same")).not.toHaveProperty("statePerson");
@@ -1535,6 +1588,7 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       await storage.deadLetterStore.list(),
       started,
       NO_STORED_MARKS,
+      true,
     );
     expect(sealed.resealed).toBe(2);
     expect(await storage.deadLetterStore.get("b")).toMatchObject({ statePerson: "a-1" });
@@ -1607,6 +1661,7 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       await storage.deadLetterStore.list(),
       started,
       NO_STORED_MARKS,
+      true,
     );
     expect(sealed.resealed).toBe(1);
     expect(await storage.deadLetterStore.get("l-1")).toMatchObject({
@@ -1635,6 +1690,7 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       await storage.deadLetterStore.list(),
       started,
       NO_STORED_MARKS,
+      true,
     );
     expect(sealed.resealed).toBe(1);
     expect(await storage.deadLetterStore.get("l-i-1")).toMatchObject({ statePerson: "i-1" });
@@ -1681,6 +1737,7 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       await storage.deadLetterStore.list(),
       started,
       NO_STORED_MARKS,
+      true,
     );
     expect(sealed.resealed).toBe(1);
     expect(await storage.deadLetterStore.get("l-1")).toMatchObject({

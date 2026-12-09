@@ -122,6 +122,12 @@ export interface ResealScheduledArgs {
   readonly from: unknown;
   readonly payload: unknown;
   readonly persons: readonly KeyedPerson[];
+  /**
+   * For a command rewritten in its current shape: the schema version it was read in, which the
+   * entry must still hold too, and the one `payload` is written in. The entry keeps its own when
+   * left out.
+   */
+  readonly schemaVersion?: { readonly from: number; readonly to: number };
 }
 
 export interface ListScheduledArgs {
@@ -177,11 +183,11 @@ export interface Scheduler {
    */
   renew(args: RenewScheduledArgs): Promise<void>;
   /**
-   * Replaces the payload and `persons` of the command under `dedupeKey`, only while its payload is
-   * still `from`, and keeps the rest of the entry, its time, attempts, revision and claim
-   * included: the same command with its personal fields sealed, which a claim taken before it
-   * still completes. Only the runtime calls it, for commands stored before their schema marked
-   * those fields.
+   * Replaces the payload and `persons` of the command under `dedupeKey`, and its schema version
+   * when `schemaVersion` is given, only while its payload is still `from`, and keeps the rest of
+   * the entry, its time, attempts, revision and claim included: the same command with its personal
+   * fields sealed, which a claim taken before it still completes. Only the runtime calls it, for
+   * commands stored before their schema marked those fields.
    */
   reseal(args: ResealScheduledArgs): Promise<void>;
   /**

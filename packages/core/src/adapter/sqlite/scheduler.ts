@@ -185,11 +185,23 @@ export const createSqliteScheduler: CreateSqliteSchedulerFunction = ({ db, table
     },
     // The payload was written by `JSON.stringify` and read back with `JSON.parse`, so writing the
     // one read again gives the same text.
-    reseal: ({ dedupeKey, from, payload, persons }) =>
-      db.run(
-        `UPDATE ${table} SET "payload" = ?, "persons" = ? WHERE "dedupe_key" = ? AND "payload" = ?`,
-        [JSON.stringify(payload), JSON.stringify(persons), dedupeKey, JSON.stringify(from)],
-      ),
+    reseal: ({ dedupeKey, from, payload, persons, schemaVersion }) =>
+      schemaVersion === undefined
+        ? db.run(
+            `UPDATE ${table} SET "payload" = ?, "persons" = ? WHERE "dedupe_key" = ? AND "payload" = ?`,
+            [JSON.stringify(payload), JSON.stringify(persons), dedupeKey, JSON.stringify(from)],
+          )
+        : db.run(
+            `UPDATE ${table} SET "payload" = ?, "persons" = ?, "schema_version" = ? WHERE "dedupe_key" = ? AND "payload" = ? AND "schema_version" = ?`,
+            [
+              JSON.stringify(payload),
+              JSON.stringify(persons),
+              schemaVersion.to,
+              dedupeKey,
+              JSON.stringify(from),
+              schemaVersion.from,
+            ],
+          ),
     list: async ({ limit, offset = 0 } = {}) =>
       (
         await db.all(

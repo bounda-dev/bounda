@@ -864,6 +864,45 @@ export const schedulerContract: SchedulerContractFunction = ({ create }) => {
       expect(rewritten).not.toHaveProperty("persons");
     });
 
+    it("rewrites a command in another schema version only while it still holds the one it was read in", async () => {
+      const stored = { mail: "ada@example.com" };
+      const schedule = (schemaVersion: number) =>
+        scheduler.schedule({
+          dedupeKey: "a",
+          command: testCommand("1", stored),
+          executeAt: at(1_000),
+          scheduledAt: at(1_000),
+          schemaVersion,
+          context: testContext,
+        });
+      const rewrite = (from: number) =>
+        scheduler.reseal({
+          dedupeKey: "a",
+          from: stored,
+          payload: { email: testSealedValue("c-1", "1") },
+          persons: [held("c-1", "1")],
+          schemaVersion: { from, to: 3 },
+        });
+      await schedule(1);
+      await rewrite(2);
+      expect(await scheduler.list()).toMatchObject([
+        { command: { payload: stored }, schemaVersion: 1 },
+      ]);
+      await rewrite(1);
+      const [rewritten] = await scheduler.list();
+      expect(rewritten).toMatchObject({
+        command: { payload: { email: testSealedValue("c-1", "1") } },
+        schemaVersion: 3,
+        attempts: 0,
+        persons: [held("c-1", "1")],
+      });
+      await schedule(2);
+      await rewrite(1);
+      expect(await scheduler.list()).toMatchObject([
+        { command: { payload: stored }, schemaVersion: 2 },
+      ]);
+    });
+
     it("scans every command by key, by code point, claimed or not, a page at a time", async () => {
       for (const [index, dedupeKey] of ["b", "\u{1F600}", "a", "！", "B"].entries()) {
         await scheduler.schedule({

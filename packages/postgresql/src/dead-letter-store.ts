@@ -177,10 +177,19 @@ export const createPostgresqlDeadLetterStore: CreatePostgresqlDeadLetterStoreFun
     remove: (id) => db.run(`DELETE FROM ${table} WHERE "id" = $1`, [id]),
     reseal: (
       id,
-      { person, statePerson, readPersons, errorMessage, errorStack, payload, persons },
+      {
+        person,
+        statePerson,
+        readPersons,
+        errorMessage,
+        errorStack,
+        payload,
+        persons,
+        schemaVersion,
+      },
     ) =>
       db.run(
-        `UPDATE ${table} SET "person" = $1, "error_message" = $2, "error_stack" = $3, "payload" = $4, "persons" = $5, "state_person" = $7, "read_persons" = $8 WHERE "id" = $6`,
+        `UPDATE ${table} SET "person" = $1, "error_message" = $2, "error_stack" = $3, "payload" = $4, "persons" = $5, "state_person" = $7, "read_persons" = $8, "schema_version" = COALESCE($9::integer, "schema_version") WHERE "id" = $6`,
         [
           person,
           encodeErrorText(errorMessage),
@@ -190,6 +199,7 @@ export const createPostgresqlDeadLetterStore: CreatePostgresqlDeadLetterStoreFun
           id,
           statePerson ?? null,
           postgresqlDialect.encode("json", readPersons ?? []),
+          schemaVersion ?? null,
         ],
       ),
     listByPerson: async ({ person, after, limit }) =>

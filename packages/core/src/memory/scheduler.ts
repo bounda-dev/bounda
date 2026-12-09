@@ -174,13 +174,15 @@ export const createKeptScheduler: CreateKeptSchedulerFunction = () => {
     renew: async ({ claim, now }) => {
       entries.set(claim.dedupeKey, { ...heldBy(claim), claimedAt: now.toISOString() });
     },
-    reseal: async ({ dedupeKey, from, payload, persons }) => {
+    reseal: async ({ dedupeKey, from, payload, persons, schemaVersion }) => {
       const entry = entries.get(dedupeKey);
       if (entry === undefined || toJson(entry.command.payload) !== toJson(from)) return;
+      if (schemaVersion !== undefined && entry.schemaVersion !== schemaVersion.from) return;
       const { persons: _persons, ...rest } = entry;
       entries.set(dedupeKey, {
         ...rest,
         command: { ...entry.command, payload: jsonCopy(payload) },
+        ...(schemaVersion === undefined ? {} : { schemaVersion: schemaVersion.to }),
         ...(persons.length === 0 ? {} : { persons: jsonCopy(persons) }),
       });
     },

@@ -546,12 +546,12 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   ): Promise<number | null> => {
     const commands = await sealPages(
       (page) => storage.scheduler.list(page),
-      (entries) => reseal.commands(entries),
+      (entries) => reseal.commands(entries, !others),
     );
     if (commands === null) return null;
     const letters = await sealPages(
       (page) => storage.deadLetterStore.list(page),
-      (page) => reseal.letters(page, started, fresh.storedMarks),
+      (page) => reseal.letters(page, started, fresh.storedMarks, !others),
     );
     if (letters === null) return null;
     const answers = await sealPages(

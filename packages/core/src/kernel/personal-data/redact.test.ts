@@ -43,6 +43,7 @@ const aggregates = {
     },
   },
   commandsByType: {},
+  commandLineage: new Map(),
   storedMarks: NO_STORED_MARKS,
   categories: new Set(["default"]),
 } as unknown as AggregatesRuntime;
