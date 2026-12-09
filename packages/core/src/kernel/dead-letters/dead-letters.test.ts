@@ -1014,20 +1014,27 @@ describe("listing the letters of a renamed command", () => {
         lastFailedAt: `2026-01-0${day}T00:00:00.000Z`,
         payload: { orderId: "o-1" },
       });
-    await filed("c", "SettleOrder", 3);
+    await filed("z", "SettleOrder", 3);
     await filed("b", "PayOrder", 2);
-    await filed("a", "SettleOrder", 1);
+    await filed("d", "SettleOrder", 2);
+    await filed("y", "SettleOrder", 1);
     await filed("e", "ShipOrder", 1);
     const ids = async (args: Parameters<DeadLetters["list"]>[0]) =>
       (await deadLetters.list(args)).map(({ id, handler }) => `${id}:${handler}`);
-    expect(await ids({ handler: "PayOrder" })).toEqual(["a:PayOrder", "b:PayOrder", "c:PayOrder"]);
-    expect(await ids({ kind: "scheduled", handler: "SettleOrder", offset: 1, limit: 1 })).toEqual([
+    expect(await ids({ handler: "PayOrder" })).toEqual([
+      "y:PayOrder",
       "b:PayOrder",
+      "d:PayOrder",
+      "z:PayOrder",
     ]);
-    expect(await ids({ handler: "PayOrder", offset: 2 })).toEqual(["c:PayOrder"]);
+    expect(await ids({ kind: "scheduled", handler: "SettleOrder", offset: 1, limit: 2 })).toEqual([
+      "b:PayOrder",
+      "d:PayOrder",
+    ]);
+    expect(await ids({ handler: "PayOrder", offset: 3 })).toEqual(["z:PayOrder"]);
     expect(await ids({ kind: "policy", handler: "PayOrder" })).toEqual([]);
     expect(await ids({ handler: "ShipOrder" })).toEqual(["e:ShipOrder"]);
-    expect(await deadLetters.count({ handler: "SettleOrder" })).toBe(3);
+    expect(await deadLetters.count({ handler: "SettleOrder" })).toBe(4);
     expect(await deadLetters.count({ kind: "scheduled", handler: "ShipOrder" })).toBe(1);
   });
 });

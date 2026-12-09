@@ -142,7 +142,7 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
 }) => {
   // What the store is asked for a `handler` filter: a scheduled command's letters keep the name
   // their command had when they were filed, so any name of its lineage asks for every one.
-  const filedUnder = (args: ListDeadLettersArgs = {}): readonly ListDeadLettersArgs[] => {
+  const filedUnder = (args: ListDeadLettersArgs): readonly ListDeadLettersArgs[] => {
     const { kind, handler } = args;
     const of =
       handler === undefined || (kind !== undefined && kind !== "scheduled")
@@ -157,11 +157,11 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
   };
 
   // Each name's letters through the page asked for, merged in the store's order.
-  const listed = async (args?: ListDeadLettersArgs): Promise<readonly StoredDeadLetter[]> => {
+  const listed = async (args: ListDeadLettersArgs = {}): Promise<readonly StoredDeadLetter[]> => {
     const asked = filedUnder(args);
     if (asked.length === 1) return storage.deadLetterStore.list(args);
-    const offset = args?.offset ?? 0;
-    const through = args?.limit === undefined ? undefined : offset + args.limit;
+    const offset = args.offset ?? 0;
+    const through = args.limit === undefined ? undefined : offset + args.limit;
     const pages = await Promise.all(
       asked.map(({ limit: _limit, offset: _offset, ...filter }) =>
         storage.deadLetterStore.list(
@@ -299,7 +299,7 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
         return read;
       });
     },
-    count: async (args) => {
+    count: async (args = {}) => {
       const counts = await Promise.all(
         filedUnder(args).map((asked) => storage.deadLetterStore.count(asked)),
       );

@@ -136,6 +136,55 @@ describe("planCommandRewrite", () => {
     });
   });
 
+  it("reseals a value its upcasts pass along sealed but change once it is opened", () => {
+    const trimming = commandOf([
+      ({ mail, ...rest }: { mail: unknown }) => ({
+        ...rest,
+        email: typeof mail === "string" ? mail.trim() : mail,
+      }),
+    ]);
+    expect(
+      planCommandRewrite({
+        of: trimming,
+        stored,
+        payload: { customerId: "c-1", mail: ADA },
+        opened: opened(
+          { customerId: "c-1", mail: " ada@example.com " },
+          { mail: { person: "c-1", category: "contact" } },
+        ),
+      }),
+    ).toEqual({
+      person: "c-1",
+      persons: ["c-1"],
+      schemaVersion: 2,
+      sealing: [{ field: "email", person: "c-1", category: "contact" }],
+      current: { customerId: "c-1", email: "ada@example.com" },
+    });
+  });
+
+  it("seals for whom its envelope names a value of a command that names nobody, leaving in the clear what nothing marks or feeds and out what the upcasts leave undefined", () => {
+    const noting = commandOf([
+      ({ mail }: { mail: string }) => ({ email: mail.toLowerCase(), name: undefined, note: "hi" }),
+    ]);
+    expect(
+      planCommandRewrite({
+        of: noting,
+        stored,
+        payload: { mail: testSealedValue("c-9", "9") },
+        opened: opened(
+          { mail: "ADA@example.com" },
+          { mail: { person: "c-9", category: "contact" } },
+        ),
+      }),
+    ).toEqual({
+      person: "c-9",
+      persons: ["c-9"],
+      schemaVersion: 2,
+      sealing: [{ field: "email", person: "c-9", category: "contact" }],
+      current: { email: "ada@example.com", name: undefined, note: "hi" },
+    });
+  });
+
   it("leaves a payload whose upcasts throw, and one that holds nothing in the clear its marks name now", () => {
     const error = new Error("cannot read it");
     const throwing = commandOf([
@@ -162,6 +211,16 @@ describe("planCommandRewrite", () => {
         payload,
         opened: { ...opened(payload), forgotten: true },
       }),
+    ).toBeNull();
+    const unmarked = {
+      ...renaming,
+      command: { ...renaming.command, personal: null },
+    } as unknown as CommandOf;
+    expect(
+      planCommandRewrite({ of: unmarked, stored, payload, opened: opened(payload) }),
+    ).toBeNull();
+    expect(
+      planCommandRewrite({ of: commandOf([() => null]), stored, payload, opened: opened(payload) }),
     ).toBeNull();
   });
 
@@ -210,6 +269,15 @@ describe("rewriteCommand", () => {
     );
     expect(chosen).toEqual(["c-1:contact", "c-9:contact"]);
     expect(written.discarded).toBe(true);
+    const kept = await rewriteCommand(
+      { person: "c-1", persons: ["c-1"], schemaVersion: 2, sealing: [], current: { old: ADA } },
+      async () => ({ key, discarded: true }),
+    );
+    expect(kept).toEqual({
+      payload: { old: ADA },
+      sealedFor: [{ person: "c-1", fingerprint: ADA.$personal.key }],
+      discarded: false,
+    });
     expect(written.payload.customerId).toBe("c-1");
     for (const field of ["name", "email", "phone", "old"]) {
       expect(isSealed(written.payload[field])).toBe(true);

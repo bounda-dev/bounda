@@ -226,6 +226,7 @@ describe("deferWrites", () => {
         scheduledAt: now,
         context: testContext,
         persons: [held("c-1", fingerprint)],
+        ...(key === "gone" ? { schemaVersion: 2 } : {}),
       });
       await stores.deadLetterStore.add({
         ...testDeadLetter(key),
@@ -234,10 +235,11 @@ describe("deferWrites", () => {
       });
     }
     await stores.idempotencyStore.forget("c-1", ["f-1"]);
-    expect(withdrawScheduled("c-1", ["f-1"]).map(({ dedupeKey }) => dedupeKey)).toEqual([
-      "gone",
-      "clear",
-    ]);
+    expect(
+      withdrawScheduled("c-1", ["f-1"]).map(
+        ({ dedupeKey, schemaVersion }) => `${dedupeKey}:${schemaVersion}`,
+      ),
+    ).toEqual(["gone:2", "clear:1"]);
     expect(withdrawLetters("c-1", ["f-1"]).map(({ id }) => id)).toEqual(["gone", "clear"]);
     await flush(storage);
     const kept = async (key: string) =>

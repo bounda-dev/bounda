@@ -536,7 +536,13 @@ describe("validateRegistry", () => {
           order: {
             ...order,
             commands: {
-              placeOrder: command(["submit-order", "SubmitOrder", "SubmitOrder", "RegisterUser"]),
+              placeOrder: command([
+                "submit-order",
+                ["Ship"],
+                "SubmitOrder",
+                "SubmitOrder",
+                "RegisterUser",
+              ]),
               payOrder: command(),
             },
           },
@@ -559,6 +565,7 @@ describe("validateRegistry", () => {
         [
           "Invalid registry:",
           '  aggregates.order.commands.placeOrder.upcasts: formerly names "submit-order", which is no command type such as "PlaceOrder"',
+          '  aggregates.order.commands.placeOrder.upcasts: formerly names ["Ship"], which is no command type such as "PlaceOrder"',
           '  aggregates.order.commands.placeOrder.upcasts: formerly names "SubmitOrder" twice',
           '  aggregates.order.commands.placeOrder.upcasts: formerly names "RegisterUser", which is a command of the aggregate "customer" now; a name is current or former',
           '  aggregates.customer.commands.registerCustomer.upcasts: formerly names "SubmitOrder", which PlaceOrder names too; a stored command runs as one command',
