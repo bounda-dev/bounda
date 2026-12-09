@@ -7,12 +7,12 @@ import {
   type PersonalDataRedactedPayload,
   type RedactedEvent,
 } from "../../modules/bounda-events.ts";
-import type { ProcessStateEventType } from "../../modules/redaction.ts";
 import { type CurrentNamesArgs, currentNamesIn, typeOfStored } from "../aggregate/lineage.ts";
 import { probeContext, probedFrom, probeUpcasts } from "../aggregate/null-reads.ts";
-import type { AggregateRuntime, AggregatesRuntime, EventRuntime } from "../aggregate/runtime.ts";
+import type { AggregateRuntime, AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
+import { stateHistoryOf } from "../aggregate/stored-types.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
-import { PROCESS_STATE_EVENTS, processOfStream } from "../process/lifecycle.ts";
+import { PROCESS_STATE_TYPES, processOfStream } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { isSealed } from "./crypto.ts";
 import type { PersonalMarks } from "./marks.ts";
@@ -50,7 +50,7 @@ export const redactionReach: RedactionReachFunction = ({
   const process = processOfStream(aggregateType);
   if (process !== null) {
     const known = processes.byName[process];
-    return known !== undefined && PROCESS_STATE_EVENTS.includes(type as ProcessStateEventType)
+    return known !== undefined && PROCESS_STATE_TYPES.has(type)
       ? { marks: known.personal ?? NO_MARKS }
       : null;
   }
@@ -111,25 +111,25 @@ export interface HandedOutFunction {
   (aggregates: Pick<AggregatesRuntime, "byName">, target: RedactedEvent): RedactedEvent;
 }
 
-// The fields of the shape `event` reads that `fields`, named in its shape of schema version `from`,
-// give, as probes of the upcasts tell them: each that holds what was read of one, and each the type
+// The fields of the shape `shape` reads that `fields`, named in its shape of schema version `from`,
+// give, as probes of the upcasts tell them: each that holds what was read of one, and each `shape`
 // marks that reads otherwise once they are `null`, as text joined of them does. `null` where one
 // gives none, where the upcasts throw, and where they read what the probe cannot know: another
-// field, or of the context anything but the name the event is stored under, when `stored` is that
-// name.
+// field, or of the context anything but the name of the event they read, `named`, when `known`.
 const carriedOnto = (
-  event: EventRuntime,
+  shape: ShapeRuntime,
   from: number,
   fields: readonly string[],
-  stored: string | null,
+  named: string,
+  known: boolean,
 ): readonly string[] | null => {
   const strays = new Set<string>();
-  const context = probeContext(stored ?? event.type, strays);
+  const context = probeContext(named, strays);
   const probe = (nulled: ReadonlySet<string>) =>
-    probeUpcasts({ upcasts: event.upcasts, from, context, fields, nulled });
+    probeUpcasts({ upcasts: shape.upcasts, from, context, fields, nulled });
   const held = probe(new Set());
   const gone = probe(new Set(fields));
-  if (stored !== null) strays.delete("type");
+  if (known) strays.delete("type");
   if (
     held.threw !== undefined ||
     gone.threw !== undefined ||
@@ -148,7 +148,7 @@ const carriedOnto = (
     onto.add(field);
     given.add(origin);
   }
-  const marked = event.personal?.fields ?? [];
+  const marked = shape.personal?.fields ?? [];
   for (const field of differing(held.shape, gone.shape)) {
     if (marked.includes(field)) onto.add(field);
   }
@@ -167,18 +167,42 @@ const storedNameOf = (
   return target.type !== type || names <= 1 ? target.type : null;
 };
 
+interface TargetReading {
+  readonly shape: ShapeRuntime;
+  // The name the upcasts are told the event they read is stored under, and whether that is surely
+  // it.
+  readonly named: string;
+  readonly known: boolean;
+}
+
+// What this code reads the fields of the target's event in, its type's module or its process's
+// state; `null` for an event it has neither of.
+const readingOf = (
+  aggregates: Pick<AggregatesRuntime, "byName">,
+  target: RedactedEvent,
+  named: RedactedEvent,
+): TargetReading | null => {
+  const { aggregateType, type } = named;
+  // A lifecycle event is never renamed: the type names it as stored.
+  const state = stateHistoryOf({ aggregates, aggregateType, type });
+  if (state !== null) return { shape: state, named: type, known: true };
+  const aggregate = aggregates.byName[aggregateType];
+  const event = aggregate?.eventsByType[type];
+  if (aggregate === undefined || event === undefined) return null;
+  const stored = storedNameOf(aggregate, target, type);
+  return { shape: event, named: stored ?? type, known: stored !== null };
+};
+
 // A redaction's target as the runtime hands it out: under its type's current name and, where this
-// code reads a schema version that names its fields, those fields in the shape it reads, through
-// `current` or the upcasts, else in the latest naming it reads. The store and the forget ledger
-// keep the target as recorded.
+// code reads a schema version that names its fields, of the event's type or of the process state
+// it carries, those fields in the shape it reads, through `current` or the upcasts, else in the
+// latest naming it reads. The store and the forget ledger keep the target as recorded.
 export const handedOut: HandedOutFunction = (aggregates, target) => {
   const named = targetUnderCurrentName(aggregates, target);
-  const aggregate = aggregates.byName[named.aggregateType];
-  if (aggregate === undefined) return named;
-  const event = aggregate.eventsByType[named.type];
-  if (event === undefined) return named;
+  const reading = readingOf(aggregates, target, named);
+  if (reading === null) return named;
   const { current, ...recorded } = named;
-  const read = event.schemaVersion;
+  const read = reading.shape.schemaVersion;
   const naming =
     current !== undefined && current.schemaVersion <= read
       ? current
@@ -189,8 +213,13 @@ export const handedOut: HandedOutFunction = (aggregates, target) => {
   if (naming.schemaVersion === read) {
     return current === undefined && named === target ? target : { ...recorded, ...naming };
   }
-  const stored = storedNameOf(aggregate, target, named.type);
-  const fields = carriedOnto(event, naming.schemaVersion, naming.fields, stored);
+  const fields = carriedOnto(
+    reading.shape,
+    naming.schemaVersion,
+    naming.fields,
+    reading.named,
+    reading.known,
+  );
   return fields === null
     ? { ...recorded, ...naming }
     : { ...recorded, fields, schemaVersion: read };
@@ -268,10 +297,11 @@ const invalid = (path: readonly (string | number)[], message: string): Validatio
   new ValidationError(`redact ${message}`, [{ path: [...path], message }]);
 
 // The targets of `redact(person, { events })`, each event once with its fields once each, in the
-// order asked, under its current name, with the schema version of the type's current shape, which
-// names the fields as an export gives them, for a type this code has a module for. Throws
-// `ValidationError` for none, for a target that is not one, and for a stream and type the app knows
-// nothing of. Each field is checked against the stored event, by `checkReachable`.
+// order asked, under its current name, with the schema version of the current shape of the type,
+// or of the state a process's lifecycle event carries, which names the fields as an export gives
+// them, for a type this code has a module for. Throws `ValidationError` for none, for a target
+// that is not one, and for a stream and type the app knows nothing of. Each field is checked
+// against the stored event, by `checkReachable`.
 export const checkRedactionTargets: CheckRedactionTargetsFunction = ({
   aggregates,
   processes,
@@ -312,7 +342,10 @@ export const checkRedactionTargets: CheckRedactionTargetsFunction = ({
     ) {
       throw invalid(path, `names the event ${id} twice, as two different events`);
     }
-    const schemaVersion = aggregates.byName[aggregateType]?.eventsByType[type]?.schemaVersion;
+    const schemaVersion = (
+      stateHistoryOf({ aggregates, aggregateType, type }) ??
+      aggregates.byName[aggregateType]?.eventsByType[type]
+    )?.schemaVersion;
     byId.set(id, {
       id,
       aggregateType,

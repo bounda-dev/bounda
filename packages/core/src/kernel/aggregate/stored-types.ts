@@ -1,6 +1,7 @@
 import { codePointOrder } from "../../adapter/sql/order.ts";
 import type { LineageName, StoredEventType } from "../../adapter/storage/event-store.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import {
   BOUNDA_AGGREGATE,
   RUNTIME_SCHEMA_VERSION,
@@ -8,12 +9,14 @@ import {
 } from "../../modules/bounda-events.ts";
 import { toKebabCase } from "../../modules/naming.ts";
 import { fieldCategory } from "../personal-data/marks.ts";
+import { lifecycleStateOf } from "../personal-data/process-state.ts";
 import type { StoredMarks } from "../personal-data/stored-marks.ts";
 import { unsettledFields } from "../personal-data/stored-marks.ts";
-import { PROCESS_EVENTS, processOfStream } from "../process/lifecycle.ts";
+import { PROCESS_EVENTS, PROCESS_STATE_TYPES, processOfStream } from "../process/lifecycle.ts";
+import { isRecord } from "../shared/merge-fields.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
 import { typeOfStored } from "./lineage.ts";
-import type { AggregateRuntime, AggregatesRuntime } from "./runtime.ts";
+import type { AggregateRuntime, AggregatesRuntime, ShapeRuntime } from "./runtime.ts";
 import { EVENT_LINEAGE, type StoredLineage } from "./stored-lineage.ts";
 
 const BOUNDA_TYPES: ReadonlySet<string> = new Set(
@@ -23,10 +26,72 @@ const BOUNDA_TYPES: ReadonlySet<string> = new Set(
 const PROCESS_TYPES: ReadonlySet<string> = new Set(Object.values(PROCESS_EVENTS));
 
 export interface KnownVersionArgs {
-  readonly aggregates: AggregatesRuntime;
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly aggregateType: string;
   readonly type: string;
 }
+
+export interface ProcessStateHistoryFunction {
+  (aggregates: Pick<AggregatesRuntime, "byName">, aggregateType: string): ShapeRuntime | null;
+}
+
+// The state of the process whose instances the stream holds; `null` for an aggregate's stream,
+// and for a process the registry does not have.
+export const processStateHistory: ProcessStateHistoryFunction = (aggregates, aggregateType) => {
+  const process = processOfStream(aggregateType);
+  if (process === null) return null;
+  const dot = process.indexOf(".");
+  return aggregates.byName[process.slice(0, dot)]?.processStates[process.slice(dot + 1)] ?? null;
+};
+
+export interface StateHistoryOfFunction {
+  (args: KnownVersionArgs): ShapeRuntime | null;
+}
+
+// `null` for a kind of event that carries no process state.
+export const stateHistoryOf: StateHistoryOfFunction = ({ aggregates, aggregateType, type }) =>
+  PROCESS_STATE_TYPES.has(type) ? processStateHistory(aggregates, aggregateType) : null;
+
+export interface ShapeRuntimeOfArgs {
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
+  readonly event: Pick<StoredEvent, "aggregateType" | "type" | "metadata">;
+}
+
+export interface ShapeRuntimeOfFunction {
+  (args: ShapeRuntimeOfArgs): ShapeRuntime | null;
+}
+
+// What this code reads a stored event's fields in, in the shape its schema version names: its
+// event's module, under any name of its lineage, or its process's state. `null` for the runtime's
+// own events, a retired type, and those of an aggregate or a process this code does not have.
+export const shapeRuntimeOf: ShapeRuntimeOfFunction = ({ aggregates, event }) => {
+  const { aggregateType, type } = event;
+  if (processOfStream(aggregateType) !== null) {
+    return stateHistoryOf({ aggregates, aggregateType, type });
+  }
+  if (event.metadata.system) return null;
+  const current = typeOfStored({ aggregates, aggregateType, type });
+  return aggregates.byName[aggregateType]?.eventsByType[current] ?? null;
+};
+
+export interface HolderOfFunction {
+  (event: Pick<StoredEvent, "aggregateType" | "payload">): Readonly<Record<string, unknown>> | null;
+}
+
+// Where the fields `shapeRuntimeOf` reads sit: the payload, or the state a process's lifecycle
+// event carries; `null` where that is no record.
+export const holderOf: HolderOfFunction = ({ aggregateType, payload }) => {
+  if (processOfStream(aggregateType) !== null) return lifecycleStateOf(payload);
+  return isRecord(payload) ? payload : null;
+};
+
+export interface WithHolderFunction {
+  (event: Pick<StoredEvent, "aggregateType" | "payload">, holder: unknown): unknown;
+}
+
+// The payload with `holder` put where `holderOf` found the fields.
+export const withHolder: WithHolderFunction = ({ aggregateType, payload }, holder) =>
+  processOfStream(aggregateType) === null ? holder : { ...(payload as object), state: holder };
 
 export interface KnownVersionFunction {
   (args: KnownVersionArgs): number | null;
@@ -35,16 +100,22 @@ export interface KnownVersionFunction {
 /**
  * The newest schema version this code reads a kind of event in, `null` for a kind it has no
  * module for: the runtime's own events, and a process's lifecycle events, are read in the one
- * version the runtime writes them in, and a type stored under a former or merged name in its
- * event's. The aggregate type and the type alone tell whose a kind is, as the catalogue keeps it,
- * since no event of the app can be named `ScheduledCommandFailed`, nor formerly or merged.
+ * version the runtime writes them in, but for those that carry the process's state, read in the
+ * state's, and in any version for a process the registry does not have; a type stored under a
+ * former or merged name in its event's. The aggregate type and the type alone tell whose a kind
+ * is, as the catalogue keeps it, since no event of the app can be named `ScheduledCommandFailed`,
+ * nor formerly or merged.
  */
 export const knownVersionOf: KnownVersionFunction = ({ aggregates, aggregateType, type }) => {
   if (aggregateType === BOUNDA_AGGREGATE) {
     return BOUNDA_TYPES.has(type) ? RUNTIME_SCHEMA_VERSION : null;
   }
   if (processOfStream(aggregateType) !== null) {
-    return PROCESS_TYPES.has(type) ? RUNTIME_SCHEMA_VERSION : null;
+    if (!PROCESS_TYPES.has(type)) return null;
+    if (!PROCESS_STATE_TYPES.has(type)) return RUNTIME_SCHEMA_VERSION;
+    return (
+      stateHistoryOf({ aggregates, aggregateType, type })?.schemaVersion ?? Number.POSITIVE_INFINITY
+    );
   }
   if (type === SCHEDULED_COMMAND_FAILED_EVENT) return RUNTIME_SCHEMA_VERSION;
   const current = typeOfStored({ aggregates, aggregateType, type });
@@ -186,7 +257,11 @@ const problemOf = (
         : `Carry those ${type} had into ${fileOf(current)}.upcast.ts`
     }`;
   }
-  return `${qualified} was written in schema version ${ahead.join(", ")}, past the ${known} this code reads: newer code wrote it. Deploy that code; roll forward, never back`;
+  const carries =
+    stateHistoryOf({ aggregates, aggregateType, type }) === null
+      ? "was written"
+      : `carries the state of the process ${processOfStream(aggregateType)}`;
+  return `${qualified} ${carries} in schema version ${ahead.join(", ")}, past the ${known} this code reads: newer code wrote it. Deploy that code; roll forward, never back`;
 };
 
 /**

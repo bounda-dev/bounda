@@ -22,8 +22,11 @@ export const SCHEDULED_COMMAND_FAILED_EVENT: "ScheduledCommandFailed" = "Schedul
 
 /**
  * The schema version of every event the runtime writes itself: those of `bounda`,
- * `ScheduledCommandFailed` and a process's lifecycle. One of them stored in a later version was
- * written by a newer Bounda, and reading it rejects with `SchemaAheadError`.
+ * `ScheduledCommandFailed` and a process's lifecycle, but for the four lifecycle events that carry
+ * the process's state, `ProcessStarted`, `ProcessHandled`, `ProcessDeadlineReached` and
+ * `ProcessTimedOut`, written in the version of the state its `state.upcast.ts` gives. One of them
+ * stored in a later version was written by newer code, and reading it rejects with
+ * `SchemaAheadError`.
  */
 export const RUNTIME_SCHEMA_VERSION: number = 1;
 
@@ -255,9 +258,10 @@ export interface RedactedEvent {
    */
   readonly fields: readonly string[];
   /**
-   * The schema version of the event's type whose shape names `fields`, as the runtime records it:
-   * code that reads the type only up to an earlier version leaves the redaction for newer code,
-   * and code that reads it further reads each field through the upcasters from that version on.
+   * The schema version of the event's type, or of the state a process's lifecycle event carries,
+   * whose shape names `fields`, as the runtime records it: code that reads the type only up to an
+   * earlier version leaves the redaction for newer code, and code that reads it further reads each
+   * field through the upcasters from that version on.
    * Absent where the runtime did not record it, as on one recorded before Bounda kept it: its
    * fields are read in whichever shape of the event holds them.
    */

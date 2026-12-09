@@ -185,6 +185,7 @@ export type DeadlineCause = Omit<CausationContext, "depth">;
 export interface FoldProcessArgs {
   readonly initialState: object;
   readonly deadlineFields: readonly string[];
+  readonly renamedDeadlines: ReadonlyMap<string, string>;
   readonly events: readonly StoredEvent[];
 }
 
@@ -206,7 +207,13 @@ const causeOf = (event: StoredEvent): DeadlineCause => {
  * A failed instance stays failed until `ProcessResumed`, or ends with `ProcessAbandoned`; a
  * `ProcessHandled` takes its event off the parked ones.
  */
-export const foldProcess: FoldProcessFunction = ({ initialState, deadlineFields, events }) => {
+export const foldProcess: FoldProcessFunction = ({
+  initialState,
+  deadlineFields,
+  renamedDeadlines,
+  events,
+}) => {
+  const named = (field: string): string => renamedDeadlines.get(field) ?? field;
   const handled = new Set<string>();
   const reached = new Set<string>();
   const parked = new Map<string, ParkedEvent>();
@@ -259,7 +266,8 @@ export const foldProcess: FoldProcessFunction = ({ initialState, deadlineFields,
       }
       case PROCESS_EVENTS.deadlineReached: {
         evolve(event);
-        reached.add(reachedKey(event.payload as { readonly field: string; readonly at: string }));
+        const { field, at } = event.payload as { readonly field: string; readonly at: string };
+        reached.add(reachedKey({ field: named(field), at }));
         break;
       }
       case PROCESS_EVENTS.completed:
@@ -285,7 +293,7 @@ export const foldProcess: FoldProcessFunction = ({ initialState, deadlineFields,
           ...(payload.letterId === undefined ? {} : { letterId: payload.letterId }),
           ...(payload.deadline === undefined || payload.at === undefined
             ? {}
-            : { deadline: { field: payload.deadline, at: payload.at } }),
+            : { deadline: { field: named(payload.deadline), at: payload.at } }),
         };
         break;
       }
@@ -400,13 +408,16 @@ export interface LifecycleEntries {
 }
 
 // The entries below that carry the state, which a redaction reaches: one added there that does
-// goes here too.
+// goes here too. They are written in the state's schema version, so what the runtime writes beside
+// the state cannot change by a version of its own: a change to it takes a type of its own.
 export const PROCESS_STATE_EVENTS: readonly ProcessStateEventType[] = [
   PROCESS_EVENTS.started,
   PROCESS_EVENTS.handled,
   PROCESS_EVENTS.deadlineReached,
   PROCESS_EVENTS.timedOut,
 ];
+
+export const PROCESS_STATE_TYPES: ReadonlySet<string> = new Set(PROCESS_STATE_EVENTS);
 
 export const lifecycleEntries: LifecycleEntries = {
   started: (event, state, timeoutAt) => ({

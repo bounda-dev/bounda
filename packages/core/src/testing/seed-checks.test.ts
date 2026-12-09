@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ConfigurationError } from "../contracts/errors.ts";
 import { memory } from "../memory/index.ts";
 import type { EventPayloadArgs } from "../modules/payload.ts";
+import type { ProcessStateArgs } from "../modules/process.ts";
 import type { Registry } from "../modules/registry.ts";
 import { createTestApp, type SeededEvent } from "./index.ts";
 import { stamped } from "./stamped.ts";
@@ -32,7 +33,22 @@ const registry = stamped({
       },
       commands: {},
       policies: {},
-      processes: {},
+      processes: {
+        onboarding: {
+          module: {
+            config: ({ events }: { events: { customer: Record<string, string> } }) => ({
+              startedBy: [events.customer.CustomerRegistered],
+            }),
+            state: ({ z, person, personal }: ProcessStateArgs) =>
+              z.object({
+                customerId: person(z.string()).nullable().default(null),
+                email: personal(z.string()).nullable().default(null),
+              }),
+          },
+          handlers: {},
+          stateUpcasts: { upcasts: [(state: object) => state] },
+        },
+      },
     },
   },
   readModels: {},
@@ -103,6 +119,7 @@ describe("createTestApp events that no version could have stored", () => {
         registered({ marks: { person: "phone", fields: ["email"] } }),
         registered({ marks: { person: "customerId", fields: ["email"] }, person: "c-2" }),
         registered({ marks: { person: "customerId", fields: ["email"] }, person: "c-1" }),
+        registered({ payload: {}, marks: { person: "customerId", fields: ["email"] } }),
       ]),
     ).toEqual(
       refused(
@@ -114,8 +131,106 @@ describe("createTestApp events that no version could have stored", () => {
         `${label(4)} gives "phone" a category, but does not mark it`,
         `${label(5)} names no person in "phone"`,
         `${label(6)} names the person "c-2", but its marks name "c-1"`,
+        `${label(8)} names no person in "customerId"`,
       ),
     );
+  });
+
+  it("refuses on a process's stream a process the registry does not have, a type no lifecycle has, a begin, a state type without a state, and a version the runtime never wrote another in", async () => {
+    const onboarding = "process:customer.onboarding";
+    const lifecycle = (rest: Partial<SeededEvent>): SeededEvent => ({
+      aggregateType: onboarding,
+      aggregateId: "c-1",
+      type: "ProcessStarted",
+      payload: { state: {}, eventId: "e-1", timeoutAt: "2026-02-01T00:00:00.000Z" },
+      ...rest,
+    });
+    const label = (n: number, type = "ProcessStarted", stream = onboarding) =>
+      `seed-${n} (${stream}.${type} of ${stream}:c-1)`;
+    expect(
+      await refusal([
+        lifecycle({ aggregateType: "process:customer.onboard" }),
+        lifecycle({ type: "CustomerRegistered" }),
+        lifecycle({ begins: true }),
+        lifecycle({ type: "ProcessHandled", payload: { eventId: "e-1" } }),
+        lifecycle({ type: "ProcessCompleted", payload: { eventId: "e-1" }, schemaVersion: 2 }),
+        lifecycle({ type: "ProcessCompleted", payload: { eventId: "e-1" }, schemaVersion: 1 }),
+        lifecycle({ type: "ProcessTimedOut", payload: { state: {} }, schemaVersion: 2 }),
+      ]),
+    ).toEqual(
+      refused(
+        `${label(1, "ProcessStarted", "process:customer.onboard")} names the process "customer.onboard", which the registry does not have`,
+        `${label(2, "CustomerRegistered")} is no lifecycle event of a process`,
+        `${label(3)} begins its stream, which no lifecycle event of a process does`,
+        `${label(4, "ProcessHandled")} carries the process's state, but its payload holds no object as "state"`,
+        `${label(5, "ProcessCompleted")} has the schema version 2, but the runtime writes a ProcessCompleted only in 1`,
+      ),
+    );
+  });
+
+  it("refuses marks on a process's state that name nobody while it holds something personal, or another person than the one given", async () => {
+    const onboarding = "process:customer.onboarding";
+    const handled = (state: object, rest: Partial<SeededEvent> = {}): SeededEvent => ({
+      aggregateType: onboarding,
+      aggregateId: "c-1",
+      type: "ProcessHandled",
+      payload: { state, eventId: "e-1", eventType: "CustomerRegistered" },
+      marks: { person: "customerId", fields: ["email"] },
+      ...rest,
+    });
+    const label = (n: number) => `seed-${n} (${onboarding}.ProcessHandled of ${onboarding}:c-1)`;
+    expect(
+      await refusal([
+        handled({ customerId: null, email: "c-1@example.com" }),
+        handled({ customerId: "c-1", email: "c-1@example.com" }, { person: "c-2" }),
+        handled({ customerId: null, email: null }, { person: "c-1" }),
+        { ...handled({}), payload: { eventId: "e-1" } },
+      ]),
+    ).toEqual(
+      refused(
+        `${label(1)} names no person in "customerId"`,
+        `${label(2)} names the person "c-2", but its marks name "c-1"`,
+        `${label(3)} names the person "c-1", but its marks name nobody`,
+        `${label(4)} carries the process's state, but its payload holds no object as "state"`,
+        `${label(4)} has marks, but carries no state, whose fields they could mark`,
+      ),
+    );
+  });
+
+  it("accepts a process's state that names nobody yet, its version up to the state's, and the instance as the person of a state that marks no person field", async () => {
+    const onboarding = "process:customer.onboarding";
+    const { app } = await createTestApp({
+      registry,
+      events: [
+        {
+          aggregateType: onboarding,
+          aggregateId: "c-1",
+          type: "ProcessStarted",
+          payload: { state: { customerId: null, email: null }, eventId: "e-1" },
+          marks: { person: "customerId", fields: ["email"] },
+          schemaVersion: 2,
+        },
+        {
+          aggregateType: onboarding,
+          aggregateId: "c-2",
+          type: "ProcessStarted",
+          payload: { state: { email: "c-2@example.com" }, eventId: "e-2" },
+          marks: { fields: ["email"] },
+          person: "c-2",
+        },
+      ],
+    });
+    await app.stop();
+  });
+
+  it("accepts marks of an event that holds none of the fields they mark, naming its stream's id", async () => {
+    const { app } = await createTestApp({
+      registry,
+      events: [
+        registered({ payload: { customerId: "c-1" }, marks: { fields: ["email"] }, person: "c-1" }),
+      ],
+    });
+    await app.stop();
   });
 
   it("accepts a seed whose marks name a declared category and the person given", async () => {

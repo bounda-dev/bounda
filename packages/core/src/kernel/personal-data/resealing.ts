@@ -13,7 +13,8 @@ import {
   type PersonalDataForgottenPayload,
 } from "../../modules/bounda-events.ts";
 import { contextOf } from "../aggregate/as-stored.ts";
-import type { AggregatesRuntime, EventRuntime } from "../aggregate/runtime.ts";
+import type { AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
+import { stateHistoryOf, withHolder } from "../aggregate/stored-types.ts";
 import { upcastPayload } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
@@ -42,8 +43,8 @@ export interface MarksFingerprintFunction {
   (args: MarksFingerprintArgs): string | null;
 }
 
-// An event's schema version is named once it has upcasts: events stored in an older shape are
-// rewritten in the current one, which a new upcast changes.
+// An event's schema version, or a process state's, is named once it has upcasts: what is stored in
+// an older shape is rewritten in the current one, which a new upcast changes.
 const entryOf = (
   name: string,
   marks: PersonalMarks | null,
@@ -100,7 +101,7 @@ const fingerprintOf = (
     }
   }
   for (const process of processes.all) {
-    add(entryOf(`process:${process.name}`, process.personal));
+    add(entryOf(`process:${process.name}`, process.personal, versions ? process.stateVersion : 1));
   }
   return marked.size === 0 ? null : digest(JSON.stringify([...marked].sort()));
 };
@@ -113,9 +114,9 @@ const fingerprintOf = (
 export const marksFingerprint: MarksFingerprintFunction = (args) => fingerprintOf(args, false);
 
 /**
- * The marks, and the schema version of every marked event with upcasts: what the backfill walks
- * once for, since a new upcast changes the shape its events are rewritten in. `null` when
- * nothing is marked.
+ * The marks, and the schema version of every marked event, and of every marked process state,
+ * with upcasts: what the backfill walks once for, since a new upcast changes the shape what it
+ * holds is rewritten in. `null` when nothing is marked.
  */
 export const walkFingerprint: MarksFingerprintFunction = (args) => fingerprintOf(args, true);
 
@@ -603,22 +604,30 @@ export interface NeedsUpcastRewriteFunction {
 }
 
 interface UpcastRewrite {
-  readonly runtime: EventRuntime;
+  readonly runtime: ShapeRuntime;
   readonly marks: PersonalMarks;
+  // Whether what holds the event's fields is the state its process's lifecycle event carries,
+  // whose personal fields hold nothing of the person while `null`.
+  readonly state: boolean;
 }
 
 const rewriteOf = ({ event, aggregates }: UpcastRewriteArgs): UpcastRewrite | null => {
-  if (event.metadata.system) return null;
-  const runtime = aggregates.byName[event.aggregateType]?.eventsByType[event.type];
-  if (runtime === undefined || runtime.personal === null) return null;
+  const { aggregateType, type } = event;
+  const state = processOfStream(aggregateType) !== null;
+  const runtime = state
+    ? stateHistoryOf({ aggregates, aggregateType, type })
+    : event.metadata.system
+      ? null
+      : (aggregates.byName[aggregateType]?.eventsByType[type] ?? null);
+  if (runtime === null || runtime.personal === null) return null;
   return event.metadata.schemaVersion < runtime.schemaVersion
-    ? { runtime, marks: runtime.personal }
+    ? { runtime, marks: runtime.personal, state }
     : null;
 };
 
 /**
- * Whether an event of a type that marks personal fields is stored in an older shape than the one
- * its upcasts bring it to.
+ * Whether an event of a type that marks personal fields, or a process's lifecycle event whose
+ * state does, is stored in an older shape than the one its upcasts bring it to.
  */
 export const needsUpcastRewrite: NeedsUpcastRewriteFunction = (args) => rewriteOf(args) !== null;
 
@@ -715,10 +724,15 @@ const openedAll = async (
   return opened;
 };
 
+// What holds the event's fields as stored, as its upcasts read it: its payload, or the state its
+// process's lifecycle event carries.
+const heldIn = (event: StoredEvent, { state }: UpcastRewrite): unknown =>
+  !state ? event.payload : isRecord(event.payload) ? event.payload.state : undefined;
+
 const shapedOf =
   (event: StoredEvent, { runtime }: UpcastRewrite) =>
-  (payload: unknown): unknown =>
-    upcastPayload(runtime.upcasts, event.metadata.schemaVersion, payload, contextOf(event));
+  (held: unknown): unknown =>
+    upcastPayload(runtime.upcasts, event.metadata.schemaVersion, held, contextOf(event));
 
 // The fields of the payload a redaction sealed for good.
 const redactedFields = (payload: unknown): readonly string[] =>
@@ -732,19 +746,24 @@ const redactedFields = (payload: unknown): readonly string[] =>
 const NOTHING_REDACTED: RedactedFeeds = { fields: [], guessed: false };
 
 const upcastPlanOf = (event: StoredEvent, rewrite: UpcastRewrite, person: string): UpcastPlan => {
-  const { runtime, marks } = rewrite;
+  const { runtime, marks, state } = rewrite;
   const shaped = shapedOf(event, rewrite);
-  const redacted = redactedFields(event.payload);
+  const held = heldIn(event, rewrite);
+  const redacted = redactedFields(held);
+  // A state's personal field that holds `null` holds nothing of the person, and is kept so, as
+  // the store seals a state.
+  const sealable = (value: unknown): boolean =>
+    value !== undefined && (!state || value !== null) && !isSealed(value);
   return {
     person,
     schemaVersion: runtime.schemaVersion,
     opened: async (open) => {
-      const stored = isRecord(event.payload) ? await openedAll(event.payload, open) : event.payload;
+      const stored = isRecord(held) ? await openedAll(held, open) : held;
       const shape = shaped(stored);
-      const { current, derived } = undeclaredOf(runtime.schema, event.payload, shape, shaped);
+      const { current, derived } = undeclaredOf(runtime.schema, held, shape, shaped);
       // What a redaction sealed for good reads `null` once opened: what it gives in the current
-      // shape is sealed for good again there, never for the person. A payload it sealed fields of
-      // is a record.
+      // shape is sealed for good again there, never for the person. What holds fields it sealed is
+      // a record.
       const feeds =
         redacted.length === 0
           ? NOTHING_REDACTED
@@ -761,15 +780,17 @@ const upcastPlanOf = (event: StoredEvent, rewrite: UpcastRewrite, person: string
       const gone = feeds.fields.filter(unsealed);
       // A marked field is one the schema declares, so the upcasts carry no envelope there; one
       // that held one all the same is left as it is, not sealed again.
-      const pending = sealing.fields.filter((field) => unsealed(field) && !gone.includes(field));
+      const pending = sealing.fields.filter(
+        (field) => isRecord(current) && sealable(current[field]) && !gone.includes(field),
+      );
       return {
         categories: categoriesOf(sealing, pending),
         movedFrom: [],
         ...(feeds.guessed && gone.length > 0 ? { guessed: gone } : {}),
         seal: async (keyOf) => {
-          if (!isRecord(current)) return current;
+          if (!isRecord(current)) return withHolder(event, current);
           const sealed = await sealFields(current, sealing, pending, person, keyOf);
-          if (gone.length === 0) return sealed;
+          if (gone.length === 0) return withHolder(event, sealed);
           const disposable = await createDisposableKey();
           for (const field of gone) {
             sealed[field] = await seal({
@@ -780,42 +801,54 @@ const upcastPlanOf = (event: StoredEvent, rewrite: UpcastRewrite, person: string
               redacted: true,
             });
           }
-          return sealed;
+          return withHolder(event, sealed);
         },
       };
     },
   };
 };
 
+// Whom what holds the event's fields in its current shape names: the field the marks name, or,
+// for an event whose marks name none, its aggregate; for a state, as `statePersonOf` tells.
+const personIn = (event: StoredEvent, { marks, state }: UpcastRewrite, current: unknown) => {
+  if (state) {
+    return isRecord(current)
+      ? statePersonOf({ marks, state: current, instanceId: event.aggregateId })
+      : null;
+  }
+  if (marks.person === null) return event.aggregateId;
+  return isRecord(current) ? personNamedBy(current[marks.person]) : null;
+};
+
 /**
- * For an event of a marked type stored in an older shape: every value it holds sealed is opened,
- * `null` when no key the person holds opens it any more, as the upcasts read it; the payload is
- * brought to its current shape, and what the marks of today name in it is sealed as the event
- * store seals it as it appends, under the person it was sealed for, or else the one the current
- * shape names. Nothing it held sealed is written back in the clear under a key the current schema
- * does not declare: an envelope the upcasts carried there keeps it, unopened, and a value they
- * made there from an opened one is sealed in the default category. `null` for any other event.
+ * For an event of a marked type stored in an older shape, or a process's lifecycle event whose
+ * marked state is: every value it holds sealed is opened, `null` when no key the person holds
+ * opens it any more, as the upcasts read it; the payload, or the state, is brought to its current
+ * shape, and what the marks of today name in it is sealed as the event store seals it as it
+ * appends, under the person it was sealed for, or else the one the current shape names. Nothing
+ * it held sealed is written back in the clear under a key the current schema does not declare: an
+ * envelope the upcasts carried there keeps it, unopened, and a value they made there from an
+ * opened one is sealed in the default category. `null` for any other event.
  */
 export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
   const rewrite = rewriteOf(args);
   if (rewrite === null) return null;
   const { event } = args;
-  const { runtime, marks } = rewrite;
-  const marked = (payload: unknown): readonly string[] =>
-    isRecord(payload) ? marks.fields.filter((field) => payload[field] !== undefined) : [];
+  const { runtime, marks, state } = rewrite;
+  const marked = (held: unknown): readonly string[] =>
+    isRecord(held)
+      ? marks.fields.filter((field) =>
+          state ? holdsValue(held[field]) : held[field] !== undefined,
+        )
+      : [];
   let person = event.person;
   if (person === null) {
-    const current = shapedOf(event, rewrite)(event.payload);
-    person =
-      marks.person === null
-        ? event.aggregateId
-        : isRecord(current)
-          ? personNamedBy(current[marks.person])
-          : null;
+    const current = shapedOf(event, rewrite)(heldIn(event, rewrite));
+    person = personIn(event, rewrite, current);
     if (person === null) {
       return marked(current).length > 0
         ? "unsealable"
-        : { bare: current, schemaVersion: runtime.schemaVersion };
+        : { bare: withHolder(event, current), schemaVersion: runtime.schemaVersion };
     }
   }
   return upcastPlanOf(event, rewrite, person);

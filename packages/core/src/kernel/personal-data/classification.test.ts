@@ -246,6 +246,33 @@ describe("checkClassification", () => {
       ),
     );
   });
+
+  it("refuses to start while a process's state keeps keys it does not declare, however it keeps them", () => {
+    const kept = (state: z.ZodObject) => ({ module: { state: () => state } });
+    expect(() =>
+      checkClassification(
+        registry({
+          order: aggregate({
+            processes: {
+              loose: kept(z.object({ count: z.number() }).loose()),
+              passing: kept(z.object({ count: z.number() }).passthrough()),
+              caught: kept(z.object({ count: z.number() }).catchall(z.number())),
+            },
+          }),
+        }),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "Every field that can hold text is marked personal, person or notPersonal:",
+          ...["loose", "passing", "caught"].map(
+            (key) =>
+              `  order.${key} keeps keys it does not declare, which no mark reaches; use z.object or z.strictObject`,
+          ),
+        ].join("\n"),
+      ),
+    );
+  });
 });
 
 describe("an app with a field left undecided", () => {

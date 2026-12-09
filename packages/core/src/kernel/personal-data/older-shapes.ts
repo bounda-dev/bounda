@@ -1,12 +1,13 @@
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import { contextOf } from "../aggregate/as-stored.ts";
-import { typeOfStored } from "../aggregate/lineage.ts";
 import { probedFrom, probeValue, probing } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { shapeRuntimeOf } from "../aggregate/stored-types.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 
-// An event stored in an older shape than its type's current one, and the upcasts between.
+// An event stored in an older shape than its type's current one, or a lifecycle event than its
+// process's state's, and the upcasts between: over its payload, or the state it carries.
 export interface OlderShape {
   // The shapes `payload`, read as the event's stored one, takes through its upcasts, the stored
   // one first and the current one last, with each field `nulled` names read as `null` in the
@@ -32,13 +33,12 @@ export interface OlderShapeOfFunction {
 type Upcast = (payload: unknown, context: UpcastContext) => unknown;
 
 // The upcasts of an event of the app stored in an older shape than its type's current one, under
-// any name of its lineage; `null` for any other.
+// any name of its lineage, or of a lifecycle event stored in an older shape than its process's
+// state's; `null` for any other.
 export const olderShapeOf: OlderShapeOfFunction = ({ event, aggregates }) => {
-  if (event.metadata.system) return null;
-  const type = typeOfStored({ aggregates, aggregateType: event.aggregateType, type: event.type });
-  const runtime = aggregates.byName[event.aggregateType]?.eventsByType[type];
+  const runtime = shapeRuntimeOf({ aggregates, event });
   const from = event.metadata.schemaVersion;
-  if (runtime === undefined || from >= runtime.schemaVersion) return null;
+  if (runtime === null || from >= runtime.schemaVersion) return null;
   const steps = runtime.upcasts.slice(from - 1);
   const context = contextOf(event);
   const through = (first: unknown, taken: typeof steps): unknown[] | null => {

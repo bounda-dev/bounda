@@ -7,17 +7,21 @@ import type { EventMetadata } from "../contracts/metadata.ts";
 import type { AggregateRuntime, AggregatesRuntime } from "../kernel/aggregate/runtime.ts";
 import { isSealed, seal } from "../kernel/personal-data/crypto.ts";
 import { fieldCategory, type PersonalMarks } from "../kernel/personal-data/marks.ts";
+import { lifecycleStateOf, sealState } from "../kernel/personal-data/process-state.ts";
 import { markSet } from "../kernel/personal-data/stored-marks.ts";
 import type { PersonalKeys } from "../kernel/personal-data/wrapped-keys.ts";
+import { processOfStream } from "../kernel/process/lifecycle.ts";
 import { marksOfSeed, personOfSeed, seedProblems, storedSeedsProblem } from "./seed-checks.ts";
 
 /**
- * What the payload schema of the version that stored a seeded event marked as personal data.
+ * What the payload schema of the version that stored a seeded event marked as personal data, or,
+ * for a process's lifecycle event, its state schema.
  */
 export interface SeededMarks {
   /**
    * The field marked `person()`, whose value names the person; `null`, the default, when the
-   * stream's id does.
+   * stream's id does, which for a process's state is the instance's id while a field marked
+   * `personal()` holds a value.
    */
   readonly person?: string | null;
   /**
@@ -36,23 +40,29 @@ export interface SeededMarks {
  */
 export interface SeededEvent {
   /**
-   * One the registry has.
+   * An aggregate the registry has, or the stream of a process it has as stored,
+   * `process:<aggregate>.<process>`, `process:order.orderPayment`, whose instance `aggregateId`
+   * is.
    */
   readonly aggregateType: string;
   readonly aggregateId: string;
   /**
    * The event's type as stored, `OrderPaid`: one a module of the aggregate reads, one it retired,
-   * or a former name of either.
+   * or a former name of either; on a process's stream, one of its lifecycle events,
+   * `ProcessStarted` or `ProcessHandled` among them.
    */
   readonly type: string;
   /**
-   * The payload as it was stored, in the shape of `schemaVersion`.
+   * The payload as it was stored, in the shape of `schemaVersion`. A lifecycle event that carries
+   * the process's state, `ProcessStarted`, `ProcessHandled`, `ProcessDeadlineReached` and
+   * `ProcessTimedOut`, holds it as `state`.
    */
   readonly payload: unknown;
   /**
    * The schema version the payload is written in, a positive integer. Defaults to 1. A version
    * above what the code reads makes `createTestApp` refuse to boot, as it would for an event newer
-   * code wrote.
+   * code wrote. A process's lifecycle event that carries its state is written in the state's
+   * version, as its `state.upcast.ts` counts it; any other only in 1.
    */
   readonly schemaVersion?: number;
   /**
@@ -60,15 +70,17 @@ export interface SeededEvent {
    */
   readonly timestamp?: Date;
   /**
-   * The rest of the event's metadata, `actor` among it; the ids default to the event's own and
-   * the depth to 0.
+   * The rest of the event's metadata, `actor` among it; the ids default to the event's own, the
+   * depth to 0, and `system` to whether the stream is a process's, whose events the runtime writes.
    */
   readonly metadata?: Partial<Omit<EventMetadata, "schemaVersion">>;
   /**
-   * What the version that stored the event marked in it. The fields given are stored sealed for
-   * its person, and the start finds the marks recorded, as that version's start recorded them.
-   * Defaults to `null`: nothing marked, as history stored before its schema marked any, whose
-   * values stay in the clear until the backfill walk seals them under today's marks.
+   * What the version that stored the event marked in it: in its payload, or in the state a
+   * process's lifecycle event carries. The fields given are stored sealed for its person, and the
+   * start finds the marks of an event recorded, as that version's start recorded them; a
+   * process's are never recorded. Defaults to `null`: nothing marked, as history stored before its
+   * schema marked any, whose values stay in the clear until the backfill walk seals them under
+   * today's marks.
    */
   readonly marks?: SeededMarks | null;
   /**
@@ -78,8 +90,9 @@ export interface SeededEvent {
   readonly person?: string;
   /**
    * Whether the event's module exported `begin` in the version that stored it, as that version's
-   * start recorded. Defaults to `false`. A seed of a retired type that began its stream refuses
-   * the boot, as the start of code that retired it would.
+   * start recorded. Defaults to `false`, the only value a process's lifecycle event takes. A seed
+   * of a retired type that began its stream refuses the boot, as the start of code that retired
+   * it would.
    */
   readonly begins?: boolean;
 }
@@ -115,10 +128,11 @@ const storedSeeds = async (storage: Storage): Promise<readonly StoredEvent[]> =>
 
 // The set the version that stored a seed recorded: a retired type's, or one a retired type was
 // formerly or merged in, which no start of this code records, and any other type's given marks or
-// `begins`.
+// `begins`; none for a process's lifecycle event, whose marks no start records.
 // The checks refused an aggregate the registry lacks.
 const seededSet = (seeded: SeededEvent, aggregates: AggregatesRuntime): EventTypeMarks | null => {
   const { aggregateType, type } = seeded;
+  if (processOfStream(aggregateType) !== null) return null;
   const marks = marksOfSeed(seeded);
   const aggregate = aggregates.byName[aggregateType] as AggregateRuntime;
   const begins = seeded.begins ?? false;
@@ -133,27 +147,53 @@ interface ToSeal {
   readonly person: string;
 }
 
-// The checks refused marks that name nobody.
+// The checks refused marks that name nobody, but in a process's state that holds nothing of anyone.
 const toSealOf = (event: StoredEvent, seeded: SeededEvent): readonly ToSeal[] => {
   const marks = marksOfSeed(seeded);
-  return marks === null ? [] : [{ event, marks, person: personOfSeed(seeded) as string }];
+  const person = personOfSeed(seeded);
+  return marks === null || person === null ? [] : [{ event, marks, person }];
+};
+
+// The payload with each marked field it holds in the clear sealed, as the runtime seals it: of a
+// process's lifecycle event, those of its state that hold a value; `null` when none is.
+const sealedPayload = async (
+  { event, marks, person }: ToSeal,
+  keys: Pick<PersonalKeys, "held" | "create">,
+): Promise<object | null> => {
+  const key = async (person: string, category: string) =>
+    (await keys.held(person, category)) ?? (await keys.create(person, category));
+  if (processOfStream(event.aggregateType) !== null) {
+    const state = lifecycleStateOf(event.payload) as Readonly<Record<string, unknown>>;
+    const sealed = await sealState({ marks, state, person, key });
+    return marks.fields.every((field) => sealed[field] === state[field])
+      ? null
+      : { ...(event.payload as object), state: sealed };
+  }
+  const payload: Record<string, unknown> = { ...(event.payload as Record<string, unknown>) };
+  const clear = marks.fields.filter(
+    (field) => payload[field] !== undefined && !isSealed(payload[field]),
+  );
+  for (const field of clear) {
+    const category = fieldCategory(marks, field);
+    payload[field] = await seal({
+      key: await key(person, category),
+      person,
+      category,
+      value: payload[field],
+    });
+  }
+  return clear.length === 0 ? null : payload;
 };
 
 // Only what is still in the clear: an earlier boot may have sealed some, a walk or a forget since.
 const sealing = (storage: Storage, toSeal: readonly ToSeal[]): SeededHistory => ({
   seal: async (keys) => {
     const resealed: ResealedEvent[] = [];
-    for (const { event, marks, person } of toSeal) {
-      const payload: Record<string, unknown> = { ...(event.payload as Record<string, unknown>) };
-      const clear = marks.fields.filter(
-        (field) => payload[field] !== undefined && !isSealed(payload[field]),
-      );
-      for (const field of clear) {
-        const category = fieldCategory(marks, field);
-        const key = (await keys.held(person, category)) ?? (await keys.create(person, category));
-        payload[field] = await seal({ key, person, category, value: payload[field] });
+    for (const each of toSeal) {
+      const payload = await sealedPayload(each, keys);
+      if (payload !== null) {
+        resealed.push({ position: each.event.position, payload, person: each.person });
       }
-      if (clear.length > 0) resealed.push({ position: event.position, payload, person });
     }
     if (resealed.length > 0) await storage.eventStore.reseal(resealed);
   },
@@ -208,7 +248,7 @@ export const seedEvents: SeedEventsFunction = async ({ storage, aggregates, even
             correlationId: seeded.metadata?.correlationId ?? id,
             causationId: seeded.metadata?.causationId ?? id,
             depth: seeded.metadata?.depth ?? 0,
-            system: seeded.metadata?.system ?? false,
+            system: seeded.metadata?.system ?? processOfStream(aggregateType) !== null,
             schemaVersion: seeded.schemaVersion ?? 1,
           },
           person: personOfSeed(seeded),

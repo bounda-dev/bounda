@@ -544,6 +544,14 @@ event written before its state marked its fields is sealed in place by the
 [backfill](#marking-a-field-later), and so is a letter filed before: its text is sealed under the
 person the state of its instance named when the step failed too.
 
+A state's [upcasters](/guides/changing-events/#a-processs-state) run on it after it is decrypted,
+as an event's do, so one that reads a personal field must take `null` there too: the start
+[refuses](/reference/conventions/#what-boot-refuses) one it can tell throws on it, under the name
+the stored state holds the field by as well, as `email` for an upcaster that makes `contact` of it.
+Everything else reads the state in its current shape: the backfill writes it so, the export names
+its fields so, and [`redact`](#correcting-a-persons-data) takes them by those names, whether the
+backfill has reached the state or not.
+
 ## What the types say
 
 Whoever writes the event, the command handler through `events.customerRegistered({ email })`,
@@ -616,12 +624,14 @@ or else the one its current shape names, before it is written in place with the 
 version. A field an upcaster renamed or computed is sealed under its name of today, and one it
 dropped is gone from the store. Nothing sealed is written back in the clear under a key the current
 schema does not declare: a sealed value the upcasters carry there as it was stays sealed as it was,
-and a value they make there from one is sealed in the default category; when
-the upcasters cannot read an envelope where they expect a value, every such value the stored payload
-did not hold as it is counts as made from one. While an instance on other marks renews its lease, as one still
-running the previous code in a rolling deploy, which may not know the current version, events are
-left in their stored shape and sealed as their marks say, and the walk goes back to the first it
-left once that instance has stopped; `caughtUp` waits for it. From then on an instance of the
+and a value they make there from one is sealed in the default category; when the upcasters cannot
+read an envelope where they expect a value, every such value the stored payload did not hold as it
+is counts as made from one. A process's lifecycle event whose [state](#in-a-processs-state) is
+stored in an older version is rewritten the same way: the state in its current shape, the event at
+the state's schema version. While an instance on other marks renews its lease, as one still running
+the previous code in a rolling deploy, which may not know the current version, events are left in
+their stored shape and sealed as their marks say, and the walk goes back to the first it left once
+that instance has stopped; `caughtUp` waits for it. From then on an instance of the
 previous code refuses those events, as it refuses the events a newer deploy writes: roll forward.
 An event another instance wrote again while a walk read it, in its current shape or sealed, is
 never written over: the walk stops before it and reads it again on its next pass.
@@ -1296,11 +1306,12 @@ field depends on what the stored event holds in it:
 | sealed for another person | refuses: `it holds "email" sealed for another person` |
 | not at all | refuses: `it holds no "note"` |
 
-A field is named as the export gives it, in the event's current shape, and an event the
-[backfill](#marking-a-field-later) has not yet written in that shape, stored in an older one its
-[upcasters](/guides/changing-events/) bring up to date, is reached all the same: in the same
-transaction `redact` first writes it in its current shape as the backfill would, then seals the
-field there, so it reads, and is listed in the export, as redacted under the name the export gave.
+A field is named as the export gives it, in the event's current shape, or, for a lifecycle event,
+in its state's, and an event the [backfill](#marking-a-field-later) has not yet written in that
+shape, stored in an older one its [upcasters](/guides/changing-events/) bring up to date, is reached
+all the same: in the same transaction `redact` first writes it in its current shape as the backfill
+would, then seals the field there, so it reads, and is listed in the export, as redacted under the
+name the export gave.
 While an instance on other marks runs, as one still running the previous code in a rolling deploy,
 which may not read the current shape, the backfill leaves such an event as it is, and so does
 `redact`: it seals for good, in the shape the event is stored in, the stored fields the value comes
@@ -1542,13 +1553,13 @@ From the command line, `bounda redact <person> --from <file>` reads the events, 
 ### Redactions across releases
 
 A redaction's entry in the forget ledger, and each event its `PersonalDataRedacted` names, record
-with every event the `schemaVersion` of the event's type whose shape names its fields: the current
-one when `redact` names them as the export gives them, the stored one when the redaction sealed the
-fields of an event in the shape it is stored in. Code that reads the type only up to an earlier
-version, as the previous release while a deploy rolls out, or after a restore and a rollback,
-cannot tell what those names are in its own shape, so it applies none of the redaction: its
-reconciliation leaves the entry where it stands and counts it in `waiting`, reads no entry past it,
-its prune keeps it, and `freezeTenant` on it rejects with
+with every event the `schemaVersion` of the event's type whose shape names its fields, or of the
+state a lifecycle event carries: the current one when `redact` names them as the export gives them,
+the stored one when the redaction sealed the fields of an event in the shape it is stored in. Code
+that reads the type only up to an earlier version, as the previous release while a deploy rolls
+out, or after a restore and a rollback, cannot tell what those names are in its own shape, so it
+applies none of the redaction: its reconciliation leaves the entry where it stands and counts it in
+`waiting`, reads no entry past it, its prune keeps it, and `freezeTenant` on it rejects with
 [`SchemaAheadError`](/reference/errors/#codes), whose `redaction` is the entry's id. Code that reads
 the type up to that version or further reads each field in the shape that version names, through the
 upcasters from there, so a field renamed since, or a name given to another field since, is the one

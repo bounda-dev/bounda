@@ -5,26 +5,34 @@ import type { Upcast } from "../../modules/upcast.ts";
 import type { PersonalMarks } from "../personal-data/marks.ts";
 import type { StoredMarks } from "../personal-data/stored-marks.ts";
 
-export interface EventRuntime {
+// The schema history of what an event carries: its payload, or a process's state.
+export interface SchemaHistory {
+  /**
+   * Oldest first; empty for one that never changed.
+   */
+  readonly upcasts: readonly Upcast<never, unknown>[];
+  /**
+   * `upcasts.length + 1`: what new events are written with.
+   */
+  readonly schemaVersion: number;
+}
+
+// What this code reads an event's payload, or a process's state, in.
+export interface ShapeRuntime extends SchemaHistory {
+  readonly schema: z.ZodType | null;
+  /**
+   * `null` for one without personal marks.
+   */
+  readonly personal: PersonalMarks | null;
+}
+
+export interface EventRuntime extends ShapeRuntime {
   readonly key: string;
   readonly type: string;
-  readonly schema: z.ZodType | null;
   readonly begin: ((args: { readonly event: StoredEvent }) => unknown) | null;
   readonly evolve:
     | ((args: { readonly state: object; readonly event: StoredEvent }) => unknown)
     | null;
-  /**
-   * The event's schema history, oldest first; empty for an event whose payload never changed.
-   */
-  readonly upcasts: readonly Upcast<never, unknown>[];
-  /**
-   * `upcasts.length + 1`: what new events of this type are written with.
-   */
-  readonly schemaVersion: number;
-  /**
-   * `null` for an event without personal marks.
-   */
-  readonly personal: PersonalMarks | null;
 }
 
 export interface CommandRuntime {
@@ -77,6 +85,10 @@ export interface AggregateRuntime {
   readonly lineage: ReadonlyMap<string, EventLineage>;
   readonly eventBuilders: Readonly<Record<string, (payload?: unknown) => NewEvent>>;
   readonly commands: Readonly<Record<string, CommandRuntime>>;
+  // By process key, each process's state as the lifecycle events that carry it are written and read
+  // in: here, since what reads the store knows only the aggregates. Its schema takes `null` for a
+  // personal field, as a forgetting leaves it.
+  readonly processStates: Readonly<Record<string, ShapeRuntime>>;
 }
 
 /**

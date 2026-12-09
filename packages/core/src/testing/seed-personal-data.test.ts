@@ -6,9 +6,10 @@ import type { BoundaApp } from "../kernel/app.ts";
 import { categoryOf, isSealed } from "../kernel/personal-data/crypto.ts";
 import { markSet } from "../kernel/personal-data/stored-marks.ts";
 import { memory } from "../memory/index.ts";
-import type { EventPayloadArgs } from "../modules/payload.ts";
+import type { CommandPayloadArgs, EventPayloadArgs } from "../modules/payload.ts";
+import type { ProcessStateArgs } from "../modules/process.ts";
 import type { Registry } from "../modules/registry.ts";
-import { createTestApp, type SeededEvent } from "./index.ts";
+import { createTestApp, type SeededEvent, type SeededMarks } from "./index.ts";
 import { stamped } from "./stamped.ts";
 
 const same = ({ state }: { readonly state: object }) => state;
@@ -294,6 +295,122 @@ describe("createTestApp events with personal data", () => {
     expect(await exported(app, "c-1")).toEqual([
       { type: "CustomerRegistered", data: { email: "c-1@example.com", name: "Ada" } },
     ]);
+    await app.stop();
+  });
+});
+
+describe("createTestApp events of a process's stream with personal data", () => {
+  const steps: object[] = [];
+
+  // A customer's onboarding, whose state names the customer and seals their email.
+  const onboarding = stamped({
+    aggregates: {
+      customer: {
+        state: { initialState: {} },
+        events: { customerRegistered: { evolve: same }, customerVerified: { evolve: same } },
+        commands: {
+          verifyCustomer: {
+            module: {
+              payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+                z.object({ customerId: notPersonal(z.string()) }),
+              handler: ({ events }: { events: { customerVerified: () => unknown } }) => [
+                events.customerVerified(),
+              ],
+            },
+          },
+        },
+        policies: {},
+        processes: {
+          onboarding: {
+            module: {
+              config: ({ events }: { events: { customer: Record<string, string> } }) => ({
+                startedBy: [events.customer.CustomerRegistered],
+              }),
+              state: ({ z, person, personal }: ProcessStateArgs) =>
+                z.object({
+                  customerId: person(z.string()).nullable().default(null),
+                  email: personal(z.string()).nullable().default(null),
+                }),
+            },
+            handlers: {
+              customer: {
+                customerVerified: {
+                  handler: ({ state }: { state: object }) => {
+                    steps.push(state);
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    readModels: {},
+  } as unknown as Registry);
+
+  it("seals what a seed's marks name in the state for the person it names, records no marks for them, and hands the next step the state opened", async () => {
+    const adapter = memory();
+    const { app } = await createTestApp({
+      registry: onboarding,
+      adapter,
+      events: [
+        {
+          aggregateType: "process:customer.onboarding",
+          aggregateId: "c-1",
+          type: "ProcessStarted",
+          payload: { state: { customerId: "c-1", email: "c-1@example.com" }, eventId: "e-1" },
+          marks: { person: "customerId", fields: ["email"] },
+        },
+      ],
+    });
+    const [started] = await stored(adapter);
+    const state = fieldOf(started, "state") as Record<string, unknown>;
+    expect(started?.person).toBe("c-1");
+    expect(state.customerId).toBe("c-1");
+    expect(isSealed(state.email)).toBe(true);
+    expect(
+      (await (await adapter.createStorage()).eventStore.marksOf()).filter(({ aggregateType }) =>
+        aggregateType.startsWith("process:"),
+      ),
+    ).toEqual([]);
+
+    await (
+      app.commands as unknown as Record<string, (payload: object) => Promise<unknown>>
+    ).verifyCustomer?.({ customerId: "c-1" });
+    await app.runUntilIdle();
+
+    expect(steps).toEqual([{ customerId: "c-1", email: "c-1@example.com" }]);
+    await app.stop();
+  });
+
+  it("seals each value its marks name beside a field that holds nothing, and names nobody for a state that holds nothing personal", async () => {
+    const adapter = memory();
+    const started = (aggregateId: string, state: object, marks: SeededMarks): SeededEvent => ({
+      aggregateType: "process:customer.onboarding",
+      aggregateId,
+      type: "ProcessStarted",
+      payload: { state, eventId: `e-${aggregateId}` },
+      marks,
+    });
+    const { app } = await createTestApp({
+      registry: onboarding,
+      adapter,
+      events: [
+        started(
+          "c-2",
+          { customerId: "c-2", phone: null, email: "c-2@example.com" },
+          { person: "customerId", fields: ["phone", "email"] },
+        ),
+        started("c-3", { email: null }, { fields: ["email"] }),
+      ],
+    });
+    const [named, nobody] = await stored(adapter);
+    const state = fieldOf(named, "state") as Record<string, unknown>;
+    expect(named?.person).toBe("c-2");
+    expect(state.phone).toBeNull();
+    expect(isSealed(state.email)).toBe(true);
+    expect(nobody?.person).toBeNull();
+    expect(fieldOf(nobody, "state")).toEqual({ email: null });
     await app.stop();
   });
 });

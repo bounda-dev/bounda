@@ -88,6 +88,8 @@ export interface ProcessModel extends ModuleRef {
   readonly directory: string;
   readonly handlers: readonly ProcessHandlerModel[];
   readonly deadlines: readonly ProcessDeadlineModel[];
+  // Its `state.upcast.ts`: the schema history of its state.
+  readonly stateUpcasts: ModuleRef | null;
 }
 
 export interface AggregateModel {

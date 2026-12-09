@@ -35,6 +35,7 @@ import * as orderPaymentOnCustomerCustomerRegistered from "../app/domain/order/p
 import * as orderPayment from "../app/domain/order/processes/order-payment/index.ts";
 import * as orderPaymentOnOrderCreated from "../app/domain/order/processes/order-payment/on-order-created.ts";
 import * as orderPaymentOnOrderPaid from "../app/domain/order/processes/order-payment/on-order-paid.ts";
+import * as orderPaymentStateUpcasts from "../app/domain/order/processes/order-payment/state.upcast.ts";
 import type * as orderReminders from "../app/domain/order/reminders.ts";
 import * as orderState from "../app/domain/order/state.ts";
 import * as customerDirectoryOnBoundaPersonalDataForgotten from "../app/read/customer-directory/projections/bounda/personal-data-forgotten.ts";
@@ -102,6 +103,7 @@ export const registry = {
           module: orderPayment,
           handlers: { order: { orderCreated: orderPaymentOnOrderCreated, orderPaid: orderPaymentOnOrderPaid }, customer: { customerRegistered: orderPaymentOnCustomerCustomerRegistered } },
           deadlines: { nextReminder: orderPaymentAtNextReminder, timeout: orderPaymentAtTimeout },
+          stateUpcasts: orderPaymentStateUpcasts,
         },
       },
       literals: {

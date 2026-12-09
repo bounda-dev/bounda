@@ -33,8 +33,8 @@ const lifecycle = (
   person: null,
 });
 
-const fold = (args: Omit<FoldProcessArgs, "deadlineFields">) =>
-  foldProcess({ ...args, deadlineFields: [] });
+const fold = (args: Omit<FoldProcessArgs, "deadlineFields" | "renamedDeadlines">) =>
+  foldProcess({ ...args, deadlineFields: [], renamedDeadlines: new Map() });
 
 describe("foldProcess", () => {
   it("reports a missing instance as not existing with the initial state", () => {
@@ -123,6 +123,7 @@ describe("foldProcess", () => {
     const causes = (events: readonly StoredEvent[]) =>
       foldProcess({
         deadlineFields: ["a", "b", "c"],
+        renamedDeadlines: new Map(),
         initialState: { a: null, b: null, c: at(5), n: 0 },
         events,
       }).deadlineCauses;
@@ -180,6 +181,7 @@ describe("foldProcess", () => {
   it("follows the deadlines an at-timeout step sets", () => {
     const instance = foldProcess({
       deadlineFields: ["a"],
+      renamedDeadlines: new Map(),
       initialState: { a: null },
       events: [
         lifecycle(PROCESS_EVENTS.started, { state: { a: null }, eventId: "e1" }, 1),
@@ -270,6 +272,34 @@ describe("foldProcess", () => {
       failure: { deadline: { field: "nextReminder", at: "2026-01-02T00:00:00Z" } },
     });
   });
+
+  it("reads a deadline reached or failed under a name it had before as the one it has now, and any other as stored", () => {
+    const AT = "2026-01-02T00:00:00.000Z";
+    const instance = (deadline: string) =>
+      foldProcess({
+        deadlineFields: ["nudge"],
+        renamedDeadlines: new Map([
+          ["reminder", "nudge"],
+          ["firstReminder", "nudge"],
+        ]),
+        initialState: {},
+        events: [
+          lifecycle(PROCESS_EVENTS.started, { state: {}, eventId: "e1" }, 1),
+          lifecycle(PROCESS_EVENTS.deadlineReached, { field: "firstReminder", at: AT }, 2),
+          lifecycle(PROCESS_EVENTS.deadlineReached, { field: "other", at: AT }, 3),
+          lifecycle(PROCESS_EVENTS.failed, { deadline, at: AT, error: "boom" }, 4),
+        ],
+      });
+
+    expect(instance("reminder")).toMatchObject({
+      reached: new Set([
+        reachedKey({ field: "nudge", at: AT }),
+        reachedKey({ field: "other", at: AT }),
+      ]),
+      failure: { deadline: { field: "nudge", at: AT } },
+    });
+    expect(instance("other").failure).toEqual({ deadline: { field: "other", at: AT } });
+  });
 });
 
 describe("carriedState", () => {
@@ -355,9 +385,11 @@ describe("deadlineContext", () => {
     handlerTimeoutMs: 30_000,
     initialState: {},
     stateSchema: null,
+    stateVersion: 1,
     personal: null,
     handlers: {},
     deadlineFields: [],
+    renamedDeadlines: new Map(),
     deadlineHandlers: {},
     ports: {},
     restricted: null,

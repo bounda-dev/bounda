@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import type { SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
@@ -1358,6 +1359,13 @@ describe("planUpcastReseal", () => {
       payload: { mail: "a@b.c" },
     });
     expect(byAggregate).toMatchObject({ person: "c-3" });
+    // Whether or not it holds a value there yet, as the store names it as it appends.
+    expect(
+      plan(upcasting({ person: null, fields: ["email"], categories: {} }), {
+        aggregateId: "c-4",
+        payload: {},
+      }),
+    ).toMatchObject({ person: "c-4" });
     if (byAggregate === null || byAggregate === "unsealable" || "bare" in byAggregate) {
       throw new Error("no plan");
     }
@@ -1605,5 +1613,164 @@ describe("planUpcastReseal", () => {
     expect(rewritten.note).toEqual(stored.note);
     expect(await unseal({ key, sealed: rewritten.hint as never })).toBe(7);
     expect(await unseal({ key, sealed: rewritten.email as never })).toBe("ana@example.com");
+  });
+});
+
+describe("planUpcastReseal of a process's lifecycle event", () => {
+  interface Before {
+    readonly email?: string | null;
+    readonly buyerId?: string | null;
+    readonly note?: unknown;
+  }
+  // `email` became `contact`, and `buyerId` the customer the state names; `note` is no longer
+  // declared, though the upcast carries it along.
+  const renaming = ({ email, buyerId, ...rest }: Before) => ({
+    ...rest,
+    contact: email ?? null,
+    customerId: buyerId ?? null,
+  });
+  const contactMarks: PersonalMarks = {
+    person: "customerId",
+    fields: ["contact"],
+    categories: {},
+  };
+  const withState = (personal: PersonalMarks | null) =>
+    ({
+      byName: {
+        signup: {
+          name: "signup",
+          eventsByType: {},
+          retired: new Set(),
+          commands: {},
+          processStates: {
+            onboarding: {
+              upcasts: [renaming],
+              schemaVersion: 2,
+              schema: z.object({
+                contact: z.string().nullable(),
+                customerId: z.string().nullable(),
+              }),
+              personal,
+            },
+          },
+        },
+      },
+      commandsByType: {},
+      storedMarks: NO_STORED_MARKS,
+      categories: new Set(["default"]),
+    }) as unknown as AggregatesRuntime;
+  const lifecycle = (state: Before, overrides: Partial<StoredEvent> = {}) =>
+    event({
+      aggregateType: "process:signup.onboarding",
+      aggregateId: "o-1",
+      type: "ProcessHandled",
+      payload: { state, eventId: "e-9", eventType: "SignupStarted" },
+      metadata: { ...event({}).metadata, system: true },
+      ...overrides,
+    });
+  const sealedState = (plan: ReturnType<typeof planUpcastReseal>) => {
+    if (plan !== null && plan !== "unsealable" && "bare" in plan) throw new Error("planned bare");
+    return sealedWith(plan);
+  };
+
+  it("plans nothing for one written in the state's version, one that carries no state, of a process the registry lacks, or whose state marks nothing", () => {
+    const current = lifecycle({}, { metadata: { ...lifecycle({}).metadata, schemaVersion: 2 } });
+    for (const [aggregates, held] of [
+      [withState(contactMarks), current],
+      [withState(contactMarks), lifecycle({}, { type: "ProcessCompleted", payload: {} })],
+      [withState(contactMarks), lifecycle({}, { aggregateType: "process:signup.gone" })],
+      [withState(null), lifecycle({ email: "ana@example.com" })],
+    ] as const) {
+      expect(planUpcastReseal({ event: held, aggregates })).toBeNull();
+      expect(needsUpcastRewrite({ event: held, aggregates })).toBe(false);
+    }
+    expect(needsUpcastRewrite({ event: lifecycle({}), aggregates: withState(contactMarks) })).toBe(
+      true,
+    );
+  });
+
+  it("rewrites as it is, beside what else the event carries, a state that holds nothing of anyone, and leaves one that holds a personal value of nobody named", () => {
+    const aggregates = withState(contactMarks);
+    expect(planUpcastReseal({ event: lifecycle({ email: null }), aggregates })).toEqual({
+      bare: {
+        state: { contact: null, customerId: null },
+        eventId: "e-9",
+        eventType: "SignupStarted",
+      },
+      schemaVersion: 2,
+    });
+    expect(planUpcastReseal({ event: lifecycle({ email: "ana@example.com" }), aggregates })).toBe(
+      "unsealable",
+    );
+  });
+
+  it("names the instance only while the state holds a personal value, when its marks name no person field", () => {
+    const aggregates = withState({ person: null, fields: ["contact"], categories: {} });
+    expect(planUpcastReseal({ event: lifecycle({ email: null }), aggregates })).toEqual({
+      bare: {
+        state: { contact: null, customerId: null },
+        eventId: "e-9",
+        eventType: "SignupStarted",
+      },
+      schemaVersion: 2,
+    });
+    expect(
+      planUpcastReseal({ event: lifecycle({ email: "ana@example.com" }), aggregates }),
+    ).toMatchObject({ person: "o-1", schemaVersion: 2 });
+  });
+
+  it("seals the field its upcasts rename under the person the current state names, keeping unopened an envelope they carry to a key the schema no longer declares", async () => {
+    const key = await openedKey(await newStoredKey());
+    const note = await seal({ key, person: "c-1", category: "default", value: "ring twice" });
+    const sealed = await sealedState(
+      planUpcastReseal({
+        event: lifecycle({ email: "ana@example.com", buyerId: "c-1", note }),
+        aggregates: withState(contactMarks),
+      }),
+    );
+
+    expect(sealed.person).toBe("c-1");
+    const payload = sealed.value as { readonly state: Readonly<Record<string, unknown>> };
+    expect(payload).toMatchObject({ eventId: "e-9", eventType: "SignupStarted" });
+    expect(Object.keys(payload.state).sort()).toEqual(["contact", "customerId", "note"]);
+    expect(payload.state.note).toEqual(note);
+    expect(payload.state.customerId).toBe("c-1");
+    expect(isSealed(payload.state.contact)).toBe(true);
+    expect(await unseal({ key: sealed.key, sealed: payload.state.contact as SealedValue })).toBe(
+      "ana@example.com",
+    );
+  });
+
+  it("keeps a personal field that holds null so, as the store writes a state", async () => {
+    const sealed = await sealedState(
+      planUpcastReseal({
+        event: lifecycle({ email: null }, { person: "c-1" }),
+        aggregates: withState({ person: null, fields: ["contact"], categories: {} }),
+      }),
+    );
+
+    expect(sealed.categories).toEqual([]);
+    expect((sealed.value as { readonly state: object }).state).toEqual({
+      contact: null,
+      customerId: null,
+    });
+  });
+});
+
+describe("walkFingerprint of a process's state", () => {
+  it("names the schema version of a marked state with upcasts, which the marks alone do not", () => {
+    const marks: PersonalMarks = { person: null, fields: ["email"], categories: {} };
+    const versioned = (stateVersion: number) => {
+      const { aggregates } = runtimes({});
+      const onboarding = { name: "signup.onboarding", personal: marks, stateVersion };
+      return {
+        aggregates,
+        processes: { all: [onboarding] } as unknown as Pick<ProcessesRuntime, "all">,
+      };
+    };
+
+    expect(walkFingerprint(versioned(1))).toEqual(marksFingerprint(versioned(1)));
+    expect(walkFingerprint(versioned(2))).not.toEqual(walkFingerprint(versioned(1)));
+    expect(marksFingerprint(versioned(2))).toEqual(marksFingerprint(versioned(1)));
   });
 });

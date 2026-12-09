@@ -584,14 +584,98 @@ holds when they run, since a walk of other code may have recorded more since the
 problem the backfill holds its walk and logs it, and an export or a redaction is refused with the
 same message, as the next start is.
 
+## A process's state
+
+A process keeps its state in its own lifecycle events, and parses it with its `state` schema
+whenever it loads an instance
+([a process's state on load](/guides/reacting-to-events/#which-instance-an-event-reaches)), so a
+field added with a default and a field taken out are read with no upcaster. A field renamed or
+retyped takes `state.upcast.ts` in the process directory, the history of the state as an upcast
+module is of a payload. Say `order-payment` counted its reminders as `reminderCount` before
+calling it `reminders`:
+
+```ts
+// app/domain/order/processes/order-payment/state.upcast.ts
+import type { Process } from "./+types/index";
+
+interface StateV1 {
+  readonly reminderCount: number;
+  readonly nextReminder: string | null;
+  readonly paymentDeadline: string | null;
+  readonly paidAt: string | null;
+}
+
+export const upcasts = [
+  // v1 → v2: `reminderCount` became `reminders`
+  ({ reminderCount, ...state }: StateV1) => ({ ...state, reminders: reminderCount }),
+] satisfies Process.StateUpcasts;
+```
+
+It works as an event's chain does:
+
+- `ProcessStarted`, `ProcessHandled`, `ProcessDeadlineReached` and `ProcessTimedOut`, the lifecycle
+  events that carry the state, are written with the state's schema version, its upcasters plus
+  one. Loading an instance runs each stored state through the upcasters from its version on, then
+  through `state`.
+- The last upcaster returns the state as `state` takes it, so a field with a default may be left
+  out, and the generated `+types` check every link as they do an event's
+  ([what the types check](#what-the-types-check)), with `satisfies Process.StateUpcasts`.
+- [The context](#what-an-upcaster-knows-about-the-event) is the lifecycle event's: `type` is
+  `ProcessStarted` or another of the four, `aggregateId` the instance's id.
+- The upcasters run after the state is decrypted, so one that reads a field marked personal takes
+  `null` there, as forgetting the person leaves it, and boot refuses one it can tell does not
+  ([personal data in a process's state](/guides/personal-data/#in-a-processs-state)).
+- Beside `upcasts`, the module exports only [`deadlines`](#renaming-a-deadline): the lifecycle
+  events are the runtime's, so there is no type to rename, merge or retire, and the generator
+  refuses any other export, such as `formerly`, `merged` and `retired`. Boot refuses a
+  `state.upcast.ts` for a process without `state`.
+- A state written in a version past this code's is never read: a start refuses a store that holds
+  one, naming the process, and one newer code wrote after the start makes the step that meets it
+  wait with [`SCHEMA_AHEAD`](#what-the-runtime-checks), spending none of its attempts. The
+  instances of a process the code no longer has are read as stored, whatever their version.
+
+A rolling deploy has older code load states newer code wrote. With one upcaster more, older code
+sees a version past its own and waits for the deploy. Without one, it parses them with its own
+`state`: what that refuses fails the step with `VALIDATION_FAILED`, which holds the instance, and
+what it does not declare is dropped when it writes the state again. So a change older code must
+not handle, a field retyped or one added that it would drop, takes an upcaster too, even one that
+only fills in a value.
+
+A change to what the process does, rather than to the shape of what it keeps, is not an upcaster:
+upcasters transform the state, not the steps an instance took. Write a new process for the new
+flow.
+
+### Renaming a deadline
+
+A [deadline](/guides/reacting-to-events/#deadlines) is a field of the state, so renaming it takes
+an upcaster as any field does, and its `at-<field>.ts` is renamed with it. The lifecycle events
+also name a deadline outside the state, the one an instance reached and the one a step failed on,
+and `deadlines` says what each name a deadline had before is now. Say `nextReminder` became
+`followUp`, and `at-next-reminder.ts` became `at-follow-up.ts`:
+
+```ts
+export const upcasts = [
+  // v1 → v2 as above, then v2 → v3: `nextReminder` became `followUp`
+  ({ nextReminder, ...state }: StateV2) => ({ ...state, followUp: nextReminder }),
+] satisfies Process.StateUpcasts;
+
+export const deadlines = { nextReminder: "followUp" } satisfies Process.RenamedDeadlines;
+```
+
+- An instance reads a deadline reached or failed under a former name as the one it has now,
+  whatever version wrote it: a deadline reached at a moment is not reached there again, and a
+  failed one is retried from its dead letter through `at-follow-up.ts`. The moment itself comes
+  from the state, and so does the step a deadline reached is caused by.
+- A deadline renamed twice names both its former names, `{ reminder: "followUp", nextReminder:
+  "followUp" }`, never one onto the other.
+- A name stays in `deadlines` as long as an instance may hold a deadline reached or failed under
+  it: taken out, those are read under the old name again, and a deadline reached under it can run
+  again.
+- Boot refuses a target that is no `deadline()` of the state now, a former name that is one, and
+  `timeout`, which keeps its name; the generated `+types` refuse the same.
+
 ## What is not covered yet
 
 - **Moving an event type to another aggregate.** `formerly` renames a type within its aggregate,
   and `merged` merges types within it: its events stay in the streams of the aggregate that wrote
   them, and another aggregate's `formerly` or `merged` cannot take them.
-- **Renaming or retyping a field of a process state.** A process keeps its state in its own
-  lifecycle events and parses it with its `state` schema whenever it loads an instance, so a field
-  added with a default and a field taken out need nothing. A renamed or retyped field has no
-  upcaster yet: a stored state the schema refuses fails the steps that reach it
-  ([a process state on load](/guides/reacting-to-events/#which-instance-an-event-reaches)). A
-  `state.upcast.ts` in the process directory is the natural extension when it is needed.

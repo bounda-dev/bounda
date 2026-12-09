@@ -8,12 +8,15 @@ import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { storedTypesOf } from "../aggregate/stored-types.ts";
+import { withUpcasting } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processAggregateType } from "../process/lifecycle.ts";
 import {
   keysOver,
   newStoredKey,
   openedKey,
+  removeKeys,
   testMaster,
   testTenantKeys,
   testWrapping,
@@ -22,6 +25,7 @@ import { type AtRestSealer, createAtRestSealer } from "./at-rest.ts";
 import { sealedKeys } from "./commands.ts";
 import { isSealed, seal, unseal } from "./crypto.ts";
 import { openTextWith } from "./errors.ts";
+import { withPersonalData } from "./event-store.ts";
 import { type CreateResealBatchesArgs, createResealBatches } from "./reseal-batches.ts";
 import { marksSetFingerprint, NO_STORED_MARKS, storedMarksOf } from "./stored-marks.ts";
 import { createPersonalKeyWrapping } from "./wrapped-keys.ts";
@@ -1199,20 +1203,28 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       return routed.aggregateId;
     },
   };
+  const anonymous = {
+    ...delivery,
+    name: "shop.anonymous",
+    personal: { person: null, fields: ["phone"], categories: {} },
+    initialState: { phone: null },
+  };
   const warnings: unknown[] = [];
   const reseal = (
     storage: CreateResealBatchesArgs["storage"] & Pick<Storage, "eventStore">,
     wrapping = testWrapping(),
+    reading: CreateResealBatchesArgs["reading"] = storage.eventStore,
   ) =>
     createResealBatches({
       storage,
-      reading: storage.eventStore,
+      reading,
       aggregates: upcasting,
       processes: {
         byName: {
           ...processes.byName,
           "shop.delivery": delivery,
           "shop.unmarked": { ...delivery, name: "shop.unmarked", personal: null },
+          "shop.anonymous": anonymous,
         },
       } as unknown as Pick<ProcessesRuntime, "byName">,
       wrapping,
@@ -1528,5 +1540,152 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
     expect(await storage.deadLetterStore.get("b")).toMatchObject({ statePerson: "a-1" });
     expect(watched.read).toEqual(["c-1", "a-1"]);
     expect(watched.unwrapped).toEqual(["ahead", "ahead"]);
+  });
+
+  const deadlineLetter = (handler: string, aggregateType: string): NewDeadLetter => ({
+    id: "l-1",
+    kind: "process",
+    handler,
+    eventId: "deadline:x",
+    eventType: "bounda.ProcessDeadline",
+    aggregateType,
+    aggregateId: "i-1",
+    person: "c-1",
+    errorType: "terminal",
+    errorName: "Error",
+    errorMessage: "agent +34 away",
+    attempts: 1,
+    firstFailedAt: "2026-01-02T00:00:00.000Z",
+    lastFailedAt: "2026-01-02T00:00:00.000Z",
+  });
+
+  it("names whom a process letter's state names by its person field's current name, read in the state's current shape", async () => {
+    const storage: Storage = await memory().createStorage();
+    const stream = processAggregateType("shop.delivery");
+    await appendAll(storage, {
+      ...event(stream, "i-1", 1, "ProcessStarted", {
+        state: { courierId: "a-1", phone: "+34" },
+        eventId: "e",
+      }),
+      metadata: { ...metadata, system: true },
+    });
+    for (const person of ["c-1", "a-1"]) {
+      await storage.personalKeys.add(person, "default", await newStoredKey());
+    }
+    await storage.deadLetterStore.add(deadlineLetter("shop.delivery", stream));
+    const renaming = {
+      ...upcasting,
+      byName: {
+        ...upcasting.byName,
+        shop: {
+          name: "shop",
+          snapshot: null,
+          retired: new Set(),
+          eventsByType: {},
+          processStates: {
+            delivery: {
+              upcasts: [
+                ({ courierId, ...rest }: { courierId?: string }) => ({
+                  ...rest,
+                  agentId: courierId,
+                }),
+              ],
+              schemaVersion: 2,
+              schema: null,
+              personal: delivery.personal,
+            },
+          },
+        },
+      },
+    } as unknown as AggregatesRuntime;
+    const reading = withUpcasting({
+      eventStore: storage.eventStore,
+      aggregates: renaming,
+      stored: storedTypesOf([]),
+    });
+    const sealed = await reseal(storage, testWrapping(), reading).letters(
+      await storage.deadLetterStore.list(),
+      started,
+      NO_STORED_MARKS,
+    );
+    expect(sealed.resealed).toBe(1);
+    expect(await storage.deadLetterStore.get("l-1")).toMatchObject({
+      person: "c-1",
+      statePerson: "a-1",
+    });
+  });
+
+  it("names the instance while its state holds a personal value in the clear, and nobody for one that never held any, when its marks name no person", async () => {
+    const storage: Storage = await memory().createStorage();
+    const stream = processAggregateType("shop.anonymous");
+    const start = (instance: string, phone: string | null): PendingEvent => ({
+      ...event(stream, instance, 1, "ProcessStarted", { state: { phone }, eventId: "e" }),
+      metadata: { ...metadata, system: true },
+    });
+    await appendAll(storage, start("i-1", "+34"), start("i-2", null));
+    await storage.personalKeys.add("c-1", "default", await newStoredKey());
+    for (const instance of ["i-1", "i-2"]) {
+      await storage.deadLetterStore.add({
+        ...deadlineLetter("shop.anonymous", stream),
+        id: `l-${instance}`,
+        aggregateId: instance,
+      });
+    }
+    const sealed = await reseal(storage).letters(
+      await storage.deadLetterStore.list(),
+      started,
+      NO_STORED_MARKS,
+    );
+    expect(sealed.resealed).toBe(1);
+    expect(await storage.deadLetterStore.get("l-i-1")).toMatchObject({ statePerson: "i-1" });
+    expect(await storage.deadLetterStore.get("l-i-2")).not.toHaveProperty("statePerson");
+  });
+
+  it("names the instance whose state held a value sealed when its marks name no person, though that value is forgotten since", async () => {
+    const storage: Storage = await memory().createStorage();
+    const stream = processAggregateType("shop.anonymous");
+    const opening = withPersonalData({
+      eventStore: storage.eventStore,
+      aggregates: upcasting,
+      processes: { byName: { "shop.anonymous": anonymous } } as unknown as Pick<
+        ProcessesRuntime,
+        "byName"
+      >,
+      keys: keysOver(storage.personalKeys),
+    });
+    await opening.append({
+      aggregateType: stream,
+      aggregateId: "i-1",
+      expectedVersion: 0,
+      events: [
+        {
+          ...event(stream, "i-1", 1, "ProcessStarted", { state: { phone: "+34" }, eventId: "e" }),
+          metadata: { ...metadata, system: true },
+        },
+      ],
+    });
+    // An event that carries no state after it: what held the state is the start.
+    await appendAll(storage, {
+      ...event(stream, "i-1", 2, "ProcessEventParked", {
+        eventId: "p-1",
+        eventType: "OrderPlaced",
+        aggregateType: "shop",
+        aggregateId: "s-1",
+      }),
+      metadata: { ...metadata, system: true },
+    });
+    expect(await removeKeys(storage.personalKeys, "i-1")).toBe(true);
+    await storage.personalKeys.add("c-1", "default", await newStoredKey());
+    await storage.deadLetterStore.add(deadlineLetter("shop.anonymous", stream));
+    const sealed = await reseal(storage, testWrapping(), opening).letters(
+      await storage.deadLetterStore.list(),
+      started,
+      NO_STORED_MARKS,
+    );
+    expect(sealed.resealed).toBe(1);
+    expect(await storage.deadLetterStore.get("l-1")).toMatchObject({
+      person: "c-1",
+      statePerson: "i-1",
+    });
   });
 });

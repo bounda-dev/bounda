@@ -248,7 +248,9 @@ export type {
   ProcessHandlerResult,
   ProcessHandlerReturnCheck,
   ProcessModule,
+  ProcessRenamedDeadlines,
   ProcessStateArgs,
+  ProcessStateInputOf,
   ProcessStateOf,
   QualifiedEventName,
 } from "./process.ts";
@@ -313,7 +315,13 @@ export type {
   ReactionCommandsFacadeOf,
   Registry,
 } from "./registry.ts";
-export type { Upcast, UpcastContext, Upcasts, UpcastsCheck } from "./upcast.ts";
+export type {
+  StateUpcastsCheck,
+  Upcast,
+  UpcastContext,
+  Upcasts,
+  UpcastsCheck,
+} from "./upcast.ts";
 export type {
   Field,
   FieldAccess,

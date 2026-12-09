@@ -14,12 +14,12 @@ import { capitalize, toKebabCase } from "../../modules/naming.ts";
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { ProcessCorrelation, ProcessEntry } from "../../modules/process.ts";
 import type { AggregateEntry, Registry } from "../../modules/registry.ts";
-import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { type PersonalMarks, personalMarksOf } from "../personal-data/marks.ts";
-import { holdsPersonalValue, statePersonOf } from "../personal-data/process-state.ts";
+import type { AggregateRuntime, AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
+import type { PersonalMarks } from "../personal-data/marks.ts";
 import { restrictionBasisOf } from "../policy/build-policies.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
-import { deadlineFieldsOf, processStateArgs, TIMEOUT_DEADLINE } from "./deadlines.ts";
+import { deadlineFieldsOf, TIMEOUT_DEADLINE } from "./deadlines.ts";
+import { compileProcessState } from "./state-schema.ts";
 
 export interface ProcessRuntime {
   readonly name: string;
@@ -31,12 +31,17 @@ export interface ProcessRuntime {
   readonly handlerTimeoutMs: number;
   readonly initialState: object;
   readonly stateSchema: z.ZodType | null;
+  // The schema version the lifecycle events that carry the state are written in.
+  readonly stateVersion: number;
   /**
    * What the state schema marks with `personal()` and `person()`; `null` when it marks nothing.
    */
   readonly personal: PersonalMarks | null;
   readonly handlers: Readonly<Record<string, (args: Record<string, unknown>) => unknown>>;
   readonly deadlineFields: readonly string[];
+  // Each name a deadline had before to the field it is now, from `state.upcast.ts`: what a deadline
+  // reached or failed under it is read as.
+  readonly renamedDeadlines: ReadonlyMap<string, string>;
   /**
    * Includes the `at-timeout.ts` handler under `timeout`, when there is one.
    */
@@ -64,54 +69,6 @@ export interface ProcessesRuntime {
    */
   readonly byEvent: Readonly<Record<string, readonly ProcessRuntime[]>>;
 }
-
-interface CompiledState {
-  readonly schema: z.ZodType | null;
-  readonly initial: object;
-  readonly personal: PersonalMarks | null;
-}
-
-// A personal field reads as `null` once its person is forgotten, and the instance carries on, so
-// the schema every step's state goes through takes `null` for it.
-const forgettable = (schema: z.ZodType, marks: PersonalMarks | null): z.ZodType => {
-  if (marks === null || !(schema instanceof z.ZodObject)) return schema;
-  const shape = schema.shape as Readonly<Record<string, z.ZodType>>;
-  return schema.safeExtend(
-    Object.fromEntries(
-      Object.entries(shape)
-        .filter(([field]) => marks.fields.includes(field))
-        .map(([field, fieldSchema]) => [field, fieldSchema.nullable()]),
-    ),
-  );
-};
-
-const compileState = (path: string, entry: ProcessEntry): CompiledState => {
-  if (entry.module.state === undefined) return { schema: null, initial: {}, personal: null };
-  const declared = entry.module.state(processStateArgs);
-  if (!(declared instanceof z.ZodType)) {
-    throw new ConfigurationError(`${path}: state must return a Zod schema`);
-  }
-  const personal = personalMarksOf({ schema: declared, path: `${path}.state` });
-  const schema = forgettable(declared, personal);
-  const initial = schema.safeParse({});
-  if (!initial.success) {
-    throw new ConfigurationError(
-      `${path}: state schema must accept an empty object; give every field a default`,
-    );
-  }
-  const data = initial.data as Readonly<Record<string, unknown>>;
-  // So a start, which a restriction must never refuse, touches nobody.
-  if (
-    personal !== null &&
-    (holdsPersonalValue(personal, data) ||
-      statePersonOf({ marks: personal, state: data, instanceId: "" }) !== null)
-  ) {
-    throw new ConfigurationError(
-      `${path}: the state starts with personal data; default its personal() and person() fields to null`,
-    );
-  }
-  return { schema, initial: initial.data as object, personal };
-};
 
 type Correlator = (event: StoredEvent) => string | null;
 
@@ -148,6 +105,34 @@ const compileDeadlines = (
       handler.handler as ProcessRuntime["handlers"][string],
     ]),
   );
+};
+
+// Throws `ConfigurationError` unless each target is a deadline of the state now and no former
+// name is: a lifecycle event that names one would be read as either.
+const compileRenamedDeadlines = (
+  path: string,
+  entry: ProcessEntry,
+  fields: readonly string[],
+): ProcessRuntime["renamedDeadlines"] => {
+  const renamed = new Map(Object.entries(entry.stateUpcasts?.deadlines ?? {}));
+  for (const [former, field] of renamed) {
+    if (former === TIMEOUT_DEADLINE) {
+      throw new ConfigurationError(
+        `${path}: state.upcast.ts renames the deadline "timeout", which is config.timeout, no deadline() of the state: it keeps its name`,
+      );
+    }
+    if (fields.includes(former)) {
+      throw new ConfigurationError(
+        `${path}: state.upcast.ts renames the deadline "${former}", which is a deadline() of the state now: name only the ones it had before`,
+      );
+    }
+    if (!fields.includes(field)) {
+      throw new ConfigurationError(
+        `${path}: state.upcast.ts renames the deadline "${former}" to "${field}", which is no deadline() of the state now`,
+      );
+    }
+  }
+  return renamed;
 };
 
 interface FormerName {
@@ -391,7 +376,9 @@ const buildProcess = (
       events: Readonly<Record<string, Readonly<Record<string, string>>>>;
     }) => ReturnType<ProcessEntry["module"]["config"]>
   )({ events });
-  const state = compileState(path, entry);
+  const state = compileProcessState(path, entry);
+  // Built from the same registry: the aggregate holds the history of every process's state.
+  const { processStates } = aggregates.byName[aggregate] as AggregateRuntime;
   const deadlineFields = deadlineFieldsOf(state.schema);
   const startedBy = knownEvents(path, declared.startedBy, known);
   const completedBy = knownEvents(path, declared.completedBy ?? [], known);
@@ -420,10 +407,12 @@ const buildProcess = (
     handlerTimeoutMs: config.forAggregate(aggregate).processes.handlerTimeoutMs,
     initialState: state.initial,
     stateSchema: state.schema,
+    stateVersion: (processStates[key] as ShapeRuntime).schemaVersion,
     personal: state.personal,
     handlers,
     deadlineFields,
     deadlineHandlers: compileDeadlines(path, entry, deadlineFields),
+    renamedDeadlines: compileRenamedDeadlines(path, entry, deadlineFields),
     ports: aggregates.byName[aggregate]?.ports ?? {},
     restricted: restrictionBasisOf(path, entry.module.restricted),
     instanceOf: (event) => {

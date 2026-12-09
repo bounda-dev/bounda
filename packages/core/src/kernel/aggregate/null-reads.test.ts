@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
+import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { Upcast, UpcastContext } from "../../modules/upcast.ts";
 import { marksSetFingerprint, withStoredMarks } from "../personal-data/stored-marks.ts";
@@ -565,5 +566,180 @@ describe("checkNullReads", () => {
     expect(runs).toBe(once);
     checkNullReads({ aggregates: withStoredMarks(started, [setOf("EmailGiven", ["email"])]) });
     expect(runs).toBeGreaterThan(once);
+  });
+});
+
+const marked = ({ z, personal, person, notPersonal }: ProcessStateArgs) =>
+  z.object({
+    contact: personal(z.string()).nullable().default(null),
+    customerId: person(z.string()).nullable().default(null),
+    step: notPersonal(z.string()).default("new"),
+  });
+
+// A customer whose onboarding process's state marks `contact` and names the customer, unless told
+// otherwise, with the upcasts of its `state.upcast.ts`.
+const onboardingOf = (
+  upcasts: readonly unknown[],
+  state: (args: ProcessStateArgs) => unknown = marked,
+) => ({
+  ...aggregateOf({}, {}),
+  processes: {
+    onboarding: {
+      module: { config: () => ({ startedBy: [] }), state },
+      handlers: {},
+      stateUpcasts: { upcasts },
+    },
+  },
+});
+
+interface Onboarding {
+  readonly email: string | null;
+  readonly customerId: string | null;
+  readonly step: string;
+}
+
+describe("checkNullReads, of a process's state", () => {
+  it("refuses an upcast that cannot read null in a field it carries into a marked one, by the name the stored state holds it under", () => {
+    const careless = aggregatesOf({
+      customer: onboardingOf([
+        ({ email, ...rest }: Onboarding) => ({ ...rest, contact: (email as string).trim() }),
+      ]),
+    });
+
+    expect(check(careless)).toThrow(
+      refusalOf(
+        'the state of the process customer.onboarding: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
+      ),
+    );
+  });
+
+  it("refuses one that cannot read null in a field it keeps marked, from every version that reaches it", () => {
+    const careless = aggregatesOf({
+      customer: onboardingOf([
+        ({ email, ...rest }: Onboarding) => ({ ...rest, contact: email }),
+        ({ contact, ...rest }: { readonly contact: string }) => ({
+          ...rest,
+          contact: contact.toLowerCase(),
+        }),
+      ]),
+    });
+
+    expect(check(careless)).toThrow(
+      refusalOf(
+        'the state of the process customer.onboarding: its upcaster from version 2 throws when "email" is null in a state stored in version 1',
+        'the state of the process customer.onboarding: its upcaster from version 2 throws when "contact" is null in a state stored in version 2',
+      ),
+    );
+  });
+
+  it("follows what it carries into a record a marked field holds, however deep, and into one that holds itself", () => {
+    const nested = aggregatesOf({
+      customer: onboardingOf([
+        ({ email, ...rest }: Onboarding) => ({
+          ...rest,
+          contact: { kind: null, lines: [{ at: { home: { text: (email as string).trim() } } }] },
+        }),
+      ]),
+    });
+    const cyclic = aggregatesOf({
+      customer: onboardingOf([
+        ({ email, ...rest }: Onboarding) => {
+          const contact: Record<string, unknown> = { address: (email as string).trim() };
+          contact.self = contact;
+          return { ...rest, contact };
+        },
+      ]),
+    });
+    const refusal = refusalOf(
+      'the state of the process customer.onboarding: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
+    );
+
+    expect(check(nested)).toThrow(refusal);
+    expect(check(cyclic)).toThrow(refusal);
+  });
+
+  it("lists the fields an upcast cannot read null in by name, whichever it marks", () => {
+    const careless = aggregatesOf({
+      customer: onboardingOf(
+        [
+          ({ email, phone, ...rest }: Onboarding & { readonly phone: string | null }) => ({
+            ...rest,
+            contact: (email as string).trim(),
+            phone: (phone as string).trim(),
+          }),
+        ],
+        ({ z, personal, person }) =>
+          z.object({
+            contact: personal(z.string()).nullable().default(null),
+            phone: personal(z.string()).nullable().default(null),
+            customerId: person(z.string()).nullable().default(null),
+          }),
+      ),
+    });
+
+    expect(check(careless)).toThrow(
+      refusalOf(
+        'the state of the process customer.onboarding: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
+        'the state of the process customer.onboarding: its upcaster from version 1 throws when "phone" is null in a state stored in version 1',
+      ),
+    );
+  });
+
+  it("starts on an upcast that throws on whatever the start gives what it carries, which it cannot judge", () => {
+    const checking = aggregatesOf({
+      customer: onboardingOf([
+        ({ email, ...rest }: Onboarding) => {
+          if (typeof email !== "string") throw new TypeError("email is no text");
+          return { ...rest, contact: email.trim() };
+        },
+      ]),
+    });
+
+    expect(check(checking)).not.toThrow();
+  });
+
+  it("starts upcasts that read null, and never probes a state nothing marks", () => {
+    let runs = 0;
+    const careful = aggregatesOf({
+      customer: onboardingOf([
+        ({ email, ...rest }: Onboarding) => ({ ...rest, contact: email?.trim() ?? null }),
+      ]),
+    });
+    const unmarked = aggregatesOf({
+      customer: onboardingOf(
+        [
+          (state: Onboarding) => {
+            runs += 1;
+            return state;
+          },
+        ],
+        ({ z, notPersonal }) => z.object({ step: notPersonal(z.string()).default("new") }),
+      ),
+    });
+
+    expect(check(careful)).not.toThrow();
+    expect(check(unmarked)).not.toThrow();
+    expect(runs).toBe(0);
+  });
+
+  it("hands the upcasts the context of a lifecycle event that carries the state", () => {
+    const seen = new Set<string>();
+    checkNullReads({
+      aggregates: aggregatesOf({
+        customer: onboardingOf([
+          (state: Onboarding, context: UpcastContext) => {
+            seen.add(context.type);
+            return { ...state, contact: state.email };
+          },
+        ]),
+      }),
+    });
+
+    expect([...seen].sort()).toEqual([
+      "ProcessDeadlineReached",
+      "ProcessHandled",
+      "ProcessStarted",
+      "ProcessTimedOut",
+    ]);
   });
 });

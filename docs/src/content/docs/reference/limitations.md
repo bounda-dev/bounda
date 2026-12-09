@@ -8,10 +8,6 @@ sidebar:
 Bounda is 0.x, and this is the honest list of what a production app might want and does not
 get today. Each item says why, so nobody discovers it the hard way:
 
-- **Changing the shape of a process's state.** A process keeps its state in its own lifecycle
-  events, so a change to that shape has the same problem an event payload has, and no
-  `state.upcast.ts` yet. See
-  [Changing an event's shape](/guides/changing-events/#what-is-not-covered-yet).
 - **Moving an event type to another aggregate.** A type is
   [renamed](/guides/changing-events/#renaming-an-event-type) within its aggregate, whose streams
   keep its events. See [Changing an event's shape](/guides/changing-events/#what-is-not-covered-yet).

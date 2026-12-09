@@ -17,13 +17,13 @@ import {
   type ProcessInstance,
   type ProcessStatus,
 } from "./lifecycle.ts";
-import { type DeadlineSchedule, pendingDeadline } from "./schedule.ts";
+import { type DeadlineSchedule, heldUnderFormerName, pendingDeadline } from "./schedule.ts";
 import type { ProcessUnits } from "./units.ts";
 
 export type DeadlineTarget = Pick<ProcessDeadlinePayload, "process" | "aggregateId">;
 
 export interface HandleDeadlineArgs {
-  readonly payload: DeadlineTarget;
+  readonly payload: ProcessDeadlinePayload;
   /**
    * The unit of work to stage the step on, when the caller commits it, with what it settles of
    * the entry's claim. Without one the step commits on its own.
@@ -121,6 +121,7 @@ export const createDeadlineDelivery: CreateDeadlineDeliveryFunction = ({
           instance,
           due,
           context: deadlineContext(process, payload.aggregateId, instance, due),
+          keyedAs: heldUnderFormerName(process, payload, due)?.field,
         });
       }
       await schedule.stage(unit, process, payload.aggregateId);

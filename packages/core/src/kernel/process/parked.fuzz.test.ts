@@ -102,8 +102,8 @@ const random = (seed: number): (() => number) => {
   };
 };
 
-const fold = (args: Omit<FoldProcessArgs, "deadlineFields">) =>
-  foldProcess({ ...args, deadlineFields: [] });
+const fold = (args: Omit<FoldProcessArgs, "deadlineFields" | "renamedDeadlines">) =>
+  foldProcess({ ...args, deadlineFields: [], renamedDeadlines: new Map() });
 
 const ORDERS = ["o-1", "o-2"];
 const seen = new Map<string, number>();

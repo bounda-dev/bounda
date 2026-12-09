@@ -69,6 +69,11 @@ export interface RunDeadlineHandlerArgs {
    */
   readonly causationId: string;
   readonly retryId?: string | undefined;
+  /**
+   * The name the deadline had when its scheduler entry was written, when state.upcast.ts renamed
+   * it since: the `idempotencyKey` stays the one the attempts before the rename had.
+   */
+  readonly keyedAs?: string | undefined;
   readonly within: UnitStores;
 }
 
@@ -348,6 +353,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     context,
     causationId,
     retryId,
+    keyedAs = due.field,
     within,
   }: RunDeadlineHandlerArgs): Promise<DeadlineRun> => {
     within.read(instance.persons);
@@ -366,7 +372,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     const idempotencyKey = deriveIdempotencyKey({
       kind: "process",
       handler: process.name,
-      subject: `${instanceId}:deadline:${due.field}:${new Date(due.at).toISOString()}`,
+      subject: `${instanceId}:deadline:${keyedAs}:${new Date(due.at).toISOString()}`,
       retryId,
     });
     const reaction = reactionFor(

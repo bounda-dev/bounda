@@ -166,7 +166,9 @@ dead letter with `errorType: "retriable_exhausted"`.
 - **`SCHEMA_AHEAD`** (`SchemaAheadError`, `CategoryAheadError`; waited out, never given up). A
   read met an event newer code wrote after the app started, in a schema version past the one this
   code reads or of a type it has no module for
-  ([what the runtime checks](/guides/changing-events/#what-the-runtime-checks)): `SchemaAheadError`,
+  ([what the runtime checks](/guides/changing-events/#what-the-runtime-checks)), or a process's
+  lifecycle event whose state is in a version past the one its
+  [`state.upcast.ts`](/guides/changing-events/#a-processs-state) reaches: `SchemaAheadError`,
   with `eventId`, `aggregateType`, `aggregateId`, `type`, `position`, `schemaVersion`, and `known`,
   the version this code reads, `null` when it has no module for the type; `freezeTenant` rejects
   with it too while the forget ledger holds a redaction that names an event's fields in such a

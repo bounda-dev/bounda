@@ -1097,13 +1097,14 @@ describe("process runner", () => {
   it("ignores deadlines for unknown processes and for instances that are not running", async () => {
     reset("ok");
     const harness = await createReactiveHarness({ registry });
+    const now = () => harness.clock.now().toISOString();
     await expect(
       harness.processes.handleDeadline({
-        payload: { process: "order.nope", aggregateId: "o-1" },
+        payload: { process: "order.nope", aggregateId: "o-1", field: "timeout", at: now() },
       }),
     ).resolves.toBeUndefined();
     await harness.processes.handleDeadline({
-      payload: { process: "order.orderPayment", aggregateId: "never" },
+      payload: { process: "order.orderPayment", aggregateId: "never", field: "timeout", at: now() },
     });
     expect((await processStream(harness, "never")).events).toEqual([]);
 
@@ -1115,7 +1116,7 @@ describe("process runner", () => {
     await harness.dispatcher.runUntilIdle();
     harness.clock.advance(172_800_000);
     await harness.processes.handleDeadline({
-      payload: { process: "order.orderPayment", aggregateId: "o-1" },
+      payload: { process: "order.orderPayment", aggregateId: "o-1", field: "timeout", at: now() },
     });
     expect((await processStream(harness)).events.map((event) => event.type)).toEqual([
       PROCESS_EVENTS.started,

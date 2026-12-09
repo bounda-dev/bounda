@@ -5,6 +5,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_REDACTED_EVENT } from "../../modules/bounda-events.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
+import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
@@ -837,6 +838,86 @@ describe("handedOutPayload", () => {
     expect(handedOutPayload(parked, { aggregates })).toEqual({
       aggregateType: "customer",
       eventType: "CustomerMoved",
+    });
+  });
+});
+
+// A customer whose onboarding's state held `email`, `contact` since, with `step` beside it.
+const onboardingWith = (
+  upcast: (state: { readonly email: string | null }, context: UpcastContext) => unknown,
+) =>
+  buildAggregates({
+    registry: {
+      aggregates: {
+        customer: {
+          state: { initialState: {} },
+          events: {},
+          commands: {},
+          policies: {},
+          processes: {
+            onboarding: {
+              module: {
+                config: () => ({ startedBy: [] }),
+                state: ({ z, personal, notPersonal }: ProcessStateArgs) =>
+                  z.object({
+                    contact: personal(z.string()).nullable().default(null),
+                    step: notPersonal(z.string()).default("new"),
+                  }),
+              },
+              handlers: {},
+              stateUpcasts: { upcasts: [upcast] },
+            },
+          },
+        },
+      },
+      readModels: {},
+    } as unknown as Registry,
+    ports: {},
+  });
+
+const onboarding = onboardingWith(({ email, ...rest }) => ({ ...rest, contact: email }));
+
+const contactGiven = {
+  aggregateType: "process:customer.onboarding",
+  aggregateId: "o-1",
+  type: PROCESS_EVENTS.handled,
+  id: "e-7",
+};
+
+describe("redaction targets of a process's state", () => {
+  it("are named in the schema version of the state now", () => {
+    const target = { ...contactGiven, fields: ["contact"] };
+    expect(
+      checkRedactionTargets({
+        aggregates: onboarding,
+        processes: { byName: { "customer.onboarding": { personal: contact } } } as never,
+        events: [target],
+      }),
+    ).toEqual([{ ...target, schemaVersion: 2 }]);
+  });
+
+  it("are handed out in the shape of the state this code reads, through its upcasts or the naming a redaction keeps beside them", () => {
+    const recorded = { ...contactGiven, fields: ["email"], schemaVersion: 1 };
+    const now = { ...contactGiven, fields: ["contact"], schemaVersion: 2 };
+    expect(handedOut(onboarding, recorded)).toEqual(now);
+    expect(
+      handedOut(onboarding, { ...recorded, current: { schemaVersion: 2, fields: ["contact"] } }),
+    ).toEqual(now);
+    expect(handedOut(onboarding, now)).toBe(now);
+    const ahead = { ...now, schemaVersion: 3 };
+    expect(handedOut(onboarding, ahead)).toBe(ahead);
+  });
+
+  it("are handed out through upcasts that read the lifecycle event's type, which is never renamed", () => {
+    const typed = onboardingWith(({ email, ...rest }, { type }) => ({
+      ...rest,
+      contact: email,
+      step: type === PROCESS_EVENTS.started ? "new" : "going",
+    }));
+    expect(handedOut(typed, { ...contactGiven, fields: ["email"], schemaVersion: 1 })).toEqual({
+      ...contactGiven,
+      fields: ["contact"],
+      schemaVersion: 2,
     });
   });
 });

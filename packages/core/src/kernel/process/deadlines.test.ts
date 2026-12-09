@@ -359,7 +359,12 @@ describe("process deadlines", () => {
       },
     ]);
     await harness.processes.handleDeadline({
-      payload: { process: "order.reminders", aggregateId: "o-1" },
+      payload: {
+        process: "order.reminders",
+        aggregateId: "o-1",
+        field: "nextReminder",
+        at: at(DAY),
+      },
     });
     expect(calls).toEqual([]);
 

@@ -26,6 +26,22 @@ export const pendingDeadline: PendingDeadlineFunction = (process, instance) =>
     reached: instance.reached,
   });
 
+export interface HeldUnderFormerNameFunction {
+  (
+    process: Pick<ProcessRuntime, "renamedDeadlines">,
+    held: Deadline,
+    deadline: Deadline,
+  ): Deadline | undefined;
+}
+
+// `held`, the deadline an instance's scheduler entry was written with, when it is `deadline` under
+// a name state.upcast.ts renamed: the attempts made on the entry keyed their commands with it.
+export const heldUnderFormerName: HeldUnderFormerNameFunction = (process, held, deadline) =>
+  process.renamedDeadlines.get(held.field) === deadline.field &&
+  Date.parse(held.at) === Date.parse(deadline.at)
+    ? { field: held.field, at: held.at }
+    : undefined;
+
 /**
  * The one scheduler entry each process instance has, set to its earliest pending deadline.
  */
@@ -64,32 +80,48 @@ export const createDeadlineSchedule: CreateDeadlineScheduleFunction = ({
   storage,
   units,
   clock,
-}) => ({
-  stage: async (unit, process, instanceId) => {
-    const dedupeKey = deadlineKey(process.name, instanceId);
-    const instance = await units.over(unit).load(process, instanceId);
-    const next = instance.status === "started" ? pendingDeadline(process, instance) : null;
-    if (next === null) {
-      await unit.scheduler.cancel(dedupeKey);
-      return;
-    }
-    await unit.scheduler.schedule({
-      dedupeKey,
-      command: {
-        type: PROCESS_DEADLINE_COMMAND,
-        aggregateId: instanceId,
-        payload: {
-          process: process.name,
+}) => {
+  // The deadline as the entry holds it, under a name it had before if so: written again unchanged,
+  // the entry keeps its attempts and the name they keyed their commands with.
+  const written = async (
+    unit: UnitOfWork,
+    process: ProcessRuntime,
+    dedupeKey: string,
+    next: Deadline,
+  ): Promise<Deadline> => {
+    if (process.renamedDeadlines.size === 0) return next;
+    const entry = await unit.scheduler.get(dedupeKey);
+    const held = entry?.command.payload as ProcessDeadlinePayload | undefined;
+    return (held === undefined ? undefined : heldUnderFormerName(process, held, next)) ?? next;
+  };
+
+  return {
+    stage: async (unit, process, instanceId) => {
+      const dedupeKey = deadlineKey(process.name, instanceId);
+      const instance = await units.over(unit).load(process, instanceId);
+      const next = instance.status === "started" ? pendingDeadline(process, instance) : null;
+      if (next === null) {
+        await unit.scheduler.cancel(dedupeKey);
+        return;
+      }
+      await unit.scheduler.schedule({
+        dedupeKey,
+        command: {
+          type: PROCESS_DEADLINE_COMMAND,
           aggregateId: instanceId,
-          ...next,
-        } satisfies ProcessDeadlinePayload,
-      },
-      executeAt: new Date(next.at),
-      scheduledAt: clock.now(),
-      context: deadlineContext(process, instanceId, instance, next),
-      keepTimingOfSameCommand: true,
-    });
-  },
-  cancel: (process, instanceId, unit = storage) =>
-    unit.scheduler.cancel(deadlineKey(process, instanceId)),
-});
+          payload: {
+            process: process.name,
+            aggregateId: instanceId,
+            ...(await written(unit, process, dedupeKey, next)),
+          } satisfies ProcessDeadlinePayload,
+        },
+        executeAt: new Date(next.at),
+        scheduledAt: clock.now(),
+        context: deadlineContext(process, instanceId, instance, next),
+        keepTimingOfSameCommand: true,
+      });
+    },
+    cancel: (process, instanceId, unit = storage) =>
+      unit.scheduler.cancel(deadlineKey(process, instanceId)),
+  };
+};

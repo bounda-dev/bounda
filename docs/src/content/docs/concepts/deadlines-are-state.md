@@ -115,6 +115,16 @@ for itself; `ProcessDeadlineReached` is that event, per instance. A Cloudflare D
 a single alarm, and setting it replaces the previous one: one entry per instance at its earliest
 deadline is the same shape, and on Cloudflare the store arms its alarm at the next entry due.
 
+## Renaming a deadline
+
+A deadline is a field of the state, so renaming it is a change to the state's shape, made in the
+process's `state.upcast.ts` as any other: an upcaster renames the field, and `deadlines` maps the
+name it had to the one it has, `{ nextReminder: "followUp" }`, for what the lifecycle events
+recorded under the old one, the deadlines reached and the one a step failed on. The scheduler entry
+needs nothing, since the runtime works out from the state what is due. A deadline reached under
+its old name is not reached again under the new one, and one that failed is retried through its
+new handler ([renaming a deadline](/guides/changing-events/#renaming-a-deadline)).
+
 ## What stays outside
 
 - **Punctuality.** A deadline runs when the worker reaches it after its moment, never before, and

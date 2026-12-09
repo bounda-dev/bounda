@@ -7,6 +7,7 @@ import type { EmptyPayload, PayloadArgs } from "./payload.ts";
 import type { NotPersonalFunction, PersonalFunction, PersonFunction } from "./personal.ts";
 import type { RestrictionBasis } from "./personal-data.ts";
 import type { ReactionForgetFunction } from "./policy.ts";
+import type { Upcasts } from "./upcast.ts";
 
 /**
  * The event modules of every aggregate of the app, keyed by aggregate.
@@ -117,6 +118,14 @@ export type ProcessDeadlineFields<Module> = Module extends {
   : never;
 
 /**
+ * The `deadlines` of a process's `state.upcast.ts`: each name a `deadline()` field of its state had
+ * before, to the field it is now. A target that is no `deadline()` of the state does not compile.
+ */
+export type ProcessRenamedDeadlines<Module> = Readonly<
+  Record<string, ProcessDeadlineFields<Module>>
+>;
+
+/**
  * A deadline field of a process module by name. A name that is not a `deadline()` of its `state`
  * does not compile: what the `+types` of an `at-<field>.ts` checks its file name with.
  */
@@ -152,12 +161,20 @@ export interface ProcessHandlerModule {
   readonly handler: (args: never) => unknown;
 }
 
+// A process's `state.upcast.ts`: its state's upcasters, oldest first, and each name a deadline of
+// the state had before to the one it is now.
+export interface ProcessStateUpcastsModule {
+  readonly upcasts: Upcasts<unknown>;
+  readonly deadlines?: Readonly<Record<string, string>>;
+}
+
 export interface ProcessEntry {
   readonly module: ProcessModule;
   // By the event's aggregate, then its camelCase name: `handlers.payment.paymentFailed`.
   readonly handlers: Readonly<Record<string, Readonly<Record<string, ProcessHandlerModule>>>>;
   // By field, with `timeout` for `at-timeout.ts`.
   readonly deadlines?: Readonly<Record<string, ProcessHandlerModule>>;
+  readonly stateUpcasts?: ProcessStateUpcastsModule;
 }
 
 /**
@@ -168,6 +185,18 @@ export type ProcessStateOf<Module> = Module extends {
 }
   ? Schema extends z.ZodType
     ? z.output<Schema>
+    : never
+  : EmptyPayload;
+
+/**
+ * What a process's `state` schema takes: its input, before defaults fill it, which the last upcast
+ * of its `state.upcast.ts` returns. Empty when it declares no state.
+ */
+export type ProcessStateInputOf<Module> = Module extends {
+  readonly state: (args: never) => infer Schema;
+}
+  ? Schema extends z.ZodType
+    ? z.input<Schema>
     : never
   : EmptyPayload;
 

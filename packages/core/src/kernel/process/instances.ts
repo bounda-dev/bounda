@@ -12,6 +12,7 @@ import {
   foldProcess,
   type LifecycleEntry,
   type ParkedEvent,
+  PROCESS_STATE_TYPES,
   type ProcessInstance,
   processAggregateType,
 } from "./lifecycle.ts";
@@ -79,6 +80,7 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
     const folded = foldProcess({
       initialState: process.initialState,
       deadlineFields: process.deadlineFields,
+      renamedDeadlines: process.renamedDeadlines,
       events,
     });
     const instance: Viewed = {
@@ -115,7 +117,13 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
         type: entry.type,
         payload: entry.payload,
         timestamp: clock.now().toISOString(),
-        metadata: { ...entry.context, schemaVersion: RUNTIME_SCHEMA_VERSION, system: true },
+        metadata: {
+          ...entry.context,
+          schemaVersion: PROCESS_STATE_TYPES.has(entry.type)
+            ? process.stateVersion
+            : RUNTIME_SCHEMA_VERSION,
+          system: true,
+        },
         person: null,
       })),
     });
