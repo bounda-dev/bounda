@@ -116,7 +116,31 @@ const renamed = app({
   },
 });
 
+// After: `NotifyCustomer` labels the reminder with the address and, when the reminder held one, a
+// backup another customer's address gave, which it takes as declared: not personal.
+const labelled = app({
+  notifyCustomer: {
+    ...remind(({ z, personal, notPersonal }) => ({
+      name: personal(z.string()),
+      email: personal(z.string()),
+      label: notPersonal(z.string()),
+    })),
+    upcasts: {
+      formerly: ["RemindCustomer"],
+      upcasts: [
+        ({ customerId, name, mail, backup }: Record<string, string>) => ({
+          customerId,
+          name,
+          email: mail,
+          label: `${mail} or ${backup ?? "nobody"}`,
+        }),
+      ],
+    },
+  },
+});
+
 const ADA = { customerId: "c-1", email: "ada@example.com" };
+const BOB = { customerId: "c-2", email: "bob@example.com" };
 const REMINDER = { customerId: "c-1", name: "Ada", mail: "ada@example.com" };
 const NOTIFIED = `NotifyCustomer:${JSON.stringify({ customerId: "c-1", name: "Ada", email: ADA.email })}`;
 
@@ -204,6 +228,41 @@ const remindAda = async (store: Store, registry: Registry): Promise<void> => {
   await send(app, "remindCustomer", REMINDER, { delay: "1d" });
   await app.runUntilIdle();
   await app.stop();
+};
+
+// Ada's reminder and its letter as an older version could store them: with a `backup`, Bob's
+// address, sealed for him as a process's state handed it over, and naming him among their persons.
+const remindAdaWithBob = async (store: Store): Promise<void> => {
+  await remindAda(store, sealed);
+  const { app } = await start(store, sealed);
+  await send(app, "registerCustomer", BOB);
+  await send(
+    app,
+    "remindCustomer",
+    { customerId: "c-2", name: "Bob", mail: BOB.email },
+    { delay: "1d" },
+  );
+  await app.stop();
+  const storage = await store.open().createStorage();
+  const entries = await storage.scheduler.list();
+  const bob = entries.find(({ command }) => command.aggregateId === "c-2");
+  const ada = entries.find(({ command }) => command.aggregateId === "c-1");
+  const [letter] = await storage.deadLetterStore.list();
+  const backup = ((bob?.command.payload ?? {}) as Record<string, unknown>).mail;
+  await storage.scheduler.cancel(bob?.dedupeKey ?? "");
+  const persons = [...(ada?.persons ?? []), ...(bob?.persons ?? [])];
+  await storage.scheduler.reseal({
+    dedupeKey: ada?.dedupeKey ?? "",
+    from: ada?.command.payload,
+    payload: { ...(ada?.command.payload as object), backup },
+    persons,
+  });
+  await storage.deadLetterStore.reseal(letter?.id ?? "", {
+    person: letter?.person ?? null,
+    errorMessage: letter?.errorMessage ?? "",
+    payload: { ...(letter?.payload as object), backup },
+    persons: [...(letter?.persons ?? []), ...(bob?.persons ?? [])],
+  });
 };
 
 const storedOf = async (store: Store) => {
@@ -323,6 +382,61 @@ describe.each([
     expect(reminders).toEqual([]);
     expect(await storage.deadLetterStore.list()).toEqual([]);
   });
+
+  it("judges a field the values of two persons feed as either one's, and leaves its command as stored", async () => {
+    const store = storeOf();
+    await remindAdaWithBob(store);
+    const before = await storedOf(store);
+
+    const { app } = await start(store, labelled);
+    await app.runUntilIdle();
+    expect(await storedOf(store)).toEqual(before);
+    const exported = await app.exportPersonalData("c-2", { includeWithheld: true });
+    for (const held of [...exported.scheduledCommands, ...exported.deadLetters]) {
+      expect(held).toMatchObject({
+        data: { label: "ada@example.com or bob@example.com" },
+        categories: { label: "contact" },
+      });
+    }
+    expect(exported.scheduledCommands).toHaveLength(1);
+    expect(exported.deadLetters).toHaveLength(1);
+
+    const storage = await store.open().createStorage();
+    const [registered] = await storage.eventStore.readByPerson({
+      person: "c-2",
+      afterPosition: 0,
+      limit: 10,
+    });
+    await app.redact("c-2", {
+      events: [
+        {
+          aggregateType: "customer",
+          aggregateId: registered?.aggregateId ?? "",
+          type: "CustomerRegistered",
+          id: registered?.id ?? "",
+          fields: ["email"],
+        },
+      ],
+    } as never);
+    expect(
+      (await storage.scheduler.list()).filter(({ command }) => command.type === "RemindCustomer"),
+    ).toEqual([]);
+    expect(await storage.deadLetterStore.list()).toEqual([]);
+  });
+
+  it.each(["c-1", "c-2"])(
+    "drops a command a field of whose current shape two persons feed when %s is forgotten",
+    async (person) => {
+      const store = storeOf();
+      await remindAdaWithBob(store);
+
+      const { app } = await start(store, labelled);
+      await app.forget(person);
+      const storage = await store.open().createStorage();
+      expect(await storage.scheduler.list()).toEqual([]);
+      expect(await storage.deadLetterStore.list()).toEqual([]);
+    },
+  );
 
   it("keeps the letters of a renamed command as the letters of a command the app runs", async () => {
     const store = storeOf();

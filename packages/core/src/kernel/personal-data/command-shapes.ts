@@ -13,6 +13,9 @@ export interface CommandAsHeldArgs {
   // As `openCommandPayload` opened it, with the envelopes it held.
   readonly payload: unknown;
   readonly envelopes: Envelopes;
+  // The person a read judges the payload for: a field the values of several persons feed stands
+  // for them, with their envelope.
+  readonly person?: string;
 }
 
 // What of a stored command's payload holds personal data, judged in the shape the command takes
@@ -22,6 +25,8 @@ export interface CommandAsHeld {
   readonly payload: unknown;
   // By the field of `payload` each envelope's value feeds.
   readonly envelopes: Envelopes;
+  // The fields of `payload` the values of more than one person feed.
+  readonly shared: readonly string[];
   readonly marks: PersonalMarks | null;
 }
 
@@ -47,26 +52,34 @@ const everyField = (
 });
 
 // The fields of the current shape each envelope's value feeds, every field where the upcasts cannot
-// tell; a field fed by the stored one of its own name keeps that one's envelope.
+// tell. A field several feed stands for the person judged, with their envelope, if one is theirs;
+// otherwise for the stored one of its own name, or else the first.
 const envelopesFed = (
   shape: OlderShape,
   payload: Readonly<Record<string, unknown>>,
   current: Readonly<Record<string, unknown>>,
   envelopes: Envelopes,
-): Envelopes => {
-  const feeds = Object.entries(envelopes).map(([field, enveloped]) => ({
-    field,
-    enveloped,
-    fed: fedBy({ shape, payload, at: 0, field }) ?? Object.keys(current),
-  }));
+  person: string | undefined,
+): { readonly envelopes: Envelopes; readonly shared: readonly string[] } => {
+  const feeding = new Map<
+    string,
+    { readonly from: string; readonly enveloped: EnvelopedField }[]
+  >();
+  for (const [from, enveloped] of Object.entries(envelopes)) {
+    for (const field of fedBy({ shape, payload, at: 0, field: from }) ?? Object.keys(current)) {
+      feeding.set(field, [...(feeding.get(field) ?? []), { from, enveloped }]);
+    }
+  }
   const fed: Record<string, EnvelopedField> = {};
-  for (const { field, enveloped, fed: into } of feeds) {
-    if (into.includes(field)) fed[field] = enveloped;
+  const shared: string[] = [];
+  for (const [field, feeds] of feeding) {
+    const theirs = feeds.filter(({ enveloped }) => enveloped.person === person);
+    const among = theirs.length > 0 ? theirs : feeds;
+    const chosen = among.find(({ from }) => from === field) ?? among[0];
+    if (chosen !== undefined) fed[field] = chosen.enveloped;
+    if (new Set(feeds.map(({ enveloped }) => enveloped.person)).size > 1) shared.push(field);
   }
-  for (const { enveloped, fed: into } of feeds) {
-    for (const field of into) fed[field] ??= enveloped;
-  }
-  return fed;
+  return { envelopes: fed, shared };
 };
 
 /**
@@ -75,25 +88,33 @@ const envelopesFed = (
  * its value feeds there. As stored for a command this code does not declare; as stored, every field
  * taken as personal, when its upcasts throw or newer code wrote it.
  */
-export const commandAsHeld: CommandAsHeldFunction = ({ of, stored, payload, envelopes }) => {
-  if (of === undefined) return { payload, envelopes, marks: null };
+export const commandAsHeld: CommandAsHeldFunction = ({
+  of,
+  stored,
+  payload,
+  envelopes,
+  person,
+}) => {
+  if (of === undefined) return { payload, envelopes, shared: [], marks: null };
   const { upcasts, schemaVersion: known, personal: marks } = of.command;
   const { type, aggregateId, timestamp, schemaVersion } = stored;
-  if (schemaVersion === known) return { payload, envelopes, marks };
+  if (schemaVersion === known) return { payload, envelopes, shared: [], marks };
   if (schemaVersion < known) {
     let current: unknown;
     try {
       current = upcastCommand({ of, stored, payload });
     } catch {
-      return { payload, envelopes, marks: everyField(marks, payload, envelopes) };
+      return { payload, envelopes, shared: [], marks: everyField(marks, payload, envelopes) };
     }
-    if (!isRecord(payload) || !isRecord(current)) return { payload: current, envelopes: {}, marks };
+    if (!isRecord(payload) || !isRecord(current)) {
+      return { payload: current, envelopes: {}, shared: [], marks };
+    }
     const shape = olderShapeThrough<CommandUpcastContext>(upcasts.slice(schemaVersion - 1), {
       type,
       aggregateId,
       timestamp,
     });
-    return { payload: current, envelopes: envelopesFed(shape, payload, current, envelopes), marks };
+    return { payload: current, ...envelopesFed(shape, payload, current, envelopes, person), marks };
   }
-  return { payload, envelopes, marks: everyField(marks, payload, envelopes) };
+  return { payload, envelopes, shared: [], marks: everyField(marks, payload, envelopes) };
 };

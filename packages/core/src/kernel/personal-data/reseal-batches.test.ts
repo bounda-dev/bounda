@@ -76,6 +76,16 @@ const commands = {
       upcasts: [({ mail, ...rest }: { mail: string }) => ({ ...rest, email: mail })],
     },
   },
+  JoinCustomers: {
+    command: {
+      personal: { person: null, fields: ["email"], categories: {} },
+      schemaVersion: 2,
+      schema: null,
+      upcasts: [
+        ({ mail, backup }: { mail: string; backup: string }) => ({ email: `${mail} or ${backup}` }),
+      ],
+    },
+  },
   NameCustomer: marked({ person: null, fields: ["nickname"], categories: { nickname: "profile" } }),
   ShipOrder: marked({ person: "customerId", fields: ["address"], categories: {} }),
 };
@@ -1242,6 +1252,57 @@ describe("resealing dead letters", () => {
           error: new Error("cannot read it"),
         },
       ],
+    ]);
+  });
+
+  it("leaves as stored, counting it left with a warning, a command or its letter a field of whose current shape the values of several persons feed", async () => {
+    const warnings: unknown[] = [];
+    const { storage, reseal } = await setup(true, null, {
+      ...silentLogger,
+      warn: (message, fields) => warnings.push([message, fields]),
+    });
+    const sealedFor = async (person: string, value: string) => {
+      const key = await storage.personalKeys.add(person, "default", await newStoredKey());
+      return seal({ key: await openedKey(key), person, category: "default", value });
+    };
+    const payload = {
+      mail: await sealedFor("c-1", "ada@x.com"),
+      backup: await sealedFor("c-2", "bob@x.com"),
+    };
+    await storage.scheduler.schedule({
+      dedupeKey: "a",
+      command: { type: "JoinCustomers", aggregateId: "c-1", payload },
+      executeAt: new Date("2026-02-01T00:00:00.000Z"),
+      scheduledAt: new Date("2026-02-01T00:00:00.000Z"),
+      schemaVersion: 1,
+      context: { correlationId: "c", causationId: "c", depth: 0 },
+    });
+    await storage.deadLetterStore.add(
+      letter("l", {
+        kind: "scheduled",
+        handler: "JoinCustomers",
+        eventType: "JoinCustomers",
+        eventId: "command:l",
+        person: "c-1",
+        payload,
+        schemaVersion: 1,
+      }),
+    );
+    const entries = await storage.scheduler.list();
+    const letters = await storage.deadLetterStore.list();
+
+    expect(await reseal.commands(entries, true)).toMatchObject({ resealed: 0, left: 1 });
+    expect(await reseal.letters(letters, started, NO_STORED_MARKS, true)).toMatchObject({
+      resealed: 0,
+      left: 1,
+    });
+    expect(await storage.scheduler.list()).toEqual(entries);
+    expect(await storage.deadLetterStore.list()).toEqual(letters);
+    const shared =
+      "a scheduled command stored in an older shape stays as stored, the values of several persons feeding a field of its current shape; it runs as stored";
+    expect(warnings).toEqual([
+      [shared, { dedupeKey: "a", command: "JoinCustomers", schemaVersion: 1, shared: ["email"] }],
+      [shared, { letterId: "l", command: "JoinCustomers", schemaVersion: 1, shared: ["email"] }],
     ]);
   });
 

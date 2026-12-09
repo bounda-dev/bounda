@@ -20,6 +20,7 @@ import type { AtRestSealer } from "./at-rest.ts";
 import {
   type CommandRewrite,
   type CommandRewritePlan,
+  type LeftCommand,
   planCommandRewrite,
   rewriteCommand,
 } from "./command-rewrite.ts";
@@ -90,7 +91,7 @@ export interface ResealBatches {
   /**
    * The same for the payloads of scheduled commands; with `rewrite`, first writes in its current
    * shape, sealed, each one of a marked command stored in an older one, as `planCommandRewrite`
-   * says, and leaves it, counted as left, when the command's upcasts throw. Without it, and for one
+   * says, and leaves it, counted as left, when it says the command stays as stored. Without it, and for one
    * newer code stored, an entry in another shape than its command's is left as it is.
    */
   commands(entries: readonly ScheduledCommand[], rewrite: boolean): Promise<Sealed>;
@@ -455,11 +456,18 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     return planCommandRewrite({ of, stored, payload, opened });
   };
 
-  const warnLeft = (fields: Readonly<Record<string, unknown>>, error: unknown): void => {
-    logger.warn(
-      "a scheduled command stored in an older shape stays as stored, its upcasts throwing; it fails when it runs",
-      { ...fields, error },
-    );
+  const warnLeft = (fields: Readonly<Record<string, unknown>>, left: LeftCommand): void => {
+    if (left.left === "throws") {
+      logger.warn(
+        "a scheduled command stored in an older shape stays as stored, its upcasts throwing; it fails when it runs",
+        { ...fields, error: left.error },
+      );
+    } else {
+      logger.warn(
+        "a scheduled command stored in an older shape stays as stored, the values of several persons feeding a field of its current shape; it runs as stored",
+        { ...fields, shared: left.fields },
+      );
+    }
   };
 
   const commands = async (
@@ -480,7 +488,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         left += 1;
         warnLeft(
           { dedupeKey: entry.dedupeKey, command: stored.type, schemaVersion: stored.schemaVersion },
-          rewritten.left,
+          rewritten,
         );
       } else if (rewritten !== null && rewritten !== "other") {
         rewrites.push({
@@ -622,7 +630,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     marked: AggregatesRuntime,
     keyOf: KeyOfFunction,
     rewrite: boolean,
-  ): Promise<LetterPlan | "unsealable" | { readonly left: unknown } | null> => {
+  ): Promise<LetterPlan | "unsealable" | LeftCommand | null> => {
     const stored = letterCommandOf(letter);
     const rewritten =
       letter.kind === "scheduled"
@@ -761,7 +769,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
             command: letter.eventType,
             schemaVersion: letter.schemaVersion ?? 1,
           },
-          plan.left,
+          plan,
         );
       } else if (plan !== null) {
         owned.push({

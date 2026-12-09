@@ -408,7 +408,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       ): Promise<{ readonly type: string; readonly data: Marked }> => {
         const of = await storedCommands.of(stored);
         const opened = await openCommandPayload({ payload, keys: storage.personalKeys, keyOf });
-        const held = commandAsHeld({ of, stored, ...opened });
+        const held = commandAsHeld({ of, stored, ...opened, person: personId });
         return {
           type: of?.command.type ?? stored.type,
           data: heldFields(held.marks, held.payload, held.envelopes, personId),

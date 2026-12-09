@@ -138,6 +138,29 @@ describe("planCommandRewrite", () => {
     });
   });
 
+  it("leaves as stored a payload a field of whose current shape the values of several persons feed", () => {
+    const joining = commandOf([
+      ({ mail, backup, ...rest }: { mail: unknown; backup: unknown }) => ({
+        ...rest,
+        email: `${mail} or ${backup}`,
+      }),
+    ]);
+    expect(
+      planCommandRewrite({
+        of: joining,
+        stored,
+        payload: { customerId: "c-1", mail: ADA, backup: testSealedValue("c-2", "2") },
+        opened: opened(
+          { customerId: "c-1", mail: "ada@example.com", backup: "bob@example.com" },
+          {
+            mail: { person: "c-1", category: "contact" },
+            backup: { person: "c-2", category: "contact" },
+          },
+        ),
+      }),
+    ).toEqual({ left: "shared", fields: ["email"] });
+  });
+
   it("reseals a value its upcasts pass along sealed but change once it is opened", () => {
     const trimming = commandOf([
       ({ mail, ...rest }: { mail: unknown }) => ({
@@ -196,7 +219,8 @@ describe("planCommandRewrite", () => {
     ]);
     const payload = { customerId: "c-1", mail: "ada@example.com" };
     expect(planCommandRewrite({ of: throwing, stored, payload, opened: opened(payload) })).toEqual({
-      left: error,
+      left: "throws",
+      error,
     });
     expect(
       planCommandRewrite({

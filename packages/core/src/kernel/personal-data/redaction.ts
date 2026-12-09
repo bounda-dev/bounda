@@ -1156,7 +1156,12 @@ const heldOpened = async (
   payload: unknown,
 ): Promise<{ readonly payload: unknown; readonly fields: readonly string[] }> => {
   const opened = await openCommandPayload({ payload, keys, keyOf });
-  const held = commandAsHeld({ of: aggregates.commandLineage.get(stored.type), stored, ...opened });
+  const held = commandAsHeld({
+    of: aggregates.commandLineage.get(stored.type),
+    stored,
+    ...opened,
+    person: personId,
+  });
   return {
     payload: held.payload,
     fields: heldCommandFields({ ...held, person: personId }),

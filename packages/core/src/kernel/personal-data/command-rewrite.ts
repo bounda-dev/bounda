@@ -40,10 +40,18 @@ export interface CommandRewrite {
 }
 
 /**
- * `left` when the command's upcasts throw: it stays as stored. `unsealable` when a value to seal
- * names no person; `null` when nothing is left in the clear that its marks name now.
+ * Why a command stays as stored: its upcasts throw, or the values of several persons feed a field
+ * of its current shape, which no one person's key may seal.
  */
-export type CommandRewritePlan = CommandRewrite | { readonly left: unknown } | "unsealable" | null;
+export type LeftCommand =
+  | { readonly left: "throws"; readonly error: unknown }
+  | { readonly left: "shared"; readonly fields: readonly string[] };
+
+/**
+ * `unsealable` when a value to seal names no person; `null` when nothing is left in the clear that
+ * its marks name now.
+ */
+export type CommandRewritePlan = CommandRewrite | LeftCommand | "unsealable" | null;
 
 export interface PlanCommandRewriteFunction {
   (args: PlanCommandRewriteArgs): CommandRewritePlan;
@@ -92,16 +100,17 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
   try {
     current = upcastCommand({ of, stored, payload: opened.payload });
   } catch (error) {
-    return { left: error };
+    return { left: "throws", error };
   }
   if (!isRecord(current)) return null;
   const kept = passedAlong(args, opened.payload, current);
-  const { envelopes } = commandAsHeld({
+  const { envelopes, shared } = commandAsHeld({
     of,
     stored,
     payload: opened.payload,
     envelopes: opened.envelopes,
   });
+  if (shared.length > 0) return { left: "shared", fields: shared };
   const named = marks.person === null ? stored.aggregateId : personNamedBy(current[marks.person]);
   const undeclared = undeclaredIn(of.command.schema, current);
   const sealing: Sealing[] = [];

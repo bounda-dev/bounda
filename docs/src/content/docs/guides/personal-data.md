@@ -496,7 +496,8 @@ A command stored under a former name or in an older shape, which its
 [upcasters](/guides/changing-events/#scheduled-commands) bring up to date when it runs, is judged
 in the shape it takes now wherever its personal data counts: its upcasters run over its payload,
 opened, and its person's data is what the command's `payload` marks now, with every field a value
-sealed for a person feeds, under the category that value's envelope names. So a
+sealed for a person feeds, under the category that value's envelope names, a field the values of
+several persons feed counting as each one's. So a
 [person's export](#exporting-a-persons-data) and a tenant's hand it out under its current name and
 in its current shape, a [redaction](#correcting-a-persons-data) cancels it, or removes its letter,
 when a field so judged holds the old value, and the [backfill](#marking-a-field-later) rewrites it
@@ -647,7 +648,11 @@ payload in the command's current shape, sealed, each value under the person it w
 else the one its current shape names, at the command's schema version, under the name it was stored
 under. One whose upcasters throw stays as it was stored, and the worker logs `a scheduled command
 stored in an older shape stays as stored, its upcasts throwing; it fails when it runs`: in the
-scheduler, it ends in a dead letter when it comes due. While an instance on other marks renews its
+scheduler, it ends in a dead letter when it comes due. One with a field of its current shape that
+the values of several persons feed stays as it was stored too, since no one person's key may seal
+that field, and the worker logs `a scheduled command stored in an older shape stays as stored, the
+values of several persons feeding a field of its current shape; it runs as stored`: its upcasters
+bring it up to date when it runs, as before. While an instance on other marks renews its
 lease, as one still running the previous code in a rolling deploy, which may not know the current
 version, events are left in their stored shape and sealed as their marks say, scheduled commands and
 dead letters in an older version are left as they are, and the walk goes back to the first it left
