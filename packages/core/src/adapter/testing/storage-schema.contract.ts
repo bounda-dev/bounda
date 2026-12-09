@@ -84,8 +84,8 @@ const FORGET_LEDGER_LATEST = 16;
 
 // PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 18,
-  postgresql: 19,
+  sqlite: 19,
+  postgresql: 20,
 };
 
 // The storage migration that adds the counts of forgotten persons by recipient, and the one after,
@@ -122,6 +122,11 @@ const LINEAGE: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = 
 const COMMAND_VERSIONS: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
   sqlite: 18,
   postgresql: 19,
+};
+// The one that keys each restriction by the change that made it.
+const RESTRICTIONS_BY_CHANGE: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
+  sqlite: 19,
+  postgresql: 20,
 };
 
 const latestOf = (dialect: StorageSchemaContractArgs["dialect"]) => [
@@ -415,6 +420,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           ground: "objection-pending",
           categories: null,
           since: new Date("2026-01-01T00:00:00.000Z"),
+          by: "r-1",
         });
         await storage.eventStore.append({
           aggregateType: "bounda",
@@ -450,7 +456,12 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       );
       await opened(target.adapter, async (storage) => {
         expect(await storage.persons.restrictions("c-1")).toEqual([
-          { ground: "accuracy-contested", category: null, since: "2026-01-01T00:00:00.000Z" },
+          {
+            ground: "accuracy-contested",
+            category: null,
+            since: "2026-01-01T00:00:00.000Z",
+            by: "",
+          },
         ]);
         const events = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
         expect(events.map(({ payload }) => payload)).toEqual([
@@ -823,6 +834,66 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       );
     });
 
+    it("keys each restriction, at its own version, by the change that made it, none for those made before", async () => {
+      const target = await create();
+      await opened(target.adapter, async (storage) => {
+        await storage.persons.restrict("c-1", {
+          ground: "legal-claims",
+          categories: null,
+          since: new Date("2026-01-01T00:00:00.000Z"),
+          by: "r-1",
+        });
+      });
+      const shape = await shapeOf(target, dialect);
+      const table = `"${storageTableNameFor({ prefix: target.prefix, table: "restrictions" })}"`;
+      // As the version before left the table.
+      await target.execute(`DROP TABLE ${table}`);
+      await target.execute(
+        `CREATE TABLE ${table} ("person" TEXT NOT NULL, "ground" TEXT NOT NULL, "category" TEXT NOT NULL, "since" TEXT NOT NULL, PRIMARY KEY ("person", "ground", "category"))${dialect === "sqlite" ? " WITHOUT ROWID" : ""}`,
+      );
+      await target.execute(
+        `INSERT INTO ${table} ("person", "ground", "category", "since") VALUES ('c-1', 'objection-pending', 'marketing', '2026-01-01T00:00:00.000Z'), ('c-1', 'legal-claims', '', '2026-01-02T00:00:00.000Z')`,
+      );
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${RESTRICTIONS_BY_CHANGE[dialect]}`,
+      );
+      await opened(target.adapter, async (storage) => {
+        expect(
+          await storage.persons.restrict("c-1", {
+            ground: "objection-pending",
+            categories: ["marketing", "profile"],
+            since: new Date("2026-01-03T00:00:00.000Z"),
+            by: "r-2",
+          }),
+        ).toBe(true);
+        expect(await storage.persons.restrictions("c-1")).toEqual([
+          {
+            ground: "objection-pending",
+            category: "marketing",
+            since: "2026-01-01T00:00:00.000Z",
+            by: "",
+          },
+          { ground: "legal-claims", category: null, since: "2026-01-02T00:00:00.000Z", by: "" },
+          {
+            ground: "objection-pending",
+            category: "marketing",
+            since: "2026-01-03T00:00:00.000Z",
+            by: "r-2",
+          },
+          {
+            ground: "objection-pending",
+            category: "profile",
+            since: "2026-01-03T00:00:00.000Z",
+            by: "r-2",
+          },
+        ]);
+      });
+      expect(await shapeOf(target, dialect)).toEqual(shape);
+      expect((await versionsOf(target)).map(({ scope, version }) => ({ scope, version }))).toEqual(
+        latestOf(dialect),
+      );
+    });
+
     it("records in the catalogue, at the version that marks openings, every category the runtime's events, restrictions, disclosures, declared recipients and forgotten counts name", async () => {
       const target = await create();
       const runtime = (aggregateId: string, type: string, payload: unknown) => ({
@@ -863,11 +934,13 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           ground: "accuracy-contested",
           categories: ["restricted"],
           since,
+          by: "r-2",
         });
         await storage.persons.restrict("c-2", {
           ground: "accuracy-contested",
           categories: null,
           since,
+          by: "r-3",
         });
         const recipient = {
           port: "crm",

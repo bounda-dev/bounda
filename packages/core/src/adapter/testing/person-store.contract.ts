@@ -33,38 +33,83 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
       expect(await store.get("c-1")).toBeNull();
     });
 
-    it("lists a person's rows oldest first, then by ground and category, the oldest their restrictedSince", async () => {
+    it("lists a person's rows oldest first, then by ground, category and change, the oldest their restrictedSince", async () => {
       await store.restrict("c-1", {
         ground: "objection-pending",
         categories: ["marketing", "invoices"],
         since: later,
+        by: "r-1",
       });
-      await store.restrict("c-1", { ground: "legal-claims", categories: null, since: later });
-      await store.restrict("c-1", { ground: "accuracy-contested", categories: ["profile"], since });
+      await store.restrict("c-1", {
+        ground: "legal-claims",
+        categories: null,
+        since: later,
+        by: "r-2",
+      });
+      await store.restrict("c-1", {
+        ground: "accuracy-contested",
+        categories: ["profile"],
+        since,
+        by: "r-3",
+      });
+      await store.restrict("c-1", {
+        ground: "objection-pending",
+        categories: ["profile", "invoices"],
+        since: later,
+        by: "r-0",
+      });
       expect(await store.restrictions("c-1")).toEqual([
-        { ground: "accuracy-contested", category: "profile", since: since.toISOString() },
-        { ground: "legal-claims", category: null, since: later.toISOString() },
-        { ground: "objection-pending", category: "invoices", since: later.toISOString() },
-        { ground: "objection-pending", category: "marketing", since: later.toISOString() },
+        {
+          ground: "accuracy-contested",
+          category: "profile",
+          since: since.toISOString(),
+          by: "r-3",
+        },
+        { ground: "legal-claims", category: null, since: later.toISOString(), by: "r-2" },
+        {
+          ground: "objection-pending",
+          category: "invoices",
+          since: later.toISOString(),
+          by: "r-0",
+        },
+        {
+          ground: "objection-pending",
+          category: "invoices",
+          since: later.toISOString(),
+          by: "r-1",
+        },
+        {
+          ground: "objection-pending",
+          category: "marketing",
+          since: later.toISOString(),
+          by: "r-1",
+        },
+        { ground: "objection-pending", category: "profile", since: later.toISOString(), by: "r-0" },
       ]);
       expect((await store.get("c-1"))?.restrictedSince).toBe(since.toISOString());
       expect(await store.unrestrict("c-1", { categories: ["contact"] })).toEqual([]);
-      expect(await store.restrictions("c-1")).toHaveLength(4);
+      expect(await store.restrictions("c-1")).toHaveLength(6);
     });
 
     it("restricts a person once, keeping the first moment, and tells the second time apart", async () => {
       expect(
-        await store.restrict("c-1", { ground: "accuracy-contested", categories: null, since }),
+        await store.restrict("c-1", {
+          ground: "accuracy-contested",
+          categories: null,
+          since,
+          by: "r-1",
+        }),
       ).toBe(true);
       expect(
         await store.restrict("c-1", {
           ground: "accuracy-contested",
           categories: null,
           since: later,
+          by: "r-2",
         }),
       ).toBe(false);
       expect(await store.restrictions("c-1")).toEqual([
-        { ground: "accuracy-contested", category: null, since: since.toISOString() },
+        { ground: "accuracy-contested", category: null, since: since.toISOString(), by: "r-1" },
       ]);
       expect(await store.get("c-1")).toEqual({
         person: "c-1",
@@ -78,7 +123,12 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
     });
 
     it("lifts a restriction once, keeps the row, and restricts the person again from a new moment", async () => {
-      await store.restrict("c-1", { ground: "accuracy-contested", categories: null, since: since });
+      await store.restrict("c-1", {
+        ground: "accuracy-contested",
+        categories: null,
+        since: since,
+        by: "r-1",
+      });
       expect(await store.unrestrict("c-1", { categories: null })).toEqual(["accuracy-contested"]);
       expect(await store.unrestrict("c-1", { categories: null })).toEqual([]);
       expect(await store.get("c-1")).toMatchObject({ person: "c-1", restrictedSince: null });
@@ -87,6 +137,7 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
           ground: "accuracy-contested",
           categories: null,
           since: later,
+          by: "r-2",
         }),
       ).toBe(true);
       expect(await store.get("c-1")).toMatchObject({
@@ -95,12 +146,13 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
       });
     });
 
-    it("restricts categories on a ground, each once, and the person as a whole on it instead of them", async () => {
+    it("restricts categories on a ground, each once, and the person as a whole on it over them, lifted with it", async () => {
       expect(
         await store.restrict("c-1", {
           ground: "objection-pending",
           categories: ["marketing", "profile"],
           since,
+          by: "r-1",
         }),
       ).toBe(true);
       expect(
@@ -108,6 +160,7 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
           ground: "objection-pending",
           categories: ["profile"],
           since: later,
+          by: "r-2",
         }),
       ).toBe(false);
       expect(
@@ -115,12 +168,18 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
           ground: "legal-claims",
           categories: ["invoices"],
           since: later,
+          by: "r-3",
         }),
       ).toBe(true);
       expect(await store.restrictions("c-1")).toEqual([
-        { ground: "objection-pending", category: "marketing", since: since.toISOString() },
-        { ground: "objection-pending", category: "profile", since: since.toISOString() },
-        { ground: "legal-claims", category: "invoices", since: later.toISOString() },
+        {
+          ground: "objection-pending",
+          category: "marketing",
+          since: since.toISOString(),
+          by: "r-1",
+        },
+        { ground: "objection-pending", category: "profile", since: since.toISOString(), by: "r-1" },
+        { ground: "legal-claims", category: "invoices", since: later.toISOString(), by: "r-3" },
       ]);
       expect(await store.get("c-1")).toMatchObject({ restrictedSince: since.toISOString() });
       expect(
@@ -128,6 +187,7 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
           ground: "objection-pending",
           categories: null,
           since: latest,
+          by: "r-4",
         }),
       ).toBe(true);
       expect(
@@ -135,11 +195,26 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
           ground: "objection-pending",
           categories: ["contact"],
           since: latest,
+          by: "r-5",
         }),
       ).toBe(false);
       expect(await store.restrictions("c-1")).toEqual([
-        { ground: "legal-claims", category: "invoices", since: later.toISOString() },
-        { ground: "objection-pending", category: null, since: latest.toISOString() },
+        {
+          ground: "objection-pending",
+          category: "marketing",
+          since: since.toISOString(),
+          by: "r-1",
+        },
+        { ground: "objection-pending", category: "profile", since: since.toISOString(), by: "r-1" },
+        { ground: "legal-claims", category: "invoices", since: later.toISOString(), by: "r-3" },
+        { ground: "objection-pending", category: null, since: latest.toISOString(), by: "r-4" },
+      ]);
+      expect(await store.get("c-1")).toMatchObject({ restrictedSince: since.toISOString() });
+      expect(
+        await store.unrestrict("c-1", { ground: "objection-pending", categories: null }),
+      ).toEqual(["objection-pending"]);
+      expect(await store.restrictions("c-1")).toEqual([
+        { ground: "legal-claims", category: "invoices", since: later.toISOString(), by: "r-3" },
       ]);
       expect(await store.get("c-1")).toMatchObject({ restrictedSince: later.toISOString() });
     });
@@ -149,8 +224,14 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
         ground: "accuracy-contested",
         categories: ["marketing", "profile"],
         since,
+        by: "r-1",
       });
-      await store.restrict("c-1", { ground: "legal-claims", categories: null, since: later });
+      await store.restrict("c-1", {
+        ground: "legal-claims",
+        categories: null,
+        since: later,
+        by: "r-2",
+      });
       expect(
         await store.unrestrict("c-1", { ground: "objection-pending", categories: null }),
       ).toEqual([]);
@@ -158,8 +239,13 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
         "accuracy-contested",
       ]);
       expect(await store.restrictions("c-1")).toEqual([
-        { ground: "accuracy-contested", category: "marketing", since: since.toISOString() },
-        { ground: "legal-claims", category: null, since: later.toISOString() },
+        {
+          ground: "accuracy-contested",
+          category: "marketing",
+          since: since.toISOString(),
+          by: "r-1",
+        },
+        { ground: "legal-claims", category: null, since: later.toISOString(), by: "r-2" },
       ]);
       expect(await store.unrestrict("c-1", { categories: [] })).toEqual([]);
       expect(
@@ -172,13 +258,24 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
     });
 
     it("answers the grounds it lifted in their order, each once", async () => {
-      await store.restrict("c-1", { ground: "objection-pending", categories: ["profile"], since });
+      await store.restrict("c-1", {
+        ground: "objection-pending",
+        categories: ["profile"],
+        since,
+        by: "r-1",
+      });
       await store.restrict("c-1", {
         ground: "legal-claims",
         categories: ["profile", "invoices"],
         since,
+        by: "r-2",
       });
-      await store.restrict("c-1", { ground: "accuracy-contested", categories: null, since });
+      await store.restrict("c-1", {
+        ground: "accuracy-contested",
+        categories: null,
+        since,
+        by: "r-3",
+      });
       expect(await store.unrestrict("c-1", { categories: null })).toEqual([
         "accuracy-contested",
         "legal-claims",
@@ -187,12 +284,48 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
     });
 
     it("keeps one person's restrictions apart from another's", async () => {
-      await store.restrict("c-1", { ground: "legal-claims", categories: null, since });
-      await store.restrict("c-2", { ground: "legal-claims", categories: ["invoices"], since });
+      await store.restrict("c-1", { ground: "legal-claims", categories: null, since, by: "r-1" });
+      await store.restrict("c-2", {
+        ground: "legal-claims",
+        categories: ["invoices"],
+        since,
+        by: "r-2",
+      });
       expect(await store.unrestrict("c-2", { categories: null })).toEqual(["legal-claims"]);
       expect(await store.restrictions("c-1")).toEqual([
-        { ground: "legal-claims", category: null, since: since.toISOString() },
+        { ground: "legal-claims", category: null, since: since.toISOString(), by: "r-1" },
       ]);
+    });
+
+    it("keeps a row for each change that restricts a category, lifts them together, and dates the person from the oldest left", async () => {
+      const restrict = (by: string, categories: readonly string[], moment: Date) =>
+        store.restrict("c-1", { ground: "objection-pending", categories, since: moment, by });
+      const row = (category: string, moment: Date, by: string) => ({
+        ground: "objection-pending",
+        category,
+        since: moment.toISOString(),
+        by,
+      });
+      expect(await restrict("r-2", ["marketing"], since)).toBe(true);
+      expect(await restrict("r-1", ["marketing", "profile"], since)).toBe(true);
+      expect(await restrict("r-3", ["profile", "contact"], later)).toBe(true);
+      expect(await restrict("r-3", ["profile", "contact"], later)).toBe(false);
+      expect(await store.restrictions("c-1")).toEqual([
+        row("marketing", since, "r-1"),
+        row("marketing", since, "r-2"),
+        row("profile", since, "r-1"),
+        row("contact", later, "r-3"),
+        row("profile", later, "r-3"),
+      ]);
+      expect(await store.unrestrict("c-1", { categories: ["marketing"] })).toEqual([
+        "objection-pending",
+      ]);
+      expect(await store.get("c-1")).toMatchObject({ restrictedSince: since.toISOString() });
+      expect(await store.unrestrict("c-1", { categories: ["profile"] })).toEqual([
+        "objection-pending",
+      ]);
+      expect(await store.restrictions("c-1")).toEqual([row("contact", later, "r-3")]);
+      expect(await store.get("c-1")).toMatchObject({ restrictedSince: later.toISOString() });
     });
 
     it("records a person's activity and their forgetting, keeping the last activity when only a forget comes", async () => {
@@ -224,7 +357,7 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
       for (const person of ["b", "\u{1F600}", "a", "！"]) {
         await store.record({ person, position: 1, lastActiveAt: at(1), forgottenAt: null });
       }
-      await store.restrict("B", { ground: "legal-claims", categories: null, since });
+      await store.restrict("B", { ground: "legal-claims", categories: null, since, by: "r-1" });
       await store.unrestrict("B", { categories: null });
       await store.unrestrict("never", { categories: null });
       const personsOf = (page: readonly { readonly person: string }[]) =>
@@ -263,7 +396,12 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
     });
 
     it("keeps a restriction through a record, and a record through a restriction and its lift", async () => {
-      await store.restrict("c-1", { ground: "accuracy-contested", categories: null, since: since });
+      await store.restrict("c-1", {
+        ground: "accuracy-contested",
+        categories: null,
+        since: since,
+        by: "r-1",
+      });
       await store.record({ person: "c-1", position: 2, lastActiveAt: at(1), forgottenAt: null });
       expect(await store.get("c-1")).toMatchObject({
         restrictedSince: since.toISOString(),
@@ -313,10 +451,25 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
       await store.record({ person: "c-2", position: 2, lastActiveAt: at(1), forgottenAt: null });
       await store.record({ person: "c-2", position: 3, forgottenAt: at(2) });
       await store.record({ person: "c-3", position: 4, lastActiveAt: at(1), forgottenAt: null });
-      await store.restrict("c-3", { ground: "accuracy-contested", categories: null, since: since });
+      await store.restrict("c-3", {
+        ground: "accuracy-contested",
+        categories: null,
+        since: since,
+        by: "r-1",
+      });
       await store.record({ person: "c-4", position: 5, forgottenAt: at(2) });
-      await store.restrict("c-5", { ground: "accuracy-contested", categories: null, since: since });
-      await store.restrict("c-6", { ground: "accuracy-contested", categories: null, since: since });
+      await store.restrict("c-5", {
+        ground: "accuracy-contested",
+        categories: null,
+        since: since,
+        by: "r-2",
+      });
+      await store.restrict("c-6", {
+        ground: "accuracy-contested",
+        categories: null,
+        since: since,
+        by: "r-3",
+      });
       await store.unrestrict("c-6", { categories: null });
       expect((await store.listIdle({ limit: 10 })).map(({ person }) => person)).toEqual(["c-1"]);
       await store.unrestrict("c-3", { categories: null });
@@ -361,7 +514,12 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
       await store.record({ person: "c-2", position: 2, lastActiveAt: at(2), forgottenAt: null });
       await store.record({ person: "c-3", position: 3, lastActiveAt: at(3), forgottenAt: null });
       await store.record({ person: "c-4", position: 4, lastActiveAt: at(1), forgottenAt: null });
-      await store.restrict("c-4", { ground: "accuracy-contested", categories: null, since: since });
+      await store.restrict("c-4", {
+        ground: "accuracy-contested",
+        categories: null,
+        since: since,
+        by: "r-1",
+      });
       await store.hold("c-1", at(1), { until: at(5), attempts: 2 });
       await store.hold("c-2", at(2), { until: at(6), attempts: 1 });
       expect(await store.countIdle({})).toBe(3);
@@ -379,7 +537,12 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
       await store.record({ person: "c-2", position: 2, lastActiveAt: at(1), forgottenAt: null });
       await store.hold("c-1", at(1), { until: at(6), attempts: 1 });
       await store.hold("c-2", at(1), { until: at(5), attempts: 1 });
-      await store.restrict("c-2", { ground: "accuracy-contested", categories: null, since: since });
+      await store.restrict("c-2", {
+        ground: "accuracy-contested",
+        categories: null,
+        since: since,
+        by: "r-1",
+      });
       expect(await store.get("c-2")).toMatchObject({ hold: { until: at(5), attempts: 1 } });
       expect(await store.nextHoldEnd(new Date(at(0)))).toEqual(new Date(at(6)));
       await store.unrestrict("c-2", { categories: null });
@@ -402,10 +565,15 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
       expect((await store.get("c-1"))?.hold).toEqual({ until: at(5), attempts: 1 });
     });
 
-    it("lets one of several writers restricting a person at once through", async () => {
+    it("lets one of several writers of a change restricting a person at once through", async () => {
       const changed = await Promise.all(
         [since, later, later].map((moment) =>
-          store.restrict("c-1", { ground: "accuracy-contested", categories: null, since: moment }),
+          store.restrict("c-1", {
+            ground: "accuracy-contested",
+            categories: null,
+            since: moment,
+            by: "r-1",
+          }),
         ),
       );
       expect(changed.filter(Boolean)).toHaveLength(1);

@@ -625,6 +625,7 @@ export const storageTransactionContract: StorageTransactionContractFunction = ({
             ground: "accuracy-contested",
             categories: null,
             since: now,
+            by: "r-1",
           }),
         ).toBe(true);
         expect(await tx.persons.get("c-1")).toMatchObject({
@@ -836,6 +837,7 @@ export const storageTransactionContract: StorageTransactionContractFunction = ({
           ground: "accuracy-contested",
           categories: null,
           since: now,
+          by: "r-2",
         });
       });
       expect(await storage.eventStore.lastPosition()).toBe(1);

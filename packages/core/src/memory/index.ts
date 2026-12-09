@@ -324,14 +324,15 @@ export const memory: MemoryFunction = (options = {}) => {
           }),
           storageTable({
             table: "restrictions",
-            key: ["person", "ground", "category"],
+            key: ["person", "ground", "category", "by"],
             rows: entriesRows(persons.entries).flatMap((row) =>
               (row.restrictions as readonly StoredRestriction[]).map(
-                ({ ground, category, since }) => ({
+                ({ ground, category, since, by }) => ({
                   person: row.person,
                   ground,
                   category: category ?? "",
                   since,
+                  by,
                 }),
               ),
             ),

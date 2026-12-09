@@ -100,11 +100,13 @@ describe("createSubscriberFailures", () => {
       ground: "accuracy-contested",
       categories: ["marketing"],
       since: new Date("2026-01-02T00:00:00.000Z"),
+      by: "r-1",
     });
     await storage.persons.restrict("bo", {
       ground: "legal-claims",
       categories: null,
       since: new Date("2026-01-02T00:00:00.000Z"),
+      by: "r-2",
     });
     const records: { readonly persons: readonly string[]; readonly restricted: unknown }[] = [];
     const failures = createSubscriberFailures({

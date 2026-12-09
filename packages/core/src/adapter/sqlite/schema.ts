@@ -413,13 +413,18 @@ export const subscriberFailuresTableStatement: SubscriberFailuresTableStatementF
     "read_persons" TEXT NOT NULL DEFAULT '[]'
   )`;
 
-const restrictionsTableStatement = (table: string): string =>
+export interface RestrictionsTableStatementFunction {
+  (table: string): string;
+}
+
+export const restrictionsTableStatement: RestrictionsTableStatementFunction = (table) =>
   `CREATE TABLE IF NOT EXISTS ${table} (
     "person" TEXT NOT NULL,
     "ground" TEXT NOT NULL,
     "category" TEXT NOT NULL,
     "since" TEXT NOT NULL,
-    PRIMARY KEY ("person", "ground", "category")
+    "by" TEXT NOT NULL,
+    PRIMARY KEY ("person", "ground", "category", "by")
   ) WITHOUT ROWID`;
 
 export interface RestrictionStatementsFunction {
@@ -431,7 +436,7 @@ export interface RestrictionStatementsFunction {
 // its events say so, and what restrictions the person had after each.
 export const restrictionStatements: RestrictionStatementsFunction = (tables) => [
   restrictionsTableStatement(tables.restrictions),
-  `INSERT OR IGNORE INTO ${tables.restrictions} ("person", "ground", "category", "since") SELECT "person", 'accuracy-contested', '', "restricted_since" FROM ${tables.persons} WHERE "restricted_since" IS NOT NULL`,
+  `INSERT OR IGNORE INTO ${tables.restrictions} ("person", "ground", "category", "since", "by") SELECT "person", 'accuracy-contested', '', "restricted_since", '' FROM ${tables.persons} WHERE "restricted_since" IS NOT NULL`,
   `UPDATE ${tables.events} SET "payload" = json_set("payload", '$.ground', 'accuracy-contested', '$.categories', json('null'), '$.restrictions', json_array(json_object('ground', 'accuracy-contested', 'categories', json('null'), 'since', "timestamp"))) WHERE "aggregate_type" = 'bounda' AND "type" = 'ProcessingRestricted' AND json_type("payload", '$.ground') IS NULL`,
   `UPDATE ${tables.events} SET "payload" = json_set("payload", '$.grounds', json('["accuracy-contested"]'), '$.categories', json('null'), '$.restrictions', json('[]')) WHERE "aggregate_type" = 'bounda' AND "type" = 'ProcessingRestrictionLifted' AND json_type("payload", '$.grounds') IS NULL`,
 ];

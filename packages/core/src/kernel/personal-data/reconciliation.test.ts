@@ -1663,10 +1663,11 @@ describe("what the reconciliation commits again", () => {
       ground: "accuracy-contested",
       categories: null,
       since,
+      by: "r-1",
     });
     expect(await reconciliation.reconcile(NOW)).toBe(0);
     expect(await storage.persons.restrictions("c-1")).toEqual([
-      { ground: "accuracy-contested", category: null, since: since.toISOString() },
+      { ground: "accuracy-contested", category: null, since: since.toISOString(), by: "r-1" },
     ]);
     expect(await storage.eventStore.lastPosition()).toBe(0);
   });
@@ -2658,7 +2659,12 @@ describe("the reconciliation of changes of restrictions", () => {
     });
     expect(await reconciliation.reconcile(NOW)).toBe(1);
     expect(await storage.persons.restrictions("ana")).toEqual([
-      { ground: "legal-claims", category: null, since: at },
+      {
+        ground: "legal-claims",
+        category: null,
+        since: at,
+        by: "019a6b1e-0000-7000-8000-0000000000r1",
+      },
     ]);
     const [event] = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
     expect(event).toMatchObject({

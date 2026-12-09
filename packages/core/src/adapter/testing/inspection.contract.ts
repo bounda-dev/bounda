@@ -93,6 +93,7 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
         ground: "accuracy-contested",
         categories: null,
         since: now,
+        by: "r-1",
       });
       await storage.snapshotStore.put({
         aggregateType: "order",

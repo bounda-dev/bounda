@@ -399,6 +399,7 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
         ground: "accuracy-contested",
         categories: null,
         since: new Date("2026-01-05T00:00:00.000Z"),
+        by: "r-1",
       });
       const due = (person: string, lastActiveAt: string, retainedSince: string | null = null) => ({
         person,
@@ -432,12 +433,14 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
         ground: "legal-claims",
         categories: ["invoices"],
         since: new Date("2026-01-05T00:00:00.000Z"),
+        by: "r-2",
       });
       expect((await store.listDue({ category: "profile", limit: 10 }))[0]?.person).toBe("c-2");
       await persons.restrict("c-2", {
         ground: "legal-claims",
         categories: ["profile"],
         since: new Date("2026-01-05T00:00:00.000Z"),
+        by: "r-3",
       });
       expect(
         (await store.listDue({ category: "profile", limit: 10 })).map(({ person }) => person),
@@ -492,6 +495,7 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
         ground: "accuracy-contested",
         categories: null,
         since: new Date("2026-02-05T00:00:00.000Z"),
+        by: "r-4",
       });
       const listed = await store.listRetained({ except: ["invoices"], limit: 10 });
       expect(listed.map(({ person }) => person)).toEqual(["c-3", "c-2"]);
@@ -543,6 +547,7 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
         ground: "accuracy-contested",
         categories: null,
         since: new Date("2026-02-05T00:00:00.000Z"),
+        by: "r-5",
       });
       const hold = { until: "2026-03-01T00:00:00.000Z", attempts: 1 };
       await store.holdDue("c-1", "f-1", "2026-01-01T00:00:00.000Z", hold);

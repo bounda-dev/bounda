@@ -121,6 +121,7 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         ground: "objection-pending",
         categories: ["marketing"],
         since: now,
+        by: "r-1",
       });
       await expect(naming(1, { seals: [marketing] })).rejects.toMatchObject({
         code: "PROCESSING_RESTRICTED",
@@ -131,6 +132,7 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         ground: "legal-claims",
         categories: null,
         since: now,
+        by: "r-2",
       });
       await expect(naming(2, { seals: [profile] })).rejects.toBeInstanceOf(
         ProcessingRestrictedError,
@@ -149,6 +151,7 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         ground: "accuracy-contested",
         categories: null,
         since: now,
+        by: "r-3",
       });
       const refused = await naming(1, {
         touches: ["c-2", "c-1"],
@@ -179,6 +182,7 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
             ground: "accuracy-contested",
             categories: null,
             since: now,
+            by: "r-4",
           });
           restricted();
           await held;

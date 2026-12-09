@@ -37,7 +37,14 @@ describe("restrictedAmong", () => {
       restrictions: async (person) => {
         asked.push(person);
         return person === "ana"
-          ? [{ ground: "legal-claims", category: null, since: "2026-01-01T00:00:00.000Z" }]
+          ? [
+              {
+                ground: "legal-claims",
+                category: null,
+                since: "2026-01-01T00:00:00.000Z",
+                by: "r-1",
+              },
+            ]
           : [];
       },
     });

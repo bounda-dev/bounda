@@ -614,6 +614,7 @@ describe("createUnitOfWork", () => {
       ground: "accuracy-contested",
       categories: null,
       since: new Date(),
+      by: "r-1",
     });
     const refused = await commitAttempt({
       storage,

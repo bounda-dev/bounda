@@ -60,7 +60,7 @@ const setUp = async () => {
     await store.updateStatus(id, status, at);
   };
   const restrict = (person: string) =>
-    persons.restrict(person, { ground: "legal-claims", categories: null, since: start });
+    persons.restrict(person, { ground: "legal-claims", categories: null, since: start, by: "r-1" });
   // Text sealed under the person's key, as a failed handler's is.
   const sealed = async (person: string): Promise<Partial<NewDeadLetter>> => {
     await keys.create(person, "default");

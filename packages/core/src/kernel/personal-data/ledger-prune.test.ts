@@ -962,7 +962,7 @@ describe("pruning intentions nothing applies, with no app running", () => {
       payload: { ...lifting, liftsAt: at(-7) },
     };
     // Held since before the intention, by a change it was not planned on.
-    const row: StoredRestriction = { ground, category: null, since: at(4) };
+    const row: StoredRestriction = { ground, category: null, since: at(4), by: "r-1" };
     for (const [restriction, rows, expected] of [
       [restricted, [], KEPT],
       [restricted, [row], REMOVED],

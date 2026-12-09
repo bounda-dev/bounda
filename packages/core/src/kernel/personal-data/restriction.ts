@@ -1,6 +1,5 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import type { ForgetLedgerEntry, LedgerRestriction } from "../../adapter/storage/forget-ledger.ts";
-import type { StoredRestriction } from "../../adapter/storage/person-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
 import { type LooseDurationInput, parseDuration } from "../../contracts/duration.ts";
@@ -38,6 +37,7 @@ import {
   type StoredCategoryName,
 } from "./categories.ts";
 import type { ForgetIntentions } from "./intention.ts";
+import { type RestrictionCell, restrictionCells } from "./restriction-cells.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 
 const LIFT_RESTRICTION_PREFIX = "lift-restriction:";
@@ -70,16 +70,18 @@ export interface LiftRestrictionPayload {
 }
 
 export interface ProcessingRestrictionsOfFunction {
-  (rows: readonly StoredRestriction[]): readonly ProcessingRestriction[];
+  (rows: readonly RestrictionCell[]): readonly ProcessingRestriction[];
 }
 
 /**
  * A person's restriction rows as the events and the export say them: one per ground, with the
- * categories it covers, `null` for the person as a whole, since its oldest row.
+ * categories it covers, `null` for the person as a whole, since its oldest row, as
+ * `restrictionCells` reads them.
  */
 export const processingRestrictionsOf: ProcessingRestrictionsOfFunction = (rows) => {
-  const byGround = new Map<RestrictionGround, StoredRestriction[]>();
-  for (const row of rows) byGround.set(row.ground, [...(byGround.get(row.ground) ?? []), row]);
+  const byGround = new Map<RestrictionGround, RestrictionCell[]>();
+  for (const row of restrictionCells(rows))
+    byGround.set(row.ground, [...(byGround.get(row.ground) ?? []), row]);
   return RESTRICTION_GROUNDS.flatMap((ground) => {
     const of = byGround.get(ground);
     if (of === undefined) return [];
@@ -91,14 +93,14 @@ export const processingRestrictionsOf: ProcessingRestrictionsOfFunction = (rows)
   });
 };
 
-// What the store's `restrict` leaves, `null` when it would change nothing: the rows an intention
-// is written for before the transaction reads them again.
+// What the store's `restrict` leaves, as `restrictionCells` reads it, `null` when it would change
+// nothing: the rows an intention is written for before the transaction reads them again.
 const restricted = (
-  rows: readonly StoredRestriction[],
+  rows: readonly RestrictionCell[],
   ground: RestrictionGround,
   categories: readonly string[] | null,
   since: string,
-): readonly StoredRestriction[] | null => {
+): readonly RestrictionCell[] | null => {
   const on = rows.filter((row) => row.ground === ground);
   if (on.some((row) => row.category === null)) return null;
   if (categories === null) {
@@ -112,13 +114,13 @@ const restricted = (
 
 const matches =
   (ground: RestrictionGround | undefined, categories: readonly string[] | null) =>
-  (row: StoredRestriction): boolean =>
+  (row: RestrictionCell): boolean =>
     (ground === undefined || row.ground === ground) &&
     (categories === null || categories.some((category) => category === row.category));
 
 const matchesAny =
   (grounds: readonly RestrictionGround[], categories: readonly string[] | null) =>
-  (row: StoredRestriction): boolean =>
+  (row: RestrictionCell): boolean =>
     grounds.some((ground) => matches(ground, categories)(row));
 
 const sameAs = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -308,7 +310,7 @@ const cancelLifts = async (
 };
 
 const categoriesOn = (
-  rows: readonly StoredRestriction[],
+  rows: readonly RestrictionCell[],
   ground: RestrictionGround,
 ): readonly (string | null)[] =>
   rows.filter((row) => row.ground === ground).map((row) => row.category);
@@ -319,7 +321,7 @@ const callOffLifts = (
   transaction: StorageTransaction,
   personId: string,
   ground: RestrictionGround,
-  held: readonly StoredRestriction[],
+  held: readonly RestrictionCell[],
   named: readonly string[] | null,
 ): Promise<void> => {
   const on = categoriesOn(held, ground);
@@ -335,9 +337,9 @@ const lifted = async (
     personId,
     grounds,
   }: { readonly personId: string; readonly grounds: readonly RestrictionGround[] },
-  before: readonly StoredRestriction[],
+  before: readonly RestrictionCell[],
 ): Promise<void> => {
-  const after = await transaction.persons.restrictions(personId);
+  const after = restrictionCells(await transaction.persons.restrictions(personId));
   for (const ground of grounds) {
     const left = categoriesOn(after, ground);
     const gone = categoriesOn(before, ground).filter((category) => !left.includes(category));
@@ -373,7 +375,7 @@ interface ChangeArgs {
    * What the change does to the rows read, at the intention's time; `null` when it does nothing.
    */
   readonly plan: (
-    rows: readonly StoredRestriction[],
+    rows: readonly RestrictionCell[],
     at: string,
     pending: PendingLifts,
   ) => Planned | null;
@@ -409,7 +411,7 @@ type PendingLifts = ReadonlyMap<RestrictionGround, ReadonlySet<string | null>>;
 // ground: the whole of it, or a category it still holds.
 const liftsPending = (
   pending: PendingLifts,
-  rows: readonly StoredRestriction[],
+  rows: readonly RestrictionCell[],
   ground: RestrictionGround,
 ): boolean => {
   const lifts = pending.get(ground);
@@ -425,12 +427,12 @@ const liftsPending = (
 // The rows a restriction on the ground leaves, `null` when it does nothing: one that adds nothing
 // still stands while a lift of its ground is announced, since it is what calls that lift off.
 const restrictedBy = (
-  rows: readonly StoredRestriction[],
+  rows: readonly RestrictionCell[],
   ground: RestrictionGround,
   categories: readonly string[] | null,
   at: string,
   pending: PendingLifts,
-): readonly StoredRestriction[] | null =>
+): readonly RestrictionCell[] | null =>
   restricted(rows, ground, categories, at) ?? (liftsPending(pending, rows, ground) ? rows : null);
 
 interface RestrictionState {
@@ -441,8 +443,8 @@ interface RestrictionState {
 const stateOf = async (
   { persons, eventStore }: RestrictionState,
   personId: string,
-): Promise<readonly [readonly StoredRestriction[], PendingLifts]> => {
-  const rows = await persons.restrictions(personId);
+): Promise<readonly [readonly RestrictionCell[], PendingLifts]> => {
+  const rows = restrictionCells(await persons.restrictions(personId));
   const { events } = await eventStore.load({
     aggregateType: BOUNDA_AGGREGATE,
     aggregateId: personId,
@@ -595,11 +597,12 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
             restrictions: processingRestrictionsOf(after),
           },
         },
-        apply: async (transaction) => {
+        apply: async (transaction, event) => {
           await transaction.persons.restrict(personId, {
             ground,
             categories,
             since: new Date(at),
+            by: event.id,
           });
           await callOffLifts(transaction, personId, ground, rows, categories);
         },
@@ -619,7 +622,7 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
 // The lift of what matches, at once.
 const liftPlan =
   (personId: string, ground: RestrictionGround | undefined, categories: readonly string[] | null) =>
-  (rows: readonly StoredRestriction[]): Planned | null => {
+  (rows: readonly RestrictionCell[]): Planned | null => {
     const match = matches(ground, categories);
     const lifting = rows.filter(match);
     if (lifting.length === 0) return null;
@@ -824,7 +827,7 @@ const stillChanges = (
   }: Pick<ForgetLedgerEntry, "forgottenAt"> & {
     readonly restriction: LedgerRestriction;
   },
-  rows: readonly StoredRestriction[],
+  rows: readonly RestrictionCell[],
   pending: PendingLifts,
 ): boolean => {
   if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
@@ -846,7 +849,7 @@ export const restrictionDue: RestrictionDueFunction = async (stores, entry) => {
     aggregateId: personId,
   });
   if (restrictionSettled(events, entry)) return false;
-  const rows = await stores.persons.restrictions(personId);
+  const rows = restrictionCells(await stores.persons.restrictions(personId));
   if (entry.committed === false) return stillChanges(entry, rows, pendingLifts(events));
   // An announcement says no restrictions, having changed none: it is due until a later change is
   // held.
@@ -893,13 +896,14 @@ export const restrictAgain: RestrictAgainFunction = ({
         await scheduleLifts(transaction, event, restriction);
         return event;
       }
-      const before = await transaction.persons.restrictions(personId);
+      const before = restrictionCells(await transaction.persons.restrictions(personId));
       await transaction.persons.unrestrict(personId, { categories: null });
       for (const { ground, categories, since } of restriction.payload.restrictions) {
         await transaction.persons.restrict(personId, {
           ground,
           categories,
           since: new Date(since),
+          by: event.id,
         });
       }
       if (restriction.type === PROCESSING_RESTRICTED_EVENT) {

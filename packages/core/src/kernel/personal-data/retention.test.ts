@@ -563,6 +563,7 @@ describe("createRetentionSweep", () => {
               ground: "accuracy-contested",
               categories: null,
               since: new Date(),
+              by: "r-1",
             });
           }
           return idle;
@@ -617,7 +618,12 @@ describe("createRetentionSweep", () => {
     advance(31);
     change = () =>
       live.persons
-        .restrict("c-1", { ground: "accuracy-contested", categories: null, since: clock.now() })
+        .restrict("c-1", {
+          ground: "accuracy-contested",
+          categories: null,
+          since: clock.now(),
+          by: "r-2",
+        })
         .then(() => undefined);
     expect(await sweep.sweep(clock.now())).toBe(0);
     await live.persons.unrestrict("c-1", { categories: null });
@@ -799,7 +805,12 @@ describe("createRetentionSweep", () => {
     });
     change = () =>
       live.persons
-        .restrict("c-1", { ground: "accuracy-contested", categories: null, since: clock.now() })
+        .restrict("c-1", {
+          ground: "accuracy-contested",
+          categories: null,
+          since: clock.now(),
+          by: "r-3",
+        })
         .then(() => undefined);
     expect(await sweep.sweep(clock.now())).toBe(0);
     await live.persons.unrestrict("c-1", { categories: null });
@@ -1557,6 +1568,7 @@ describe("the retention and the forget ledger", () => {
       ground: "accuracy-contested",
       categories: null,
       since: new Date(day(0)),
+      by: "r-4",
     });
     advance(31);
     expect(await sweep.sweep(clock.now())).toBe(1);
@@ -1594,6 +1606,7 @@ describe("the retention and the forget ledger", () => {
       ground: "accuracy-contested",
       categories: null,
       since: new Date(day(30)),
+      by: "r-5",
     });
     expect(await isDue("c-2")).toBe(false);
     await touch("c-3");
@@ -1664,6 +1677,7 @@ describe("the retention and the forget ledger", () => {
       ground: "accuracy-contested",
       categories: null,
       since: new Date(day(30)),
+      by: "r-6",
     });
     expect(await isDue("profile")).toBe(false);
   });
@@ -1723,6 +1737,7 @@ describe("the retention and the forget ledger", () => {
           ground: "accuracy-contested",
           categories: null,
           since: new Date(day(31)),
+          by: "r-7",
         })
         .then(() => undefined),
     );
@@ -1738,6 +1753,7 @@ describe("the retention and the forget ledger", () => {
           ground: "accuracy-contested",
           categories: null,
           since: new Date(day(31)),
+          by: "r-8",
         })
         .then(() => undefined),
     );

@@ -55,7 +55,12 @@ export const deadLetterStoreContract: DeadLetterStoreContractFunction = ({ creat
     });
 
     const restrict = (person: string, categories: readonly string[] | null = null) =>
-      persons.restrict(person, { ground: "legal-claims", categories, since: resolvedAt });
+      persons.restrict(person, {
+        ground: "legal-claims",
+        categories,
+        since: resolvedAt,
+        by: "r-1",
+      });
 
     it("adds letters as failed and reads them back", async () => {
       const added = await store.add(letter("a", { errorStack: "Error: timeout\n  at x" }));
