@@ -1,5 +1,6 @@
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
+import { everyAggregate, isRetiredType } from "../aggregate/build-aggregates.ts";
 import { checkNullReads } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { checkRetiredMarks } from "../aggregate/stored-types.ts";
@@ -22,10 +23,16 @@ export interface WithFreshMarksFunction {
  * The aggregates with the sets of marks the store holds now, for what resolves a retired type's
  * fields: a walk of other code that caught up alone since the start may have sealed every value
  * under another of its sets. Throws `ConfigurationError` with the start's message once they no
- * longer settle a retired type's fields. The aggregates as given for a registry that retires none.
+ * longer settle a retired type's fields. The aggregates as given for a registry that retires no
+ * type, aggregate or process.
  */
 export const withFreshMarks: WithFreshMarksFunction = async ({ eventStore, aggregates }) => {
-  if (Object.values(aggregates.byName).every(({ retired }) => retired.size === 0)) {
+  if (
+    aggregates.retiredAggregates.length === 0 &&
+    everyAggregate(aggregates).every(
+      ({ retired, retiredProcesses }) => retired.size === 0 && retiredProcesses.size === 0,
+    )
+  ) {
     return aggregates;
   }
   const fresh = withStoredMarks(aggregates, await eventStore.marksOf());
@@ -59,9 +66,8 @@ export const personOfEventNow: PersonOfEventNowFunction = async ({
   event,
 }) =>
   personOfEvent({
-    aggregates:
-      aggregates.byName[event.aggregateType]?.retired.has(event.type) === true
-        ? await withFreshMarks({ eventStore, aggregates })
-        : aggregates,
+    aggregates: isRetiredType(aggregates, event.aggregateType, event.type)
+      ? await withFreshMarks({ eventStore, aggregates })
+      : aggregates,
     event,
   });

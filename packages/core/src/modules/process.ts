@@ -155,6 +155,23 @@ export interface ProcessModule {
    * the basis as `processRestricted`, and the access log records it.
    */
   readonly restricted?: RestrictionBasis;
+  /**
+   * The names the process's folder had before within its aggregate, oldest first, as camelCase
+   * keys: its instances' streams stay stored under the first, and run under its name now.
+   */
+  readonly formerly?: readonly string[];
+}
+
+/**
+ * The `index.ts` of a process the app retired, the only module its folder keeps: its instances'
+ * streams stay in the store, read as stored, and no event, deadline or retry runs it again.
+ */
+export interface RetiredProcessModule {
+  readonly retired: true;
+  /**
+   * The names the process had before it was retired, oldest first, as `ProcessModule` lists them.
+   */
+  readonly formerly?: readonly string[];
 }
 
 export interface ProcessHandlerModule {

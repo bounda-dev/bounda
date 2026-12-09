@@ -1,5 +1,11 @@
-import type { AggregateModel, ModuleRef, ProjectModel, ReadModelModel } from "../model.ts";
-import { joinKeys, keyOf, uniqueAliases } from "../naming.ts";
+import type {
+  AggregateModel,
+  ModuleRef,
+  ProjectModel,
+  ReadModelModel,
+  RetiredAggregateModel,
+} from "../model.ts";
+import { compareNames, joinKeys, keyOf, uniqueAliases } from "../naming.ts";
 import { type GeneratedFile, importPath } from "./paths.ts";
 
 interface ImportEntry {
@@ -81,6 +87,12 @@ const collectImports = (model: ProjectModel): readonly ImportEntry[] => {
         add(joinKeys(process.key, "state", "upcasts"), aggregate.name, process.stateUpcasts.path);
       }
     }
+    for (const process of aggregate.retiredProcesses) {
+      add(process.key, aggregate.name, process.path);
+    }
+  }
+  for (const retired of model.retiredAggregates) {
+    add(joinKeys(retired.name, "state"), retired.name, retired.state.path);
   }
   for (const readModel of model.readModels) {
     add(joinKeys(readModel.name, "view"), readModel.name, readModel.view.path);
@@ -127,10 +139,12 @@ const record = (pairs: readonly (readonly [string, string])[]): string =>
 interface OwnerEntry extends ModuleRef {
   readonly key: string;
   readonly source?: string | null;
+  readonly localKey?: string;
 }
 
 const sourceOf = (owner: OwnerEntry): string =>
-  owner.source === undefined || owner.source === null ? "" : `, source: "${owner.source}"`;
+  (owner.source === undefined || owner.source === null ? "" : `, source: "${owner.source}"`) +
+  (owner.localKey === undefined ? "" : `, key: "${owner.localKey}"`);
 
 const emitEntries = (owners: readonly OwnerEntry[], aliases: Aliases): string =>
   record(
@@ -263,9 +277,15 @@ const literalsOf = (parts: readonly string[], indent: string): string[] =>
     ? [`${indent}literals: {},`]
     : [`${indent}literals: {`, ...parts.map((part) => `${indent}  ${part},`), `${indent}},`];
 
-// What the generator read of each upcast module's `formerly` and `merged`, an event's or a
-// command's, and of each policy's `on`, which the start holds the modules to. An empty `formerly`
-// or `merged` is refused, so one left empty is one the module does not export.
+// An empty `formerly` or `merged` is refused, so one left empty is one the module does not export.
+const names = (value: readonly string[]): string => literal(value.length === 0 ? null : value);
+
+const formerlyLiteral = ({ formerly }: { readonly formerly: readonly string[] }): string =>
+  `{ formerly: ${names(formerly)} }`;
+
+// What the generator read of the state module's `formerly`, of each upcast module's `formerly` and
+// `merged`, an event's or a command's, of each policy's `on` and of each process's `formerly`,
+// retired ones included, which the start holds the modules to.
 const emitAggregateLiterals = (aggregate: AggregateModel, indent: string): string[] => {
   const upcasts = [...aggregate.events, ...aggregate.retired].flatMap(({ key, upcasts }) =>
     upcasts === null ? [] : [[key, upcasts] as const],
@@ -273,9 +293,12 @@ const emitAggregateLiterals = (aggregate: AggregateModel, indent: string): strin
   const commands = aggregate.commands.flatMap(({ key, upcasts }) =>
     upcasts === null ? [] : [[key, upcasts] as const],
   );
-  const names = (value: readonly string[]): string => literal(value.length === 0 ? null : value);
+  const processes = [...aggregate.processes, ...aggregate.retiredProcesses].sort((a, b) =>
+    compareNames(a.key, b.key),
+  );
   return literalsOf(
     [
+      ...(aggregate.state === null ? [] : [`state: ${formerlyLiteral(aggregate.state)}`]),
       ...(upcasts.length === 0
         ? []
         : [
@@ -290,7 +313,7 @@ const emitAggregateLiterals = (aggregate: AggregateModel, indent: string): strin
         ? []
         : [
             `commands: ${record(
-              commands.map(([key, { formerly }]) => [key, `{ formerly: ${names(formerly)} }`]),
+              commands.map(([key, upcasts]) => [key, formerlyLiteral(upcasts)]),
             )}`,
           ]),
       ...(aggregate.policies.length === 0
@@ -298,9 +321,24 @@ const emitAggregateLiterals = (aggregate: AggregateModel, indent: string): strin
         : [
             `policies: ${record(aggregate.policies.map((policy) => [policy.key, onLiteral(policy.on)]))}`,
           ]),
+      ...(processes.length === 0
+        ? []
+        : [
+            `processes: ${record(processes.map((process) => [process.key, formerlyLiteral(process)]))}`,
+          ]),
     ],
     indent,
   );
+};
+
+const emitRetiredAggregate = (retired: RetiredAggregateModel, aliases: Aliases): string => {
+  const indent = "      ";
+  return [
+    `    ${retired.name}: {`,
+    `${indent}state: ${aliases.of(retired.state.path)},`,
+    ...literalsOf([`state: ${formerlyLiteral(retired)}`], indent),
+    "    },",
+  ].join("\n");
 };
 
 // What the generator read of each projection's `on`, keyed like `projections`.
@@ -327,6 +365,17 @@ const emitRetired = (aggregate: AggregateModel, aliases: Aliases, indent: string
         `${indent}retired: ${record(aggregate.retired.map((event) => [event.key, aliases.of(event.path)]))},`,
       ];
 
+const emitRetiredProcesses = (
+  aggregate: AggregateModel,
+  aliases: Aliases,
+  indent: string,
+): string[] =>
+  aggregate.retiredProcesses.length === 0
+    ? []
+    : [
+        `${indent}retiredProcesses: ${record(aggregate.retiredProcesses.map((process) => [process.key, aliases.of(process.path)]))},`,
+      ];
+
 const emitAggregate = (
   aggregate: AggregateModel,
   aliases: Aliases,
@@ -348,6 +397,7 @@ const emitAggregate = (
     `${indent}commands: ${emitCommands(aggregate, aliases)},`,
     `${indent}policies: ${emitEntries(aggregate.policies, aliases)},`,
     `${indent}processes: ${emitProcesses(aggregate, aliases, indent)},`,
+    ...emitRetiredProcesses(aggregate, aliases, indent),
     ...emitAggregateLiterals(aggregate, indent),
     "    },",
   ].join("\n");
@@ -400,7 +450,8 @@ export interface EmitRegistryFunction {
 /**
  * `.bounda/registry.ts`: one namespace import per module, a type import per port, and the
  * structured registry `createApp` consumes, with what the generator read of each `on`, `formerly`
- * and `merged`, and `bounda.audit.ts` and `bounda.personal-data.ts` when the project has them.
+ * and `merged`, its retired aggregates and processes, and `bounda.audit.ts` and
+ * `bounda.personal-data.ts` when the project has them.
  */
 export const emitRegistry: EmitRegistryFunction = ({ model, path, fingerprints = {} }) => {
   const aliases = resolveAliases(model, path);
@@ -420,6 +471,12 @@ export const emitRegistry: EmitRegistryFunction = ({ model, path, fingerprints =
         emitAggregate(aggregate, aliases, fingerprints[aggregate.name]),
       ),
     ),
+    ...(model.retiredAggregates.length === 0
+      ? []
+      : group(
+          "retiredAggregates",
+          model.retiredAggregates.map((retired) => emitRetiredAggregate(retired, aliases)),
+        )),
     ...group(
       "readModels",
       model.readModels.map((readModel) => emitReadModel(readModel, aliases)),

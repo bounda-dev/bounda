@@ -365,7 +365,7 @@ describe("exportPersonalData", () => {
         pendingEvent({
           aggregateType: "customer",
           aggregateId: "c-1",
-          version: 3,
+          version: 2,
           type: "CustomerRenamed",
           payload: { name: "Ana" },
         }),

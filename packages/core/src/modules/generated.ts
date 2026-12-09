@@ -15,7 +15,11 @@ export interface CheckGeneratedRegistryFunction {
  * `@bounda-dev/cloudflare` do.
  */
 export const checkGeneratedRegistry: CheckGeneratedRegistryFunction = (registry) => {
-  const entries = [...Object.values(registry.aggregates), ...Object.values(registry.readModels)];
+  const entries = [
+    ...Object.values(registry.aggregates),
+    ...Object.values(registry.retiredAggregates ?? {}),
+    ...Object.values(registry.readModels),
+  ];
   if (entries.some((entry) => entry.literals === undefined)) {
     throw new ConfigurationError(
       ".bounda/ was written by an older bounda generate: run bounda generate",

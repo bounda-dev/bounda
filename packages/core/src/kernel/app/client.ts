@@ -7,6 +7,7 @@ import { checkActor } from "../../contracts/metadata.ts";
 import type { CallOutcome, RetireTenantKeysAccess } from "../../modules/audit.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
 import type { CommandsFacade, QueriesFacade, Registry } from "../../modules/registry.ts";
+import type { LetterNames } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { BoundaClient } from "../app.ts";
 import { createCommandsFacade } from "../command/facade.ts";
@@ -41,6 +42,7 @@ import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import { PersonalDataChangedError } from "../recipients/gate.ts";
 import { recipientsOf as listRecipientsOf } from "../recipients/listing.ts";
 import type { PendingRecipients } from "../recipients/pending.ts";
+import { subscriberNamed } from "../snapshot/subscriber.ts";
 import type { AppStatus } from "../status.ts";
 import { type TracerFunction, tracedOperation } from "../telemetry.ts";
 import type { Exports } from "./exports.ts";
@@ -66,6 +68,7 @@ export interface CreateClientArgs {
   readonly written: Pick<Storage, "subscriberFailures">;
   readonly failureUnderCurrentName: CreateSubscriberFailuresArgs["underCurrentName"];
   readonly retries: DeadLetterRetry;
+  readonly letterNames: LetterNames;
   readonly processes: ProcessRunner;
   readonly intentions: ForgetIntentions;
   readonly redactions: Redactions;
@@ -112,6 +115,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
   written,
   failureUnderCurrentName,
   retries,
+  letterNames,
   processes,
   intentions,
   redactions,
@@ -165,6 +169,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
       tracer: appTracer,
       store: written.subscriberFailures,
       underCurrentName: failureUnderCurrentName,
+      storedName: (subscriber) => subscriberNamed(aggregates, subscriber, "identity"),
       keys: storage.personalKeys,
       persons: storage.persons,
       actor,
@@ -175,7 +180,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
     const letters = createDeadLetters({
       tracer: appTracer,
       storage,
-      aggregates,
+      names: letterNames,
       retries,
       processes,
       clock,

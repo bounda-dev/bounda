@@ -10,7 +10,11 @@ import {
   PERSONAL_DATA_REDACTED_EVENT,
   type PersonalDataRedactedPayload,
 } from "../../modules/bounda-events.ts";
-import { outcomeUnderCurrentNames } from "../aggregate/lineage.ts";
+import {
+  type LetterNames,
+  letterUnderCurrentName,
+  outcomeUnderCurrentNames,
+} from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
 import {
@@ -85,6 +89,8 @@ export interface StreamPersonalDataArgs {
    * Whose state schemas mark the fields their lifecycle events hold.
    */
   readonly processes: Pick<ProcessesRuntime, "byName">;
+  // Whose lineages name a dead letter's policy as it reads now.
+  readonly policies?: LetterNames["policies"];
   readonly readModels: ReadModelsRuntime;
   /**
    * What the read models' values are opened with.
@@ -315,6 +321,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   storedCommands,
   failureUnderCurrentName,
   processes,
+  policies,
   readModels,
   sealing,
   clock,
@@ -382,15 +389,17 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       : requestedFields(of);
   const textRestricted: ExportedRestricted =
     restrictions.length > 0 ? ["errorMessage", "errorStack"] : [];
-  // A process's lifecycle event holds the fields its state marks, in that state.
+  // A process's lifecycle event holds the fields its state marks, in that state: a retired
+  // process's, those the sets the store recorded for it mark.
   const eventData = (event: StoredEvent): Marked => {
     const process = processOfStream(event.aggregateType);
     if (process === null) {
       const marks = eventMarksOf({ aggregates, event });
       return heldFields(marks, event.payload, envelopesIn(event), personId);
     }
+    const running = processes.byName[process];
     return heldFields(
-      processes.byName[process]?.personal ?? null,
+      running === undefined ? eventMarksOf({ aggregates, event }) : running.personal,
       lifecycleStateOf(event.payload),
       envelopesIn(event),
       personId,
@@ -474,14 +483,14 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
     const sealedUnder = textPersons(letter);
     const theirs = sealedUnder.includes(personId);
     const text = theirs ? await exportedText(openText, sealedUnder, letter) : null;
-    const { type, data } =
+    const { data } =
       letter.kind === "scheduled"
         ? await openedData(letterCommandOf(letter), letter.payload)
-        : { type: letter.handler, data: NOTHING_MARKED };
+        : { data: NOTHING_MARKED };
     return {
       id: letter.id,
       kind: letter.kind,
-      handler: type,
+      handler: letterUnderCurrentName({ aggregates, processes, policies }, letter).handler,
       ...text?.values,
       ...data,
       restricted: [

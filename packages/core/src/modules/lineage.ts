@@ -23,9 +23,21 @@ const namesIn = (names: unknown): readonly string[] =>
   Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
 
 // The names an `<event>.upcast.ts` or a `commands/<command>.upcast.ts` module says its event or
-// command was stored under before, oldest first; what is not a name is left out, for
-// `validateRegistry` to refuse.
+// command was stored under before, or a `state.ts` or a process's `index.ts` its folder had, oldest
+// first; what is not a name is left out, for `validateRegistry` to refuse.
 export const formerlyOf: NamesOfFunction = (module) => namesIn(module?.formerly);
+
+export interface MissingAggregateIdProblemFunction {
+  (aggregate: string, formerly: readonly string[]): string;
+}
+
+/**
+ * What is wrong with an aggregate's `state.ts` that exports `formerly` and no `aggregateId`:
+ * commands read the id from the field named after the aggregate, which the rename moves. Boot and
+ * `bounda generate` both report it, in these words.
+ */
+export const missingAggregateIdProblem: MissingAggregateIdProblemFunction = (aggregate, formerly) =>
+  `exports "formerly" but no "aggregateId": commands would read the aggregate's id from "${aggregate}Id" from now on, the field named after it; export the field they read it from, aggregateId = "${formerly.at(-1) ?? aggregate}Id" if it is the one of its last name`;
 
 // The names of the types an `<event>.upcast.ts` module says were merged into its event, as
 // `formerlyOf` reads them.
@@ -181,6 +193,188 @@ export const lineageProblems: LineageProblemsFunction = ({
           claimed.set(name, { key, export: exported });
         }
       }
+    }
+  }
+  return problems;
+};
+
+/**
+ * What a `formerly` names: an aggregate, by the `state.ts` of its folder, or a process within its
+ * aggregate, by its `index.ts`.
+ */
+export type StreamOwner = "aggregate" | "process";
+
+export interface StreamLineageProblemsArgs {
+  readonly of: StreamOwner;
+  /**
+   * For processes, the aggregate they are of.
+   */
+  readonly within?: string;
+  /**
+   * What each one exports as `formerly`, by key, current or retired, one that exports none left
+   * out.
+   */
+  readonly declared: Readonly<Record<string, unknown>>;
+  /**
+   * The keys of the current ones, and of the retired ones, all of `within` for processes.
+   */
+  readonly current: readonly string[];
+  readonly retired: readonly string[];
+  /**
+   * Names none may have had: the runtime's own aggregate.
+   */
+  readonly reserved: readonly string[];
+}
+
+export interface StreamLineageProblemsFunction {
+  (args: StreamLineageProblemsArgs): readonly LineageProblem[];
+}
+
+// The shape of a key a folder's name gives: `order-payment/` is `orderPayment`.
+const KEY = /^[a-z][A-Za-z0-9]*$/;
+
+const EXAMPLE: Readonly<Record<StreamOwner, string>> = {
+  aggregate: '"order"',
+  process: '"orderPayment"',
+};
+
+const ONE: Readonly<Record<StreamOwner, string>> = {
+  aggregate: "an aggregate",
+  process: "a process",
+};
+
+/**
+ * What is wrong with the names aggregates, or the processes of one aggregate, declare in
+ * `formerly`: each must be a camelCase key, listed once, and no current or retired one's name, its
+ * own included, nor a reserved name, nor a name another one claims, since each stored stream must
+ * read as one aggregate or process. Boot and `bounda generate` both report these, in the same
+ * words.
+ */
+export const streamLineageProblems: StreamLineageProblemsFunction = ({
+  of,
+  within,
+  declared,
+  current,
+  retired,
+  reserved,
+}) => {
+  const now = new Set(current);
+  const gone = new Set(retired);
+  const where = within === undefined ? "the app" : `the aggregate "${within}"`;
+  // By name, the one that claimed it first.
+  const claimed = new Map<string, string>();
+  const problems: LineageProblem[] = [];
+  for (const [key, names] of Object.entries(declared)) {
+    const problem = (message: string) => problems.push({ key, message });
+    if (!Array.isArray(names) || names.length === 0) {
+      problem(
+        `export "formerly" must be a non-empty array of the names the ${of} had before, oldest first`,
+      );
+      continue;
+    }
+    const seen = new Set<string>();
+    for (const name of names as readonly unknown[]) {
+      if (typeof name !== "string" || !KEY.test(name)) {
+        problem(
+          `formerly names ${JSON.stringify(name)}, which is no ${of}'s name, the camelCase key of its folder such as ${EXAMPLE[of]}`,
+        );
+        continue;
+      }
+      if (seen.has(name)) {
+        problem(`formerly names "${name}" twice`);
+        continue;
+      }
+      seen.add(name);
+      const owner = claimed.get(name);
+      if (reserved.includes(name)) {
+        problem(`formerly names "${name}", the runtime's own ${of}`);
+      } else if (now.has(name)) {
+        problem(
+          `formerly names "${name}", which is ${ONE[of]} of ${where} now; a name is current or former`,
+        );
+      } else if (gone.has(name)) {
+        problem(
+          `formerly names "${name}", which is a retired ${of} of ${where}; a name is retired or former`,
+        );
+      } else if (owner !== undefined) {
+        problem(
+          `formerly names "${name}", which "${owner}" names too; a stored stream reads as one ${of}`,
+        );
+      } else {
+        claimed.set(name, key);
+      }
+    }
+  }
+  return problems;
+};
+
+/**
+ * A policy of one aggregate as its names go: for one of another aggregate's events, its key within
+ * that folder and the names that aggregate had, `null` for one of its own aggregate's.
+ */
+export type ReactionSource = {
+  readonly local: string;
+  readonly formerly: readonly string[];
+} | null;
+
+export interface ReactionNameProblemsArgs {
+  /**
+   * The aggregate's policies, by key.
+   */
+  readonly policies: Readonly<Record<string, ReactionSource>>;
+  /**
+   * The names each process of the aggregate had before, by key, current and retired apart.
+   */
+  readonly processes: Readonly<Record<string, readonly string[]>>;
+  readonly retiredProcesses: Readonly<Record<string, readonly string[]>>;
+}
+
+export interface ReactionNameProblemsFunction {
+  (args: ReactionNameProblemsArgs): readonly LineageProblem[];
+}
+
+/**
+ * What is wrong with the names the policies of one aggregate take next to its processes': the
+ * store keeps the events a policy or a process handled, its idempotency keys and its dead letters
+ * under a name it had, so no policy may take a name a process had, a retired one's included, nor,
+ * reacting to an aggregate that was renamed, be named under a former name of it as another policy
+ * or a process is. A policy named as a current process is refused apart. Boot and `bounda generate`
+ * both report these, in the same words, by the policy's key.
+ */
+export const reactionNameProblems: ReactionNameProblemsFunction = ({
+  policies,
+  processes,
+  retiredProcesses,
+}) => {
+  // By name, what else is kept under it.
+  const owners = new Map<string, string>();
+  const claim = (names: readonly string[], owner: string): void => {
+    for (const name of names) if (!owners.has(name)) owners.set(name, owner);
+  };
+  for (const [key, formerly] of Object.entries(processes)) {
+    claim([key, ...formerly], `the process "${key}"`);
+  }
+  for (const [key, formerly] of Object.entries(retiredProcesses)) {
+    claim([key, ...formerly], `the retired process "${key}"`);
+  }
+  for (const key of Object.keys(policies)) claim([key], `the policy "${key}"`);
+  const why =
+    "the events a policy or a process handled stay kept under every name it had, so give the policy another name";
+  const problems: LineageProblem[] = [];
+  for (const [key, source] of Object.entries(policies)) {
+    const owner = owners.get(key);
+    if (owner !== undefined && owner !== `the policy "${key}"` && !Object.hasOwn(processes, key)) {
+      problems.push({ key, message: `"${key}" is also a name of ${owner}: ${why}` });
+    }
+    if (source === null) continue;
+    for (const former of source.formerly) {
+      const name = `${former}${capitalize(source.local)}`;
+      const other = owners.get(name);
+      if (other === undefined || other === `the policy "${key}"`) continue;
+      problems.push({
+        key,
+        message: `as a policy of "${former}", a name the aggregate it reacts to had, it is "${name}", also a name of ${other}: ${why}`,
+      });
     }
   }
   return problems;

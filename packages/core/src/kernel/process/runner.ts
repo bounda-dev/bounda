@@ -105,6 +105,7 @@ export const createProcessRunner: CreateProcessRunnerFunction = ({
   const resume = createResumeParked({ units, failures, handlers, deadlineStep, schedule, logger });
   const events = createEventDelivery({
     units,
+    aggregates,
     failures,
     handlers,
     schedule,
@@ -125,6 +126,7 @@ export const createProcessRunner: CreateProcessRunnerFunction = ({
     logger,
   });
   const deadLetters = createProcessRetry({
+    aggregates,
     processes,
     units,
     handlers,

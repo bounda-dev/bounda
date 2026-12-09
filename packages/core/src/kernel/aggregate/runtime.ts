@@ -84,8 +84,22 @@ export interface AggregateSnapshotRuntime {
   readonly fingerprint: string;
 }
 
-export interface AggregateRuntime {
+/**
+ * What names an aggregate of the app, current or retired, and what its streams are stored under.
+ */
+export interface AggregateLineage {
   readonly name: string;
+  /**
+   * What the aggregate's streams, snapshots, catalogue and marks are stored under across renames:
+   * the identity the store recorded for its lineage, until one is recorded the first of `formerly`,
+   * or `name`. Nothing above the storage sees it: what reads hands out `name`.
+   */
+  readonly identity: string;
+  // The names it had before, oldest first.
+  readonly formerly: readonly string[];
+}
+
+export interface AggregateRuntime extends AggregateLineage {
   readonly aggregateIdField: string;
   readonly initialState: object;
   readonly opensWithBegin: boolean;
@@ -104,15 +118,19 @@ export interface AggregateRuntime {
    * The event types the aggregate retired, `OrderNoteAdded`: read as stored, never folded.
    */
   readonly retired: ReadonlySet<string>;
+  // The keys of the processes the aggregate retired, with every key each had: the state their
+  // lifecycle events carry is marked by the sets the store recorded for it, as a retired type is.
+  readonly retiredProcesses: ReadonlySet<string>;
   // Every type the aggregate's events may be stored under, current, retired, former and merged, by
   // name: what an event stored under it is read as now. `eventsByType` and `retired` hold only
   // current names, for what writes.
   readonly lineage: ReadonlyMap<string, EventLineage>;
   readonly eventBuilders: Readonly<Record<string, (payload?: unknown) => NewEvent>>;
   readonly commands: Readonly<Record<string, CommandRuntime>>;
-  // By process key, each process's state as the lifecycle events that carry it are written and read
-  // in: here, since what reads the store knows only the aggregates. Its schema takes `null` for a
-  // personal field, as a forgetting leaves it.
+  // By every key of its process's lineage, its current one first, each process's state as the
+  // lifecycle events that carry it are written and read in: here, since what reads the store knows
+  // only the aggregates; `everyProcessState` gives each once. Its schema takes `null` for a personal
+  // field, as a forgetting leaves it.
   readonly processStates: Readonly<Record<string, ShapeRuntime>>;
 }
 
@@ -120,7 +138,11 @@ export interface AggregateRuntime {
  * Compiled aggregates keyed by name, with a lookup of commands by type name.
  */
 export interface AggregatesRuntime {
+  // By every name of its lineage, its current one first, its former ones and its identity, so a
+  // name copied before a rename finds it too: `everyAggregate` gives each once.
   readonly byName: Readonly<Record<string, AggregateRuntime>>;
+  // The aggregates the app retired: their streams stay stored under their identity, read as stored.
+  readonly retiredAggregates: readonly AggregateLineage[];
   readonly commandsByType: Readonly<Record<string, CommandOf>>;
   // Every type a command may be stored under, current and former, by name: what one scheduled
   // under it runs as now. `commandsByType` holds only current names, for what dispatches.

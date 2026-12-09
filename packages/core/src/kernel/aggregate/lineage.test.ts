@@ -10,16 +10,24 @@ import {
 } from "../../modules/bounda-events.ts";
 import type { EventLineage } from "../../modules/lineage.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
-import { PROCESS_EVENTS } from "../process/lifecycle.ts";
+import { PROCESS_EVENTS, processAggregateType } from "../process/lifecycle.ts";
+import { subscriberNamed } from "../snapshot/subscriber.ts";
 import {
   commandsUnderCurrentNames,
   commandTypeOfStored,
+  currentAggregateType,
   currentNamesIn,
+  delayedRunUnderCurrentNames,
   dispatchUnderCurrentNames,
   failureUnderCurrentName,
+  type LetterNames,
   letterUnderCurrentName,
   lineageIdentityOf,
+  outcomeUnderCurrentNames,
   qualifiedUnderCurrentName,
+  type StreamNamesNow,
+  storedHandler,
+  storedStreamName,
   typeOfStored,
 } from "./lineage.ts";
 import type { AggregatesRuntime } from "./runtime.ts";
@@ -33,15 +41,25 @@ const lineageOf = (names: Readonly<Record<string, string>>): ReadonlyMap<string,
   );
 
 // `order.OrderCreated` became `OrderPlaced`; `invoice.OrderCreated` is an event of its own. The
-// command `SettleOrder` of `order` became `PayOrder`.
-const payOrder = {
-  aggregate: { name: "order" },
-  command: { type: "PayOrder", identity: "SettleOrder" },
+// aggregate `order` was `purchase`, which it is stored under; its command `SettleOrder` became
+// `PayOrder`.
+const order = {
+  name: "order",
+  identity: "purchase",
+  formerly: ["purchase"],
+  lineage: lineageOf({ OrderCreated: "OrderPlaced", OrderPlaced: "OrderPlaced" }),
 };
+const payOrder = { aggregate: order, command: { type: "PayOrder", identity: "SettleOrder" } };
 const aggregates = {
   byName: {
-    order: { lineage: lineageOf({ OrderCreated: "OrderPlaced", OrderPlaced: "OrderPlaced" }) },
-    invoice: { lineage: lineageOf({ OrderCreated: "OrderCreated" }) },
+    order,
+    purchase: order,
+    invoice: {
+      name: "invoice",
+      identity: "invoice",
+      formerly: [],
+      lineage: lineageOf({ OrderCreated: "OrderCreated" }),
+    },
   },
   commandLineage: new Map([
     ["SettleOrder", payOrder],
@@ -148,6 +166,9 @@ describe("qualifiedUnderCurrentName", () => {
       "process:order.fulfilment.ProcessHandled",
     );
     expect(qualifiedUnderCurrentName(aggregates, "OrderCreated")).toBe("OrderCreated");
+    expect(qualifiedUnderCurrentName(aggregates, "purchase.OrderCreated")).toBe(
+      "order.OrderPlaced",
+    );
   });
 });
 
@@ -234,7 +255,7 @@ describe("currentNamesIn", () => {
     ).toEqual({ state: {}, eventId: "e-1", eventType: "OrderPlaced" });
   });
 
-  it("keeps the payload, by identity, of a parked event already under its current name", () => {
+  it("keeps the payload, by identity, of a parked event already under its current name, and names one under its aggregate's former name only", () => {
     const parked = event({
       aggregateType: "process:order.fulfilment",
       type: PROCESS_EVENTS.eventParked,
@@ -246,6 +267,22 @@ describe("currentNamesIn", () => {
       },
     });
     expect(currentNamesIn(parked, { aggregates })).toBe(parked.payload);
+    const former = {
+      eventId: "e-1",
+      eventType: "OrderPlaced",
+      aggregateType: "purchase",
+      aggregateId: "o-1",
+    };
+    expect(
+      currentNamesIn(
+        event({
+          aggregateType: "process:order.fulfilment",
+          type: PROCESS_EVENTS.eventParked,
+          payload: former,
+        }),
+        { aggregates },
+      ),
+    ).toEqual({ ...former, aggregateType: "order" });
   });
 
   it("names the command of a ScheduledCommandFailed and those of a PersonalDataForgotten as they run now", () => {
@@ -310,8 +347,49 @@ describe("currentNamesIn", () => {
   });
 });
 
+describe("currentAggregateType and storedStreamName", () => {
+  // The process `order.payment`, stored as `purchase.charge`, which the app runs; it no longer
+  // runs `order.refund`, stored as `purchase.refund`.
+  const payment = { name: "order.payment", identity: "purchase.charge" };
+  const running = {
+    aggregates,
+    processes: { byName: { [payment.name]: payment, [payment.identity]: payment } },
+  } as unknown as StreamNamesNow;
+
+  it("names an aggregate's stream, and a process's, by its names now, and stores it under their identities", () => {
+    for (const names of [running, { aggregates }]) {
+      expect([currentAggregateType(names, "purchase"), storedStreamName(names, "order")]).toEqual([
+        "order",
+        "purchase",
+      ]);
+      expect([
+        currentAggregateType(names, processAggregateType("purchase.refund")),
+        storedStreamName(names, processAggregateType("order.refund")),
+      ]).toEqual([processAggregateType("order.refund"), processAggregateType("purchase.refund")]);
+    }
+    expect([
+      currentAggregateType(running, processAggregateType("purchase.charge")),
+      storedStreamName(running, processAggregateType("order.payment")),
+    ]).toEqual([processAggregateType("order.payment"), processAggregateType("purchase.charge")]);
+  });
+
+  it("leaves as it is a stream of an aggregate this code does not have, and a process stream it cannot read", () => {
+    for (const stream of [
+      "gone",
+      processAggregateType("gone.refund"),
+      processAggregateType("orders"),
+      processAggregateType("purchases"),
+    ]) {
+      expect([currentAggregateType(running, stream), storedStreamName(running, stream)]).toEqual([
+        stream,
+        stream,
+      ]);
+    }
+  });
+});
+
 describe("dispatchUnderCurrentNames", () => {
-  it("names a stored dispatch's events as they read now, and leaves a scheduled one alone", () => {
+  it("names a dispatch's aggregate and a stored one's events as they read now", () => {
     const stored = {
       scheduled: false as const,
       aggregateType: "order",
@@ -334,14 +412,87 @@ describe("dispatchUnderCurrentNames", () => {
       executeAt: "2026-01-01T00:00:00.000Z",
     };
     expect(dispatchUnderCurrentNames(aggregates, scheduled)).toBe(scheduled);
+    expect(dispatchUnderCurrentNames(aggregates, { ...stored, aggregateType: "purchase" })).toEqual(
+      { ...stored, eventTypes: ["OrderPlaced", "OrderPaid"] },
+    );
+    expect(
+      dispatchUnderCurrentNames(aggregates, { ...scheduled, aggregateType: "purchase" }),
+    ).toEqual(scheduled);
+  });
+});
+
+describe("outcomeUnderCurrentNames", () => {
+  it("names a remembered rejection's aggregate as it is now, and a dispatch as dispatchUnderCurrentNames does", () => {
+    const rejection = {
+      rejected: "Closed",
+      message: "Payments are closed",
+      aggregateType: "purchase",
+      aggregateId: "o-1",
+    };
+    const current = { ...rejection, aggregateType: "order" };
+    expect(outcomeUnderCurrentNames(aggregates, rejection)).toEqual(current);
+    expect(outcomeUnderCurrentNames(aggregates, current)).toBe(current);
+    const scheduled = {
+      scheduled: true as const,
+      aggregateType: "purchase",
+      aggregateId: "o-1",
+      executeAt: "2026-01-01T00:00:00.000Z",
+    };
+    expect(outcomeUnderCurrentNames(aggregates, scheduled)).toEqual({
+      ...scheduled,
+      aggregateType: "order",
+    });
+  });
+});
+
+describe("delayedRunUnderCurrentNames", () => {
+  const remind = { name: "order.remindOnOrderPlaced", identity: "purchase.remindOnOrderCreated" };
+  const policies = {
+    byName: { [remind.name]: remind, [remind.identity]: remind },
+  } as unknown as LetterNames["policies"];
+
+  it("names the policy, the event and the aggregate a delayed run keeps as they are now, the policy as kept without the policies to name it by", () => {
+    const run = {
+      policy: remind.identity,
+      eventId: "e-1",
+      eventType: "OrderCreated",
+      aggregateType: "purchase",
+      position: 1,
+    };
+    expect(delayedRunUnderCurrentNames({ aggregates, policies }, run)).toEqual({
+      ...run,
+      policy: remind.name,
+      eventType: "OrderPlaced",
+      aggregateType: "order",
+    });
+    const gone = {
+      ...run,
+      policy: "gone.remind",
+      eventType: "GoneHappened",
+      aggregateType: "gone",
+    };
+    expect(delayedRunUnderCurrentNames({ aggregates, policies }, gone)).toEqual(gone);
+    expect(delayedRunUnderCurrentNames({ aggregates }, run)).toEqual({
+      ...run,
+      eventType: "OrderPlaced",
+      aggregateType: "order",
+    });
   });
 });
 
 describe("letterUnderCurrentName", () => {
+  const notify = { name: "order.notifyOnOrderPlaced", identity: "purchase.notifyOnOrderPlaced" };
+  const payment = { name: "order.payment", identity: "purchase.charge" };
+  const names = {
+    aggregates,
+    policies: { byName: { [notify.name]: notify, [notify.identity]: notify } },
+    processes: { byName: { [payment.name]: payment, [payment.identity]: payment } },
+  } as unknown as LetterNames;
+
   it("names a policy's or process's letter's event as it reads now, and no other letter's", () => {
     const letter = { handler: "h", aggregateType: "order", eventType: "OrderCreated" };
     for (const kind of ["policy", "process"] as const) {
-      expect(letterUnderCurrentName(aggregates, { ...letter, kind })).toEqual({
+      expect(letterUnderCurrentName({ aggregates }, { ...letter, kind })).toEqual({
         ...letter,
         kind,
         eventType: "OrderPlaced",
@@ -349,7 +500,7 @@ describe("letterUnderCurrentName", () => {
     }
     for (const kind of ["scheduled", "recipient"] as const) {
       const kept = { ...letter, kind };
-      expect(letterUnderCurrentName(aggregates, kept)).toBe(kept);
+      expect(letterUnderCurrentName({ aggregates }, kept)).toBe(kept);
     }
   });
 
@@ -361,15 +512,101 @@ describe("letterUnderCurrentName", () => {
       eventType: "SettleOrder",
     };
     const current = { ...letter, handler: "PayOrder", eventType: "PayOrder" };
-    expect(letterUnderCurrentName(aggregates, letter)).toEqual(current);
-    expect(letterUnderCurrentName(aggregates, { ...letter, aggregateType: "" })).toEqual(current);
-    expect(letterUnderCurrentName(aggregates, { ...current, aggregateType: "" })).toEqual(current);
+    expect(letterUnderCurrentName({ aggregates }, letter)).toEqual(current);
+    expect(letterUnderCurrentName({ aggregates }, { ...letter, aggregateType: "" })).toEqual(
+      current,
+    );
+    expect(letterUnderCurrentName({ aggregates }, { ...current, aggregateType: "" })).toEqual(
+      current,
+    );
     for (const kept of [
       current,
       { ...letter, handler: "ArchiveOrder", eventType: "ArchiveOrder", aggregateType: "" },
     ]) {
-      expect(letterUnderCurrentName(aggregates, kept)).toBe(kept);
+      expect(letterUnderCurrentName({ aggregates }, kept)).toBe(kept);
     }
+  });
+
+  it("names a scheduled command's letter filed under a renamed aggregate and a renamed command as both are now", () => {
+    expect(
+      letterUnderCurrentName(names, {
+        kind: "scheduled",
+        handler: "SettleOrder",
+        aggregateType: "purchase",
+        eventType: "SettleOrder",
+      }),
+    ).toEqual({
+      kind: "scheduled",
+      handler: "PayOrder",
+      aggregateType: "order",
+      eventType: "PayOrder",
+    });
+  });
+
+  it("names the handler and the aggregate a letter keeps by their identities as they are now", () => {
+    expect(
+      letterUnderCurrentName(names, {
+        kind: "policy",
+        handler: notify.identity,
+        aggregateType: "purchase",
+        eventType: "OrderCreated",
+      }),
+    ).toEqual({
+      kind: "policy",
+      handler: notify.name,
+      aggregateType: "order",
+      eventType: "OrderPlaced",
+    });
+    expect(
+      letterUnderCurrentName(names, {
+        kind: "process",
+        handler: payment.identity,
+        aggregateType: "process:purchase.charge",
+        eventType: "bounda.ProcessDeadline",
+      }),
+    ).toEqual({
+      kind: "process",
+      handler: payment.name,
+      aggregateType: "process:order.payment",
+      eventType: "bounda.ProcessDeadline",
+    });
+    expect(
+      letterUnderCurrentName(names, {
+        kind: "scheduled",
+        handler: "PlaceOrder",
+        aggregateType: "purchase",
+        eventType: "PlaceOrder",
+      }),
+    ).toEqual({
+      kind: "scheduled",
+      handler: "PlaceOrder",
+      aggregateType: "order",
+      eventType: "PlaceOrder",
+    });
+    const unknown = {
+      kind: "policy" as const,
+      handler: "gone.notify",
+      aggregateType: "gone",
+      eventType: "GoneHappened",
+    };
+    expect(letterUnderCurrentName(names, unknown)).toEqual(unknown);
+  });
+
+  it("asks for a handler, by any of its names, as rows keep it", () => {
+    expect(storedHandler(names, "policy", notify.name)).toBe(notify.identity);
+    expect(storedHandler(names, undefined, payment.name)).toBe(payment.identity);
+    expect(storedHandler(names, "process", notify.name)).toBe(notify.name);
+    expect(storedHandler(names, "process", payment.name)).toBe(payment.identity);
+    expect(storedHandler(names, "scheduled", "PlaceOrder")).toBe("PlaceOrder");
+    expect(storedHandler(names, "scheduled", notify.name)).toBe(notify.name);
+    expect(storedHandler(names, "recipient", payment.name)).toBe(payment.name);
+    expect(storedHandler(names, "policy", payment.name)).toBe(payment.name);
+    expect(storedHandler({ processes: names.processes }, undefined, payment.name)).toBe(
+      payment.identity,
+    );
+    expect(storedHandler({ policies: names.policies }, undefined, notify.name)).toBe(
+      notify.identity,
+    );
   });
 });
 
@@ -388,7 +625,15 @@ describe("failureUnderCurrentName", () => {
   it("names a failure's event by the aggregate of the event at its position", async () => {
     const eventStore = await stored();
     const named = failureUnderCurrentName({ eventStore, aggregates });
-    expect(await named({ position: 1, eventId: "e-1", eventType: "OrderCreated" })).toEqual({
+    expect(
+      await named({
+        subscriber: "projection:orders",
+        position: 1,
+        eventId: "e-1",
+        eventType: "OrderCreated",
+      }),
+    ).toEqual({
+      subscriber: "projection:orders",
       position: 1,
       eventId: "e-1",
       eventType: "OrderPlaced",
@@ -400,7 +645,12 @@ describe("failureUnderCurrentName", () => {
       eventStore: { readAll: () => Promise.reject(new Error("newer code wrote it")) },
       aggregates,
     });
-    const failure = { position: 1, eventId: "e-1", eventType: "OrderCreated" };
+    const failure = {
+      subscriber: "projection:orders",
+      position: 1,
+      eventId: "e-1",
+      eventType: "OrderCreated",
+    };
     expect(await named(failure)).toBe(failure);
   });
 
@@ -414,13 +664,40 @@ describe("failureUnderCurrentName", () => {
       },
     };
     const named = failureUnderCurrentName({ eventStore: spying, aggregates });
-    const current = { position: 1, eventId: "e-1", eventType: "OrderPaid" };
+    const current = {
+      subscriber: "projection:orders",
+      position: 1,
+      eventId: "e-1",
+      eventType: "OrderPaid",
+    };
     expect(await named(current)).toBe(current);
-    const renamed = { position: 1, eventId: "e-1", eventType: "OrderPlaced" };
+    const renamed = {
+      subscriber: "projection:orders",
+      position: 1,
+      eventId: "e-1",
+      eventType: "OrderPlaced",
+    };
     expect(await named(renamed)).toBe(renamed);
     expect(reads).toEqual([]);
-    const gone = { position: 1, eventId: "e-9", eventType: "OrderCreated" };
+    const gone = {
+      subscriber: "projection:orders",
+      position: 1,
+      eventId: "e-9",
+      eventType: "OrderCreated",
+    };
     expect(await named(gone)).toBe(gone);
     expect(reads).toEqual([{ afterPosition: 0, limit: 1 }]);
+  });
+
+  it("names a snapshot subscriber by the aggregate's name of now, which reads it under the identity it is kept by", async () => {
+    const order = { name: "purchase", identity: "order", lineage: new Map() };
+    const renamed = { byName: { order, purchase: order } } as unknown as AggregatesRuntime;
+    const named = failureUnderCurrentName({ eventStore: await stored(), aggregates: renamed });
+    const failure = { subscriber: "snapshot:order", position: 1, eventId: "e-1", eventType: "X" };
+    expect(await named(failure)).toEqual({ ...failure, subscriber: "snapshot:purchase" });
+    const other = { ...failure, subscriber: "snapshot:invoice" };
+    expect(await named(other)).toBe(other);
+    expect(subscriberNamed(renamed, "snapshot:purchase", "identity")).toBe("snapshot:order");
+    expect(subscriberNamed(renamed, "projection:order", "identity")).toBe("projection:order");
   });
 });

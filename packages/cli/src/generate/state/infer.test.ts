@@ -69,7 +69,7 @@ describe("generate with state inference (golden on order-app-inferred)", () => {
       {
         module: "order",
         message: expect.stringMatching(
-          /^field "cancellation" \(set by orderCancelled\) has a type that is not visible from \.bounda\/types\.ts \(.*Cancellation.*\); it is typed as unknown\. Export the type or add state\.ts$/,
+          /^field "cancellation" \(set by orderCancelled\) has a type that is not visible from \.bounda\/types\.ts \(.*Cancellation.*\); it is typed as unknown\. Export the type or declare initialState in state\.ts$/,
         ),
       },
     ]);
@@ -119,7 +119,7 @@ export type OrderState = core.NotCreated<OrderCreatedState> | OrderCreatedState;
       {
         module: "order",
         message: expect.stringMatching(
-          /State stays core\.UnknownState; add app\/domain\/order\/state\.ts to type it$/,
+          /State stays core\.UnknownState; declare initialState in app\/domain\/order\/state\.ts to type it$/,
         ),
       },
     ]);
@@ -324,7 +324,7 @@ export type PlainCreatedState = PlainState;`);
     const messages = report.warnings.map((warning) => `${warning.module}: ${warning.message}`);
     expect(messages).toHaveLength(3);
     expect(messages[0]).toMatch(
-      /^alpha: field "other" \(set by alphaMade\) has a type that is not visible from \.bounda\/types\.ts \(.*\); it is typed as unknown\. Export the type or add state\.ts$/,
+      /^alpha: field "other" \(set by alphaMade\) has a type that is not visible from \.bounda\/types\.ts \(.*\); it is typed as unknown\. Export the type or declare initialState in state\.ts$/,
     );
     expect(messages[1]).toMatch(
       /^alpha: field "secret" \(set by alphaMade, alphaTouched\) has a type that is not visible/,
@@ -432,7 +432,7 @@ export type PlainCreatedState = PlainState;`);
       {
         module: "tally",
         message:
-          'field "count" (set by tallyCounted, tallyReset) is computed from the state in a way its type could not be inferred from; it is typed as unknown. Give it a type where the aggregate begins, or add state.ts',
+          'field "count" (set by tallyCounted, tallyReset) is computed from the state in a way its type could not be inferred from; it is typed as unknown. Give it a type where the aggregate begins, or declare initialState in state.ts',
       },
     ]);
     const types = await readFile(join(root, ".bounda/types.ts"), "utf8");
@@ -585,7 +585,7 @@ export type PlainCreatedState = PlainState;`);
       {
         module: "relay",
         message:
-          'fields "fifth", "seventh", "sixth" (set by relayPassed, relayReset) did not settle within 5 passes over the events that read the state; they are typed as unknown. Give them a type where the aggregate begins, or add state.ts',
+          'fields "fifth", "seventh", "sixth" (set by relayPassed, relayReset) did not settle within 5 passes over the events that read the state; they are typed as unknown. Give them a type where the aggregate begins, or declare initialState in state.ts',
       },
     ]);
     const types = await readFile(join(root, ".bounda/types.ts"), "utf8");
@@ -610,7 +610,7 @@ export type PlainCreatedState = PlainState;`);
       {
         module: "solo",
         message: expect.stringMatching(
-          /^.*\.bounda[\\/]types\.ts is not part of the TypeScript project at .*tsconfig\.json; include it so state can be inferred\. State stays core\.UnknownState; add app\/domain\/solo\/state\.ts to type it$/,
+          /^.*\.bounda[\\/]types\.ts is not part of the TypeScript project at .*tsconfig\.json; include it so state can be inferred\. State stays core\.UnknownState; declare initialState in app\/domain\/solo\/state\.ts to type it$/,
         ),
       },
     ]);

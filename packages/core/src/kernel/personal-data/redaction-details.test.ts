@@ -43,6 +43,8 @@ const setEmail = ({ event }: { event: { payload: { email: string | null } } }) =
 });
 
 const registry = stamped({
+  // An aggregate this code no longer has: earlier code wrote its events.
+  retiredAggregates: { mailing: { state: { retired: true }, literals: {} } },
   personalData: {
     automatedDecisions: {},
     categories: {
@@ -1529,8 +1531,21 @@ describe("redact, in detail", () => {
         }),
       ],
     });
-    // Earlier code wrote the kind before this code started, so this code reads it as stored.
-    await (await adapter.createStorage()).eventStore.append(mailing("mailing-1", 1, "bob", "b"));
+    // Earlier code wrote the kind, and recorded its marks, before this code started, so this code
+    // reads it as stored.
+    const earlier = await adapter.createStorage();
+    await earlier.eventStore.append(mailing("mailing-1", 1, "bob", "b"));
+    await earlier.eventStore.recordMarks({
+      marks: [
+        {
+          aggregateType: "mailing",
+          type: "RecipientAdded",
+          fingerprint: "earlier",
+          marks: { person: null, fields: ["email"], categories: { email: "profile" } },
+        },
+      ],
+      at: "2026-01-01T00:00:00.000Z",
+    });
     const { app, storage, register, target, redactions } = await setUp(undefined, adapter);
     const registered = await register("ana", "ana@old.example");
     const stored = await storage.eventStore.readOne({

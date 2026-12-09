@@ -46,6 +46,7 @@ const aggregates = {
       name: "customer",
       snapshot: null,
       retired: new Set(),
+      retiredProcesses: new Set(),
       lineage: new Map([
         ["CustomerSignedUp", signedUp],
         ["CustomerRegistered", signedUp],
@@ -58,6 +59,7 @@ const aggregates = {
       name: "order",
       snapshot: null,
       retired: new Set(),
+      retiredProcesses: new Set(),
       lineage: new Map(),
       eventsByType: {
         OrderPlaced: { personal: { person: "customerId", fields: ["address"], categories: {} } },
@@ -68,6 +70,7 @@ const aggregates = {
       name: "contact",
       snapshot: null,
       retired: new Set(),
+      retiredProcesses: new Set(),
       lineage: new Map(),
       eventsByType: {
         ContactAdded: {
@@ -82,9 +85,10 @@ const aggregates = {
   commandLineage: new Map([["ShipOrder", shipOrder]]),
   storedMarks: NO_STORED_MARKS,
   categories: new Set(["default"]),
+  retiredAggregates: [],
 } as unknown as AggregatesRuntime;
 
-const processes = { byName: {} } as unknown as Pick<ProcessesRuntime, "byName">;
+const processes: Pick<ProcessesRuntime, "byName" | "all"> = { byName: {}, all: [] };
 
 const metadata = {
   correlationId: "c",
@@ -224,7 +228,7 @@ const sealingCode = () => {
       },
     },
   } as unknown as AggregatesRuntime;
-  const [own] = currentMarkSets(code);
+  const [own] = currentMarkSets(code, { all: [] });
   if (own === undefined) throw new Error("no set");
   return { code, own };
 };
@@ -1148,6 +1152,7 @@ describe("the backfill's walk beside an instance on other marks", () => {
             ContactAdded: { personal: { person: null, fields: ["mail"], categories: {} } },
           },
           retired: new Set(),
+          retiredProcesses: new Set(),
         },
       },
     } as unknown as AggregatesRuntime;
@@ -1545,7 +1550,7 @@ describe("the backfill's walk beside an instance on other marks", () => {
       },
     } as unknown as AggregatesRuntime;
     await storage.eventStore.recordMarks({
-      marks: currentMarkSets(code),
+      marks: currentMarkSets(code, { all: [] }),
       at: START.toISOString(),
     });
     const sealed = async () =>

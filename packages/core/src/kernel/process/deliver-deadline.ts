@@ -104,10 +104,20 @@ export const createDeadlineDelivery: CreateDeadlineDeliveryFunction = ({
     return due !== null && Date.parse(due.at) <= clock.now().getTime() ? due : undefined;
   };
 
+  // A process the app no longer runs, whose instances a start finds, is a retired one: its entry is
+  // cancelled when due, never silently.
+  const cancelRetired = async (payload: DeadlineTarget, within?: UnitOfWork): Promise<void> => {
+    await schedule.cancel(payload.process, payload.aggregateId, within);
+    logger.warn("a deadline of a retired process came due and was cancelled", {
+      process: payload.process,
+      aggregateId: payload.aggregateId,
+    });
+  };
+
   const handleDeadline = async ({ payload, within }: HandleDeadlineArgs): Promise<void> => {
     const process = processes.byName[payload.process];
     if (process === undefined) {
-      await schedule.cancel(payload.process, payload.aggregateId, within);
+      await cancelRetired(payload, within);
       return;
     }
     const step = async (unit: UnitOfWork): Promise<void> => {
@@ -144,7 +154,7 @@ export const createDeadlineDelivery: CreateDeadlineDeliveryFunction = ({
     if (process === undefined) {
       await units.commit(async (unit) => {
         await settle(unit);
-        await schedule.cancel(payload.process, payload.aggregateId, unit);
+        await cancelRetired(payload, unit);
       });
       return;
     }

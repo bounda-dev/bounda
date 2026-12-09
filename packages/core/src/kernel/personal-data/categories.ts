@@ -636,7 +636,11 @@ export const checkMarkedCategories: CheckMarkedCategoriesFunction = ({
       checkCategory({ categories, category, at: `${at}, field "${field}"` });
     }
   };
+  // Each aggregate once, under the first name it is held by, its current one.
+  const seen = new Set<object>();
   for (const [name, aggregate] of Object.entries(aggregates.byName)) {
+    if (seen.has(aggregate)) continue;
+    seen.add(aggregate);
     for (const [type, event] of Object.entries(aggregate.eventsByType)) {
       check(event, `Event ${name}.${type}`);
     }

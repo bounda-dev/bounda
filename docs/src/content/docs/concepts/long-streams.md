@@ -137,7 +137,8 @@ The generator computes a fingerprint of every aggregate's state and writes it to
 `stateFingerprint`: a digest of `state.ts`, of every event module with its upcasts, of every module
 those reach through relative imports, and of the state type it inferred. A snapshot is written
 under that fingerprint and used only under the same one, so a change to any of those files, a
-reformat or a comment included, retires every snapshot of the aggregate at the next deploy: each
+reformat, a comment or a [rename](/guides/changing-events/#renaming-an-aggregate-or-a-process)
+included, retires every snapshot of the aggregate at the next deploy: each
 stream is folded from its first event once, and the subscriber writes a fresh snapshot the next
 time it reads that stream, at the latest when the stream reaches its next multiple of `every`. Nobody decides when; the cost is one slow load per stream, and a wrong state is never
 decided from.

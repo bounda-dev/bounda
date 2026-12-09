@@ -25,6 +25,7 @@ import type { KeyHierarchy } from "../personal-data/key-hierarchy.ts";
 import { clearLedgersLeft, reachLedgersLeft } from "../personal-data/ledgers-left.ts";
 import type { AppProject } from "../personal-data/tenant-key-stores.ts";
 import type { PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
+import { buildPolicies } from "../policy/build-policies.ts";
 import type { PortReturns } from "../ports/returns.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import type { ReadModelsRuntime } from "../read-model/build-read-models.ts";
@@ -219,6 +220,7 @@ export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
       tracer: appTracer,
       recipients,
       aggregates,
+      processes: processDefinitions,
       storage: told,
       config,
       clock,
@@ -228,7 +230,11 @@ export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
     return createForgottenRunner({
       tracer: appTracer,
       storage: told,
-      aggregates,
+      names: {
+        aggregates,
+        policies: buildPolicies({ registry, aggregates }),
+        processes: processDefinitions,
+      },
       config,
       notices: toldNotices,
       delivery: createRecipientDelivery({

@@ -15,6 +15,7 @@ import {
   type RedactedEvent,
 } from "../../modules/bounda-events.ts";
 import { storedTypeOf } from "../aggregate/as-stored.ts";
+import { storedStreamName } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { holderOf, shapeRuntimeOf } from "../aggregate/stored-types.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
@@ -139,7 +140,7 @@ const withdrawRefused = async (
 // refused or skipped as it is.
 const asStored = async (
   eventStore: Pick<EventStore, "readOne">,
-  aggregates: Pick<AggregatesRuntime, "byName">,
+  names: Pick<Redactions, "aggregates" | "processes">,
   targets: readonly RedactedEvent[],
 ): Promise<readonly RedactedEvent[]> => {
   const named: RedactedEvent[] = [];
@@ -149,8 +150,16 @@ const asStored = async (
       aggregateId: target.aggregateId,
       eventId: target.id,
     });
-    const reads = event !== null && targetUnderCurrentName(aggregates, target).type === event.type;
-    named.push(reads ? { ...target, type: storedTypeOf(event) } : target);
+    const reads = event !== null && targetUnderCurrentName(names, target).type === event.type;
+    named.push(
+      reads
+        ? {
+            ...target,
+            aggregateType: storedStreamName(names, target.aggregateType),
+            type: storedTypeOf(event),
+          }
+        : target,
+    );
   }
   return named;
 };
@@ -182,7 +191,9 @@ export const redactIntended: RedactIntendedFunction = async ({
       eventId: identity.id,
       forgottenAt: identity.timestamp,
       reason: "requested",
-      redaction: { events: await asStored(storage.eventStore, aggregates, targets) },
+      redaction: {
+        events: await asStored(storage.eventStore, { aggregates, processes }, targets),
+      },
     });
   }
   await unwrapAhead(redactions, personId);

@@ -379,6 +379,9 @@ describe("deadlineContext", () => {
   const process: ProcessRuntime = {
     name: "order.orderPayment",
     aggregate: "order",
+    key: "orderPayment",
+    identity: "order.orderPayment",
+    formerly: [],
     startedBy: new Set(["OrderPlaced"]),
     completedBy: new Set(["OrderPaid"]),
     lifetimeMs: 60_000,

@@ -38,7 +38,7 @@ import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
 import { RESTRICTION_BASES, type RestrictionBasis } from "../../modules/personal-data.ts";
-import { dispatchUnderCurrentNames } from "../aggregate/lineage.ts";
+import { outcomeUnderCurrentNames } from "../aggregate/lineage.ts";
 import {
   type AggregateLoader,
   type LoadedAggregate,
@@ -906,8 +906,8 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
           }
           span.setAttribute(ATTRIBUTES.outcome, "replayed");
           count(type, "replayed");
-          const { outcome } = remembered;
-          if (!("rejected" in outcome)) return dispatchUnderCurrentNames(aggregates, outcome);
+          const outcome = outcomeUnderCurrentNames(aggregates, remembered.outcome);
+          if (!("rejected" in outcome)) return outcome;
           span.addEvent(SPAN_EVENTS.commandRejected, { [ATTRIBUTES.rejected]: outcome.rejected });
           return rejected(new DomainError(rejectionOf(outcome.rejected, outcome.message)), {
             type,

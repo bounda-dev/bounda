@@ -3,6 +3,8 @@ export type {
   AggregateMeta,
   HandlerState,
   NotCreated,
+  RetiredStateModule,
+  StateModule,
   StateOf,
   UnknownState,
 } from "./aggregate.ts";
@@ -133,16 +135,26 @@ export type {
   LineageProblemsFunction,
   MergedReactionProblemArgs,
   MergedReactionProblemFunction,
+  MissingAggregateIdProblemFunction,
   NamedReaction,
   NameProblemArgs,
   NameProblemFunction,
   NamingReaction,
+  ReactionNameProblemsArgs,
+  ReactionNameProblemsFunction,
+  ReactionSource,
+  StreamLineageProblemsArgs,
+  StreamLineageProblemsFunction,
+  StreamOwner,
 } from "./lineage.ts";
 export {
   formerNameProblem,
   lineageProblems,
   mergedNameProblem,
   mergedReactionProblem,
+  missingAggregateIdProblem,
+  reactionNameProblems,
+  streamLineageProblems,
 } from "./lineage.ts";
 export type {
   CapitalizeFunction,
@@ -262,6 +274,7 @@ export type {
   ProcessStateInputOf,
   ProcessStateOf,
   QualifiedEventName,
+  RetiredProcessModule,
 } from "./process.ts";
 export type { ProjectionArgs } from "./projection.ts";
 export type {

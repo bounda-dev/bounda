@@ -144,7 +144,7 @@ and, in `merged`, the types merged into it, whose events are read as its own
 
 ### State
 
-Without `state.ts`, the generator infers the aggregate's state from what its events return, each
+Without `initialState` in a `state.ts`, the generator infers the aggregate's state from what its events return, each
 field typed as the union of what the events assign. With the two events above, a command handler
 sees either an order that does not exist yet, every field `undefined`, or one where the fields
 `begin` sets are always there: `status: "placed" | "paid"`, `customerId: string` and
@@ -172,7 +172,9 @@ export const aggregateId = "orderId";
 ```
 
 `aggregateId` names the payload field that identifies the aggregate. It defaults to
-`<aggregate>Id`, so `orderId` for `order`.
+`<aggregate>Id`, so `orderId` for `order`. `state.ts` also says the names the aggregate had, in
+`formerly`, or that it is retired: see
+[renaming an aggregate or a process](/guides/changing-events/#renaming-an-aggregate-or-a-process).
 
 ### Ports: `<port>.ts`
 

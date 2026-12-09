@@ -4,13 +4,15 @@ import type { Clock } from "../contracts/clock.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import type { EventMetadata } from "../contracts/metadata.ts";
-import type { AggregateRuntime, AggregatesRuntime } from "../kernel/aggregate/runtime.ts";
+import { isRetiredType } from "../kernel/aggregate/build-aggregates.ts";
+import type { AggregatesRuntime } from "../kernel/aggregate/runtime.ts";
+import type { StreamNames } from "../kernel/events/stream-lineage.ts";
 import { isSealed, seal } from "../kernel/personal-data/crypto.ts";
 import { fieldCategory, type PersonalMarks } from "../kernel/personal-data/marks.ts";
 import { lifecycleStateOf, sealState } from "../kernel/personal-data/process-state.ts";
 import { markSet } from "../kernel/personal-data/stored-marks.ts";
 import type { PersonalKeys } from "../kernel/personal-data/wrapped-keys.ts";
-import { processOfStream } from "../kernel/process/lifecycle.ts";
+import { PROCESS_STATE_TYPES, processOfStream } from "../kernel/process/lifecycle.ts";
 import { marksOfSeed, personOfSeed, seedProblems, storedSeedsProblem } from "./seed-checks.ts";
 
 /**
@@ -40,9 +42,10 @@ export interface SeededMarks {
  */
 export interface SeededEvent {
   /**
-   * An aggregate the registry has, or the stream of a process it has as stored,
+   * An aggregate the registry has, or the stream of one of its processes,
    * `process:<aggregate>.<process>`, `process:order.orderPayment`, whose instance `aggregateId`
-   * is.
+   * is; each by any name it had, a retired one's too. It is stored under the first name of its
+   * lineage, as the app stores it.
    */
   readonly aggregateType: string;
   readonly aggregateId: string;
@@ -77,10 +80,9 @@ export interface SeededEvent {
   /**
    * What the version that stored the event marked in it: in its payload, or in the state a
    * process's lifecycle event carries. The fields given are stored sealed for its person, and the
-   * start finds the marks of an event recorded, as that version's start recorded them; a
-   * process's are never recorded. Defaults to `null`: nothing marked, as history stored before its
-   * schema marked any, whose values stay in the clear until the backfill walk seals them under
-   * today's marks.
+   * start finds them recorded, as that version's start recorded them. Defaults to `null`: nothing
+   * marked, as history stored before its schema marked any, whose values stay in the clear until
+   * the backfill walk seals them under today's marks.
    */
   readonly marks?: SeededMarks | null;
   /**
@@ -100,6 +102,7 @@ export interface SeededEvent {
 export interface SeedEventsArgs {
   readonly storage: Storage;
   readonly aggregates: AggregatesRuntime;
+  readonly streams: StreamNames;
   readonly events: readonly SeededEvent[];
   readonly clock: Clock;
 }
@@ -128,15 +131,23 @@ const storedSeeds = async (storage: Storage): Promise<readonly StoredEvent[]> =>
 
 // The set the version that stored a seed recorded: a retired type's, or one a retired type was
 // formerly or merged in, which no start of this code records, and any other type's given marks or
-// `begins`; none for a process's lifecycle event, whose marks no start records.
+// `begins`; for a process's lifecycle event that carries its state, a retired process's, and the
+// state's given marks of any other, as a start records them for every type that carries it.
 // The checks refused an aggregate the registry lacks.
 const seededSet = (seeded: SeededEvent, aggregates: AggregatesRuntime): EventTypeMarks | null => {
   const { aggregateType, type } = seeded;
-  if (processOfStream(aggregateType) !== null) return null;
+  if (processOfStream(aggregateType) !== null) {
+    if (!PROCESS_STATE_TYPES.has(type)) return null;
+    const marks = marksOfSeed(seeded);
+    return marks === null && !isRetiredType(aggregates, aggregateType, type)
+      ? null
+      : markSet({ aggregateType, type, marks, begins: false });
+  }
   const marks = marksOfSeed(seeded);
-  const aggregate = aggregates.byName[aggregateType] as AggregateRuntime;
+  // Every type of a retired aggregate is retired with it.
+  const retired = aggregates.byName[aggregateType]?.lineage.get(type)?.retired ?? true;
   const begins = seeded.begins ?? false;
-  return marks === null && !begins && aggregate.lineage.get(type)?.retired !== true
+  return marks === null && !begins && !retired
     ? null
     : markSet({ aggregateType, type, marks, begins });
 };
@@ -201,9 +212,15 @@ const sealing = (storage: Storage, toSeal: readonly ToSeal[]): SeededHistory => 
 
 // Ids run from `seed-1` in the order given, never meeting an app's `id-N`: they are what tells that
 // an earlier boot seeded the store, so a later one appends none again.
-export const seedEvents: SeedEventsFunction = async ({ storage, aggregates, events, clock }) => {
+export const seedEvents: SeedEventsFunction = async ({
+  storage,
+  aggregates,
+  streams,
+  events,
+  clock,
+}) => {
   if (events.length === 0) return NOTHING_TO_SEAL;
-  const problems = seedProblems({ events, aggregates });
+  const problems = seedProblems({ events, aggregates, streams });
   if (problems.length > 0) {
     throw new ConfigurationError(
       `createTestApp cannot store these events:\n${problems.map((problem) => `- ${problem}`).join("\n")}`,
@@ -211,7 +228,7 @@ export const seedEvents: SeedEventsFunction = async ({ storage, aggregates, even
   }
   const stored = await storedSeeds(storage);
   if (stored.length > 0) {
-    const problem = storedSeedsProblem({ stored, events });
+    const problem = storedSeedsProblem({ stored, events, streams });
     if (problem !== null) throw new ConfigurationError(problem);
     // A boot refused after it appended them left them to this one to seal.
     return sealing(

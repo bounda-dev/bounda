@@ -4,6 +4,7 @@ import { parseDuration } from "../../contracts/duration.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import {
+  formerlyOf,
   formerNameProblem,
   lineageOf,
   mergedNameProblem,
@@ -21,9 +22,25 @@ import { qualifiedEventType } from "../shared/qualified-event.ts";
 import { deadlineFieldsOf, TIMEOUT_DEADLINE } from "./deadlines.ts";
 import { compileProcessState } from "./state-schema.ts";
 
-export interface ProcessRuntime {
+/**
+ * What names a process of the app, current or retired, and what its instances are stored under.
+ */
+export interface ProcessLineage {
+  // `<aggregate>.<key>`.
   readonly name: string;
   readonly aggregate: string;
+  readonly key: string;
+  /**
+   * What the process's instances are stored and keyed under across renames of it or of its
+   * aggregate, `<aggregate's identity>.<the identity of its key>`: the identity the store recorded
+   * for each lineage, until one is recorded the first of its `formerly`, or its key.
+   */
+  readonly identity: string;
+  // The keys it had before within its aggregate, oldest first.
+  readonly formerly: readonly string[];
+}
+
+export interface ProcessRuntime extends ProcessLineage {
   readonly startedBy: ReadonlySet<string>;
   readonly completedBy: ReadonlySet<string>;
   // How long an instance stays open, not one run of a handler: that is `handlerTimeoutMs`.
@@ -61,8 +78,19 @@ export interface ProcessRuntime {
   instanceOf(event: StoredEvent): string | null;
 }
 
-export interface ProcessesRuntime {
+/**
+ * The processes of the app, current and retired.
+ */
+export interface ProcessLineages {
+  readonly all: readonly ProcessLineage[];
+  // Their instances' streams stay stored under their identity, read as stored.
+  readonly retired: readonly ProcessLineage[];
+}
+
+export interface ProcessesRuntime extends ProcessLineages {
   readonly all: readonly ProcessRuntime[];
+  // By every name of its lineage, each name its aggregate had with each key it had, its identity
+  // among them, so a name copied before a rename finds it too.
   readonly byName: Readonly<Record<string, ProcessRuntime>>;
   /**
    * Keyed by qualified event type, `order.OrderPlaced`.
@@ -150,10 +178,16 @@ interface KnownEvents {
   readonly current: ReadonlySet<string>;
   readonly retired: ReadonlySet<string>;
   readonly former: ReadonlyMap<string, FormerName>;
+  readonly retiredAggregates: ReadonlySet<string>;
 }
 
 const retiredEvent = (path: string, qualified: string): ConfigurationError =>
   new ConfigurationError(`${path}: "${qualified}" is a retired event, which nothing reacts to`);
+
+const retiredAggregate = (path: string, aggregate: string): ConfigurationError =>
+  new ConfigurationError(
+    `${path}: the aggregate "${aggregate}" is retired, and nothing reacts to a retired aggregate's events`,
+  );
 
 // What a name a config or `correlate` gives is refused for, `null` for a current event: a typed
 // config never names a retired or former one, so it is told what that is now. `names` holds the
@@ -168,6 +202,10 @@ const refusalOf = (
   if (known.current.has(name)) return null;
   if (known.retired.has(name)) return retiredEvent(path, name);
   const former = known.former.get(name);
+  const aggregate = name.slice(0, Math.max(name.indexOf("."), 0));
+  if (former === undefined && known.retiredAggregates.has(aggregate)) {
+    return retiredAggregate(path, aggregate);
+  }
   if (former === undefined) {
     return new ConfigurationError(
       `${path}: "${name}" is not an event of the app; name events as events.<aggregate>.<Event>`,
@@ -231,6 +269,8 @@ const compileHandlers = (
   const handlers: Record<string, ProcessRuntime["handlers"][string]> = {};
   const files: Record<string, string> = {};
   for (const [source, byEvent] of Object.entries(entry.handlers)) {
+    if (known.retiredAggregates.has(source))
+      throw retiredAggregate(`${path}.handlers.${source}`, source);
     const kept = handledBy(source, byEvent, known);
     for (const [eventKey, handler] of Object.entries(byEvent)) {
       const at = `${path}.handlers.${source}.${eventKey}`;
@@ -396,8 +436,7 @@ const buildProcess = (
     correlate[qualified] = route.correlate;
   }
   return {
-    name: `${aggregate}.${key}`,
-    aggregate,
+    ...processLineageOf(aggregates, aggregate, key, entry.module),
     startedBy,
     completedBy,
     lifetimeMs:
@@ -480,7 +519,12 @@ export const buildProcesses: BuildProcessesFunction = ({ registry, aggregates, c
       });
     }
   }
-  const known: KnownEvents = { current: typesOf(current), retired: typesOf(retired), former };
+  const known: KnownEvents = {
+    current: typesOf(current),
+    retired: typesOf(retired),
+    former,
+    retiredAggregates: new Set(Object.keys(registry.retiredAggregates ?? {})),
+  };
   // A config that names a retired or former event, which typing keeps it from, is told what it is
   // now rather than handed `undefined`.
   const events: AppEvents = Object.fromEntries(
@@ -507,7 +551,117 @@ export const buildProcesses: BuildProcessesFunction = ({ registry, aggregates, c
   }
   return {
     all,
-    byName: Object.fromEntries(all.map((process) => [process.name, process])),
+    byName: processesByEveryName(aggregates, all),
+    retired: processLineagesOf({ registry, aggregates }).retired,
     byEvent,
   };
 };
+
+// What names a process of `aggregate` and keys its streams, before the store says otherwise.
+const processLineageOf = (
+  aggregates: Pick<AggregatesRuntime, "byName">,
+  aggregate: string,
+  key: string,
+  module: { readonly formerly?: unknown },
+): ProcessLineage => {
+  const formerly = formerlyOf(module);
+  return {
+    name: `${aggregate}.${key}`,
+    aggregate,
+    key,
+    identity: `${aggregates.byName[aggregate]?.identity ?? aggregate}.${formerly[0] ?? key}`,
+    formerly,
+  };
+};
+
+export interface ProcessLineagesOfArgs {
+  readonly registry: Registry;
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
+}
+
+export interface ProcessLineagesOfFunction {
+  (args: ProcessLineagesOfArgs): ProcessLineages;
+}
+
+// The lineage of every process of the registry, without building it: for what reads the store
+// without running them.
+export const processLineagesOf: ProcessLineagesOfFunction = ({ registry, aggregates }) => {
+  const of = (field: "processes" | "retiredProcesses"): readonly ProcessLineage[] =>
+    Object.entries(registry.aggregates).flatMap(([aggregate, entry]) =>
+      Object.entries(entry[field] ?? {}).map(([key, process]) =>
+        processLineageOf(
+          aggregates,
+          aggregate,
+          key,
+          "module" in process ? process.module : process,
+        ),
+      ),
+    );
+  return { all: of("processes"), retired: of("retiredProcesses") };
+};
+
+export interface WithProcessIdentitiesFunction {
+  (
+    processes: ProcessesRuntime,
+    aggregates: Pick<AggregatesRuntime, "byName">,
+    identities: ReadonlyMap<string, string>,
+  ): ProcessesRuntime;
+}
+
+// The processes with the identities `identities` gives by name, those it lacks as they are.
+export const withProcessIdentities: WithProcessIdentitiesFunction = (
+  processes,
+  aggregates,
+  identities,
+) => {
+  const renewed = <T extends ProcessLineage>(process: T): T => {
+    const identity = identities.get(process.name) ?? process.identity;
+    return identity === process.identity ? process : { ...process, identity };
+  };
+  const all = new Map(processes.all.map((process) => [process, renewed(process)]));
+  const now = (process: ProcessRuntime): ProcessRuntime => all.get(process) ?? process;
+  return {
+    ...processes,
+    all: [...all.values()],
+    byName: processesByEveryName(aggregates, [...all.values()]),
+    retired: processes.retired.map(renewed),
+    byEvent: Object.fromEntries(
+      Object.entries(processes.byEvent).map(([type, interested]) => [type, interested.map(now)]),
+    ),
+  };
+};
+
+export interface ResolvedProcessLineagesFunction {
+  (processes: ProcessLineages, identities: ReadonlyMap<string, string>): ProcessLineages;
+}
+
+// The lineages with the identities `identities` gives by name, those it lacks as they are.
+export const resolvedProcessLineages: ResolvedProcessLineagesFunction = (processes, identities) => {
+  const resolved = (process: ProcessLineage): ProcessLineage => ({
+    ...process,
+    identity: identities.get(process.name) ?? process.identity,
+  });
+  return { all: processes.all.map(resolved), retired: processes.retired.map(resolved) };
+};
+
+export interface ProcessesByEveryNameFunction {
+  <T extends ProcessLineage>(
+    aggregates: Pick<AggregatesRuntime, "byName">,
+    all: readonly T[],
+  ): Readonly<Record<string, T>>;
+}
+
+// Each by every name its aggregate had with every key it had, its own name winning over another's
+// former one, which boot refuses anyway.
+export const processesByEveryName: ProcessesByEveryNameFunction = (aggregates, all) =>
+  Object.fromEntries([
+    ...all.flatMap((process) => {
+      const owner = aggregates.byName[process.aggregate];
+      const names = [process.aggregate, ...(owner?.formerly ?? [])];
+      return names.flatMap((name) =>
+        [process.key, ...process.formerly].map((key) => [`${name}.${key}`, process] as const),
+      );
+    }),
+    ...all.map((process) => [process.identity, process] as const),
+    ...all.map((process) => [process.name, process] as const),
+  ]);

@@ -440,7 +440,7 @@ const openProject = async (
     ts = await import("typescript/unstable/ast");
     factory = await import("typescript/unstable/ast/factory");
   } catch {
-    return "TypeScript 7 is not installed; the generator needs it to infer state without state.ts";
+    return "TypeScript 7 is not installed; the generator needs it to infer a state no state.ts declares";
   }
   const api = new sync.API({
     cwd: root,
@@ -475,7 +475,7 @@ export const inferStates: InferStatesFunction = async ({
   renderTypes,
 }) => {
   const warnings: StateWarning[] = [];
-  const pending = model.aggregates.filter((aggregate) => aggregate.state === null);
+  const pending = model.aggregates.filter((aggregate) => aggregate.state?.initialState !== true);
   if (pending.length === 0) return { states: {}, warnings };
 
   const types: TypesInMemory = { content: typesContent };
@@ -484,7 +484,7 @@ export const inferStates: InferStatesFunction = async ({
     for (const aggregate of pending) {
       warnings.push({
         aggregate: aggregate.name,
-        message: `${opened}. State stays core.UnknownState; add ${dirname(aggregate.events[0]?.relativePath ?? aggregate.directory)}/state.ts to type it`,
+        message: `${opened}. State stays core.UnknownState; declare initialState in ${dirname(aggregate.events[0]?.relativePath ?? aggregate.directory)}/state.ts to type it`,
       });
     }
     return { states: {}, warnings };
@@ -547,7 +547,7 @@ export const inferStates: InferStatesFunction = async ({
         const events = new Set(notSettled.flatMap((name) => unknownFrom(name).split(", ")));
         warnings.push({
           aggregate: aggregateName,
-          message: `fields ${notSettled.map((name) => `"${name}"`).join(", ")} (set by ${[...events].join(", ")}) did not settle within ${MAX_PASSES} passes over the events that read the state; they are typed as unknown. Give them a type where the aggregate begins, or add state.ts`,
+          message: `fields ${notSettled.map((name) => `"${name}"`).join(", ")} (set by ${[...events].join(", ")}) did not settle within ${MAX_PASSES} passes over the events that read the state; they are typed as unknown. Give them a type where the aggregate begins, or declare initialState in state.ts`,
         });
       }
       // Only an `evolve` that reads the state can leave `any` behind; one a module sets on purpose,
@@ -557,7 +557,7 @@ export const inferStates: InferStatesFunction = async ({
         if (notSettled.includes(name)) continue;
         warnings.push({
           aggregate: aggregateName,
-          message: `field "${name}" (set by ${unknownFrom(name)}) is computed from the state in a way its type could not be inferred from; it is typed as unknown. Give it a type where the aggregate begins, or add state.ts`,
+          message: `field "${name}" (set by ${unknownFrom(name)}) is computed from the state in a way its type could not be inferred from; it is typed as unknown. Give it a type where the aggregate begins, or declare initialState in state.ts`,
         });
       }
     }
@@ -579,7 +579,7 @@ export const inferStates: InferStatesFunction = async ({
       downgraded.add(key);
       warnings.push({
         aggregate: aggregateName,
-        message: `field "${location.field}" (set by ${[...field.events].join(", ")}) has a type that is not visible from .bounda/types.ts (${diagnostic.text}); it is typed as unknown. Export the type or add state.ts`,
+        message: `field "${location.field}" (set by ${[...field.events].join(", ")}) has a type that is not visible from .bounda/types.ts (${diagnostic.text}); it is typed as unknown. Export the type or declare initialState in state.ts`,
       });
       aggregateFields.set(location.field, {
         types: new Map([[UNKNOWN, UNKNOWN_TYPE.members]]),

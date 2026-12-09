@@ -4,6 +4,8 @@ import type { ResolvedConfig, ResolvedRetryConfig } from "../../config/types.ts"
 import { ConfigurationError, NotFoundError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { currentAggregateType, storedAggregateType } from "../aggregate/lineage.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { causedBy } from "../shared/causation.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import type { UnitOfWork } from "../unit-of-work/unit-of-work.ts";
@@ -17,7 +19,8 @@ export const DELAYED_POLICY_COMMAND: "bounda.DelayedPolicy" = "bounda.DelayedPol
 
 /**
  * What the scheduler keeps for a delayed policy run: the policy and where its event is, never the
- * event itself, so the handler reads it upcast to the shape it has when the run comes due.
+ * event itself, so the handler reads it upcast to the shape it has when the run comes due. The
+ * policy and the event's aggregate are kept by their identities, which a rename keeps.
  */
 export interface DelayedPolicyPayload {
   readonly policy: string;
@@ -29,6 +32,7 @@ export interface DelayedPolicyPayload {
 
 export interface ScheduleDelayedPolicyArgs {
   readonly scheduler: Scheduler;
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly policy: PolicyRuntime;
   readonly delayMs: number;
   readonly event: StoredEvent;
@@ -44,21 +48,22 @@ export interface ScheduleDelayedPolicyFunction {
  */
 export const scheduleDelayedPolicy: ScheduleDelayedPolicyFunction = ({
   scheduler,
+  aggregates,
   policy,
   delayMs,
   event,
   now,
 }) =>
   scheduler.schedule({
-    dedupeKey: `policy:${policy.name}:${event.id}`,
+    dedupeKey: `policy:${policy.identity}:${event.id}`,
     command: {
       type: DELAYED_POLICY_COMMAND,
       aggregateId: event.aggregateId,
       payload: {
-        policy: policy.name,
+        policy: policy.identity,
         eventId: event.id,
         eventType: event.type,
-        aggregateType: event.aggregateType,
+        aggregateType: storedAggregateType(aggregates, event.aggregateType),
         position: event.position,
       } satisfies DelayedPolicyPayload,
     },
@@ -84,6 +89,8 @@ export interface DelayedPolicies {
    */
   retryOf(entry: ScheduledCommand): ResolvedRetryConfig;
   payloadOf(entry: ScheduledCommand): DelayedPolicyPayload;
+  // The entry's policy by its name now, for what is handed out.
+  policyOf(entry: ScheduledCommand): string;
   /**
    * The entry's event, read by its position; `undefined` once it is gone.
    */
@@ -92,6 +99,7 @@ export interface DelayedPolicies {
 
 export interface CreateDelayedPoliciesArgs {
   readonly policies: PoliciesRuntime;
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly executor: PolicyExecutor;
   /**
    * The kernel's event store, which upcasts, to read the event with.
@@ -110,6 +118,7 @@ export interface CreateDelayedPoliciesFunction {
  */
 export const createDelayedPolicies: CreateDelayedPoliciesFunction = ({
   policies,
+  aggregates,
   executor,
   eventStore,
   config,
@@ -127,6 +136,10 @@ export const createDelayedPolicies: CreateDelayedPoliciesFunction = ({
   return {
     isDelayedPolicy: (entry) => entry.command.type === DELAYED_POLICY_COMMAND,
     payloadOf,
+    policyOf: (entry) => {
+      const { policy } = payloadOf(entry);
+      return policies.byName[policy]?.name ?? policy;
+    },
     eventOf,
     retryOf: (entry) => {
       const policy = policies.byName[payloadOf(entry).policy];
@@ -143,9 +156,10 @@ export const createDelayedPolicies: CreateDelayedPoliciesFunction = ({
         );
       }
       if (event === undefined) {
+        const aggregateType = currentAggregateType({ aggregates }, payload.aggregateType);
         throw runtimeText(
           new NotFoundError(
-            `Event ${payload.eventId} of ${payload.aggregateType}:${entry.command.aggregateId} not found`,
+            `Event ${payload.eventId} of ${aggregateType}:${entry.command.aggregateId} not found`,
           ),
         );
       }

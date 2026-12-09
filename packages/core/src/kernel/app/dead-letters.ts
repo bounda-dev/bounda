@@ -66,6 +66,7 @@ export const createDeadLetterHandling: CreateDeadLetterHandlingFunction = ({
 }) => {
   const retries = createDeadLetterRetry({
     storage,
+    aggregates,
     pipeline,
     storedCommands,
     policies,

@@ -2,7 +2,11 @@ import { widenedHolds, withSealed } from "../adapter/sql/event-marks.ts";
 import { kindsOfEvents } from "../adapter/sql/event-types.ts";
 import { codePointOrder } from "../adapter/sql/order.ts";
 import { holdsResealedFrom } from "../adapter/sql/resealed-from.ts";
-import { type CheckAppendArgs, checkAppend } from "../adapter/storage/append-checks.ts";
+import {
+  type CheckAppendArgs,
+  checkAppend,
+  checkAppendedEvents,
+} from "../adapter/storage/append-checks.ts";
 import type {
   AppendArgs,
   AppendResult,
@@ -154,6 +158,7 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
   ): Promise<readonly AppendResult[]> => {
     const versions = new Map<string, number>();
     for (const batch of batches) {
+      checkAppendedEvents(batch);
       const { aggregateType, aggregateId, expectedVersion, events } = batch;
       const key = streamId({ aggregateType, aggregateId });
       const actualVersion = versions.get(key) ?? streams.get(key)?.length ?? 0;

@@ -1,6 +1,7 @@
 import type { StoredEvent } from "../contracts/event.ts";
+import { aggregateNamed } from "../kernel/aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../kernel/aggregate/runtime.ts";
-import { processStateHistory } from "../kernel/aggregate/stored-types.ts";
+import type { StreamNames } from "../kernel/events/stream-lineage.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "../kernel/personal-data/marks.ts";
 import {
   holdsPersonalValue,
@@ -66,6 +67,9 @@ export const personOfSeed: PersonOfSeedFunction = (seeded) => {
 export interface SeedProblemsArgs {
   readonly events: readonly SeededEvent[];
   readonly aggregates: AggregatesRuntime;
+  // What tells a process's stream named by any key it had, or a retired one's, from one no process
+  // of the app had.
+  readonly streams: Pick<StreamNames, "ownerOf">;
 }
 
 export interface SeedProblemsFunction {
@@ -94,16 +98,19 @@ const lifecycleProblemsOf = (seeded: SeededEvent): readonly string[] => {
 };
 
 // What no version could have stored: each is refused before anything is written.
-const problemsOf = (seeded: SeededEvent, aggregates: AggregatesRuntime): readonly string[] => {
+const problemsOf = (
+  seeded: SeededEvent,
+  { aggregates, streams }: Omit<SeedProblemsArgs, "events">,
+): readonly string[] => {
   const problems: string[] = [];
   const process = processOfStream(seeded.aggregateType);
-  if (process === null && aggregates.byName[seeded.aggregateType] === undefined) {
+  if (process === null && aggregateNamed(aggregates, seeded.aggregateType) === undefined) {
     problems.push(
       `names the aggregate "${seeded.aggregateType}", which the registry does not have`,
     );
   }
   if (process !== null) {
-    if (processStateHistory(aggregates, seeded.aggregateType) === null) {
+    if (streams.ownerOf(seeded.aggregateType) === null) {
       problems.push(`names the process "${process}", which the registry does not have`);
     }
     problems.push(...lifecycleProblemsOf(seeded));
@@ -160,17 +167,23 @@ const problemsOf = (seeded: SeededEvent, aggregates: AggregatesRuntime): readonl
   return problems;
 };
 
-export const seedProblems: SeedProblemsFunction = ({ events, aggregates }) =>
+export const seedProblems: SeedProblemsFunction = ({ events, ...names }) =>
   events.flatMap((seeded, index) =>
-    problemsOf(seeded, aggregates).map((problem) => `${labelOf(seeded, index)} ${problem}`),
+    problemsOf(seeded, names).map((problem) => `${labelOf(seeded, index)} ${problem}`),
   );
 
 export interface StoredSeedsProblemArgs {
   /**
-   * The seeds an earlier boot wrote, in the order it wrote them.
+   * The seeds an earlier boot wrote, in the order it wrote them, under the names their
+   * aggregates and processes have now.
    */
   readonly stored: readonly StoredEvent[];
   readonly events: readonly SeededEvent[];
+  /**
+   * What a seed may name its stream by: any name of its aggregate's or process's lineage, current,
+   * former or retired.
+   */
+  readonly streams: Pick<StreamNames, "current">;
 }
 
 export interface StoredSeedsProblemFunction {
@@ -184,7 +197,7 @@ const storedLabel = (event: StoredEvent): string =>
 
 // What the runtime may rewrite since, the payload, its schema version and the person, is not
 // compared, nor a timestamp the seed left to the clock.
-export const storedSeedsProblem: StoredSeedsProblemFunction = ({ stored, events }) => {
+export const storedSeedsProblem: StoredSeedsProblemFunction = ({ stored, events, streams }) => {
   if (stored.length !== events.length) {
     return `The store holds ${stored.length} seeded events from an earlier boot, and this one gives ${events.length}: ${AGAIN}`;
   }
@@ -192,7 +205,7 @@ export const storedSeedsProblem: StoredSeedsProblemFunction = ({ stored, events 
     const held = stored[index] as StoredEvent;
     const same =
       held.id === `seed-${index + 1}` &&
-      held.aggregateType === seeded.aggregateType &&
+      held.aggregateType === streams.current(seeded.aggregateType) &&
       held.aggregateId === seeded.aggregateId &&
       held.type === seeded.type &&
       (seeded.timestamp === undefined || held.timestamp === seeded.timestamp.toISOString());

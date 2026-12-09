@@ -47,8 +47,9 @@ const customer = {
   name: "customer",
   snapshot: { every: 1, verify: 0, fingerprint: "f" },
   retired: new Set(),
+  retiredProcesses: new Set(),
 };
-const order = { name: "order", snapshot: null, retired: new Set() };
+const order = { name: "order", snapshot: null, retired: new Set(), retiredProcesses: new Set() };
 
 const marked = (personal: object) => ({ command: { personal, schemaVersion: 1, upcasts: [] } });
 
@@ -677,6 +678,7 @@ describe("resealing a retired type's events", () => {
       customer: {
         ...aggregates.byName.customer,
         retired: new Set(["CustomerImported", "CustomerMerged"]),
+        retiredProcesses: new Set(),
         // `CustomerImported` was `CustomerLoaded` before it was retired.
         lineage: new Map(
           [
@@ -1517,6 +1519,7 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
         name: "contact",
         snapshot: null,
         retired: new Set(),
+        retiredProcesses: new Set(),
         eventsByType: {
           ContactAdded: {
             personal: { person: null, fields: ["email"], categories: {} },

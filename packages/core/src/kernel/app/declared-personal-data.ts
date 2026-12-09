@@ -115,7 +115,7 @@ export const checkDeclaredPersonalData: CheckDeclaredPersonalDataFunction = asyn
   if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
     await unlessFrozen(() =>
       adapted.eventStore.recordMarks({
-        marks: currentMarkSets(aggregates),
+        marks: currentMarkSets(aggregates, processDefinitions),
         at: clock.now().toISOString(),
       }),
     );

@@ -23,7 +23,10 @@ const project = async (files: Readonly<Record<string, string>>): Promise<Project
   const order: AggregateModel = {
     name: "order",
     directory: join(root, "app/domain/order"),
-    state: "app/domain/order/state.ts" in files ? ref("app/domain/order/state.ts") : null,
+    state:
+      "app/domain/order/state.ts" in files
+        ? { ...ref("app/domain/order/state.ts"), initialState: true, formerly: [] }
+        : null,
     events: Object.keys(files)
       .filter((path) => /^app\/domain\/order\/order-[a-z-]+\.ts$/.test(path))
       .map((path) => ({
@@ -40,8 +43,9 @@ const project = async (files: Readonly<Record<string, string>>): Promise<Project
     commands: [],
     policies: [],
     processes: [],
+    retiredProcesses: [],
   };
-  return { root, appDir: "app", aggregates: [order], readModels: [] };
+  return { root, appDir: "app", aggregates: [order], retiredAggregates: [], readModels: [] };
 };
 
 const base = {

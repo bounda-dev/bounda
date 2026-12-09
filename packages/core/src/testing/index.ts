@@ -207,9 +207,9 @@ export const createTestApp: CreateTestAppFunction = async <R extends Registry>({
     onHostRejection,
     testForgetLedger: testLedgerOf(adapter),
     test: {
-      seed: async ({ storage, aggregates }) => {
+      seed: async ({ storage, aggregates, streams }) => {
         await ids.continueAfter(storage);
-        return seedEvents({ storage, aggregates, events, clock });
+        return seedEvents({ storage, aggregates, streams, events, clock });
       },
       ports,
       onMissing: (error) => {

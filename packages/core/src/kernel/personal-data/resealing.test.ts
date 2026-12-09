@@ -107,21 +107,29 @@ const runtimes = ({
     byName: {
       customer: {
         name: "customer",
+        identity: "customer",
         eventsByType,
         retired: new Set(),
+        retiredProcesses: new Set(),
         lineage,
         commands: commandRuntimes,
       },
     },
+    retiredAggregates: [],
     commandsByType: {},
     storedMarks: NO_STORED_MARKS,
     categories: new Set(["default"]),
   } as unknown as AggregatesRuntime;
-  const onboarding = { name: "signup.onboarding", personal: process };
+  const onboarding = {
+    name: "signup.onboarding",
+    identity: "signup.onboarding",
+    personal: process,
+  };
   const processes = {
     all: [onboarding],
+    retired: [],
     byName: { "signup.onboarding": onboarding },
-  } as unknown as Pick<ProcessesRuntime, "all" | "byName">;
+  } as unknown as Pick<ProcessesRuntime, "all" | "retired" | "byName">;
   return { aggregates, processes };
 };
 
@@ -368,9 +376,99 @@ describe("marksFingerprint", () => {
     const named = (name: string) =>
       marksFingerprint({
         aggregates: runtimes({}).aggregates,
-        processes: { all: [{ name, personal: marks }] } as unknown as Pick<ProcessesRuntime, "all">,
+        processes: {
+          all: [{ name, identity: name, personal: marks }],
+          retired: [],
+        } as unknown as Pick<ProcessesRuntime, "all" | "retired">,
       });
     expect(named("a.one")).not.toEqual(named("a.two"));
+  });
+
+  it("is the same once an aggregate or a process is renamed, naming each by its identity", () => {
+    const marks = { person: null, fields: ["email"], categories: {} };
+    const { aggregates, processes } = runtimes({
+      events: { CustomerRegistered: marks },
+      commands: { RegisterCustomer: marks },
+      process: marks,
+    });
+    const customer = aggregates.byName.customer as AggregatesRuntime["byName"][string];
+    const [onboarding] = processes.all;
+    const renamed = marksFingerprint({
+      aggregates: { ...aggregates, byName: { client: { ...customer, name: "client" } } },
+      processes: {
+        all: [{ ...onboarding, name: "signup.welcome" }],
+        retired: [],
+      } as unknown as Pick<ProcessesRuntime, "all" | "retired">,
+    });
+    expect(renamed).toEqual(marksFingerprint({ aggregates, processes }));
+    expect(
+      marksFingerprint({
+        aggregates: { ...aggregates, byName: { client: { ...customer, identity: "client" } } },
+        processes,
+      }),
+    ).not.toEqual(renamed);
+  });
+
+  it("names the state of a retired process, and the types and processes of a retired aggregate, by every set the store recorded for them, under their identity", () => {
+    const marks = { person: null, fields: ["email"], categories: {} };
+    const { aggregates } = runtimes({});
+    const set = (aggregateType: string, type: string) => ({
+      aggregateType,
+      type,
+      fingerprint: marksSetFingerprint(marks),
+      marks,
+      firstSeenAt: "2026-01-01T00:00:00.000Z",
+      sealedThrough: null,
+      begins: false,
+    });
+    const customer = aggregates.byName.customer as AggregatesRuntime["byName"][string];
+    // `customer` retired its process `onboarding`, renamed from `welcome`, and the app retired
+    // `lead`, which `prospect` was renamed to before.
+    const retiring = (
+      lead: string,
+      sets: readonly ReturnType<typeof set>[],
+    ): Parameters<typeof marksFingerprint>[0] => {
+      const runtime = {
+        ...aggregates,
+        byName: { customer: { ...customer, retiredProcesses: new Set(["onboarding"]) } },
+        retiredAggregates: [{ name: lead, identity: "prospect", formerly: ["prospect"] }],
+      };
+      return {
+        aggregates: { ...runtime, storedMarks: storedMarksOf(sets, runtime) },
+        processes: {
+          all: [],
+          retired: [
+            {
+              name: "customer.onboarding",
+              aggregate: "customer",
+              key: "onboarding",
+              identity: "customer.welcome",
+              formerly: ["welcome"],
+            },
+          ],
+        },
+      };
+    };
+    const none = marksFingerprint(retiring("lead", []));
+    const onboarding = marksFingerprint(
+      retiring("lead", [set("process:customer.onboarding", "ProcessHandled")]),
+    );
+    const lead = (name: string) =>
+      marksFingerprint(
+        retiring(name, [
+          set(name, "LeadCaptured"),
+          set(`process:${name}.nurture`, "ProcessStarted"),
+          set(`process:${name}.nurture`, "ProcessCompleted"),
+        ]),
+      );
+    expect(none).toBeNull();
+    expect(onboarding).not.toBeNull();
+    expect(lead("lead")).not.toBeNull();
+    expect(new Set([onboarding, lead("lead")]).size).toBe(2);
+    expect(lead("lead")).toEqual(lead("contact"));
+    expect(
+      marksFingerprint(retiring("lead", [set("process:lead.nurture", "ProcessCompleted")])),
+    ).toBeNull();
   });
 
   it("names a field of the default category as before categories, and one of another category apart", () => {
@@ -1249,6 +1347,42 @@ describe("planEventReseal of a retired type", () => {
       }),
     ).toBe("unsealable");
   });
+
+  it("leaves unsealable the state of a retired process whose sets mark it only for somebody the event does not name", () => {
+    const { aggregates, processes } = runtimes({});
+    const customer = aggregates.byName.customer as unknown as { retiredProcesses: Set<string> };
+    customer.retiredProcesses = new Set(["onboarding"]);
+    const retiring = {
+      ...aggregates,
+      storedMarks: storedMarksOf(
+        [
+          {
+            aggregateType: "process:customer.onboarding",
+            type: "ProcessHandled",
+            fingerprint: marksSetFingerprint(byField),
+            marks: byField,
+            firstSeenAt: "2026-01-01T00:00:00.000Z",
+            sealedThrough: null,
+            begins: false,
+          },
+        ],
+        aggregates,
+      ),
+    };
+    const lifecycle = (state: object) =>
+      planEventReseal({
+        event: event({
+          aggregateType: "process:customer.onboarding",
+          type: "ProcessHandled",
+          person: "c-1",
+          payload: { step: "x", state },
+        }),
+        aggregates: retiring,
+        processes,
+      });
+    expect(lifecycle({ customerId: "c-2", address: "Bilbao" })).toBe("unsealable");
+    expect(lifecycle({ customerId: "c-2" })).toBeNull();
+  });
 });
 
 describe("planUpcastReseal", () => {
@@ -1270,6 +1404,7 @@ describe("planUpcastReseal", () => {
             },
           },
           retired: new Set(),
+          retiredProcesses: new Set(),
           commands: {},
         },
       },
@@ -1423,6 +1558,7 @@ describe("planUpcastReseal", () => {
             },
           },
           retired: new Set(),
+          retiredProcesses: new Set(),
           commands: {},
         },
       },
@@ -1795,10 +1931,18 @@ describe("walkFingerprint of a process's state", () => {
     const marks: PersonalMarks = { person: null, fields: ["email"], categories: {} };
     const versioned = (stateVersion: number) => {
       const { aggregates } = runtimes({});
-      const onboarding = { name: "signup.onboarding", personal: marks, stateVersion };
+      const onboarding = {
+        name: "signup.onboarding",
+        identity: "signup.onboarding",
+        personal: marks,
+        stateVersion,
+      };
       return {
         aggregates,
-        processes: { all: [onboarding] } as unknown as Pick<ProcessesRuntime, "all">,
+        processes: { all: [onboarding], retired: [] } as unknown as Pick<
+          ProcessesRuntime,
+          "all" | "retired"
+        >,
       };
     };
 

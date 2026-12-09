@@ -6,6 +6,7 @@ import type { Clock } from "../../contracts/clock.ts";
 import { TenantForgottenError, ValidationError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { ExportOutcome } from "../../modules/audit.ts";
+import type { LetterNames } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { StoredCommands } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
@@ -50,6 +51,7 @@ export interface CreateExportsArgs {
   readonly aggregates: AggregatesRuntime;
   readonly storedCommands: StoredCommands;
   readonly processes: ProcessesRuntime;
+  readonly letterNames: LetterNames;
   readonly sealing: StreamPersonalDataArgs["sealing"];
   readonly failureUnderCurrentName: StreamPersonalDataArgs["failureUnderCurrentName"];
   readonly categories: PersonalCategories;
@@ -88,6 +90,7 @@ export const createExports: CreateExportsFunction = ({
   aggregates,
   storedCommands,
   processes: processDefinitions,
+  letterNames,
   sealing,
   failureUnderCurrentName,
   categories: personalCategories,
@@ -143,6 +146,7 @@ export const createExports: CreateExportsFunction = ({
             storedCommands,
             failureUnderCurrentName,
             processes: processDefinitions,
+            policies: letterNames.policies,
             sealing,
             clock,
             batchSize: config.runtime.dispatcher.batchSize,
@@ -217,6 +221,7 @@ export const createExports: CreateExportsFunction = ({
             storedCommands,
             failureUnderCurrentName,
             processes: processDefinitions,
+            policies: letterNames.policies,
             sealing,
             clock,
             batchSize: config.runtime.dispatcher.batchSize,

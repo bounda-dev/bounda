@@ -2267,3 +2267,160 @@ describe("discoverProject convention problems", () => {
     );
   });
 });
+
+describe("discoverProject and the lineages of aggregates and processes", () => {
+  const RETIRED = "export const retired = true;\n";
+  const ID = 'export const aggregateId = "orderId";\n';
+
+  it("reads the names a state.ts and a process's index.ts declare as literals, and the retired aggregates and processes", async () => {
+    const root = await project([
+      [
+        "app/domain/purchase/state.ts",
+        'export const aggregateId = "orderId";\nexport const formerly = ["order"];\n',
+      ],
+      "app/domain/purchase/purchase-placed.ts",
+      [
+        "app/domain/purchase/processes/charge/index.ts",
+        'export const formerly = ["payment"];\nexport const config = () => ({});\n',
+      ],
+      ["app/domain/purchase/processes/charge/state.upcast.ts", "export const upcasts = [];\n"],
+      ["app/domain/purchase/processes/refund/index.ts", RETIRED],
+      ["app/domain/invoice/state.ts", `${RETIRED}export const formerly = ["bill"];\n`],
+      ["app/domain/customer/state.ts", "export const initialState = {};\n"],
+    ]);
+    const model = await discoverProject({ root });
+    expect(
+      model.aggregates.map(({ name, state }) => [name, state?.initialState, state?.formerly]),
+    ).toEqual([
+      ["customer", true, []],
+      ["purchase", false, ["order"]],
+    ]);
+    const purchase = model.aggregates.find(({ name }) => name === "purchase");
+    expect(
+      purchase?.processes.map(({ key, formerly, stateUpcasts }) => [
+        key,
+        formerly,
+        stateUpcasts?.relativePath,
+      ]),
+    ).toEqual([["charge", ["payment"], "app/domain/purchase/processes/charge/state.upcast.ts"]]);
+    expect(
+      purchase?.retiredProcesses.map(({ key, relativePath, formerly }) => [
+        key,
+        relativePath,
+        formerly,
+      ]),
+    ).toEqual([["refund", "app/domain/purchase/processes/refund/index.ts", []]]);
+    expect(
+      model.retiredAggregates.map(({ name, state, formerly }) => [
+        name,
+        state.relativePath,
+        formerly,
+      ]),
+    ).toEqual([["invoice", "app/domain/invoice/state.ts", ["bill"]]]);
+  });
+
+  it("holds the names to boot's rules, a retired one's folder to its module, and refuses what reacts to a retired aggregate, and a state.ts or a process's index.ts it cannot read", async () => {
+    const root = await project([
+      ["app/domain/purchase/state.ts", `${ID}export const formerly = ["invoice"];\n`],
+      "app/domain/purchase/purchase-placed.ts",
+      ["app/domain/sale/state.ts", `${ID}export const formerly = ["order"];\n`],
+      ["app/domain/shipment/state.ts", `${ID}export const formerly = ["order"];\n`],
+      ["app/domain/invoice/state.ts", RETIRED],
+      [
+        "app/domain/bill/state.ts",
+        `${RETIRED}export const initialState = {};\nexport const aggregateId = "billId";\n`,
+      ],
+      ["app/domain/ledger/state.ts", 'export * from "./shared";\n'],
+      "app/domain/ledger/ledger-opened.ts",
+      ["app/domain/receipt/state.ts", RETIRED],
+      "app/domain/receipt/receipt-sent.ts",
+      [
+        "app/domain/coupon/state.ts",
+        'const names = ["voucher"];\nexport const formerly = names;\n',
+      ],
+      "app/domain/purchase/policies/invoice/notify-on-invoice-sent.ts",
+      "app/domain/purchase/processes/charge/index.ts",
+      "app/domain/purchase/processes/charge/invoice/on-invoice-sent.ts",
+      ["app/domain/purchase/processes/refund/index.ts", RETIRED],
+      "app/domain/purchase/processes/refund/on-purchase-placed.ts",
+      ["app/domain/purchase/processes/cancel/index.ts", RETIRED],
+      ["app/domain/purchase/processes/audit/index.ts", RETIRED],
+      ["app/domain/purchase/processes/audit/state.upcast.ts", "export const upcasts = [];\n"],
+      ["app/domain/purchase/processes/gift/index.ts", 'export const formerly = ["cancel"];\n'],
+      ["app/domain/purchase/processes/split/index.ts", 'export * from "./shared";\n'],
+      "app/read/totals/view.ts",
+      "app/read/totals/projections/invoice/invoice-sent.ts",
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/bill/state.ts: exports "retired" and "initialState", "aggregateId" besides: the state.ts of a retired aggregate exports only "retired" and "formerly"',
+      'app/domain/coupon/state.ts: export "formerly" as an array of string literals, oldest first, declared alone in a const statement of its own, with nothing after the literal but as or satisfies, so bounda generate can read it: export const formerly = ["order"]',
+      'app/domain/ledger/state.ts: re-exports a module with "export *", whose exports bounda generate cannot read: export "formerly" and "retired" by name',
+      'app/domain/purchase/policies/invoice: the aggregate "invoice" is retired, and nothing projects or reacts to a retired aggregate\'s events',
+      'app/domain/purchase/processes/audit: a retired process holds only its index.ts, exporting "retired" and "formerly": its instances stay in the store, read as stored, and nothing else of it runs',
+      'app/domain/purchase/processes/charge/invoice: the aggregate "invoice" is retired, and nothing projects or reacts to a retired aggregate\'s events',
+      'app/domain/purchase/processes/refund: a retired process holds only its index.ts, exporting "retired" and "formerly": its instances stay in the store, read as stored, and nothing else of it runs',
+      'app/domain/purchase/processes/split/index.ts: re-exports a module with "export *", whose exports bounda generate cannot read: export "formerly" and "retired" by name',
+      'app/domain/purchase/processes/gift/index.ts: formerly names "cancel", which is a retired process of the aggregate "purchase"; a name is retired or former',
+      'app/domain/receipt: a retired aggregate holds only its state.ts, exporting "retired" and "formerly": its events stay in the store, read as stored, and nothing else of it runs',
+      'app/domain/purchase/state.ts: formerly names "invoice", which is a retired aggregate of the app; a name is retired or former',
+      'app/domain/shipment/state.ts: formerly names "order", which "sale" names too; a stored stream reads as one aggregate',
+      'app/read/totals/projections/invoice: the aggregate "invoice" is retired, and nothing projects or reacts to a retired aggregate\'s events',
+    ]);
+  });
+
+  it("refuses a policy named as a process was, or as a retired one is, which keep what they handled under it", async () => {
+    const policy = 'export const on = "OrderPlaced";\nexport const handler = () => [];\n';
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      [
+        "app/domain/order/processes/order-payment/index.ts",
+        'export const formerly = ["payment"];\nexport const config = () => ({});\n',
+      ],
+      ["app/domain/order/processes/refund/index.ts", RETIRED],
+      ["app/domain/order/policies/payment.ts", policy],
+      ["app/domain/order/policies/refund.ts", policy],
+    ]);
+    const why =
+      "the events a policy or a process handled stay kept under every name it had, so give the policy another name";
+    expect(await problemsOf(root)).toEqual([
+      `app/domain/order/policies/payment.ts: "payment" is also a name of the process "orderPayment": ${why}`,
+      `app/domain/order/policies/refund.ts: "refund" is also a name of the retired process "refund": ${why}`,
+    ]);
+  });
+
+  it("refuses a former name that is an aggregate now, one without a state.ts too", async () => {
+    const root = await project([
+      "app/domain/order/order-placed.ts",
+      ["app/domain/purchase/state.ts", `${ID}export const formerly = ["order"];\n`],
+      "app/domain/purchase/purchase-placed.ts",
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/purchase/state.ts: formerly names "order", which is an aggregate of the app now; a name is current or former',
+    ]);
+  });
+});
+
+describe("discoverProject and the names an aggregate had", () => {
+  it("refuses a state.ts that exports formerly without aggregateId, and a folder named after a name an aggregate had", async () => {
+    const root = await project([
+      ["app/domain/purchase/state.ts", 'export const formerly = ["order"];\n'],
+      "app/domain/purchase/purchase-placed.ts",
+      [
+        "app/domain/customer/state.ts",
+        'export const aggregateId = "clientId";\nexport const formerly = ["client"];\n',
+      ],
+      "app/domain/customer/customer-registered.ts",
+      "app/domain/purchase/policies/client/greet-on-customer-registered.ts",
+      "app/domain/purchase/processes/charge/index.ts",
+      "app/domain/purchase/processes/charge/client/on-customer-registered.ts",
+      "app/read/totals/view.ts",
+      "app/read/totals/projections/order/purchase-placed.ts",
+    ]);
+    expect(await problemsOf(root)).toEqual([
+      'app/domain/purchase/state.ts: exports "formerly" but no "aggregateId": commands would read the aggregate\'s id from "purchaseId" from now on, the field named after it; export the field they read it from, aggregateId = "orderId" if it is the one of its last name',
+      'app/domain/purchase/policies/client: "client" is a name the aggregate "customer" had; name the folder after the aggregate as it is now',
+      'app/domain/purchase/processes/charge/client: "client" is a name the aggregate "customer" had; name the folder after the aggregate as it is now',
+      'app/read/totals/projections/order: "order" is a name the aggregate "purchase" had; name the folder after the aggregate as it is now',
+    ]);
+  });
+});

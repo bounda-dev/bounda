@@ -19,6 +19,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { stamped } from "../../testing/stamped.ts";
+import { EVENT_LINEAGE } from "../aggregate/stored-lineage.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
 import { ledgerFor } from "../test-support.ts";
@@ -258,10 +259,10 @@ const setsOf = async (adapter: Adapter, type = "NoteTaken") =>
     ({ marks }) => marks,
   );
 
-// The names of the customer's event lineages the store recorded, `NoteTaken:current`.
+// The names of the lineages of the customer's events the store recorded, `NoteTaken:current`.
 const lineageOf = async (adapter: Adapter): Promise<readonly string[]> =>
   (await (await storageOf(adapter)).eventStore.lineageNames())
-    .filter(({ kind }) => kind === "event")
+    .filter(({ kind }) => kind === EVENT_LINEAGE)
     .map(({ name, role }) => `${name}:${role}`)
     .sort();
 

@@ -1,10 +1,12 @@
 import type { ObservableResult } from "@opentelemetry/api";
 import type { Logger } from "../../contracts/logger.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { AppLag } from "../app.ts";
-import type { Dispatcher } from "../dispatch/dispatcher.ts";
+import type { Dispatcher, DispatcherStandings } from "../dispatch/dispatcher.ts";
 import type { PersonalDataBackfill } from "../personal-data/backfill.ts";
 import type { ForgetLedgerReconciliation } from "../personal-data/reconciliation.ts";
 import type { ScheduledCommandWorker } from "../scheduler/worker.ts";
+import { subscriberNamed } from "../snapshot/subscriber.ts";
 import { ATTRIBUTES, METRICS, meter } from "../telemetry.ts";
 import type { FenceWatch } from "../tenant-fences.ts";
 
@@ -15,10 +17,13 @@ export interface CreateLagArgs {
   readonly backfill: PersonalDataBackfill | undefined;
   readonly fences: Pick<FenceWatch, "frozen">;
   readonly logger: Logger;
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
 }
 
 export interface Lag {
   getLag(): Promise<AppLag>;
+  // What the dispatcher reads, each subscriber under the name it is handed out by.
+  standings(): Promise<DispatcherStandings>;
   // What this instance knows of its own, beside what the dispatcher reads.
   known(): Pick<AppLag, "waitingDeadlines" | "forgetLedger">;
   unobserve(): void;
@@ -35,14 +40,25 @@ export const createLag: CreateLagFunction = ({
   backfill,
   fences,
   logger,
+  aggregates,
 }) => {
+  const standings = async (): Promise<DispatcherStandings> => {
+    const current = await dispatcher.standings();
+    return {
+      ...current,
+      subscribers: current.subscribers.map((each) => ({
+        ...each,
+        subscriber: subscriberNamed(aggregates, each.subscriber, "name"),
+      })),
+    };
+  };
   const lag = meter().createObservableGauge(METRICS.lag, {
     description: "Events each subscriber is behind the head of the stream",
     unit: "{event}",
   });
   const observeLag = async (observer: ObservableResult): Promise<void> => {
     // A subscriber whose checkpoint cannot be read is logged and left out, not the others.
-    const current = await dispatcher.standings();
+    const current = await standings();
     for (const subscriber of current.subscribers) {
       if ("unreadable" in subscriber) continue;
       observer.observe(subscriber.lag, { [ATTRIBUTES.subscriber]: subscriber.subscriber });
@@ -64,11 +80,8 @@ export const createLag: CreateLagFunction = ({
     }
   };
   const getLag = async (): Promise<AppLag> => {
-    const [standings, personalDataBackfill] = await Promise.all([
-      dispatcher.standings(),
-      backfilled(),
-    ]);
-    return { ...standings, ...known(), personalDataBackfill, frozen: fences.frozen() };
+    const [current, personalDataBackfill] = await Promise.all([standings(), backfilled()]);
+    return { ...current, ...known(), personalDataBackfill, frozen: fences.frozen() };
   };
-  return { getLag, known, unobserve: () => lag.removeCallback(observeLag) };
+  return { getLag, standings, known, unobserve: () => lag.removeCallback(observeLag) };
 };

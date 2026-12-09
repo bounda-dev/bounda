@@ -153,7 +153,7 @@ const setUp = async () => {
     config: { runtime: { policies: { retry: { strategy: "none" } } } },
   });
   const deadLetters: DeadLetters = createDeadLetters({
-    aggregates: { byName: {}, commandLineage: new Map() },
+    names: { aggregates: { byName: {}, commandLineage: new Map() } },
     tracer,
     recordAccess: unrecordedAccess,
     storage: harness.storage,
@@ -283,7 +283,7 @@ describe("deadLetters", () => {
       config: { runtime: { policies: { retry: { strategy: "none" }, timeout: "1h" } } },
     });
     const deadLetters = createDeadLetters({
-      aggregates: { byName: {}, commandLineage: new Map() },
+      names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       recordAccess: unrecordedAccess,
       storage: harness.storage,
@@ -595,7 +595,7 @@ describe("deadLetters", () => {
       config: { runtime: { policies: { retry: { strategy: "none" } } } },
     });
     const deadLetters = createDeadLetters({
-      aggregates: { byName: {}, commandLineage: new Map() },
+      names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       recordAccess: unrecordedAccess,
       storage: harness.storage,
@@ -660,7 +660,7 @@ describe("deadLetters", () => {
       config: { runtime: { policies: { retry: { strategy: "none" } } } },
     });
     const deadLetters = createDeadLetters({
-      aggregates: { byName: {}, commandLineage: new Map() },
+      names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       recordAccess: unrecordedAccess,
       storage: harness.storage,
@@ -980,12 +980,14 @@ describe("listing the letters of a renamed command", () => {
       command: { type: "PayOrder", formerly: ["SettleOrder"] },
     } as unknown as CommandOf;
     const deadLetters = createDeadLetters({
-      aggregates: {
-        byName: {},
-        commandLineage: new Map([
-          ["PayOrder", payOrder],
-          ["SettleOrder", payOrder],
-        ]),
+      names: {
+        aggregates: {
+          byName: {},
+          commandLineage: new Map([
+            ["PayOrder", payOrder],
+            ["SettleOrder", payOrder],
+          ]),
+        },
       },
       tracer,
       recordAccess: unrecordedAccess,

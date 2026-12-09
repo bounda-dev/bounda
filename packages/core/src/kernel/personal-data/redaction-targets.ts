@@ -7,10 +7,13 @@ import {
   type PersonalDataRedactedPayload,
   type RedactedEvent,
 } from "../../modules/bounda-events.ts";
+import { isRetiredProcess, isRetiredType } from "../aggregate/build-aggregates.ts";
 import {
   type CurrentNamesArgs,
   commandsUnderCurrentNames,
+  currentAggregateType,
   currentNamesIn,
+  type StreamNamesNow,
   typeOfStored,
 } from "../aggregate/lineage.ts";
 import { probeContext, probedFrom, probeUpcasts } from "../aggregate/null-reads.ts";
@@ -31,8 +34,8 @@ export interface RedactionReachArgs {
 }
 
 // How a redaction finds the personal fields of an event: by what its type marks now, or, with
-// `marks` `null`, by the sets the store recorded, for a type its aggregate retired, which no schema
-// marks any more. Every field is reached by its envelope first.
+// `marks` `null`, by the sets the store recorded, for a retired type or a retired process's state,
+// which no schema marks any more. Every field is reached by its envelope first.
 export interface RedactionReach {
   readonly marks: PersonalMarks | null;
 }
@@ -45,13 +48,15 @@ const NO_MARKS: PersonalMarks = { person: null, fields: [], categories: {} };
 
 // What an event of that stream and type marks now: its payload's marks, or, for a process's
 // lifecycle event that carries the state, the state's, none for one that marks nothing; `null`
-// marks for a retired type; `null` for a stream and type the app knows nothing of.
+// marks for a retired type and a retired process's state; `null` for a stream and type the app
+// knows nothing of.
 export const redactionReach: RedactionReachFunction = ({
   aggregates,
   processes,
   aggregateType,
   type,
 }) => {
+  if (isRetiredType(aggregates, aggregateType, type)) return { marks: null };
   const process = processOfStream(aggregateType);
   if (process !== null) {
     const known = processes.byName[process];
@@ -59,22 +64,21 @@ export const redactionReach: RedactionReachFunction = ({
       ? { marks: known.personal ?? NO_MARKS }
       : null;
   }
-  const aggregate = aggregates.byName[aggregateType];
-  const event = aggregate?.eventsByType[type];
-  if (event !== undefined) return { marks: event.personal ?? NO_MARKS };
-  return aggregate?.retired.has(type) === true ? { marks: null } : null;
+  const event = aggregates.byName[aggregateType]?.eventsByType[type];
+  return event === undefined ? null : { marks: event.personal ?? NO_MARKS };
 };
 
 interface UnknownTargetArgs {
+  readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
   readonly aggregateType: string;
 }
 
 // Why `redactionReach` knows nothing of the target's stream and type.
-const unknownTarget = ({ processes, aggregateType }: UnknownTargetArgs): string => {
+const unknownTarget = ({ aggregates, processes, aggregateType }: UnknownTargetArgs): string => {
   const process = processOfStream(aggregateType);
   if (process === null) return "the app has no such event type";
-  return processes.byName[process] === undefined
+  return processes.byName[process] === undefined && !isRetiredProcess(aggregates, process)
     ? "the app runs no such process"
     : "it carries no state of the process";
 };
@@ -102,18 +106,26 @@ export const unsealedFor: UnsealedForFunction = (holder, field, personId, asked 
 };
 
 export interface TargetUnderCurrentNameFunction {
-  (aggregates: Pick<AggregatesRuntime, "byName">, target: RedactedEvent): RedactedEvent;
+  (names: StreamNamesNow, target: RedactedEvent): RedactedEvent;
 }
 
-// The target under the name its event reads as now, as `typeOfStored` gives it: one named before a
-// rename, by an export taken then or a ledger's entry, reaches the event all the same.
-export const targetUnderCurrentName: TargetUnderCurrentNameFunction = (aggregates, target) => {
-  const type = typeOfStored({ aggregates, aggregateType: target.aggregateType, type: target.type });
-  return type === target.type ? target : { ...target, type };
+// The target under the names its event reads as now, its type's as `typeOfStored` gives it, its
+// aggregate's as `currentAggregateType` does: one named before a rename, by an export taken then or
+// a ledger's entry, reaches the event all the same.
+export const targetUnderCurrentName: TargetUnderCurrentNameFunction = (names, target) => {
+  const type = typeOfStored({
+    aggregates: names.aggregates,
+    aggregateType: target.aggregateType,
+    type: target.type,
+  });
+  const aggregateType = currentAggregateType(names, target.aggregateType);
+  return type === target.type && aggregateType === target.aggregateType
+    ? target
+    : { ...target, aggregateType, type };
 };
 
 export interface HandedOutFunction {
-  (aggregates: Pick<AggregatesRuntime, "byName">, target: RedactedEvent): RedactedEvent;
+  (names: StreamNamesNow, target: RedactedEvent): RedactedEvent;
 }
 
 // The fields of the shape `shape` reads that `fields`, named in its shape of schema version `from`,
@@ -202,9 +214,9 @@ const readingOf = (
 // code reads a schema version that names its fields, of the event's type or of the process state
 // it carries, those fields in the shape it reads, through `current` or the upcasts, else in the
 // latest naming it reads. The store and the forget ledger keep the target as recorded.
-export const handedOut: HandedOutFunction = (aggregates, target) => {
-  const named = targetUnderCurrentName(aggregates, target);
-  const reading = readingOf(aggregates, target, named);
+export const handedOut: HandedOutFunction = (names, target) => {
+  const named = targetUnderCurrentName(names, target);
+  const reading = readingOf(names.aggregates, target, named);
   if (reading === null) return named;
   const { current, ...recorded } = named;
   const read = reading.shape.schemaVersion;
@@ -253,21 +265,21 @@ const entryAs = (
 };
 
 export interface HandedOutEntryFunction {
-  (aggregates: Pick<AggregatesRuntime, "byName">, entry: ForgetLedgerEntry): ForgetLedgerEntry;
+  (names: StreamNamesNow, entry: ForgetLedgerEntry): ForgetLedgerEntry;
 }
 
 // A forget ledger's entry as it is handed out: a redaction's targets as `handedOut` hands them out.
-export const handedOutEntry: HandedOutEntryFunction = (aggregates, entry) =>
-  entryAs(entry, (target) => handedOut(aggregates, target));
+export const handedOutEntry: HandedOutEntryFunction = (names, entry) =>
+  entryAs(entry, (target) => handedOut(names, target));
 
 export interface EntryUnderCurrentNamesFunction {
-  (aggregates: Pick<AggregatesRuntime, "byName">, entry: ForgetLedgerEntry): ForgetLedgerEntry;
+  (names: StreamNamesNow, entry: ForgetLedgerEntry): ForgetLedgerEntry;
 }
 
 // A forget ledger's entry as the ledger keeps it, but a redaction's targets under their current
 // names, as `targetUnderCurrentName` names them.
-export const entryUnderCurrentNames: EntryUnderCurrentNamesFunction = (aggregates, entry) =>
-  entryAs(entry, (target) => targetUnderCurrentName(aggregates, target));
+export const entryUnderCurrentNames: EntryUnderCurrentNamesFunction = (names, entry) =>
+  entryAs(entry, (target) => targetUnderCurrentName(names, target));
 
 export interface HandedOutPayloadFunction {
   (event: StoredEvent, args: CurrentNamesArgs): unknown;
@@ -282,7 +294,7 @@ export const handedOutPayload: HandedOutPayloadFunction = (event, args) => {
   }
   const redacted = event.payload as PersonalDataRedactedPayload;
   if (!Array.isArray(redacted.events)) return event.payload;
-  const events = targetsAs(redacted.events, (target) => handedOut(args.aggregates, target));
+  const events = targetsAs(redacted.events, (target) => handedOut(args, target));
   return commandsUnderCurrentNames(
     args.aggregates,
     events === redacted.events ? redacted : { ...redacted, events },
@@ -338,7 +350,7 @@ export const checkRedactionTargets: CheckRedactionTargetsFunction = ({
     if (redactionReach({ aggregates, processes, aggregateType, type }) === null) {
       throw invalid(
         path,
-        `cannot reach ${aggregateType}.${type}: ${unknownTarget({ processes, aggregateType })}`,
+        `cannot reach ${aggregateType}.${type}: ${unknownTarget({ aggregates, processes, aggregateType })}`,
       );
     }
     const known = byId.get(id);

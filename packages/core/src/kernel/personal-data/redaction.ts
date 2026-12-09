@@ -20,6 +20,7 @@ import {
   type RemovedDeadLetter,
 } from "../../modules/bounda-events.ts";
 import { storedTypeOf } from "../aggregate/as-stored.ts";
+import { storedStreamName } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
 import { holderOf, shapeRuntimeOf, withHolder } from "../aggregate/stored-types.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
@@ -766,7 +767,7 @@ const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | Unapp
       aggregateId: args.target.aggregateId,
       eventId: args.target.id,
     }),
-    targetUnderCurrentName(aggregates, args.target),
+    targetUnderCurrentName({ aggregates, processes }, args.target),
     personId,
   );
   if (typeof holding === "string") {
@@ -1352,14 +1353,17 @@ const rewritingIn = (
   },
 });
 
-// The redacted event as `PersonalDataRedacted` names it: under the name the store holds the event
-// under, which code from before a rename knows too, and the schema version of the shape the fields
-// sealed are named in, with the current shape's names beside them where those differ.
+// The redacted event as `PersonalDataRedacted` names it: under the names the store holds the event
+// and its stream under, which code from before a rename knows too, and the schema version of the
+// shape the fields sealed are named in, with the current shape's names beside them where those
+// differ.
 const redactedEventOf = (
+  names: Pick<RedactWithinArgs, "aggregates" | "processes">,
   { current: _, ...target }: RedactedEvent,
   done: Resealed,
 ): RedactedEvent => ({
   ...target,
+  aggregateType: storedStreamName(names, target.aggregateType),
   type: storedTypeOf(done.event),
   fields: done.fields,
   schemaVersion: done.schemaVersion ?? done.event.metadata.schemaVersion,
@@ -1477,7 +1481,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
       ...(schemaVersion === undefined ? {} : { schemaVersion }),
     })),
   );
-  const events = resealed.map(({ target, done }) => redactedEventOf(target, done));
+  const events = resealed.map(({ target, done }) => redactedEventOf(args, target, done));
   // A snapshot folded from the old value would hand it to the next command.
   const streams = new Set<string>();
   for (const {

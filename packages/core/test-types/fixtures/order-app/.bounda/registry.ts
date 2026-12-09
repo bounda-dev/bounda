@@ -2,6 +2,7 @@ import type { ImplementationModule, Registry } from "@bounda-dev/core";
 import * as registerCustomer from "../app/domain/customer/commands/register-customer.ts";
 import * as customerRegistered from "../app/domain/customer/customer-registered.ts";
 import * as customerState from "../app/domain/customer/state.ts";
+import * as invoiceState from "../app/domain/invoice/state.ts";
 import type * as orderAuditLog from "../app/domain/order/audit-log.ts";
 import * as cancelOrder from "../app/domain/order/commands/cancel-order.ts";
 import * as payOrder from "../app/domain/order/commands/pay-order.ts";
@@ -37,6 +38,7 @@ import * as orderPayment from "../app/domain/order/processes/order-payment/index
 import * as orderPaymentOnOrderCreated from "../app/domain/order/processes/order-payment/on-order-created.ts";
 import * as orderPaymentOnOrderPaid from "../app/domain/order/processes/order-payment/on-order-paid.ts";
 import * as orderPaymentStateUpcasts from "../app/domain/order/processes/order-payment/state.upcast.ts";
+import * as orderRefund from "../app/domain/order/processes/order-refund/index.ts";
 import type * as orderReminders from "../app/domain/order/reminders.ts";
 import * as orderState from "../app/domain/order/state.ts";
 import * as customerDirectoryOnBoundaPersonalDataForgotten from "../app/read/customer-directory/projections/bounda/personal-data-forgotten.ts";
@@ -63,12 +65,14 @@ export const registry = {
   aggregates: {
     customer: {
       state: customerState,
-      stateFingerprint: "a35f216828655fff",
+      stateFingerprint: "85ba63ac08d5d6e4",
       events: { customerRegistered },
       commands: { registerCustomer: { module: registerCustomer } },
       policies: {},
       processes: {},
-      literals: {},
+      literals: {
+        state: { formerly: ["client"] },
+      },
     },
     order: {
       state: orderState,
@@ -98,7 +102,7 @@ export const registry = {
       recipients: { mailer: orderMailer },
       returns: { contacts: orderContacts },
       commands: { cancelOrder: { module: cancelOrder }, payOrder: { module: payOrder, upcasts: payOrderUpcasts }, placeOrder: { module: placeOrder } },
-      policies: { archiveOnOrderCreated: { module: archiveOnOrderCreated }, auditSettlement: { module: auditSettlement }, boundaAuditOnPersonalDataForgotten: { module: boundaAuditOnPersonalDataForgotten, source: "bounda" }, boundaAuditOnProcessingRestrictionLifted: { module: boundaAuditOnProcessingRestrictionLifted, source: "bounda" }, customerGreetOnCustomerRegistered: { module: customerGreetOnCustomerRegistered, source: "customer" }, notifyOnOrderPlaced: { module: notifyOnOrderPlaced }, sendReceiptOnOrderPaid: { module: sendReceiptOnOrderPaid } },
+      policies: { archiveOnOrderCreated: { module: archiveOnOrderCreated }, auditSettlement: { module: auditSettlement }, boundaAuditOnPersonalDataForgotten: { module: boundaAuditOnPersonalDataForgotten, source: "bounda", key: "auditOnPersonalDataForgotten" }, boundaAuditOnProcessingRestrictionLifted: { module: boundaAuditOnProcessingRestrictionLifted, source: "bounda", key: "auditOnProcessingRestrictionLifted" }, customerGreetOnCustomerRegistered: { module: customerGreetOnCustomerRegistered, source: "customer", key: "greetOnCustomerRegistered" }, notifyOnOrderPlaced: { module: notifyOnOrderPlaced }, sendReceiptOnOrderPaid: { module: sendReceiptOnOrderPaid } },
       processes: {
         orderPayment: {
           module: orderPayment,
@@ -107,10 +111,21 @@ export const registry = {
           stateUpcasts: orderPaymentStateUpcasts,
         },
       },
+      retiredProcesses: { orderRefund },
       literals: {
+        state: { formerly: null },
         upcasts: { orderPlaced: { formerly: ["OrderCreated"], merged: ["OrderSubmitted"] }, orderNoteAdded: { formerly: ["OrderCommented"], merged: null } },
         commands: { payOrder: { formerly: ["SettleOrder"] } },
         policies: { archiveOnOrderCreated: { on: null }, auditSettlement: { on: ["OrderPaid", "OrderCancelled"] }, boundaAuditOnPersonalDataForgotten: { on: null }, boundaAuditOnProcessingRestrictionLifted: { on: null }, customerGreetOnCustomerRegistered: { on: null }, notifyOnOrderPlaced: { on: null }, sendReceiptOnOrderPaid: { on: null } },
+        processes: { orderPayment: { formerly: ["payment"] }, orderRefund: { formerly: null } },
+      },
+    },
+  },
+  retiredAggregates: {
+    invoice: {
+      state: invoiceState,
+      literals: {
+        state: { formerly: ["bill"] },
       },
     },
   },

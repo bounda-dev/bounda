@@ -3,6 +3,7 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Upcast, UpcastContext } from "../../modules/upcast.ts";
 import { PROCESS_STATE_EVENTS } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { everyAggregate, everyProcessState } from "./build-aggregates.ts";
 import type { AggregateRuntime, AggregatesRuntime, EventRuntime, ShapeRuntime } from "./runtime.ts";
 
 // The field of the probed payload each value of a probe came from, whatever was read or called on
@@ -339,7 +340,7 @@ export interface CheckNullReadsFunction {
 // others, as forgetting or redacting leaves it: every event they read would fail once forgotten.
 // So too a process's state, whose upcasts read the fields it marks, and those they carry into them.
 export const checkNullReads: CheckNullReadsFunction = ({ aggregates }) => {
-  const sorted = Object.values(aggregates.byName).sort((a, b) => codePointOrder(a.name, b.name));
+  const sorted = [...everyAggregate(aggregates)].sort((a, b) => codePointOrder(a.name, b.name));
   const ofEvents = sorted.flatMap((aggregate) =>
     Object.values(aggregate.eventsByType)
       .filter((event) => event.upcasts.length > 0)
@@ -360,7 +361,7 @@ export const checkNullReads: CheckNullReadsFunction = ({ aggregates }) => {
       }),
   );
   const ofStates = sorted.flatMap((aggregate) =>
-    Object.entries(aggregate.processStates)
+    [...everyProcessState(aggregate)]
       .sort(([a], [b]) => codePointOrder(a, b))
       .flatMap(([key, state]) =>
         state.upcasts.length === 0 || state.personal === null

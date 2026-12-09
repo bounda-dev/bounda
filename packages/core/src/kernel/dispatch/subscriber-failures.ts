@@ -49,7 +49,8 @@ export interface SubscriberFailures {
    */
   list(options?: IncludeRestrictedOptions): Promise<readonly SubscriberFailure[]>;
   /**
-   * One subscriber's last failure, `null` when it never failed, as `list` gives it.
+   * One subscriber's last failure, `null` when it never failed, as `list` gives it. A snapshot
+   * subscriber is found by any name its aggregate had.
    */
   get(subscriber: string, options?: IncludeRestrictedOptions): Promise<SubscriberFailure | null>;
 }
@@ -57,6 +58,8 @@ export interface SubscriberFailures {
 export interface CreateSubscriberFailuresArgs {
   readonly store: SubscriberFailureStore;
   readonly underCurrentName: (failure: StoredSubscriberFailure) => Promise<StoredSubscriberFailure>;
+  // The name a subscriber asked for by is kept under.
+  readonly storedName: (subscriber: string) => string;
   readonly keys: PersonalKeys;
   readonly persons: Pick<PersonStore, "restrictions">;
   readonly actor: string | undefined;
@@ -81,6 +84,7 @@ const personsOf = (failures: readonly StoredSubscriberFailure[]): string[] =>
 export const createSubscriberFailures: CreateSubscriberFailuresFunction = ({
   store,
   underCurrentName,
+  storedName,
   keys,
   persons,
   actor,
@@ -180,7 +184,7 @@ export const createSubscriberFailures: CreateSubscriberFailuresFunction = ({
         });
     const { includeRestricted, failure } = await checked(record([]), async () => ({
       includeRestricted: checkIncludeRestricted("subscriberFailures.get", asked),
-      failure: await store.get(subscriber),
+      failure: await store.get(storedName(subscriber)),
     }));
     // Recorded as a query that matches no row is.
     if (failure === null) {

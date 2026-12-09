@@ -23,7 +23,13 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { storedLineageOf } from "../aggregate/stored-lineage.ts";
 import { checkRetiredMarks, checkStoredTypes } from "../aggregate/stored-types.ts";
 import { withEventGuard } from "../events/guarded-storage.ts";
-import { buildProcesses, type ProcessesRuntime } from "../process/build-processes.ts";
+import { type StreamNames, streamNamesOf, withLineage } from "../events/stream-lineage.ts";
+import {
+  buildProcesses,
+  type ProcessesRuntime,
+  processLineagesOf,
+  resolvedProcessLineages,
+} from "../process/build-processes.ts";
 import { disclosureHeld, forgottenSince } from "../recipients/again.ts";
 import { buildRecipients, currentPort } from "../recipients/build.ts";
 import { pendingCategories } from "../recipients/pending.ts";
@@ -88,6 +94,12 @@ export interface ReconciliationRules {
   readonly portOf: (port: string) => string;
 }
 
+// The rules of one database, with the names of its streams and what of their lineages refuses the
+// code.
+export interface DatabaseRules extends ReconciliationRules {
+  readonly streams: { readonly names: StreamNames; readonly problems: readonly string[] };
+}
+
 export interface ReconciliationRulesOfArgs {
   readonly registry: Registry;
   readonly config: ResolvedConfig;
@@ -137,7 +149,7 @@ export interface DatabaseRulesOfArgs extends Omit<ReconciliationRulesOfArgs, "re
 }
 
 export interface DatabaseRulesOfFunction {
-  (args: DatabaseRulesOfArgs): ReconciliationRules;
+  (args: DatabaseRulesOfArgs): DatabaseRules;
 }
 
 // The rules of one database, built from what it recorded: the categories it holds keys in, of which
@@ -145,14 +157,22 @@ export interface DatabaseRulesOfFunction {
 // retired type reads, by the identity it recorded for each event's lineage.
 export const databaseRulesOf: DatabaseRulesOfFunction = ({ registry, config, recorded }) => {
   const rules = reconciliationRulesOf({ registry, config, recorded: recorded.categories });
-  return withRecordedMarks(
-    {
-      ...rules,
-      aggregates: storedLineageOf({ aggregates: rules.aggregates, names: recorded.lineage })
-        .aggregates,
-    },
-    recorded.marks,
+  const lineage = storedLineageOf({
+    aggregates: rules.aggregates,
+    processes: processLineagesOf({ registry, aggregates: rules.aggregates }),
+    names: recorded.lineage,
+  });
+  const processes = resolvedProcessLineages(
+    processLineagesOf({ registry, aggregates: lineage.aggregates }),
+    lineage.processes,
   );
+  return {
+    ...withRecordedMarks({ ...rules, aggregates: lineage.aggregates }, recorded.marks),
+    streams: {
+      names: streamNamesOf({ aggregates: lineage.aggregates, processes }),
+      problems: lineage.problems,
+    },
+  };
 };
 
 // The rules with the marks the database recorded, which a redaction of a retired type reads.
@@ -914,8 +934,9 @@ const pruneOpened = async ({
           env,
           tenant,
           rules: (recorded) => {
-            rules = databaseRulesOf({ registry, config: resolved, recorded });
-            return rules;
+            const database = databaseRulesOf({ registry, config: resolved, recorded });
+            rules = database;
+            return database;
           },
           work,
         }),
@@ -972,7 +993,7 @@ export interface WithTenantStorageArgs<T> {
   readonly tenant: string;
   // Asked once the database is open, with what it recorded, to check what it holds as an app's
   // start does.
-  readonly rules: (recorded: RecordedByDatabase) => ReconciliationRules;
+  readonly rules: (recorded: RecordedByDatabase) => DatabaseRules;
   // `null` for a database that holds no table yet.
   readonly work: (storage: AppliedStorage | null) => Promise<T>;
 }
@@ -1019,16 +1040,20 @@ export const withTenantStorage: WithTenantStorageFunction = ({
           ]),
         ];
         const lineage = await created.eventStore.lineageNames();
+        // The names of the streams first: the marks and the catalogue are read under them.
+        const { streams } = rules({ marks: [], categories: recorded, lineage });
+        const storage = withLineage({ storage: created, names: streams.names });
         const { aggregates: built, categories } = rules({
-          marks: await created.eventStore.marksOf(),
+          marks: await storage.eventStore.marksOf(),
           categories: recorded,
           lineage,
         });
-        const types = await created.eventStore.types();
+        const types = await storage.eventStore.types();
         const stored = checkStoredTypes({
           types,
           aggregates: built,
-          lineage: storedLineageOf({ aggregates: built, names: lineage }),
+          lineage: { problems: streams.problems },
+          streams: streams.names,
         });
         // A forgotten tenant's start records no marks: nothing of it is sealed again.
         if ((await created.fence.read()).state !== "forgotten") {
@@ -1036,7 +1061,7 @@ export const withTenantStorage: WithTenantStorageFunction = ({
         }
         checkNullReads({ aggregates: built });
         checkRecordedCategories({ categories, recorded });
-        return await work(withEventGuard({ storage: created, aggregates: built, stored }));
+        return await work(withEventGuard({ storage, aggregates: built, stored }));
       } finally {
         await created.close();
       }

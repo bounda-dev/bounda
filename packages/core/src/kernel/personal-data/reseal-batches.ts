@@ -6,6 +6,7 @@ import { type KeyedPerson, keyedPersonId } from "../../adapter/storage/personal-
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { isRetiredType } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import {
   letterCommandOf,
@@ -13,7 +14,12 @@ import {
   scheduledCommandOf,
 } from "../command/stored-commands.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
-import { foldProcess, PROCESS_EVENTS, processAggregateType } from "../process/lifecycle.ts";
+import {
+  foldProcess,
+  PROCESS_EVENTS,
+  processAggregateType,
+  processOfStream,
+} from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { openAnswer } from "./answers.ts";
 import type { AtRestSealer } from "./at-rest.ts";
@@ -323,7 +329,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   ): Promise<boolean> => {
     const types = new Map<string, { readonly aggregateType: string; readonly type: string }>();
     for (const { aggregateType, type } of events) {
-      if (aggregates.byName[aggregateType]?.retired.has(type) !== true) continue;
+      if (!isRetiredType(aggregates, aggregateType, type)) continue;
       types.set(JSON.stringify([aggregateType, type]), { aggregateType, type });
     }
     if (types.size === 0) return true;
@@ -575,7 +581,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     if (process === undefined || process.personal === null) return null;
     const aggregateType = processAggregateType(process.name);
     let instanceId: string | null = letter.aggregateId;
-    if (letter.aggregateType !== aggregateType) {
+    // A deadline's letter names the instance's stream, by any name of its lineage.
+    if (processes.byName[processOfStream(letter.aggregateType) ?? ""] !== process) {
       const event = await reading.readOne({
         aggregateType: letter.aggregateType,
         aggregateId: letter.aggregateId,

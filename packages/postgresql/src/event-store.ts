@@ -1,5 +1,9 @@
 import { ConcurrencyError, type EventMetadata, type StoredEvent } from "@bounda-dev/core";
-import type { EventStore, StoredEventType } from "@bounda-dev/core/adapter";
+import {
+  checkAppendedEvents,
+  type EventStore,
+  type StoredEventType,
+} from "@bounda-dev/core/adapter";
 import {
   checkSqlAppend,
   eventTypeOfRow,
@@ -138,6 +142,7 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
   return {
     append: (args) =>
       db.write(async (tx) => {
+        checkAppendedEvents(args);
         const { aggregateType, aggregateId, expectedVersion, events } = args;
         // Whether the stream already holds an event the runtime did not write matters only to an
         // append of one.

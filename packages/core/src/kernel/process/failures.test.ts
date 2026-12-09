@@ -22,6 +22,9 @@ import type { ProcessInstance } from "./lifecycle.ts";
 const orderPayment: ProcessRuntime = {
   name: "orderPayment",
   aggregate: "order",
+  key: "orderPayment",
+  identity: "orderPayment",
+  formerly: [],
   startedBy: new Set(["OrderPlaced"]),
   completedBy: new Set(["OrderPaid"]),
   lifetimeMs: 60_000,

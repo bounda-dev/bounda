@@ -239,8 +239,12 @@ const kept = registryOf(
   { addresses },
 );
 
-// The code after one that dropped the points altogether, which the store keeps.
-const pointless = registryOf({ customer: aggregate({ addressSet: valued }) });
+// The code after one that dropped the points altogether, retiring the loyalty programme, whose
+// events the store keeps.
+const pointless: Registry = {
+  ...registryOf({ customer: aggregate({ addressSet: valued }) }),
+  retiredAggregates: { loyalty: { state: { retired: true }, literals: {} } },
+};
 
 // The code the deploy brings instead: the loyalty programme keeps an address of its own, a type the
 // store held under another aggregate, while it held other types of this one.

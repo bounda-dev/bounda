@@ -7,6 +7,7 @@ import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { storedAggregateType } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
@@ -91,7 +92,7 @@ export const createProcessFailures: CreateProcessFailuresFunction = ({
     return {
       id: event.id,
       type: event.type,
-      aggregateType: event.aggregateType,
+      aggregateType: storedAggregateType(aggregates, event.aggregateType),
       aggregateId: event.aggregateId,
       person,
       statePerson: ofState === person ? null : ofState,
@@ -106,7 +107,7 @@ export const createProcessFailures: CreateProcessFailuresFunction = ({
     return {
       id: ids.next(),
       kind: "process",
-      handler: process.name,
+      handler: process.identity,
       eventId: subject.id,
       eventType: subject.type,
       aggregateType: subject.aggregateType,
@@ -122,7 +123,7 @@ export const createProcessFailures: CreateProcessFailuresFunction = ({
     };
   },
   filed: (process, letter, error) => {
-    deadLettered(letter);
+    deadLettered({ ...letter, handler: process.name });
     logger.warn("process dead-lettered", {
       process: process.name,
       eventId: letter.eventId,
@@ -150,7 +151,7 @@ export interface DeadlineSubjectFunction {
 export const deadlineSubject: DeadlineSubjectFunction = (process, instanceId, field, instance) => ({
   id: `deadline:${field}`,
   type: PROCESS_DEADLINE_COMMAND,
-  aggregateType: processAggregateType(process.name),
+  aggregateType: processAggregateType(process.identity),
   aggregateId: instanceId,
   person: instancePersonOf(process, instanceId, instance),
   statePerson: null,

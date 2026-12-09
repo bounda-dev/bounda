@@ -353,7 +353,7 @@ export interface InstanceContextFunction {
  */
 export const instanceContext: InstanceContextFunction = (process, instanceId, instance) => ({
   correlationId: instance.correlationId ?? instanceId,
-  causationId: `${processAggregateType(process.name)}:${instanceId}`,
+  causationId: `${processAggregateType(process.identity)}:${instanceId}`,
   depth: 0,
 });
 
@@ -390,7 +390,8 @@ export interface LifecycleEntries {
   handled(event: StoredEvent, state: object, actor?: string): LifecycleEntry;
   completed(event: StoredEvent, actor?: string): LifecycleEntry;
   failed(failedOn: FailedOn, letter: NewDeadLetter, context: CausationContext): LifecycleEntry;
-  parked(event: StoredEvent): LifecycleEntry;
+  // `aggregateType` is what the runtime keeps the event's aggregate under, its identity.
+  parked(event: StoredEvent, aggregateType: string): LifecycleEntry;
   resumed(context: CausationContext): LifecycleEntry;
   abandoned(letterId: string, context: CausationContext): LifecycleEntry;
   deadlineReached(
@@ -445,12 +446,12 @@ export const lifecycleEntries: LifecycleEntries = {
     },
     context,
   }),
-  parked: (event) => ({
+  parked: (event, aggregateType) => ({
     type: PROCESS_EVENTS.eventParked,
     payload: {
       eventId: event.id,
       eventType: event.type,
-      aggregateType: event.aggregateType,
+      aggregateType,
       aggregateId: event.aggregateId,
     } satisfies ParkedEvent,
     context: causedBy(event),

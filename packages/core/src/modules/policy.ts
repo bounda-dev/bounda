@@ -23,6 +23,9 @@ export interface PolicyEntry {
   // The aggregate whose events it reacts to, when that is not the one it lives in
   // (`policies/<aggregate>/...`).
   readonly source?: string;
+  // With `source`, its key within that folder, which the registry's key prefixes with the source's
+  // name: what keys its runs is built from it and the source's identity, which a rename keeps.
+  readonly key?: string;
 }
 
 /**

@@ -149,7 +149,7 @@ const setUp = async (
   beforeTimeout = undefined;
   const harness = await createReactiveHarness({ registry: app, config, adapter: adapter() });
   const deadLetters = createDeadLetters({
-    aggregates: { byName: {}, commandLineage: new Map() },
+    names: { aggregates: { byName: {}, commandLineage: new Map() } },
     tracer,
     recordAccess: unrecordedAccess,
     storage: harness.storage,

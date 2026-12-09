@@ -572,7 +572,7 @@ describe("process deadlines", () => {
 
     reminding = "ok";
     const deadLetters = createDeadLetters({
-      aggregates: { byName: {}, commandLineage: new Map() },
+      names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       recordAccess: unrecordedAccess,
       storage: harness.storage,
@@ -1326,8 +1326,18 @@ describe("deadline entries under races and partial failures", () => {
     });
   });
 
-  it("drop the entries of a process the registry no longer has", async () => {
-    const { harness, entries } = await setUpSteps();
+  // A process no name of the registry refers to does not start; one the app retired is kept as a
+  // name its instances' entries still come due under.
+  it("drop the entries of a retired process when they come due, warning of each", async () => {
+    const { logger, entries } = createRecordingLogger("omit");
+    const order = stepsRegistry.aggregates.order as Registry["aggregates"][string];
+    const harness = await createReactiveHarness({
+      registry: stamped({
+        ...stepsRegistry,
+        aggregates: { order: { ...order, retiredProcesses: { gone: { retired: true } } } },
+      }),
+      logger,
+    });
     const entry = {
       command: {
         type: "bounda.ProcessDeadline",
@@ -1353,7 +1363,12 @@ describe("deadline entries under races and partial failures", () => {
     };
     await harness.storage.scheduler.schedule(second);
     expect(await harness.worker.runOnce()).toBe(2);
-    expect(entries).toEqual([]);
+    const cancelled = (aggregateId: string) => ({
+      level: "warn",
+      message: "a deadline of a retired process came due and was cancelled",
+      fields: { process: "order.gone", aggregateId },
+    });
+    expect(entries).toEqual([cancelled("o-1"), cancelled("o-2")]);
     expect(await harness.storage.scheduler.list()).toEqual([]);
     await harness.storage.scheduler.schedule(second);
     let settles = 0;
@@ -1368,6 +1383,7 @@ describe("deadline entries under races and partial failures", () => {
     });
     expect(settles).toBe(1);
     expect(await harness.storage.scheduler.list()).toEqual([]);
+    expect(entries.at(-1)).toEqual(cancelled("o-2"));
     expect(
       harness.processes.lostRace(
         { process: "order.gone", aggregateId: "o-1" },

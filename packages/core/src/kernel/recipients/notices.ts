@@ -21,6 +21,7 @@ import {
   type RecipientHandlerName,
 } from "../../modules/recipient.ts";
 
+import type { CurrentNamesArgs } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { Subscriber } from "../dispatch/dispatcher.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
@@ -30,6 +31,7 @@ import { sealError } from "../personal-data/errors.ts";
 import { handedOutPayload } from "../personal-data/redaction-targets.ts";
 import { keyedReturned } from "../personal-data/returned.ts";
 import { bindReturns, type PortReturns } from "../ports/returns.ts";
+import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { actedBy, causedBy } from "../shared/causation.ts";
 import { deriveDeadLetterId, deriveIdempotencyKey } from "../shared/idempotency-key.ts";
 import type { ReactionOutcome } from "../shared/in-order.ts";
@@ -128,9 +130,10 @@ export interface RecipientNotices {
 
 export interface CreateRecipientNoticesArgs {
   readonly recipients: RecipientsRuntime;
-  // Whose lineage names the types a `PersonalDataRedacted` copied as they read now: notices read
-  // the store as written, which leaves payloads as stored.
+  // Whose lineage names the streams, types and commands a `PersonalDataRedacted` copied as they
+  // read now: notices read the store as written, which leaves payloads as stored.
   readonly aggregates: Pick<AggregatesRuntime, "byName" | "commandLineage">;
+  readonly processes?: Pick<ProcessesRuntime, "byName"> | undefined;
   readonly storage: Pick<AppStorage, "eventStore" | "recipients" | "personalKeys">;
   /**
    * What the port's calls return of whom: read as the notice's, and never refused, since telling
@@ -205,17 +208,15 @@ const disclosedTo = (
 
 // The event as a recipient's handler is told of it: what it copied of the app's types handed out as
 // every event of the app reads.
-const handedOutEvent = (
-  aggregates: Pick<AggregatesRuntime, "byName" | "commandLineage">,
-  event: StoredEvent,
-): StoredEvent => {
-  const payload = handedOutPayload(event, { aggregates });
+const handedOutEvent = (names: CurrentNamesArgs, event: StoredEvent): StoredEvent => {
+  const payload = handedOutPayload(event, names);
   return payload === event.payload ? event : { ...event, payload };
 };
 
 export const createRecipientNotices: CreateRecipientNoticesFunction = ({
   recipients,
   aggregates,
+  processes,
   storage,
   config,
   tracer,
@@ -291,7 +292,7 @@ export const createRecipientNotices: CreateRecipientNoticesFunction = ({
             withTimeout({
               run: async (signal) => {
                 await (recipient.handlers[handler] as (args: unknown) => unknown)({
-                  event: handedOutEvent(aggregates, event),
+                  event: handedOutEvent({ aggregates, processes }, event),
                   categories: told.categories,
                   ...(event.type === PERSONAL_DATA_FORGOTTEN_EVENT
                     ? { retained: told.retained }

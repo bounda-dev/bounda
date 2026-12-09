@@ -9,9 +9,11 @@ import {
   lineageProblems,
   mergedNameProblem,
   mergedReactionProblem,
+  missingAggregateIdProblem,
   policyTrigger,
   RECIPIENT_HANDLERS,
   type RefusedCommandExport,
+  reactionNameProblems,
   refusedCommandExportProblem,
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "@bounda-dev/core";
@@ -45,7 +47,10 @@ import type {
   ProjectModel,
   QueryModel,
   ReadModelModel,
+  RetiredAggregateModel,
   RetiredEventModel,
+  RetiredProcessModel,
+  StateModel,
   UpcastModel,
 } from "./model.ts";
 import {
@@ -58,6 +63,14 @@ import {
   typeNameOf,
 } from "./naming.ts";
 import { createProblemCollector, type ProblemCollector } from "./problems.ts";
+import {
+  checkStreamLineage,
+  LONE_CONST,
+  readStreamModule,
+  retiredFolderProblem,
+  retiredSourceProblem,
+  type StreamLineageEntry,
+} from "./stream-lineage.ts";
 import { isFolderMetadata } from "./write.ts";
 
 export interface DiscoverProjectArgs {
@@ -146,6 +159,12 @@ interface Context {
    * The keys of every aggregate of the app: a folder named after one holds that aggregate's events.
    */
   readonly aggregates: ReadonlySet<string>;
+  /**
+   * The keys of the retired ones, whose events nothing reacts to.
+   */
+  readonly retiredAggregates: ReadonlySet<string>;
+  // The name each aggregate, current or retired, is now, by every name it had.
+  readonly formerAggregates: ReadonlyMap<string, string>;
   readonly warnings: GenerateWarning[];
   /**
    * What each command's upcast module exports as `formerly`, as written, by the module's path: the
@@ -153,6 +172,16 @@ interface Context {
    */
   readonly commandFormerly: Map<string, string | readonly string[]>;
 }
+
+// What is wrong with a folder of reactions or projections named after a name an aggregate had:
+// `null` for one that names none.
+const formerFolderProblem = (context: Context, folder: string): string | null => {
+  const current = context.formerAggregates.get(keyOf(folder));
+  if (current === undefined) return null;
+  return context.retiredAggregates.has(current)
+    ? retiredSourceProblem(current)
+    : `"${keyOf(folder)}" is a name the aggregate "${current}" had; name the folder after the aggregate as it is now`;
+};
 
 const moduleRef = (context: Context, path: string): ModuleRef => ({
   path,
@@ -215,6 +244,7 @@ const discoverPolicyModules = (
       on: null,
       triggerKeys: [],
       source: foreign ? folder.source : null,
+      ...(foreign ? { localKey: keyOf(name) } : {}),
     });
   }
   return policies;
@@ -228,7 +258,10 @@ const discoverPolicies = async (
   const listing = await list(directory);
   rejectOthers(context, directory, listing);
   const isAggregate = (name: string): boolean =>
-    context.aggregates.has(keyOf(name)) || keyOf(name) === BOUNDA_AGGREGATE;
+    context.aggregates.has(keyOf(name)) ||
+    context.retiredAggregates.has(keyOf(name)) ||
+    context.formerAggregates.has(keyOf(name)) ||
+    keyOf(name) === BOUNDA_AGGREGATE;
   const policies = [
     ...discoverPolicyModules(
       context,
@@ -240,6 +273,15 @@ const discoverPolicies = async (
   ];
   for (const name of listing.directories.filter(isAggregate)) {
     const folder = join(directory, name);
+    if (context.retiredAggregates.has(keyOf(name))) {
+      context.problems.add(folder, retiredSourceProblem(keyOf(name)));
+      continue;
+    }
+    const former = formerFolderProblem(context, name);
+    if (former !== null) {
+      context.problems.add(folder, former);
+      continue;
+    }
     if (keyOf(name) === aggregate) {
       context.problems.add(
         folder,
@@ -334,23 +376,63 @@ const discoverStateUpcast = async (context: Context, path: string): Promise<Modu
   return moduleRef(context, path);
 };
 
+type DiscoveredProcess = (
+  | { readonly current: ProcessModel }
+  | { readonly retired: RetiredProcessModel }
+) & { readonly lineage: StreamLineageEntry };
+
 const discoverProcess = async (
   context: Context,
   directory: string,
   name: string,
   aggregate: string,
   lineage: Lineage,
-): Promise<ProcessModel | null> => {
+): Promise<DiscoveredProcess | null> => {
   const index = join(directory, `${INDEX}.ts`);
   if (!(await exists(index))) {
     context.problems.add(directory, "a process directory needs an index.ts with its config");
     return null;
   }
+  const declared = readStreamModule({
+    problems: context.problems,
+    path: index,
+    text: await readFile(index, "utf8"),
+    of: "process",
+  });
+  if (declared === null) return null;
   const listing = await list(directory);
+  const streamLineage: StreamLineageEntry = {
+    path: index,
+    ...(declared.declared === undefined ? {} : { declared: declared.declared }),
+  };
+  if (declared.retired) {
+    if (listing.directories.length > 0 || listing.modules.some((module) => module !== INDEX)) {
+      context.problems.add(directory, retiredFolderProblem("process"));
+      return null;
+    }
+    return {
+      retired: {
+        ...moduleRef(context, index),
+        key: keyOf(name),
+        directory,
+        formerly: declared.formerly,
+      },
+      lineage: streamLineage,
+    };
+  }
   rejectOthers(context, directory, listing);
   const handlers: ProcessHandlerModel[] = [];
   for (const child of listing.directories) {
     const folder = join(directory, child);
+    if (context.retiredAggregates.has(keyOf(child))) {
+      context.problems.add(folder, retiredSourceProblem(keyOf(child)));
+      continue;
+    }
+    const former = formerFolderProblem(context, child);
+    if (former !== null) {
+      context.problems.add(folder, former);
+      continue;
+    }
     if (!context.aggregates.has(keyOf(child)) || keyOf(child) === aggregate) {
       context.problems.add(
         folder,
@@ -424,27 +506,36 @@ const discoverProcess = async (
     });
   }
   return {
-    ...moduleRef(context, index),
-    key: keyOf(name),
-    typeName: typeNameOf(keyOf(name)),
-    directory,
-    handlers: handlers.sort(
-      (a, b) =>
-        Number(a.aggregate !== aggregate) - Number(b.aggregate !== aggregate) ||
-        compareNames(a.aggregate, b.aggregate) ||
-        compareNames(a.eventKey, b.eventKey),
-    ),
-    deadlines,
-    stateUpcasts,
+    current: {
+      ...moduleRef(context, index),
+      key: keyOf(name),
+      typeName: typeNameOf(keyOf(name)),
+      directory,
+      handlers: handlers.sort(
+        (a, b) =>
+          Number(a.aggregate !== aggregate) - Number(b.aggregate !== aggregate) ||
+          compareNames(a.aggregate, b.aggregate) ||
+          compareNames(a.eventKey, b.eventKey),
+      ),
+      deadlines,
+      stateUpcasts,
+      formerly: declared.formerly,
+    },
+    lineage: streamLineage,
   };
 };
+
+interface DiscoveredProcesses {
+  readonly processes: readonly ProcessModel[];
+  readonly retiredProcesses: readonly RetiredProcessModel[];
+}
 
 const discoverProcesses = async (
   context: Context,
   directory: string,
   aggregate: string,
   lineage: Lineage,
-): Promise<readonly ProcessModel[]> => {
+): Promise<DiscoveredProcesses> => {
   const listing = await list(directory);
   rejectOthers(context, directory, listing);
   for (const name of listing.modules) {
@@ -454,13 +545,31 @@ const discoverProcesses = async (
     );
   }
   const processes: ProcessModel[] = [];
+  const retiredProcesses: RetiredProcessModel[] = [];
+  const current = new Map<string, StreamLineageEntry>();
+  const retired = new Map<string, StreamLineageEntry>();
   for (const name of listing.directories) {
     const processDirectory = join(directory, name);
     if (!checkName(context, processDirectory, name, "Process")) continue;
     const process = await discoverProcess(context, processDirectory, name, aggregate, lineage);
-    if (process !== null) processes.push(process);
+    if (process === null) continue;
+    if ("current" in process) {
+      processes.push(process.current);
+      current.set(process.current.key, process.lineage);
+    } else {
+      retiredProcesses.push(process.retired);
+      retired.set(process.retired.key, process.lineage);
+    }
   }
-  return processes.sort(byKey);
+  checkStreamLineage({
+    problems: context.problems,
+    of: "process",
+    within: aggregate,
+    current,
+    retired,
+    reserved: [],
+  });
+  return { processes: processes.sort(byKey), retiredProcesses: retiredProcesses.sort(byKey) };
 };
 
 const INFRASTRUCTURE = "infrastructure";
@@ -764,10 +873,6 @@ interface DiscoveredUpcast {
   readonly declared: Readonly<Partial<Record<LineageExport, string | readonly string[]>>>;
 }
 
-// The declaration `readExports` reads a literal from.
-const LONE_CONST =
-  "declared alone in a const statement of its own, with nothing after the literal but as or satisfies";
-
 const UNREADABLE: Readonly<Record<LineageExport, string>> = {
   formerly: `export "${FORMERLY_EXPORT}" as an array of string literals, oldest first, ${LONE_CONST}, so bounda generate can read it: export const formerly = ["OrderCreated"]`,
   merged: `export "${MERGED_EXPORT}" as an array of string literals, ${LONE_CONST}, so bounda generate can read it: export const merged = ["OrderCreated"]`,
@@ -941,18 +1046,40 @@ const discoverAggregate = async (
   context: Context,
   directory: string,
   name: string,
-): Promise<AggregateModel> => {
+): Promise<AggregateModel & { readonly stateLineage: StreamLineageEntry }> => {
   const listing = await list(directory);
   rejectOthers(context, directory, listing);
   const events: Omit<EventModel, "upcasts">[] = [];
   const retired: Omit<RetiredEventModel, "upcasts">[] = [];
   const others = new Map<string, RootModule>();
   const upcasts: string[] = [];
-  let state: ModuleRef | null = null;
+  let state: StateModel | null = null;
+  // Without a state.ts it declares no former name, and is still one no `formerly` may name.
+  let stateLineage: StreamLineageEntry = { path: directory };
   const rest: string[] = [];
   for (const module of listing.modules) {
-    if (module === STATE) state = moduleRef(context, join(directory, `${module}.ts`));
-    else if (module.endsWith(UPCAST_SUFFIX)) upcasts.push(module);
+    if (module === STATE) {
+      const path = join(directory, `${module}.ts`);
+      const declared = readStreamModule({
+        problems: context.problems,
+        path,
+        text: await readFile(path, "utf8"),
+        of: "aggregate",
+      });
+      if (declared === null) continue;
+      if (declared.declared !== undefined && !declared.aggregateId) {
+        context.problems.add(path, missingAggregateIdProblem(name, declared.formerly));
+      }
+      state = {
+        ...moduleRef(context, path),
+        initialState: declared.initialState,
+        formerly: declared.formerly,
+      };
+      stateLineage = {
+        path,
+        ...(declared.declared === undefined ? {} : { declared: declared.declared }),
+      };
+    } else if (module.endsWith(UPCAST_SUFFIX)) upcasts.push(module);
     else rest.push(module);
   }
   const texts = await Promise.all(
@@ -1058,14 +1185,61 @@ const discoverAggregate = async (
     policies: has("policies")
       ? await discoverPolicies(context, join(directory, "policies"), name)
       : [],
-    processes: has("processes")
+    ...(has("processes")
       ? await discoverProcesses(
           context,
           join(directory, "processes"),
           name,
           lineageOf({ events: ownEvents, retired: ownRetired }),
         )
-      : [],
+      : { processes: [], retiredProcesses: [] }),
+    stateLineage,
+  };
+};
+
+// Whether an aggregate's folder retires it, and the names its state.ts says it had, as far as they
+// read; what is wrong with them is reported once its folder is discovered.
+const stateLineageOf = async (
+  directory: string,
+): Promise<{ readonly retired: boolean; readonly formerly: readonly string[] }> => {
+  const path = join(directory, `${STATE}.ts`);
+  if (!(await exists(path))) return { retired: false, formerly: [] };
+  const exports = readExports(await readFile(path, "utf8"));
+  const formerly = exports.literalOf("formerly");
+  return {
+    retired: exports.names.has("retired"),
+    formerly: formerly.kind === "literal" && Array.isArray(formerly.value) ? formerly.value : [],
+  };
+};
+
+// An aggregate folder whose state.ts exports `retired`, which holds nothing else.
+const discoverRetiredAggregate = async (
+  context: Context,
+  directory: string,
+  name: string,
+): Promise<(RetiredAggregateModel & { readonly stateLineage: StreamLineageEntry }) | null> => {
+  const path = join(directory, `${STATE}.ts`);
+  const declared = readStreamModule({
+    problems: context.problems,
+    path,
+    text: await readFile(path, "utf8"),
+    of: "aggregate",
+  });
+  if (declared === null) return null;
+  const listing = await list(directory);
+  if (listing.directories.length > 0 || listing.modules.some((module) => module !== STATE)) {
+    context.problems.add(directory, retiredFolderProblem("aggregate"));
+    return null;
+  }
+  return {
+    name,
+    directory,
+    state: moduleRef(context, path),
+    formerly: declared.formerly,
+    stateLineage: {
+      path,
+      ...(declared.declared === undefined ? {} : { declared: declared.declared }),
+    },
   };
 };
 
@@ -1085,6 +1259,15 @@ const discoverProjections = async (
   for (const folder of listing.directories) {
     const folderPath = join(directory, folder);
     const ofBounda = keyOf(folder) === BOUNDA_AGGREGATE;
+    if (context.retiredAggregates.has(keyOf(folder))) {
+      context.problems.add(folderPath, retiredSourceProblem(keyOf(folder)));
+      continue;
+    }
+    const former = formerFolderProblem(context, folder);
+    if (former !== null) {
+      context.problems.add(folderPath, former);
+      continue;
+    }
     if (!ofBounda && !context.aggregates.has(keyOf(folder))) {
       context.problems.add(folderPath, `"${keyOf(folder)}" is not an aggregate of the app`);
       continue;
@@ -1277,8 +1460,13 @@ const resolveHandlers = (
 };
 
 // A reaction's qualified name is its identity in the inbox, which records that it handled an event,
-// so two reactions of one aggregate sharing a key would each skip what the other handled.
-const checkUniqueReactions = (context: Context, aggregate: AggregateModel): void => {
+// so two reactions of one aggregate sharing a key would each skip what the other handled; a name a
+// process had, or a policy under a name its source had, still keys what it handled.
+const checkUniqueReactions = (
+  context: Context,
+  aggregate: AggregateModel,
+  formerlyOf: (aggregate: string) => readonly string[],
+): void => {
   const seen = new Map<string, string>();
   const claim = (key: string, relativePath: string, what: string, at: string): void => {
     const other = seen.get(key);
@@ -1296,6 +1484,23 @@ const checkUniqueReactions = (context: Context, aggregate: AggregateModel): void
   }
   for (const process of aggregate.processes) {
     claim(process.key, process.relativePath, "process", process.directory);
+  }
+  const paths = new Map(aggregate.policies.map((policy) => [policy.key, policy.path]));
+  for (const { key, message } of reactionNameProblems({
+    policies: Object.fromEntries(
+      aggregate.policies.map(({ key, source, localKey }) => [
+        key,
+        source === null || localKey === undefined
+          ? null
+          : { local: localKey, formerly: formerlyOf(source) },
+      ]),
+    ),
+    processes: Object.fromEntries(aggregate.processes.map(({ key, formerly }) => [key, formerly])),
+    retiredProcesses: Object.fromEntries(
+      aggregate.retiredProcesses.map(({ key, formerly }) => [key, formerly]),
+    ),
+  })) {
+    context.problems.add(paths.get(key) as string, message);
   }
 };
 
@@ -1383,7 +1588,12 @@ const checkUniqueNames = (
   aggregates: readonly AggregateModel[],
   readModels: readonly ReadModelModel[],
 ): void => {
-  for (const aggregate of aggregates) checkUniqueReactions(context, aggregate);
+  const formerly = new Map(
+    aggregates.map(({ name, state }) => [name, state?.formerly ?? []] as const),
+  );
+  for (const aggregate of aggregates) {
+    checkUniqueReactions(context, aggregate, (source) => formerly.get(source) ?? []);
+  }
   // `app.commands` and `app.queries` are one namespace each, across aggregates and read models.
   const claimed = new Map<string, string>();
   const claim = (key: string, path: string, what: "command" | "query"): void => {
@@ -1657,25 +1867,61 @@ export const discoverProject: DiscoverProjectFunction = async ({ root, appDir = 
     problems.throwIfAny();
   }
   const domain = join(app, DOMAIN);
+  const folders = (await exists(domain)) ? (await list(domain)).directories : [];
+  const retiredFolders = new Set<string>();
+  const formerAggregates = new Map<string, string>();
+  for (const folder of folders) {
+    const { retired, formerly } = await stateLineageOf(join(domain, folder));
+    if (retired) retiredFolders.add(keyOf(folder));
+    for (const former of formerly) {
+      if (!formerAggregates.has(former)) formerAggregates.set(former, keyOf(folder));
+    }
+  }
+  // A name an aggregate has now is its folder's, whichever had it before.
+  for (const folder of folders) formerAggregates.delete(keyOf(folder));
   const context: Context = {
     root,
     problems,
     warnings: [],
     commandFormerly: new Map(),
     aggregates: new Set(
-      (await exists(domain)) ? (await list(domain)).directories.map((name) => keyOf(name)) : [],
+      folders.map((name) => keyOf(name)).filter((name) => !retiredFolders.has(name)),
     ),
+    retiredAggregates: retiredFolders,
+    formerAggregates,
   };
-  const aggregates = await discoverGroup(context, domain, "Aggregate", (directory, name) => {
+  const retiredAggregates: (RetiredAggregateModel & {
+    readonly stateLineage: StreamLineageEntry;
+  })[] = [];
+  const discovered = await discoverGroup(context, domain, "Aggregate", async (directory, name) => {
     if (name === BOUNDA_AGGREGATE) {
       context.problems.add(
         directory,
         `"${BOUNDA_AGGREGATE}" is the runtime's own aggregate; give yours another name`,
       );
-      return Promise.resolve(null);
+      return null;
+    }
+    if (retiredFolders.has(name)) {
+      const retired = await discoverRetiredAggregate(context, directory, name);
+      if (retired !== null) retiredAggregates.push(retired);
+      return null;
     }
     return discoverAggregate(context, directory, name);
   });
+  const lineageOfStream = (
+    owners: readonly { readonly name: string; readonly stateLineage: StreamLineageEntry }[],
+  ): ReadonlyMap<string, StreamLineageEntry> =>
+    new Map(owners.map(({ name, stateLineage }) => [name, stateLineage] as const));
+  checkStreamLineage({
+    problems,
+    of: "aggregate",
+    current: lineageOfStream(discovered),
+    retired: lineageOfStream(retiredAggregates),
+    reserved: [BOUNDA_AGGREGATE],
+  });
+  const aggregates: readonly AggregateModel[] = discovered.map(
+    ({ stateLineage: _, ...aggregate }) => aggregate,
+  );
   const readModels = await discoverGroup(
     context,
     join(app, READ),
@@ -1698,6 +1944,9 @@ export const discoverProject: DiscoverProjectFunction = async ({ root, appDir = 
     root,
     appDir,
     aggregates: triggered,
+    retiredAggregates: retiredAggregates
+      .map(({ stateLineage: _, ...retired }) => retired)
+      .sort((a, b) => compareNames(a.name, b.name)),
     readModels: projected,
     ...((await exists(audit)) ? { audit: moduleRef(context, audit) } : {}),
     ...((await exists(personalData)) ? { personalData: moduleRef(context, personalData) } : {}),

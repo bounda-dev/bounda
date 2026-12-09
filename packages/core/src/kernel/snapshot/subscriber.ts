@@ -3,7 +3,11 @@ import type { SnapshotStore } from "../../adapter/storage/snapshot-store.ts";
 import { SnapshotError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AggregateLoader } from "../aggregate/load-aggregate.ts";
-import type { AggregateRuntime, AggregateSnapshotRuntime } from "../aggregate/runtime.ts";
+import type {
+  AggregateRuntime,
+  AggregateSnapshotRuntime,
+  AggregatesRuntime,
+} from "../aggregate/runtime.ts";
 import { serializeFold } from "../aggregate/snapshot-codec.ts";
 import type { Subscriber } from "../dispatch/delivery.ts";
 import { errorDetails } from "../shared/retry.ts";
@@ -25,8 +29,27 @@ export interface SnapshotSubscriberNameFunction {
   (aggregate: string): string;
 }
 
+const SNAPSHOT_SUBSCRIBER = "snapshot:";
+
 const snapshotSubscriberName: SnapshotSubscriberNameFunction = (aggregate) =>
-  `snapshot:${aggregate}`;
+  `${SNAPSHOT_SUBSCRIBER}${aggregate}`;
+
+export interface SubscriberNamedFunction {
+  (
+    aggregates: Pick<AggregatesRuntime, "byName">,
+    subscriber: string,
+    side: "name" | "identity",
+  ): string;
+}
+
+// A subscriber as it is handed out, by `name`, or as its checkpoint and failures are kept, by
+// `identity`: a snapshot subscriber, kept under its aggregate's identity, is handed out under the
+// name the aggregate has now, whichever name of its lineage it is asked for by. Any other as it is.
+export const subscriberNamed: SubscriberNamedFunction = (aggregates, subscriber, side) => {
+  if (!subscriber.startsWith(SNAPSHOT_SUBSCRIBER)) return subscriber;
+  const aggregate = aggregates.byName[subscriber.slice(SNAPSHOT_SUBSCRIBER.length)];
+  return aggregate === undefined ? subscriber : snapshotSubscriberName(aggregate[side]);
+};
 
 interface NoteWrittenFunction {
   (aggregateId: string, version: number): void;
@@ -106,7 +129,8 @@ export const createSnapshotSubscriber: CreateSnapshotSubscriberFunction = ({
   };
 
   return {
-    name: snapshotSubscriberName(aggregate.name),
+    // Under the lineage's identity, so a rename keeps how far it read.
+    name: snapshotSubscriberName(aggregate.identity),
     kind: "snapshot",
     handles: (event) => event.aggregateType === aggregate.name && event.version % every === 0,
     process: async (events, span) => {

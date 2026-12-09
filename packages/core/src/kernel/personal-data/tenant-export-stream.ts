@@ -12,7 +12,12 @@ import { ConcurrencyError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { type ExportOutcome, MAX_ACCESS_PERSONS } from "../../modules/audit.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
-import { letterUnderCurrentName, outcomeUnderCurrentNames } from "../aggregate/lineage.ts";
+import {
+  delayedRunUnderCurrentNames,
+  type LetterNames,
+  letterUnderCurrentName,
+  outcomeUnderCurrentNames,
+} from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import {
   letterCommandOf,
@@ -21,7 +26,9 @@ import {
   scheduledCommandOf,
 } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import { DELAYED_POLICY_COMMAND, type DelayedPolicyPayload } from "../policy/delayed.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
+import { PROCESS_DEADLINE_COMMAND, type ProcessDeadlinePayload } from "../process/deadlines.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { projectionSubscriberName, type SealingSource } from "../projection/runner.ts";
 import type { ReadModelsRuntime } from "../read-model/build-read-models.ts";
@@ -90,6 +97,8 @@ export interface StreamTenantExportArgs {
    * Whose state schemas mark the fields their lifecycle events hold.
    */
   readonly processes: Pick<ProcessesRuntime, "byName">;
+  // Whose lineages name a dead letter's policy as it reads now.
+  readonly policies?: LetterNames["policies"];
   readonly readModels: ReadModelsRuntime;
   /**
    * What the read models' values are opened with.
@@ -250,6 +259,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
   storedCommands,
   failureUnderCurrentName,
   processes,
+  policies,
   readModels,
   sealing,
   clock,
@@ -390,15 +400,27 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
       categories: categoriesOf(held.marks, held.payload, held.envelopes),
     };
   };
-  // A process's lifecycle event holds the fields its state marks, in that state.
+  // The runtime's own entries keep the policy or process they run, and a delayed run the aggregate
+  // of its event, by their identities.
+  const runtimePayload = (type: string, payload: unknown): unknown => {
+    if (type === DELAYED_POLICY_COMMAND) {
+      return delayedRunUnderCurrentNames({ aggregates, policies }, payload as DelayedPolicyPayload);
+    }
+    if (type !== PROCESS_DEADLINE_COMMAND) return payload;
+    const deadline = payload as ProcessDeadlinePayload;
+    return { ...deadline, process: processes.byName[deadline.process]?.name ?? deadline.process };
+  };
+  // A process's lifecycle event holds the fields its state marks, in that state: a retired
+  // process's, those the sets the store recorded for it mark.
   const eventCategories = (event: StoredEvent): ExportedCategories => {
     const process = processOfStream(event.aggregateType);
     if (process === null) {
       const marks = eventMarksOf({ aggregates, event });
       return categoriesOf(marks, event.payload, envelopesIn(event));
     }
+    const running = processes.byName[process];
     return categoriesOf(
-      processes.byName[process]?.personal ?? null,
+      running === undefined ? eventMarksOf({ aggregates, event }) : running.personal,
       lifecycleStateOf(event.payload),
       envelopesIn(event),
     );
@@ -524,7 +546,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
               dedupeKey: entry.dedupeKey,
               type,
               aggregateId: entry.command.aggregateId,
-              payload,
+              payload: runtimePayload(type, payload),
               executeAt: entry.executeAt,
               ...(entry.scheduledAt === undefined ? {} : { scheduledAt: entry.scheduledAt }),
               context: entry.context,
@@ -575,7 +597,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
             persons: _persons,
             schemaVersion: _schemaVersion,
             ...rest
-          } = letterUnderCurrentName(aggregates, letter);
+          } = letterUnderCurrentName({ aggregates, processes, policies }, letter);
           const held =
             letter.kind === "scheduled"
               ? await commandOf(letterCommandOf(letter), stored, keyOf)
@@ -741,7 +763,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
       });
       yield page.map((entry) => ({
         kind: "forgetLedgerEntry",
-        entry: handedOutEntry(aggregates, entry),
+        entry: handedOutEntry({ aggregates, processes }, entry),
       }));
       if (page.length < batchSize) return;
       after = page.at(-1);

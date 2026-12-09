@@ -13,11 +13,16 @@ import {
   type PersonalDataForgottenPayload,
 } from "../../modules/bounda-events.ts";
 import { contextOf } from "../aggregate/as-stored.ts";
+import { everyAggregate, isRetiredType } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
 import { stateHistoryOf, withHolder } from "../aggregate/stored-types.ts";
 import { upcastPayload } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
-import { processOfStream } from "../process/lifecycle.ts";
+import {
+  PROCESS_STATE_EVENTS,
+  processAggregateType,
+  processOfStream,
+} from "../process/lifecycle.ts";
 import { digest } from "../read-model/fingerprint.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import {
@@ -31,12 +36,12 @@ import {
 import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import { type RedactedFeeds, redactedFeeds } from "./older-shapes.ts";
 import { lifecycleStateOf, sealState, statePersonOf } from "./process-state.ts";
-import { canonicalMarks, retiredMarksOf } from "./stored-marks.ts";
+import { canonicalMarks, markedOf, type RetiredMarks, retiredMarksOf } from "./stored-marks.ts";
 import { type CategoryKey, inSealingOrder, type PersonalKeys } from "./wrapped-keys.ts";
 
 export interface MarksFingerprintArgs {
   readonly aggregates: AggregatesRuntime;
-  readonly processes: Pick<ProcessesRuntime, "all">;
+  readonly processes: Pick<ProcessesRuntime, "all" | "retired">;
 }
 
 export interface MarksFingerprintFunction {
@@ -60,12 +65,32 @@ const entryOf = (
         ]),
       ];
 
-// A retired type is named by every set the store recorded for it, which the walk seals under: one
-// set names it as it was named while current. An event is named by its lineage's identity, so a
-// rename, the first or a later one, names the same marks, and code from before it takes the same
-// walk and answers. The walk's also names the types merged into the event: code from before the
-// merge read each as a type of its own, in that type's versions, so it is other code, which the
-// walk and a redaction never rewrite an event beside.
+// What a kind a set was recorded for is named by when it is a type of a retired aggregate, or the
+// state of one of its processes, which the registry no longer lists: by the aggregate's identity,
+// and as stored, since nothing renames it any more; apart from what it was named while current,
+// since code that retired the aggregate reads none of its events, so it is other code than code
+// that has it, which a scrub that reached them waits for. `null` for any other kind.
+const retiredAggregateKind = (
+  aggregates: AggregatesRuntime,
+  aggregateType: string,
+  type: string,
+): string | null => {
+  const process = processOfStream(aggregateType);
+  const owner = process === null ? aggregateType : process.slice(0, process.indexOf("."));
+  const retired = aggregates.retiredAggregates.find(({ name }) => name === owner);
+  if (retired === undefined || !isRetiredType(aggregates, aggregateType, type)) return null;
+  return process === null
+    ? `retired:event:${retired.identity}.${type}`
+    : `retired:process:${retired.identity}.${process.slice(owner.length + 1)}`;
+};
+
+// A retired type, and a retired process's state, is named by every set the store recorded for it,
+// which the walk seals under: one set names it as it was named while current. An event is named by
+// its lineage's identity, and an aggregate and a process by theirs, so a rename, the first or a
+// later one, names the same marks, and code from before it takes the same walk and answers. The
+// walk's also names the types merged into the event: code from before the merge read each as a
+// type of its own, in that type's versions, so it is other code, which the walk and a redaction
+// never rewrite an event beside.
 const fingerprintOf = (
   { aggregates, processes }: MarksFingerprintArgs,
   versions: boolean,
@@ -74,9 +99,9 @@ const fingerprintOf = (
   const add = (entries: readonly string[]): void => {
     for (const entry of entries) marked.add(entry);
   };
-  for (const aggregate of Object.values(aggregates.byName)) {
+  for (const aggregate of everyAggregate(aggregates)) {
     const named = (type: string): string =>
-      `event:${aggregate.name}.${aggregate.lineage.get(type)?.identity ?? type}`;
+      `event:${aggregate.identity}.${aggregate.lineage.get(type)?.identity ?? type}`;
     const merged = (type: string): string => {
       const absorbed = [...aggregate.lineage]
         .filter(([, of]) => of.type === type && of.merged)
@@ -97,7 +122,7 @@ const fingerprintOf = (
       }
     }
     for (const command of Object.values(aggregate.commands)) {
-      const named = `command:${aggregate.name}.${command.identity}`;
+      const named = `command:${aggregate.identity}.${command.identity}`;
       add(
         versions
           ? entryOf(named, command.personal, command.schemaVersion)
@@ -106,7 +131,21 @@ const fingerprintOf = (
     }
   }
   for (const process of processes.all) {
-    add(entryOf(`process:${process.name}`, process.personal, versions ? process.stateVersion : 1));
+    add(
+      entryOf(`process:${process.identity}`, process.personal, versions ? process.stateVersion : 1),
+    );
+  }
+  for (const process of processes.retired) {
+    for (const type of PROCESS_STATE_EVENTS) {
+      for (const set of aggregates.storedMarks.of(processAggregateType(process.name), type)) {
+        add(entryOf(`process:${process.identity}`, set));
+      }
+    }
+  }
+  for (const { aggregateType, type } of aggregates.storedMarks.kinds) {
+    const named = retiredAggregateKind(aggregates, aggregateType, type);
+    if (named === null) continue;
+    for (const set of aggregates.storedMarks.of(aggregateType, type)) add(entryOf(named, set));
   }
   return marked.size === 0 ? null : digest(JSON.stringify([...marked].sort()));
 };
@@ -541,47 +580,71 @@ const planned = <Value>(
   };
 };
 
+// A plan that leaves in the clear values no set settles for the event's person marks them as
+// unsealable too.
+const withElsewhere = <Value>(
+  plan: ResealPlanOf<Value>,
+  elsewhere: readonly string[],
+): ResealPlanOf<Value> => {
+  if (elsewhere.length === 0 || plan === "unsealable") return plan;
+  return plan === null ? "unsealable" : { ...plan, unsealable: true };
+};
+
 /**
  * For an event as the store holds it: the marked fields of a domain event's payload, or of the
  * state a process lifecycle event carries, that hold a value in the clear, sealed as the event
  * store seals them as it appends, and the person the marks name, whom the event then names too.
  * An event with no value in the clear that names nobody yet gets its person all the same. A
- * retired type is marked by every set the store recorded for it, as `retiredMarksOf` reads them,
- * and what it holds sealed stays as it is: no schema says which category is its own any more.
+ * retired type, and the state of a retired process, is marked by every set the store recorded for
+ * it, as `retiredMarksOf` reads them, and what it holds sealed stays as it is: no schema says
+ * which category is its own any more.
  */
 export const planEventReseal: PlanEventResealFunction = ({ event, aggregates, processes }) => {
+  const retired = isRetiredType(aggregates, event.aggregateType, event.type);
+  const retiredMarks = (): RetiredMarks =>
+    retiredMarksOf({
+      sets: aggregates.storedMarks.of(event.aggregateType, event.type),
+      authority: aggregates.storedMarks.authority(event.aggregateType, event.type),
+      event: markedOf(event),
+    });
   const process = processOfStream(event.aggregateType);
   if (process !== null) {
-    const marks = processes.byName[process]?.personal ?? null;
     const state = lifecycleStateOf(event.payload);
-    if (marks === null || state === null) return null;
+    if (state === null) return null;
+    const { marks, elsewhere } = retired
+      ? retiredMarks()
+      : { marks: processes.byName[process]?.personal ?? null, elsewhere: [] };
+    if (marks === null) return elsewhere.length > 0 ? "unsealable" : null;
     const clear = marks.fields.filter(
       (field) => holdsValue(state[field]) && !isSealed(state[field]),
     );
     const person = statePersonOf({ marks, state, instanceId: event.aggregateId });
-    return planned(event, marks, state, clear, person, async (named, opened, _pending, keyOf) => ({
-      ...(event.payload as object),
-      state: await sealState({
-        marks,
-        state: opened,
-        person: named,
-        key: async (_person, category) => keyOf(category),
+    const plan = planned(
+      event,
+      marks,
+      state,
+      clear,
+      person,
+      async (named, opened, _pending, keyOf) => ({
+        ...(event.payload as object),
+        state: await sealState({
+          marks,
+          state: opened,
+          person: named,
+          key: async (_person, category) => keyOf(category),
+        }),
       }),
-    }));
+      !retired,
+    );
+    return withElsewhere(plan, elsewhere);
   }
   const aggregate = aggregates.byName[event.aggregateType];
-  const retired = aggregate?.retired.has(event.type) === true;
   const { marks, elsewhere } = retired
-    ? retiredMarksOf({
-        sets: aggregates.storedMarks.of(event.aggregateType, event.type),
-        authority: aggregates.storedMarks.authority(event.aggregateType, event.type),
-        event,
-      })
+    ? retiredMarks()
     : { marks: aggregate?.eventsByType[event.type]?.personal ?? null, elsewhere: [] };
   const { payload } = event;
   if (!isRecord(payload)) return null;
-  const left = elsewhere.length > 0;
-  if (marks === null) return left ? "unsealable" : null;
+  if (marks === null) return elsewhere.length > 0 ? "unsealable" : null;
   const clear = marks.fields.filter(
     (field) => payload[field] !== undefined && !isSealed(payload[field]),
   );
@@ -595,8 +658,7 @@ export const planEventReseal: PlanEventResealFunction = ({ event, aggregates, pr
     (named, opened, pending, keyOf) => sealFields(opened, marks, pending, named, keyOf),
     !retired,
   );
-  if (!left || plan === "unsealable") return plan;
-  return plan === null ? "unsealable" : { ...plan, unsealable: true };
+  return withElsewhere(plan, elsewhere);
 };
 
 export interface UpcastRewriteArgs {

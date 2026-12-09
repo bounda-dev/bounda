@@ -613,6 +613,30 @@ describe("checkNullReads, of a process's state", () => {
     );
   });
 
+  it("names a process that had other keys once, by the key it has now", () => {
+    const careless = onboardingOf([
+      ({ email, ...rest }: Onboarding) => ({ ...rest, contact: (email as string).trim() }),
+    ]);
+    const { onboarding } = careless.processes;
+    const renamed = aggregatesOf({
+      customer: {
+        ...careless,
+        processes: {
+          onboarding: {
+            ...onboarding,
+            module: { ...onboarding.module, formerly: ["signup", "welcome"] },
+          },
+        },
+      },
+    });
+
+    expect(check(renamed)).toThrow(
+      refusalOf(
+        'the state of the process customer.onboarding: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
+      ),
+    );
+  });
+
   it("refuses one that cannot read null in a field it keeps marked, from every version that reaches it", () => {
     const careless = aggregatesOf({
       customer: onboardingOf([

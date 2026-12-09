@@ -1711,6 +1711,8 @@ describe("personal data", () => {
       | RedactedFields<"order", "OrderPaid", never>
       | RedactedFields<"order", "OrderNoteAdded", string>
       | RedactedFields<"process:order.orderPayment", ProcessStateEventType, "contact">
+      | RedactedFields<"process:order.orderRefund", ProcessStateEventType, string>
+      | RedactedFields<"invoice", string, string>
     >();
     // The fields an event type marks are offered by name, beside any other.
     expectTypeOf<

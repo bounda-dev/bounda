@@ -210,6 +210,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
   });
   const retries = createDeadLetterRetry({
     storage,
+    aggregates,
     pipeline,
     storedCommands,
     policies,
@@ -237,6 +238,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
     processes,
     delayedPolicies: createDelayedPolicies({
       policies,
+      aggregates,
       executor: policyExecutor,
       eventStore: storage.eventStore,
       config,
