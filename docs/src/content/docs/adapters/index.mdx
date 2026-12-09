@@ -91,6 +91,7 @@ it brings them up to the version the installed Bounda expects
 | `bounda_events` | Every event, with its stream version, a global position and the person it names, if any, which [`exportPersonalData`](/guides/personal-data/#exporting-a-persons-data) reads by |
 | `bounda_event_types` | Each kind of event the store holds, by aggregate type, type and schema version, and whether an event of it opened a stream, which every append records in its own transaction and a start [checks against the code](/guides/changing-events/#what-the-runtime-checks) |
 | `bounda_event_marks` | Each set of [personal marks](/guides/personal-data/) an event type had, by aggregate type, type and a fingerprint of the marks, in the order first recorded and with when, and the top-level fields of the schemas each was seen with (`holds`), which a start on a schema holding more widens: written once and never removed, so a type's marks outlive its module. `sealed_through` is the position through which the backfill last sealed every value under the set while no instance on other marks ran, kept only on the set of the type that did so last |
+| `bounda_lineage_names` | Each name of every lineage, by kind (`event` for an event type), scope (its aggregate type) and name, with the identity of its lineage and its role in it: `current`, `former` (listed in `formerly`), `merged` (listed in `merged`) or `retired`. A start records what changed once its checks passed and [refuses](/guides/changing-events/#what-a-start-refuses) code that gives a recorded name to another lineage, so an event keeps its identity across renames; a name is never removed |
 | `bounda_checkpoints` | How far each projection, the policy runner, the process runner, the retention and the [forget ledger](/guides/personal-data/#backups)'s copy have read, where a paused rebuild stands and where the stream stood when each read model's table started to fill, the [redactions](/guides/personal-data/#correcting-a-persons-data) whose old values were removed, by event type, the time of the last ledger entry the database applied, when the last reconciliation ran and the wait of one that failed, when the [key rotation](/guides/personal-data/#rotating-the-tenants-key) was last found complete, the leases of the [background jobs](/guides/deployment/#more-than-one-instance), the counters that tell a [restore](/guides/personal-data/#restores), and, for a read model in a database of its own, the event each of its checkpoints stands at, there, and how far it reached, in the storage's |
 | `bounda_inbox` | Which handler already completed for which event, so a retry does not run it again |
 | `bounda_scheduled_commands` | Scheduled commands, process deadlines and timeouts, and delayed policy runs, each with when it was scheduled |
@@ -199,6 +200,16 @@ of its own also implements:
   what an append and a reseal need for it.
 - **Which types begin a state.** `EventTypeMarks.begins`, recorded with a set and raised on one
   already recorded by a set given with it, never lowered; `marksOf` reads it back on every set.
+- **The names of every lineage.** `EventStore.lineageNames` reads every name recorded, each once,
+  in any order, from the store on every call; `recordLineage` records the names given in one
+  transaction, by kind, scope and name together: a name not recorded is added, one recorded takes
+  the identity and role given, the last of a name given twice counts, and none is ever removed.
+  It writes them in the code-point order of kind, scope and name, so two starts recording at once
+  never wait on each other in a loop, and is a write refused behind the tenant's fence, as
+  `append` is. The store checks nothing between names: what a start records, and refuses, is the
+  runtime's. `lineageNamesTableStatement`, `recordLineageStatements`,
+  `selectLineageNamesStatement` and `lineageNameOfRow` in `@bounda-dev/core/adapter/sql` cover one
+  over SQL.
 - **The instance of a process letter.** `StoredDeadLetter.instanceId`, kept and read back as given.
 - **Categories a write names.** `PersonalKeyStore.recordCategories` records categories in the
   catalogue `recordedCategories` reads, as `add` records a key's, in the transaction when called

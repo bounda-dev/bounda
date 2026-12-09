@@ -414,7 +414,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     entry: ScheduledCommand,
     event: StoredEvent | undefined,
     error: unknown,
-    eventStore: Pick<EventStore, "marksOf" | "types">,
+    eventStore: Pick<EventStore, "marksOf" | "types" | "lineageNames">,
   ): Promise<string | null> => {
     const refused = restrictedPersonOf(error);
     if (refused !== null) return refused;

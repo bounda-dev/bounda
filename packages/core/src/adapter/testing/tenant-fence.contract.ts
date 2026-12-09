@@ -62,6 +62,21 @@ const writesOf = (storage: Storage): readonly (readonly [string, () => Promise<u
         }),
       ),
   ],
+  [
+    "eventStore.recordLineage",
+    () =>
+      storage.eventStore.recordLineage({
+        names: [
+          {
+            kind: "event",
+            scope: "order",
+            name: "OrderPaid",
+            identity: "OrderPaid",
+            role: "current",
+          },
+        ],
+      }),
+  ],
   ["checkpointStore.set", () => storage.checkpointStore.set("projection:x", 9)],
   ["checkpointStore.compareAndSet", () => storage.checkpointStore.compareAndSet("p", 0, 1)],
   ["checkpointStore.remove", () => storage.checkpointStore.remove("projection:x")],
@@ -139,6 +154,7 @@ const readsOf = (storage: Storage): readonly (() => Promise<unknown>)[] => [
   () => storage.eventStore.readAll({ afterPosition: 0, limit: 10 }),
   () => storage.eventStore.load({ aggregateType: "order", aggregateId: "o-1" }),
   () => storage.eventStore.lastPosition(),
+  () => storage.eventStore.lineageNames(),
   () => storage.checkpointStore.list(),
   () => storage.deadLetterStore.list({}),
   () => storage.scheduler.list(),
@@ -158,6 +174,12 @@ const seed = async (storage: Storage): Promise<void> => {
     expectedVersion: 0,
     events: [pendingEvent({ aggregateId: "o-1", version: 1 })],
   });
+  // What the refused `recordLineage` would change.
+  await storage.eventStore.recordLineage({
+    names: [
+      { kind: "event", scope: "order", name: "OrderPaid", identity: "OrderPaid", role: "retired" },
+    ],
+  });
   await storage.checkpointStore.set("projection:x", 1);
   await storage.deadLetterStore.add(testDeadLetter("l-1"));
   await storage.scheduler.schedule({
@@ -173,6 +195,7 @@ const seed = async (storage: Storage): Promise<void> => {
 
 const stateOf = async (storage: Storage) => ({
   events: await storage.eventStore.readAll({ afterPosition: 0, limit: 10 }),
+  lineage: await storage.eventStore.lineageNames(),
   checkpoints: await storage.checkpointStore.list(),
   letters: (await storage.deadLetterStore.list({})).map(({ id, status }) => [id, status]),
   scheduled: (await storage.scheduler.list()).map(({ dedupeKey, attempts }) => [

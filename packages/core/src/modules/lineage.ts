@@ -7,8 +7,9 @@ export interface EventLineage {
   // The current name of its event, or of the retired event it became.
   readonly type: string;
   readonly retired: boolean;
-  // The first of the event's `formerly`, or its current name when it has none: the same across
-  // every rename, so what is keyed by it survives them. A merge never changes it.
+  // What keys the event across renames, so what is keyed by it survives them: the identity the store
+  // recorded for its lineage, as `storedLineageOf` gives it, and until one is recorded the first of
+  // its `formerly`, or its current name when it has none. A merge never changes it.
   readonly identity: string;
   // Whether the type is one its event's `merged` lists: a reaction named after it would take
   // every event of the type it was merged into.

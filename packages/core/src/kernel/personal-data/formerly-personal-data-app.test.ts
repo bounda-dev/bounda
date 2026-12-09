@@ -386,6 +386,46 @@ const renamedTwice = registryOf(
   contactBefore,
 );
 
+// `RemarkAdded` again after `CommentAdded`, read in the size's version: renamed back, it lists the
+// name it leaves.
+const renamedBack = registryOf(
+  {
+    state: { initialState: {} },
+    events: { orderOpened: orderOpened("marked"), remarkAdded: noted("marked", 2) },
+    upcasts: { remarkAdded: { formerly: ["NoteAdded", "CommentAdded"], upcasts: sized } },
+    commands: { openOrder, addNote: addNote("remarkAdded", 2) },
+    policies: { alertOnNoteAdded: alert },
+    processes: {},
+  },
+  contactBefore,
+);
+
+// `NoteAdded` again after `RemarkAdded`, the payload as it was.
+const backToNote = registryOf(
+  {
+    state: { initialState: {} },
+    events: { orderOpened: orderOpened("marked"), noteAdded: noted("marked", 1) },
+    upcasts: { noteAdded: { formerly: ["RemarkAdded"] } },
+    commands: { openOrder, addNote: addNote("noteAdded", 1) },
+    policies: { alertOnNoteAdded: alert },
+    processes: {},
+  },
+  contactBefore,
+);
+
+// `CommentAdded` listing its former names in another order, the payload as it was.
+const reordered = registryOf(
+  {
+    state: { initialState: {} },
+    events: { orderOpened: orderOpened("marked"), commentAdded: noted("marked", 1) },
+    upcasts: { commentAdded: { formerly: ["RemarkAdded", "NoteAdded"] } },
+    commands: { openOrder, addNote: addNote("commentAdded", 1) },
+    policies: { alertOnNoteAdded: alert },
+    processes: {},
+  },
+  contactBefore,
+);
+
 // Retired as `RemarkAdded`, back as `CommentAdded`, read in the size's version.
 const unretired = registryOf(
   {
@@ -780,7 +820,7 @@ describe.each([
     expect(await walksOf(twice.adapter)).toEqual(walked);
     await twice.stop();
 
-    const { app } = await start(store, after);
+    const { app } = await start(store, renamedBack);
     expect(
       await send(
         app,
@@ -792,6 +832,38 @@ describe.each([
       ),
     ).toEqual({ ...answered, eventTypes: ["RemarkAdded"] });
   });
+
+  it.each([
+    ["back to the name it had", renamedOnly, backToNote, "NoteAdded"],
+    [
+      "once more, its former names listed in another order",
+      renamedTwice,
+      reordered,
+      "CommentAdded",
+    ],
+  ] as const)(
+    "keeps the identity of its lineage when renamed %s: repeats an answer remembered before, and walks nothing again",
+    async (_case, between, last, type) => {
+      const store = storeOf();
+      const first = await start(store, before);
+      const answered = await noteOn(first.app, "o-1", "ring twice", "note-o-1");
+      await first.app.runUntilIdle();
+      const walked = await walksOf(first.adapter);
+      await first.stop();
+      await deployed(store, between);
+
+      const { app, adapter } = await start(store, last);
+      await app.runUntilIdle();
+      expect(await walksOf(adapter)).toEqual(walked);
+      const again = send(
+        app,
+        "addNote",
+        { orderId: "o-1", customerId: "c-1", note: "ring twice" },
+        { idempotencyKey: "note-o-1" },
+      );
+      await expect(again).resolves.toEqual({ ...answered, eventTypes: [type] });
+    },
+  );
 
   it.each([
     [

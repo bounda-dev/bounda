@@ -32,6 +32,16 @@ describe("withCommittedEvents", () => {
     await eventStore.recordMarks({ marks: [marked], at: "2026-01-01T00:00:00.000Z" });
     await eventStore.recordSealed({ sets: [marked], through: 2 });
     expect(await inner.eventStore.marksOf()).toMatchObject([{ ...marked, sealedThrough: 2 }]);
+    const lineage = {
+      kind: "event",
+      scope: "order",
+      name: "OrderNoted",
+      identity: "OrderNoted",
+      role: "current",
+    } as const;
+    await eventStore.recordLineage({ names: [lineage] });
+    expect(await eventStore.lineageNames()).toEqual([lineage]);
+    expect(await inner.eventStore.lineageNames()).toEqual([lineage]);
   });
 
   it("reports the events of an append outside a transaction once it resolved", async () => {

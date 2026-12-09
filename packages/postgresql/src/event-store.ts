@@ -6,6 +6,7 @@ import {
   holdsResealedFrom,
   insertEventsStatements,
   kindsOfEvents,
+  lineageNameOfRow,
   marksOfRow,
   openedEventStatement,
   type PendingEventTypes,
@@ -13,11 +14,13 @@ import {
   positionsByVersion,
   postgresqlDialect,
   recordEventTypesStatements,
+  recordLineageStatements,
   recordMarksStatements,
   recordSealedStatements,
   runInOrder,
   type SqlTransaction,
   selectEventTypesStatement,
+  selectLineageNamesStatement,
   selectMarksStatement,
   streamHeadStatement,
 } from "@bounda-dev/core/adapter/sql";
@@ -39,6 +42,10 @@ export interface CreatePostgresqlEventStoreArgs {
    * The marks event types had, which `recordMarks` writes and `marksOf` reads.
    */
   readonly eventMarks: string;
+  /**
+   * The names of lineages, which `recordLineage` writes and `lineageNames` reads.
+   */
+  readonly lineageNames: string;
   /**
    * Text hashed into the advisory lock every append takes for the duration of its transaction.
    */
@@ -101,6 +108,7 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
   eventTypes,
   pending,
   eventMarks,
+  lineageNames: lineage,
   lockKey,
   channel,
   personalKeys,
@@ -289,6 +297,18 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
           table: eventMarks,
           sets,
           through,
+        })) {
+          await tx.run(sql, params);
+        }
+      }),
+    lineageNames: async () =>
+      (await db.all(selectLineageNamesStatement(lineage), [])).map(lineageNameOfRow),
+    recordLineage: ({ names }) =>
+      db.write(async (tx) => {
+        for (const { sql, params } of recordLineageStatements({
+          dialect: postgresqlDialect,
+          table: lineage,
+          names,
         })) {
           await tx.run(sql, params);
         }

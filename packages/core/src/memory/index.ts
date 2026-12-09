@@ -259,6 +259,11 @@ export const memory: MemoryFunction = (options = {}) => {
             rows: stores.eventStore.markRows(),
           }),
           storageTable({
+            table: "lineageNames",
+            key: ["kind", "scope", "name"],
+            rows: stores.eventStore.lineageRows(),
+          }),
+          storageTable({
             table: "snapshots",
             key: ["aggregateType", "aggregateId"],
             rows: snapshotStore.rows(),

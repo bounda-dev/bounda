@@ -8,6 +8,8 @@ import type {
   AppendArgs,
   EventStore,
   EventTypeMarks,
+  LineageName,
+  RecordLineageArgs,
   RecordMarksArgs,
   RecordSealedArgs,
   ResealedEvent,
@@ -23,16 +25,18 @@ import { type KeyedPerson, keyedPersonId } from "./storage/personal-key-store.ts
  * events `reseal` stages. `types` adds to the base store's the kinds staged, as a transaction's
  * catalogue holds the kinds it wrote, and `marksOf` adds to the base store's sets those
  * `recordMarks` staged that it holds none of, after them, every set as `recordSealed` staged
- * leaves it. `batches` hands out what to append at commit, one batch per stream, each expecting
- * the version the stream had in the base store when the view first met it, `reseals` what to
- * write again after, `markings` the marks to record and `sealings` what to record sealed, after
- * them.
+ * leaves it, and `lineageNames` gives each name `recordLineage` staged as staged last, over the base
+ * store's. `batches` hands out what to append at commit, one batch per stream, each expecting the
+ * version the stream had in the base store when the view first met it, `reseals` what to write
+ * again after, `markings` the marks to record, `sealings` what to record sealed and `lineages` the
+ * names of lineages to record, after them.
  */
 export interface StagedEventStore extends EventStore {
   batches(): readonly StagedBatch[];
   reseals(): readonly ResealedEvent[];
   markings(): readonly RecordMarksArgs[];
   sealings(): readonly RecordSealedArgs[];
+  lineages(): readonly RecordLineageArgs[];
 }
 
 /**
@@ -61,6 +65,9 @@ export interface CreateStagedEventStoreFunction {
 const markSetKey = ({ aggregateType, type, fingerprint }: EventTypeMarks): string =>
   JSON.stringify([aggregateType, type, fingerprint]);
 
+const lineageKey = ({ kind, scope, name }: LineageName): string =>
+  JSON.stringify([kind, scope, name]);
+
 interface StagedStream {
   readonly aggregateType: string;
   readonly aggregateId: string;
@@ -82,6 +89,7 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
   const resealed: ResealedEvent[] = [];
   const marked: RecordMarksArgs[] = [];
   const sealed: RecordSealedArgs[] = [];
+  const lineaged: RecordLineageArgs[] = [];
 
   const stagedFor = async (aggregateType: string, aggregateId: string): Promise<StagedStream> => {
     const key = streamId({ aggregateType, aggregateId });
@@ -243,6 +251,21 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
       sealed.push(args);
     },
     sealings: () => sealed,
+    lineageNames: async () => {
+      const names = new Map<string, LineageName>();
+      for (const name of await base.lineageNames()) names.set(lineageKey(name), name);
+      for (const { names: staged } of lineaged) {
+        for (const { kind, scope, name, identity, role } of staged) {
+          const kept = { kind, scope, name, identity, role };
+          names.set(lineageKey(kept), kept);
+        }
+      }
+      return [...names.values()];
+    },
+    recordLineage: async (args) => {
+      lineaged.push(args);
+    },
+    lineages: () => lineaged,
     // An event given `from` is checked against the base store as it holds it now, and checked
     // again as it is written at commit.
     reseal: async (events) => {

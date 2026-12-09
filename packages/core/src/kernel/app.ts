@@ -25,6 +25,7 @@ import { buildAggregates } from "./aggregate/build-aggregates.ts";
 import { failureUnderCurrentName } from "./aggregate/lineage.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
+import { recordEventLineages, storedLineageOf } from "./aggregate/stored-lineage.ts";
 import { checkStoredTypes } from "./aggregate/stored-types.ts";
 import { createAppliedAgain } from "./app/applied-again.ts";
 import { createBackfill, takeBackfillLease } from "./app/backfill.ts";
@@ -991,8 +992,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // Before anything reads an event: a start refuses what newer code wrote, and every read after
     // tells what it wrote since from what no module reads any more.
     const storedTypes = await adapted.eventStore.types();
-    const markedBefore = withStoredMarks(registered, await adapted.eventStore.marksOf());
-    const stored = checkStoredTypes({ types: storedTypes, aggregates: markedBefore });
+    const storedLineageNames = await adapted.eventStore.lineageNames();
+    // Before the marks: what they and the walk key each event's lineage by is the identity recorded.
+    const lineage = storedLineageOf({ aggregates: registered, names: storedLineageNames });
+    const markedBefore = withStoredMarks(lineage.aggregates, await adapted.eventStore.marksOf());
+    const stored = checkStoredTypes({ types: storedTypes, aggregates: markedBefore, lineage });
     const walked = walkFingerprint({ aggregates: markedBefore, processes: processDefinitions });
     // What a start that fails closes before what it opened earlier.
     const closing = (close: () => Promise<void>): void => {
@@ -1007,7 +1011,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     });
     // What every start recorded the event types to mark, which a retired type, or a field no longer
     // marked, still holds sealed: read before what needs keys and a ledger is decided.
-    const aggregates = withStoredMarks(registered, await adapted.eventStore.marksOf());
+    const aggregates = withStoredMarks(lineage.aggregates, await adapted.eventStore.marksOf());
     const marksPersonal =
       marksPersonalFields({ aggregates, processes: processDefinitions }) ||
       readModelsMarkPersonal(registry);
@@ -1213,6 +1217,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         readModels,
         opened: adapted,
         storedTypes,
+        storedLineageNames,
         pendingDeclarations,
         fenceAtStart,
         tenantForgotten,
@@ -1801,6 +1806,13 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
+    // Once every check passed, since code from before a rename, a retirement or a merge refuses to
+    // start from then on; a forgotten tenant's start writes nothing.
+    if (lineage.changes.length > 0 && fenceAtStart !== "forgotten" && !tenantForgotten()) {
+      await thaw.unlessFrozen(() =>
+        recordEventLineages({ eventStore: adapted.eventStore, aggregates: registered, logger }),
+      );
+    }
     const lifecycle = createLifecycle({
       role,
       tenant: tenantId,

@@ -1,5 +1,5 @@
 import { codePointOrder } from "../../adapter/sql/order.ts";
-import type { StoredEventType } from "../../adapter/storage/event-store.ts";
+import type { LineageName, StoredEventType } from "../../adapter/storage/event-store.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import {
@@ -17,6 +17,7 @@ import { isRecord } from "../shared/merge-fields.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
 import { typeOfStored } from "./lineage.ts";
 import type { AggregateRuntime, AggregatesRuntime, ShapeRuntime } from "./runtime.ts";
+import { EVENT_LINEAGE, type StoredLineage } from "./stored-lineage.ts";
 
 const BOUNDA_TYPES: ReadonlySet<string> = new Set(
   RUNTIME_EVENT_TYPES.filter((type) => type !== SCHEDULED_COMMAND_FAILED_EVENT),
@@ -177,6 +178,10 @@ export interface CheckStoredTypesArgs {
    * With the marks the store recorded, which say which types exported `begin`.
    */
   readonly aggregates: AggregatesRuntime;
+  /**
+   * The lineages of the aggregates' events against those the store recorded.
+   */
+  readonly lineage: Pick<StoredLineage, "problems">;
 }
 
 export interface CheckStoredTypesFunction {
@@ -269,13 +274,17 @@ const problemOf = (
  * an aggregate of the app that no module names, neither an event nor a retired one, refuses it
  * too, since everything that reads would skip its events, and so does a retired type that opened
  * a stream, as `retiredOpenerProblem` tells; one of an aggregate this code does not know is left
- * alone. Resolves to the kinds it checked, which tell an event read later that no
- * start met from one this one did.
+ * alone. Refuses too, first, what `lineage` says the store's record of each event's lineage
+ * refuses. Resolves to the kinds it checked, which tell an event read later that no start met from
+ * one this one did.
  */
-export const checkStoredTypes: CheckStoredTypesFunction = ({ types, aggregates }) => {
-  const problems = kindsOf(types)
-    .map((kind) => problemOf(aggregates, kind))
-    .filter((problem) => problem !== null);
+export const checkStoredTypes: CheckStoredTypesFunction = ({ types, aggregates, lineage }) => {
+  const problems = [
+    ...lineage.problems,
+    ...kindsOf(types)
+      .map((kind) => problemOf(aggregates, kind))
+      .filter((problem) => problem !== null),
+  ];
   if (problems.length > 0) {
     throw new ConfigurationError(
       `The store holds events this code does not account for:\n${problems.map((problem) => `- ${problem}`).join("\n")}`,
@@ -290,11 +299,23 @@ export interface CheckRetiredMarksArgs {
    * With the marks the store recorded.
    */
   readonly aggregates: AggregatesRuntime;
+  readonly lineageNames: readonly LineageName[];
 }
 
 export interface CheckRetiredMarksFunction {
   (args: CheckRetiredMarksArgs): void;
 }
+
+const wayBack = (
+  type: string,
+  recordedRetired: boolean,
+): { readonly deploy: string; readonly retire: string } =>
+  recordedRetired
+    ? {
+        deploy: `take it back for one deploy under another name, with "${type}" in its formerly,`,
+        retire: `retire it under that name: a start recorded "${type}" retired, so no event takes its name again`,
+      }
+    : { deploy: "deploy once with its module", retire: "retire it" };
 
 /**
  * Refuses, with a `ConfigurationError` naming each, a retired type the store holds events of, under
@@ -307,7 +328,11 @@ export interface CheckRetiredMarksFunction {
  * `bounda.personal-data.ts` neither declares nor retires, which no retention or exemption would
  * keep what is sealed under it by.
  */
-export const checkRetiredMarks: CheckRetiredMarksFunction = ({ types, aggregates }) => {
+export const checkRetiredMarks: CheckRetiredMarksFunction = ({
+  types,
+  aggregates,
+  lineageNames,
+}) => {
   // Each retired type once, under the name it was retired as, whichever of its names the store
   // holds events under: the sets of every one of them are its.
   const retired = new Map<string, { readonly aggregateType: string; readonly type: string }>();
@@ -319,16 +344,25 @@ export const checkRetiredMarks: CheckRetiredMarksFunction = ({ types, aggregates
       type: lineage.type,
     });
   }
+  const recordedRetired = new Set(
+    lineageNames
+      .filter(({ kind, role }) => kind === EVENT_LINEAGE && role === "retired")
+      .map(({ scope, name }) => JSON.stringify([scope, name])),
+  );
   const problems = [...retired.values()]
     .sort(
       (a, b) => codePointOrder(a.aggregateType, b.aggregateType) || codePointOrder(a.type, b.type),
     )
     .flatMap(({ aggregateType, type }) => {
       const qualified = `${aggregateType}.${type}`;
+      const { deploy, retire } = wayBack(
+        type,
+        recordedRetired.has(JSON.stringify([aggregateType, type])),
+      );
       const sets = aggregates.storedMarks.of(aggregateType, type);
       if (sets.length === 0) {
         return [
-          `${qualified} is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with its module on the frozen tenant run that pass, or deploy once with its module on a tenant that is not frozen, then retire it`,
+          `${qualified} is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with its module on the frozen tenant run that pass, or ${deploy} on a tenant that is not frozen, then ${retire}`,
         ];
       }
       const unknown = [
@@ -351,7 +385,7 @@ export const checkRetiredMarks: CheckRetiredMarksFunction = ({ types, aggregates
           authority: aggregates.storedMarks.authority(aggregateType, type),
         }).map(
           ({ field, categories }) =>
-            `${qualified} is retired, but its recorded marks give "${field}" different categories (${categories.join(", ")}), some of its events may hold it in the clear, and no backfill walk has sealed every value of it under one of them: deploy once with its module declaring ${field}, optional and marked in the category to keep, let the backfill catch up, then retire it`,
+            `${qualified} is retired, but its recorded marks give "${field}" different categories (${categories.join(", ")}), some of its events may hold it in the clear, and no backfill walk has sealed every value of it under one of them: ${deploy} declaring ${field}, optional and marked in the category to keep, let the backfill catch up, then ${retire}`,
         ),
       ];
     });

@@ -212,6 +212,16 @@ describe("withUpcasting", () => {
     await store.recordMarks({ marks: [marked], at: "2026-01-01T00:00:00.000Z" });
     await store.recordSealed({ sets: [marked], through: 2 });
     expect(await raw.marksOf()).toMatchObject([{ ...marked, sealedThrough: 2 }]);
+    const lineage = {
+      kind: "event",
+      scope: "order",
+      name: "OrderNoted",
+      identity: "OrderNoted",
+      role: "current",
+    } as const;
+    await store.recordLineage({ names: [lineage] });
+    expect(await store.lineageNames()).toEqual([lineage]);
+    expect(await raw.lineageNames()).toEqual([lineage]);
   });
 
   it("hands an upcast the type, aggregate id, timestamp and version of the event it reads, frozen, and nothing else", async () => {

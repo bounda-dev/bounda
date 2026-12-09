@@ -84,8 +84,8 @@ const FORGET_LEDGER_LATEST = 16;
 
 // PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 16,
-  postgresql: 17,
+  sqlite: 17,
+  postgresql: 18,
 };
 
 // The storage migration that adds the counts of forgotten persons by recipient, and the one after,
@@ -112,6 +112,11 @@ const CATALOGUED: Readonly<Record<StorageSchemaContractArgs["dialect"], number>>
 const OPENINGS: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
   sqlite: 16,
   postgresql: 17,
+};
+// The one that adds the names of lineages.
+const LINEAGE: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
+  sqlite: 17,
+  postgresql: 18,
 };
 
 const latestOf = (dialect: StorageSchemaContractArgs["dialect"]) => [
@@ -715,6 +720,45 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         ).toHaveLength(1);
       });
       expect(await shapeOf(target, dialect)).toEqual(shape);
+    });
+
+    it("adds, at its own version, the table of the names of lineages, empty, keeping everything else", async () => {
+      const target = await create();
+      await opened(target.adapter, async (storage) => {
+        await storage.checkpointStore.set("projection:x", 3);
+        await storage.eventStore.append({
+          aggregateType: "order",
+          aggregateId: "o-1",
+          expectedVersion: 0,
+          events: [pendingEvent({ aggregateId: "o-1", version: 1 })],
+        });
+      });
+      const shape = await shapeOf(target, dialect);
+      // As the version before left the tables.
+      await target.execute(
+        `DROP TABLE "${storageTableNameFor({ prefix: target.prefix, table: "lineageNames" })}"`,
+      );
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${LINEAGE[dialect]}`,
+      );
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.checkpointStore.get("projection:x")).toBe(3);
+        expect(await storage.eventStore.lastPosition()).toBe(1);
+        expect(await storage.eventStore.lineageNames()).toEqual([]);
+        const name = {
+          kind: "event",
+          scope: "order",
+          name: "OrderPlaced",
+          identity: "OrderPlaced",
+          role: "current",
+        } as const;
+        await storage.eventStore.recordLineage({ names: [name] });
+        expect(await storage.eventStore.lineageNames()).toEqual([name]);
+      });
+      expect(await shapeOf(target, dialect)).toEqual(shape);
+      expect((await versionsOf(target)).map(({ scope, version }) => ({ scope, version }))).toEqual(
+        latestOf(dialect),
+      );
     });
 
     it("records in the catalogue, at the version that marks openings, every category the runtime's events, restrictions, disclosures, declared recipients and forgotten counts name", async () => {

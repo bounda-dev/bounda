@@ -679,19 +679,20 @@ sets of marks a start recorded under any of its names are its own: the walk seal
 every set of its names, and a renamed type keeps its upcast module, with only `formerly` and
 `merged`, when it is retired, or the sets recorded under its other names would belong to no type.
 
-The marks name an event by the first name of its `formerly`, or its own name without one, so a
-rename, the first or a later one, changes none of what is sealed under them: an answer
+The marks name an event by the identity the store recorded for its names at the first start that
+knew them: the first name of its `formerly` then, or its own name without one. Every later start
+keeps it, so no rename changes what is sealed under them, not the first or a later one, not
+reordering `formerly`, not renaming the event back to a name it had: an answer
 [remembered](#remembered-answers) before the rename replays after it, even from an instance of the
 code before it, and the rename does not walk the store again, since that instance takes the same
 walk. A [merge](/guides/changing-events/#merging-event-types) walks the store once more, and while
 code from before it runs, neither the walk nor a redaction writes an event in its current shape:
 that code reads the events stored under each merged name as a type of its own, in its own
-versions. A merged name never names the marks. Reordering the `formerly` of a type that marks
-personal data, renaming it back to a name it had, which then leaves the first place of `formerly`
-to the name it leaves, or merging into it a type that marked personal data, names the
-marks otherwise, once: the answers remembered before are erased, as after any change of marks.
-Merging into a new name with `merged` alone names them after that name, so to keep the answers of
-one of the types, list it in `formerly` instead. A new upcaster walks again, as it always does.
+versions. A merged name never names the marks. Merging into it a type that marked personal data
+names the marks otherwise, once: the answers remembered before are erased, as after any change of
+marks. Merging into a new name with `merged` alone names them after that name,
+so to keep the answers of one of the types, list it in `formerly` instead. A new upcaster walks
+again, as it always does.
 
 A target of `redact`, and an entry of the [forget ledger](#the-forget-ledger), may name an event by
 any name it was stored under: an export taken before a rename or a merge names it so, and `redact`

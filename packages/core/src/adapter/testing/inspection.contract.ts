@@ -50,6 +50,17 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
         marks: [{ aggregateType: "order", type: "OrderPlaced", fingerprint: "f-1", marks: null }],
         at: now.toISOString(),
       });
+      await storage.eventStore.recordLineage({
+        names: [
+          {
+            kind: "event",
+            scope: "order",
+            name: "OrderPlaced",
+            identity: "OrderPlaced",
+            role: "current",
+          },
+        ],
+      });
       await storage.personalKeys.add("c-2", DEFAULT_PERSONAL_CATEGORY, {
         key: "a2V5Mg==",
         fingerprint: "ZnAy",
@@ -107,6 +118,7 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
         ["bounda_events", "events"],
         ["bounda_event_types", "eventTypes"],
         ["bounda_event_marks", "eventMarks"],
+        ["bounda_lineage_names", "lineageNames"],
         ["bounda_checkpoints", "checkpoints"],
         ["bounda_inbox", "inbox"],
         ["bounda_scheduled_commands", "scheduledCommands"],

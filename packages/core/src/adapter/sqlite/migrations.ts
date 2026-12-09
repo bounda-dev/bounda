@@ -31,6 +31,7 @@ import {
 } from "../sql/forget-ledger.ts";
 import { quoteIdentifier, storageTableNameFor } from "../sql/identifiers.ts";
 import { indexKeysTableStatement } from "../sql/index-key-store.ts";
+import { lineageNamesTableStatement } from "../sql/lineage-names.ts";
 import {
   type MigrateSchemasArgs,
   migrateSchemas,
@@ -396,6 +397,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
       tables.eventTypes,
       tables.personalCategories,
       tables.eventMarks,
+      tables.lineageNames,
     ],
     statements: [
       ...latestStorageTablesStatements(tables),
@@ -410,6 +412,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
         table: tables.personalCategories,
       }),
       eventMarksTableStatement({ dialect: sqliteDialect, table: tables.eventMarks }),
+      lineageNamesTableStatement({ dialect: sqliteDialect, table: tables.lineageNames }),
     ],
   },
   migrations: [
@@ -495,6 +498,15 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
     { version: 14, migrate: (tx) => keyDisclosuresByTransfer(tx, tables) },
     { version: 15, migrate: (tx) => catalogue(tx, tables) },
     { version: 16, migrate: (tx) => keepOpeningsMarksAndInstances(tx, tables) },
+    // Empty: only an app that starts knows the lineages of its names.
+    {
+      version: 17,
+      migrate: (tx) =>
+        tx.run(
+          lineageNamesTableStatement({ dialect: sqliteDialect, table: tables.lineageNames }),
+          [],
+        ),
+    },
   ],
 });
 
