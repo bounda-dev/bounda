@@ -558,7 +558,9 @@ The store holds events of retired types this code cannot seal:
 
 - **No marks recorded.** No start of this Bounda ran with the type's module, or only starts on a
   [frozen tenant](/guides/personal-data/#freezing-a-tenant) whose instances have not run a pass
-  since it thawed: let one run that pass, or put the module back for one deploy.
+  since it thawed: let one run that pass, or put the module back for one deploy. Once a start
+  recorded the type retired, that deploy [takes it back](#retiring-a-renamed-type) under another
+  name instead, and the next retires it under that one.
 - **A category dropped.** The marks seal values in a category `bounda.personal-data.ts` no longer
   declares, so nothing would say how long to keep them: [retire the
   category](/guides/personal-data/#retiring-a-category) instead of deleting it.
@@ -571,7 +573,8 @@ The store holds events of retired types this code cannot seal:
   it was sealed as it was appended. So is one marked by the set under which a backfill walk last
   sealed the whole store, with no instance on other marks running: deploy once with the module
   declaring the field, optional and marked in the category to keep, wait for `caughtUp`, then
-  retire it.
+  retire it; once a start recorded the type retired, that deploy takes it back under another name,
+  as above.
 
 The backfill, an export and a redaction check a retired type again against the marks the store
 holds when they run, since a walk of other code may have recorded more since the start: on such a

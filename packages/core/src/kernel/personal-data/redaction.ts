@@ -855,7 +855,7 @@ const once = <Value>(read: () => Promise<Value>): (() => Promise<Value>) => {
 
 export interface CheckReachableArgs {
   // The store as written, which holds the envelopes and the marks recorded.
-  readonly eventStore: Pick<EventStore, "readOne" | "marksOf" | "types">;
+  readonly eventStore: Pick<EventStore, "readOne" | "marksOf" | "types" | "lineageNames">;
   readonly checkpoints: Pick<CheckpointStore, "list">;
   // The person's keys as the kernel reads them, unwrapped: an event stored in an older shape is
   // read through its upcasts as its export gives it.
@@ -949,7 +949,7 @@ const sealableFields = async <K>(
 };
 
 export interface RedactionSealsArgs {
-  readonly eventStore: Pick<EventStore, "readOne" | "marksOf" | "types">;
+  readonly eventStore: Pick<EventStore, "readOne" | "marksOf" | "types" | "lineageNames">;
   // The store as written: a key it finds is one the person's keys open.
   readonly keys: Pick<PersonalKeyStore, "find">;
   readonly aggregates: AggregatesRuntime;

@@ -992,11 +992,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // Before anything reads an event: a start refuses what newer code wrote, and every read after
     // tells what it wrote since from what no module reads any more.
     const storedTypes = await adapted.eventStore.types();
+    const storedLineageNames = await adapted.eventStore.lineageNames();
     // Before the marks: what they and the walk key each event's lineage by is the identity recorded.
-    const lineage = storedLineageOf({
-      aggregates: registered,
-      names: await adapted.eventStore.lineageNames(),
-    });
+    const lineage = storedLineageOf({ aggregates: registered, names: storedLineageNames });
     const markedBefore = withStoredMarks(lineage.aggregates, await adapted.eventStore.marksOf());
     const stored = checkStoredTypes({ types: storedTypes, aggregates: markedBefore, lineage });
     const walked = walkFingerprint({ aggregates: markedBefore, processes: processDefinitions });
@@ -1219,6 +1217,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         readModels,
         opened: adapted,
         storedTypes,
+        storedLineageNames,
         pendingDeclarations,
         fenceAtStart,
         tenantForgotten,

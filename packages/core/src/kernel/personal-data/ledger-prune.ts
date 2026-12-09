@@ -1032,7 +1032,7 @@ export const withTenantStorage: WithTenantStorageFunction = ({
         });
         // A forgotten tenant's start records no marks: nothing of it is sealed again.
         if ((await created.fence.read()).state !== "forgotten") {
-          checkRetiredMarks({ types, aggregates: built });
+          checkRetiredMarks({ types, aggregates: built, lineageNames: lineage });
         }
         checkNullReads({ aggregates: built });
         checkRecordedCategories({ categories, recorded });

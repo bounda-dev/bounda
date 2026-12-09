@@ -375,10 +375,11 @@ const checkedTypes = async (
   pending: readonly PendingRecipientDeclaration[],
 ): Promise<StoredTypes> => {
   const types = await storage.eventStore.types();
-  const lineage = storedLineageOf({ aggregates, names: await storage.eventStore.lineageNames() });
+  const lineageNames = await storage.eventStore.lineageNames();
+  const lineage = storedLineageOf({ aggregates, names: lineageNames });
   const recordedMarks = withStoredMarks(lineage.aggregates, await storage.eventStore.marksOf());
   const stored = checkStoredTypes({ types, aggregates: recordedMarks, lineage });
-  checkRetiredMarks({ types, aggregates: recordedMarks });
+  checkRetiredMarks({ types, aggregates: recordedMarks, lineageNames });
   checkNullReads({ aggregates: recordedMarks });
   const recorded = [
     ...new Set([

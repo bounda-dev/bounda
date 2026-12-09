@@ -26,6 +26,7 @@ export interface CheckDeclaredPersonalDataArgs {
   // The database as the adapter opened it.
   readonly opened: Pick<Storage, "personalKeys" | "eventStore">;
   readonly storedTypes: CheckRetiredMarksArgs["types"];
+  readonly storedLineageNames: CheckRetiredMarksArgs["lineageNames"];
   readonly pendingDeclarations: PendingRecipients;
   readonly fenceAtStart: "open" | "frozen" | "forgotten";
   readonly tenantForgotten: () => boolean;
@@ -54,6 +55,7 @@ export const checkDeclaredPersonalData: CheckDeclaredPersonalDataFunction = asyn
   readModels,
   opened: adapted,
   storedTypes,
+  storedLineageNames,
   pendingDeclarations,
   fenceAtStart,
   tenantForgotten,
@@ -84,7 +86,7 @@ export const checkDeclaredPersonalData: CheckDeclaredPersonalDataFunction = asyn
   // no mark names a category the app does not mark in; a forgotten tenant's start writes nothing,
   // nor does it seal its events again.
   if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
-    checkRetiredMarks({ types: storedTypes, aggregates });
+    checkRetiredMarks({ types: storedTypes, aggregates, lineageNames: storedLineageNames });
   }
   checkNullReads({ aggregates });
   // Before anything forgets: what a dropped category recorded would go at once. A reconciliation

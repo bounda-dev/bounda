@@ -10,7 +10,7 @@ export interface WithFreshMarksArgs {
   /**
    * The store to read, inside the transaction that writes by what it reads when there is one.
    */
-  readonly eventStore: Pick<EventStore, "marksOf" | "types">;
+  readonly eventStore: Pick<EventStore, "marksOf" | "types" | "lineageNames">;
   readonly aggregates: AggregatesRuntime;
 }
 
@@ -29,7 +29,11 @@ export const withFreshMarks: WithFreshMarksFunction = async ({ eventStore, aggre
     return aggregates;
   }
   const fresh = withStoredMarks(aggregates, await eventStore.marksOf());
-  checkRetiredMarks({ types: await eventStore.types(), aggregates: fresh });
+  checkRetiredMarks({
+    types: await eventStore.types(),
+    aggregates: fresh,
+    lineageNames: await eventStore.lineageNames(),
+  });
   checkNullReads({ aggregates: fresh });
   return fresh;
 };
