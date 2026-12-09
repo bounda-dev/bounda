@@ -17,11 +17,13 @@ import {
   commandTypeOfStored,
   currentAggregateType,
   currentNamesIn,
+  delayedRunUnderCurrentNames,
   dispatchUnderCurrentNames,
   failureUnderCurrentName,
   type LetterNames,
   letterUnderCurrentName,
   lineageIdentityOf,
+  outcomeUnderCurrentNames,
   qualifiedUnderCurrentName,
   type StreamNamesNow,
   storedHandler,
@@ -419,6 +421,60 @@ describe("dispatchUnderCurrentNames", () => {
   });
 });
 
+describe("outcomeUnderCurrentNames", () => {
+  it("names a remembered rejection's aggregate as it is now, and a dispatch as dispatchUnderCurrentNames does", () => {
+    const rejection = {
+      rejected: "Closed",
+      message: "Payments are closed",
+      aggregateType: "purchase",
+      aggregateId: "o-1",
+    };
+    const current = { ...rejection, aggregateType: "order" };
+    expect(outcomeUnderCurrentNames(aggregates, rejection)).toEqual(current);
+    expect(outcomeUnderCurrentNames(aggregates, current)).toBe(current);
+    const scheduled = {
+      scheduled: true as const,
+      aggregateType: "purchase",
+      aggregateId: "o-1",
+      executeAt: "2026-01-01T00:00:00.000Z",
+    };
+    expect(outcomeUnderCurrentNames(aggregates, scheduled)).toEqual({
+      ...scheduled,
+      aggregateType: "order",
+    });
+  });
+});
+
+describe("delayedRunUnderCurrentNames", () => {
+  const remind = { name: "order.remindOnOrderPlaced", identity: "purchase.remindOnOrderCreated" };
+  const policies = {
+    byName: { [remind.name]: remind, [remind.identity]: remind },
+  } as unknown as LetterNames["policies"];
+
+  it("names the policy, the event and the aggregate a delayed run keeps as they are now", () => {
+    const run = {
+      policy: remind.identity,
+      eventId: "e-1",
+      eventType: "OrderCreated",
+      aggregateType: "purchase",
+      position: 1,
+    };
+    expect(delayedRunUnderCurrentNames({ aggregates, policies }, run)).toEqual({
+      ...run,
+      policy: remind.name,
+      eventType: "OrderPlaced",
+      aggregateType: "order",
+    });
+    const gone = {
+      ...run,
+      policy: "gone.remind",
+      eventType: "GoneHappened",
+      aggregateType: "gone",
+    };
+    expect(delayedRunUnderCurrentNames({ aggregates, policies }, gone)).toEqual(gone);
+  });
+});
+
 describe("letterUnderCurrentName", () => {
   const notify = { name: "order.notifyOnOrderPlaced", identity: "purchase.notifyOnOrderPlaced" };
   const payment = { name: "order.payment", identity: "purchase.charge" };
@@ -536,6 +592,8 @@ describe("letterUnderCurrentName", () => {
     expect(storedHandler(names, undefined, payment.name)).toBe(payment.identity);
     expect(storedHandler(names, "process", notify.name)).toBe(notify.name);
     expect(storedHandler(names, "scheduled", "PlaceOrder")).toBe("PlaceOrder");
+    expect(storedHandler(names, "scheduled", notify.name)).toBe(notify.name);
+    expect(storedHandler(names, "recipient", payment.name)).toBe(payment.name);
     expect(storedHandler(names, "policy", payment.name)).toBe(payment.name);
     expect(storedHandler({ processes: names.processes }, undefined, payment.name)).toBe(
       payment.identity,

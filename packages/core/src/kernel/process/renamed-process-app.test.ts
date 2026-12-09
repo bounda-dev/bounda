@@ -16,6 +16,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { createRecordingLogger } from "../test-support.ts";
+import { PROCESS_DEADLINE_COMMAND } from "./deadlines.ts";
 import { PROCESS_EVENTS } from "./lifecycle.ts";
 import { PROCESSES_SUBSCRIBER } from "./runner.ts";
 
@@ -258,6 +259,23 @@ describe.each([
       );
     });
 
+    it("hands out the deadline the code before set under the name it has now in the tenant's export", async () => {
+      const open = storeOf();
+      const old = await start(open, before);
+      await send(old.app, "placeOrder");
+      await old.app.stop();
+
+      const renamed = await start(open, after);
+      await renamed.app.freezeTenant("default");
+      const deadlines: unknown[] = [];
+      for await (const part of await renamed.app.exportTenant("default")) {
+        if (part.kind === "scheduledCommand") deadlines.push(part.scheduledCommand);
+      }
+      expect(deadlines).toMatchObject([
+        { type: PROCESS_DEADLINE_COMMAND, payload: { process: name, aggregateId: "o-1" } },
+      ]);
+    });
+
     it("hands out the letter of a failure the code before filed under the name it has now, and resumes what was parked behind it once it is retried", async () => {
       const open = storeOf();
       failing.paid = true;
@@ -276,6 +294,27 @@ describe.each([
       await renamed.app.deadLetters.retry(letter?.id ?? "");
       await renamed.app.runUntilIdle();
       expect(seen).toEqual(["paid:o-1", "noted:o-1"]);
+    });
+
+    it("logs the instance a failure the code before filed holds, once its letter is discarded, as abandoned by the process under the name it has now", async () => {
+      const open = storeOf();
+      failing.paid = true;
+      const old = await start(open, before);
+      await send(old.app, "placeOrder");
+      await send(old.app, "payOrder");
+      await old.app.stop();
+
+      const { logger, entries } = createRecordingLogger("omit");
+      const renamed = await start(open, after, logger);
+      const [letter] = await renamed.app.deadLetters.list({ handler: name });
+      await renamed.app.deadLetters.discard(letter?.id ?? "");
+      expect(entries.filter(({ message }) => message === "process abandoned")).toEqual([
+        {
+          level: "info",
+          message: "process abandoned",
+          fields: { process: name, letterId: letter?.id },
+        },
+      ]);
     });
   });
 });

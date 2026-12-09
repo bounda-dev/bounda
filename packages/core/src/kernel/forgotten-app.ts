@@ -187,7 +187,14 @@ export const createForgottenRunner: CreateForgottenRunnerFunction = ({
     errorText,
     tracer,
   });
-  const retries = createRecipientLetterRetry({ storage, notices, config, ids, clock });
+  const retries = createRecipientLetterRetry({
+    storage,
+    aggregates: names.aggregates,
+    notices,
+    config,
+    ids,
+    clock,
+  });
   const getLag = async (): Promise<AppLag> => ({
     ...(await dispatcher.standings()),
     waitingDeadlines: 0,

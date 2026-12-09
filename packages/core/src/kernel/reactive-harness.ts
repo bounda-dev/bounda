@@ -210,6 +210,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
   });
   const retries = createDeadLetterRetry({
     storage,
+    aggregates,
     pipeline,
     storedCommands,
     policies,

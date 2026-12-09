@@ -3528,8 +3528,10 @@ then hands out, in this order:
 | `forgetLedgerEntry` | every entry of the [forget ledger](#the-forget-ledger): the persons forgotten, restricted, redacted and disclosed, the one thing about them that has to outlive their data, and the records of entries applied again by hand and the copies of entries carried while they wait, each naming the one it stands for in `appliedAgain`, and the withdrawals of [redactions refused](#correcting-a-persons-data) in their transactions, each redacting no event under the id of the intention it withdraws followed by `:refused` |
 | `end` | how many parts of each kind came before it |
 
-Every part names an event type by the name it has now, what was stored, filed or recorded before
-the type was [renamed](/guides/changing-events/#renaming-an-event-type) included.
+Every part names an event type, an aggregate, a policy and a process by the name it has now, what
+was stored, filed or recorded before a rename of the
+[type](/guides/changing-events/#renaming-an-event-type) or of the [aggregate or the
+process](/guides/changing-events/#renaming-an-aggregate-or-a-process) included.
 
 Every value is opened, marked `personal` or not, and nothing is held back. Between a person and the
 controller, [article 15(4)](#someone-elses-data) keeps from one person what quotes another; between

@@ -166,10 +166,13 @@ export interface OutcomeUnderCurrentNamesFunction {
   (aggregates: Pick<AggregatesRuntime, "byName">, outcome: DispatchOutcome): DispatchOutcome;
 }
 
-// A remembered answer's outcome as it is handed out: a dispatch's events under their current names,
-// a rejection as it is.
-export const outcomeUnderCurrentNames: OutcomeUnderCurrentNamesFunction = (aggregates, outcome) =>
-  "rejected" in outcome ? outcome : dispatchUnderCurrentNames(aggregates, outcome);
+// A remembered answer's outcome as it is handed out: a dispatch as `dispatchUnderCurrentNames` names
+// it, a rejection's aggregate under its current name.
+export const outcomeUnderCurrentNames: OutcomeUnderCurrentNamesFunction = (aggregates, outcome) => {
+  if (!("rejected" in outcome)) return dispatchUnderCurrentNames(aggregates, outcome);
+  const aggregateType = currentAggregateType({ aggregates }, outcome.aggregateType);
+  return aggregateType === outcome.aggregateType ? outcome : { ...outcome, aggregateType };
+};
 
 export interface LetterNames extends StreamNamesNow {
   readonly aggregates: StreamNamesNow["aggregates"] & Pick<AggregatesRuntime, "commandLineage">;
@@ -219,6 +222,29 @@ export const letterUnderCurrentName: LetterUnderCurrentNameFunction = (names, le
   };
 };
 
+interface DelayedRun {
+  readonly policy: string;
+  readonly eventType: string;
+  readonly aggregateType: string;
+}
+
+export interface DelayedRunUnderCurrentNamesFunction {
+  <Run extends DelayedRun>(names: StreamNamesNow & Pick<LetterNames, "policies">, run: Run): Run;
+}
+
+// A delayed policy run's entry as it is handed out: its policy and its event's aggregate, which it
+// keeps by their identities, and its event, under their current names.
+export const delayedRunUnderCurrentNames: DelayedRunUnderCurrentNamesFunction = (names, run) => ({
+  ...run,
+  policy: names.policies?.byName[run.policy]?.name ?? run.policy,
+  eventType: typeOfStored({
+    aggregates: names.aggregates,
+    aggregateType: run.aggregateType,
+    type: run.eventType,
+  }),
+  aggregateType: currentAggregateType(names, run.aggregateType),
+});
+
 export interface StoredHandlerFunction {
   (
     names: Pick<LetterNames, "policies" | "processes">,
@@ -231,8 +257,8 @@ export interface StoredHandlerFunction {
 // process's identity, any other handler as it is. A name both a policy and a process answer to
 // needs `kind` to tell them apart.
 export const storedHandler: StoredHandlerFunction = ({ policies, processes }, kind, handler) => {
-  const policy = kind === "process" ? undefined : policies?.byName[handler];
-  const process = kind === "policy" ? undefined : processes?.byName[handler];
+  const policy = kind === undefined || kind === "policy" ? policies?.byName[handler] : undefined;
+  const process = kind === undefined || kind === "process" ? processes?.byName[handler] : undefined;
   return policy?.identity ?? process?.identity ?? handler;
 };
 

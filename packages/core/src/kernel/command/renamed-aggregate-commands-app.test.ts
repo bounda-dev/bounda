@@ -29,10 +29,11 @@ interface HandlerArgs {
 }
 
 // Every command run, `PayPurchase:{"orderId":"o-1","amount":5}`; the `idempotencyKey` each payment
-// run got; what fails while it is in `failing`.
+// run got; what fails while it is in `failing`; what the reaction's payments answered.
 const ran: string[] = [];
 const keys: string[] = [];
 const failing = new Set<string>();
+const answers: unknown[] = [];
 
 const command = (
   fields: (args: CommandPayloadArgs) => object,
@@ -64,19 +65,33 @@ const note = ({ z, person, personal }: CommandPayloadArgs) => ({
 const noting = command(note, ({ events }) => [events.orderNoted?.({})]);
 
 // What pays for a noted order, under the name the version gives the payment.
-const payOnOrderNoted = (pay: string, payload: (orderId: string) => object) => ({
+const payOnOrderNoted = (
+  pay: string,
+  payload: (orderId: string) => object,
+  options?: (orderId: string) => object,
+) => ({
   module: {
     handler: async ({
       event,
       commands,
     }: {
       event: StoredEvent;
-      commands: Record<string, (payload: object) => Promise<unknown>>;
+      commands: Record<string, (payload: object, options?: object) => Promise<unknown>>;
     }) => {
-      await commands[pay]?.(payload(event.aggregateId));
+      answers.push(await commands[pay]?.(payload(event.aggregateId), options?.(event.aggregateId)));
     },
   },
 });
+
+// A payment the provider refuses.
+const refused = {
+  module: {
+    payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+      z.object({ orderId: notPersonal(z.string()) }),
+    rejections: () => ({ Refused: "The provider refused the payment" }),
+    handler: ({ reject }: { reject: (code: string) => unknown }) => reject("Refused"),
+  },
+};
 
 const app = (
   name: string,
@@ -148,6 +163,7 @@ const stops: (() => Promise<void>)[] = [];
 afterEach(async () => {
   ran.length = 0;
   keys.length = 0;
+  answers.length = 0;
   failing.clear();
   for (const stop of stops.splice(0)) await stop();
   for (const database of databases.splice(0)) if (database.isOpen) database.close();
@@ -274,5 +290,55 @@ describe.each([
     // The payment the reaction sends got the same key from each version that ran it.
     expect(keys).toHaveLength(2);
     expect(new Set(keys).size).toBe(1);
+  });
+
+  it("replays a rejection remembered before the rename under the aggregate's name of now, to the reaction, in its rejections and in the tenant's export", async () => {
+    const store = storeOf();
+    const keyed = (orderId: string) => ({ idempotencyKey: `pay-${orderId}` });
+    const noted = { orderId: "o-1", customerId: "c-1", note: "ring twice" };
+    const first = await start(
+      store,
+      app(
+        "order",
+        { initialState: {} },
+        { settleOrder: refused, noteOrder: noting },
+        payOnOrderNoted("settleOrder", (orderId) => ({ orderId }), keyed),
+      ),
+    );
+    await send(first.app, "noteOrder", noted);
+    await first.app.runUntilIdle();
+    await first.app.stop();
+
+    const renamed = await start(
+      store,
+      app(
+        "purchase",
+        { initialState: {}, aggregateId: "orderId", formerly: ["order"] },
+        {
+          payPurchase: { ...refused, upcasts: { formerly: ["SettleOrder"] } },
+          annotatePurchase: { ...noting, upcasts: { formerly: ["NoteOrder"] } },
+        },
+        payOnOrderNoted("payPurchase", (orderId) => ({ orderId }), keyed),
+      ),
+      new Date(START.getTime() + HOUR),
+    );
+    await send(renamed.app, "annotatePurchase", noted);
+    const { rejections } = await renamed.app.runUntilIdle();
+    const rejection = {
+      rejected: "Refused",
+      message: "The provider refused the payment",
+      aggregateId: "o-1",
+    };
+    expect(answers).toEqual([
+      { ...rejection, aggregateType: "order" },
+      { ...rejection, aggregateType: "purchase" },
+    ]);
+    expect(rejections).toEqual([{ ...rejection, type: "PayPurchase", aggregateType: "purchase" }]);
+    await renamed.app.freezeTenant("default");
+    const outcomes: unknown[] = [];
+    for await (const part of await renamed.app.exportTenant("default")) {
+      if (part.kind === "answer") outcomes.push(part.answer.outcome);
+    }
+    expect(outcomes).toEqual([{ ...rejection, aggregateType: "purchase" }]);
   });
 });

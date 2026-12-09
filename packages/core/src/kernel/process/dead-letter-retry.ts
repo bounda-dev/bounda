@@ -181,13 +181,15 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
     const followUp = instance !== null && pendingFollowUp(instance, event);
     if (handler === undefined && !failedHere && !followUp) {
       throw runtimeText(
-        new DeadLetterNotRetriableError(`Process "${name}" no longer handles ${event.type}`),
+        new DeadLetterNotRetriableError(
+          `Process "${process.name}" no longer handles ${event.type}`,
+        ),
       );
     }
     if (instanceId === null || instance === null || !instance.exists) {
       throw runtimeText(
         new NotFoundError(
-          `Process "${name}" has no instance for ${event.aggregateType}:${event.aggregateId}`,
+          `Process "${process.name}" has no instance for ${event.aggregateType}:${event.aggregateId}`,
         ),
       );
     }
@@ -344,7 +346,10 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
         ]);
         await schedule.stage(unit, process, instanceId);
       });
-      logger.info("process abandoned", { process: letter.handler, letterId: letter.id });
+      logger.info("process abandoned", {
+        process: processes.byName[letter.handler]?.name ?? letter.handler,
+        letterId: letter.id,
+      });
     },
     stillParked: async (letter) => {
       const instance = await instanceOfLetter(letter);

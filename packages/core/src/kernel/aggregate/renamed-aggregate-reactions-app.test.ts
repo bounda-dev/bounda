@@ -8,6 +8,7 @@ import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
 import type { DispatchOptions, StoredDispatch } from "../../contracts/command.ts";
+import { NotFoundError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
@@ -296,6 +297,55 @@ describe.each([
     const retried = await renamed.app.deadLetters.retry(first?.id ?? "");
     expect(retried).toMatchObject({ status: "retried", handler: "purchase.chargeOnOrderPaid" });
     expect(ran).toEqual(["charge:OrderPaid:purchase:o-1"]);
+  });
+
+  it("names the aggregate as it is now in the retry of a letter the code before filed whose event is gone", async () => {
+    const open = storeOf();
+    const renamed = await start(open, after);
+    await (await renamed.adapter.createStorage()).deadLetterStore.add({
+      id: "gone",
+      kind: "policy",
+      handler: "order.chargeOnOrderPaid",
+      eventId: "missing-event",
+      eventType: "OrderPaid",
+      aggregateType: "order",
+      aggregateId: "o-1",
+      errorType: "terminal",
+      person: null,
+      errorName: "Error",
+      errorMessage: "declined",
+      attempts: 1,
+      firstFailedAt: START.toISOString(),
+      lastFailedAt: START.toISOString(),
+    });
+    await expect(renamed.app.deadLetters.retry("gone")).rejects.toThrow(
+      new NotFoundError("Event missing-event of purchase:o-1 not found"),
+    );
+  });
+
+  it("hands out a delayed run the code before scheduled under the names of now in the tenant's export", async () => {
+    const open = storeOf();
+    const old = await start(open, before);
+    await command(old.app, "placeOrder", { orderId: "o-1", total: 10 });
+    await old.app.runUntilIdle();
+    await old.app.stop();
+
+    const renamed = await start(open, after);
+    await renamed.app.freezeTenant("default");
+    const runs: unknown[] = [];
+    for await (const part of await renamed.app.exportTenant("default")) {
+      if (part.kind === "scheduledCommand") runs.push(part.scheduledCommand);
+    }
+    expect(runs).toMatchObject([
+      {
+        type: DELAYED_POLICY_COMMAND,
+        payload: {
+          policy: "purchase.remindOnOrderPlaced",
+          eventType: "OrderPlaced",
+          aggregateType: "purchase",
+        },
+      },
+    ]);
   });
 
   it("catches the read models up through a dispatch the code before returned, and answers a repeated command under the name it has now", async () => {

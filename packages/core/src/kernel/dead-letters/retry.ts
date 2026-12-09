@@ -8,6 +8,8 @@ import {
 } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
+import { currentAggregateType } from "../aggregate/lineage.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { CommandPipeline } from "../command/pipeline.ts";
 import { letterCommandOf, type StoredCommands, upcastCommand } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
@@ -36,6 +38,7 @@ export interface DeadLetterRetry {
 
 export interface CreateDeadLetterRetryArgs {
   readonly storage: AppStorage;
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly pipeline: CommandPipeline;
   /**
    * What a scheduled command's letter filed under a former name, or in an older schema version,
@@ -63,7 +66,12 @@ interface LetterUnits {
   eventOf(letter: StoredDeadLetter): Promise<StoredEvent>;
 }
 
-const letterUnits = (storage: AppStorage, config: ResolvedConfig, clock: Clock): LetterUnits => ({
+const letterUnits = (
+  storage: AppStorage,
+  aggregates: Pick<AggregatesRuntime, "byName">,
+  config: ResolvedConfig,
+  clock: Clock,
+): LetterUnits => ({
   // The retry's writes and the letter's new status, together or not at all. A retry that
   // another one settled first writes nothing, and does not run again after a conflict.
   settled: (letter, run) =>
@@ -86,9 +94,10 @@ const letterUnits = (storage: AppStorage, config: ResolvedConfig, clock: Clock):
       eventId: letter.eventId,
     });
     if (event === null) {
+      const aggregateType = currentAggregateType({ aggregates }, letter.aggregateType);
       throw runtimeText(
         new NotFoundError(
-          `Event ${letter.eventId} of ${letter.aggregateType}:${letter.aggregateId} not found`,
+          `Event ${letter.eventId} of ${aggregateType}:${letter.aggregateId} not found`,
         ),
       );
     }
@@ -118,6 +127,7 @@ const retryNotice = (
 
 export interface CreateRecipientLetterRetryArgs {
   readonly storage: AppStorage;
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly notices: RecipientNotices;
   readonly config: ResolvedConfig;
   readonly ids: IdGenerator;
@@ -134,12 +144,13 @@ export interface CreateRecipientLetterRetryFunction {
  */
 export const createRecipientLetterRetry: CreateRecipientLetterRetryFunction = ({
   storage,
+  aggregates,
   notices,
   config,
   ids,
   clock,
 }) => {
-  const units = letterUnits(storage, config, clock);
+  const units = letterUnits(storage, aggregates, config, clock);
   return {
     retry: async (letter, actor) => {
       if (letter.kind !== "recipient") {
@@ -160,6 +171,7 @@ export const createRecipientLetterRetry: CreateRecipientLetterRetryFunction = ({
  */
 export const createDeadLetterRetry: CreateDeadLetterRetryFunction = ({
   storage,
+  aggregates,
   pipeline,
   storedCommands,
   policies,
@@ -170,7 +182,7 @@ export const createDeadLetterRetry: CreateDeadLetterRetryFunction = ({
   ids,
   clock,
 }) => {
-  const units = letterUnits(storage, config, clock);
+  const units = letterUnits(storage, aggregates, config, clock);
   const { settled, eventOf } = units;
 
   const retryPolicy = async (

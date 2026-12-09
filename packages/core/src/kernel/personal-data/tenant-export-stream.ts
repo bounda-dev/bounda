@@ -13,6 +13,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import { type ExportOutcome, MAX_ACCESS_PERSONS } from "../../modules/audit.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
 import {
+  delayedRunUnderCurrentNames,
   type LetterNames,
   letterUnderCurrentName,
   outcomeUnderCurrentNames,
@@ -25,7 +26,9 @@ import {
   scheduledCommandOf,
 } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import { DELAYED_POLICY_COMMAND, type DelayedPolicyPayload } from "../policy/delayed.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
+import { PROCESS_DEADLINE_COMMAND, type ProcessDeadlinePayload } from "../process/deadlines.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { projectionSubscriberName, type SealingSource } from "../projection/runner.ts";
 import type { ReadModelsRuntime } from "../read-model/build-read-models.ts";
@@ -397,6 +400,16 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
       categories: categoriesOf(held.marks, held.payload, held.envelopes),
     };
   };
+  // The runtime's own entries keep the policy or process they run, and a delayed run the aggregate
+  // of its event, by their identities.
+  const runtimePayload = (type: string, payload: unknown): unknown => {
+    if (type === DELAYED_POLICY_COMMAND) {
+      return delayedRunUnderCurrentNames({ aggregates, policies }, payload as DelayedPolicyPayload);
+    }
+    if (type !== PROCESS_DEADLINE_COMMAND) return payload;
+    const deadline = payload as ProcessDeadlinePayload;
+    return { ...deadline, process: processes.byName[deadline.process]?.name ?? deadline.process };
+  };
   // A process's lifecycle event holds the fields its state marks, in that state: a retired
   // process's, those the sets the store recorded for it mark.
   const eventCategories = (event: StoredEvent): ExportedCategories => {
@@ -533,7 +546,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
               dedupeKey: entry.dedupeKey,
               type,
               aggregateId: entry.command.aggregateId,
-              payload,
+              payload: runtimePayload(type, payload),
               executeAt: entry.executeAt,
               ...(entry.scheduledAt === undefined ? {} : { scheduledAt: entry.scheduledAt }),
               context: entry.context,
