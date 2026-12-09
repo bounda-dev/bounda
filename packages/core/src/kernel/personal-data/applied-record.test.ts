@@ -236,6 +236,20 @@ describe("the records of hand applications", () => {
     expect(calls.append).toBe(1);
   });
 
+  it("withdraw an intention as the intentions do, not as a record, and refuse alike what the ledger does not take", async () => {
+    const { appended, records } = setUp();
+    await records.intentions.withdraw({ personId: "c-1", eventId: "e-1", forgottenAt: LOST });
+    expect(appended.map(({ eventId, appliedAgain }) => [eventId, appliedAgain])).toEqual([
+      ["e-1:refused", undefined],
+    ]);
+    await records.settle(true);
+    expect(appended).toHaveLength(1);
+    const down = setUp(() => true);
+    await expect(
+      down.records.intentions.withdraw({ personId: "c-1", eventId: "e-1", forgottenAt: LOST }),
+    ).rejects.toMatchObject({ message: expect.stringContaining("applied again by hand") });
+  });
+
   it("record nothing without a ledger, and settle nothing", async () => {
     const ids = createSequentialIdGenerator();
     const clock = createFixedClock(NOW);

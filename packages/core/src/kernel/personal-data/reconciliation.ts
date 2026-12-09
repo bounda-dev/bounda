@@ -1272,28 +1272,41 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     );
     if (told.length === 0) return null;
     const stand = await standOf(storage);
-    const ahead = told.filter(
-      ({ reached, forgottenAt }) =>
-        standsShortOf(stand, reached) ||
-        (Date.parse(forgottenAt) < startedAt && standsShortOf(started, reached)),
-    );
+    const ahead = told.filter((entry) => writtenAhead(entry, stand, started));
     return ahead.length === 0 ? null : Math.max(...ahead.map(({ reached }) => reached.generation));
   };
 
-  // Whether the database stands where the intention of a change of restrictions was written, or
-  // past it, having gone back to no copy since: the rows are then those it was planned on, or
-  // others that overtook it, never those a copy brought back.
+  // Whether the entry was written further than the database stands, or than it stood when this
+  // instance started, for one written before then.
+  const writtenAhead = (
+    {
+      reached,
+      forgottenAt,
+    }: Pick<ForgetLedgerEntry, "forgottenAt"> & {
+      readonly reached: LedgerReached;
+    },
+    stand: DatabaseStand,
+    started: DatabaseStand,
+  ): boolean =>
+    standsShortOf(stand, reached) ||
+    (Date.parse(forgottenAt) < startedAt && standsShortOf(started, reached));
+
+  // Whether the database stands where an intention was written, or past it, having gone back to no
+  // copy since: the rows are then those a change of restrictions was planned on, or others that
+  // overtook it, never those a copy brought back.
   const stood = async (
-    { restriction, committed, reached, forgottenAt }: ForgetLedgerEntry,
+    entry: ForgetLedgerEntry,
     covered: number,
     started: DatabaseStand,
-  ): Promise<boolean> =>
-    restriction !== undefined &&
-    committed === false &&
-    reached !== undefined &&
-    Date.parse(forgottenAt) > covered &&
-    !standsShortOf(await standOf(storage), reached) &&
-    !(Date.parse(forgottenAt) < startedAt && standsShortOf(started, reached));
+  ): Promise<boolean> => {
+    const { committed, reached, forgottenAt } = entry;
+    return (
+      committed === false &&
+      reached !== undefined &&
+      since(entry, covered) &&
+      !writtenAhead({ reached, forgottenAt }, await standOf(storage), started)
+    );
+  };
 
   // No row reads as a hold that ended long ago, after no failure.
   const storedHold = async (): Promise<Hold> => {
