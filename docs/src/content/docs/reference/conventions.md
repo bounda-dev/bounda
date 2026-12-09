@@ -79,8 +79,9 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
   `ScheduledCommandFailed`, which the runtime appends to a stream itself;
 - a module in a process directory other than `index.ts`, `state.upcast.ts` and handlers named
   `on-<event>.ts` or `at-<deadline>.ts`, or a handler for an event its aggregate does not have;
-- a `state.upcast.ts` that exports no `upcasts`, that exports `formerly`, `merged` or `retired`,
-  which only an event's names need, or that re-exports with `export *`;
+- a `state.upcast.ts` that exports no `upcasts`, that exports anything besides `upcasts` and
+  `deadlines`, such as `formerly`, `merged` or `retired`, which only an event's names need, or
+  that re-exports with `export *`;
 - a module at an aggregate's root that exports an event's function (`payload`, `begin`, `evolve`)
   and something else besides, or that exports `retired` and anything else, and an
   `<event>.upcast.ts` with no event next to it, that exports none of `upcasts`, `formerly` and

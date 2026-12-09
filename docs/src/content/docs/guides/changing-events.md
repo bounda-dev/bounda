@@ -627,8 +627,8 @@ It works as an event's chain does:
   ([personal data in a process's state](/guides/personal-data/#in-a-processs-state)).
 - Beside `upcasts`, the module exports only [`deadlines`](#renaming-a-deadline): the lifecycle
   events are the runtime's, so there is no type to rename, merge or retire, and the generator
-  refuses `formerly`, `merged` and `retired` there. Boot refuses a `state.upcast.ts` for a process
-  without `state`.
+  refuses any other export, such as `formerly`, `merged` and `retired`. Boot refuses a
+  `state.upcast.ts` for a process without `state`.
 - A state written in a version past this code's is never read: a start refuses a store that holds
   one, naming the process, and one newer code wrote after the start makes the step that meets it
   wait with [`SCHEMA_AHEAD`](#what-the-runtime-checks), spending none of its attempts. The

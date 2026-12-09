@@ -327,16 +327,14 @@ const handledEvent = (
 const discoverStateUpcast = async (context: Context, path: string): Promise<ModuleRef | null> => {
   const exports = readExports(await readFile(path, "utf8"));
   if (exports.reExportsAll) {
-    context.problems.add(path, reExportProblem(UPCASTS_EXPORT));
+    context.problems.add(path, reExportProblem(`${UPCASTS_EXPORT}" and "${DEADLINES_EXPORT}`));
     return null;
   }
-  const besides = [FORMERLY_EXPORT, MERGED_EXPORT, RETIRED_EXPORT].filter((name) =>
-    exports.names.has(name),
-  );
+  const besides = [...exports.names].filter((name) => !STATE_UPCAST_EXPORTS.has(name));
   if (besides.length > 0) {
     context.problems.add(
       path,
-      `exports ${quoted(besides)}: state.upcast.ts exports only "${UPCASTS_EXPORT}" and "deadlines", the schema history of the process's state`,
+      `exports ${quoted(besides)}: state.upcast.ts exports only "${UPCASTS_EXPORT}" and "${DEADLINES_EXPORT}", the schema history of the process's state`,
     );
     return null;
   }
@@ -765,6 +763,10 @@ const reExportProblem = (names: string): string =>
   `re-exports a module with "export *", whose exports bounda generate cannot read: export "${names}" by name`;
 
 const UPCASTS_EXPORT = "upcasts";
+const DEADLINES_EXPORT = "deadlines";
+// A name a process's state.upcast.ts exports besides these may be a misspelled `deadlines`, which
+// would leave a renamed deadline unmapped.
+const STATE_UPCAST_EXPORTS: ReadonlySet<string> = new Set([UPCASTS_EXPORT, DEADLINES_EXPORT]);
 const FORMERLY_EXPORT = "formerly";
 const MERGED_EXPORT = "merged";
 const LINEAGE_EXPORTS: readonly LineageExport[] = [FORMERLY_EXPORT, MERGED_EXPORT];

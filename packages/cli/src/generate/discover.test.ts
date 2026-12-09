@@ -1910,7 +1910,7 @@ describe("discoverProject convention problems", () => {
       "app/domain/order/processes/payment/index.ts",
       [
         "app/domain/order/processes/payment/state.upcast.ts",
-        `${chain}export const deadlines = { reminder: "nudge" };\n`,
+        `export interface StateV1 {\n  readonly reminder: string;\n}\n${chain}export const deadlines = { reminder: "nudge" };\n`,
       ],
       "app/domain/order/processes/refund/index.ts",
     ]);
@@ -1936,14 +1936,23 @@ describe("discoverProject convention problems", () => {
       "app/domain/order/processes/refund/index.ts",
       ["app/domain/order/processes/refund/state.upcast.ts", 'export const merged = ["Payout"];\n'],
       "app/domain/order/processes/review/index.ts",
-      ["app/domain/order/processes/review/state.upcast.ts", "export const steps = [];\n"],
+      [
+        "app/domain/order/processes/review/state.upcast.ts",
+        `${chain}export const deadline = { reminder: "nudge" };\n`,
+      ],
+      "app/domain/order/processes/shipping/index.ts",
+      [
+        "app/domain/order/processes/shipping/state.upcast.ts",
+        'export const deadlines = { reminder: "nudge" };\n',
+      ],
     ]);
     const only = `state.upcast.ts exports only "upcasts" and "deadlines", the schema history of the process's state`;
     expect(await problemsOf(root)).toEqual([
-      'app/domain/order/processes/audit/state.upcast.ts: re-exports a module with "export *", whose exports bounda generate cannot read: export "upcasts" by name',
+      'app/domain/order/processes/audit/state.upcast.ts: re-exports a module with "export *", whose exports bounda generate cannot read: export "upcasts" and "deadlines" by name',
       `app/domain/order/processes/payment/state.upcast.ts: exports "formerly", "retired": ${only}`,
       `app/domain/order/processes/refund/state.upcast.ts: exports "merged": ${only}`,
-      `app/domain/order/processes/review/state.upcast.ts: exports no "upcasts": state.upcast.ts holds the schema history of the process's state`,
+      `app/domain/order/processes/review/state.upcast.ts: exports "deadline": ${only}`,
+      `app/domain/order/processes/shipping/state.upcast.ts: exports no "upcasts": state.upcast.ts holds the schema history of the process's state`,
     ]);
   });
 
