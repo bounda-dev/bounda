@@ -505,6 +505,48 @@ export class CategoryAheadError extends BoundaError {
   }
 }
 
+export interface CommandAheadErrorArgs {
+  /**
+   * The name the command was stored under.
+   */
+  readonly command: string;
+  readonly schemaVersion: number;
+  /**
+   * The schema version this code reads the command's payload up to; `null` when it has no command
+   * of that name.
+   */
+  readonly known: number | null;
+}
+
+/**
+ * Thrown when a scheduled command, or the dead letter of one, is one newer code scheduled: its
+ * payload's schema version is past the one this code knows, or its name is one this code does not
+ * declare and the store recorded for newer code, which renamed a command of this code to it or
+ * added it after this app started. It goes away once that code runs on every instance; roll
+ * forward, never back. The scheduler waits with back-off and never dead-letters it, a retry of the
+ * letter fails with it and leaves the letter `failed`, and an export of a person or a tenant fails
+ * whole. A host answers it with 503, for the client to try again.
+ */
+export class CommandAheadError extends BoundaError {
+  readonly command: string;
+  readonly schemaVersion: number;
+  readonly known: number | null;
+
+  constructor({ command, schemaVersion, known }: CommandAheadErrorArgs) {
+    const knows =
+      known === null
+        ? `this code has no command "${command}"`
+        : `this code reads it up to schema version ${known}`;
+    super(
+      "SCHEMA_AHEAD",
+      `Command "${command}" was scheduled with schema version ${schemaVersion} by newer code, and ${knows}. Deploy that code on every instance; roll forward, never back`,
+    );
+    this.command = command;
+    this.schemaVersion = schemaVersion;
+    this.known = known;
+  }
+}
+
 /**
  * Thrown when a command handler returns events that do not fit whether its aggregate exists: an
  * aggregate one of whose events exports `begin` starts with such an event, and an event that only

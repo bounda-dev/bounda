@@ -640,7 +640,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
             key,
             ...(await filingsOf(key)),
             fingerprint: await fingerprintOf({
-              type,
+              identity: runtime.identity,
               payload,
               delayMs: options.delay === undefined ? undefined : parseDuration(options.delay),
               actor,

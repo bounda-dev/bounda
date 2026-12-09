@@ -1,5 +1,6 @@
 export interface FingerprintArgs {
-  readonly type: string;
+  // The identity of the command's lineage, which a rename keeps: its name until it is renamed.
+  readonly identity: string;
   readonly payload: unknown;
   // Scheduled dispatches only: what `delay` came to, so a scheduled command and an immediate one
   // never share a key.
@@ -38,15 +39,15 @@ const canonical = (value: unknown): unknown => {
 };
 
 /**
- * What identifies a command under an idempotency key: the SHA-256 of its type, its payload, its
- * delay and who acts, when there are, as JSON, in hex. `undefined` and a missing payload
- * fingerprint alike, as JSON cannot tell them apart either.
+ * What identifies a command under an idempotency key: the SHA-256 of its lineage's identity, its
+ * payload, its delay and who acts, when there are, as JSON, in hex. `undefined` and a missing
+ * payload fingerprint alike, as JSON cannot tell them apart either.
  */
-export const fingerprintOf: FingerprintFunction = async ({ type, payload, delayMs, actor }) => {
-  const identity = [type, canonical(payload) ?? null];
-  if (delayMs !== undefined) identity.push({ delayMs });
-  if (actor !== undefined) identity.push({ actor });
-  const bytes = new TextEncoder().encode(JSON.stringify(identity));
+export const fingerprintOf: FingerprintFunction = async ({ identity, payload, delayMs, actor }) => {
+  const fingerprinted = [identity, canonical(payload) ?? null];
+  if (delayMs !== undefined) fingerprinted.push({ delayMs });
+  if (actor !== undefined) fingerprinted.push({ actor });
+  const bytes = new TextEncoder().encode(JSON.stringify(fingerprinted));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 };

@@ -30,6 +30,8 @@ export {
   CategoryAheadError,
   ChainDepthExceededError,
   ClaimLostError,
+  CommandAheadError,
+  type CommandAheadErrorArgs,
   ConcurrencyError,
   type ConcurrencyErrorArgs,
   ConfigurationError,

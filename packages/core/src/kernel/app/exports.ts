@@ -7,6 +7,7 @@ import { TenantForgottenError, ValidationError } from "../../contracts/errors.ts
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { ExportOutcome } from "../../modules/audit.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { StoredCommands } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { checked, type RecordAccess, recorded } from "../personal-data/access.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
@@ -47,6 +48,7 @@ export interface CreateExportsArgs {
   readonly opened: Pick<Storage, "inboxLedger" | "recipients" | "fence">;
   readonly readModels: ReadModelsRuntime;
   readonly aggregates: AggregatesRuntime;
+  readonly storedCommands: StoredCommands;
   readonly processes: ProcessesRuntime;
   readonly sealing: StreamPersonalDataArgs["sealing"];
   readonly failureUnderCurrentName: StreamPersonalDataArgs["failureUnderCurrentName"];
@@ -84,6 +86,7 @@ export const createExports: CreateExportsFunction = ({
   opened: adapted,
   readModels,
   aggregates,
+  storedCommands,
   processes: processDefinitions,
   sealing,
   failureUnderCurrentName,
@@ -137,6 +140,7 @@ export const createExports: CreateExportsFunction = ({
             storage,
             readModels,
             aggregates,
+            storedCommands,
             failureUnderCurrentName,
             processes: processDefinitions,
             sealing,
@@ -210,6 +214,7 @@ export const createExports: CreateExportsFunction = ({
             },
             readModels,
             aggregates,
+            storedCommands,
             failureUnderCurrentName,
             processes: processDefinitions,
             sealing,

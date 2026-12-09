@@ -152,7 +152,7 @@ const setUp = async () => {
     config: { runtime: { policies: { retry: { strategy: "none" } } } },
   });
   const deadLetters: DeadLetters = createDeadLetters({
-    aggregates: { byName: {} },
+    aggregates: { byName: {}, commandLineage: new Map() },
     tracer,
     recordAccess: unrecordedAccess,
     storage: harness.storage,
@@ -282,7 +282,7 @@ describe("deadLetters", () => {
       config: { runtime: { policies: { retry: { strategy: "none" }, timeout: "1h" } } },
     });
     const deadLetters = createDeadLetters({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       recordAccess: unrecordedAccess,
       storage: harness.storage,
@@ -594,7 +594,7 @@ describe("deadLetters", () => {
       config: { runtime: { policies: { retry: { strategy: "none" } } } },
     });
     const deadLetters = createDeadLetters({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       recordAccess: unrecordedAccess,
       storage: harness.storage,
@@ -659,7 +659,7 @@ describe("deadLetters", () => {
       config: { runtime: { policies: { retry: { strategy: "none" } } } },
     });
     const deadLetters = createDeadLetters({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       recordAccess: unrecordedAccess,
       storage: harness.storage,

@@ -1,7 +1,7 @@
 import type { EventStore, ReadAllArgs } from "../../adapter/storage/event-store.ts";
 import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
-import type { Upcast, UpcastContext } from "../../modules/upcast.ts";
+import type { UpcastContext } from "../../modules/upcast.ts";
 import { carryOpening, redactedIn, retainedHidden } from "../personal-data/event-store.ts";
 import { redactedFeeds } from "../personal-data/older-shapes.ts";
 import { handedOutPayload } from "../personal-data/redaction-targets.ts";
@@ -18,21 +18,27 @@ import {
 } from "./stored-types.ts";
 
 export interface UpcastPayloadFunction {
-  (
-    upcasts: readonly Upcast<never, unknown>[],
+  <Context = UpcastContext>(
+    upcasts: readonly ((payload: never, context: Context) => unknown)[],
     from: number,
     payload: unknown,
-    context: UpcastContext,
+    context: Context,
   ): unknown;
 }
 
 /**
- * A payload stored with schema version `from`, passed through the upcasts from that version on.
+ * A payload stored with schema version `from`, passed through the upcasts from that version on: an
+ * event's, or a scheduled command's with its own context.
  */
-export const upcastPayload: UpcastPayloadFunction = (upcasts, from, payload, context) => {
+export const upcastPayload: UpcastPayloadFunction = <Context>(
+  upcasts: readonly ((payload: never, context: Context) => unknown)[],
+  from: number,
+  payload: unknown,
+  context: Context,
+) => {
   let upcast = payload;
   for (const step of upcasts.slice(from - 1))
-    upcast = (step as (payload: unknown, context: UpcastContext) => unknown)(upcast, context);
+    upcast = (step as (payload: unknown, context: Context) => unknown)(upcast, context);
   return upcast;
 };
 

@@ -4,6 +4,13 @@ import type { DispatchOutcome } from "../../adapter/storage/idempotency-store.ts
 import type { StoredSubscriberFailure } from "../../adapter/storage/subscriber-failure-store.ts";
 import type { DispatchResult } from "../../contracts/command.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
+import {
+  BOUNDA_AGGREGATE,
+  type CancelledCommand,
+  PERSONAL_DATA_FORGOTTEN_EVENT,
+  type RemovedDeadLetter,
+  SCHEDULED_COMMAND_FAILED_EVENT,
+} from "../../modules/bounda-events.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { type ParkedEvent, PROCESS_EVENTS, processOfStream } from "../process/lifecycle.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
@@ -29,6 +36,15 @@ export const typeOfStored: TypeOfStoredFunction = ({ aggregates, aggregateType, 
 // or `type` itself where no event of the aggregate reads it, as `typeOfStored` leaves it.
 export const lineageIdentityOf: TypeOfStoredFunction = ({ aggregates, aggregateType, type }) =>
   aggregates.byName[aggregateType]?.lineage.get(type)?.identity ?? type;
+
+export interface CommandTypeOfStoredFunction {
+  (aggregates: Pick<AggregatesRuntime, "commandLineage">, type: string): string;
+}
+
+// The name a command stored as `type` runs as now: the command it became under a rename, or `type`
+// itself, as for the runtime's own commands and one this code does not declare.
+export const commandTypeOfStored: CommandTypeOfStoredFunction = (aggregates, type) =>
+  aggregates.commandLineage.get(type)?.command.type ?? type;
 
 export interface QualifiedUnderCurrentNameFunction {
   (aggregates: Pick<AggregatesRuntime, "byName">, qualified: string): string;
@@ -83,16 +99,30 @@ export const outcomeUnderCurrentNames: OutcomeUnderCurrentNamesFunction = (aggre
   "rejected" in outcome ? outcome : dispatchUnderCurrentNames(aggregates, outcome);
 
 export interface LetterUnderCurrentNameFunction {
-  <Letter extends Pick<StoredDeadLetter, "kind" | "aggregateType" | "eventType">>(
-    aggregates: Pick<AggregatesRuntime, "byName">,
+  <Letter extends Pick<StoredDeadLetter, "kind" | "handler" | "aggregateType" | "eventType">>(
+    aggregates: Pick<AggregatesRuntime, "byName" | "commandLineage">,
     letter: Letter,
   ): Letter;
 }
 
 // A dead letter as it is handed out: a policy's or a process's names its event under the current
-// name, as the event reads, while its row keeps the name it was written with. A scheduled
-// command's names the command, and a recipient's an event of the runtime's.
+// name, as the event reads, and a scheduled command's names its command so, while its row keeps the
+// name it was written with, which its payload's schema version goes with. One filed when no
+// command took its name names its aggregate, if one does now. A recipient's names an event of the
+// runtime's.
 export const letterUnderCurrentName: LetterUnderCurrentNameFunction = (aggregates, letter) => {
+  if (letter.kind === "scheduled") {
+    const of = aggregates.commandLineage.get(letter.eventType);
+    if (of === undefined || (of.command.type === letter.eventType && letter.aggregateType !== "")) {
+      return letter;
+    }
+    return {
+      ...letter,
+      handler: of.command.type,
+      eventType: of.command.type,
+      aggregateType: letter.aggregateType === "" ? of.aggregate.name : letter.aggregateType,
+    };
+  }
   if (letter.kind !== "policy" && letter.kind !== "process") return letter;
   return {
     ...letter,
@@ -150,7 +180,7 @@ export const failureUnderCurrentName: FailureUnderCurrentNameFunction = ({
 };
 
 export interface CurrentNamesArgs {
-  readonly aggregates: Pick<AggregatesRuntime, "byName">;
+  readonly aggregates: Pick<AggregatesRuntime, "byName" | "commandLineage">;
   // Whose sources tell which aggregate the event a `ProcessHandled` names is of; without them,
   // that name is left as stored.
   readonly processes?: Pick<ProcessesRuntime, "byName"> | undefined;
@@ -183,13 +213,57 @@ const handledTypeOf = (
   return read.size === 1 ? ([...read][0] as string) : type;
 };
 
+interface CommandsNamed {
+  readonly cancelledCommands: readonly CancelledCommand[];
+  readonly removedDeadLetters: readonly RemovedDeadLetter[];
+}
+
+export interface CommandsUnderCurrentNamesFunction {
+  <Payload extends CommandsNamed>(
+    aggregates: Pick<AggregatesRuntime, "commandLineage">,
+    payload: Payload,
+  ): Payload;
+}
+
+// The scheduled commands and dead letters a forgetting or a redaction names, under the current
+// names of their commands. The same payload, by identity, when it names none under a former name.
+export const commandsUnderCurrentNames: CommandsUnderCurrentNamesFunction = (
+  aggregates,
+  payload,
+) => {
+  const { cancelledCommands, removedDeadLetters } = payload;
+  if (!Array.isArray(cancelledCommands) || !Array.isArray(removedDeadLetters)) return payload;
+  const cancelled = cancelledCommands.map((command) => {
+    const type = commandTypeOfStored(aggregates, command.type);
+    return type === command.type ? command : { ...command, type };
+  });
+  const removed = removedDeadLetters.map((letter) => {
+    const commandType = commandTypeOfStored(aggregates, letter.commandType);
+    return commandType === letter.commandType ? letter : { ...letter, commandType };
+  });
+  return cancelled.every((command, index) => command === cancelledCommands[index]) &&
+    removed.every((letter, index) => letter === removedDeadLetters[index])
+    ? payload
+    : { ...payload, cancelledCommands: cancelled, removedDeadLetters: removed };
+};
+
 // The payload of one of the runtime's events with the types of the app it copied read as their
-// current names, as every event is: a `ProcessEventParked`'s and a `ProcessHandled`'s. The same
-// payload, by identity, when it names none under a former name. A `PersonalDataRedacted`'s
-// targets are handed out by `handedOutPayload`.
+// current names, as every event is: a `ProcessEventParked`'s and a `ProcessHandled`'s, and the
+// commands a `ScheduledCommandFailed` and a `PersonalDataForgotten` name. The same payload, by
+// identity, when it names none under a former name. A `PersonalDataRedacted`'s are handed out by
+// `handedOutPayload`.
 export const currentNamesIn: CurrentNamesFunction = (event, args) => {
   const { aggregates } = args;
   const { aggregateType, type, payload } = event;
+  if (type === SCHEDULED_COMMAND_FAILED_EVENT) {
+    const failed = payload as { readonly commandType?: unknown };
+    if (typeof failed.commandType !== "string") return payload;
+    const current = commandTypeOfStored(aggregates, failed.commandType);
+    return current === failed.commandType ? payload : { ...failed, commandType: current };
+  }
+  if (aggregateType === BOUNDA_AGGREGATE && type === PERSONAL_DATA_FORGOTTEN_EVENT) {
+    return commandsUnderCurrentNames(aggregates, payload as CommandsNamed);
+  }
   const process = processOfStream(aggregateType);
   if (process === null) return payload;
   if (type === PROCESS_EVENTS.eventParked) {

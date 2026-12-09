@@ -13,6 +13,7 @@ import type { FieldsArgs } from "../../modules/view.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
+import { createStoredCommands } from "../command/stored-commands.ts";
 import { type AppStorage, appStorage } from "../events/app-event-store.ts";
 import { buildReadModels } from "../read-model/build-read-models.ts";
 import { sealedTable } from "../read-model/sealed-table.ts";
@@ -239,6 +240,11 @@ const setup = async (from: Registry = registry) => {
   const exportOf = (personId: string, batchSize = 2, includeWithheld = false) =>
     exportPersonalData({
       failureUnderCurrentName: async (failure) => failure,
+      storedCommands: createStoredCommands({
+        aggregates,
+        eventStore: storage.eventStore,
+        started: [],
+      }),
       storage,
       aggregates,
       processes: { byName: {} },
@@ -257,6 +263,11 @@ const setup = async (from: Registry = registry) => {
     streamPersonalData({
       storage,
       aggregates,
+      storedCommands: createStoredCommands({
+        aggregates,
+        eventStore: storage.eventStore,
+        started: [],
+      }),
       failureUnderCurrentName: async (failure) => failure,
       processes: { byName: {} },
       readModels,
@@ -908,6 +919,11 @@ describe("exportPersonalData", () => {
       };
       const exported = await exportPersonalData({
         failureUnderCurrentName: async (failure) => failure,
+        storedCommands: createStoredCommands({
+          aggregates,
+          eventStore: storage.eventStore,
+          started: [],
+        }),
         storage,
         aggregates,
         processes: { byName: {} },
@@ -953,6 +969,11 @@ describe("exportPersonalData", () => {
     await expect(
       exportPersonalData({
         failureUnderCurrentName: async (failure) => failure,
+        storedCommands: createStoredCommands({
+          aggregates,
+          eventStore: storage.eventStore,
+          started: [],
+        }),
         storage: {
           ...storage,
           eventStore: { ...storage.eventStore, readByPerson: () => Promise.reject(down) },
@@ -1075,6 +1096,11 @@ describe("exportPersonalData", () => {
     });
     const exported = await exportPersonalData({
       failureUnderCurrentName: async (failure) => failure,
+      storedCommands: createStoredCommands({
+        aggregates,
+        eventStore: storage.eventStore,
+        started: [],
+      }),
       storage,
       aggregates,
       readModels,
@@ -1096,6 +1122,11 @@ describe("exportPersonalData", () => {
     const { exportOf, storage, aggregates, readModels } = await setup();
     const exported = await exportPersonalData({
       failureUnderCurrentName: async (failure) => failure,
+      storedCommands: createStoredCommands({
+        aggregates,
+        eventStore: storage.eventStore,
+        started: [],
+      }),
       storage,
       aggregates,
       readModels,
@@ -1543,6 +1574,11 @@ describe("streamPersonalData's checks", () => {
     return streamPersonalData({
       storage: reading,
       aggregates,
+      storedCommands: createStoredCommands({
+        aggregates,
+        eventStore: reading.eventStore,
+        started: [],
+      }),
       failureUnderCurrentName: async (failure) => failure,
       processes: { byName: {} },
       readModels: {

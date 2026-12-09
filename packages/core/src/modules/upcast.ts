@@ -77,7 +77,7 @@ export interface CommandUpcastContext {
   readonly aggregateId: string;
   /**
    * When the command was scheduled, as an ISO 8601 string; for one stored before Bounda recorded
-   * that, when it was due.
+   * that, when it was due, or, for its dead letter, when it was dead-lettered.
    */
   readonly timestamp: string;
 }

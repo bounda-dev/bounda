@@ -40,10 +40,11 @@ export interface DeadLetters {
   /**
    * The letters of the store, process ones with how many events are `parked` behind them, with
    * the error's message and stack opened, and a scheduled command's payload with its personal
-   * fields opened: `null` for what was sealed under a person forgotten since. A letter that names
-   * a person whose processing is restricted, or holds fields a forgetting kept under a legal
-   * obligation, keeps them sealed, reading as `null`, and says `restricted`, unless
-   * `includeRestricted` names the basis it is read on.
+   * fields opened: `null` for what was sealed under a person forgotten since. A scheduled
+   * command's letter names the command as it runs now, its payload as it was stored, in the
+   * `schemaVersion` it gives. A letter that names a person whose processing is restricted, or
+   * holds fields a forgetting kept under a legal obligation, keeps them sealed, reading as `null`,
+   * and says `restricted`, unless `includeRestricted` names the basis it is read on.
    */
   list(
     args?: ListDeadLettersArgs,
@@ -60,16 +61,18 @@ export interface DeadLetters {
    * marks the letter `retried`: a policy's, a scheduled command's or that of a process event that
    * follows its instance's timeout in the same transaction as what the run writes, any other
    * process's once its instance has drained what was parked, since a retry cut short there is
-   * taken up again by retrying the same letter. A scheduled command its aggregate now rejects
-   * counts as retried, as the scheduler would have settled it. Rejects with the handler's error
-   * when it fails again, and the letter stays `failed`. Rejects without running anything with
-   * `NotFoundError` when the letter, or the event or process instance it names, is missing, and
-   * with `DeadLetterNotRetriableError` when the app as it now is cannot retry it, or the person
-   * whose personal fields a scheduled command holds was forgotten since. Rejects with
+   * taken up again by retrying the same letter. A scheduled command filed under a former name, or
+   * in an older schema version, runs as the command it became, through its upcasts. A scheduled
+   * command its aggregate now rejects counts as retried, as the scheduler would have settled it.
+   * Rejects with the handler's error when it fails again, and the letter stays `failed`, as it does
+   * with `CommandAheadError` for a scheduled command newer code wrote. Rejects without running
+   * anything with `NotFoundError` when the letter, or the event or process instance it names, is
+   * missing, and with `DeadLetterNotRetriableError` when the app as it now is cannot retry it, or
+   * the person whose personal fields a scheduled command holds was forgotten since. Rejects with
    * `DeadLetterSettledError` a letter that is no longer `failed`, or that another retry or a
-   * discard settled while this one ran: a retry marked in its own transaction then writes
-   * nothing, any other process's has already handled its events. Whoever retries acts in what
-   * the run writes, the client's actor (`as`) taking the place of the one the failed run had.
+   * discard settled while this one ran: a retry marked in its own transaction then writes nothing,
+   * any other process's has already handled its events. Whoever retries acts in what the run
+   * writes, the client's actor (`as`) taking the place of the one the failed run had.
    */
   retry(id: string): Promise<DeadLetter>;
   /**
@@ -84,8 +87,9 @@ export interface DeadLetters {
 
 export interface CreateDeadLettersArgs {
   readonly storage: AppStorage;
-  // Whose lineage names the event of a letter written before a rename as it reads now.
-  readonly aggregates: Pick<AggregatesRuntime, "byName">;
+  // Whose lineages name the event or the command of a letter written before a rename as it reads
+  // now.
+  readonly aggregates: Pick<AggregatesRuntime, "byName" | "commandLineage">;
   readonly retries: DeadLetterRetry;
   readonly processes: Pick<ProcessDeadLetters, "parkedBehind" | "stillParked" | "abandon">;
   readonly clock: Clock;

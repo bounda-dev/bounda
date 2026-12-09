@@ -58,7 +58,7 @@ describe("deriveIdempotencyKey", () => {
 });
 
 describe("createReactionCommandIds", () => {
-  it("gives a retried run the same ids, counting each command type on its own", () => {
+  it("gives a retried run the same ids, counting each command lineage on its own", () => {
     const first = createReactionCommandIds("key-1");
     const retry = createReactionCommandIds("key-1");
     const ids = [first("PayOrder"), first("ArchiveOrder"), first("PayOrder")];

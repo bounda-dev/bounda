@@ -14,6 +14,11 @@ import { type ExportOutcome, MAX_ACCESS_PERSONS } from "../../modules/audit.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
 import { letterUnderCurrentName, outcomeUnderCurrentNames } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import {
+  letterCommandOf,
+  type StoredCommands,
+  scheduledCommandOf,
+} from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
@@ -71,6 +76,11 @@ export interface StreamTenantExportArgs {
    */
   readonly storage: AppStorage;
   readonly aggregates: AggregatesRuntime;
+  /**
+   * What tells a scheduled command, or its letter, that newer code scheduled, which fails the
+   * export whole.
+   */
+  readonly storedCommands: StoredCommands;
   readonly failureUnderCurrentName: (
     failure: StoredSubscriberFailure,
   ) => Promise<StoredSubscriberFailure>;
@@ -235,6 +245,7 @@ async function* mergedIds(
 export const streamTenantExport: StreamTenantExportFunction = async ({
   storage,
   aggregates: started,
+  storedCommands,
   failureUnderCurrentName,
   processes,
   readModels,
@@ -483,6 +494,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
         const keyOf = sealedKeys(storage.personalKeys);
         const restrictionsOf = restrictionsOfPage();
         return built(entries, async (entry) => {
+          await storedCommands.of(scheduledCommandOf(entry));
           const { payload, envelopes } = await openCommandPayload({
             payload: entry.command.payload,
             keys: storage.personalKeys,
@@ -538,6 +550,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
         const keyOf = sealedKeys(storage.personalKeys);
         const restrictionsOf = restrictionsOfPage();
         return built(letters, async (letter) => {
+          if (letter.kind === "scheduled") await storedCommands.of(letterCommandOf(letter));
           const {
             errorMessage: _errorMessage,
             errorStack: _errorStack,

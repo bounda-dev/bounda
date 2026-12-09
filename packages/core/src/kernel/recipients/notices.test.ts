@@ -130,7 +130,7 @@ const notices = () =>
   createRecipientNotices({
     tracer,
     recipients: runtime,
-    aggregates: { byName: {} },
+    aggregates: { byName: {}, commandLineage: new Map() },
     storage,
     config,
     clock,
@@ -510,7 +510,7 @@ describe("createRecipientNotices, superseded", () => {
     };
     const event = await append("ProcessingRestricted", { recipients: [notice("customer.mailer")] });
     const running = createRecipientNotices({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       recipients: slow,
       storage,
@@ -577,7 +577,7 @@ describe("createRecipientDelivery", () => {
       createRecipientDelivery({
         recipients: slow,
         notices: createRecipientNotices({
-          aggregates: { byName: {} },
+          aggregates: { byName: {}, commandLineage: new Map() },
           tracer,
           recipients: slow,
           storage,

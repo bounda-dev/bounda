@@ -24,7 +24,10 @@ import {
   eventually,
   orderAggregateEntry,
   orderRegistry,
+  paidOrders,
+  payOrderUpcasts,
   placeOrderKeys,
+  renamedCommandRegistry,
   retiredNote,
   retiredNoteMarks,
   retiredNoteRegistry,
@@ -1436,6 +1439,140 @@ describe("scheduled command payload", () => {
       }),
     ).rejects.toThrow("Invalid payload for scheduled command WriteNote");
     expect(await harness.storage.scheduler.list()).toEqual([]);
+  });
+});
+
+describe("a scheduled command stored by other code", () => {
+  type Harness = Awaited<ReturnType<typeof createReactiveHarness>>;
+  const schedule = (harness: Harness, type: string, payload: unknown, schemaVersion: number) =>
+    harness.storage.scheduler.schedule({
+      dedupeKey: "command:k-1",
+      command: { type, aggregateId: "o-1", payload },
+      executeAt: harness.clock.now(),
+      scheduledAt: harness.clock.now(),
+      schemaVersion,
+      context: { correlationId: "c", causationId: "c", depth: 0 },
+    });
+
+  it("runs one stored under a former name in an older version as the command it became, through its upcasts", async () => {
+    paidOrders.length = 0;
+    payOrderUpcasts.length = 0;
+    const telemetry = installFakeTelemetry();
+    const harness = await createReactiveHarness({ registry: renamedCommandRegistry });
+    await schedule(harness, "SettleOrder", { orderId: "o-1", total: 5 }, 1);
+    expect(await harness.worker.runOnce()).toBe(1);
+    telemetry.restore();
+    expect(paidOrders).toEqual([{ orderId: "o-1", amount: 5 }]);
+    expect(payOrderUpcasts).toEqual([
+      { type: "SettleOrder", aggregateId: "o-1", timestamp: "2026-01-01T00:00:00.000Z" },
+    ]);
+    expect(await harness.storage.scheduler.list()).toEqual([]);
+    expect(telemetry.spans.map(({ name }) => name)).toContain("bounda.scheduled PayOrder");
+    await schedule(harness, "PayOrder", { orderId: "o-1", amount: 7 }, 2);
+    expect(await harness.worker.runOnce()).toBe(1);
+    expect(paidOrders).toEqual([
+      { orderId: "o-1", amount: 5 },
+      { orderId: "o-1", amount: 7 },
+    ]);
+    expect(payOrderUpcasts).toHaveLength(1);
+  });
+
+  it("drops one the schema refuses in its own version, its letter as stored and its failure under the current name", async () => {
+    const telemetry = installFakeTelemetry();
+    const { logger, entries } = createRecordingLogger("omit");
+    const harness = await createReactiveHarness({ registry: renamedCommandRegistry, logger });
+    await schedule(harness, "SettleOrder", { orderId: "o-1", total: "five" }, 1);
+    expect(await harness.worker.runOnce()).toBe(1);
+    telemetry.restore();
+    expect(await harness.storage.deadLetterStore.list()).toMatchObject([
+      {
+        kind: "scheduled",
+        handler: "SettleOrder",
+        eventType: "SettleOrder",
+        aggregateType: "order",
+        errorCode: "VALIDATION_FAILED",
+        payload: { orderId: "o-1", total: "five" },
+        schemaVersion: 1,
+        scheduledAt: "2026-01-01T00:00:00.000Z",
+      },
+    ]);
+    const stream = await harness.storage.eventStore.load({
+      aggregateType: "order",
+      aggregateId: "o-1",
+    });
+    expect(stream.events.map(({ type, payload }) => [type, payload])).toEqual([
+      [
+        SCHEDULED_COMMAND_FAILED_EVENT,
+        expect.objectContaining({ commandType: "PayOrder", errorCode: "VALIDATION_FAILED" }),
+      ],
+    ]);
+    expect(telemetry.counts).toContainEqual(
+      expect.objectContaining({
+        metric: METRICS.deadLetters,
+        attributes: expect.objectContaining({ [ATTRIBUTES.handler]: "PayOrder" }),
+      }),
+    );
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        message: "scheduled command dropped",
+        fields: expect.objectContaining({ command: "PayOrder" }),
+      }),
+    );
+  });
+
+  it("waits, spending no attempt and filing no letter, for one in a version past its own or under a name newer code recorded", async () => {
+    const { logger, entries } = createRecordingLogger("omit");
+    const harness = await createReactiveHarness({ registry: renamedCommandRegistry, logger });
+    const waited = async (type: string, schemaVersion: number) => {
+      await schedule(harness, type, { orderId: "o-1", amount: 5 }, schemaVersion);
+      const at = harness.clock.now().getTime();
+      expect(await harness.worker.runOnce()).toBe(1);
+      const [entry] = await harness.storage.scheduler.list();
+      expect(entry).toMatchObject({ attempts: 0, command: { type }, schemaVersion });
+      expect(new Date(entry?.executeAt ?? 0).getTime()).toBe(
+        at + harness.config.runtime.dispatcher.backoff.baseDelayMs,
+      );
+      await harness.storage.scheduler.cancel("command:k-1");
+    };
+    await waited("PayOrder", 3);
+    // Renamed by newer code, or added by it after this code started.
+    await harness.storage.eventStore.recordLineage({
+      names: [
+        {
+          kind: "command",
+          scope: "",
+          name: "ChargeOrder",
+          identity: "SettleOrder",
+          role: "current",
+        },
+        {
+          kind: "command",
+          scope: "",
+          name: "ArchiveOrder",
+          identity: "ArchiveOrder",
+          role: "current",
+        },
+      ],
+    });
+    await waited("ChargeOrder", 1);
+    await waited("ArchiveOrder", 1);
+    expect(await harness.storage.deadLetterStore.count()).toBe(0);
+    expect(entries.map(({ fields }) => fields)).toEqual(
+      ["PayOrder", "ChargeOrder", "ArchiveOrder"].map((command) =>
+        expect.objectContaining({
+          command,
+          errorName: "CommandAheadError",
+          errorCode: "SCHEMA_AHEAD",
+        }),
+      ),
+    );
+    // A name the store never recorded is no command of any code: one removed before it did.
+    await schedule(harness, "RefundOrder", { orderId: "o-1" }, 1);
+    expect(await harness.worker.runOnce()).toBe(1);
+    expect(await harness.storage.scheduler.list()).toEqual([]);
+    expect(await harness.storage.deadLetterStore.list()).toMatchObject([
+      { handler: "RefundOrder", aggregateType: "", errorCode: "NOT_FOUND", errorType: "terminal" },
+    ]);
   });
 });
 

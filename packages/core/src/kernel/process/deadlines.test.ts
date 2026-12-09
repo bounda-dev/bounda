@@ -572,7 +572,7 @@ describe("process deadlines", () => {
 
     reminding = "ok";
     const deadLetters = createDeadLetters({
-      aggregates: { byName: {} },
+      aggregates: { byName: {}, commandLineage: new Map() },
       tracer,
       recordAccess: unrecordedAccess,
       storage: harness.storage,

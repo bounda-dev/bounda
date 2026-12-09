@@ -8,8 +8,8 @@ import {
 } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
-import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { CommandPipeline } from "../command/pipeline.ts";
+import { letterCommandOf, type StoredCommands, upcastCommand } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { openCommandPayload } from "../personal-data/commands.ts";
 import type { PoliciesRuntime } from "../policy/build-policies.ts";
@@ -37,7 +37,11 @@ export interface DeadLetterRetry {
 export interface CreateDeadLetterRetryArgs {
   readonly storage: AppStorage;
   readonly pipeline: CommandPipeline;
-  readonly aggregates: AggregatesRuntime;
+  /**
+   * What a scheduled command's letter filed under a former name, or in an older schema version,
+   * runs as.
+   */
+  readonly storedCommands: StoredCommands;
   readonly policies: PoliciesRuntime;
   readonly policyExecutor: PolicyExecutor;
   readonly processes: ProcessDeadLetters;
@@ -157,7 +161,7 @@ export const createRecipientLetterRetry: CreateRecipientLetterRetryFunction = ({
 export const createDeadLetterRetry: CreateDeadLetterRetryFunction = ({
   storage,
   pipeline,
-  aggregates,
+  storedCommands,
   policies,
   policyExecutor,
   processes,
@@ -204,7 +208,9 @@ export const createDeadLetterRetry: CreateDeadLetterRetryFunction = ({
     letter: StoredDeadLetter,
     actor: string | undefined,
   ): Promise<void> => {
-    if (aggregates.commandsByType[letter.eventType] === undefined) {
+    const stored = letterCommandOf(letter);
+    const of = await storedCommands.of(stored);
+    if (of === undefined) {
       throw runtimeText(
         new DeadLetterNotRetriableError(
           `Command "${letter.eventType}" is no longer in the registry`,
@@ -226,8 +232,8 @@ export const createDeadLetterRetry: CreateDeadLetterRetryFunction = ({
     await settled(letter, async (unit) => {
       unit.read(letter.persons ?? []);
       await pipeline.dispatchUnattended({
-        type: letter.eventType,
-        payload,
+        type: of.command.type,
+        payload: upcastCommand({ of, stored, payload }),
         opened,
         context,
         within: unit,

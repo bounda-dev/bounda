@@ -62,6 +62,7 @@ import { createTenantLiveness } from "./app/tenant-liveness.ts";
 import { createTenantOperations } from "./app/tenant-operations.ts";
 import { createThaw } from "./app/thaw.ts";
 import { watchedApp } from "./app/witnessed.ts";
+import { createStoredCommands } from "./command/stored-commands.ts";
 import type { DeadLetters } from "./dead-letters/dead-letters.ts";
 import { createRestrictedRetries } from "./dead-letters/restricted.ts";
 import {
@@ -1014,6 +1015,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // What every start recorded the event types to mark, which a retired type, or a field no longer
     // marked, still holds sealed: read before what needs keys and a ledger is decided.
     const aggregates = withStoredMarks(lineage.aggregates, await adapted.eventStore.marksOf());
+    // What the store recorded at the start tells a command newer code added since from one removed.
+    const storedCommands = createStoredCommands({
+      aggregates,
+      eventStore: adapted.eventStore,
+      started: storedLineageNames,
+    });
     const marksPersonal =
       marksPersonalFields({ aggregates, processes: processDefinitions }) ||
       readModelsMarkPersonal(registry);
@@ -1438,6 +1445,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       written,
       pipeline,
       aggregates,
+      storedCommands,
       policies,
       policyExecutor,
       processRunner: processes,
@@ -1690,6 +1698,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       storage,
       paused: fences.frozen,
       aggregates,
+      storedCommands,
       pipeline,
       processes,
       delayedPolicies: createDelayedPolicies({
@@ -1906,6 +1915,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         opened: adapted,
         readModels,
         aggregates,
+        storedCommands,
         processes: processDefinitions,
         sealing,
         failureUnderCurrentName: failureNames,

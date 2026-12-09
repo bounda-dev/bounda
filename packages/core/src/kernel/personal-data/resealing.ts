@@ -97,7 +97,7 @@ const fingerprintOf = (
       }
     }
     for (const command of Object.values(aggregate.commands)) {
-      add(entryOf(`command:${aggregate.name}.${command.type}`, command.personal));
+      add(entryOf(`command:${aggregate.name}.${command.identity}`, command.personal));
     }
   }
   for (const process of processes.all) {
