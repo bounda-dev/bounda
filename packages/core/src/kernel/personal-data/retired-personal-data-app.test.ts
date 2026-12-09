@@ -251,6 +251,34 @@ const start = async (at: Deployment, registry: Registry, { through, now }: Start
   return { app, db: sqlite.db, stop, clock };
 };
 
+// An intention whose commit never happened, which only the store can tell applies or not: what
+// makes the prune of the forget ledger open the store.
+const lostIntention = async (at: Deployment) => {
+  const ledger = await at.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
+  await ledger.append([
+    {
+      personId: "ana",
+      categories: null,
+      eventId: "redaction-lost",
+      forgottenAt: START.toISOString(),
+      reason: "requested",
+      committed: false,
+      redaction: {
+        events: [
+          {
+            id: "lost",
+            aggregateType: "conversation",
+            aggregateId: "c-1",
+            type: "MessagePosted",
+            fields: ["body"],
+          },
+        ],
+      },
+    },
+  ]);
+  return ledger;
+};
+
 // A periodic round of the app's reconciliation, and of its prune: past a retry the start left, a
 // round after it.
 const periodicRound = async ({ app, clock }: Awaited<ReturnType<typeof start>>): Promise<void> => {
@@ -704,29 +732,7 @@ describe("a retired event type's personal data", () => {
   it("lets the prune of the forget ledger read the store with the type retired, which it refuses with the module deleted, naming the type", async () => {
     const at = deployment();
     await writeHistory(at);
-    // An intention whose commit never happened, which only the store can tell applies or not.
-    const ledger = await at.ledger.createForgetLedger({ tenant: DEFAULT_TENANT });
-    await ledger.append([
-      {
-        personId: "ana",
-        categories: null,
-        eventId: "redaction-lost",
-        forgottenAt: START.toISOString(),
-        reason: "requested",
-        committed: false,
-        redaction: {
-          events: [
-            {
-              id: "lost",
-              aggregateType: "conversation",
-              aggregateId: "c-1",
-              type: "MessagePosted",
-              fields: ["body"],
-            },
-          ],
-        },
-      },
-    ]);
+    const ledger = await lostIntention(at);
     const prune = (registry: Registry) => pruneWith(at, registry);
     const refused = prune(dropped);
     await expect(refused).rejects.toThrow(ConfigurationError);
@@ -737,13 +743,26 @@ describe("a retired event type's personal data", () => {
     expect(await ledger.read({ limit: 100 })).toEqual([]);
   });
 
+  it("refuses the type back under its own name once a start retired it, in the prune of the forget ledger as at the start", async () => {
+    const at = deployment();
+    await writeHistory(at);
+    await (await start(at, retired)).stop();
+    await lostIntention(at);
+    const unretired =
+      'conversation.MessagePosted: "MessagePosted" was retired, so no event takes its name again: give the event another, with "MessagePosted" in its formerly if it reads the events retired under it';
+    await expect(pruneWith(at, before)).rejects.toThrow(unretired);
+    await expect(start(at, before)).rejects.toThrow(unretired);
+    await expect(pruneWith(at, retired)).resolves.toMatchObject({ unapplied: false });
+  });
+
   it("is redacted again when an instance not yet upgraded writes an old value after the redaction", async () => {
     const at = deployment();
     await writeHistory(at);
+    // Started before the upgrade, which it could not start after.
+    const old = await start(at, before);
     const upgraded = await start(at, retired);
     const [message] = await messages(upgraded.app);
     await upgraded.app.redact("ana", { events: [targetOf(message, ["body"])] } as never);
-    const old = await start(at, before);
     await send(old.app, "postMessage", {
       conversationId: "c-1",
       authorId: "ana",

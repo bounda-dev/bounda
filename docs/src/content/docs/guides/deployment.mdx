@@ -285,9 +285,13 @@ event types tells each instance which events it can read
   with a `ConfigurationError` naming each kind it cannot read.
 - A deploy that [renames an event type](/guides/changing-events/#renaming-an-event-type) rolls
   the same way: an instance of the previous code meets an event written under the new name as one
-  of a type newer code wrote, `SCHEMA_AHEAD`, since it cannot know the type was renamed, and its
-  restart is refused. The new code reads what instances of the previous code still write under the
-  old name, and a backup from before the rename restores as it is.
+  of a type newer code wrote, `SCHEMA_AHEAD`, since it cannot know the type was renamed. Its
+  restart is refused once an instance of the new code has started, which records the rename,
+  whether or not it wrote anything, and so after a deploy that retires or merges a type
+  ([what a start refuses](/guides/changing-events/#what-a-start-refuses)); one that only adds an
+  event, reorders a `formerly` or renames an event back leaves it be. The new code reads what
+  instances of the previous code still write under the old name, and a backup from before the
+  rename restores as it is.
 - A deploy that adds a personal-data category rolls the same way: an instance of the previous code
   never forgets keys the new code gave in it, refusing a forget with `SCHEMA_AHEAD` and holding
   its reactions and retention until the new code runs
@@ -315,6 +319,9 @@ any release that migrates ([schema](#schema)). The migration adds `bounda_event_
 `bounda_event_types` which kinds of event opened a stream, from each event at version 1 of its
 stream and each first one there the runtime did not write after only its own, and names in each
 process's dead letter the instance it failed in, from the `ProcessFailed` that names the letter.
+It adds `bounda_lineage_names` empty: the first start records every event's names as its code
+declares them, each lineage under the identity it had, the first name of its `formerly`, so no
+remembered answer is erased and no walk runs again.
 Then, before the first deploy that retires anything:
 
 - **Start once with every module.** Since a retired type is sealed by the marks a start recorded,

@@ -57,6 +57,7 @@ describe("personOfEventNow", () => {
     const unread = {
       marksOf: () => Promise.reject(new Error("read")),
       types: () => Promise.reject(new Error("read")),
+      lineageNames: () => Promise.reject(new Error("read")),
     };
     const of = (event: typeof retiredNote) =>
       personOfEventNow({ eventStore: unread, aggregates: started, event });

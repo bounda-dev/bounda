@@ -5,6 +5,7 @@ export const DOCUMENTED_TABLES: readonly string[] = [
   "events",
   "event_types",
   "event_marks",
+  "lineage_names",
   "checkpoints",
   "inbox",
   "scheduled_commands",

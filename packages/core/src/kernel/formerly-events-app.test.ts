@@ -723,6 +723,20 @@ describe.each([
     );
   });
 
+  it("refuses code from before the rename once this one started, before it wrote anything, as a rebuild without the app does", async () => {
+    const store = storeOf();
+    await written(store);
+    await stopped(start(store, after));
+    const refused = new ConfigurationError(
+      'The store holds events this code does not account for:\n- order.OrderCreated: it takes "OrderCreated", which the store holds as a name of the event "OrderPlaced", which this code does not declare: if OrderCreated is that event renamed back, list "OrderPlaced" in its formerly; if it is a new event, give it a name the store never held; if this code is older than the rename, deploy the newer code: roll forward, never back',
+    );
+    await expect(start(store, before)).rejects.toThrow(refused);
+    const config = { storage: store.open(), runtime: runtime(store) };
+    await expect(rebuildReadModel({ registry: before, config, name: "orders" })).rejects.toThrow(
+      refused,
+    );
+  });
+
   it("starts on a copy taken before the rename, as a restore brings it back", async () => {
     const store = storeOf();
     if (store.copy === null) return;
@@ -807,5 +821,216 @@ describe.each([
     await expect(start(store, afterMerge(undefined, { project: settled }))).rejects.toThrow(
       `readModels.settlements.projections.order.orderSettled: "OrderSettled" was merged into "OrderPaid" in the aggregate "order", so a projection named after it would project every OrderPaid, not only those stored as OrderSettled; fold it into the read model's projection of OrderPaid, if there is one, or make it tell them apart by the payload and export "on" naming "OrderPaid"`,
     );
+  });
+});
+
+// An order aggregate whose events, by key, fold as they are, with `upcasts` by event key and the
+// keys it retired, and nothing that reacts: what a start records the lineages of.
+const lineageApp = ({
+  events = [],
+  retired = [],
+  upcasts = {},
+}: {
+  readonly events?: readonly string[];
+  readonly retired?: readonly string[];
+  readonly upcasts?: Readonly<Record<string, object>>;
+}): Registry =>
+  stamped({
+    aggregates: {
+      order: {
+        state: { initialState: { status: "new", total: 0 } },
+        stateFingerprint: "lineage",
+        events: Object.fromEntries(events.map((key) => [key, orderPaid])),
+        retired: Object.fromEntries(retired.map((key) => [key, { retired: true }])),
+        upcasts,
+        commands: {},
+        policies: {},
+        processes: {},
+      },
+    },
+    readModels: {},
+  } as unknown as Registry);
+
+// The names of the order's lineages the store recorded, `OrderPlaced:OrderCreated:current`.
+const lineageNamesOf = async (store: Store): Promise<readonly string[]> =>
+  (await (await store.open().createStorage()).eventStore.lineageNames())
+    .filter(({ scope }) => scope === "order")
+    .map(({ name, identity, role }) => `${name}:${identity}:${role}`)
+    .sort();
+
+// The store, with every recording of lineage names kept in `recorded`.
+const recording = (store: Store, recorded: unknown[]): Store => ({
+  ...store,
+  open: () => {
+    const adapter = store.open();
+    return {
+      ...adapter,
+      createStorage: async () => {
+        const storage = await adapter.createStorage();
+        return {
+          ...storage,
+          eventStore: {
+            ...storage.eventStore,
+            recordLineage: (args) => {
+              recorded.push(args);
+              return storage.eventStore.recordLineage(args);
+            },
+          },
+        };
+      },
+    };
+  },
+});
+
+const stopped = async (started: Promise<{ readonly app: BoundaApp<Registry> }>) =>
+  (await started).app.stop();
+
+describe.each([
+  ["memory", inMemory],
+  ["SQLite file", onFile],
+])("the lineages of an app's event types, on %s", (_name, storeOf) => {
+  const created = lineageApp({ events: ["orderCreated"] });
+  const placed = lineageApp({
+    events: ["orderPlaced"],
+    upcasts: { orderPlaced: { formerly: ["OrderCreated"] } },
+  });
+
+  it("records the names of each lineage at a start that changes them, and nothing at one that changes none", async () => {
+    const recorded: unknown[] = [];
+    const store = recording(storeOf(), recorded);
+    await stopped(start(store, created));
+    expect(await lineageNamesOf(store)).toEqual(["OrderCreated:OrderCreated:current"]);
+    await stopped(start(store, placed));
+    expect(await lineageNamesOf(store)).toEqual([
+      "OrderCreated:OrderCreated:former",
+      "OrderPlaced:OrderCreated:current",
+    ]);
+    expect(recorded).toHaveLength(2);
+    await stopped(start(store, placed));
+    expect(recorded).toHaveLength(2);
+  });
+
+  it("refuses a new event under a name another took in formerly, kept apart or deleted, as code from before the rename, and starts the rename back that lists the name it leaves, and the code before it again", async () => {
+    const store = storeOf();
+    await stopped(start(store, created));
+    await stopped(start(store, placed));
+    await expect(
+      start(store, lineageApp({ events: ["orderPlaced", "orderCreated"] })),
+    ).rejects.toThrow(
+      'order.OrderCreated, order.OrderPlaced: the store holds "OrderCreated" and "OrderPlaced" as names of one event, so two events cannot take them: keep each in formerly or merged of one event, and give a new event a name the store never held; if this code is older than a rename or a merge of them, deploy the newer code: roll forward, never back',
+    );
+    await expect(start(store, created)).rejects.toThrow(
+      'order.OrderCreated: it takes "OrderCreated", which the store holds as a name of the event "OrderPlaced", which this code does not declare: if OrderCreated is that event renamed back, list "OrderPlaced" in its formerly; if it is a new event, give it a name the store never held; if this code is older than the rename, deploy the newer code: roll forward, never back',
+    );
+    await stopped(
+      start(
+        store,
+        lineageApp({
+          events: ["orderCreated"],
+          upcasts: { orderCreated: { formerly: ["OrderPlaced"] } },
+        }),
+      ),
+    );
+    expect(await lineageNamesOf(store)).toEqual([
+      "OrderCreated:OrderCreated:current",
+      "OrderPlaced:OrderCreated:former",
+    ]);
+    await stopped(start(store, placed));
+    expect(await lineageNamesOf(store)).toEqual([
+      "OrderCreated:OrderCreated:former",
+      "OrderPlaced:OrderCreated:current",
+    ]);
+  });
+
+  it("refuses a retired type back under its own name, and takes it back under another, then under its own by a rename back", async () => {
+    const store = storeOf();
+    const noted = lineageApp({ events: ["orderNoted"] });
+    await stopped(start(store, noted));
+    await stopped(start(store, lineageApp({ retired: ["orderNoted"] })));
+    await expect(start(store, noted)).rejects.toThrow(
+      'order.OrderNoted: "OrderNoted" was retired, so no event takes its name again: give the event another, with "OrderNoted" in its formerly if it reads the events retired under it',
+    );
+    await stopped(
+      start(
+        store,
+        lineageApp({
+          events: ["orderRemarked"],
+          upcasts: { orderRemarked: { formerly: ["OrderNoted"] } },
+        }),
+      ),
+    );
+    expect(await lineageNamesOf(store)).toEqual([
+      "OrderNoted:OrderNoted:former",
+      "OrderRemarked:OrderNoted:current",
+    ]);
+    await stopped(
+      start(
+        store,
+        lineageApp({
+          events: ["orderNoted"],
+          upcasts: { orderNoted: { formerly: ["OrderRemarked"] } },
+        }),
+      ),
+    );
+    expect(await lineageNamesOf(store)).toEqual([
+      "OrderNoted:OrderNoted:current",
+      "OrderRemarked:OrderNoted:former",
+    ]);
+  });
+
+  it("refuses a merged type back as a type of its own or in formerly, and a former name in merged", async () => {
+    const store = storeOf();
+    const both = lineageApp({ events: ["orderPaid", "orderSettled"] });
+    await stopped(start(store, both));
+    await stopped(
+      start(
+        store,
+        lineageApp({ events: ["orderPaid"], upcasts: { orderPaid: { merged: ["OrderSettled"] } } }),
+      ),
+    );
+    expect(await lineageNamesOf(store)).toEqual([
+      "OrderPaid:OrderPaid:current",
+      "OrderSettled:OrderPaid:merged",
+    ]);
+    await expect(start(store, both)).rejects.toThrow(
+      'order.OrderPaid, order.OrderSettled: the store holds "OrderPaid" and "OrderSettled" as names of one event',
+    );
+    await expect(
+      start(
+        store,
+        lineageApp({
+          events: ["orderPaid"],
+          upcasts: { orderPaid: { formerly: ["OrderSettled"] } },
+        }),
+      ),
+    ).rejects.toThrow(
+      `order.OrderPaid: the store holds "OrderSettled" as merged into "OrderPaid", so it stays in merged: list it there, never in formerly nor as an event's name`,
+    );
+    const renamed = storeOf();
+    await stopped(start(renamed, created));
+    await stopped(start(renamed, placed));
+    await expect(
+      start(
+        renamed,
+        lineageApp({
+          events: ["orderPlaced"],
+          upcasts: { orderPlaced: { merged: ["OrderCreated"] } },
+        }),
+      ),
+    ).rejects.toThrow(
+      'order.OrderPlaced: the store holds "OrderCreated" as a name of this event itself, not of one merged into it: list it in formerly, not in merged',
+    );
+  });
+
+  it("starts code from before an event was added again", async () => {
+    const store = storeOf();
+    const { app: older } = await start(store, created);
+    await stopped(start(store, lineageApp({ events: ["orderCreated", "orderPaid"] })));
+    await older.stop();
+    await stopped(start(store, created));
+    expect(await lineageNamesOf(store)).toEqual([
+      "OrderCreated:OrderCreated:current",
+      "OrderPaid:OrderPaid:current",
+    ]);
   });
 });

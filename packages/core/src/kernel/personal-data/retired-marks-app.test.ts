@@ -39,7 +39,19 @@ const START = new Date("2026-03-01T00:00:00.000Z");
 // invoice of the agent who took it, the note's field dropped from its schema by an upcast that keeps
 // it, or the note's type retired. The email is always marked, so every note names its customer, or
 // its agent.
-type Deploy = "clear" | "default" | "invoices" | "agent" | "dropped" | "retired";
+// `earlier` knows nothing of notes, as an app before them. `back` takes `NoteTaken` back as
+// `NoteKept`, with it in its `formerly`, marking the note as `default` does, and `backRetired`
+// retires `NoteKept`; neither takes notes.
+type Deploy =
+  | "earlier"
+  | "clear"
+  | "default"
+  | "invoices"
+  | "agent"
+  | "dropped"
+  | "retired"
+  | "back"
+  | "backRetired";
 
 const personalData = {
   automatedDecisions: {},
@@ -95,7 +107,7 @@ const noteOfDeploy = ({ z, personal, person, notPersonal }: EventPayloadArgs, de
       agentId: person(z.string()),
       note: personal(z.string(), { category: "invoices" as never }),
     };
-  if (deploy === "default") return { note: personal(z.string()) };
+  if (deploy === "default" || deploy === "back") return { note: personal(z.string()) };
   if (deploy === "invoices")
     return { note: personal(z.string(), { category: "invoices" as never }) };
   return {};
@@ -129,6 +141,25 @@ const personalDataOf = (invoices: Invoices) =>
         },
       };
 
+// The deploys whose code has a module that takes notes.
+const NOTE_TAKERS: ReadonlySet<Deploy> = new Set([
+  "clear",
+  "default",
+  "invoices",
+  "agent",
+  "dropped",
+]);
+
+const upcastsOf = (deploy: Deploy) => {
+  if (deploy === "dropped") {
+    return { upcasts: { noteTaken: { upcasts: [(payload: object) => ({ ...payload })] } } };
+  }
+  if (deploy === "back" || deploy === "backRetired") {
+    return { upcasts: { noteKept: { formerly: ["NoteTaken"] } } };
+  }
+  return {};
+};
+
 // `ReminderSent` never had a module, and is retired in every deploy: only a store written past the
 // runtime holds one.
 const registryOf = (deploy: Deploy, invoices: Invoices = "declared"): Registry =>
@@ -143,16 +174,19 @@ const registryOf = (deploy: Deploy, invoices: Invoices = "declared"): Registry =
               z.object({ name: notPersonal(z.string()) }),
             evolve: same,
           },
-          ...(deploy === "retired" ? {} : { noteTaken: noteTaken(deploy) }),
+          ...(NOTE_TAKERS.has(deploy) ? { noteTaken: noteTaken(deploy) } : {}),
+          ...(deploy === "back" ? { noteKept: noteTaken(deploy) } : {}),
         },
         retired: {
           reminderSent: { retired: true },
           ...(deploy === "retired" ? { noteTaken: { retired: true } } : {}),
+          ...(deploy === "backRetired" ? { noteKept: { retired: true } } : {}),
         },
-        ...(deploy === "dropped"
-          ? { upcasts: { noteTaken: { upcasts: [(payload: object) => ({ ...payload })] } } }
-          : {}),
-        commands: { registerCustomer, ...(deploy === "retired" ? {} : { takeNote }) },
+        ...upcastsOf(deploy),
+        commands: {
+          registerCustomer,
+          ...(NOTE_TAKERS.has(deploy) ? { takeNote } : {}),
+        },
         policies: {},
         processes: {},
       },
@@ -223,6 +257,12 @@ const setsOf = async (adapter: Adapter, type = "NoteTaken") =>
   (await (await storageOf(adapter)).eventStore.marksOf({ aggregateType: "customer", type })).map(
     ({ marks }) => marks,
   );
+
+// The names of the customer's lineages the store recorded, `NoteTaken:current`.
+const lineageOf = async (adapter: Adapter): Promise<readonly string[]> =>
+  (await (await storageOf(adapter)).eventStore.lineageNames())
+    .map(({ name, role }) => `${name}:${role}`)
+    .sort();
 
 const notes = async (adapter: Adapter): Promise<readonly StoredEvent[]> =>
   (await (await storageOf(adapter)).eventStore.readAll({ afterPosition: 0, limit: 100 })).filter(
@@ -632,7 +672,7 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
   it("refuses to retire a type whose module only a start on the frozen tenant ran, saying so, until that instance's first pass since the thaw records its marks", async () => {
     const adapter = adapterOf();
     // Events an earlier Bounda wrote, which recorded no marks.
-    const first = await start(adapter, "retired");
+    const first = await start(adapter, "earlier");
     await (await storageOf(adapter)).eventStore.append({
       aggregateType: "customer",
       aggregateId: "c-1",
@@ -656,10 +696,79 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
     await expect(refused).rejects.toThrow(
       "customer.NoteTaken is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with its module on the frozen tenant run that pass, or deploy once with its module on a tenant that is not frozen, then retire it",
     );
+    // Nor its lineage, which that pass records with them.
+    expect(await lineageOf(adapter)).toEqual([
+      "CustomerRegistered:current",
+      "ReminderSent:retired",
+    ]);
     await frozen.app.runUntilIdle();
     expect(await setsOf(adapter)).toEqual([asDefault]);
+    expect(await lineageOf(adapter)).toEqual([
+      "CustomerRegistered:current",
+      "NoteTaken:current",
+      "ReminderSent:retired",
+    ]);
     await (await start(adapter, "retired")).stop();
     await frozen.stop();
+  });
+
+  it("keeps a retirement a start recorded after the thaw over the lineage the frozen start of the code before it left for its pass, which warns and records none", async () => {
+    const adapter = adapterOf();
+    const first = await start(adapter, "earlier");
+    await first.app.freezeTenant(DEFAULT_TENANT);
+    await first.stop();
+    const warnings: string[] = [];
+    const frozen = await start(adapter, "default", undefined, {
+      logger: { ...silentLogger, warn: (message) => warnings.push(message) },
+    });
+    await frozen.app.unfreezeTenant(DEFAULT_TENANT);
+    await (await start(adapter, "retired")).stop();
+
+    await frozen.app.runUntilIdle();
+    expect(await lineageOf(adapter)).toEqual([
+      "CustomerRegistered:current",
+      "NoteTaken:retired",
+      "ReminderSent:retired",
+    ]);
+    expect(warnings).toEqual([
+      "the event lineages recorded since this instance started refuse its code, which records none of its own: deploy the newer code",
+    ]);
+    await expect(start(adapter, "default")).rejects.toThrow(
+      'customer.NoteTaken: "NoteTaken" was retired, so no event takes its name again',
+    );
+    await frozen.stop();
+  });
+
+  it("tells to take a type a start recorded retired back under another name when no start recorded its marks, which starts, seals what was left in the clear and retires under that name", async () => {
+    const adapter = adapterOf();
+    const first = await start(adapter, "earlier");
+    await first.app.freezeTenant(DEFAULT_TENANT);
+    await first.stop();
+    const frozen = await start(adapter, "clear");
+    await frozen.app.unfreezeTenant(DEFAULT_TENANT);
+    await (await start(adapter, "retired")).stop();
+    // The instance of the code before the retirement writes a note, and stops before the first pass
+    // since the thaw would record its marks.
+    await note(frozen.app, "c-1", "call after five");
+    await frozen.stop();
+    expect(await setsOf(adapter)).toEqual([]);
+    expect(await lineageOf(adapter)).toContain("NoteTaken:retired");
+
+    await expect(start(adapter, "retired")).rejects.toThrow(
+      'The store holds events of retired types this code cannot seal:\n- customer.NoteTaken is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance\'s first pass since. Let an instance that started with its module on the frozen tenant run that pass, or take it back for one deploy under another name, with "NoteTaken" in its formerly, on a tenant that is not frozen, then retire it under that name: a start recorded "NoteTaken" retired, so no event takes its name again',
+    );
+    const back = await start(adapter, "back");
+    await back.app.runUntilIdle();
+    await back.stop();
+    const { app } = await start(adapter, "backRetired");
+    await app.runUntilIdle();
+    expect(categoryOf(noteOf((await notes(adapter))[0]) as never)).toBe("default");
+    expect(await lineageOf(adapter)).toEqual([
+      "CustomerRegistered:current",
+      "NoteKept:retired",
+      "NoteTaken:former",
+      "ReminderSent:retired",
+    ]);
   });
 
   it("records nothing on a forgotten tenant, nor refuses a retired type there that no start recorded marks for, at start or listing what is stranded", async () => {
@@ -683,10 +792,13 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
     await first.app.forgetTenant(DEFAULT_TENANT, { despiteLegalObligations: true });
     await first.stop();
     const before = await (await storageOf(adapter)).eventStore.marksOf();
+    const lineage = await lineageOf(adapter);
 
     await (await start(adapter, "invoices")).stop();
     await (await start(adapter, "retired")).stop();
     expect(await (await storageOf(adapter)).eventStore.marksOf()).toEqual(before);
+    expect(await lineageOf(adapter)).toEqual(lineage);
+    expect(lineage).toContain("NoteTaken:current");
     await expect(
       listStrandedForgetLedgerEntries({
         registry: registryOf("retired"),
@@ -852,6 +964,12 @@ const unsettledNote = [
   `- customer.NoteTaken is retired, but its recorded marks give "note" different categories (default, invoices), some of its events may hold it in the clear, and no backfill walk has sealed every value of it under one of them: deploy once with its module declaring note, optional and marked in the category to keep, let the backfill catch up, then retire it`,
 ].join("\n");
 
+// Once a start recorded the type retired.
+const unsettledRetiredNote = [
+  "The store holds events of retired types this code cannot seal:",
+  `- customer.NoteTaken is retired, but its recorded marks give "note" different categories (default, invoices), some of its events may hold it in the clear, and no backfill walk has sealed every value of it under one of them: take it back for one deploy under another name, with "NoteTaken" in its formerly, declaring note, optional and marked in the category to keep, let the backfill catch up, then retire it under that name: a start recorded "NoteTaken" retired, so no event takes its name again`,
+].join("\n");
+
 describe.each(adapters)(
   "retiring a type whose recorded marks give a field different categories, on %s",
   (_name, adapterOf) => {
@@ -966,12 +1084,15 @@ describe.each(adapters)(
         ...silentLogger,
         error: (message, fields) => errors.push([message, fields]),
       };
+      // Code that marks no note, started before the retirement, which it could not start after.
+      const other = await start(adapter, "clear", clock);
       const retired = await start(adapter, "retired", clock, { logger });
 
       // It walks nothing for longer than its lease and a follow interval, while code that marks no
       // note catches up alone.
       clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
-      await deploy("clear", walked);
+      await walked(other.app);
+      await other.stop();
       expect(await sealedLast(adapter)).toEqual([false, false, true]);
 
       await retired.app.runUntilIdle();
@@ -993,9 +1114,9 @@ describe.each(adapters)(
             },
           ],
         } as never),
-      ).rejects.toThrow(unsettledNote);
-      await expect(exported(retired.app, "c-3")).rejects.toThrow(unsettledNote);
-      await expect(start(adapter, "retired", clock)).rejects.toThrow(unsettledNote);
+      ).rejects.toThrow(unsettledRetiredNote);
+      await expect(exported(retired.app, "c-3")).rejects.toThrow(unsettledRetiredNote);
+      await expect(start(adapter, "retired", clock)).rejects.toThrow(unsettledRetiredNote);
     });
 
     it("refuses a redaction of a value left in the clear that the marks its transaction reads no longer mark for the person, though those it was checked against did", async () => {

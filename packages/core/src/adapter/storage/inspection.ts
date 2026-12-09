@@ -8,6 +8,7 @@ export type InspectedStore =
   | "events"
   | "eventTypes"
   | "eventMarks"
+  | "lineageNames"
   | "checkpoints"
   | "inbox"
   | "deadLetters"
@@ -43,6 +44,7 @@ export const STORAGE_STORES: readonly Exclude<InspectedStore, "readModel">[] = [
   "events",
   "eventTypes",
   "eventMarks",
+  "lineageNames",
   "checkpoints",
   "inbox",
   "deadLetters",

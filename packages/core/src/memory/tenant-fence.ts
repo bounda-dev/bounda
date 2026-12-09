@@ -13,6 +13,7 @@ export const FENCED_WRITES = {
     "reseal",
     "recordMarks",
     "recordSealed",
+    "recordLineage",
     "reserve",
     "release",
   ],

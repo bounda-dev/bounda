@@ -371,6 +371,40 @@ describe("restoring a copy of a SQLite database in place", { timeout: ON_DISK_TI
     await restored.close();
   });
 
+  it("keeps the names of lineages a copy holds, and adds their table, empty, to a copy taken before it", async () => {
+    const name = {
+      kind: "event",
+      scope: "order",
+      name: "OrderPlaced",
+      identity: "OrderCreated",
+      role: "former",
+    } as const;
+    const copy = fresh("copy");
+    const source = open(copy);
+    const stores = await source.adapter.createStorage();
+    await stores.eventStore.recordLineage({ names: [name] });
+    await stores.close();
+    const live = open(fresh("live"));
+    await (await live.adapter.createStorage()).close();
+    await live.adapter.restore?.({ copy });
+    const restored = await live.adapter.createStorage();
+    expect(await restored.eventStore.lineageNames()).toEqual([name]);
+    await restored.close();
+    // As a Bounda from before the names of lineages left it.
+    source.db.exec(
+      `DROP TABLE "${storageTableNameFor({ prefix: DEFAULT_TABLE_PREFIX, table: "lineageNames" })}"`,
+    );
+    source.db.exec(
+      `DELETE FROM ${schemaMigrationsTableFor(DEFAULT_TABLE_PREFIX)} WHERE "scope" = 'storage' AND "version" >= 17`,
+    );
+    await live.adapter.restore?.({ copy });
+    const older = await live.adapter.createStorage();
+    expect(await older.eventStore.lineageNames()).toEqual([]);
+    await older.eventStore.recordLineage({ names: [name] });
+    expect(await older.eventStore.lineageNames()).toEqual([name]);
+    await older.close();
+  });
+
   it("refuses a copy a newer version migrated, a copy of another tenant's, and none at all, changing nothing", async () => {
     const live = await seeded(fresh("live"), 5);
     const before = rowsOf(live.db, "SELECT * FROM notes ORDER BY id");

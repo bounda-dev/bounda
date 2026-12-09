@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
+import type {
+  LineageName,
+  LineageRole,
+  StoredEventTypeMarks,
+} from "../../adapter/storage/event-store.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
@@ -36,6 +40,23 @@ const aggregates = buildAggregates({
 });
 
 const PROCESS = processAggregateType("order.payment");
+
+// What the store's record of the lineages refuses of a store that recorded none.
+const NO_PROBLEMS = { problems: [] };
+
+// A name the store recorded, as its lineage's own identity.
+const lineageName = (
+  kind: string,
+  scope: string,
+  name: string,
+  role: LineageRole,
+): LineageName => ({
+  kind,
+  scope,
+  name,
+  identity: name,
+  role,
+});
 
 const kind = (aggregateType: string, type: string, schemaVersion = 1, opened = false) => ({
   aggregateType,
@@ -126,6 +147,7 @@ describe("knownVersionOf", () => {
 describe("checkStoredTypes", () => {
   it("accepts every kind this code reads at or below its version, a retired type in any version, and any type of an aggregate it does not know", () => {
     const stored = checkStoredTypes({
+      lineage: NO_PROBLEMS,
       aggregates,
       types: [
         kind("order", "OrderPlaced"),
@@ -147,6 +169,7 @@ describe("checkStoredTypes", () => {
   it("refuses the start for a type of an aggregate of the app that no module names, naming each and how to retire it", () => {
     const check = () =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates,
         types: [
           kind("order", "OrderLost", 7),
@@ -165,9 +188,32 @@ describe("checkStoredTypes", () => {
     );
   });
 
+  it("refuses the start in the same list, first, for what the store's record of the lineages refuses", () => {
+    const check = () =>
+      checkStoredTypes({
+        lineage: { problems: ["order.OrderPlaced: the lineage"] },
+        aggregates,
+        types: [kind("order", "OrderLost")],
+      });
+    expect(check).toThrow(ConfigurationError);
+    expect(check).toThrow(
+      "The store holds events this code does not account for:\n- order.OrderPlaced: the lineage\n- order.OrderLost: no module",
+    );
+    expect(() =>
+      checkStoredTypes({
+        lineage: { problems: ["order.OrderPlaced: the lineage"] },
+        aggregates,
+        types: [],
+      }),
+    ).toThrow(
+      "The store holds events this code does not account for:\n- order.OrderPlaced: the lineage",
+    );
+  });
+
   it("refuses the start, naming in code-point order every kind newer code wrote, each version past the one this code reads in order", () => {
     const check = () =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates,
         types: [
           kind("order", "OrderPlaced", 3),
@@ -198,6 +244,7 @@ describe("checkStoredTypes", () => {
   it("refuses retiring a type that opened streams of an aggregate whose state begin sets up, naming it and keeping its module as the way out", () => {
     const check = () =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: beginning,
         types: [
           kind("order", "OrderOpened", 1, false),
@@ -216,10 +263,15 @@ describe("checkStoredTypes", () => {
 
   it("accepts retiring a type that opened streams of an aggregate without begin, or that opened none of one with it", () => {
     expect(() =>
-      checkStoredTypes({ aggregates, types: [kind("order", "OrderNoteAdded", 1, true)] }),
+      checkStoredTypes({
+        lineage: NO_PROBLEMS,
+        aggregates,
+        types: [kind("order", "OrderNoteAdded", 1, true)],
+      }),
     ).not.toThrow();
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: beginning,
         types: [kind("order", "OrderOpened", 1, false), kind("order", "OrderImported", 1, true)],
       }),
@@ -238,6 +290,7 @@ describe("checkStoredTypes", () => {
     });
     const check = (begins: boolean) => () =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: { ...aggregates, storedMarks: storedMarksOf([recorded(begins)], aggregates) },
         types: [kind("order", "OrderNoteAdded", 1, true)],
       });
@@ -249,9 +302,11 @@ describe("checkStoredTypes", () => {
   });
 
   it("accepts an empty catalogue", () => {
-    expect(checkStoredTypes({ aggregates, types: [] }).has(kind("order", "OrderPlaced"))).toBe(
-      false,
-    );
+    expect(
+      checkStoredTypes({ lineage: NO_PROBLEMS, aggregates, types: [] }).has(
+        kind("order", "OrderPlaced"),
+      ),
+    ).toBe(false);
   });
 });
 
@@ -302,6 +357,7 @@ describe("checkStoredTypes of renamed types", () => {
   it("accepts former and merged names in any version their current event reads, and those of a retired event in any", () => {
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: renamed(false),
         types: [
           kind("order", "OrderCreated", 1, true),
@@ -318,6 +374,7 @@ describe("checkStoredTypes of renamed types", () => {
   it("refuses a former or merged name written in a version past its current event's, as upcasters left behind rather than newer code, which a merge must tell apart", () => {
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: renamed(false),
         types: [
           kind("order", "OrderCopied", 3),
@@ -339,6 +396,7 @@ describe("checkStoredTypes of renamed types", () => {
   it("refuses a former name of a retired event that opened streams whose state begin sets up", () => {
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: renamed(true),
         types: [kind("order", "OrderRemarked", 1, true)],
       }),
@@ -347,6 +405,7 @@ describe("checkStoredTypes of renamed types", () => {
     );
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: renamed(true),
         types: [kind("order", "OrderRemarked", 1, false)],
       }),
@@ -370,6 +429,7 @@ describe("checkStoredTypes of renamed types", () => {
   it("refuses a retired event that opened streams by a set of a former name that said its module exported begin", () => {
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: withSets(false, recorded("OrderRemarked", true)),
         types: [kind("order", "OrderNoteAdded", 1, true)],
       }),
@@ -378,6 +438,7 @@ describe("checkStoredTypes of renamed types", () => {
     );
     expect(() =>
       checkStoredTypes({
+        lineage: NO_PROBLEMS,
         aggregates: withSets(false, recorded("OrderRemarked")),
         types: [kind("order", "OrderNoteAdded", 1, true)],
       }),
@@ -387,6 +448,7 @@ describe("checkStoredTypes of renamed types", () => {
   it("refuses, once under the name it was retired as, a retired event the store holds under any of its names with no set recorded under any, and seals by the sets of a former name", () => {
     const unrecorded = () =>
       checkRetiredMarks({
+        lineageNames: [],
         aggregates: withSets(false),
         types: [kind("order", "OrderRemarked", 1), kind("order", "OrderNoteAdded", 1)],
       });
@@ -399,6 +461,7 @@ describe("checkStoredTypes of renamed types", () => {
     expect(unrecorded).not.toThrow("- order.OrderRemarked");
     expect(() =>
       checkRetiredMarks({
+        lineageNames: [],
         aggregates: withSets(false),
         types: [kind("order", "OrderRemarked", 1)],
       }),
@@ -406,6 +469,7 @@ describe("checkStoredTypes of renamed types", () => {
     for (const type of ["OrderRemarked", "OrderNoteAdded"]) {
       expect(() =>
         checkRetiredMarks({
+          lineageNames: [],
           aggregates: withSets(false, recorded(type)),
           types: [kind("order", "OrderRemarked", 1), kind("order", "OrderNoteAdded", 1)],
         }),
@@ -435,6 +499,7 @@ describe("checkRetiredMarks", () => {
   it("refuses a retired type the store holds events of with no marks recorded, naming each and the way out", () => {
     const check = () =>
       checkRetiredMarks({
+        lineageNames: [],
         aggregates: {
           ...beginning,
           storedMarks: storedMarksOf([marks("order", "OrderPlaced", [])], aggregates),
@@ -456,9 +521,31 @@ describe("checkRetiredMarks", () => {
     );
   });
 
+  it("tells to take a retired type with no marks recorded back under another name once a start recorded it retired, an event's name of the aggregate, and to deploy its module while none did", () => {
+    const check = () =>
+      checkRetiredMarks({
+        lineageNames: [
+          lineageName("event", "order", "OrderNoteAdded", "retired"),
+          lineageName("event", "order", "OrderOpened", "current"),
+          lineageName("event", "invoice", "OrderOpened", "retired"),
+          lineageName("process", "order", "OrderOpened", "retired"),
+        ],
+        aggregates: { ...beginning, storedMarks: NO_STORED_MARKS },
+        types: [kind("order", "OrderNoteAdded", 1), kind("order", "OrderOpened", 1)],
+      });
+    expect(check).toThrow(
+      [
+        "The store holds events of retired types this code cannot seal:",
+        '- order.OrderNoteAdded is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance\'s first pass since. Let an instance that started with its module on the frozen tenant run that pass, or take it back for one deploy under another name, with "OrderNoteAdded" in its formerly, on a tenant that is not frozen, then retire it under that name: a start recorded "OrderNoteAdded" retired, so no event takes its name again',
+        "- order.OrderOpened is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with its module on the frozen tenant run that pass, or deploy once with its module on a tenant that is not frozen, then retire it",
+      ].join("\n"),
+    );
+  });
+
   it("accepts a retired type with a set recorded, one that marks nothing too, a current type with none, and a retired type the store holds no event of", () => {
     expect(() =>
       checkRetiredMarks({
+        lineageNames: [],
         aggregates: {
           ...beginning,
           storedMarks: storedMarksOf(
@@ -476,6 +563,7 @@ describe("checkRetiredMarks", () => {
     ).not.toThrow();
     expect(() =>
       checkRetiredMarks({
+        lineageNames: [],
         aggregates: { ...beginning, storedMarks: NO_STORED_MARKS },
         types: [kind("order", "OrderPlaced", 1)],
       }),
@@ -508,6 +596,7 @@ describe("checkRetiredMarks", () => {
     });
     const check = () =>
       checkRetiredMarks({
+        lineageNames: [],
         aggregates: lineage,
         types: [kind("order", "Omega", 1), kind("order", "Beta", 1), kind("account", "Zeta", 1)],
       });
@@ -529,6 +618,7 @@ describe("checkRetiredMarks", () => {
     });
     const check = () =>
       checkRetiredMarks({
+        lineageNames: [],
         aggregates: {
           ...aggregates,
           storedMarks: storedMarksOf(
@@ -552,6 +642,7 @@ describe("checkRetiredMarks", () => {
     // The same sets, with the category retired and the other one declared, and a walk settling.
     expect(() =>
       checkRetiredMarks({
+        lineageNames: [],
         aggregates: {
           ...beginning,
           categories: new Set([...beginning.categories, "billing"]),
@@ -593,6 +684,7 @@ describe("checkRetiredMarks of marks that disagree", () => {
     (...sets: StoredEventTypeMarks[]) =>
     () =>
       checkRetiredMarks({
+        lineageNames: [],
         aggregates: { ...beginning, storedMarks: storedMarksOf(sets, aggregates) },
         types: [kind("order", "OrderNoteAdded", 1)],
       });
@@ -601,6 +693,31 @@ describe("checkRetiredMarks of marks that disagree", () => {
       "The store holds events of retired types this code cannot seal:",
       `- order.OrderNoteAdded is retired, but its recorded marks give "${field}" different categories (${categories}), some of its events may hold it in the clear, and no backfill walk has sealed every value of it under one of them: deploy once with its module declaring ${field}, optional and marked in the category to keep, let the backfill catch up, then retire it`,
     ].join("\n");
+
+  it("tells to take it back under another name, declaring the field, once a start recorded it retired", () => {
+    expect(() =>
+      checkRetiredMarks({
+        lineageNames: [lineageName("event", "order", "OrderNoteAdded", "retired")],
+        aggregates: {
+          ...beginning,
+          storedMarks: storedMarksOf(
+            [
+              noted({ note: "invoices" }, null),
+              noted({ note: "default" }, null),
+              noted({ topic: "default" }, null),
+            ],
+            aggregates,
+          ),
+        },
+        types: [kind("order", "OrderNoteAdded", 1)],
+      }),
+    ).toThrow(
+      [
+        "The store holds events of retired types this code cannot seal:",
+        '- order.OrderNoteAdded is retired, but its recorded marks give "note" different categories (default, invoices), some of its events may hold it in the clear, and no backfill walk has sealed every value of it under one of them: take it back for one deploy under another name, with "OrderNoteAdded" in its formerly, declaring note, optional and marked in the category to keep, let the backfill catch up, then retire it under that name: a start recorded "OrderNoteAdded" retired, so no event takes its name again',
+      ].join("\n"),
+    );
+  });
 
   it("refuses a field the sets give different categories that no walk sealed under one of them and a set may have left in the clear, naming each", () => {
     const refused = check(

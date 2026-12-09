@@ -10,6 +10,7 @@ export interface StorageTables {
   readonly events: string;
   readonly eventTypes: string;
   readonly eventMarks: string;
+  readonly lineageNames: string;
   readonly checkpoints: string;
   readonly inbox: string;
   readonly deadLetters: string;
@@ -83,6 +84,7 @@ export const storageTablesFor: StorageTablesForFunction = ({ prefix, schema }) =
     events: quoteIdentifier(events),
     eventTypes: quoteIdentifier(storageTableNameFor({ prefix, table: "eventTypes" })),
     eventMarks: quoteIdentifier(storageTableNameFor({ prefix, table: "eventMarks" })),
+    lineageNames: quoteIdentifier(storageTableNameFor({ prefix, table: "lineageNames" })),
     checkpoints: quoteIdentifier(checkpoints),
     inbox: quoteIdentifier(storageTableNameFor({ prefix, table: "inbox" })),
     deadLetters: quoteIdentifier(storageTableNameFor({ prefix, table: "deadLetters" })),

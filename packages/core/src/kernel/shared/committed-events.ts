@@ -36,6 +36,8 @@ const appendingTo = (
   recordMarks: (args) => eventStore.recordMarks(args),
   marksOf: (args) => eventStore.marksOf(args),
   recordSealed: (args) => eventStore.recordSealed(args),
+  lineageNames: () => eventStore.lineageNames(),
+  recordLineage: (args) => eventStore.recordLineage(args),
   reseal: (events) => eventStore.reseal(events),
 });
 
