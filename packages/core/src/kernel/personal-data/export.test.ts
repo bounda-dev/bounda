@@ -591,6 +591,7 @@ describe("exportPersonalData", () => {
         ground: "objection-pending",
         categories: [category],
         since: new Date("2026-01-03T00:00:00.000Z"),
+        by: `r-${category}`,
       });
     await restrict("invoices");
     expect((await placed())?.restricted).toEqual([]);
