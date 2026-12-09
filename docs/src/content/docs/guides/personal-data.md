@@ -2482,8 +2482,11 @@ A restore of a copy taken before some of those changes commits each again, with 
 in the order the ledger took them and whether or not it still changes anything by then, so the
 person's stream holds them all. The person is left the grounds and the categories they had, each
 since when, and the lifts announced of them, whichever commits the ledger had read and though a
-change reaches it after one dated later. A category whose restriction the ledger no longer holds,
-[pruned](#the-forget-ledger) since, is restricted since its ground is.
+change reaches it after one dated later. The `restrictions` of a restriction or a lift committed
+again are what the person holds on the copy once it commits, not what the ledger recorded, so the
+queries of its read models leave out what the person is restricted on there. A category whose
+restriction the ledger no longer holds, [pruned](#the-forget-ledger) since, is restricted since its
+ground is.
 
 A change whose process stopped before its commit is settled by the next reconciliation of that
 database. It commits it, with its id and time, when no other change of the person's restrictions

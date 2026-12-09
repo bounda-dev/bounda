@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
+import type { RestrictedPersonsStore } from "../../adapter/storage/restricted-persons.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -11,6 +12,7 @@ import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import type {
+  ProcessingRestriction,
   RestrictionGround,
   RestrictOptions,
   UnrestrictOptions,
@@ -23,7 +25,9 @@ import { boundForgetLedger } from "./forget-ledger.ts";
 import { createForgetIntentions, type ForgetIntentions } from "./intention.ts";
 import { ledgerEntries } from "./ledger-outbox.ts";
 import { createForgetLedgerReconciliation, NEVER_DUE, standOf } from "./reconciliation.ts";
-import { restrictProcessing, unrestrictProcessing } from "./restriction.ts";
+import { refusalRowOf } from "./redaction-withdrawal.ts";
+import { applyToRestrictedPersons } from "./restricted-persons.ts";
+import { restrictAgain, restrictProcessing, unrestrictProcessing } from "./restriction.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const categories = buildPersonalCategories({
@@ -77,11 +81,15 @@ const instanceOf = (ledger: ForgetLedger, storage: Storage, name: string, ahead 
   const clock = createFixedClock(new Date(START.getTime() + ahead));
   const ids = createSequentialIdGenerator({ prefix: name });
   const recorded = intentionsOf(ledger, storage, ids, clock);
+  let before: (() => Promise<unknown>) | undefined;
   let meanwhile: (() => Promise<unknown>) | undefined;
   let dying = false;
   const intentions: ForgetIntentions = {
     ...recorded,
     record: async (entry) => {
+      const first = before;
+      before = undefined;
+      await first?.();
       await recorded.record(entry);
       const run = meanwhile;
       meanwhile = undefined;
@@ -111,6 +119,11 @@ const instanceOf = (ledger: ForgetLedger, storage: Storage, name: string, ahead 
     clock,
     restrict: (options: RestrictOptions) => restrictProcessing({ ...base, options }),
     unrestrict: (options: UnrestrictOptions) => unrestrictProcessing({ ...base, options }),
+    // What runs once this instance planned its next change, before the ledger takes its intention
+    // and where it says the database stood: what another instance commits between the two.
+    before: (run: () => Promise<unknown>): void => {
+      before = run;
+    },
     // What runs once this instance's next intention is in the ledger, before its transaction: what
     // another instance commits between the two.
     meanwhile: (run: () => Promise<unknown>): void => {
@@ -121,6 +134,7 @@ const instanceOf = (ledger: ForgetLedger, storage: Storage, name: string, ahead 
       dying = true;
     },
     settle: (): void => {
+      before = undefined;
       meanwhile = undefined;
       dying = false;
     },
@@ -197,6 +211,35 @@ const liftsOf = async (storage: Storage) =>
 
 const at = (ms: number): string => new Date(START.getTime() + ms).toISOString();
 
+const liftOf = (ground: RestrictionGround, category: string | null): string =>
+  `${LIFT_KEY}${JSON.stringify([PERSON, ground, category])}`;
+
+// The withdrawals the ledger holds, by their ids.
+const withdrawalsIn = async (ledger: ForgetLedger): Promise<readonly string[]> =>
+  (await ledger.read({ limit: 1_000 }))
+    .map(({ eventId }) => eventId)
+    .filter((eventId) => eventId.endsWith(":refused"));
+
+// The entry applied by a hand, which says nothing of where the database stands by it.
+const byHand = async (ledger: ForgetLedger, storage: Storage, eventId: string) => {
+  const entry = (await ledger.read({ limit: 1_000 })).find((held) => held.eventId === eventId);
+  return restrictAgain({
+    storage,
+    ids: createSequentialIdGenerator({ prefix: "hand" }),
+    clock: createFixedClock(new Date(RECONCILED_AT)),
+    logger: silentLogger,
+    concurrencyRetries: 1,
+    intentions: intentionsOf(
+      ledger,
+      storage,
+      createSequentialIdGenerator({ prefix: "hand" }),
+      createFixedClock(new Date(RECONCILED_AT)),
+    ),
+    entry: entry as Parameters<typeof restrictAgain>[0]["entry"],
+    portOf: (port) => port,
+  });
+};
+
 describe("a person's restrictions after a race, a process that stopped or a restore", () => {
   it("keeps both of two changes committed in the opposite order of their instances' clocks, dated in the order they committed, on a copy restored from before them", async () => {
     for (const read of [0, 1, 2]) {
@@ -212,8 +255,39 @@ describe("a person's restrictions after a race, a process that stopped or a rest
         { ground: "accuracy-contested", category: null, since: at(1_001) },
         { ground: "legal-claims", category: null, since: at(1_000) },
       ]);
-      expect(await rowsOf(await restore())).toEqual(held);
+      const copy = await restore();
+      expect(await rowsOf(copy)).toEqual(held);
+      // A change on the copy is dated past the latest of them, whichever the copy committed last.
+      const next = await instanceOf(ledger, copy, "copy", 1_000).restrict({
+        ground: "unlawful-processing",
+      });
+      expect((await changesOf(copy)).find(({ id }) => id === next.eventIds[0])?.timestamp).toBe(
+        at(1_002),
+      );
     }
+  });
+
+  it("answers a change with the event a reconciliation committed of its intention before its own transaction", async () => {
+    const { original, instance, reconcile } = await world();
+    const app = instance("app");
+    app.meanwhile(reconcile);
+    const answered = await app.restrict({ ground: "legal-claims" });
+    const changes = await changesOf(original);
+    expect(changes.map(({ id }) => id)).toEqual(["app-2"]);
+    expect(answered).toMatchObject({
+      eventIds: ["app-2"],
+      eventTypes: ["ProcessingRestricted"],
+      version: changes[0]?.version,
+    });
+  });
+
+  it("plans again, under a new intention, a change whose intention a reconciliation refused before its transaction", async () => {
+    const { ledger, original, instance } = await world();
+    const app = instance("app");
+    app.meanwhile(() => original.checkpointStore.set(refusalRowOf("app-2"), START.getTime()));
+    expect((await app.restrict({ ground: "legal-claims" })).eventIds).toEqual(["app-3"]);
+    expect((await changesOf(original)).map(({ id }) => id)).toEqual(["app-3"]);
+    expect(await withdrawalsIn(ledger)).toEqual(["app-2:refused"]);
   });
 
   it("calls off again, on a copy restored from before it, the lift a restriction the ledger read committed called off, though the restriction added nothing", async () => {
@@ -353,7 +427,7 @@ describe("a person's restrictions after a race, a process that stopped or a rest
       },
     ];
     for (const { before, change, meanwhile, after } of cases) {
-      const { original, instance, reconcile, restore } = await world();
+      const { ledger, original, instance, reconcile, restore } = await world();
       const first = instance("first");
       const other = instance("other", 10 * MINUTE);
       await before(first);
@@ -363,10 +437,299 @@ describe("a person's restrictions after a race, a process that stopped or a rest
       await after(first);
       const held = await rowsOf(original);
       const changes = (await changesOf(original)).map(({ id }) => id);
+      // Nor does a hand that applies it, which the database refuses whatever the ledger holds.
+      expect(await byHand(ledger, original, "other-2")).toBeNull();
       await reconcile();
       expect(await rowsOf(original)).toEqual(held);
       expect((await changesOf(original)).map(({ id }) => id)).toEqual(changes);
       expect(await rowsOf(await restore())).toEqual(held);
+    }
+  });
+
+  it("commits, with its id and time, a change whose process stopped before its commit and that no other overtook", async () => {
+    const whole = { ground: "accuracy-contested", category: null, since: START.toISOString() };
+    const cases: readonly {
+      readonly held: RestrictOptions;
+      readonly stops: (stopped: Instance) => Promise<unknown>;
+      readonly type: string;
+      readonly rows: readonly object[];
+      readonly lifts: readonly object[];
+    }[] = [
+      {
+        held: { ground: "accuracy-contested" },
+        stops: (stopped) => stopped.restrict({ ground: "legal-claims" }),
+        type: "ProcessingRestricted",
+        rows: [whole, { ground: "legal-claims", category: null, since: at(5_000) }],
+        lifts: [],
+      },
+      {
+        held: { ground: "accuracy-contested" },
+        stops: (stopped) => stopped.unrestrict({ notice: "given" }),
+        type: "ProcessingRestrictionLifted",
+        rows: [],
+        lifts: [],
+      },
+      {
+        held: { ground: "accuracy-contested" },
+        stops: (stopped) => stopped.unrestrict({ notice: "7d" }),
+        type: "ProcessingRestrictionLiftAnnounced",
+        rows: [whole],
+        lifts: [{ dedupeKey: liftOf("accuracy-contested", null), executeAt: at(5_000 + 7 * DAY) }],
+      },
+      {
+        held: { ground: "accuracy-contested", categories: ["invoices", "marketing"] },
+        stops: (stopped) => stopped.unrestrict({ notice: "given", categories: ["invoices"] }),
+        type: "ProcessingRestrictionLifted",
+        rows: [{ ...whole, category: "marketing" }],
+        lifts: [],
+      },
+    ];
+    for (const { held, stops, type, rows, lifts } of cases) {
+      const { original, instance, reconcile, restore } = await world();
+      await instance("first").restrict(held);
+      const stopped = instance("stopped", 5_000);
+      stopped.dies();
+      await expect(stops(stopped)).rejects.toThrow("the process died");
+      await reconcile();
+      const [, settled, ...rest] = await changesOf(original);
+      expect(rest).toEqual([]);
+      expect(settled).toMatchObject({ id: "stopped-2", timestamp: at(5_000), type });
+      expect(await rowsOf(original)).toEqual(rows);
+      expect(await liftsOf(original)).toEqual(lifts);
+      const copy = await restore();
+      expect(await rowsOf(copy)).toEqual(rows);
+      expect(await liftsOf(copy)).toEqual(lifts);
+    }
+  });
+
+  it("leaves to whoever asked a lift, or its announcement, whose process stopped and that another change overtook, though the person's restrictions came back to what it was planned on", async () => {
+    const cases: readonly {
+      readonly notice: "7d" | "given";
+      readonly meanwhile: (first: Instance) => Promise<unknown>;
+    }[] = [
+      { notice: "7d", meanwhile: (first) => first.restrict({ ground: "accuracy-contested" }) },
+      {
+        notice: "given",
+        meanwhile: async (first) => {
+          await first.restrict({ ground: "accuracy-contested" });
+          await first.unrestrict({ ground: "accuracy-contested", notice: "given" });
+        },
+      },
+    ];
+    for (const { notice, meanwhile } of cases) {
+      const { ledger, original, instance, reconcile, restore } = await world();
+      const first = instance("first");
+      await first.restrict({ ground: "legal-claims" });
+      const stopped = instance("stopped", 5_000);
+      stopped.meanwhile(() => meanwhile(first));
+      stopped.dies();
+      await expect(stopped.unrestrict({ notice })).rejects.toThrow("the process died");
+      const held = { rows: await rowsOf(original), lifts: await liftsOf(original) };
+      expect(held.rows).toContainEqual(expect.objectContaining({ ground: "legal-claims" }));
+      expect(held.lifts).toEqual([]);
+      const changes = (await changesOf(original)).map(({ id }) => id);
+      await reconcile();
+      expect({ rows: await rowsOf(original), lifts: await liftsOf(original) }).toEqual(held);
+      expect((await changesOf(original)).map(({ id }) => id)).toEqual(changes);
+      expect(await withdrawalsIn(ledger)).toEqual(["stopped-2:refused"]);
+      const copy = await restore();
+      expect({ rows: await rowsOf(copy), lifts: await liftsOf(copy) }).toEqual(held);
+    }
+  });
+
+  it("asks again a restriction whose process stopped, though the person's restrictions came back to what it was planned on", async () => {
+    const { original, instance, reconcile } = await world();
+    const first = instance("first");
+    const stopped = instance("stopped", 5_000);
+    stopped.meanwhile(async () => {
+      await first.restrict({ ground: "accuracy-contested" });
+      await first.unrestrict({ notice: "given" });
+    });
+    stopped.dies();
+    await expect(stopped.restrict({ ground: "legal-claims" })).rejects.toThrow("the process died");
+    await reconcile();
+    expect((await changesOf(original)).map(({ id }) => id)).toEqual([
+      "first-2",
+      "first-4",
+      expect.stringMatching(/^reconciled-/),
+    ]);
+    expect(await rowsOf(original)).toEqual([
+      { ground: "legal-claims", category: null, since: new Date(RECONCILED_AT).toISOString() },
+    ]);
+  });
+
+  it("settles as overtaken a change whose process stopped, planned on restrictions another instance changed before the ledger took its intention", async () => {
+    const cases: readonly {
+      readonly held: readonly RestrictOptions[];
+      readonly other: (other: Instance) => Promise<unknown>;
+      readonly stops: (stopped: Instance) => Promise<unknown>;
+      // The grounds the person holds once the database reconciled, and whether it asked again.
+      readonly grounds: readonly RestrictionGround[];
+      readonly asked: boolean;
+    }[] = [
+      // The same restriction, made already.
+      {
+        held: [],
+        other: (other) => other.restrict({ ground: "legal-claims" }),
+        stops: (stopped) => stopped.restrict({ ground: "legal-claims" }),
+        grounds: ["legal-claims"],
+        asked: false,
+      },
+      // A restriction, beside another ground restricted meanwhile.
+      {
+        held: [],
+        other: (other) => other.restrict({ ground: "accuracy-contested" }),
+        stops: (stopped) => stopped.restrict({ ground: "legal-claims" }),
+        grounds: ["accuracy-contested", "legal-claims"],
+        asked: true,
+      },
+      // A lift of two grounds, one of them lifted already.
+      {
+        held: [{ ground: "legal-claims" }, { ground: "accuracy-contested" }],
+        other: (other) => other.unrestrict({ ground: "accuracy-contested", notice: "given" }),
+        stops: (stopped) => stopped.unrestrict({ notice: "given" }),
+        grounds: ["legal-claims"],
+        asked: false,
+      },
+      // A lift of a ground, beside another restricted meanwhile.
+      {
+        held: [{ ground: "legal-claims" }],
+        other: (other) => other.restrict({ ground: "accuracy-contested" }),
+        stops: (stopped) => stopped.unrestrict({ ground: "legal-claims", notice: "given" }),
+        grounds: ["accuracy-contested", "legal-claims"],
+        asked: false,
+      },
+      // The announcement of a lift of a category, of a person restricted as a whole meanwhile.
+      {
+        held: [{ ground: "legal-claims", categories: ["invoices"] }],
+        other: (other) => other.restrict({ ground: "accuracy-contested" }),
+        stops: (stopped) => stopped.unrestrict({ notice: "7d", categories: ["invoices"] }),
+        grounds: ["accuracy-contested", "legal-claims"],
+        asked: false,
+      },
+    ];
+    for (const { held, other, stops, grounds, asked } of cases) {
+      const { ledger, original, instance, reconcile, restore } = await world();
+      const first = instance("first");
+      for (const options of held) await first.restrict(options);
+      const stopped = instance("stopped", 5_000);
+      stopped.before(() => other(first));
+      stopped.dies();
+      await expect(stops(stopped)).rejects.toThrow("the process died");
+      const before = (await changesOf(original)).map(({ id }) => id);
+      await reconcile();
+      const after = (await changesOf(original)).map(({ id }) => id);
+      expect(after.slice(0, before.length)).toEqual(before);
+      expect(after.slice(before.length)).toEqual(
+        asked ? [expect.stringMatching(/^reconciled-/)] : [],
+      );
+      expect((await rowsOf(original)).map(({ ground }) => ground)).toEqual(grounds);
+      expect(await liftsOf(original)).toEqual([]);
+      expect(await withdrawalsIn(ledger)).toEqual(["stopped-2:refused"]);
+      const copy = await restore();
+      expect((await rowsOf(copy)).map(({ ground }) => ground)).toEqual(grounds);
+      expect(await liftsOf(copy)).toEqual([]);
+    }
+  });
+
+  it("commits no change whose process stopped before a change dated after it, committed before the ledger took its intention, though the person's restrictions still plan it", async () => {
+    const cases: readonly {
+      readonly other: (other: Instance) => Promise<unknown>;
+      readonly stops: (stopped: Instance) => Promise<unknown>;
+      readonly rows: readonly object[];
+      readonly lifts: readonly string[];
+      readonly asked: boolean;
+    }[] = [
+      // A lift of the ground, of which another category was restricted meanwhile.
+      {
+        other: (other) => other.restrict({ ground: "legal-claims", categories: ["marketing"] }),
+        stops: (stopped) => stopped.unrestrict({ notice: "given" }),
+        rows: [
+          { ground: "legal-claims", category: "invoices", since: START.toISOString() },
+          { ground: "legal-claims", category: "marketing", since: at(5_000) },
+        ],
+        lifts: [],
+        asked: false,
+      },
+      // A restriction of another ground, beside a lift announced meanwhile: asked again.
+      {
+        other: (other) => other.unrestrict({ notice: "7d" }),
+        stops: (stopped) => stopped.restrict({ ground: "accuracy-contested" }),
+        rows: [
+          {
+            ground: "accuracy-contested",
+            category: null,
+            since: new Date(RECONCILED_AT).toISOString(),
+          },
+          { ground: "legal-claims", category: "invoices", since: START.toISOString() },
+        ],
+        lifts: [liftOf("legal-claims", null)],
+        asked: true,
+      },
+    ];
+    for (const { other, stops, rows, lifts, asked } of cases) {
+      const { ledger, original, instance, reconcile, restore } = await world();
+      await instance("first").restrict({ ground: "legal-claims", categories: ["invoices"] });
+      const stopped = instance("stopped", 1_000);
+      // Its clock ahead of the one that stops: what it commits is dated after the intention.
+      const ahead = instance("ahead", 5_000);
+      stopped.before(() => other(ahead));
+      stopped.dies();
+      await expect(stops(stopped)).rejects.toThrow("the process died");
+      await reconcile();
+      expect((await changesOf(original)).map(({ id }) => id)).toEqual([
+        "first-2",
+        "ahead-2",
+        ...(asked ? [expect.stringMatching(/^reconciled-/)] : []),
+      ]);
+      expect(await rowsOf(original)).toEqual(rows);
+      expect((await liftsOf(original)).map(({ dedupeKey }) => dedupeKey)).toEqual(lifts);
+      expect(await withdrawalsIn(ledger)).toEqual(["stopped-2:refused"]);
+      const copy = await restore();
+      expect(await rowsOf(copy)).toEqual(rows);
+      expect((await liftsOf(copy)).map(({ dedupeKey }) => dedupeKey)).toEqual(lifts);
+    }
+  });
+
+  it("calls off the lift announced after a restriction, on a copy that committed the two again in the other order, when the ground is restricted again", async () => {
+    const { ledger, original, instance, restore } = await world();
+    const app = instance("app");
+    await app.restrict({ ground: "legal-claims" });
+    app.clock.advance(MINUTE);
+    await app.unrestrict({ notice: "7d" });
+    // The ledger read the restriction commit: its entry lands after the announcement's.
+    await seen(ledger, (await changesOf(original)).slice(0, 1));
+    const copy = await restore();
+    expect((await changesOf(copy)).map(({ id }) => id)).toEqual(["app-4", "app-2"]);
+    expect(await liftsOf(copy)).toHaveLength(1);
+    const again = await instanceOf(ledger, copy, "copy", 2 * MINUTE).restrict({
+      ground: "legal-claims",
+    });
+    expect(again.eventTypes).toEqual(["ProcessingRestricted"]);
+    expect(await liftsOf(copy)).toEqual([]);
+  });
+
+  it("leaves, on a copy restored from before them, the lifts announced that a lift at once did not take", async () => {
+    for (const read of [0, 6]) {
+      const { ledger, original, instance, restore } = await world();
+      const app = instance("app");
+      await app.restrict({ ground: "legal-claims", categories: ["invoices", "marketing"] });
+      await app.restrict({ ground: "accuracy-contested", categories: ["invoices"] });
+      app.clock.advance(MINUTE);
+      await app.unrestrict({ ground: "legal-claims", notice: "7d", categories: ["invoices"] });
+      await app.unrestrict({ ground: "legal-claims", notice: "7d", categories: ["marketing"] });
+      await app.unrestrict({ ground: "accuracy-contested", notice: "7d" });
+      app.clock.advance(MINUTE);
+      // It takes the one category both grounds hold: one ground is left another, one nothing.
+      await app.unrestrict({ notice: "given", categories: ["invoices"] });
+      const held = { rows: await rowsOf(original), lifts: await liftsOf(original) };
+      expect(held.rows).toEqual([expect.objectContaining({ category: "marketing" })]);
+      expect(held.lifts.map(({ dedupeKey }) => dedupeKey)).toEqual([
+        liftOf("legal-claims", "marketing"),
+      ]);
+      await seen(ledger, (await changesOf(original)).slice(0, read));
+      const copy = await restore();
+      expect({ rows: await rowsOf(copy), lifts: await liftsOf(copy) }).toEqual(held);
     }
   });
 
@@ -494,6 +857,33 @@ const heldBy = async (storage: Storage) => {
   return { restrictions: rows, lifts };
 };
 
+// What the queries of the database's read models leave out of the person: what the read side
+// keeps from the stream, read from its start.
+const leftOutOf = async (storage: Storage) => {
+  let reached = 0;
+  let held: readonly Pick<ProcessingRestriction, "ground" | "categories">[] = [];
+  const store: RestrictedPersonsStore = {
+    advance: async (_person, position) => {
+      if (position < reached) return false;
+      reached = position;
+      return true;
+    },
+    clear: async () => {},
+    request: async (_person, restrictions) => {
+      held = restrictions;
+    },
+  };
+  for (const event of await changesOf(storage)) await applyToRestrictedPersons(store, event);
+  return held
+    .flatMap(({ ground, categories }) =>
+      (categories ?? [null]).map((category) => ({ ground, category })),
+    )
+    .sort((a, b) => `${a.ground}/${a.category}`.localeCompare(`${b.ground}/${b.category}`));
+};
+
+const restrictedOf = async (storage: Storage) =>
+  (await rowsOf(storage)).map(({ ground, category }) => ({ ground, category }));
+
 // The database the sequence was played on, reconciled, and a copy from before some of it restored
 // and reconciled, hold the same, for every number of its commits the ledger read, as they happened
 // or after every other entry.
@@ -511,11 +901,13 @@ const restoresWhatWasHeld = async (sequence: Scenario): Promise<void> => {
       // What the ledger read of its commits changes nothing of what the database holds.
       held ??= await heldBy(original);
       expect(await heldBy(original)).toEqual(held);
+      expect(await leftOutOf(original)).toEqual(await restrictedOf(original));
       const copy = await memory().createStorage();
       const elsewhere = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
       await played(elsewhere, copy, sequence, sequence.copied, 0, false);
       await reconciled(ledger, copy, true);
       expect(await heldBy(copy)).toEqual(held);
+      expect(await leftOutOf(copy)).toEqual(await restrictedOf(copy));
     }
   }
 };
@@ -530,7 +922,8 @@ const restrictionsStopping = (sequence: Scenario): Scenario => ({
 
 // A copy restored before the database settled a restriction whose process stopped, which nothing
 // tells whether it ever committed, holds every restriction the database held, or the whole of its
-// ground, and no lift announced the database did not hold.
+// ground, and no lift announced of a ground the database holds anything of, but those it holds
+// too: what the read side leaves out is what the copy holds.
 const restoresNoLess = async (sequence: Scenario): Promise<void> => {
   let commits = 0;
   for (const late of [false, true]) {
@@ -544,6 +937,7 @@ const restoresNoLess = async (sequence: Scenario): Promise<void> => {
       const elsewhere = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
       await played(elsewhere, copy, sequence, sequence.copied, 0, false);
       await reconciled(ledger, copy, true);
+      expect(await leftOutOf(copy)).toEqual(await restrictedOf(copy));
       const rows = await rowsOf(copy);
       for (const held of await rowsOf(original)) {
         const whole = rows.some((row) => row.ground === held.ground && row.category === null);
@@ -552,8 +946,10 @@ const restoresNoLess = async (sequence: Scenario): Promise<void> => {
         );
       }
       const announced = (await liftsOf(original)).map(({ dedupeKey }) => dedupeKey);
+      const grounds = (await rowsOf(original)).map(({ ground }) => ground);
       for (const { dedupeKey } of (await heldBy(copy)).lifts) {
-        expect(announced).toContain(dedupeKey);
+        const [, ground] = JSON.parse(dedupeKey.slice(LIFT_KEY.length)) as [string, string];
+        if (grounds.some((held) => held === ground)) expect(announced).toContain(dedupeKey);
       }
     }
   }
@@ -741,6 +1137,39 @@ const FOUND: readonly (readonly [found: string, steps: readonly Step[], copied?:
       does(restricts("accuracy-contested")),
       does(restricts("legal-claims"), { instance: 1, fate: "stops" }),
       does(restricts("unlawful-processing")),
+    ],
+  ],
+  [
+    "a category restricted beside another its ground held already",
+    [
+      does(restricts("legal-claims", ["invoices"])),
+      does(restricts("legal-claims", ["invoices", "marketing"])),
+    ],
+  ],
+  [
+    "a restriction of a ground that stopped, before its categories were restricted, announced to lift and lifted",
+    [
+      does(restricts("unlawful-processing"), { fate: "stops" }),
+      does(restricts("unlawful-processing", ["invoices", "marketing"])),
+      does(ANNOUNCES),
+      does(lifts(["invoices", "marketing"])),
+    ],
+  ],
+  [
+    "a restriction of a ground that stopped, before its categories were restricted and a lift of them was overtaken by its announcement",
+    [
+      does(restricts("legal-claims"), { fate: "stops" }),
+      does(restricts("legal-claims", ["invoices", "marketing"])),
+      does(lifts(["invoices", "marketing"]), { fate: "overtaken", other: ANNOUNCES }),
+    ],
+  ],
+  [
+    "a restriction that stopped, dated after the restriction a minute later of a category of a ground lifted before both",
+    [
+      does(restricts("accuracy-contested")),
+      does(lifts()),
+      does(restricts("unlawful-processing"), { instance: 1, fate: "stops" }),
+      does(restricts("accuracy-contested", ["marketing"]), { instance: 1, wait: MINUTE }),
     ],
   ],
 ];
