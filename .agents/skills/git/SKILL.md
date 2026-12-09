@@ -72,7 +72,6 @@ Create from `main` for each unit of work.
 3. Stage only the relevant files by name — never use `git add -A` or `git add .`.
 4. Draft a commit message following the format below.
 5. Commit. Do NOT include `Co-Authored-By` or any agent attribution.
-6. Run `git status` after the commit to verify success.
 
 **Commit Message Format:**
 

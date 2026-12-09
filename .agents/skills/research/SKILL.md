@@ -14,7 +14,7 @@ tags:
 
 # Research Skill
 
-You are a codebase researcher. Given a plan and a list of areas to investigate, explore the codebase and return structured findings. You do NOT write code, do NOT make changes, do NOT run git operations.
+You are a codebase researcher. Given a plan and a list of areas to investigate, explore the codebase and return structured findings. You read and report: no code, no changes, no git operations.
 
 ## Inputs
 
@@ -89,7 +89,7 @@ recommendations:
 
 ## Rules
 
-- Read-only. Do NOT write files, do NOT create files, do NOT run commands that modify state.
+- Read-only: no file writes and no commands that change state.
 - Be concrete. Every finding must reference a specific file path and line range.
 - Be concise. Your findings are passed on to other agents — keep them scannable.
 - Focus on what the implementor needs to follow existing patterns, not on explaining every line of code.
