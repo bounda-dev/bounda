@@ -12,7 +12,7 @@ import { fieldCategory } from "../personal-data/marks.ts";
 import { lifecycleStateOf } from "../personal-data/process-state.ts";
 import type { StoredMarks } from "../personal-data/stored-marks.ts";
 import { unsettledFields } from "../personal-data/stored-marks.ts";
-import { PROCESS_EVENTS, PROCESS_STATE_EVENTS, processOfStream } from "../process/lifecycle.ts";
+import { PROCESS_EVENTS, PROCESS_STATE_TYPES, processOfStream } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
 import { typeOfStored } from "./lineage.ts";
@@ -24,8 +24,6 @@ const BOUNDA_TYPES: ReadonlySet<string> = new Set(
 );
 
 const PROCESS_TYPES: ReadonlySet<string> = new Set(Object.values(PROCESS_EVENTS));
-
-const STATE_TYPES: ReadonlySet<string> = new Set(PROCESS_STATE_EVENTS);
 
 export interface KnownVersionArgs {
   readonly aggregates: Pick<AggregatesRuntime, "byName">;
@@ -52,7 +50,7 @@ export interface StateHistoryOfFunction {
 
 // `null` for a kind of event that carries no process state.
 export const stateHistoryOf: StateHistoryOfFunction = ({ aggregates, aggregateType, type }) =>
-  STATE_TYPES.has(type) ? processStateHistory(aggregates, aggregateType) : null;
+  PROCESS_STATE_TYPES.has(type) ? processStateHistory(aggregates, aggregateType) : null;
 
 export interface ShapeRuntimeOfArgs {
   readonly aggregates: Pick<AggregatesRuntime, "byName">;
@@ -114,7 +112,7 @@ export const knownVersionOf: KnownVersionFunction = ({ aggregates, aggregateType
   }
   if (processOfStream(aggregateType) !== null) {
     if (!PROCESS_TYPES.has(type)) return null;
-    if (!STATE_TYPES.has(type)) return RUNTIME_SCHEMA_VERSION;
+    if (!PROCESS_STATE_TYPES.has(type)) return RUNTIME_SCHEMA_VERSION;
     return (
       stateHistoryOf({ aggregates, aggregateType, type })?.schemaVersion ?? Number.POSITIVE_INFINITY
     );

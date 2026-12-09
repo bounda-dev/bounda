@@ -409,6 +409,8 @@ export const PROCESS_STATE_EVENTS: readonly ProcessStateEventType[] = [
   PROCESS_EVENTS.timedOut,
 ];
 
+export const PROCESS_STATE_TYPES: ReadonlySet<string> = new Set(PROCESS_STATE_EVENTS);
+
 export const lifecycleEntries: LifecycleEntries = {
   started: (event, state, timeoutAt) => ({
     type: PROCESS_EVENTS.started,

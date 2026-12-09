@@ -14,7 +14,7 @@ import { capitalize, toKebabCase } from "../../modules/naming.ts";
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { ProcessCorrelation, ProcessEntry } from "../../modules/process.ts";
 import type { AggregateEntry, Registry } from "../../modules/registry.ts";
-import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { AggregateRuntime, AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
 import type { PersonalMarks } from "../personal-data/marks.ts";
 import { restrictionBasisOf } from "../policy/build-policies.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
@@ -346,6 +346,8 @@ const buildProcess = (
     }) => ReturnType<ProcessEntry["module"]["config"]>
   )({ events });
   const state = compileProcessState(path, entry);
+  // Built from the same registry: the aggregate holds the history of every process's state.
+  const { processStates } = aggregates.byName[aggregate] as AggregateRuntime;
   const deadlineFields = deadlineFieldsOf(state.schema);
   const startedBy = knownEvents(path, declared.startedBy, known);
   const completedBy = knownEvents(path, declared.completedBy ?? [], known);
@@ -374,7 +376,7 @@ const buildProcess = (
     handlerTimeoutMs: config.forAggregate(aggregate).processes.handlerTimeoutMs,
     initialState: state.initial,
     stateSchema: state.schema,
-    stateVersion: (entry.stateUpcasts?.upcasts.length ?? 0) + 1,
+    stateVersion: (processStates[key] as ShapeRuntime).schemaVersion,
     personal: state.personal,
     handlers,
     deadlineFields,

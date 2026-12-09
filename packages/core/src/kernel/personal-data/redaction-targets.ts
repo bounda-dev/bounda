@@ -7,13 +7,12 @@ import {
   type PersonalDataRedactedPayload,
   type RedactedEvent,
 } from "../../modules/bounda-events.ts";
-import type { ProcessStateEventType } from "../../modules/redaction.ts";
 import { type CurrentNamesArgs, currentNamesIn, typeOfStored } from "../aggregate/lineage.ts";
 import { probeContext, probedFrom, probeUpcasts } from "../aggregate/null-reads.ts";
 import type { AggregateRuntime, AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
 import { stateHistoryOf } from "../aggregate/stored-types.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
-import { PROCESS_STATE_EVENTS, processOfStream } from "../process/lifecycle.ts";
+import { PROCESS_STATE_TYPES, processOfStream } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { isSealed } from "./crypto.ts";
 import type { PersonalMarks } from "./marks.ts";
@@ -51,7 +50,7 @@ export const redactionReach: RedactionReachFunction = ({
   const process = processOfStream(aggregateType);
   if (process !== null) {
     const known = processes.byName[process];
-    return known !== undefined && PROCESS_STATE_EVENTS.includes(type as ProcessStateEventType)
+    return known !== undefined && PROCESS_STATE_TYPES.has(type)
       ? { marks: known.personal ?? NO_MARKS }
       : null;
   }

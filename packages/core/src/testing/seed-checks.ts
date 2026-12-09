@@ -9,7 +9,7 @@ import {
 } from "../kernel/personal-data/process-state.ts";
 import {
   PROCESS_EVENTS,
-  PROCESS_STATE_EVENTS,
+  PROCESS_STATE_TYPES,
   processOfStream,
 } from "../kernel/process/lifecycle.ts";
 import { isRecord } from "../kernel/shared/merge-fields.ts";
@@ -17,8 +17,6 @@ import { RUNTIME_SCHEMA_VERSION } from "../modules/bounda-events.ts";
 import type { SeededEvent } from "./seed.ts";
 
 const PROCESS_TYPES: ReadonlySet<string> = new Set(Object.values(PROCESS_EVENTS));
-
-const STATE_TYPES: ReadonlySet<string> = new Set(PROCESS_STATE_EVENTS);
 
 export interface MarkedOfSeedFunction {
   (
@@ -83,7 +81,7 @@ const lifecycleProblemsOf = (seeded: SeededEvent): readonly string[] => {
   if (!PROCESS_TYPES.has(type)) return [`is no lifecycle event of a process`];
   const problems =
     begins === true ? ["begins its stream, which no lifecycle event of a process does"] : [];
-  if (STATE_TYPES.has(type)) {
+  if (PROCESS_STATE_TYPES.has(type)) {
     if (lifecycleStateOf(payload) === null) {
       problems.push(`carries the process's state, but its payload holds no object as "state"`);
     }
