@@ -658,11 +658,12 @@ export interface PlanUpcastResealFunction {
   (args: UpcastRewriteArgs): UpcastPlan | BareRewrite | "unsealable" | null;
 }
 
+export interface UndeclaredInFunction {
+  (schema: z.ZodType | null, payload: Readonly<Record<string, unknown>>): readonly string[];
+}
+
 // The keys of the current shape the schema does not declare; none unless it is an object's.
-const undeclaredIn = (
-  schema: z.ZodType | null,
-  payload: Readonly<Record<string, unknown>>,
-): readonly string[] =>
+export const undeclaredIn: UndeclaredInFunction = (schema, payload) =>
   Object.keys(payload).filter((field) => schema instanceof z.ZodObject && !(field in schema.shape));
 
 interface Undeclared {

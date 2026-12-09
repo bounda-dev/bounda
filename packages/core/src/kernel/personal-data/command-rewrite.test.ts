@@ -104,19 +104,19 @@ describe("planCommandRewrite", () => {
     });
   });
 
-  it("keeps sealed, in the default category, a value made from a sealed one in a field the schema declares unmarked, but the one that names the person", () => {
+  it("writes in the clear, as the command's code writes it now, a value made from a sealed one in a field the schema declares unmarked", () => {
     const labelled = commandOf([
-      ({ mail, ...rest }: { mail: string }) => ({
-        ...rest,
+      ({ mail }: { mail: string }) => ({
         customerId: mail.split("@")[0],
         label: mail.toUpperCase(),
+        email: mail,
       }),
     ]);
     const of = {
       ...labelled,
       command: {
         ...labelled.command,
-        schema: z.object({ customerId: z.string(), label: z.string() }),
+        schema: z.object({ customerId: z.string(), label: z.string(), email: z.string() }),
       },
     } as CommandOf;
     expect(
@@ -129,10 +129,12 @@ describe("planCommandRewrite", () => {
           { mail: { person: "c-9", category: "contact" } },
         ),
       }),
-    ).toMatchObject({
+    ).toEqual({
       person: "c-1",
-      sealing: [{ field: "label", person: "c-9", category: "default" }],
-      current: { customerId: "c-1", label: "C-1@EXAMPLE.COM" },
+      persons: ["c-1", "c-9"],
+      schemaVersion: 2,
+      sealing: [{ field: "email", person: "c-9", category: "contact" }],
+      current: { customerId: "c-1", label: "C-1@EXAMPLE.COM", email: "c-1@example.com" },
     });
   });
 
