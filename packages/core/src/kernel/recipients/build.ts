@@ -1,4 +1,5 @@
 import { ConfigurationError } from "../../contracts/errors.ts";
+import { formerlyOf } from "../../modules/lineage.ts";
 import {
   ADEQUATE_COUNTRIES,
   COUNTRY_CODES,
@@ -211,15 +212,17 @@ const checked = (
  */
 export const buildRecipients: BuildRecipientsFunction = ({ registry, categories, ports }) => {
   const all: RecipientRuntime[] = [];
+  // With the names each aggregate had: its ports had those keys under them.
   const owners = [
     ...Object.entries(registry.aggregates).map(
-      ([owner, entry]) => [owner, entry, ports.byAggregate[owner] ?? {}] as const,
+      ([owner, entry]) =>
+        [owner, entry, ports.byAggregate[owner] ?? {}, formerlyOf(entry.state)] as const,
     ),
     ...Object.entries(registry.readModels).map(
-      ([owner, entry]) => [owner, entry, ports.byReadModel[owner] ?? {}] as const,
+      ([owner, entry]) => [owner, entry, ports.byReadModel[owner] ?? {}, []] as const,
     ),
   ];
-  for (const [owner, entry, implementations] of owners) {
+  for (const [owner, entry, implementations, formerNames] of owners) {
     for (const [name, module] of Object.entries(entry.recipients ?? {})) {
       const port = `${owner}.${name}`;
       if (entry.ports?.[name] === undefined) {
@@ -227,11 +230,15 @@ export const buildRecipients: BuildRecipientsFunction = ({ registry, categories,
           `Port ${port}: it declares a recipient and has no implementation in infrastructure/${name}/`,
         );
       }
+      const declared = checked(port, module, categories);
       all.push({
         port,
         owner,
         name,
-        ...checked(port, module, categories),
+        ...declared,
+        formerly: [
+          ...new Set([...declared.formerly, ...formerNames.map((former) => `${former}.${name}`)]),
+        ],
         implementation: () => implementations[name],
       });
     }

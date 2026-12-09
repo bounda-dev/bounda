@@ -300,6 +300,9 @@ event types tells each instance which events it can read
   instance of the new code that renamed a command has started. A command whose payload changed
   with no upcaster is read by each code with its own schema, and what that refuses ends in a dead
   letter with `VALIDATION_FAILED`.
+- A deploy that [renames or retires an aggregate or a process](/guides/changing-events/#renaming-an-aggregate-or-a-process)
+  rolls the same way: the previous code and the new one write the same streams while both run, and
+  the previous code's restart is refused once an instance of the new code has started.
 - A deploy that adds a personal-data category rolls the same way: an instance of the previous code
   never forgets keys the new code gave in it, refusing a forget with `SCHEMA_AHEAD` and holding
   its reactions and retention until the new code runs

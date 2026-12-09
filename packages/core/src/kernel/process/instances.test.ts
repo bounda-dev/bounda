@@ -17,6 +17,9 @@ import { lifecycleEntries, PROCESS_EVENTS } from "./lifecycle.ts";
 const process: ProcessRuntime = {
   name: "order.settlement",
   aggregate: "order",
+  key: "settlement",
+  identity: "order.settlement",
+  formerly: [],
   startedBy: new Set(["order.OrderPlaced"]),
   completedBy: new Set(),
   lifetimeMs: 60_000,
@@ -73,6 +76,7 @@ describe("createProcessInstances", () => {
       ...process,
       name: "shipment.settlement",
       aggregate: "shipment",
+      identity: "shipment.settlement",
     };
     const order = await instances.load(process, "o-1");
     await instances.append(process, "o-1", order, [lifecycleEntries.resumed(context)]);

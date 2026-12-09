@@ -169,8 +169,21 @@ const startElsewhere = (paths: Paths): Promise<void> =>
         `import { createApp, systemClock } from "@bounda-dev/core";
         import { masterKey } from "@bounda-dev/core/config";
         import { sqlite } from "./index.ts";
+        const customer = {
+          state: { initialState: {} },
+          events: {
+            customerRegistered: {
+              payload: ({ z, personal }) => z.object({ name: personal(z.string()) }),
+              evolve: () => ({}),
+            },
+          },
+          commands: {},
+          policies: {},
+          processes: {},
+          literals: {},
+        };
         const app = await createApp({
-          registry: { aggregates: {}, readModels: {} },
+          registry: { aggregates: { customer }, readModels: {} },
           config: {
             storage: sqlite({ path: ${JSON.stringify(paths.store)}, encrypt: false }),
             runtime: {

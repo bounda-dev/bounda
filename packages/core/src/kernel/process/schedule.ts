@@ -53,8 +53,8 @@ export interface DeadlineSchedule {
    */
   stage(unit: UnitOfWork, process: ProcessRuntime, instanceId: string): Promise<void>;
   /**
-   * Removes the entry of an instance, even of a process no longer in the registry; staged in
-   * `unit` when one is given.
+   * Removes the entry of an instance, even of a process no longer in the registry, by the identity
+   * of the process, as an entry's payload names it; staged in `unit` when one is given.
    */
   cancel(
     process: string,
@@ -97,7 +97,7 @@ export const createDeadlineSchedule: CreateDeadlineScheduleFunction = ({
 
   return {
     stage: async (unit, process, instanceId) => {
-      const dedupeKey = deadlineKey(process.name, instanceId);
+      const dedupeKey = deadlineKey(process.identity, instanceId);
       const instance = await units.over(unit).load(process, instanceId);
       const next = instance.status === "started" ? pendingDeadline(process, instance) : null;
       if (next === null) {
@@ -110,7 +110,7 @@ export const createDeadlineSchedule: CreateDeadlineScheduleFunction = ({
           type: PROCESS_DEADLINE_COMMAND,
           aggregateId: instanceId,
           payload: {
-            process: process.name,
+            process: process.identity,
             aggregateId: instanceId,
             ...(await written(unit, process, dedupeKey, next)),
           } satisfies ProcessDeadlinePayload,

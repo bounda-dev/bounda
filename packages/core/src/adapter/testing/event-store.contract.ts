@@ -478,6 +478,33 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
       expect(await store.lastPosition()).toBe(1);
     });
 
+    it("refuses an append holding an event that is not the stream's next, and appends nothing", async () => {
+      await store.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId: "1", version: 1 })],
+      });
+      const next = pendingEvent({ aggregateId: "1", version: 2 });
+      const batches = [
+        [pendingEvent({ aggregateType: "purchase", aggregateId: "1", version: 2 })],
+        [pendingEvent({ aggregateId: "2", version: 2 })],
+        [pendingEvent({ aggregateId: "1", version: 3 })],
+        [next, pendingEvent({ aggregateId: "1", version: 2, id: "again" })],
+      ];
+      for (const events of batches) {
+        await expect(
+          store.append({ aggregateType: "order", aggregateId: "1", expectedVersion: 1, events }),
+        ).rejects.toThrow(/is the stream's next/);
+      }
+      const loaded = await store.load({ aggregateType: "order", aggregateId: "1" });
+      expect(loaded.version).toBe(1);
+      expect(await store.load({ aggregateType: "purchase", aggregateId: "1" })).toMatchObject({
+        version: 0,
+      });
+      expect(await store.lastPosition()).toBe(1);
+    });
+
     it("lets exactly one of two concurrent writers win", async () => {
       const results = await Promise.allSettled([
         store.append({
@@ -1200,9 +1227,13 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
         aggregateId: "2",
         events: [pendingEvent({ aggregateId: "2", version: 1, type: "OrderPaid" })],
       };
-      await expect(store.append({ ...opening, expectedVersion: 1 })).rejects.toBeInstanceOf(
-        ConcurrencyError,
-      );
+      await expect(
+        store.append({
+          ...opening,
+          expectedVersion: 1,
+          events: [pendingEvent({ aggregateId: "2", version: 2, type: "OrderPaid" })],
+        }),
+      ).rejects.toBeInstanceOf(ConcurrencyError);
       await expect(
         storage.transact(async (transaction) => {
           await transaction.eventStore.append({ ...opening, expectedVersion: 0 });
@@ -1803,6 +1834,25 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
       const read = await store.lineageNames();
       expect(read).toHaveLength(names.length);
       expect(read).toEqual(expect.arrayContaining(names));
+    });
+
+    it("keeps the lineages of aggregates, under no scope, and of processes, under their aggregate's identity, apart from those of events of the same names", async () => {
+      await store.recordLineage({
+        names: [
+          named("order", "order", "former", "", "aggregate"),
+          named("purchase", "order", "current", "", "aggregate"),
+          named("orderPayment", "orderPayment", "former", "order", "process"),
+          named("payment", "orderPayment", "current", "order", "process"),
+          named("payment", "payment", "retired", "order", "event"),
+        ],
+      });
+      expect(await lineageIn()).toEqual([
+        "aggregate:.order order former",
+        "aggregate:.purchase order current",
+        "event:order.payment payment retired",
+        "process:order.orderPayment orderPayment former",
+        "process:order.payment orderPayment current",
+      ]);
     });
 
     it("gives a name recorded again the identity and role given, adds the names not recorded yet, and removes none", async () => {

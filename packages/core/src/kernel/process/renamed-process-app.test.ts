@@ -1,0 +1,351 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Adapter } from "../../adapter/adapter.ts";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
+import { DeadLetterNotRetriableError, ValidationError } from "../../contracts/errors.ts";
+import { createSequentialIdGenerator } from "../../contracts/ids.ts";
+import { type Logger, silentLogger } from "../../contracts/logger.ts";
+import { memory } from "../../memory/index.ts";
+import type { CommandPayloadArgs } from "../../modules/payload.ts";
+import type { ProcessStateArgs } from "../../modules/process.ts";
+import type { Registry } from "../../modules/registry.ts";
+import { stamped } from "../../testing/stamped.ts";
+import { type BoundaApp, createApp } from "../app.ts";
+import { createRecordingLogger } from "../test-support.ts";
+import { PROCESS_EVENTS } from "./lifecycle.ts";
+import { PROCESSES_SUBSCRIBER } from "./runner.ts";
+
+const START = new Date("2026-06-01T00:00:00.000Z");
+const HOUR_MS = 60 * 60 * 1000;
+
+// The steps the process ran, `paid:o-1`.
+const seen: string[] = [];
+const failing = { paid: false };
+
+afterEach(() => {
+  seen.length = 0;
+  failing.paid = false;
+});
+
+interface StepArgs {
+  readonly event?: { readonly aggregateId: string };
+  readonly after: (delay: string) => string;
+}
+
+const command = (event: string) => ({
+  module: {
+    payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+      z.object({ orderId: notPersonal(z.string()) }),
+    handler: ({ events }: { events: Record<string, () => unknown> }) => [events[event]?.()],
+  },
+});
+
+const kept = { evolve: ({ state }: { state: object }) => state };
+
+interface Names {
+  // The order aggregate's name, and the names it had.
+  readonly aggregate: string;
+  readonly aggregateFormerly?: readonly string[];
+  // The process's key within it, and the keys it had.
+  readonly process: string;
+  readonly processFormerly?: readonly string[];
+}
+
+// The app with a process that sets a reminder when an order is placed, handles its payment, which
+// fails while `failing.paid`, and its notes, and ends when it is archived.
+const registryOf = ({ aggregate, aggregateFormerly = [], process, processFormerly = [] }: Names) =>
+  stamped({
+    aggregates: {
+      [aggregate]: {
+        state: {
+          initialState: {},
+          ...(aggregateFormerly.length === 0
+            ? {}
+            : { aggregateId: "orderId", formerly: aggregateFormerly }),
+        },
+        events: { orderPlaced: kept, orderPaid: kept, orderNoted: kept, orderArchived: kept },
+        commands: {
+          placeOrder: command("orderPlaced"),
+          payOrder: command("orderPaid"),
+          noteOrder: command("orderNoted"),
+          archiveOrder: command("orderArchived"),
+        },
+        policies: {},
+        processes: {
+          [process]: {
+            module: {
+              config: ({ events }: { events: Record<string, Record<string, string>> }) => ({
+                startedBy: [events[aggregate]?.OrderPlaced],
+                completedBy: [events[aggregate]?.OrderArchived],
+                timeout: "48h",
+              }),
+              state: ({ z, deadline }: ProcessStateArgs) => z.object({ reminder: deadline() }),
+              ...(processFormerly.length === 0 ? {} : { formerly: processFormerly }),
+            },
+            handlers: {
+              [aggregate]: {
+                orderPlaced: { handler: ({ after }: StepArgs) => ({ reminder: after("1h") }) },
+                orderPaid: {
+                  handler: ({ event }: StepArgs) => {
+                    if (failing.paid) throw new ValidationError("declined", []);
+                    seen.push(`paid:${event?.aggregateId}`);
+                  },
+                },
+                orderNoted: {
+                  handler: ({ event }: StepArgs) => {
+                    seen.push(`noted:${event?.aggregateId}`);
+                  },
+                },
+              },
+            },
+            deadlines: {
+              reminder: {
+                handler: () => {
+                  seen.push("reminder");
+                  return { reminder: null };
+                },
+              },
+            },
+          },
+        },
+        ports: {},
+      },
+    },
+    readModels: {},
+  } as unknown as Registry);
+
+const databases: DatabaseSync[] = [];
+const directories: string[] = [];
+const stops: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const stop of stops.splice(0)) await stop();
+  for (const database of databases.splice(0)) if (database.isOpen) database.close();
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true });
+});
+
+const inMemory = (): (() => Adapter) => {
+  const adapter = memory();
+  return () => adapter;
+};
+
+const onFile = (): (() => Adapter) => {
+  const directory = mkdtempSync(join(tmpdir(), "bounda-renamed-process-"));
+  directories.push(directory);
+  return () => {
+    const sqlite = createNodeSqliteAdapter(join(directory, "store.db"));
+    databases.push(sqlite.db);
+    return sqlite.adapter;
+  };
+};
+
+let starts = 0;
+
+interface Started {
+  readonly app: BoundaApp<Registry>;
+  readonly adapter: Adapter;
+  readonly clock: FixedClock;
+}
+
+const start = async (
+  open: () => Adapter,
+  registry: Registry,
+  logger: Logger = silentLogger,
+): Promise<Started> => {
+  starts += 1;
+  const adapter = open();
+  const clock = createFixedClock(START);
+  const app = await createApp<Registry>({
+    registry,
+    config: { storage: adapter, runtime: { processes: { retry: { strategy: "none" } } } },
+    ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+    clock,
+    logger,
+  });
+  stops.push(() => app.stop());
+  return { app, adapter, clock };
+};
+
+const send = async (app: BoundaApp<Registry>, type: string, orderId = "o-1"): Promise<void> => {
+  await (app.commands as Record<string, (payload: object) => Promise<unknown>>)[type]?.({
+    orderId,
+  });
+  await app.runUntilIdle();
+};
+
+// The types of an instance's stream as stored.
+const storedTypes = async (adapter: Adapter, stream: string): Promise<readonly string[]> =>
+  (
+    await (
+      await adapter.createStorage()
+    ).eventStore.load({ aggregateType: stream, aggregateId: "o-1" })
+  ).events.map(({ type }) => type);
+
+const renames: readonly (readonly [string, Names, Names, string])[] = [
+  [
+    "a renamed process",
+    { aggregate: "order", process: "payment" },
+    { aggregate: "order", process: "orderPayment", processFormerly: ["payment"] },
+    "order.orderPayment",
+  ],
+  [
+    "a process of a renamed aggregate",
+    { aggregate: "order", process: "payment" },
+    { aggregate: "purchase", aggregateFormerly: ["order"], process: "payment" },
+    "purchase.payment",
+  ],
+];
+
+describe.each([
+  ["memory", inMemory],
+  ["SQLite file", onFile],
+])("an instance the code before opened, on %s", (_store, storeOf) => {
+  describe.each(renames)("of %s", (_rename, was, is, name) => {
+    const before = registryOf(was);
+    const after = registryOf(is);
+
+    it("handles its next event once, in the stream it was opened in and claimed under the name it was opened by, and nothing again when that event is delivered again", async () => {
+      const open = storeOf();
+      const old = await start(open, before);
+      await send(old.app, "placeOrder");
+      await old.app.stop();
+
+      const renamed = await start(open, after);
+      await send(renamed.app, "payOrder");
+      expect(seen).toEqual(["paid:o-1"]);
+      expect(await storedTypes(renamed.adapter, "process:order.payment")).toEqual([
+        PROCESS_EVENTS.started,
+        PROCESS_EVENTS.handled,
+        PROCESS_EVENTS.handled,
+      ]);
+      const storage = await renamed.adapter.createStorage();
+      const { events } = await storage.eventStore.load({
+        aggregateType: "order",
+        aggregateId: "o-1",
+      });
+      const paid = events.find(({ type }) => type === "OrderPaid");
+      expect(
+        await storage.inboxLedger.get({ handler: "order.payment", eventId: paid?.id ?? "" }),
+      ).toMatchObject({ status: "succeeded" });
+      await storage.checkpointStore.set(PROCESSES_SUBSCRIBER, 0);
+      await renamed.app.runUntilIdle();
+      expect(seen).toEqual(["paid:o-1"]);
+      expect(await storedTypes(renamed.adapter, "process:order.payment")).toHaveLength(3);
+    });
+
+    it("reaches once the deadline the code before set", async () => {
+      const open = storeOf();
+      const old = await start(open, before);
+      await send(old.app, "placeOrder");
+      await old.app.stop();
+
+      const renamed = await start(open, after);
+      const entries = await (await renamed.adapter.createStorage()).scheduler.list();
+      expect(entries.map(({ dedupeKey }) => dedupeKey)).toEqual([
+        "process-deadline:order.payment:o-1",
+      ]);
+      renamed.clock.advance(HOUR_MS);
+      await renamed.app.runUntilIdle();
+      renamed.clock.advance(HOUR_MS);
+      await renamed.app.runUntilIdle();
+      expect(seen).toEqual(["reminder"]);
+      expect(await storedTypes(renamed.adapter, "process:order.payment")).toContain(
+        PROCESS_EVENTS.deadlineReached,
+      );
+    });
+
+    it("hands out the letter of a failure the code before filed under the name it has now, and resumes what was parked behind it once it is retried", async () => {
+      const open = storeOf();
+      failing.paid = true;
+      const old = await start(open, before);
+      await send(old.app, "placeOrder");
+      await send(old.app, "payOrder");
+      await send(old.app, "noteOrder");
+      await old.app.stop();
+      failing.paid = false;
+
+      const renamed = await start(open, after);
+      const [letter, ...others] = await renamed.app.deadLetters.list({ handler: name });
+      expect(others).toEqual([]);
+      expect(letter).toMatchObject({ kind: "process", handler: name, parked: 1 });
+      expect(letter?.aggregateType).toBe(is.aggregate);
+      await renamed.app.deadLetters.retry(letter?.id ?? "");
+      await renamed.app.runUntilIdle();
+      expect(seen).toEqual(["paid:o-1", "noted:o-1"]);
+    });
+  });
+});
+
+// The app once the process, or its aggregate with it, is retired.
+const retiring = {
+  process: stamped({
+    aggregates: {
+      order: {
+        ...(registryOf({ aggregate: "order", process: "payment" }).aggregates.order as object),
+        processes: {},
+        retiredProcesses: { payment: { retired: true } },
+      },
+    },
+    readModels: {},
+  } as unknown as Registry),
+  aggregate: stamped({
+    aggregates: {},
+    retiredAggregates: { order: { state: { retired: true }, literals: {} } },
+    readModels: {},
+  } as unknown as Registry),
+};
+
+describe.each([
+  ["memory", inMemory],
+  ["SQLite file", onFile],
+])("an instance of a process retired since it was opened, on %s", (_store, storeOf) => {
+  describe.each([["process"], ["aggregate"]] as const)("with its %s", (retired) => {
+    it("starts, cancels its deadline when due with a warning, and refuses to retry its letter, which it discards", async () => {
+      const open = storeOf();
+      const old = await start(open, registryOf({ aggregate: "order", process: "payment" }));
+      await send(old.app, "placeOrder");
+      // Another instance fails, which files its letter and holds its deadline off.
+      failing.paid = true;
+      await send(old.app, "placeOrder", "o-2");
+      await send(old.app, "payOrder", "o-2");
+      await old.app.stop();
+
+      const { logger, entries } = createRecordingLogger("omit");
+      const { app, adapter, clock } = await start(open, retiring[retired], logger);
+      const scheduler = (await adapter.createStorage()).scheduler;
+      expect((await scheduler.list()).map(({ dedupeKey }) => dedupeKey)).toEqual([
+        "process-deadline:order.payment:o-1",
+      ]);
+      clock.advance(HOUR_MS);
+      await app.runUntilIdle();
+      expect(await scheduler.list()).toEqual([]);
+      expect(entries.filter(({ level }) => level === "warn")).toEqual([
+        {
+          level: "warn",
+          message: "a deadline of a retired process came due and was cancelled",
+          fields: { process: "order.payment", aggregateId: "o-1" },
+        },
+      ]);
+
+      const [letter] = await app.deadLetters.list();
+      expect(letter).toMatchObject({
+        kind: "process",
+        handler: "order.payment",
+        aggregateId: "o-2",
+      });
+      await expect(app.deadLetters.retry(letter?.id ?? "")).rejects.toThrow(
+        new DeadLetterNotRetriableError(
+          'Process "order.payment" is retired: discard its dead letter',
+        ),
+      );
+      expect(await app.deadLetters.discard(letter?.id ?? "")).toMatchObject({
+        status: "discarded",
+      });
+      expect(seen).toEqual([]);
+    });
+  });
+});

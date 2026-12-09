@@ -30,7 +30,8 @@ Names are kebab-case. `<x>` is a name you choose.
 
 | Path | Exports |
 | --- | --- |
-| `app/domain/<aggregate>/state.ts` | optional: `initialState`, and `aggregateId` (the payload field holding the id) |
+| `app/domain/<aggregate>/state.ts` | optional: `initialState`, without which the state is inferred; `aggregateId` (the payload field holding the id); `formerly`, the names the aggregate had, oldest first, which needs `aggregateId` (see [renaming an aggregate or a process](/guides/changing-events/#renaming-an-aggregate-or-a-process)) |
+| `app/domain/<aggregate>/state.ts`, retired | `retired = true` and `formerly` (optional), alone in the aggregate's folder: an aggregate whose stored events are read as stored, and that nothing folds, projects or reacts to (see [retiring an aggregate or a process](/guides/changing-events/#retiring-an-aggregate-or-a-process)) |
 | `app/domain/<aggregate>/<event>.ts` | `payload` (optional), and `begin` for the event that opens the aggregate or `evolve`, or both; nothing else at run time |
 | `app/domain/<aggregate>/<event>.ts`, retired | `retired = true` and nothing else: an event type the domain no longer records, whose stored events are read as stored and skipped by every fold (see [retiring an event type](/guides/changing-events/#retiring-an-event-type)) |
 | `app/domain/<aggregate>/<event>.upcast.ts` | next to its event, `upcasts`, `formerly`, `merged`, or any of them together. `upcasts`, oldest version first: a tuple, declared with `satisfies Event.Upcasts` or `as const` and no annotation, of upcasters that each take the payload and, optionally, [the event's context](/guides/changing-events/#what-an-upcaster-knows-about-the-event) (see [what the types check](/guides/changing-events/#what-the-types-check)). `formerly`, the names the type itself was stored under before, oldest first: an array of string literals (see [renaming an event type](/guides/changing-events/#renaming-an-event-type)). `merged`, every name the types merged into it were stored under, in any order: an array of string literals (see [merging event types](/guides/changing-events/#merging-event-types)). Next to a retired event, `formerly` and `merged` alone |
@@ -40,7 +41,8 @@ Names are kebab-case. `<x>` is a name you choose.
 | `app/domain/<aggregate>/commands/<command>.upcast.ts` | next to its command, `upcasts`, `formerly`, or both, and nothing else. `upcasts`, oldest version first: a tuple, declared with `satisfies Command.Upcasts` or `as const` and no annotation, of upcasters that each take the stored payload and, optionally, a `CommandUpcastContext`, the last returning the payload as the command's caller gives it. `formerly`, the names the command was stored under before, oldest first: an array of string literals (see [scheduled commands](/guides/changing-events/#scheduled-commands)) |
 | `app/domain/<aggregate>/policies/<action>-on-<event>.ts` | `handler`; `on`, `delay` and `restricted`, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway), optional. `on` is a string literal or an array of them: the event types it reacts to, as they are named now |
 | `app/domain/<aggregate>/policies/<other-aggregate>/<action>-on-<event>.ts` | the same, for that aggregate's events; `bounda` for the runtime's own: `PersonalDataForgotten`, `ProcessingRestricted`, `ProcessingRestrictionLiftAnnounced`, `ProcessingRestrictionLifted` |
-| `app/domain/<aggregate>/processes/<process>/index.ts` | `config` (`startedBy`, `completedBy`, `timeout`), `state` (optional), `correlate` (optional), `restricted` (optional, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway)) |
+| `app/domain/<aggregate>/processes/<process>/index.ts` | `config` (`startedBy`, `completedBy`, `timeout`), `state` (optional), `correlate` (optional), `restricted` (optional, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway)), `formerly` (optional, the names the process had, oldest first) |
+| `app/domain/<aggregate>/processes/<process>/index.ts`, retired | `retired = true` and `formerly` (optional), alone in the process's folder: a process whose instances stay in the store and that nothing runs |
 | `app/domain/<aggregate>/processes/<process>/state.upcast.ts` | `upcasts`: the upcasters of the process's state, oldest version first, a tuple declared with `satisfies Process.StateUpcasts` or `as const`, as an event's (see [a process's state](/guides/changing-events/#a-processs-state)). `deadlines`, optional: each name a `deadline()` field had before to the field it is now, declared with `satisfies Process.RenamedDeadlines` or `as const` (see [renaming a deadline](/guides/changing-events/#renaming-a-deadline)). Nothing else |
 | `app/domain/<aggregate>/processes/<process>/on-<event>.ts` | `handler` |
 | `app/domain/<aggregate>/processes/<process>/at-<deadline>.ts`, `at-timeout.ts` | `handler` |
@@ -81,8 +83,8 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
 - a module in a process directory other than `index.ts`, `state.upcast.ts` and handlers named
   `on-<event>.ts` or `at-<deadline>.ts`, or a handler for an event its aggregate does not have;
 - a `state.upcast.ts` that exports no `upcasts`, that exports anything besides `upcasts` and
-  `deadlines`, such as `formerly`, `merged` or `retired`, which only an event's names need, or
-  that re-exports with `export *`;
+  `deadlines`, such as `merged`, or `formerly` and `retired`, which a process exports from its
+  `index.ts`, or that re-exports with `export *`;
 - a `commands/<command>.upcast.ts` with no command next to it, that exports neither `upcasts` nor
   `formerly`, that exports `merged` or `retired`, which commands do not have, or that re-exports
   with `export *`; a command's `formerly` that is not written as an array of string literals, that
@@ -93,11 +95,19 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
   `<event>.upcast.ts` with no event next to it, that exports none of `upcasts`, `formerly` and
   `merged`, or that exports `upcasts` next to a retired event; an upcast module, a policy or a
   projection that re-exports with `export *`, which hides the `formerly`, the `merged` or the `on`
-  the generator reads;
+  the generator reads, and an aggregate's `state.ts` or a process's `index.ts` that does, which
+  hides `formerly` and `retired`;
 - a `formerly` or a `merged` that is not written as an array of string literals, that is empty, or
   that names something that is not an event type's name, a name twice, an event or a retired event
   of its aggregate, a name the other of the two lists, a name another event of it lists in either,
   or `ScheduledCommandFailed`, which boot refuses in the same words;
+- the `formerly` of an aggregate's `state.ts` or of a process's `index.ts` that is not written as
+  an array of string literals, that is empty, or that names something that is not an aggregate's
+  or a process's key (`order`, `orderPayment`), a name twice, a current or retired aggregate, or
+  process of the same aggregate, a name another one lists, or `bounda`, which boot refuses in the
+  same words; a retired aggregate's or process's module that exports anything but `retired` and
+  `formerly`, or whose folder holds anything else; and a policy, a projection or a process handler
+  in a folder named after a retired aggregate;
 - a policy, a projection or a process handler named after a name in `merged`, unless a policy or a
   projection exports `on`: it would react to every event of the type it was merged into, which
   boot refuses in the same words;
@@ -123,8 +133,11 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
   a read model;
 - a policy and a process of one aggregate with the same key (`policies/checkout.ts` next to
   `processes/checkout/`, or `policies/payment-refund-on-payment-failed.ts` next to
-  `policies/payment/refund-on-payment-failed.ts`), a policy named after an aggregate, a policy
-  folder named after the aggregate it is in, and a read model named like an aggregate;
+  `policies/payment/refund-on-payment-failed.ts`), or with a key a process of the aggregate had
+  in `formerly` or a retired one has, which still keep what they handled under it, and a policy of
+  a renamed aggregate's events that, under a name that aggregate had, takes another policy's or a
+  process's key; a policy named after an aggregate, a policy folder named after the aggregate it
+  is in, and a read model named like an aggregate;
 - two commands, or two queries, with the same key anywhere in the app: `app.commands` and
   `app.queries` are one namespace each;
 - an aggregate or a read model whose generated types would meet others in `.bounda/types.ts`: one
@@ -234,7 +247,9 @@ Some rules need the modules themselves, so the app checks them when it is create
   now, or that renames one the state has now or `timeout`;
 - an event of another aggregate that a process listens to and cannot assign to an instance, by an
   id field in its payload or by `correlate`;
-- a policy and a process that share a key;
+- a policy and a process that share a key, a policy with a key a process had or a retired one
+  has, and a policy that takes one under a name the aggregate it reacts to had, as `bounda
+  generate` refuses, in the same words;
 - a read model that marks two fields `.person()`, marks a field `.personal()` and none
   `.person()`, projects an event with a field marked `personal` and marks no field `.person()`
   without exporting `holdsPersonalData = false`, or exports it and marks a field; one that keeps a

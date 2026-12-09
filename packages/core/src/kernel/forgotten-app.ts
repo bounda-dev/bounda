@@ -11,8 +11,7 @@ import type { Logger } from "../contracts/logger.ts";
 import { checkActor } from "../contracts/metadata.ts";
 import type { ForgetTenantAccess } from "../modules/audit.ts";
 import type { CommandsFacade, QueriesFacade, Registry } from "../modules/registry.ts";
-import { failureUnderCurrentName } from "./aggregate/lineage.ts";
-import type { AggregatesRuntime } from "./aggregate/runtime.ts";
+import { failureUnderCurrentName, type LetterNames } from "./aggregate/lineage.ts";
 import type { AppLag, BoundaApp, BoundaClient } from "./app.ts";
 import { createDeadLetters, type DeadLetters } from "./dead-letters/dead-letters.ts";
 import { createRecipientLetterRetry } from "./dead-letters/retry.ts";
@@ -52,9 +51,9 @@ export interface ForgottenRunner {
 
 export interface CreateForgottenRunnerArgs {
   readonly storage: AppStorage;
-  // Whose lineages name the event or the command of a letter written before a rename as it reads
-  // now.
-  readonly aggregates: Pick<AggregatesRuntime, "byName" | "commandLineage">;
+  // Whose lineages name a letter's handler, aggregate, event and command, kept under their
+  // identities and the command's name it was filed with, as they read now.
+  readonly names: LetterNames;
   readonly config: ResolvedConfig;
   readonly notices: RecipientNotices;
   readonly delivery: RecipientDelivery;
@@ -109,7 +108,7 @@ export interface CreateForgottenRunnerFunction {
 
 export const createForgottenRunner: CreateForgottenRunnerFunction = ({
   storage,
-  aggregates,
+  names,
   config,
   notices,
   delivery,
@@ -238,7 +237,7 @@ export const createForgottenRunner: CreateForgottenRunnerFunction = ({
         failures: storage.subscriberFailures,
         failureUnderCurrentName: failureUnderCurrentName({
           eventStore: storage.eventStore,
-          aggregates,
+          aggregates: names.aggregates,
         }),
         restores,
         tenant: () => tenantKeys.status(),
@@ -251,7 +250,7 @@ export const createForgottenRunner: CreateForgottenRunnerFunction = ({
     deadLetters: (actor) =>
       createDeadLetters({
         storage,
-        aggregates,
+        names,
         retries,
         processes: {
           parkedBehind: async () => 0,

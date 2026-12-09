@@ -5,7 +5,7 @@ import type {
   StoredDispatch,
 } from "../contracts/command.ts";
 import type { DurationInput } from "../contracts/duration.ts";
-import type { StateModule } from "./aggregate.ts";
+import type { RetiredStateModule, StateModule } from "./aggregate.ts";
 import type { AuditModule } from "./audit.ts";
 import type { CommandEntry, CommandModule, RejectionCodeOf } from "./command.ts";
 import type { EventModules, RetiredEventModule } from "./event.ts";
@@ -15,7 +15,7 @@ import type { PersonalDataModule } from "./personal-data.ts";
 import type { PolicyEntry } from "./policy.ts";
 import type { PortModules } from "./port.ts";
 import type { PortReturnsModule } from "./port-returns.ts";
-import type { ProcessEntry } from "./process.ts";
+import type { ProcessEntry, RetiredProcessModule } from "./process.ts";
 import type { ProjectionModule } from "./projection.ts";
 import type { QueryModule, QueryOptions, QueryResultOf } from "./query.ts";
 import type { RecipientModule } from "./recipient.ts";
@@ -40,18 +40,21 @@ export interface LineageLiterals {
 }
 
 /**
- * What `bounda generate` read of a `commands/<command>.upcast.ts` module's `formerly`, `null` for
- * one that does not export it.
+ * What `bounda generate` read of the `formerly` of an aggregate's `state.ts`, of a process's
+ * `index.ts` or of a `commands/<command>.upcast.ts` module, `null` for one that exports none.
  */
-export interface CommandLiterals {
+export interface FormerlyLiteral {
   readonly formerly: readonly string[] | null;
 }
 
 export interface AggregateLiterals {
+  readonly state?: FormerlyLiteral;
   readonly upcasts?: Readonly<Record<string, LineageLiterals>>;
   // Keyed like `commands`; only commands with an upcast module have one.
-  readonly commands?: Readonly<Record<string, CommandLiterals>>;
+  readonly commands?: Readonly<Record<string, FormerlyLiteral>>;
   readonly policies?: Readonly<Record<string, OnLiteral>>;
+  // Keyed like `processes` or `retiredProcesses`.
+  readonly processes?: Readonly<Record<string, FormerlyLiteral>>;
 }
 
 export interface ReadModelLiterals {
@@ -91,16 +94,34 @@ export interface AggregateEntry {
   readonly policies: Readonly<Record<string, PolicyEntry>>;
   readonly processes: Readonly<Record<string, ProcessEntry>>;
   /**
-   * Written by the generator on every entry: what it read of each upcast module's `formerly` and
-   * `merged`, of each policy's `on` and of each command's upcast module's `formerly`, keyed like
-   * `upcasts`, `policies` and `commands`. The app refuses to start, with `ConfigurationError`,
-   * while a module exports anything else: one changed since the generator ran, or that declares
-   * one of them in a form it did not read as the module runs, and builds from what it compared
-   * whatever the modules hold later. Every start, `createApp` and `createTestApp` included,
-   * refuses a registry with an entry that lacks it, as `checkGeneratedRegistry` does; a module it
-   * leaves out is not compared, so one built by hand gives each entry `literals: {}`.
+   * The processes the aggregate retired, by key: each folder keeps only an `index.ts` exporting
+   * `retired = true`, and `formerly` when it had other names.
+   */
+  readonly retiredProcesses?: Readonly<Record<string, RetiredProcessModule>>;
+  /**
+   * Written by the generator on every entry: what it read of the `formerly` of `state.ts`, of each
+   * process's `index.ts` and of each command's upcast module, of each event's upcast module's
+   * `formerly` and `merged` and of each policy's `on`, keyed like `processes`, `commands`,
+   * `upcasts` and `policies`. The app refuses to start, with `ConfigurationError`, while a module
+   * exports anything else: one changed since the generator ran, or that declares one of them in a
+   * form it did not read as the module runs, and builds from what it compared whatever the modules
+   * hold later. Every start, `createApp` and `createTestApp` included, refuses a registry with an
+   * entry that lacks it, as `checkGeneratedRegistry` does; a module it leaves out is not compared,
+   * so one built by hand gives each entry `literals: {}`.
    */
   readonly literals: AggregateLiterals;
+}
+
+/**
+ * An aggregate the app retired: its folder keeps only a `state.ts` exporting `retired = true`, and
+ * `formerly` when it had other names.
+ */
+export interface RetiredAggregateEntry {
+  readonly state: RetiredStateModule;
+  /**
+   * Written by the generator, as an aggregate's are: what it read of `formerly`.
+   */
+  readonly literals: Pick<AggregateLiterals, "state">;
 }
 
 export interface ReadModelEntry {
@@ -126,6 +147,10 @@ export interface ReadModelEntry {
  */
 export interface Registry {
   readonly aggregates: Readonly<Record<string, AggregateEntry>>;
+  /**
+   * The aggregates the app retired, by name.
+   */
+  readonly retiredAggregates?: Readonly<Record<string, RetiredAggregateEntry>>;
   readonly readModels: Readonly<Record<string, ReadModelEntry>>;
   /**
    * `bounda.audit.ts`, when the project has one.

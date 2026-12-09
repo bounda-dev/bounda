@@ -21,9 +21,9 @@ import type { RedactOptions } from "../modules/redaction.ts";
 import type { CommandsFacade, QueriesFacade, Registry } from "../modules/registry.ts";
 import { validateRegistry } from "../modules/validate.ts";
 import type { AppEnv, AppRegistry, EnvSection } from "../register/index.ts";
-import { buildAggregates } from "./aggregate/build-aggregates.ts";
+import { buildAggregates, everyAggregate } from "./aggregate/build-aggregates.ts";
 import { checkStoredCommands } from "./aggregate/command-lineage.ts";
-import { failureUnderCurrentName } from "./aggregate/lineage.ts";
+import { failureUnderCurrentName, type LetterNames } from "./aggregate/lineage.ts";
 import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
 import { recordLineages, storedLineageOf } from "./aggregate/stored-lineage.ts";
@@ -78,6 +78,7 @@ import type { SubscriberFailures } from "./dispatch/subscriber-failures.ts";
 import { appStorage } from "./events/app-event-store.ts";
 import { createGlobalStream, type GlobalStream } from "./events/global-stream.ts";
 import { withEventGuard } from "./events/guarded-storage.ts";
+import { type StreamNames, streamNamesOf, withLineage } from "./events/stream-lineage.ts";
 import { forgottenApp } from "./forgotten-app.ts";
 import { createHostLog } from "./host-log.ts";
 import { createAccessLog } from "./personal-data/access.ts";
@@ -125,7 +126,7 @@ import { keylessWrapping, type PersonalKeys } from "./personal-data/wrapped-keys
 import { createDelayedPolicies } from "./policy/delayed.ts";
 import { createPorts, type TestChoice } from "./ports/ports.ts";
 import { buildPortReturns, portsByCategory } from "./ports/returns.ts";
-import { buildProcesses } from "./process/build-processes.ts";
+import { buildProcesses, withProcessIdentities } from "./process/build-processes.ts";
 import { buildQueries } from "./query/build-queries.ts";
 import { createQueryRunner } from "./query/runner.ts";
 import {
@@ -817,6 +818,7 @@ export const createApp: CreateAppFunction = <R extends Registry>({
 interface TestSeedArgs {
   readonly storage: Storage;
   readonly aggregates: AggregatesRuntime;
+  readonly streams: StreamNames;
 }
 
 interface TestSeedFunction {
@@ -967,7 +969,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const registered = buildAggregates({ registry, ports: ports.byAggregate, config: resolved });
     checkReadModelPersons({ registry, aggregates: registered });
     checkClassification(registry);
-    const processDefinitions = buildProcesses({
+    const builtProcesses = buildProcesses({
       registry,
       aggregates: registered,
       config: resolved,
@@ -980,25 +982,46 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const fallback = testForgetLedger ?? resolved.storage.ephemeralForgetLedger;
     const declared = declaresPersonalData({
       marks:
-        marksPersonalData({ aggregates: registered, processes: processDefinitions }) ||
+        marksPersonalData({ aggregates: registered, processes: builtProcesses }) ||
         readModelsMarkPersonalData(registry),
       forgets: readModelsProjectForgetting(registry),
       module: registry.personalData,
     });
     // Refused before the storage opens when the registry declares personal data.
     withForgetLedgerInForce({ config: resolved, declared, fallback });
-    const adapted = await resolved.storage.createStorage();
-    opened.unshift(() => adapted.close());
+    const raw = await resolved.storage.createStorage();
+    opened.unshift(() => raw.close());
+    // Before anything is read or written: every stream, snapshot and catalogue entry is kept under
+    // the identity of its aggregate's or process's lineage, and the marks and the walk key each
+    // event's lineage by the identity recorded.
+    const storedLineageNames = await raw.eventStore.lineageNames();
+    const lineage = storedLineageOf({
+      aggregates: registered,
+      processes: builtProcesses,
+      names: storedLineageNames,
+    });
+    const processDefinitions = withProcessIdentities(
+      builtProcesses,
+      lineage.aggregates,
+      lineage.processes,
+    );
+    const streams = streamNamesOf({
+      aggregates: lineage.aggregates,
+      processes: processDefinitions,
+    });
+    const adapted = withLineage({ storage: raw, names: streams });
     // Before the checks below read the types and marks: seeds land in the storage the app reads.
-    const seeded = await test?.seed({ storage: adapted, aggregates: registered });
+    const seeded = await test?.seed({ storage: adapted, aggregates: lineage.aggregates, streams });
     // Before anything reads an event: a start refuses what newer code wrote, and every read after
     // tells what it wrote since from what no module reads any more.
     const storedTypes = await adapted.eventStore.types();
-    const storedLineageNames = await adapted.eventStore.lineageNames();
-    // Before the marks: what they and the walk key each event's lineage by is the identity recorded.
-    const lineage = storedLineageOf({ aggregates: registered, names: storedLineageNames });
     const markedBefore = withStoredMarks(lineage.aggregates, await adapted.eventStore.marksOf());
-    const stored = checkStoredTypes({ types: storedTypes, aggregates: markedBefore, lineage });
+    const stored = checkStoredTypes({
+      types: storedTypes,
+      aggregates: markedBefore,
+      lineage,
+      streams,
+    });
     checkStoredCommands(lineage);
     const walked = walkFingerprint({ aggregates: markedBefore, processes: processDefinitions });
     // What a start that fails closes before what it opened earlier.
@@ -1253,6 +1276,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       tracer: appTracer,
       recipients,
       aggregates,
+      processes: processDefinitions,
       storage,
       config,
       clock,
@@ -1703,6 +1727,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       processes,
       delayedPolicies: createDelayedPolicies({
         policies,
+        aggregates,
         executor: policyExecutor,
         eventStore: storage.eventStore,
         config,
@@ -1747,7 +1772,15 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
-    const lag = createLag({ dispatcher, worker, reconciliation, backfill, fences, logger });
+    const lag = createLag({
+      dispatcher,
+      worker,
+      reconciliation,
+      backfill,
+      fences,
+      logger,
+      aggregates,
+    });
     const role = config.runtime.role;
     const due = createDueTimes({
       storage,
@@ -1764,11 +1797,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
 
     logger.info("bounda app created", {
       role,
-      aggregates: Object.keys(aggregates.byName),
+      aggregates: everyAggregate(aggregates).map(({ name }) => name),
       readModels: Object.keys(readModels.byName),
     });
 
-    const events = createGlobalStream({ eventStore: writtenRaw.eventStore });
+    // As stored: a stream under the identity of its lineage, the oldest name it had.
+    const events = createGlobalStream({ eventStore: raw.eventStore });
     const fencedStores: FencedStores = {
       tenant: tenantId,
       storage: adapted,
@@ -1780,7 +1814,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       readAppStatus({
         config,
         logger,
-        lag: async () => ({ ...(await dispatcher.standings()), ...lag.known() }),
+        lag: async () => ({ ...(await lag.standings()), ...lag.known() }),
         backfill: backfill === undefined ? undefined : () => backfill.status(),
         failures: written.subscriberFailures,
         failureUnderCurrentName: failureNames,
@@ -1821,7 +1855,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // start from then on; a forgotten tenant's start writes nothing.
     if (lineage.changes.length > 0 && fenceAtStart !== "forgotten" && !tenantForgotten()) {
       await thaw.unlessFrozen(() =>
-        recordLineages({ eventStore: adapted.eventStore, aggregates: registered, logger }),
+        recordLineages({
+          eventStore: adapted.eventStore,
+          aggregates: registered,
+          processes: builtProcesses,
+          logger,
+        }),
       );
     }
     const lifecycle = createLifecycle({
@@ -1892,6 +1931,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
+    // What a dead letter's row keeps, identities, as it is handed out.
+    const letterNames: LetterNames = { aggregates, policies, processes: processDefinitions };
     const clientOf = createClient<R>({
       aggregates,
       pipeline,
@@ -1904,6 +1945,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       written,
       failureUnderCurrentName: failureNames,
       retries,
+      letterNames,
       processes,
       intentions,
       redactions,
@@ -1917,6 +1959,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         aggregates,
         storedCommands,
         processes: processDefinitions,
+        letterNames,
         sealing,
         failureUnderCurrentName: failureNames,
         categories: personalCategories,

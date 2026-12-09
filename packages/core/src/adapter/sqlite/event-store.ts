@@ -26,6 +26,7 @@ import {
   selectLineageNamesStatement,
 } from "../sql/lineage-names.ts";
 import { holdsResealedFrom } from "../sql/resealed-from.ts";
+import { checkAppendedEvents } from "../storage/append-checks.ts";
 
 export interface CreateSqliteEventStoreArgs {
   readonly db: SqlDatabase;
@@ -113,6 +114,7 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
     // The single writer orders a `forget` or `restrict` before the check or after the write.
     append: (args) =>
       db.write(async (tx) => {
+        checkAppendedEvents(args);
         const { aggregateType, aggregateId, expectedVersion, events } = args;
         // Whether the stream already holds an event the runtime did not write matters only to an
         // append of one.

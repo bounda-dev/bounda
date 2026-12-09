@@ -215,16 +215,19 @@ Router sense, is the host's: the place where a request dispatches a command.
 - **Commands are not stored.** An event names its command by `commandId`; what else is known
   about the command is on its span.
 - **Not every cause is an event.** What a process writes with no event to react to, a resume
-  or a deadline that fails, points at the instance's stream (`process:<name>:<id>`), and a retry
-  from a dead letter at the letter.
+  or a deadline that fails, points at the instance's stream (`process:<name>:<id>`, under the name
+  the process was first stored by when it has been renamed since), and a retry from a dead letter
+  at the letter.
 - **No query by correlation or causation.** There is no API for either, and no index on the
   metadata column.
 - **One request is not one trace.** A policy runs in a later pass, so its span starts a new
   trace; the correlation id is what joins them
   ([what is not there yet](/reference/limitations/)).
-- **A key names its handler.** Renaming a policy or a process changes the key, and every id derived
-  from it, for a retry in flight. And a command a reaction dispatches hands its command id to its
-  own handler as `idempotencyKey`, so a deploy that reorders dispatches of one type changes the
+- **A key names its handler.** Renaming a policy changes the key, and every id derived from it, for
+  a retry in flight. Renaming its aggregate does not, nor does renaming a process with
+  [`formerly`](/guides/changing-events/#renaming-an-aggregate-or-a-process): a key names the handler
+  by the names its lineage started with. And a command a reaction dispatches hands its command id to
+  its own handler as `idempotencyKey`, so a deploy that reorders dispatches of one type changes the
   key that handler gives its provider.
 - **A retry from a dead letter is a new request on purpose.** It gets a new key, so ids derived
   from it are new; a retried scheduled command also starts a new correlation, caused by the letter.

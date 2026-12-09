@@ -151,9 +151,10 @@ A database written before the catalogue has it filled from its events when it mi
   a schema version past the one its upcasters reach; a type of the runtime's own events, or of a
   process's lifecycle, that this Bounda does not know; or a type of one of the app's aggregates
   that no module of the aggregate names, neither an event, a [retired](#retiring-an-event-type)
-  one nor a [former name](#renaming-an-event-type) of either. A type of an aggregate this code does
-  not know at all is left alone. A former name is measured against the event it became: its schema
-  versions against that event's upcasters.
+  one nor a [former name](#renaming-an-event-type) of either; or the streams of an aggregate, or the
+  instances of a process, that no aggregate or process of the code names, current,
+  [former or retired](#renaming-an-aggregate-or-a-process), once for each. A former name is
+  measured against the event it became: its schema versions against that event's upcasters.
 - **While it runs.** An event newer code wrote after the start, in a schema version past this
   code's or of a type it has no module for, is never read in a shape it does not know: every read
   that meets it rejects with a [`SchemaAheadError`](/reference/errors/#codes), `SCHEMA_AHEAD`.
@@ -579,6 +580,16 @@ The store holds events of retired types this code cannot seal:
   retire it; once a start recorded the type retired, that deploy takes it back under another name,
   as above.
 
+A [retired aggregate](#retiring-an-aggregate-or-a-process)'s types, and the state of a retired
+process, are checked the same way, each message saying what to deploy once: the aggregate's
+modules, or the process's, under another name, in the `formerly` of its `state.ts` or its
+`index.ts`, once a start recorded it retired:
+
+```
+- invoice.InvoiceSent is retired with its aggregate, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with the aggregate's modules on the frozen tenant run that pass, or deploy once with the aggregate's modules on a tenant that is not frozen, then retire the aggregate
+- the process "order.refund" is retired, but no start has recorded what its state marks personal yet: a start records what the state of every process it runs marks, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with its modules on the frozen tenant run that pass, or deploy once with its modules on a tenant that is not frozen, then retire it
+```
+
 The backfill, an export and a redaction check a retired type again against the marks the store
 holds when they run, since a walk of other code may have recorded more since the start: on such a
 problem the backfill holds its walk and logs it, and an export or a redaction is refused with the
@@ -627,12 +638,15 @@ It works as an event's chain does:
   ([personal data in a process's state](/guides/personal-data/#in-a-processs-state)).
 - Beside `upcasts`, the module exports only [`deadlines`](#renaming-a-deadline): the lifecycle
   events are the runtime's, so there is no type to rename, merge or retire, and the generator
-  refuses any other export, such as `formerly`, `merged` and `retired`. Boot refuses a
+  refuses any other export, such as `formerly`, `merged` and `retired`; the process itself is
+  [renamed](#renaming-an-aggregate-or-a-process) and
+  [retired](#retiring-an-aggregate-or-a-process) in its `index.ts`. Boot refuses a
   `state.upcast.ts` for a process without `state`.
 - A state written in a version past this code's is never read: a start refuses a store that holds
   one, naming the process, and one newer code wrote after the start makes the step that meets it
   wait with [`SCHEMA_AHEAD`](#what-the-runtime-checks), spending none of its attempts. The
-  instances of a process the code no longer has are read as stored, whatever their version.
+  instances of a [retired process](#retiring-an-aggregate-or-a-process) are read as stored,
+  whatever their version.
 
 A rolling deploy has older code load states newer code wrote. With one upcaster more, older code
 sees a version past its own and waits for the deploy. Without one, it parses them with its own
@@ -772,8 +786,99 @@ what that refuses ends in a dead letter: so a change the previous code must not 
 upcaster too. Roll forward ([deploying a change to
 events](/guides/deployment/#deploying-a-change-to-events)).
 
+## Renaming an aggregate or a process
+
+Every stream carries the name of its aggregate, and every instance of a process the names of its
+aggregate and its own. To rename the aggregate `order` to `purchase`, rename its folder and list
+the name it had in `formerly`, in its `state.ts`, with the field its commands read the id from:
+
+```ts title="app/domain/purchase/state.ts"
+export const initialState = { status: "new" };
+export const aggregateId = "orderId";
+export const formerly = ["order"];
+```
+
+Without `aggregateId`, its commands would read the id from `purchaseId` from now on, so `bounda
+generate` and a start refuse a `formerly` without it. A `state.ts` without `initialState` keeps the state
+[inferred](/guides/project-layout/). A process is renamed the same way: rename its folder and
+export `formerly` from its `index.ts`, with the keys it had (`formerly = ["orderPayment"]`).
+
+- **The streams stay where they are.** The store keeps each stream, its snapshot, its kinds of
+  event and their [marks](/guides/personal-data/) under the identity of its lineage, the first name
+  in `formerly`, and every command, handler and projection sees it under the name it has now: no
+  event is rewritten. Code from before the rename, still running during a rolling deploy, writes
+  the same streams, and the store serialises the two as it does any two writers of one stream.
+- **The same rules as for events.** `formerly` lists the names oldest first, as camelCase keys
+  (`order`, `orderPayment`); a name is current or former, never both; two aggregates, or two
+  processes of one aggregate, never claim one; a retired one's name is not taken again, nor is a
+  process's former or retired key by a policy of its aggregate. `bounda generate` and a start
+  refuse the same, in the same words.
+- **A process keeps its state's history.** Its [`state.upcast.ts`](#a-processs-state) moves with
+  its folder and reads every state its instances stored under a key the process had, whatever
+  version wrote it.
+- **Reactions carry on.** What a policy or a process has done is kept under the identity of its
+  lineage too: the events it has handled, its idempotency keys, its deadlines, its delayed runs and
+  its dead letters. None runs twice across the rename, and none is lost. Dead letters and
+  remembered answers are handed out under the names of now, and `deadLetters.list({ handler })`
+  takes the handler's name of now. A policy, a projection or a process handler names the aggregate
+  it reacts to as it is now: `bounda generate` refuses a folder named after a name it had.
+- **Its commands carry on.** A command's names are the app's, not its aggregate's, so the rename
+  leaves each command its [identity](#scheduled-commands), and a command renamed in the same
+  deploy keeps its own: one scheduled or dead-lettered before runs after it, under the names of
+  now, and its remembered answers and its marks stay the same.
+- **Snapshots and personal data too.** The aggregate's
+  [snapshot subscriber](/concepts/long-streams/#snapshots) keeps how far it read under the
+  identity, and the lag, `status()`, `subscriberFailures` and the exports name it
+  `snapshot:purchase`; `subscriberFailures.get` takes either name. A redaction, its scrub and its
+  entry in the [forget ledger](/guides/personal-data/#renamed-event-types) name each stream as the
+  store keeps it, so code from before the rename reads them, and are handed out under the names of
+  now.
+- **Rolling forward.** The first start of the renamed code records the rename. Code from before
+  it then refuses to start, as it does after a rename of an event type: deploy the newer code. A
+  backup taken before the rename restores as it is: its streams are read under the names they
+  were stored under.
+
+## Retiring an aggregate or a process
+
+An aggregate the domain no longer has keeps its stored events. Empty its folder but for its
+`state.ts`, exporting only `retired`, and `formerly` if it was renamed:
+
+```ts title="app/domain/invoice/state.ts"
+export const retired = true;
+```
+
+Its events stay in the store, read as stored, and nothing folds, projects or reacts to them: a
+policy, a projection or a process handler in a folder named after it is refused. A process is
+retired the same way, its folder holding only an `index.ts` that exports `retired`, with no
+`state.upcast.ts`: its instances' states are read as stored too, whatever version of the state
+wrote them. A start refuses the streams of an aggregate, and the instances of a process, that no
+aggregate or process of the code names, rather than skipping them:
+
+```
+- the store holds streams of the aggregate "invoice", which no aggregate of this code names. Retire it: keep app/domain/invoice/ with only a state.ts exporting `export const retired = true`; or, if it was renamed, add "invoice" to `formerly` in the state.ts of the aggregate it became; or, if newer code added it, deploy that code: roll forward, never back
+```
+
+So code from before a deploy that adds an aggregate or a process refuses to start once the newer
+code wrote to it: roll forward.
+
+What was in flight when it was retired ends visibly: a command scheduled for the aggregate ends,
+once due, in a `scheduled` [dead letter](/guides/dead-letters/) with `NOT_FOUND`, as one of a
+[deleted command](#scheduled-commands) does, since commands are never retired; a deadline of a retired process's
+instance is cancelled when it comes due, with a warning in the log naming the process and the
+instance; and a retired process's dead letters can only be discarded, since `retry` refuses them,
+saying the process is retired. Neither keeps a start from retiring the process.
+
+A retired aggregate's events, and the state of a retired process's instances, keep their personal
+data under the same guarantees as a [retired event type's](/guides/personal-data/#marking-a-field-later):
+they are sealed, exported and redacted by the marks the store recorded while code had their
+modules, and a start refuses to retire one whose events the store holds before any start recorded
+those marks, as it refuses a retired event type.
+
 ## What is not covered yet
 
 - **Moving an event type to another aggregate.** `formerly` renames a type within its aggregate,
   and `merged` merges types within it: its events stay in the streams of the aggregate that wrote
   them, and another aggregate's `formerly` or `merged` cannot take them.
+- **Moving a process to another aggregate.** A process's `formerly` names the keys it had within
+  its aggregate: moved to another, it is a new process there, and the instances of the one it was
+  stay with its aggregate, to [retire](#retiring-an-aggregate-or-a-process) there.

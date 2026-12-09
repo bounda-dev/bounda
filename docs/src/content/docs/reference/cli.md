@@ -12,7 +12,7 @@ pnpm add -D @bounda-dev/cli typescript
 ```
 
 TypeScript 7 or newer is an optional peer: the generator needs it only to infer the state of
-aggregates without `state.ts`.
+aggregates without `initialState`.
 
 ## Output
 
@@ -124,7 +124,7 @@ bounda generate --root ./apps/shop --app-dir src --no-infer
 | `--root <dir>` | current directory | The project root: where `.bounda/` goes and `tsconfig.json` is looked for |
 | `--app-dir <dir>` | `app` | The application directory under the root, with `domain/` and `read/` |
 | `--tsconfig <file>` | `<root>/tsconfig.json` | The TypeScript project used to infer state |
-| `--no-infer` | | Do not start TypeScript; aggregates without `state.ts` get `UnknownState` |
+| `--no-infer` | | Do not start TypeScript; aggregates without `initialState` get `UnknownState` |
 | `--watch` | | Regenerate after each burst of changes under the application directory |
 
 Output lists every file written or removed, then a summary:
@@ -143,7 +143,7 @@ state inference:
 ```
 warning: order: field "cancellation" (set by orderCancelled) has a type that is not visible
 from .bounda/types.ts (Cannot find name 'Cancellation'.); it is typed as unknown. Export the type
-or add state.ts
+or declare initialState in state.ts
 ```
 
 ### Exit codes

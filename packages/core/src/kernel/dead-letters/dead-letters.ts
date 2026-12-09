@@ -10,8 +10,7 @@ import type { Clock } from "../../contracts/clock.ts";
 import { DeadLetterSettledError, NotFoundError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CallOutcome } from "../../modules/audit.ts";
-import { letterUnderCurrentName } from "../aggregate/lineage.ts";
-import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { type LetterNames, letterUnderCurrentName, storedHandler } from "../aggregate/lineage.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { checked, type RecordAccess, recorded } from "../personal-data/access.ts";
 import { type KeyOfFunction, openCommandPayload, sealedKeys } from "../personal-data/commands.ts";
@@ -92,9 +91,9 @@ export interface DeadLetters {
 
 export interface CreateDeadLettersArgs {
   readonly storage: AppStorage;
-  // Whose lineages name the event or the command of a letter written before a rename as it reads
-  // now.
-  readonly aggregates: Pick<AggregatesRuntime, "byName" | "commandLineage">;
+  // Whose lineages name a letter's handler, aggregate, event and command as they read now, while
+  // its row keeps the identities and the command name it was written with.
+  readonly names: LetterNames;
   readonly retries: DeadLetterRetry;
   readonly processes: Pick<ProcessDeadLetters, "parkedBehind" | "stillParked" | "abandon">;
   readonly clock: Clock;
@@ -129,7 +128,7 @@ const personsOf = (
 
 export const createDeadLetters: CreateDeadLettersFunction = ({
   storage,
-  aggregates,
+  names,
   retries,
   processes,
   clock,
@@ -140,18 +139,23 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
   recordAccess,
   vouch,
 }) => {
-  // What the store is asked for a `handler` filter: a scheduled command's letters keep the name
-  // their command had when they were filed, so any name of its lineage asks for every one.
-  const filedUnder = (args: ListDeadLettersArgs): readonly ListDeadLettersArgs[] => {
+  // What the store is asked for a `handler` filter, by any name of its lineage: a policy's or a
+  // process's identity, as rows keep it, and each name of a scheduled command's lineage, as its
+  // letters keep the name their command had when they were filed.
+  const filedUnder = (
+    args: ListDeadLettersArgs,
+  ): readonly [ListDeadLettersArgs, ...ListDeadLettersArgs[]] => {
     const { kind, handler } = args;
+    if (handler === undefined) return [args];
+    const stored = { ...args, handler: storedHandler(names, kind, handler) };
     const of =
-      handler === undefined || (kind !== undefined && kind !== "scheduled")
+      kind !== undefined && kind !== "scheduled"
         ? undefined
-        : aggregates.commandLineage.get(handler);
-    if (of === undefined) return [args];
+        : names.aggregates.commandLineage.get(handler);
+    if (of === undefined) return [stored];
     const others = [of.command.type, ...of.command.formerly].filter((name) => name !== handler);
     return [
-      args,
+      stored,
       ...others.map((name) => ({ ...args, kind: "scheduled" as const, handler: name })),
     ];
   };
@@ -159,7 +163,7 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
   // Each name's letters through the page asked for, merged in the store's order.
   const listed = async (args: ListDeadLettersArgs = {}): Promise<readonly StoredDeadLetter[]> => {
     const asked = filedUnder(args);
-    if (asked.length === 1) return storage.deadLetterStore.list(args);
+    if (asked.length === 1) return storage.deadLetterStore.list(asked[0]);
     const offset = args.offset ?? 0;
     const through = args.limit === undefined ? undefined : offset + args.limit;
     const pages = await Promise.all(
@@ -190,10 +194,7 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
     restricted: (person: string) => Promise<boolean> = restrictedAmong(storage.persons),
     letThrough: Set<string> = new Set(),
   ): Promise<DeadLetter> => {
-    const { errorMessage, errorStack, payload, ...letter } = letterUnderCurrentName(
-      aggregates,
-      stored,
-    );
+    const { errorMessage, errorStack, payload, ...letter } = letterUnderCurrentName(names, stored);
     const sealed = (): DeadLetter => ({
       ...letter,
       errorMessage: null,
@@ -344,7 +345,7 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
         logger.info("dead letter retried", {
           id,
           kind: letter.kind,
-          handler: letter.handler,
+          handler: letterUnderCurrentName(names, letter).handler,
           at: clock.now().toISOString(),
           ...actedBy(actor),
         });
@@ -364,7 +365,7 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
         logger.info("dead letter discarded", {
           id,
           kind: letter.kind,
-          handler: letter.handler,
+          handler: letterUnderCurrentName(names, letter).handler,
           ...actedBy(actor),
         });
         return { ...(await opened(letter)), status: "discarded", resolvedAt: at.toISOString() };

@@ -4,6 +4,7 @@ import type { StoredEventTypeMarks } from "../../adapter/storage/event-store.ts"
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { PROCESS_STATE_EVENTS } from "../process/lifecycle.ts";
 import type { PersonalMarks } from "./marks.ts";
 import {
   canonicalMarks,
@@ -346,7 +347,7 @@ describe("currentMarkSets", () => {
         inbox: { name: "inbox", eventsByType: {} },
       },
     } as unknown as AggregatesRuntime;
-    expect(currentMarkSets(aggregates)).toEqual([
+    expect(currentMarkSets(aggregates, { all: [] })).toEqual([
       {
         aggregateType: "conversation",
         type: "MessagePosted",
@@ -367,6 +368,29 @@ describe("currentMarkSets", () => {
         begins: true,
       },
     ]);
+  });
+
+  it("records the marks of the state a process's lifecycle events carry, under each of their types", () => {
+    const contact = { person: null, fields: ["email"], categories: {} };
+    const sets = currentMarkSets(
+      { byName: {} } as unknown as AggregatesRuntime,
+      {
+        all: [
+          {
+            name: "customer.onboarding",
+            personal: contact,
+            stateSchema: z.object({ email: z.string(), step: z.string() }),
+          },
+        ],
+      } as never,
+    );
+    expect(sets.map(({ aggregateType, type }) => [aggregateType, type])).toEqual(
+      PROCESS_STATE_EVENTS.map((type) => ["process:customer.onboarding", type]),
+    );
+    expect(sets[0]).toMatchObject({
+      begins: false,
+      marks: { person: null, fields: ["email"], holds: ["email", "step"] },
+    });
   });
 });
 
@@ -555,6 +579,7 @@ describe("eventMarksOf", () => {
     byName: {
       conversation: {
         retired: new Set(["MessagePosted"]),
+        retiredProcesses: new Set(),
         eventsByType: { ParticipantJoined: { personal: current } },
       },
     },

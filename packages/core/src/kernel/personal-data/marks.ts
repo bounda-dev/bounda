@@ -2,6 +2,7 @@ import { z } from "zod";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { personalMarkOf } from "../../modules/personal.ts";
+import { everyAggregate } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 
@@ -85,7 +86,7 @@ export interface MarksPersonalFieldsFunction {
 export const marksPersonalFields: MarksPersonalFieldsFunction = ({ aggregates, processes }) =>
   aggregates.storedMarks.personalFields ||
   processes.all.some((process) => (process.personal?.fields.length ?? 0) > 0) ||
-  Object.values(aggregates.byName).some(
+  everyAggregate(aggregates).some(
     (aggregate) =>
       Object.values(aggregate.eventsByType).some(
         (event) => (event.personal?.fields.length ?? 0) > 0,
@@ -100,7 +101,7 @@ export const marksPersonalFields: MarksPersonalFieldsFunction = ({ aggregates, p
 export const marksPersonalData: MarksPersonalFieldsFunction = ({ aggregates, processes }) =>
   aggregates.storedMarks.personalData ||
   processes.all.some((process) => (process.personal ?? null) !== null) ||
-  Object.values(aggregates.byName).some(
+  everyAggregate(aggregates).some(
     (aggregate) =>
       Object.values(aggregate.eventsByType).some((event) => (event.personal ?? null) !== null) ||
       Object.values(aggregate.commands).some((command) => (command.personal ?? null) !== null),

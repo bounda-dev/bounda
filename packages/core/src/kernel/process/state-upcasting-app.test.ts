@@ -28,15 +28,18 @@ interface StepArgs {
 
 type Step = (args: StepArgs) => unknown;
 
-// What one deployment of the app declares for the process `order.orderPayment`.
+// What one deployment of the app declares for the process `order.orderPayment`, or for it under
+// another key.
 interface Version {
+  readonly key?: string;
+  readonly formerly?: readonly string[];
   readonly state?: (args: ProcessStateArgs) => unknown;
   readonly stateUpcasts?: readonly ((state: never, context: UpcastContext) => unknown)[];
   readonly renamedDeadlines?: Readonly<Record<string, unknown>>;
   readonly handlers?: Readonly<Record<string, Step>>;
   readonly deadlines?: Readonly<Record<string, Step>>;
-  // Without the process, as code that removed it.
-  readonly removed?: boolean;
+  // With the process retired, as code that no longer runs it.
+  readonly retired?: boolean;
 }
 
 const seen: { readonly step: string; readonly state: State }[] = [];
@@ -63,12 +66,14 @@ const steps = (byKey: Readonly<Record<string, Step>>) =>
   Object.fromEntries(Object.entries(byKey).map(([key, handler]) => [key, { handler }]));
 
 const registryOf = ({
+  key = "orderPayment",
+  formerly,
   state,
   stateUpcasts,
   renamedDeadlines,
   handlers = {},
   deadlines,
-  removed,
+  retired,
 }: Version) =>
   stamped({
     aggregates: {
@@ -80,10 +85,11 @@ const registryOf = ({
           archiveOrder: command("orderArchived"),
         },
         policies: {},
-        processes: removed
+        ...(retired ? { retiredProcesses: { [key]: { retired: true } } } : {}),
+        processes: retired
           ? {}
           : {
-              orderPayment: {
+              [key]: {
                 module: {
                   config: ({
                     events,
@@ -95,6 +101,7 @@ const registryOf = ({
                     timeout: "48h",
                   }),
                   ...(state === undefined ? {} : { state }),
+                  ...(formerly === undefined ? {} : { formerly }),
                 },
                 handlers: { order: steps(handlers) },
                 ...(deadlines === undefined ? {} : { deadlines: steps(deadlines) }),
@@ -232,15 +239,16 @@ const send = async (app: AppOf, type: string): Promise<void> => {
 
 const INSTANCE = { aggregateType: "process:order.orderPayment", aggregateId: "o-1" };
 
-// The instance's stream as stored: each event's type, schema version and state.
-const stored = async (adapter: Adapter) =>
-  (await (await adapter.createStorage()).eventStore.load(INSTANCE)).events.map(
-    ({ type, metadata, payload }) => [
-      type,
-      metadata.schemaVersion,
-      (payload as { readonly state?: unknown }).state,
-    ],
-  );
+// The instance's stream as stored, under `aggregateType`: each event's type, schema version and
+// state.
+const stored = async (adapter: Adapter, aggregateType = INSTANCE.aggregateType) =>
+  (
+    await (await adapter.createStorage()).eventStore.load({ ...INSTANCE, aggregateType })
+  ).events.map(({ type, metadata, payload }) => [
+    type,
+    metadata.schemaVersion,
+    (payload as { readonly state?: unknown }).state,
+  ]);
 
 // The instance's stream as stored: each event's type, and the deadline it reached or failed on.
 const deadlinesOf = async (adapter: Adapter) =>
@@ -577,7 +585,7 @@ describe.each([
     },
   );
 
-  it("reads the instances of a process the code no longer has as stored, whatever version wrote their state", async () => {
+  it("reads the instances of a retired process as stored, whatever version wrote their state", async () => {
     const store = storeOf();
     const newer = await deploy(
       store,
@@ -586,7 +594,7 @@ describe.each([
     await send(newer.app, "placeOrder");
     await newer.app.stop();
 
-    const { app, adapter } = await deploy(store, { removed: true });
+    const { app, adapter } = await deploy(store, { retired: true });
     await send(app, "payOrder");
 
     expect((await stored(adapter)).map(([type, version]) => [type, version])).toEqual([
@@ -594,6 +602,75 @@ describe.each([
     ]);
     expect(await app.deadLetters.list()).toEqual([]);
     expect((await app.getLag()).maxLag).toBe(0);
+  });
+
+  it("reads under the key it has now, through state.upcast.ts, the state it wrote under a key it had, and writes on in the stream it was stored under", async () => {
+    const store = storeOf();
+    const before = await deploy(store, { ...first, key: "payment" });
+    await send(before.app, "placeOrder");
+    await before.app.stop();
+    const { app, adapter, clock } = await deploy(
+      store,
+      second({ key: "orderPayment", formerly: ["payment"] }),
+    );
+
+    await send(app, "payOrder");
+    clock.advance(HOUR_MS);
+    await app.runUntilIdle();
+
+    expect(seen).toEqual([
+      { step: "paid", state: { total: 5, currency: "EUR", reminder: REMINDER_AT } },
+      { step: "reminder", state: { total: 6, currency: "EUR", reminder: REMINDER_AT } },
+    ]);
+    expect(await stored(adapter)).toEqual([]);
+    expect((await stored(adapter, "process:order.payment")).map(([type, v]) => [type, v])).toEqual([
+      [PROCESS_EVENTS.started, 1],
+      [PROCESS_EVENTS.handled, 1],
+      [PROCESS_EVENTS.handled, 2],
+      [PROCESS_EVENTS.deadlineReached, 2],
+    ]);
+    expect(await app.deadLetters.list()).toEqual([]);
+  });
+
+  it("reads an instance seeded under a key the process had as it is now, stored under the stream's first key, and boots again over it", async () => {
+    const store = storeOf();
+    const seeds: readonly SeededEvent[] = [
+      {
+        ...INSTANCE,
+        aggregateType: "process:order.payment",
+        type: PROCESS_EVENTS.started,
+        payload: { state: { amount: 5, reminder: null }, eventId: "placed" },
+      },
+    ];
+    const renamed = second({ key: "orderPayment", formerly: ["payment"] });
+    const { app, adapter } = await deploy(store, renamed, START, seeds);
+
+    await send(app, "payOrder");
+
+    expect(seen).toEqual([{ step: "paid", state: { total: 5, currency: "EUR", reminder: null } }]);
+    expect((await stored(adapter, "process:order.payment")).map(([type, v]) => [type, v])).toEqual([
+      [PROCESS_EVENTS.started, 1],
+      [PROCESS_EVENTS.handled, 2],
+    ]);
+    await app.stop();
+    await expect(deploy(store, renamed, START, seeds)).resolves.toBeDefined();
+  });
+
+  it("seeds the instance of a retired process, read as stored whatever its version, and boots again over it", async () => {
+    const store = storeOf();
+    const seeds: readonly SeededEvent[] = [
+      {
+        ...INSTANCE,
+        type: PROCESS_EVENTS.handled,
+        payload: { state: { total: 5 }, eventId: "paid", eventType: "OrderPaid" },
+        schemaVersion: 4,
+      },
+    ];
+    const { app, adapter } = await deploy(store, { retired: true }, START, seeds);
+
+    expect(await stored(adapter)).toEqual([[PROCESS_EVENTS.handled, 4, { total: 5 }]]);
+    await app.stop();
+    await expect(deploy(store, { retired: true }, START, seeds)).resolves.toBeDefined();
   });
 });
 

@@ -3,6 +3,7 @@ import type { ResolvedConfig, ResolvedPoliciesConfig } from "../../config/types.
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { storedAggregateType } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { Subscriber } from "../dispatch/dispatcher.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
@@ -39,7 +40,7 @@ export interface CreatePolicySubscriberFunction {
 }
 
 const letterIdOf = (policy: PolicyRuntime, event: StoredEvent): string =>
-  deriveDeadLetterId({ kind: "policy", handler: policy.name, subject: event.id });
+  deriveDeadLetterId({ kind: "policy", handler: policy.identity, subject: event.id });
 
 /**
  * One subscriber for every policy. A policy that holds an event, for a pending retry or a claim
@@ -69,10 +70,10 @@ export const createPolicySubscriber: CreatePolicySubscriberFunction = ({
     await unit.deadLetterStore.add({
       id,
       kind: "policy",
-      handler: policy.name,
+      handler: policy.identity,
       eventId: event.id,
       eventType: event.type,
-      aggregateType: event.aggregateType,
+      aggregateType: storedAggregateType(aggregates, event.aggregateType),
       aggregateId: event.aggregateId,
       person,
       errorType,
@@ -108,7 +109,7 @@ export const createPolicySubscriber: CreatePolicySubscriberFunction = ({
   ): Promise<ReactionOutcome> =>
     runAttempt({
       storage,
-      key: { handler: policy.name, eventId: event.id },
+      key: { handler: policy.identity, eventId: event.id },
       retry: settings.retry,
       backoff: config.runtime.dispatcher.backoff,
       leaseMs: settings.timeoutMs * 2,
@@ -121,6 +122,7 @@ export const createPolicySubscriber: CreatePolicySubscriberFunction = ({
         } else {
           await scheduleDelayedPolicy({
             scheduler: unit.scheduler,
+            aggregates,
             policy,
             delayMs: policy.delayMs,
             event,

@@ -106,8 +106,11 @@ keys in memory has no text left to open.
 A letter records what gave up and why: its `kind` and `handler`, the event it was about (or the
 dropped command, with its payload as stored), its type under the name it has now, even for a letter
 filed before the type was [renamed](/guides/changing-events/#renaming-an-event-type) or the
-command [renamed](/guides/changing-events/#scheduled-commands), for a scheduled command its payload's `schemaVersion` and `scheduledAt`, when it was scheduled,
-neither of them kept by a letter filed before Bounda kept them, for a process the `instanceId` it failed in, how many
+command [renamed](/guides/changing-events/#scheduled-commands), its handler and aggregate under the
+names they have now, even for one filed before
+[a rename](/guides/changing-events/#renaming-an-aggregate-or-a-process), for a scheduled command its
+payload's `schemaVersion` and `scheduledAt`, when it was scheduled, neither of them kept by a letter
+filed before Bounda kept them, for a process the `instanceId` it failed in, how many
 `attempts` were made and when, the `errorType`, and
 the error itself as `errorName` (its class, `ValidationError`) and `errorCode` (its
 [code](/reference/errors/), when it is one of Bounda's), with its `errorMessage` and `errorStack`.
@@ -192,6 +195,9 @@ that instance without routing the event to one again. A process that failed on a
 its aggregate [retired](/guides/changing-events/#retiring-an-event-type) since, which no longer
 routes anywhere, is retried as any other: the event it failed on is let through, since no handler
 of the process takes it any more, and what is parked behind it runs; or discarded, and abandoned.
+A letter of a process [retired](/guides/changing-events/#retiring-an-aggregate-or-a-process) since,
+or of one whose aggregate was, can only be discarded: `retry` refuses it, saying the process is
+retired.
 
 The failure is state as well: `ProcessFailed` names its dead letter (`letterId`), and the two are
 written in the same transaction, with the claim of the event that failed. A failure that could

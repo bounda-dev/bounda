@@ -204,7 +204,7 @@ describe("bounda generate", () => {
       "--tsconfig <file>",
       "tsconfig used to infer state (default: <root>/tsconfig.json)",
       "--no-infer",
-      "do not infer state for aggregates without state.ts",
+      "do not infer the state of aggregates whose state.ts declares no initialState",
       "--watch",
       "regenerate when a module changes",
     ]) {

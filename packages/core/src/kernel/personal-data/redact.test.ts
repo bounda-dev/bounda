@@ -32,6 +32,7 @@ const aggregates = {
       name: "customer",
       snapshot: null,
       retired: new Set(),
+      retiredProcesses: new Set(),
       lineage: new Map(),
       eventsByType: {
         CustomerRegistered: {
@@ -46,6 +47,7 @@ const aggregates = {
   commandLineage: new Map(),
   storedMarks: NO_STORED_MARKS,
   categories: new Set(["default"]),
+  retiredAggregates: [],
 } as unknown as AggregatesRuntime;
 
 const stream = { aggregateType: "customer", aggregateId: "c-1" };

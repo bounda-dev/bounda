@@ -4,6 +4,7 @@ import { pendingEvent } from "../testing/fixtures.ts";
 import {
   appendPersonsOf,
   checkAppend,
+  checkAppendedEvents,
   ForgottenSinceLoadError,
   type KeyRead,
   type RestrictionRead,
@@ -142,5 +143,20 @@ describe("checkAppend", () => {
         restrictionsOf: () => [{ category: null }],
       }),
     ).toThrow(ProcessingRestrictedError);
+  });
+});
+
+describe("checkAppendedEvents", () => {
+  it("names the stream appended to and the event that is not its next", () => {
+    expect(() =>
+      checkAppendedEvents({
+        ...append({}),
+        events: [pendingEvent({ aggregateType: "purchase", aggregateId: "1", version: 4 })],
+      }),
+    ).toThrow(
+      new Error(
+        "An append to order:1 at version 3 holds the event purchase-1-4 of purchase:1 at version 4: each event of an append is the stream's next, version 4 there",
+      ),
+    );
   });
 });

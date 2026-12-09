@@ -8,6 +8,7 @@ import {
   SCHEDULED_COMMAND_FAILED_EVENT,
 } from "../../modules/bounda-events.ts";
 import { toKebabCase } from "../../modules/naming.ts";
+import type { StreamNames } from "../events/stream-lineage.ts";
 import { fieldCategory } from "../personal-data/marks.ts";
 import { lifecycleStateOf } from "../personal-data/process-state.ts";
 import type { StoredMarks } from "../personal-data/stored-marks.ts";
@@ -15,9 +16,15 @@ import { unsettledFields } from "../personal-data/stored-marks.ts";
 import { PROCESS_EVENTS, PROCESS_STATE_TYPES, processOfStream } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { RUNTIME_EVENT_TYPES } from "../system-events.ts";
+import { aggregateNamed, isRetiredType } from "./build-aggregates.ts";
 import { typeOfStored } from "./lineage.ts";
 import type { AggregateRuntime, AggregatesRuntime, ShapeRuntime } from "./runtime.ts";
-import { EVENT_LINEAGE, type StoredLineage } from "./stored-lineage.ts";
+import {
+  AGGREGATE_LINEAGE,
+  EVENT_LINEAGE,
+  PROCESS_LINEAGE,
+  type StoredLineage,
+} from "./stored-lineage.ts";
 
 const BOUNDA_TYPES: ReadonlySet<string> = new Set(
   RUNTIME_EVENT_TYPES.filter((type) => type !== SCHEDULED_COMMAND_FAILED_EVENT),
@@ -35,8 +42,9 @@ export interface ProcessStateHistoryFunction {
   (aggregates: Pick<AggregatesRuntime, "byName">, aggregateType: string): ShapeRuntime | null;
 }
 
-// The state of the process whose instances the stream holds; `null` for an aggregate's stream,
-// and for a process the registry does not have.
+// The state of the process whose instances the stream holds, by any key the process had; `null`
+// for an aggregate's stream, and for a process this code has no state of: one it retired, or one
+// newer code added.
 export const processStateHistory: ProcessStateHistoryFunction = (aggregates, aggregateType) => {
   const process = processOfStream(aggregateType);
   if (process === null) return null;
@@ -101,10 +109,11 @@ export interface KnownVersionFunction {
  * The newest schema version this code reads a kind of event in, `null` for a kind it has no
  * module for: the runtime's own events, and a process's lifecycle events, are read in the one
  * version the runtime writes them in, but for those that carry the process's state, read in the
- * state's, and in any version for a process the registry does not have; a type stored under a
- * former or merged name in its event's. The aggregate type and the type alone tell whose a kind
- * is, as the catalogue keeps it, since no event of the app can be named `ScheduledCommandFailed`,
- * nor formerly or merged.
+ * state's, and in any version for a process this code has no state of, which reads it as stored:
+ * a retired one, or one newer code added, which a running app may meet though a start refuses its
+ * streams; a type stored under a former or merged name in its event's. The aggregate type and the
+ * type alone tell whose a kind is, as the catalogue keeps it, since no event of the app can be
+ * named `ScheduledCommandFailed`, nor formerly or merged.
  */
 export const knownVersionOf: KnownVersionFunction = ({ aggregates, aggregateType, type }) => {
   if (aggregateType === BOUNDA_AGGREGATE) {
@@ -180,6 +189,10 @@ export interface CheckStoredTypesArgs {
    * The lineages of the aggregates' events against those the store recorded.
    */
   readonly lineage: Pick<StoredLineage, "problems">;
+  /**
+   * Whose each stream is: an aggregate's or a process's of the app, current or retired.
+   */
+  readonly streams: Pick<StreamNames, "ownerOf">;
 }
 
 export interface CheckStoredTypesFunction {
@@ -216,12 +229,31 @@ export const retiredOpenerProblem: RetiredOpenerFunction = ({
 // The file an event type's modules are named after: `OrderPlaced` is `order-placed`.
 const fileOf = (type: string): string => toKebabCase(type.charAt(0).toLowerCase() + type.slice(1));
 
+// Why a stream no aggregate or process of the code names refuses the start: everything that reads
+// would skip its events, which no start would ever account for again, and code from before a
+// deploy that added it never runs again.
+const ownerlessProblem = (aggregateType: string): string => {
+  const process = processOfStream(aggregateType);
+  if (process === null) {
+    return `the store holds streams of the aggregate "${aggregateType}", which no aggregate of this code names. Retire it: keep app/domain/${toKebabCase(aggregateType)}/ with only a state.ts exporting \`export const retired = true\`; or, if it was renamed, add "${aggregateType}" to \`formerly\` in the state.ts of the aggregate it became; or, if newer code added it, deploy that code: roll forward, never back`;
+  }
+  const [aggregate = "", key = ""] = process.split(".");
+  return `the store holds instances of the process "${process}", which no process of this code names. Retire it: keep its folder in app/domain/${toKebabCase(aggregate)}/processes/ with only an index.ts exporting \`export const retired = true\`; or, if it was renamed, add "${key}" to \`formerly\` in the index.ts of the process it became; or, if newer code added it, deploy that code: roll forward, never back`;
+};
+
 const problemOf = (
   aggregates: AggregatesRuntime,
+  streams: Pick<StreamNames, "ownerOf">,
   { aggregateType, type, versions, opened }: StoredKind,
 ): string | null => {
   const aggregate = aggregates.byName[aggregateType];
   const qualified = `${aggregateType}.${type}`;
+  if (aggregateType !== BOUNDA_AGGREGATE) {
+    const owner = streams.ownerOf(aggregateType);
+    if (owner === null) return ownerlessProblem(aggregateType);
+    // A retired aggregate's or process's events are read as stored, and nothing folds them.
+    if (owner.retired) return null;
+  }
   // A retired type, or one a retired type was formerly or merged in, is read as stored in whatever
   // version wrote it, but a fold skips it.
   if (aggregate?.lineage.get(type)?.retired === true) {
@@ -241,7 +273,7 @@ const problemOf = (
       return `${qualified} is no event of this Bounda's runtime: a newer Bounda wrote it. Upgrade @bounda-dev/core to it`;
     }
     return aggregate === undefined
-      ? null
+      ? ownerlessProblem(aggregateType)
       : `${qualified}: no module of the aggregate "${aggregateType}" names it. Retire it: add ${fileOf(type)}.ts to the aggregate, exporting only \`export const retired = true\`; or, if it was renamed, add "${type}" to \`formerly\` in the <event>.upcast.ts of the event it became, or to \`merged\` in that of the event it was merged into`;
   }
   const ahead = versions.filter((version) => version > known);
@@ -271,17 +303,25 @@ const problemOf = (
  * of the runtime's own aggregate, or of a process's lifecycle, this core does not know. A type of
  * an aggregate of the app that no module names, neither an event nor a retired one, refuses it
  * too, since everything that reads would skip its events, and so does a retired type that opened
- * a stream, as `retiredOpenerProblem` tells; one of an aggregate this code does not know is left
- * alone. Refuses too, first, what `lineage` says the store's record of each event's lineage
- * refuses. Resolves to the kinds it checked, which tell an event read later that no start met from
- * one this one did.
+ * a stream, as `retiredOpenerProblem` tells; so does a stream of an aggregate, or the instances of
+ * a process, that no aggregate or process of the code names, current, former or retired, once
+ * each, while a retired one's are read as stored. Refuses too, first, what `lineage` says the
+ * store's record of each lineage refuses. Resolves to the kinds it checked, which tell an event
+ * read later that no start met from one this one did.
  */
-export const checkStoredTypes: CheckStoredTypesFunction = ({ types, aggregates, lineage }) => {
+export const checkStoredTypes: CheckStoredTypesFunction = ({
+  types,
+  aggregates,
+  lineage,
+  streams,
+}) => {
   const problems = [
     ...lineage.problems,
-    ...kindsOf(types)
-      .map((kind) => problemOf(aggregates, kind))
-      .filter((problem) => problem !== null),
+    ...new Set(
+      kindsOf(types)
+        .map((kind) => problemOf(aggregates, streams, kind))
+        .filter((problem) => problem !== null),
+    ),
   ];
   if (problems.length > 0) {
     throw new ConfigurationError(
@@ -304,27 +344,112 @@ export interface CheckRetiredMarksFunction {
   (args: CheckRetiredMarksArgs): void;
 }
 
-const wayBack = (
+// How a message names what is retired and the way to record its marks: deploy once with what
+// marks it, then retire it again, under another name when a start recorded its name retired, since
+// nothing takes a retired name again.
+interface Retiree {
+  // What the message names: `customer.NoteTaken`, `the process "customer.followUp"`.
+  readonly named: string;
+  readonly retired: string;
+  // Where its marked fields sit.
+  readonly marks: string;
+  readonly records: string;
+  readonly modules: string;
+  readonly holders: string;
+  readonly declaring: (field: string) => string;
+  readonly deploy: string;
+  readonly retire: string;
+}
+
+interface RecordedRetired {
+  has(kind: string, scope: string, name: string): boolean;
+}
+
+// The way back of a retired aggregate, for its types and processes.
+const aggregateWay = (
+  aggregates: AggregatesRuntime,
+  recorded: RecordedRetired,
+  named: string,
+): Pick<Retiree, "retired" | "modules" | "deploy" | "retire"> => {
+  const aggregate = aggregateNamed(aggregates, named)?.name ?? named;
+  return {
+    retired: "is retired with its aggregate",
+    modules: "the aggregate's modules",
+    ...(recorded.has(AGGREGATE_LINEAGE, "", aggregate)
+      ? {
+          deploy: `take the aggregate back for one deploy under another name, with "${aggregate}" in the formerly of its state.ts,`,
+          retire: `retire it under that name: a start recorded the aggregate "${aggregate}" retired, so no aggregate takes its name again`,
+        }
+      : { deploy: "deploy once with the aggregate's modules", retire: "retire the aggregate" }),
+  };
+};
+
+const retireeOf = (
+  aggregates: AggregatesRuntime,
+  recorded: RecordedRetired,
+  aggregateType: string,
   type: string,
-  recordedRetired: boolean,
-): { readonly deploy: string; readonly retire: string } =>
-  recordedRetired
-    ? {
-        deploy: `take it back for one deploy under another name, with "${type}" in its formerly,`,
-        retire: `retire it under that name: a start recorded "${type}" retired, so no event takes its name again`,
-      }
-    : { deploy: "deploy once with its module", retire: "retire it" };
+): Retiree => {
+  const process = processOfStream(aggregateType);
+  if (process !== null) {
+    const dot = process.indexOf(".");
+    const key = process.slice(dot + 1);
+    const owner = aggregates.byName[process.slice(0, dot)];
+    const of = {
+      named: `the process "${process}"`,
+      marks: "what its state marks personal",
+      records: "a start records what the state of every process it runs marks",
+      holders: "its lifecycle events",
+      declaring: (field: string) => `declaring ${field} in its state`,
+    };
+    if (owner === undefined) {
+      return { ...of, ...aggregateWay(aggregates, recorded, process.slice(0, dot)) };
+    }
+    return {
+      ...of,
+      retired: "is retired",
+      modules: "its modules",
+      ...(recorded.has(PROCESS_LINEAGE, owner.identity, key)
+        ? {
+            deploy: `take it back for one deploy under another key, with "${key}" in the formerly of its index.ts,`,
+            retire: `retire it under that key: a start recorded "${key}" retired, so no process takes its key again`,
+          }
+        : { deploy: "deploy once with its modules", retire: "retire it" }),
+    };
+  }
+  const of = {
+    named: `${aggregateType}.${type}`,
+    marks: "what it marks personal",
+    records: "a start records the marks of every type it has a module for",
+    holders: "its events",
+    declaring: (field: string) => `declaring ${field}`,
+  };
+  const owner = aggregates.byName[aggregateType];
+  if (owner === undefined) return { ...of, ...aggregateWay(aggregates, recorded, aggregateType) };
+  return {
+    ...of,
+    retired: "is retired",
+    modules: "its module",
+    ...(recorded.has(EVENT_LINEAGE, owner.identity, type)
+      ? {
+          deploy: `take it back for one deploy under another name, with "${type}" in its formerly,`,
+          retire: `retire it under that name: a start recorded "${type}" retired, so no event takes its name again`,
+        }
+      : { deploy: "deploy once with its module", retire: "retire it" }),
+  };
+};
 
 /**
  * Refuses, with a `ConfigurationError` naming each, a retired type the store holds events of, under
- * any name it had, but no marks for, under any of them: no start recorded what it marked, so its
- * values written in the clear could never be sealed. A start records the marks of every type it
- * has a module for, unless the tenant is frozen, until it thaws. Refuses too a retired type whose
- * recorded marks give a field different categories that no walk settled and that a set may have
- * left in the clear, as `unsettledFields` names them: which one such a value is sealed under would
- * depend on the order instances started in, and one whose recorded marks name a category
- * `bounda.personal-data.ts` neither declares nor retires, which no retention or exemption would
- * keep what is sealed under it by.
+ * any name it had, but no marks for, under any of them, every type of a retired aggregate among
+ * them, and so the state of a retired process: no start recorded what it marked, so its values
+ * written in the clear could never be sealed. A start records the marks of every type it has a
+ * module for, and of the state of every process it runs, unless the tenant is frozen, until it
+ * thaws. Refuses too a retired type whose recorded marks give a field different categories that no
+ * walk settled and that a set may have left in the clear, as `unsettledFields` names them: which
+ * one such a value is sealed under would depend on the order instances started in, and one whose
+ * recorded marks name a category `bounda.personal-data.ts` neither declares nor retires, which no
+ * retention or exemption would keep what is sealed under it by.
  */
 export const checkRetiredMarks: CheckRetiredMarksFunction = ({
   types,
@@ -336,31 +461,29 @@ export const checkRetiredMarks: CheckRetiredMarksFunction = ({
   const retired = new Map<string, { readonly aggregateType: string; readonly type: string }>();
   for (const { aggregateType, type } of kindsOf(types)) {
     const lineage = aggregates.byName[aggregateType]?.lineage.get(type);
-    if (lineage?.retired !== true) continue;
-    retired.set(JSON.stringify([aggregateType, lineage.type]), {
-      aggregateType,
-      type: lineage.type,
-    });
+    if (lineage?.retired !== true && !isRetiredType(aggregates, aggregateType, type)) continue;
+    const named = lineage?.type ?? type;
+    retired.set(JSON.stringify([aggregateType, named]), { aggregateType, type: named });
   }
-  const recordedRetired = new Set(
+  const recordedNames = new Set(
     lineageNames
-      .filter(({ kind, role }) => kind === EVENT_LINEAGE && role === "retired")
-      .map(({ scope, name }) => JSON.stringify([scope, name])),
+      .filter(({ role }) => role === "retired")
+      .map(({ kind, scope, name }) => JSON.stringify([kind, scope, name])),
   );
+  const recorded: RecordedRetired = {
+    has: (kind, scope, name) => recordedNames.has(JSON.stringify([kind, scope, name])),
+  };
   const problems = [...retired.values()]
     .sort(
       (a, b) => codePointOrder(a.aggregateType, b.aggregateType) || codePointOrder(a.type, b.type),
     )
     .flatMap(({ aggregateType, type }) => {
-      const qualified = `${aggregateType}.${type}`;
-      const { deploy, retire } = wayBack(
-        type,
-        recordedRetired.has(JSON.stringify([aggregateType, type])),
-      );
+      const retiree = retireeOf(aggregates, recorded, aggregateType, type);
+      const { named, deploy, retire } = retiree;
       const sets = aggregates.storedMarks.of(aggregateType, type);
       if (sets.length === 0) {
         return [
-          `${qualified} is retired, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with its module on the frozen tenant run that pass, or ${deploy} on a tenant that is not frozen, then ${retire}`,
+          `${named} ${retiree.retired}, but no start has recorded ${retiree.marks} yet: ${retiree.records}, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with ${retiree.modules} on the frozen tenant run that pass, or ${deploy} on a tenant that is not frozen, then ${retire}`,
         ];
       }
       const unknown = [
@@ -374,7 +497,7 @@ export const checkRetiredMarks: CheckRetiredMarksFunction = ({
         .sort(codePointOrder)
         .map(
           (category) =>
-            `${qualified} is retired, and its recorded marks seal values in the category "${category}", which bounda.personal-data.ts neither declares nor retires: declare it again, its whole declaration with retired: true`,
+            `${named} ${retiree.retired}, and its recorded marks seal values in the category "${category}", which bounda.personal-data.ts neither declares nor retires: declare it again, its whole declaration with retired: true`,
         );
       return [
         ...unknown,
@@ -383,13 +506,13 @@ export const checkRetiredMarks: CheckRetiredMarksFunction = ({
           authority: aggregates.storedMarks.authority(aggregateType, type),
         }).map(
           ({ field, categories }) =>
-            `${qualified} is retired, but its recorded marks give "${field}" different categories (${categories.join(", ")}), some of its events may hold it in the clear, and no backfill walk has sealed every value of it under one of them: ${deploy} declaring ${field}, optional and marked in the category to keep, let the backfill catch up, then ${retire}`,
+            `${named} ${retiree.retired}, but its recorded marks give "${field}" different categories (${categories.join(", ")}), some of ${retiree.holders} may hold it in the clear, and no backfill walk has sealed every value of it under one of them: ${deploy} ${retiree.declaring(field)}, optional and marked in the category to keep, let the backfill catch up, then ${retire}`,
         ),
       ];
     });
   if (problems.length > 0) {
     throw new ConfigurationError(
-      `The store holds events of retired types this code cannot seal:\n${problems.map((problem) => `- ${problem}`).join("\n")}`,
+      `The store holds events of retired types this code cannot seal:\n${[...new Set(problems)].map((problem) => `- ${problem}`).join("\n")}`,
     );
   }
 };

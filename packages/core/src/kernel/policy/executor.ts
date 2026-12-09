@@ -115,7 +115,7 @@ export const createPolicyExecutor: CreatePolicyExecutorFunction = ({
     );
     const idempotencyKey = deriveIdempotencyKey({
       kind: "policy",
-      handler: policy.name,
+      handler: policy.identity,
       subject: event.id,
       retryId,
     });

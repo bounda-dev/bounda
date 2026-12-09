@@ -564,7 +564,11 @@ as an event's do, so one that reads a personal field must take `null` there too:
 the stored state holds the field by as well, as `email` for an upcaster that makes `contact` of it.
 Everything else reads the state in its current shape: the backfill writes it so, the export names
 its fields so, and [`redact`](#correcting-a-persons-data) takes them by those names, whether the
-backfill has reached the state or not.
+backfill has reached the state or not, under a key the process had before a
+[rename](/guides/changing-events/#renaming-an-aggregate-or-a-process) too. A
+[retired](/guides/changing-events/#retiring-an-aggregate-or-a-process) process has no shape of now:
+its state is read in the shape it was stored in, by the [marks the store
+recorded](#marking-a-field-later).
 
 ## What the types say
 
@@ -665,10 +669,13 @@ An answer remembered under an [`idempotencyKey`](/guides/idempotent-commands/) i
 marks of its day, which said whom it quotes and in which categories: one sealed under other marks
 is [erased](#remembered-answers) by the walk, its key kept taken until it expires.
 
-An event of a [retired type](/guides/changing-events/#retiring-an-event-type) has no schema left to
-say what it marks, so the walk seals what it holds in the clear by the marks the store recorded:
-every start records, once per set, what each type it has a module for marks personal, in
-`bounda_event_marks`, and a type keeps those sets once its module is gone. A field takes the category
+An event of a [retired type](/guides/changing-events/#retiring-an-event-type), or of a
+[retired aggregate](/guides/changing-events/#retiring-an-aggregate-or-a-process), and the state a
+lifecycle event of a retired process carries, have no schema left to say what they mark, so the
+walk seals what they hold in the clear by the marks the store recorded: every start records, once
+per set, what each type it has a module for marks personal, and what the state of each process it
+runs marks, in `bounda_event_marks`, and a type or a process keeps those sets once its modules are
+gone. A field takes the category
 every recorded set that marks it gives it; where sets disagree, the one of the set under which a
 walk last sealed the whole store with no instance on other marks running, which the store keeps as
 that set's `sealed_through`; where none settles it and a deploy may have left the field in the
@@ -720,11 +727,13 @@ so to keep the answers of one of the types, list it in `formerly` instead. A new
 again, as it always does.
 
 A target of `redact`, and an entry of the [forget ledger](#the-forget-ledger), may name an event by
-any name it was stored under: an export taken before a rename or a merge names it so, and `redact`
-reaches the event by it. What a redaction records names each event by the type it was stored
-under, so code from before the rename or the merge, an instance of a rolling deploy or one started
-on a backup, finds it: the `events` of its `PersonalDataRedacted`, the read models whose scrub it
-schedules and its entry in the ledger. What the app hands out names the current type: a
+any name it was stored under, and its aggregate or process by any name it had: an export taken
+before a rename or a merge names them so, and `redact` reaches the event by them. What a
+redaction records names each event by the type it was stored under, and its stream by the name the
+store keeps it under, so code from before the rename or the merge, an instance of a rolling deploy
+or one started on a backup, finds it: the `events` of its `PersonalDataRedacted`, the read models
+whose scrub it schedules and its entry in the ledger. What the app hands out names the current
+type, aggregate and process: a
 `PersonalDataRedacted` as policies, projections and [recipients](#recipients) receive it, a
 tenant's export and
 [`bounda forget-ledger stranded`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply).
@@ -1059,8 +1068,9 @@ soonest. Every record lists the category of each field of its `data` in `categor
 record holds the fields its type marks now and every other field the store holds sealed for the
 person, a field held sealed under the category its envelope names and one in the clear under the
 one its marks give: an event of a [retired
-type](/guides/changing-events/#retiring-an-event-type), or a field its type no longer marks, still
-holds their data. A scheduled command's record and a scheduled dead letter's hold their payload the
+type](/guides/changing-events/#retiring-an-event-type) or aggregate, the state of a retired
+process, or a field its type no longer marks, still holds their data, and what the marks the store
+recorded for it mark is listed as a field its type marks. A scheduled command's record and a scheduled dead letter's hold their payload the
 same way: the fields its command marks now, and every other field it holds sealed for the person,
 of a command the app no longer has too, each under the category its envelope names.
 
@@ -1315,8 +1325,10 @@ await app.commands.correctEmail({ customerId: "c-42", email: "ana@new.example" }
 `redact` takes the events whose fields hold the wrong value, each as the person's
 [export](#exporting-a-persons-data) lists it, its `aggregateType`, `aggregateId`, `type` and `id`,
 with the `fields` to seal, so an export record spread with `fields` is a target. Every event type of
-the app is one, a [retired](/guides/changing-events/#retiring-an-event-type) type and one that marks
-nothing now included, and so are a process's lifecycle events that carry its state,
+the app is one, a [retired](/guides/changing-events/#retiring-an-event-type) type, any of a
+[retired aggregate](/guides/changing-events/#retiring-an-aggregate-or-a-process) and one that marks
+nothing now included, and so are a process's lifecycle events that carry its state, a retired
+process's too,
 `ProcessStarted`, `ProcessHandled`, `ProcessDeadlineReached` and `ProcessTimedOut` of the stream
 `process:<aggregate>.<process>`, whose fields are its [state](#in-a-processs-state)'s. The types
 offer by name the fields each marks `personal` and take any other name too, since a field no longer
@@ -1326,7 +1338,7 @@ field depends on what the stored event holds in it:
 | The event holds the field | `redact` |
 | --- | --- |
 | sealed for the person | seals it for good |
-| in the clear, where its type marks it now, or, for a retired type, where a set of marks the store recorded marks it | seals it for good, as the [backfill](#marking-a-field-later) would have sealed it |
+| in the clear, where its type marks it now, or, for a retired type or process, where a set of marks the store recorded marks it | seals it for good, as the [backfill](#marking-a-field-later) would have sealed it |
 | `null`, where it is marked so | leaves it: there is nothing to seal |
 | in the clear otherwise | refuses: `it holds "plan" in the clear` |
 | sealed for another person | refuses: `it holds "email" sealed for another person` |
@@ -1534,14 +1546,14 @@ the scheduler that names nobody, until every read model with personal fields, an
 one under way, has projected the redaction and every read model to rebuild has been rebuilt from
 after it, each on its own database included; the worker then removes it, and makes unreadable what
 work that read the old value just before the redaction committed wrote of it after: an event of the
-person holding it sealed, whatever its type marks, one of a retired type or of an aggregate or a
-process this code no longer has included, gets a redaction of its own, by the names its current
+person holding it sealed, whatever its type marks, one of a retired type, aggregate or process
+included, gets a redaction of its own, by the names its current
 shape gives the fields where it was written in an older one, a scheduled command or a dead letter goes as above,
 and a subscriber's last failure on an event of theirs, or kept in the clear, that quotes it has its
 text sealed for good. An instance whose code has no module for a type the redaction reached, as
 one still running the previous code while a deploy adds that type, leaves the entry to code that
 reads it, which rebuilds the read models that derive from it, as its reconciliation waits for what
-newer code wrote; a type of an aggregate this code dropped, which the store held when it started,
+newer code wrote; a type of an aggregate this code retired, which the store held when it started,
 waits only while an instance on other marks runs. Every release whose worker runs counts, its read
 models with personal fields and what they project: the entry waits until those of each such release
 have passed the redaction, each release's worker rebuilding its own, so a read model only newer code

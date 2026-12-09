@@ -20,7 +20,7 @@ import type { AppEnv } from "../../register/index.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { checkNullReads } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { storedLineageOf } from "../aggregate/stored-lineage.ts";
+import { type StoredLineage, storedLineageOf } from "../aggregate/stored-lineage.ts";
 import {
   checkRetiredMarks,
   checkStoredTypes,
@@ -28,6 +28,7 @@ import {
 } from "../aggregate/stored-types.ts";
 import { PartialBatchError } from "../dispatch/delivery.ts";
 import { appStorage } from "../events/app-event-store.ts";
+import { type StreamNames, streamNamesOf, withLineage } from "../events/stream-lineage.ts";
 import { epochMark, openDatabaseKey } from "../personal-data/blind-index.ts";
 import {
   type BuildPersonalCategoriesArgs,
@@ -42,7 +43,11 @@ import { buildKeyWrapper } from "../personal-data/key-wrapper.ts";
 import { marksPersonalFields } from "../personal-data/marks.ts";
 import { withStoredMarks } from "../personal-data/stored-marks.ts";
 import { keylessWrapping, type PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
-import { buildProcesses } from "../process/build-processes.ts";
+import {
+  buildProcesses,
+  processLineagesOf,
+  resolvedProcessLineages,
+} from "../process/build-processes.ts";
 import {
   projectBatch,
   projectionSubscriberName,
@@ -369,16 +374,15 @@ export interface RebuildReadModelWithArgs extends Omit<RebuildReadModelArgs, "en
 // forgotten is refused before.
 const checkedTypes = async (
   storage: Storage,
-  aggregates: AggregatesRuntime,
+  { lineage, streams }: { readonly lineage: StoredLineage; readonly streams: StreamNames },
   registry: Registry,
   retention: BuildPersonalCategoriesArgs["retention"],
   pending: readonly PendingRecipientDeclaration[],
 ): Promise<StoredTypes> => {
   const types = await storage.eventStore.types();
   const lineageNames = await storage.eventStore.lineageNames();
-  const lineage = storedLineageOf({ aggregates, names: lineageNames });
   const recordedMarks = withStoredMarks(lineage.aggregates, await storage.eventStore.marksOf());
-  const stored = checkStoredTypes({ types, aggregates: recordedMarks, lineage });
+  const stored = checkStoredTypes({ types, aggregates: recordedMarks, lineage, streams });
   checkRetiredMarks({ types, aggregates: recordedMarks, lineageNames });
   checkNullReads({ aggregates: recordedMarks });
   const recorded = [
@@ -437,11 +441,25 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
       `storage "${config.storage.name}" is a definition without factories. Import the adapter package's factory.`,
     );
   }
-  const storage = given ?? (await config.storage.createStorage());
+  const opened = given ?? (await config.storage.createStorage());
   try {
     // A rebuild runs no handler, so it builds no implementation, and writes no lifecycle event,
-    // whose state opens by its shape: it needs no process.
-    const aggregates = buildAggregates({ registry, ports: {} });
+    // whose state opens by its shape: it needs no process but the names of its streams.
+    const built = buildAggregates({ registry, ports: {} });
+    const lineage = storedLineageOf({
+      aggregates: built,
+      processes: processLineagesOf({ registry, aggregates: built }),
+      names: await opened.eventStore.lineageNames(),
+    });
+    const aggregates = lineage.aggregates;
+    const streams = streamNamesOf({
+      aggregates,
+      processes: resolvedProcessLineages(
+        processLineagesOf({ registry, aggregates }),
+        lineage.processes,
+      ),
+    });
+    const storage = withLineage({ storage: opened, names: streams });
     const { eventStore, personalKeys } = appStorage({
       storage,
       aggregates,
@@ -451,7 +469,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
         started ??
         (await checkedTypes(
           storage,
-          aggregates,
+          { lineage, streams },
           registry,
           config.runtime.personalData.retention,
           pendingRecipients,
@@ -606,7 +624,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
         tracer: tracerOf,
         ...(maxEvents === undefined ? {} : { maxEvents }),
         ...(actor === undefined ? {} : { actor }),
-        storage,
+        storage: opened,
         ...(started === undefined ? {} : { stored: started }),
         pendingRecipients,
       });
@@ -614,6 +632,6 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
     logger.info("read model rebuilt", { readModel: name, events, position, ...actedBy(actor) });
     return { events, position, done: true };
   } finally {
-    if (given === undefined) await storage.close();
+    if (given === undefined) await opened.close();
   }
 };

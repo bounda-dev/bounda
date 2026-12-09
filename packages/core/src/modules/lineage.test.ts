@@ -7,6 +7,8 @@ import {
   mergedNameProblem,
   mergedOf,
   mergedReactionProblem,
+  reactionNameProblems,
+  streamLineageProblems,
 } from "./lineage.ts";
 import type { Registry } from "./registry.ts";
 
@@ -350,5 +352,149 @@ describe("formerNameProblem", () => {
     expect(formerNameProblem({ ...named, reaction: "correlate" })).toBe(
       '"order.OrderCreated" is now "order.OrderPlaced", which correlate names already; take from.order.OrderCreated(…) out of it',
     );
+  });
+});
+
+describe("streamLineageProblems", () => {
+  it("takes the names aggregates had, each claimed once, and those of the processes of one aggregate", () => {
+    expect(
+      streamLineageProblems({
+        of: "aggregate",
+        declared: { purchase: ["order", "sale"], invoice: ["bill"] },
+        current: ["purchase", "customer"],
+        retired: ["invoice"],
+        reserved: ["bounda"],
+      }),
+    ).toEqual([]);
+    expect(
+      streamLineageProblems({
+        of: "process",
+        within: "purchase",
+        declared: { charge: ["payment"] },
+        current: ["charge"],
+        retired: ["refund"],
+        reserved: [],
+      }),
+    ).toEqual([]);
+  });
+
+  it("refuses what is no list of keys, a key twice, a current, retired, reserved or claimed name, its own included", () => {
+    expect(
+      streamLineageProblems({
+        of: "aggregate",
+        declared: {
+          purchase: ["order", "order-old", "order", "purchase", "customer", "invoice", "bounda"],
+          shipment: ["order"],
+          invoice: [],
+          customer: "client",
+        },
+        current: ["purchase", "shipment", "customer"],
+        retired: ["invoice"],
+        reserved: ["bounda"],
+      }),
+    ).toEqual(
+      [
+        [
+          "purchase",
+          'formerly names "order-old", which is no aggregate\'s name, the camelCase key of its folder such as "order"',
+        ],
+        ["purchase", 'formerly names "order" twice'],
+        [
+          "purchase",
+          'formerly names "purchase", which is an aggregate of the app now; a name is current or former',
+        ],
+        [
+          "purchase",
+          'formerly names "customer", which is an aggregate of the app now; a name is current or former',
+        ],
+        [
+          "purchase",
+          'formerly names "invoice", which is a retired aggregate of the app; a name is retired or former',
+        ],
+        ["purchase", 'formerly names "bounda", the runtime\'s own aggregate'],
+        [
+          "shipment",
+          'formerly names "order", which "purchase" names too; a stored stream reads as one aggregate',
+        ],
+        [
+          "invoice",
+          'export "formerly" must be a non-empty array of the names the aggregate had before, oldest first',
+        ],
+        [
+          "customer",
+          'export "formerly" must be a non-empty array of the names the aggregate had before, oldest first',
+        ],
+      ].map(([key, message]) => ({ key, message })),
+    );
+  });
+
+  it("names the aggregate whose processes it checks", () => {
+    expect(
+      streamLineageProblems({
+        of: "process",
+        within: "purchase",
+        declared: { charge: ["charge", "refund", "Payment"] },
+        current: ["charge"],
+        retired: ["refund"],
+        reserved: [],
+      }).map(({ message }) => message),
+    ).toEqual([
+      'formerly names "charge", which is a process of the aggregate "purchase" now; a name is current or former',
+      'formerly names "refund", which is a retired process of the aggregate "purchase"; a name is retired or former',
+      'formerly names "Payment", which is no process\'s name, the camelCase key of its folder such as "orderPayment"',
+    ]);
+  });
+});
+
+describe("reactionNameProblems", () => {
+  const why =
+    "the events a policy or a process handled stay kept under every name it had, so give the policy another name";
+
+  it("refuses a policy that takes a name a process had, or a retired process's", () => {
+    expect(
+      reactionNameProblems({
+        policies: { notify: null, refund: null, charge: null, ship: null },
+        processes: { notifier: ["notify"], charge: [] },
+        retiredProcesses: { refund: ["giveBack"] },
+      }),
+    ).toEqual([
+      { key: "notify", message: `"notify" is also a name of the process "notifier": ${why}` },
+      { key: "refund", message: `"refund" is also a name of the retired process "refund": ${why}` },
+    ]);
+    expect(
+      reactionNameProblems({
+        policies: { giveBack: null },
+        processes: {},
+        retiredProcesses: { refund: ["giveBack"] },
+      }),
+    ).toEqual([
+      {
+        key: "giveBack",
+        message: `"giveBack" is also a name of the retired process "refund": ${why}`,
+      },
+    ]);
+  });
+
+  it("refuses a policy of a renamed aggregate's events named, under a name it had, as another policy or a process", () => {
+    expect(
+      reactionNameProblems({
+        policies: {
+          customerNotify: { local: "notify", formerly: ["client", "patron"] },
+          clientNotify: null,
+          customerGreet: { local: "greet", formerly: ["client"] },
+        },
+        processes: { patronNotify: [] },
+        retiredProcesses: {},
+      }),
+    ).toEqual([
+      {
+        key: "customerNotify",
+        message: `as a policy of "client", a name the aggregate it reacts to had, it is "clientNotify", also a name of the policy "clientNotify": ${why}`,
+      },
+      {
+        key: "customerNotify",
+        message: `as a policy of "patron", a name the aggregate it reacts to had, it is "patronNotify", also a name of the process "patronNotify": ${why}`,
+      },
+    ]);
   });
 });

@@ -66,10 +66,12 @@ interface Forgotten {
   readonly forgetting: { readonly forgottenAt: string; readonly eventId: string };
 }
 
-// An app started anew on a store whose tenant an earlier app forgot.
+// An app started anew, with the registry `after` gives, on a store whose tenant an earlier app
+// forgot.
 const forgottenStart = async (
   role: "all" | "web" = "all",
   adapter: Adapter = memory(),
+  after: Registry = registry,
 ): Promise<Forgotten> => {
   const clock = createFixedClock(new Date("2026-01-01T00:00:00.000Z"));
   const before = await createApp({ registry, config: { storage: adapter }, clock });
@@ -79,7 +81,7 @@ const forgottenStart = async (
   const forgetting = await before.forgetTenant("default");
   await before.stop();
   const app = await createApp({
-    registry,
+    registry: after,
     config: { storage: adapter, runtime: { role } },
     clock,
   });
@@ -302,6 +304,36 @@ describe("an app started for a forgotten tenant", () => {
   });
 });
 
+describe("an app started for a forgotten tenant whose aggregate was renamed", () => {
+  it("hands out a letter of its policy under the names of now, and finds it by them", async () => {
+    const customer = registry.aggregates.customer as Registry["aggregates"][string];
+    const renamed = stamped({
+      aggregates: {
+        patron: {
+          ...customer,
+          state: { initialState: {}, aggregateId: "customerId", formerly: ["customer"] },
+          policies: {
+            welcome: { module: { on: "CustomerRegistered", handler: () => [] } },
+          },
+        },
+      },
+      readModels: {},
+    } as unknown as Registry);
+    const { app, adapter } = await forgottenStart("all", memory(), renamed);
+    // A letter left from before the forgetting, kept under the identities of the policy's lineage.
+    await (await adapter.createStorage()).forgotten().deadLetterStore.add({
+      ...testDeadLetter("letter-1"),
+      handler: "customer.welcome",
+      eventType: "CustomerRegistered",
+      aggregateType: "customer",
+    });
+    const listed = await app.deadLetters.list({ handler: "patron.welcome" });
+    expect(
+      listed.map(({ id, handler, aggregateType }) => ({ id, handler, aggregateType })),
+    ).toEqual([{ id: "letter-1", handler: "patron.welcome", aggregateType: "patron" }]);
+  });
+});
+
 describe("the runner of a forgotten tenant", () => {
   it("settles the forgetting again before a pass that finds the database restored under it", async () => {
     const adapter = memory();
@@ -311,7 +343,7 @@ describe("the runner of a forgotten tenant", () => {
     let lowered = false;
     const recording = createRecordingLogger();
     const runner = createForgottenRunner({
-      aggregates: { byName: {}, commandLineage: new Map() },
+      names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -366,7 +398,7 @@ describe("the runner of a forgotten tenant", () => {
     const counted: unknown[] = [];
     let discharged = 0;
     const runner = createForgottenRunner({
-      aggregates: { byName: {}, commandLineage: new Map() },
+      names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: {
         ...storage,
@@ -430,6 +462,9 @@ describe("the runner of a forgotten tenant", () => {
           {
             id: "e-1",
             type: "OrderPlaced",
+            aggregateType: "order",
+            aggregateId: "o-1",
+            version: 1,
             payload: {},
             metadata: {},
             timestamp: "2026-01-01T00:00:00.000Z",
@@ -439,7 +474,7 @@ describe("the runner of a forgotten tenant", () => {
     );
     let discharged = 0;
     const runner = createForgottenRunner({
-      aggregates: { byName: {}, commandLineage: new Map() },
+      names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -482,7 +517,7 @@ describe("the runner of a forgotten tenant", () => {
     let discharges = 0;
     const retained: string[] = [];
     const runner = createForgottenRunner({
-      aggregates: { byName: {}, commandLineage: new Map() },
+      names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -541,7 +576,7 @@ describe("the runner of a forgotten tenant", () => {
     const records: (Date | null)[] = [at("00:00:30"), at("00:02:00"), null];
     const tried: string[] = [];
     const runner = createForgottenRunner({
-      aggregates: { byName: {}, commandLineage: new Map() },
+      names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -594,7 +629,7 @@ describe("the runner of a forgotten tenant", () => {
     const adapter = memory();
     const storage = await adapter.createStorage();
     const runner = createForgottenRunner({
-      aggregates: { byName: {}, commandLineage: new Map() },
+      names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),
@@ -632,7 +667,7 @@ describe("the runner of a forgotten tenant", () => {
     let discharges = 0;
     let retains = 0;
     const runner = createForgottenRunner({
-      aggregates: { byName: {}, commandLineage: new Map() },
+      names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
       config: resolveConfig({ storage: adapter }),

@@ -93,8 +93,10 @@ const model: ProjectModel = {
           handlers: [],
           deadlines: [],
           stateUpcasts: null,
+          formerly: [],
         },
       ],
+      retiredProcesses: [],
     },
     {
       name: "shipment",
@@ -114,6 +116,7 @@ const model: ProjectModel = {
       commands: [],
       policies: [],
       processes: [],
+      retiredProcesses: [],
     },
     {
       name: "ticket",
@@ -133,8 +136,10 @@ const model: ProjectModel = {
       commands: [],
       policies: [],
       processes: [],
+      retiredProcesses: [],
     },
   ],
+  retiredAggregates: [],
   readModels: [
     {
       name: "shipments",
@@ -530,6 +535,7 @@ export const registry = {
       },
       literals: {
         policies: { audit: { on: null } },
+        processes: { followUp: { formerly: null } },
       },
     },
     shipment: {
@@ -569,6 +575,72 @@ describe("emitRegistry and what the generator read", () => {
     chain: false,
     formerly,
     merged,
+  });
+
+  it("writes the names a state module and each process declared it had, and the retired aggregates and processes", () => {
+    const [order, ...others] = model.aggregates as [AggregateModel, ...AggregateModel[]];
+    const read: ProjectModel = {
+      ...model,
+      aggregates: [
+        {
+          ...order,
+          state: {
+            path: "/project/app/domain/order/state.ts",
+            relativePath: "app/domain/order/state.ts",
+            initialState: true,
+            formerly: ["purchase"],
+          },
+          retiredProcesses: [
+            {
+              key: "refund",
+              directory: "/project/app/domain/order/processes/refund",
+              path: "/project/app/domain/order/processes/refund/index.ts",
+              relativePath: "app/domain/order/processes/refund/index.ts",
+              formerly: ["giveBack"],
+            },
+          ],
+        },
+        ...others,
+      ],
+      retiredAggregates: [
+        {
+          name: "invoice",
+          directory: "/project/app/domain/invoice",
+          state: {
+            path: "/project/app/domain/invoice/state.ts",
+            relativePath: "app/domain/invoice/state.ts",
+          },
+          formerly: [],
+        },
+      ],
+    };
+    const { content } = emitRegistry({ model: read, path: "/project/.bounda/registry.ts" });
+    expect(content).toContain(
+      'import * as refund from "../app/domain/order/processes/refund/index.ts";',
+    );
+    expect(content).toContain("      retiredProcesses: { refund },");
+    expect(content).toContain(
+      [
+        "      literals: {",
+        '        state: { formerly: ["purchase"] },',
+        "        policies: { audit: { on: null } },",
+        '        processes: { followUp: { formerly: null }, refund: { formerly: ["giveBack"] } },',
+        "      },",
+      ].join("\n"),
+    );
+    expect(content).toContain(
+      [
+        "  retiredAggregates: {",
+        "    invoice: {",
+        "      state: invoiceState,",
+        "      literals: {",
+        "        state: { formerly: null },",
+        "      },",
+        "    },",
+        "  },",
+        "  readModels: {",
+      ].join("\n"),
+    );
   });
 
   it("writes beside the modules each on, formerly and merged it read, and null for one a module does not export", () => {
@@ -636,6 +708,7 @@ describe("emitRegistry and what the generator read", () => {
       [
         "      literals: {",
         '        policies: { audit: { on: null }, settle: { on: "OrderPaid" } },',
+        "        processes: { followUp: { formerly: null } },",
         "      },",
       ].join("\n"),
     );
@@ -1047,6 +1120,7 @@ describe("emitTypes for an aggregate without modules", () => {
             commands: [],
             policies: [],
             processes: [],
+            retiredProcesses: [],
           },
         ],
         readModels: [],

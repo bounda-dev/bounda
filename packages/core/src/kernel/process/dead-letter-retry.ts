@@ -8,6 +8,8 @@ import {
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
+import { isRetiredProcess } from "../aggregate/build-aggregates.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { actedBy } from "../shared/causation.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import type { ProcessesRuntime, ProcessRuntime } from "./build-processes.ts";
@@ -103,6 +105,7 @@ export interface AbandonProcessArgs {
 }
 
 export interface CreateProcessRetryArgs {
+  readonly aggregates: AggregatesRuntime;
   readonly processes: ProcessesRuntime;
   readonly units: ProcessUnits;
   readonly handlers: ProcessHandlers;
@@ -127,17 +130,27 @@ const failedOnAnotherStep = (
     ),
   );
 
-const registered = (processes: ProcessesRuntime, name: string): ProcessRuntime => {
+// A process the app no longer runs: a retired one's letters can only be discarded.
+const registered = (
+  aggregates: AggregatesRuntime,
+  processes: ProcessesRuntime,
+  name: string,
+): ProcessRuntime => {
   const process = processes.byName[name];
   if (process === undefined) {
     throw runtimeText(
-      new DeadLetterNotRetriableError(`Process "${name}" is no longer in the registry`),
+      new DeadLetterNotRetriableError(
+        isRetiredProcess(aggregates, name)
+          ? `Process "${name}" is retired: discard its dead letter`
+          : `Process "${name}" is no longer in the registry`,
+      ),
     );
   }
   return process;
 };
 
 export const createProcessRetry: CreateProcessRetryFunction = ({
+  aggregates,
   processes,
   units,
   handlers,
@@ -157,7 +170,7 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
     letter,
     actor,
   }: RetryProcessArgs): Promise<boolean> => {
-    const process = registered(processes, name);
+    const process = registered(aggregates, processes, name);
     const instanceId = recorded ?? process.instanceOf(event);
     const instance = instanceId === null ? null : await load(process, instanceId);
     const failedHere =
@@ -237,7 +250,7 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
     retryId,
     letter,
   }: RetryDeadlineArgs): Promise<void> => {
-    const process = registered(processes, payload.process);
+    const process = registered(aggregates, processes, payload.process);
     const instance = await load(process, payload.aggregateId);
     const failed = instance.failure?.deadline;
     if (instance.status === "failed" && !blockedOn(instance, letter)) {

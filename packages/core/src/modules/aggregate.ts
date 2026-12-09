@@ -6,10 +6,32 @@ export interface AggregateMeta {
   readonly version: number;
 }
 
+/**
+ * The shape of an aggregate's `state.ts`: its `initialState`, without which the generator infers
+ * the state from the events' folds, the payload field that identifies the aggregate, `<aggregate>Id`
+ * when it exports none, and the names it had before.
+ */
 export interface StateModule<State extends object = object> {
-  readonly initialState: State;
-  // The payload field that identifies the aggregate.
+  readonly initialState?: State;
   readonly aggregateId?: string;
+  /**
+   * The names the aggregate's folder had before, oldest first, as camelCase keys: its streams stay
+   * stored under the first, and read under its name now. With it, `aggregateId` is required, since
+   * the default field follows the name.
+   */
+  readonly formerly?: readonly string[];
+}
+
+/**
+ * The `state.ts` of an aggregate the app retired, the only module its folder keeps: its streams
+ * stay in the store, read as stored, and nothing commands, folds, projects or reacts to them.
+ */
+export interface RetiredStateModule {
+  readonly retired: true;
+  /**
+   * The names the aggregate had before it was retired, oldest first, as `StateModule` lists them.
+   */
+  readonly formerly?: readonly string[];
 }
 
 /**

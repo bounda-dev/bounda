@@ -348,7 +348,7 @@ describe("createTestApp events of a process's stream with personal data", () => 
     readModels: {},
   } as unknown as Registry);
 
-  it("seals what a seed's marks name in the state for the person it names, records no marks for them, and hands the next step the state opened", async () => {
+  it("seals what a seed's marks name in the state for the person it names, records them for its type, and hands the next step the state opened", async () => {
     const adapter = memory();
     const { app } = await createTestApp({
       registry: onboarding,
@@ -368,11 +368,22 @@ describe("createTestApp events of a process's stream with personal data", () => 
     expect(started?.person).toBe("c-1");
     expect(state.customerId).toBe("c-1");
     expect(isSealed(state.email)).toBe(true);
+    // The seed's set and the start's, which records the same for every type that carries the state.
     expect(
-      (await (await adapter.createStorage()).eventStore.marksOf()).filter(({ aggregateType }) =>
-        aggregateType.startsWith("process:"),
+      (await (await adapter.createStorage()).eventStore.marksOf())
+        .filter(({ aggregateType }) => aggregateType.startsWith("process:"))
+        .map(({ aggregateType, type, marks }) => [
+          aggregateType,
+          type,
+          marks?.person,
+          marks?.fields,
+        ])
+        .sort(),
+    ).toEqual(
+      ["ProcessDeadlineReached", "ProcessHandled", "ProcessStarted", "ProcessTimedOut"].map(
+        (type) => ["process:customer.onboarding", type, "customerId", ["email"]],
       ),
-    ).toEqual([]);
+    );
 
     await (
       app.commands as unknown as Record<string, (payload: object) => Promise<unknown>>

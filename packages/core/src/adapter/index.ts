@@ -38,11 +38,16 @@ export type { RebuildFencing, RebuildFencingFunction } from "./rebuild-fencing.t
 export { rebuildFencing } from "./rebuild-fencing.ts";
 export type {
   CheckAppendArgs,
+  CheckAppendedEventsFunction,
   CheckAppendFunction,
   KeyRead,
   RestrictionRead,
 } from "./storage/append-checks.ts";
-export { checkAppend, ForgottenSinceLoadError } from "./storage/append-checks.ts";
+export {
+  checkAppend,
+  checkAppendedEvents,
+  ForgottenSinceLoadError,
+} from "./storage/append-checks.ts";
 export type { Checkpoint, CheckpointStore } from "./storage/checkpoint-store.ts";
 export type {
   DeadLetter,

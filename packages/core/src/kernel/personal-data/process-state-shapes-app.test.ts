@@ -27,8 +27,12 @@ const STREAM = "process:order.orderPayment";
 
 type State = Readonly<Record<string, unknown>>;
 
-// What one deployment of the app declares for the process `order.orderPayment`.
+// What one deployment of the app declares for the process `order.orderPayment`, or for it under
+// another key, or retired.
 interface Version {
+  readonly key?: string;
+  readonly formerly?: readonly string[];
+  readonly retired?: boolean;
   readonly state: (args: ProcessStateArgs) => unknown;
   readonly stateUpcasts?: readonly ((state: never) => unknown)[];
   readonly placed?: (args: { readonly state: State }) => unknown;
@@ -44,7 +48,14 @@ const command = (event: string) => ({
 
 const kept = { evolve: ({ state }: { state: object }) => state };
 
-const registryOf = ({ state, stateUpcasts, placed }: Version): Registry =>
+const registryOf = ({
+  key = "orderPayment",
+  formerly,
+  retired,
+  state,
+  stateUpcasts,
+  placed,
+}: Version): Registry =>
   stamped({
     aggregates: {
       order: {
@@ -55,28 +66,32 @@ const registryOf = ({ state, stateUpcasts, placed }: Version): Registry =>
           archiveOrder: command("orderArchived"),
         },
         policies: {},
-        processes: {
-          orderPayment: {
-            module: {
-              config: ({
-                events,
-              }: {
-                events: { order: Record<"OrderPlaced" | "OrderArchived", string> };
-              }) => ({
-                startedBy: [events.order.OrderPlaced],
-                completedBy: [events.order.OrderArchived],
-              }),
-              state,
-            },
-            handlers: {
-              order: {
-                ...(placed === undefined ? {} : { orderPlaced: { handler: placed } }),
-                orderPaid: { handler: ({ state: held }: { state: State }) => held },
+        ...(retired ? { retiredProcesses: { [key]: { retired: true } } } : {}),
+        processes: retired
+          ? {}
+          : {
+              [key]: {
+                module: {
+                  config: ({
+                    events,
+                  }: {
+                    events: { order: Record<"OrderPlaced" | "OrderArchived", string> };
+                  }) => ({
+                    startedBy: [events.order.OrderPlaced],
+                    completedBy: [events.order.OrderArchived],
+                  }),
+                  state,
+                  ...(formerly === undefined ? {} : { formerly }),
+                },
+                handlers: {
+                  order: {
+                    ...(placed === undefined ? {} : { orderPlaced: { handler: placed } }),
+                    orderPaid: { handler: ({ state: held }: { state: State }) => held },
+                  },
+                },
+                ...(stateUpcasts === undefined ? {} : { stateUpcasts: { upcasts: stateUpcasts } }),
               },
             },
-            ...(stateUpcasts === undefined ? {} : { stateUpcasts: { upcasts: stateUpcasts } }),
-          },
-        },
         ports: {},
       },
     },
@@ -222,22 +237,24 @@ const writtenBefore = async (store: Store, version: Version = sealedBefore) => {
   await first.stop();
 };
 
-// The instance's lifecycle events that carry its state, as stored.
-const statesOf = async (adapter: Adapter): Promise<readonly StoredEvent[]> =>
+// The instance's lifecycle events that carry its state, as stored under `stream`.
+const statesOf = async (adapter: Adapter, stream = STREAM): Promise<readonly StoredEvent[]> =>
   (
     await (
       await adapter.createStorage()
     ).eventStore.load({
-      aggregateType: STREAM,
+      aggregateType: stream,
       aggregateId: "o-1",
     })
   ).events.filter(({ payload }) => (payload as { state?: unknown }).state !== undefined);
 
 const stateIn = (event: StoredEvent): State => (event.payload as { readonly state: State }).state;
 
-// The state the buyer's step wrote, as stored.
-const handledOf = async (adapter: Adapter): Promise<StoredEvent> => {
-  const handled = (await statesOf(adapter)).find(({ type }) => type === PROCESS_EVENTS.handled);
+// The state the buyer's step wrote, as stored under `stream`.
+const handledOf = async (adapter: Adapter, stream = STREAM): Promise<StoredEvent> => {
+  const handled = (await statesOf(adapter, stream)).find(
+    ({ type }) => type === PROCESS_EVENTS.handled,
+  );
   if (handled === undefined) throw new Error("no step was handled");
   return handled;
 };
@@ -247,21 +264,24 @@ const redactedIn = (event: StoredEvent, field: string): boolean => {
   return isSealed(value) && value.$personal.redacted === true;
 };
 
-// What the buyer's export holds of the instance's states.
-const stateData = async (app: BoundaApp<Registry>) =>
+// What the buyer's export holds of the instance's states, under `stream`.
+const stateData = async (app: BoundaApp<Registry>, stream = STREAM) =>
   (await app.exportPersonalData("c-1")).events
-    .filter(({ aggregateType }) => aggregateType === STREAM)
+    .filter(({ aggregateType }) => aggregateType === stream)
     .map(({ type, data, redacted }) => ({ type, data, redacted }));
 
 const redactedOf = async (adapter: Adapter) =>
   (await (await adapter.createStorage()).eventStore.readAll({ afterPosition: 0, limit: 100 }))
     .filter(({ type }) => type === "PersonalDataRedacted")
     .map(({ payload }) =>
-      (payload as PersonalDataRedactedPayload).events.map(({ type, fields, schemaVersion }) => ({
-        type,
-        fields,
-        schemaVersion,
-      })),
+      (payload as PersonalDataRedactedPayload).events.map(
+        ({ aggregateType, type, fields, schemaVersion }) => ({
+          ...(aggregateType === STREAM ? {} : { aggregateType }),
+          type,
+          fields,
+          schemaVersion,
+        }),
+      ),
     );
 
 // The buyer's contact in the state the step wrote, as the export names it now.
@@ -405,5 +425,95 @@ describe.each([
     await expect(start(store, renamed(careless))).rejects.toThrow(
       '- the state of the process order.orderPayment: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
     );
+  });
+});
+
+// The process as it was before `orderPayment` was its key.
+const FORMER = "process:order.payment";
+
+describe.each([
+  ["memory", inMemory],
+  ["a SQLite file", onFile],
+])("a process state across a rename or retirement of its process, on %s", (_name, storeOf) => {
+  it("is redacted, beside code from before the rename, in the shape that code reads, which the export of either names under the key it has, as it reads it", async () => {
+    const store = storeOf();
+    await writtenBefore(store, { ...sealedBefore, key: "payment" });
+    const older = await start(store, { ...sealedBefore, key: "payment" });
+    const newer = renamed();
+    const { app, adapter, stop } = await start(
+      store,
+      { ...newer, key: "orderPayment", formerly: ["payment"] },
+      older,
+    );
+    const stored = await handledOf(adapter, FORMER);
+
+    await app.redact("c-1", { events: [contactOf(stored)] } as never);
+
+    const kept = await handledOf(adapter, FORMER);
+    expect(kept.metadata.schemaVersion).toBe(1);
+    expect(redactedIn(kept, "email")).toBe(true);
+    expect(await redactedOf(adapter)).toEqual([
+      [
+        {
+          aggregateType: FORMER,
+          type: PROCESS_EVENTS.handled,
+          fields: ["email"],
+          schemaVersion: 1,
+        },
+      ],
+    ]);
+    const held = { phone: "+34 600", note: "ring twice" };
+    expect(await stateData(app)).toEqual([
+      { type: PROCESS_EVENTS.handled, data: { contact: null, ...held }, redacted: ["contact"] },
+    ]);
+    expect(await stateData(older.app, FORMER)).toEqual([
+      { type: PROCESS_EVENTS.handled, data: { email: null, ...held }, redacted: ["email"] },
+    ]);
+    await older.stop();
+    await stop();
+
+    const later = await start(store, { ...newer, key: "orderPayment", formerly: ["payment"] });
+    await later.app.runUntilIdle();
+
+    const walked = await handledOf(later.adapter, FORMER);
+    expect(walked.metadata.schemaVersion).toBe(2);
+    expect(redactedIn(walked, "contact")).toBe(true);
+    expect(await stateData(later.app)).toEqual([
+      {
+        type: PROCESS_EVENTS.handled,
+        data: { contact: null, note: "ring twice" },
+        redacted: ["contact"],
+      },
+    ]);
+  });
+
+  it("is exported and redacted, once its process is retired, as stored in the version the walk wrote it in, by the marks starts recorded", async () => {
+    const store = storeOf();
+    await writtenBefore(store);
+    const current = await start(store, renamed());
+    await current.app.runUntilIdle();
+    await current.stop();
+
+    const { app, adapter } = await start(store, { ...renamed(), retired: true });
+    const stored = await handledOf(adapter);
+    expect(stored.metadata.schemaVersion).toBe(2);
+    expect(await stateData(app)).toEqual([
+      {
+        type: PROCESS_EVENTS.handled,
+        data: { contact: "ada@example.com", note: "ring twice" },
+        redacted: [],
+      },
+    ]);
+
+    await app.redact("c-1", { events: [contactOf(stored)] } as never);
+
+    expect(redactedIn(await handledOf(adapter), "contact")).toBe(true);
+    expect(await stateData(app)).toEqual([
+      {
+        type: PROCESS_EVENTS.handled,
+        data: { contact: null, note: "ring twice" },
+        redacted: ["contact"],
+      },
+    ]);
   });
 });

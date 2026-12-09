@@ -1,11 +1,12 @@
 import { type KeyedPerson, keyedPersonId } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
+import { isRetiredType } from "../aggregate/build-aggregates.ts";
 import type { AggregateRuntime, AggregatesRuntime, CommandRuntime } from "../aggregate/runtime.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { isSealed } from "./crypto.ts";
 import { openedUnder } from "./event-store.ts";
 import { personNamedBy } from "./marks.ts";
-import { retiredMarksOf } from "./stored-marks.ts";
+import { markedOf, retiredMarksOf } from "./stored-marks.ts";
 
 export interface PersonsOfArgs {
   readonly aggregate: AggregateRuntime;
@@ -61,18 +62,20 @@ export interface PersonOfEventFunction {
 
 // A retired type, which no schema marks, names whom its fields are sealed for: as it was handed
 // out, the person a key opened one for; as stored, the person an envelope names; with none sealed,
-// whom the sets the store recorded for it name for a field holding a value.
+// whom the sets the store recorded for it name for a field holding a value. A retired process's
+// fields are those of the state its lifecycle event carries.
 const retiredPerson = (aggregates: AggregatesRuntime, event: StoredEvent): string | null => {
   const opened = openedUnder(event)[0];
   if (opened !== undefined) return opened.person;
-  if (!isRecord(event.payload)) return null;
-  const payload = event.payload;
+  const marked = markedOf(event);
+  if (!isRecord(marked.payload)) return null;
+  const payload = marked.payload;
   const sealed = Object.values(payload).find(isSealed)?.$personal.person;
   if (sealed !== undefined) return sealed;
   const { marks } = retiredMarksOf({
     sets: aggregates.storedMarks.of(event.aggregateType, event.type),
     authority: aggregates.storedMarks.authority(event.aggregateType, event.type),
-    event,
+    event: marked,
   });
   if (marks === null) return null;
   if (!marks.fields.some((field) => payload[field] !== undefined && payload[field] !== null)) {
@@ -88,9 +91,11 @@ const retiredPerson = (aggregates: AggregatesRuntime, event: StoredEvent): strin
  * hold.
  */
 export const personOfEvent: PersonOfEventFunction = ({ aggregates, event }) => {
+  if (isRetiredType(aggregates, event.aggregateType, event.type)) {
+    return retiredPerson(aggregates, event);
+  }
   const aggregate = aggregates.byName[event.aggregateType];
   if (aggregate === undefined) return null;
-  if (aggregate.retired.has(event.type)) return retiredPerson(aggregates, event);
   return personsOf({ aggregate, events: [event] })[0]?.person ?? null;
 };
 

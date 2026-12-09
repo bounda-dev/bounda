@@ -15,6 +15,7 @@ import {
   TENANT_FORGOTTEN_EVENT,
 } from "../../modules/bounda-events.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { streamNamesOf } from "../events/stream-lineage.ts";
 import { NO_STORED_MARKS, storedMarksOf } from "../personal-data/stored-marks.ts";
 import {
   PROCESS_EVENTS,
@@ -47,8 +48,8 @@ const aggregates = buildAggregates({
 
 const PROCESS = processAggregateType("order.payment");
 
-// The order aggregate with two processes: `orderPayment`, whose state has had three versions, and
-// `reminder`, whose state never changed.
+// The order aggregate with two processes: `orderPayment`, once `settlement`, whose state has had
+// three versions, and `reminder`, whose state never changed; and `gone`, retired.
 const withProcesses = buildAggregates({
   registry: {
     ...registry,
@@ -57,12 +58,13 @@ const withProcesses = buildAggregates({
         ...registry.aggregates.order,
         processes: {
           orderPayment: {
-            module: { config: () => ({ startedBy: [] }) },
+            module: { config: () => ({ startedBy: [] }), formerly: ["settlement"] },
             handlers: {},
             stateUpcasts: { upcasts: [(state: unknown) => state, (state: unknown) => state] },
           },
           reminder: { module: { config: () => ({ startedBy: [] }) }, handlers: {} },
         },
+        retiredProcesses: { gone: { retired: true } },
       },
     },
   } as unknown as Registry,
@@ -70,10 +72,51 @@ const withProcesses = buildAggregates({
 });
 
 const PAYMENT = processAggregateType("order.orderPayment");
+const SETTLEMENT = processAggregateType("order.settlement");
 const REMINDER = processAggregateType("order.reminder");
+const GONE = processAggregateType("order.gone");
+
+const step = (key: string, formerly: readonly string[] = []) => ({
+  name: `order.${key}`,
+  aggregate: "order",
+  key,
+  identity: `order.${formerly[0] ?? key}`,
+  formerly,
+});
+
+// The streams of `withProcesses`.
+const processStreams = streamNamesOf({
+  aggregates: { byName: withProcesses.byName, retiredAggregates: [] },
+  processes: {
+    all: [step("orderPayment", ["settlement"]), step("reminder")],
+    retired: [step("gone")],
+  },
+});
 
 // What the store's record of the lineages refuses of a store that recorded none.
 const NO_PROBLEMS = { problems: [] };
+
+// `invoice` is retired, as is the process `order.gone`.
+const streams = streamNamesOf({
+  aggregates: {
+    byName: aggregates.byName,
+    retiredAggregates: [{ name: "invoice", identity: "invoice", formerly: [] }],
+  },
+  processes: {
+    all: [
+      {
+        name: "order.payment",
+        aggregate: "order",
+        key: "payment",
+        identity: "order.payment",
+        formerly: [],
+      },
+    ],
+    retired: [
+      { name: "order.gone", aggregate: "order", key: "gone", identity: "order.gone", formerly: [] },
+    ],
+  },
+});
 
 // A name the store recorded, as its lineage's own identity.
 const lineageName = (
@@ -146,7 +189,7 @@ describe("knownVersionOf", () => {
     }
   });
 
-  it("reads the lifecycle events that carry a process's state in the state's version, one more than its upcasts, and those of a process the registry does not have in any", () => {
+  it("reads the lifecycle events that carry a process's state in the state's version, one more than its upcasts, under any key the process had, and those of a process this code has no state of in any", () => {
     expect(PROCESS_STATE_EVENTS).toEqual([
       "ProcessStarted",
       "ProcessHandled",
@@ -157,7 +200,9 @@ describe("knownVersionOf", () => {
       const known = (aggregateType: string) =>
         knownVersionOf({ aggregates: withProcesses, aggregateType, type });
       expect(known(PAYMENT), type).toBe(3);
+      expect(known(SETTLEMENT), type).toBe(3);
       expect(known(REMINDER), type).toBe(1);
+      expect(known(GONE), type).toBe(Number.POSITIVE_INFINITY);
       expect(known(PROCESS), type).toBe(Number.POSITIVE_INFINITY);
       expect(known(processAggregateType("invoice.payment")), type).toBe(Number.POSITIVE_INFINITY);
     }
@@ -197,11 +242,14 @@ describe("knownVersionOf", () => {
 });
 
 describe("stateHistoryOf", () => {
-  it("gives the state a process's lifecycle event carries, and none to an aggregate's own event, whatever it is named", () => {
-    expect(
-      stateHistoryOf({ aggregates: withProcesses, aggregateType: PAYMENT, type: "ProcessStarted" })
-        ?.schemaVersion,
-    ).toBe(3);
+  it("gives the state a process's lifecycle event carries, under any key the process had, and none to an aggregate's own event, whatever it is named, nor to a retired process's", () => {
+    for (const aggregateType of [PAYMENT, SETTLEMENT]) {
+      expect(
+        stateHistoryOf({ aggregates: withProcesses, aggregateType, type: "ProcessStarted" })
+          ?.schemaVersion,
+      ).toBe(3);
+    }
+    expect(processStateHistory(withProcesses, GONE)).toBeNull();
     expect(
       stateHistoryOf({ aggregates: withProcesses, aggregateType: "order", type: "ProcessStarted" }),
     ).toBeNull();
@@ -210,8 +258,9 @@ describe("stateHistoryOf", () => {
 });
 
 describe("checkStoredTypes", () => {
-  it("accepts every kind this code reads at or below its version, a retired type in any version, and any type of an aggregate it does not know", () => {
+  it("accepts every kind this code reads at or below its version, a retired type in any version, and any type of a retired aggregate or process", () => {
     const stored = checkStoredTypes({
+      streams,
       lineage: NO_PROBLEMS,
       aggregates,
       types: [
@@ -231,9 +280,35 @@ describe("checkStoredTypes", () => {
     expect(stored.has(kind("invoic", "InvoiceSent", 3))).toBe(false);
   });
 
+  it("refuses the start, once for each, for the streams of an aggregate or a process no aggregate or process of the code names", () => {
+    expect(() =>
+      checkStoredTypes({
+        streams,
+        lineage: NO_PROBLEMS,
+        aggregates,
+        types: [
+          kind("shipment", "ShipmentSent"),
+          kind("shipment", "ShipmentLost", 2),
+          kind(processAggregateType("order.lost"), PROCESS_EVENTS.started),
+          kind(processAggregateType("shipment.tracking"), PROCESS_EVENTS.started),
+        ],
+      }),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          "The store holds events this code does not account for:",
+          '- the store holds instances of the process "order.lost", which no process of this code names. Retire it: keep its folder in app/domain/order/processes/ with only an index.ts exporting `export const retired = true`; or, if it was renamed, add "lost" to `formerly` in the index.ts of the process it became; or, if newer code added it, deploy that code: roll forward, never back',
+          '- the store holds instances of the process "shipment.tracking", which no process of this code names. Retire it: keep its folder in app/domain/shipment/processes/ with only an index.ts exporting `export const retired = true`; or, if it was renamed, add "tracking" to `formerly` in the index.ts of the process it became; or, if newer code added it, deploy that code: roll forward, never back',
+          '- the store holds streams of the aggregate "shipment", which no aggregate of this code names. Retire it: keep app/domain/shipment/ with only a state.ts exporting `export const retired = true`; or, if it was renamed, add "shipment" to `formerly` in the state.ts of the aggregate it became; or, if newer code added it, deploy that code: roll forward, never back',
+        ].join("\n"),
+      ),
+    );
+  });
+
   it("refuses the start for a type of an aggregate of the app that no module names, naming each and how to retire it", () => {
     const check = () =>
       checkStoredTypes({
+        streams,
         lineage: NO_PROBLEMS,
         aggregates,
         types: [
@@ -256,6 +331,7 @@ describe("checkStoredTypes", () => {
   it("refuses the start in the same list, first, for what the store's record of the lineages refuses", () => {
     const check = () =>
       checkStoredTypes({
+        streams,
         lineage: { problems: ["order.OrderPlaced: the lineage"] },
         aggregates,
         types: [kind("order", "OrderLost")],
@@ -266,6 +342,7 @@ describe("checkStoredTypes", () => {
     );
     expect(() =>
       checkStoredTypes({
+        streams,
         lineage: { problems: ["order.OrderPlaced: the lineage"] },
         aggregates,
         types: [],
@@ -278,6 +355,7 @@ describe("checkStoredTypes", () => {
   it("refuses the start, naming in code-point order every kind newer code wrote, each version past the one this code reads in order", () => {
     const check = () =>
       checkStoredTypes({
+        streams,
         lineage: NO_PROBLEMS,
         aggregates,
         types: [
@@ -296,6 +374,7 @@ describe("checkStoredTypes", () => {
     expect(check).toThrow(
       [
         "The store holds events this code does not account for:",
+        '- the store holds streams of the aggregate "Order", which no aggregate of this code names. Retire it: keep app/domain/-order/ with only a state.ts exporting `export const retired = true`; or, if it was renamed, add "Order" to `formerly` in the state.ts of the aggregate it became; or, if newer code added it, deploy that code: roll forward, never back',
         "- bounda.PersonalDataForgotten was written in schema version 2, past the 1 this code reads: newer code wrote it. Deploy that code; roll forward, never back",
         "- bounda.Zed is no event of this Bounda's runtime: a newer Bounda wrote it. Upgrade @bounda-dev/core to it",
         "- bounda.apple is no event of this Bounda's runtime: a newer Bounda wrote it. Upgrade @bounda-dev/core to it",
@@ -306,19 +385,25 @@ describe("checkStoredTypes", () => {
     );
   });
 
-  it("refuses the start for a process state newer code wrote, naming the process, and accepts one of a process the registry does not have in any version", () => {
+  it("refuses the start for a process state newer code wrote, naming the process, and accepts a retired process's in any version", () => {
     const accepted = [
       kind(PAYMENT, PROCESS_EVENTS.started, 1),
       kind(PAYMENT, PROCESS_EVENTS.handled, 3),
       kind(PAYMENT, PROCESS_EVENTS.completed, 1),
       kind(REMINDER, PROCESS_EVENTS.timedOut, 1),
-      kind(PROCESS, PROCESS_EVENTS.deadlineReached, 9),
+      kind(GONE, PROCESS_EVENTS.deadlineReached, 9),
     ];
     expect(() =>
-      checkStoredTypes({ lineage: NO_PROBLEMS, aggregates: withProcesses, types: accepted }),
+      checkStoredTypes({
+        streams: processStreams,
+        lineage: NO_PROBLEMS,
+        aggregates: withProcesses,
+        types: accepted,
+      }),
     ).not.toThrow();
     const check = () =>
       checkStoredTypes({
+        streams: processStreams,
         lineage: NO_PROBLEMS,
         aggregates: withProcesses,
         types: [
@@ -343,6 +428,7 @@ describe("checkStoredTypes", () => {
   it("refuses retiring a type that opened streams of an aggregate whose state begin sets up, naming it and keeping its module as the way out", () => {
     const check = () =>
       checkStoredTypes({
+        streams,
         lineage: NO_PROBLEMS,
         aggregates: beginning,
         types: [
@@ -363,6 +449,7 @@ describe("checkStoredTypes", () => {
   it("accepts retiring a type that opened streams of an aggregate without begin, or that opened none of one with it", () => {
     expect(() =>
       checkStoredTypes({
+        streams,
         lineage: NO_PROBLEMS,
         aggregates,
         types: [kind("order", "OrderNoteAdded", 1, true)],
@@ -370,6 +457,7 @@ describe("checkStoredTypes", () => {
     ).not.toThrow();
     expect(() =>
       checkStoredTypes({
+        streams,
         lineage: NO_PROBLEMS,
         aggregates: beginning,
         types: [kind("order", "OrderOpened", 1, false), kind("order", "OrderImported", 1, true)],
@@ -389,6 +477,7 @@ describe("checkStoredTypes", () => {
     });
     const check = (begins: boolean) => () =>
       checkStoredTypes({
+        streams,
         lineage: NO_PROBLEMS,
         aggregates: { ...aggregates, storedMarks: storedMarksOf([recorded(begins)], aggregates) },
         types: [kind("order", "OrderNoteAdded", 1, true)],
@@ -402,7 +491,7 @@ describe("checkStoredTypes", () => {
 
   it("accepts an empty catalogue", () => {
     expect(
-      checkStoredTypes({ lineage: NO_PROBLEMS, aggregates, types: [] }).has(
+      checkStoredTypes({ streams, lineage: NO_PROBLEMS, aggregates, types: [] }).has(
         kind("order", "OrderPlaced"),
       ),
     ).toBe(false);
@@ -456,6 +545,7 @@ describe("checkStoredTypes of renamed types", () => {
   it("accepts former and merged names in any version their current event reads, and those of a retired event in any", () => {
     expect(() =>
       checkStoredTypes({
+        streams,
         lineage: NO_PROBLEMS,
         aggregates: renamed(false),
         types: [
@@ -473,6 +563,7 @@ describe("checkStoredTypes of renamed types", () => {
   it("refuses a former or merged name written in a version past its current event's, as upcasters left behind rather than newer code, which a merge must tell apart", () => {
     expect(() =>
       checkStoredTypes({
+        streams,
         lineage: NO_PROBLEMS,
         aggregates: renamed(false),
         types: [
@@ -495,6 +586,7 @@ describe("checkStoredTypes of renamed types", () => {
   it("refuses a former name of a retired event that opened streams whose state begin sets up", () => {
     expect(() =>
       checkStoredTypes({
+        streams,
         lineage: NO_PROBLEMS,
         aggregates: renamed(true),
         types: [kind("order", "OrderRemarked", 1, true)],
@@ -504,6 +596,7 @@ describe("checkStoredTypes of renamed types", () => {
     );
     expect(() =>
       checkStoredTypes({
+        streams,
         lineage: NO_PROBLEMS,
         aggregates: renamed(true),
         types: [kind("order", "OrderRemarked", 1, false)],
@@ -528,6 +621,7 @@ describe("checkStoredTypes of renamed types", () => {
   it("refuses a retired event that opened streams by a set of a former name that said its module exported begin", () => {
     expect(() =>
       checkStoredTypes({
+        streams,
         lineage: NO_PROBLEMS,
         aggregates: withSets(false, recorded("OrderRemarked", true)),
         types: [kind("order", "OrderNoteAdded", 1, true)],
@@ -537,6 +631,7 @@ describe("checkStoredTypes of renamed types", () => {
     );
     expect(() =>
       checkStoredTypes({
+        streams,
         lineage: NO_PROBLEMS,
         aggregates: withSets(false, recorded("OrderRemarked")),
         types: [kind("order", "OrderNoteAdded", 1, true)],
@@ -757,6 +852,110 @@ describe("checkRetiredMarks", () => {
         types: [kind("order", "OrderNoteAdded", 1)],
       }),
     ).not.toThrow();
+  });
+});
+
+describe("checkRetiredMarks of retired processes and aggregates", () => {
+  // `order` retired its process `gone`, and the app retired the aggregate `invoice`, whose
+  // `reminder` was a process.
+  const retiring = {
+    aggregates: {
+      order: { ...orderAggregateEntry(), retiredProcesses: { gone: { retired: true } } },
+    },
+    retiredAggregates: { invoice: { state: { retired: true }, literals: {} } },
+    readModels: {},
+  } as unknown as Registry;
+  const runtime = buildAggregates({
+    registry: retiring,
+    ports: choosePorts(
+      retiring,
+      resolveConfig({ storage: memory(), ports: defaultPorts(retiring) }),
+    ),
+  });
+  const GONE = processAggregateType("order.gone");
+  const REMINDER = processAggregateType("invoice.reminder");
+  const stored = [
+    kind("invoice", "InvoiceSent", 1),
+    kind(REMINDER, PROCESS_EVENTS.started, 1),
+    kind(GONE, PROCESS_EVENTS.started, 1),
+    kind(GONE, PROCESS_EVENTS.handled, 1),
+    kind(GONE, PROCESS_EVENTS.completed, 1),
+  ];
+  const recorded = (aggregateType: string, type: string, categories: Record<string, string>) => ({
+    aggregateType,
+    type,
+    fingerprint: JSON.stringify(categories),
+    firstSeenAt: "2026-01-01T00:00:00.000Z",
+    sealedThrough: null,
+    begins: false,
+    marks: { person: null, fields: Object.keys(categories), categories },
+  });
+  const noMarks = (way: string, back: string) =>
+    `no start has recorded what its state marks personal yet: a start records what the state of every process it runs marks, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with ${way} on the frozen tenant run that pass, or ${back}`;
+
+  it("refuses the state of a retired process, and every type and process of a retired aggregate, the store holds with no marks recorded, once each, telling to deploy what marks it", () => {
+    const check = () => checkRetiredMarks({ lineageNames: [], aggregates: runtime, types: stored });
+    expect(check).toThrow(
+      [
+        "The store holds events of retired types this code cannot seal:",
+        "- invoice.InvoiceSent is retired with its aggregate, but no start has recorded what it marks personal yet: a start records the marks of every type it has a module for, and one on a frozen tenant only after the thaw, on its instance's first pass since. Let an instance that started with the aggregate's modules on the frozen tenant run that pass, or deploy once with the aggregate's modules on a tenant that is not frozen, then retire the aggregate",
+        `- the process "invoice.reminder" is retired with its aggregate, but ${noMarks("the aggregate's modules", "deploy once with the aggregate's modules on a tenant that is not frozen, then retire the aggregate")}`,
+        `- the process "order.gone" is retired, but ${noMarks("its modules", "deploy once with its modules on a tenant that is not frozen, then retire it")}`,
+      ].join("\n"),
+    );
+  });
+
+  it("tells to take a retired process or aggregate back under another name once a start recorded it retired", () => {
+    expect(() =>
+      checkRetiredMarks({
+        lineageNames: [
+          lineageName("aggregate", "", "invoice", "retired"),
+          lineageName("process", "order", "gone", "retired"),
+        ],
+        aggregates: runtime,
+        types: [kind(REMINDER, PROCESS_EVENTS.started, 1), kind(GONE, PROCESS_EVENTS.started, 1)],
+      }),
+    ).toThrow(
+      [
+        "The store holds events of retired types this code cannot seal:",
+        `- the process "invoice.reminder" is retired with its aggregate, but ${noMarks("the aggregate's modules", 'take the aggregate back for one deploy under another name, with "invoice" in the formerly of its state.ts, on a tenant that is not frozen, then retire it under that name: a start recorded the aggregate "invoice" retired, so no aggregate takes its name again')}`,
+        `- the process "order.gone" is retired, but ${noMarks("its modules", 'take it back for one deploy under another key, with "gone" in the formerly of its index.ts, on a tenant that is not frozen, then retire it under that key: a start recorded "gone" retired, so no process takes its key again')}`,
+      ].join("\n"),
+    );
+  });
+
+  it("accepts them once a set is recorded for each, and refuses a field of a retired process's state the sets give different categories while one may have left it in the clear", () => {
+    const states = (categories: Record<string, string> | null) =>
+      [PROCESS_EVENTS.started, PROCESS_EVENTS.handled].map((type) =>
+        categories === null
+          ? { ...recorded(GONE, type, {}), fingerprint: "null", marks: null }
+          : recorded(GONE, type, categories),
+      );
+    const check = (more: readonly StoredEventTypeMarks[]) => () =>
+      checkRetiredMarks({
+        lineageNames: [],
+        aggregates: {
+          ...runtime,
+          categories: new Set([...runtime.categories, "invoices"]),
+          storedMarks: storedMarksOf(
+            [
+              recorded("invoice", "InvoiceSent", {}),
+              recorded(REMINDER, PROCESS_EVENTS.started, {}),
+              ...states({ contact: "default" }),
+              ...more,
+            ],
+            runtime,
+          ),
+        },
+        types: stored,
+      });
+    expect(check([])).not.toThrow();
+    expect(check([...states({ contact: "invoices" }), ...states(null)])).toThrow(
+      [
+        "The store holds events of retired types this code cannot seal:",
+        '- the process "order.gone" is retired, but its recorded marks give "contact" different categories (default, invoices), some of its lifecycle events may hold it in the clear, and no backfill walk has sealed every value of it under one of them: deploy once with its modules declaring contact in its state, optional and marked in the category to keep, let the backfill catch up, then retire it',
+      ].join("\n"),
+    );
   });
 });
 

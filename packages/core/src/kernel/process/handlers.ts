@@ -281,7 +281,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     within.read(instance.persons);
     const idempotencyKey = deriveIdempotencyKey({
       kind: "process",
-      handler: process.name,
+      handler: process.identity,
       subject: event.id,
       retryId,
     });
@@ -371,7 +371,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     }
     const idempotencyKey = deriveIdempotencyKey({
       kind: "process",
-      handler: process.name,
+      handler: process.identity,
       subject: `${instanceId}:deadline:${keyedAs}:${new Date(due.at).toISOString()}`,
       retryId,
     });

@@ -20,7 +20,7 @@ export interface GenerateArgs {
    */
   readonly tsconfigPath?: string;
   /**
-   * Defaults to `true`; `false` leaves aggregates without `state.ts` as `core.UnknownState`,
+   * Defaults to `true`; `false` leaves aggregates without `initialState` as `core.UnknownState`,
    * without starting TypeScript.
    */
   readonly inferState?: boolean;
@@ -65,7 +65,7 @@ export const generateProject: GenerateProjectFunction = async ({
   const registryBefore = await before(registryPath);
   const firstPass = emitProject({ model, fingerprints: fingerprintStates({ sources }) });
   const needsInference =
-    inferState && model.aggregates.some((aggregate) => aggregate.state === null);
+    inferState && model.aggregates.some((aggregate) => aggregate.state?.initialState !== true);
   // Inference reads the first-pass types from memory, and the registry's fingerprints take the
   // inferred types in, so each of the two, when it exists, is written once, with its final
   // content, or not at all: watchers never see the uninferred one. The project only has to find
@@ -129,7 +129,7 @@ export const generateProject: GenerateProjectFunction = async ({
 
 /**
  * Runs the generator: writes `.bounda/` and every `+types` file, with the state of aggregates
- * without `state.ts` inferred, and removes `+types` files whose module is gone. A file whose
+ * without `initialState` inferred, and removes `+types` files whose module is gone. A file whose
  * content is unchanged is not rewritten. Throws `ConventionError` when the layout breaks a
  * convention; a layout that is probably wrong and inference problems come back as warnings.
  */

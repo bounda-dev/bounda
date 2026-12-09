@@ -14,18 +14,22 @@ import {
 } from "./command-lineage.ts";
 import { checkGeneratedRegistry } from "./generated.ts";
 import {
+  formerlyOf,
   formerNameProblem,
   type LineageExport,
   lineageOf,
   lineageProblems,
   mergedNameProblem,
   mergedReactionProblem,
+  missingAggregateIdProblem,
+  reactionNameProblems,
+  streamLineageProblems,
 } from "./lineage.ts";
 import { capitalize } from "./naming.ts";
 import type { PortModules } from "./port.ts";
 import type { ProcessEntry } from "./process.ts";
 import { projectedTypes, projectionTriggers } from "./projection.ts";
-import type { CommandLiterals, Registry } from "./registry.ts";
+import type { FormerlyLiteral, Registry } from "./registry.ts";
 
 interface Problem {
   readonly path: string;
@@ -173,7 +177,7 @@ const validateCommandUpcasts = (
   problems: Problem[],
   path: string,
   module: NonNullable<CommandEntry["upcasts"]>,
-  read: CommandLiterals | undefined,
+  read: FormerlyLiteral | undefined,
 ): void => {
   const upcasts: unknown = Reflect.get(module, "upcasts");
   const formerly: unknown = Reflect.get(module, "formerly");
@@ -202,8 +206,25 @@ const validateAggregate = (
       message: `"${BOUNDA_AGGREGATE}" is the runtime's own aggregate; give yours another name`,
     });
   }
-  if (aggregate.state !== undefined && !isRecord(aggregate.state.initialState)) {
-    problems.push({ path: `${base}.state`, message: 'export "initialState" must be an object' });
+  const state = aggregate.state;
+  if (state !== undefined) {
+    const path = `${base}.state`;
+    if (state.initialState !== undefined && !isRecord(state.initialState)) {
+      problems.push({ path, message: 'export "initialState" must be an object' });
+    }
+    if (state.aggregateId !== undefined && typeof state.aggregateId !== "string") {
+      problems.push({ path, message: 'export "aggregateId" must be the name of a payload field' });
+    }
+    // Commands read the aggregate's id from `<aggregate>Id` by default, which a rename would move.
+    if (state.formerly !== undefined && state.aggregateId === undefined) {
+      problems.push({
+        path,
+        message: missingAggregateIdProblem(name, formerlyOf({ formerly: state.formerly })),
+      });
+    }
+    const read = aggregate.literals?.state;
+    if (read !== undefined)
+      requireAsRead(problems, path, "formerly", state.formerly, read.formerly);
   }
   if (aggregate.stateFingerprint !== undefined && aggregate.stateFingerprint === "") {
     problems.push({ path: `${base}.stateFingerprint`, message: "must not be empty" });
@@ -302,6 +323,42 @@ const validateAggregate = (
     if (read !== undefined) requireAsRead(problems, path, "on", policy.module.on, read.on);
     requireFunction(problems, policy.module, path, "handler");
   }
+  const processNames: Record<string, unknown> = {};
+  for (const [key, module] of [
+    ...Object.entries(aggregate.processes).map(([key, { module }]) => [key, module] as const),
+    ...Object.entries(aggregate.retiredProcesses ?? {}),
+  ]) {
+    const formerly: unknown = Reflect.get(module, "formerly");
+    if (formerly !== undefined) processNames[key] = formerly;
+    const read = aggregate.literals?.processes?.[key];
+    if (read !== undefined) {
+      const path = `${base}.${key in aggregate.processes ? "processes" : "retiredProcesses"}.${key}`;
+      requireAsRead(problems, path, "formerly", formerly, read.formerly);
+    }
+  }
+  for (const [key, module] of Object.entries(aggregate.retiredProcesses ?? {})) {
+    const path = `${base}.retiredProcesses.${key}`;
+    if (key in aggregate.processes) {
+      problems.push({
+        path,
+        message: `is also ${base}.processes.${key}; a process is current or retired`,
+      });
+    }
+    if (Reflect.get(module, "retired") !== true) {
+      problems.push({ path, message: 'export "retired" must be true' });
+    }
+  }
+  for (const { key, message } of streamLineageProblems({
+    of: "process",
+    within: name,
+    declared: processNames,
+    current: Object.keys(aggregate.processes),
+    retired: Object.keys(aggregate.retiredProcesses ?? {}),
+    reserved: [],
+  })) {
+    const field = key in aggregate.processes ? "processes" : "retiredProcesses";
+    problems.push({ path: `${base}.${field}.${key}`, message });
+  }
   for (const [key, process] of Object.entries(aggregate.processes)) {
     // A reaction's qualified name is its identity in the inbox: sharing it, the policy and the
     // process would each skip the events the other handled.
@@ -358,12 +415,101 @@ export const eventTypesOf: EventTypesOfFunction = (aggregates, aggregate) =>
     ? Object.values(BOUNDA_EVENTS)
     : Object.keys(aggregates[aggregate]?.events ?? {}).map(capitalize);
 
+// The retired aggregates, and the names every aggregate declares in `formerly`, against the rules
+// boot and the generator share.
+const validateAggregateNames = (problems: Problem[], registry: Registry): void => {
+  const declared: Record<string, unknown> = {};
+  for (const [name, aggregate] of Object.entries(registry.aggregates)) {
+    if (aggregate.state?.formerly !== undefined) declared[name] = aggregate.state.formerly;
+  }
+  for (const [name, retired] of Object.entries(registry.retiredAggregates ?? {})) {
+    const path = `retiredAggregates.${name}`;
+    if (name in registry.aggregates) {
+      problems.push({
+        path,
+        message: `is also aggregates.${name}; an aggregate is current or retired`,
+      });
+    }
+    if (Reflect.get(retired.state, "retired") !== true) {
+      problems.push({ path: `${path}.state`, message: 'export "retired" must be true' });
+    }
+    const formerly: unknown = Reflect.get(retired.state, "formerly");
+    if (formerly !== undefined) declared[name] = formerly;
+    const read = retired.literals?.state;
+    if (read !== undefined) {
+      requireAsRead(problems, `${path}.state`, "formerly", formerly, read.formerly);
+    }
+  }
+  for (const { key, message } of streamLineageProblems({
+    of: "aggregate",
+    declared,
+    current: Object.keys(registry.aggregates),
+    retired: Object.keys(registry.retiredAggregates ?? {}),
+    reserved: [BOUNDA_AGGREGATE],
+  })) {
+    const field = key in registry.aggregates ? "aggregates" : "retiredAggregates";
+    problems.push({ path: `${field}.${key}.state`, message });
+  }
+};
+
+// Holds the names each aggregate's policies take to those of its processes, current, former and
+// retired, which boot and the generator share.
+const validateReactionNames = (problems: Problem[], registry: Registry): void => {
+  const formerlyOfModule = (module: object | undefined): readonly string[] =>
+    formerlyOf(module as { readonly formerly?: unknown } | undefined);
+  for (const [name, aggregate] of Object.entries(registry.aggregates)) {
+    const policies = Object.fromEntries(
+      Object.entries(aggregate.policies).map(([key, { source, key: local }]) => [
+        key,
+        source === undefined || local === undefined
+          ? null
+          : { local, formerly: formerlyOfModule(registry.aggregates[source]?.state) },
+      ]),
+    );
+    const processes = Object.fromEntries(
+      Object.entries(aggregate.processes).map(([key, { module }]) => [
+        key,
+        formerlyOfModule(module),
+      ]),
+    );
+    const retiredProcesses = Object.fromEntries(
+      Object.entries(aggregate.retiredProcesses ?? {}).map(([key, module]) => [
+        key,
+        formerlyOfModule(module),
+      ]),
+    );
+    for (const { key, message } of reactionNameProblems({
+      policies,
+      processes,
+      retiredProcesses,
+    })) {
+      problems.push({ path: `aggregates.${name}.policies.${key}`, message });
+    }
+  }
+};
+
+export interface MissingAggregateProblemFunction {
+  (registry: Registry, aggregate: string, purpose: string): string;
+}
+
+// Why something cannot name, for `purpose`, an aggregate the registry has no current one of: a
+// retired one's events stay as stored, which nothing projects or reacts to.
+export const missingAggregateProblem: MissingAggregateProblemFunction = (
+  registry,
+  aggregate,
+  purpose,
+) =>
+  aggregate in (registry.retiredAggregates ?? {})
+    ? `the aggregate "${aggregate}" is retired, and nothing projects or reacts to a retired aggregate's events`
+    : `there is no aggregate "${aggregate}" ${purpose}`;
+
 const validateReadModel = (
   problems: Problem[],
   name: string,
   readModel: Registry["readModels"][string],
-  aggregates: Registry["aggregates"],
+  registry: Registry,
 ): void => {
+  const aggregates = registry.aggregates;
   const base = `readModels.${name}`;
   requireFunction(problems, readModel.view, `${base}.view`, "fields");
   for (const [aggregate, projections] of Object.entries(readModel.projections)) {
@@ -371,7 +517,7 @@ const validateReadModel = (
     if (!known) {
       problems.push({
         path: `${base}.projections.${aggregate}`,
-        message: `there is no aggregate "${aggregate}" whose events to project`,
+        message: missingAggregateProblem(registry, aggregate, "whose events to project"),
       });
     }
     const events = new Set<string>(eventTypesOf(aggregates, aggregate));
@@ -468,6 +614,8 @@ export const validateRegistry: ValidateRegistryFunction = (given) => {
   for (const [name, aggregate] of Object.entries(registry.aggregates)) {
     validateAggregate(problems, name, aggregate);
   }
+  validateAggregateNames(problems, registry);
+  validateReactionNames(problems, registry);
   const commands: DeclaredCommand[] = Object.entries(registry.aggregates).flatMap(
     ([aggregate, entry]) =>
       Object.entries(entry.commands).map(([key, command]) => ({
@@ -481,7 +629,7 @@ export const validateRegistry: ValidateRegistryFunction = (given) => {
     problems.push({ path: `aggregates.${aggregate}.commands.${key}.upcasts`, message });
   }
   for (const [name, readModel] of Object.entries(registry.readModels)) {
-    validateReadModel(problems, name, readModel, registry.aggregates);
+    validateReadModel(problems, name, readModel, registry);
   }
   if (registry.audit !== undefined) {
     requireFunction(problems, registry.audit, "audit", "onPersonalDataAccess");

@@ -5,7 +5,6 @@ import { resolveConfig } from "../../config/schema.ts";
 import type { ProjectConfig } from "../../config/types.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
-import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { tenantIdOf } from "../tenant.ts";
 import {
   type ForgetLedgerSource,
@@ -160,8 +159,9 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
       env,
       tenant,
       rules: (recorded) => {
-        rules = databaseRulesOf({ registry, config: resolved, recorded });
-        return rules;
+        const database = databaseRulesOf({ registry, config: resolved, recorded });
+        rules = database;
+        return database;
       },
       work: async (database) => {
         const reads =
@@ -230,12 +230,11 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
     });
     // A redaction's events named as they read now, as a dead letter names its event; their fields as
     // recorded, in the shape applying the entry again reads them.
-    let aggregates: AggregatesRuntime | undefined;
+    let names: Pick<ReconciliationRules, "aggregates" | "processes"> | undefined;
     const current = entries.map((entry) => {
       if (entry.redaction === undefined) return entry;
-      aggregates ??= (rules ?? reconciliationRulesOf({ registry, config: resolved, recorded: [] }))
-        .aggregates;
-      return entryUnderCurrentNames(aggregates, entry);
+      names ??= rules ?? reconciliationRulesOf({ registry, config: resolved, recorded: [] });
+      return entryUnderCurrentNames(names, entry);
     });
     return { tenant, entries: current, unreached: [...unreached, ...unopened] };
   } finally {

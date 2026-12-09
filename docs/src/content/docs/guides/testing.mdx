@@ -507,6 +507,10 @@ result.
   upcaster reads it.
 - Each stream's versions follow one another in the order given, from where the store stands.
 - `type` is one the aggregate reads, or one it [retired](/guides/changing-events/#retiring-an-event-type).
+- `aggregateType` is any name the aggregate had, current or
+  [former](/guides/changing-events/#renaming-an-aggregate-or-a-process), or a retired aggregate's:
+  the seed is stored under the identity of its lineage, as the code that wrote it stored it, and
+  read under the name the aggregate has now.
 - `begins: true` says the event's module exported `begin` in the version that stored it: a seed of
   a retired type that opened its stream then refuses to boot, as the deploy that retired it would.
 - Seeded events get the ids `seed-1`, `seed-2`, and so on; the app's own start at `id-1`, or past
@@ -567,17 +571,23 @@ const history: readonly SeededEvent[] = [
 ];
 ```
 
+- `aggregateType` names the aggregate and the process by any name each had, current or
+  [former](/guides/changing-events/#renaming-an-aggregate-or-a-process), or a
+  [retired](/guides/changing-events/#retiring-an-aggregate-or-a-process) process's: the seed is
+  stored under the identity of their lineage, and read under the names they have now.
 - `ProcessStarted`, `ProcessHandled`, `ProcessDeadlineReached` and `ProcessTimedOut` carry the
-  state as `state`, in a version up to the one its `state.upcast.ts` reaches; the app loads it
-  through the upcasters, as any stored state. The other lifecycle events are in version 1, and none
-  `begins`.
+  state as `state`, in a version up to the one its `state.upcast.ts` reaches, any for a retired
+  process; the app loads it through the upcasters, as any stored state. The other lifecycle events
+  are in version 1, and none `begins`.
 - The seed writes the stream alone: a seeded instance waits for its deadlines and its timeout only
   from its next step on, which schedules them, as any step does.
 - `marks` name fields of the state, sealed for the person the state names: the value of its
   `person` field, or, when the marks name none, the instance's id while a field they mark holds a
-  value. They are never recorded, since no start records a process's.
-- A seed of a process the registry does not have, of a type that is no lifecycle event of a
-  process, or of one that carries the state with no object as `state`, refuses to boot.
+  value. The app finds them recorded, as for an event; a retired process's seed without `marks`
+  records that its state marked nothing.
+- A seed of a process the registry has under no name, current, former or retired, of a type that
+  is no lifecycle event of a process, or of one that carries the state with no object as `state`,
+  refuses to boot.
 
 ## What is worth testing
 

@@ -5,7 +5,7 @@ import { type GeneratedFile, importPath } from "./paths.ts";
 
 export interface StateTypeSource {
   /**
-   * The literal type the generator inferred for an aggregate without `state.ts`, as TypeScript
+   * The literal type the generator inferred for an aggregate without `initialState`, as TypeScript
    * source (`{ readonly status?: "placed" | "paid"; }`), or `null` to fall back to
    * `core.UnknownState`.
    */
@@ -24,7 +24,7 @@ export interface EmitTypesArgs {
    */
   readonly path: string;
   /**
-   * By aggregate name; an aggregate with `state.ts` ignores its entry.
+   * By aggregate name; an aggregate whose `state.ts` declares `initialState` ignores its entry.
    */
   readonly inferredStates?: Readonly<Record<string, StateTypeSource>>;
 }
@@ -155,7 +155,7 @@ const emitState = (
   const created = createdStateTypeName(aggregate.name);
   const whole = (type: string): string =>
     `export type ${name} = ${type};\nexport type ${created} = ${name};`;
-  if (aggregate.state !== null) {
+  if (aggregate.state?.initialState === true) {
     return whole(`core.StateOf<${typeofImport(path, aggregate.state.path)}>`);
   }
   if (inferred?.inferred === undefined || inferred.inferred === null) {

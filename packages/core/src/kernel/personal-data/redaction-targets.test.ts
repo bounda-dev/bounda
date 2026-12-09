@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import { SchemaAheadError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -13,10 +14,12 @@ import { PROCESS_EVENTS } from "../process/lifecycle.ts";
 import { checkReachable, redactionSeals } from "./redaction.ts";
 import {
   checkRedactionTargets,
+  entryUnderCurrentNames,
   handedOut,
   handedOutEntry,
   handedOutPayload,
   redactionReach,
+  targetUnderCurrentName,
   unsealedFor,
 } from "./redaction-targets.ts";
 
@@ -395,6 +398,86 @@ describe("redactionReach", () => {
   });
 });
 
+describe("the targets of a renamed or retired aggregate", () => {
+  const lineages = buildAggregates({
+    registry: {
+      aggregates: {
+        client: {
+          state: { initialState: {}, aggregateId: "patronId", formerly: ["patron"] },
+          events: {
+            clientJoined: {
+              payload: ({ z, personal }: EventPayloadArgs) =>
+                z.object({ email: personal(z.string()) }),
+              evolve: () => ({}),
+            },
+          },
+          commands: {},
+          policies: {},
+          processes: {},
+          retiredProcesses: { welcome: { retired: true, formerly: ["greeting"] } },
+        },
+      },
+      retiredAggregates: { mailing: { state: { retired: true, formerly: ["list"] } } },
+      readModels: {},
+    } as unknown as Registry,
+    ports: {},
+  });
+  const target = (aggregateType: string, type: string) => ({ ...registered, aggregateType, type });
+
+  it("reaches any type of a retired aggregate by its envelopes, under any name it had", () => {
+    for (const aggregateType of ["mailing", "list"]) {
+      expect(
+        redactionReach({ aggregates: lineages, processes, aggregateType, type: "Subscribed" }),
+      ).toEqual({ marks: null });
+    }
+    expect(
+      redactionReach({
+        aggregates: lineages,
+        processes,
+        aggregateType: "gone",
+        type: "Subscribed",
+      }),
+    ).toBeNull();
+  });
+
+  it("reaches the state of a retired process, or of a retired aggregate's, by its envelopes, under any name it had, and no other lifecycle event of it", () => {
+    const of = (aggregateType: string, type: string = PROCESS_EVENTS.handled) =>
+      redactionReach({ aggregates: lineages, processes, aggregateType, type });
+    for (const process of ["client.welcome", "patron.greeting", "mailing.digest", "list.digest"]) {
+      expect(of(`process:${process}`)).toEqual({ marks: null });
+      expect(of(`process:${process}`, PROCESS_EVENTS.completed)).toBeNull();
+    }
+    expect(of("process:client.other")).toBeNull();
+    expect(() =>
+      checkRedactionTargets({
+        aggregates: lineages,
+        processes,
+        events: [{ ...target("process:client.other", "ProcessHandled"), fields: ["contact"] }],
+      }),
+    ).toThrow("cannot reach process:client.other.ProcessHandled: the app runs no such process");
+    expect(() =>
+      checkRedactionTargets({
+        aggregates: lineages,
+        processes,
+        events: [{ ...target("process:client.welcome", "ProcessCompleted"), fields: ["contact"] }],
+      }),
+    ).toThrow(
+      "cannot reach process:client.welcome.ProcessCompleted: it carries no state of the process",
+    );
+  });
+
+  it("names a target under its aggregate's name of now", () => {
+    expect(
+      targetUnderCurrentName({ aggregates: lineages }, target("patron", "ClientJoined")),
+    ).toEqual(target("client", "ClientJoined"));
+    expect(targetUnderCurrentName({ aggregates: lineages }, target("list", "Subscribed"))).toEqual(
+      target("mailing", "Subscribed"),
+    );
+    const now = target("client", "ClientJoined");
+    expect(targetUnderCurrentName({ aggregates: lineages }, now)).toBe(now);
+  });
+});
+
 describe("unsealedFor", () => {
   const sealed = (person: string) => ({ $personal: { person, key: "k", iv: "i", data: "d" } });
 
@@ -560,40 +643,51 @@ describe("handedOut", () => {
   it("names the fields in the shape this code reads, with the naming a redaction keeps beside them where it reads that version, and as recorded where it reads only theirs", () => {
     const current = { schemaVersion: 2, fields: ["address"] };
     const named = { ...addressSet, type: "ContactSet", fields: ["address"], schemaVersion: 2 };
-    expect(handedOut(contactNow, { ...addressSet, current })).toEqual(named);
-    expect(handedOut(contactBefore, { ...addressSet, current })).toEqual(addressSet);
-    expect(handedOut(contactBefore, addressSet)).toBe(addressSet);
+    expect(handedOut({ aggregates: contactNow }, { ...addressSet, current })).toEqual(named);
+    expect(handedOut({ aggregates: contactBefore }, { ...addressSet, current })).toEqual(
+      addressSet,
+    );
+    expect(handedOut({ aggregates: contactBefore }, addressSet)).toBe(addressSet);
     // Already handed out, it is handed out the same.
-    expect(handedOut(contactNow, named)).toBe(named);
+    expect(handedOut({ aggregates: contactNow }, named)).toBe(named);
   });
 
   it("carries the fields through the upcasts past the version they are named in, under the name the event is stored under", () => {
     const street = { ...addressSet, type: "ContactSet", fields: ["street"], schemaVersion: 3 };
-    expect(handedOut(contactLater, addressSet)).toEqual(street);
+    expect(handedOut({ aggregates: contactLater }, addressSet)).toEqual(street);
     expect(
-      handedOut(contactLater, {
-        ...addressSet,
-        current: { schemaVersion: 2, fields: ["address"] },
-      }),
+      handedOut(
+        { aggregates: contactLater },
+        {
+          ...addressSet,
+          current: { schemaVersion: 2, fields: ["address"] },
+        },
+      ),
     ).toEqual(street);
-    expect(handedOut(contactLater, { ...addressSet, type: "PhoneSet" })).toEqual({
+    expect(handedOut({ aggregates: contactLater }, { ...addressSet, type: "PhoneSet" })).toEqual({
       ...street,
       fields: ["phone"],
     });
     // Named by code that reads it as a contact, whose stored name only one name tells.
     expect(
-      handedOut(contactLater, {
-        ...addressSet,
-        type: "ContactSet",
-        fields: ["address", "phone"],
-        schemaVersion: 2,
-      }),
+      handedOut(
+        { aggregates: contactLater },
+        {
+          ...addressSet,
+          type: "ContactSet",
+          fields: ["address", "phone"],
+          schemaVersion: 2,
+        },
+      ),
     ).toEqual({ ...street, fields: ["phone", "street"] });
     const copied = buildAggregates({
       registry: contactRegistry(undefined, ({ address }) => ({ street: address, copy: address })),
       ports: {},
     });
-    expect(handedOut(copied, addressSet)).toEqual({ ...street, fields: ["street", "copy"] });
+    expect(handedOut({ aggregates: copied }, addressSet)).toEqual({
+      ...street,
+      fields: ["street", "copy"],
+    });
   });
 
   it("carries the fields of an event stored under its one name, which its upcasts may read, and of one that marks nothing now", () => {
@@ -636,8 +730,8 @@ describe("handedOut", () => {
     const target = { ...addressSet, type: "ContactSet", fields: ["address"] };
     const street = { ...target, fields: ["street"], schemaVersion: 2 };
 
-    expect(handedOut(contact("personal"), target)).toEqual(street);
-    expect(handedOut(contact("notPersonal"), target)).toEqual(street);
+    expect(handedOut({ aggregates: contact("personal") }, target)).toEqual(street);
+    expect(handedOut({ aggregates: contact("notPersonal") }, target)).toEqual(street);
   });
 
   it("hands out beside the fields it carries every field the type marks that the upcasts make of them otherwise, and no field it does not mark", () => {
@@ -685,7 +779,7 @@ describe("handedOut", () => {
       schemaVersion: 1,
     };
 
-    expect(handedOut(joined, target)).toEqual({
+    expect(handedOut({ aggregates: joined }, target)).toEqual({
       ...target,
       fields: ["firstName", "lastName", "fullName"],
       schemaVersion: 2,
@@ -700,8 +794,8 @@ describe("handedOut", () => {
     const current = { schemaVersion: 2, fields: ["address"] };
     // Made of the value, not the value.
     const text = later(({ address }) => ({ street: `${address}` }));
-    expect(handedOut(text, addressSet)).toEqual(asRecorded);
-    expect(handedOut(text, { ...addressSet, current })).toEqual(kept);
+    expect(handedOut({ aggregates: text }, addressSet)).toEqual(asRecorded);
+    expect(handedOut({ aggregates: text }, { ...addressSet, current })).toEqual(kept);
     // Where a field goes may turn on what the probe does not know.
     for (const last of [
       ({ address, kind }: Record<string, unknown>) =>
@@ -733,46 +827,57 @@ describe("handedOut", () => {
         return { ...rest, street };
       },
     ]) {
-      expect(handedOut(later(last as Upcast), { ...addressSet, current })).toEqual(kept);
+      expect(handedOut({ aggregates: later(last as Upcast) }, { ...addressSet, current })).toEqual(
+        kept,
+      );
     }
     // Named by code that reads it as a contact, by a name any of its stored names reads as.
     const contact = { ...kept, fields: ["address"], schemaVersion: 2 };
     const byStoredName = later(({ address }, context) =>
       context.type === "AddressSet" ? { street: address } : { phone: address },
     );
-    expect(handedOut(byStoredName, contact)).toEqual(contact);
-    expect(handedOut(byStoredName, { ...contact, type: "AddressSet" })).toEqual({
+    expect(handedOut({ aggregates: byStoredName }, contact)).toEqual(contact);
+    expect(handedOut({ aggregates: byStoredName }, { ...contact, type: "AddressSet" })).toEqual({
       ...contact,
       fields: ["street"],
       schemaVersion: 3,
     });
     const none = later(({ address: _, ...rest }) => rest);
-    expect(handedOut(none, { ...addressSet, current })).toEqual(kept);
+    expect(handedOut({ aggregates: none }, { ...addressSet, current })).toEqual(kept);
     // Of two fields, one that only text is made of.
     const both = { schemaVersion: 2, fields: ["address", "phone"] };
     const phoned = later(({ address, phone }) => ({ street: address, phone: `${phone}` }));
-    expect(handedOut(phoned, { ...addressSet, current: both })).toEqual({ ...asRecorded, ...both });
+    expect(handedOut({ aggregates: phoned }, { ...addressSet, current: both })).toEqual({
+      ...asRecorded,
+      ...both,
+    });
   });
 
   it("leaves as named a target whose schema version this code does not read, or whose type it has no module for", () => {
     const { schemaVersion: _, ...unversioned } = addressSet;
-    expect(handedOut(contactNow, unversioned)).toEqual({ ...unversioned, type: "ContactSet" });
+    expect(handedOut({ aggregates: contactNow }, unversioned)).toEqual({
+      ...unversioned,
+      type: "ContactSet",
+    });
     const ahead = { ...addressSet, type: "ContactSet", schemaVersion: 3, fields: ["street"] };
-    expect(handedOut(contactNow, ahead)).toBe(ahead);
+    expect(handedOut({ aggregates: contactNow }, ahead)).toBe(ahead);
     const newer = { ...addressSet, current: { schemaVersion: 3, fields: ["street"] } };
-    expect(handedOut(contactNow, { ...newer, schemaVersion: 4 })).toEqual({
+    expect(handedOut({ aggregates: contactNow }, { ...newer, schemaVersion: 4 })).toEqual({
       ...newer,
       schemaVersion: 4,
       type: "ContactSet",
     });
     const noted = { ...registered, type: "CustomerCommented", fields: ["text"] };
-    expect(handedOut(aggregates, noted)).toEqual({ ...noted, type: "CustomerNoted" });
+    expect(handedOut({ aggregates }, noted)).toEqual({
+      ...noted,
+      type: "CustomerNoted",
+    });
     const process = {
       ...registered,
       aggregateType: "process:customer.onboarding",
       type: "ProcessStarted",
     };
-    expect(handedOut(aggregates, process)).toBe(process);
+    expect(handedOut({ aggregates }, process)).toBe(process);
   });
 });
 
@@ -788,7 +893,10 @@ describe("handedOutEntry", () => {
   it("hands out a ledger's redaction as its targets are handed out, and the entry itself when none changes", () => {
     const current = { schemaVersion: 2, fields: ["address"] };
     expect(
-      handedOutEntry(contactNow, { ...entry, redaction: { events: [{ ...addressSet, current }] } }),
+      handedOutEntry(
+        { aggregates: contactNow },
+        { ...entry, redaction: { events: [{ ...addressSet, current }] } },
+      ),
     ).toEqual({
       ...entry,
       redaction: {
@@ -796,8 +904,8 @@ describe("handedOutEntry", () => {
       },
     });
     const named = { ...entry, redaction: { events: [registered] } };
-    expect(handedOutEntry(aggregates, named)).toBe(named);
-    expect(handedOutEntry(aggregates, entry)).toBe(entry);
+    expect(handedOutEntry({ aggregates }, named)).toBe(named);
+    expect(handedOutEntry({ aggregates }, entry)).toBe(entry);
   });
 });
 
@@ -825,6 +933,26 @@ describe("handedOutPayload", () => {
     expect(handedOutPayload(named, { aggregates })).toBe(named.payload);
     const unread = redacted(null);
     expect(handedOutPayload(unread, { aggregates })).toBe(unread.payload);
+  });
+
+  it("names a target on a renamed process's stream, and a forget ledger's, by the process's key of now", () => {
+    const processes = {
+      byName: { "customer.boarding": { name: "customer.onboarding" } },
+    } as never;
+    const former = { ...registered, aggregateType: "process:customer.boarding" };
+    const now = { ...former, aggregateType: "process:customer.onboarding" };
+    expect(handedOutPayload(redacted([former]), { aggregates, processes })).toEqual({
+      personId: "c-1",
+      events: [now],
+    });
+    const entry = { redaction: { events: [former] } } as unknown as ForgetLedgerEntry;
+    expect(entryUnderCurrentNames({ aggregates, processes }, entry)).toEqual({
+      redaction: { events: [now] },
+    });
+    expect(handedOutEntry({ aggregates, processes }, entry)).toEqual({
+      redaction: { events: [now] },
+    });
+    expect(handedOutEntry({ aggregates }, entry)).toBe(entry);
   });
 
   it("names any other event of the runtime's as the lineage does", () => {
@@ -899,13 +1027,16 @@ describe("redaction targets of a process's state", () => {
   it("are handed out in the shape of the state this code reads, through its upcasts or the naming a redaction keeps beside them", () => {
     const recorded = { ...contactGiven, fields: ["email"], schemaVersion: 1 };
     const now = { ...contactGiven, fields: ["contact"], schemaVersion: 2 };
-    expect(handedOut(onboarding, recorded)).toEqual(now);
+    expect(handedOut({ aggregates: onboarding }, recorded)).toEqual(now);
     expect(
-      handedOut(onboarding, { ...recorded, current: { schemaVersion: 2, fields: ["contact"] } }),
+      handedOut(
+        { aggregates: onboarding },
+        { ...recorded, current: { schemaVersion: 2, fields: ["contact"] } },
+      ),
     ).toEqual(now);
-    expect(handedOut(onboarding, now)).toBe(now);
+    expect(handedOut({ aggregates: onboarding }, now)).toBe(now);
     const ahead = { ...now, schemaVersion: 3 };
-    expect(handedOut(onboarding, ahead)).toBe(ahead);
+    expect(handedOut({ aggregates: onboarding }, ahead)).toBe(ahead);
   });
 
   it("are handed out through upcasts that read the lifecycle event's type, which is never renamed", () => {
@@ -914,7 +1045,9 @@ describe("redaction targets of a process's state", () => {
       contact: email,
       step: type === PROCESS_EVENTS.started ? "new" : "going",
     }));
-    expect(handedOut(typed, { ...contactGiven, fields: ["email"], schemaVersion: 1 })).toEqual({
+    expect(
+      handedOut({ aggregates: typed }, { ...contactGiven, fields: ["email"], schemaVersion: 1 }),
+    ).toEqual({
       ...contactGiven,
       fields: ["contact"],
       schemaVersion: 2,

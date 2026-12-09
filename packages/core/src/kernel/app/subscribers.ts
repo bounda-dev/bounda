@@ -2,6 +2,7 @@ import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import type { ErrorText, ResolvedConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { everyAggregate } from "../aggregate/build-aggregates.ts";
 import type { AggregateLoader } from "../aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { Subscriber } from "../dispatch/delivery.ts";
@@ -87,7 +88,7 @@ export const subscribersOf: SubscribersOfFunction = ({
       }),
     ),
     ...following,
-    ...Object.values(aggregates.byName)
+    ...everyAggregate(aggregates)
       .filter(takesSnapshots)
       .map((aggregate) =>
         createSnapshotSubscriber({

@@ -12,7 +12,7 @@ import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { UnrestrictAccess } from "../../modules/audit.ts";
 import { SCHEDULED_COMMAND_FAILED_EVENT } from "../../modules/bounda-events.ts";
-import { typeOfStored } from "../aggregate/lineage.ts";
+import { storedAggregateType, typeOfStored } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import {
   type CommandPipeline,
@@ -484,7 +484,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       handler: entry.command.type,
       eventId: entry.dedupeKey,
       eventType: entry.command.type,
-      aggregateType: aggregateOf(entry) ?? "",
+      aggregateType: storedAggregateType(aggregates, aggregateOf(entry) ?? ""),
       aggregateId: entry.command.aggregateId,
       person,
       errorType: reason,
@@ -501,9 +501,11 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
 
   const dropped = (entry: ScheduledCommand, letter: NewDeadLetter, error: unknown): void => {
     if (letter.kind === "policy") {
-      deadLettered(letter);
+      // The letter keeps the policy's identity; what is told names it as it is now.
+      const policy = delayedPolicies.policyOf(entry);
+      deadLettered({ ...letter, handler: policy });
       logger.warn("policy dead-lettered", {
-        policy: letter.handler,
+        policy,
         eventId: letter.eventId,
         letterId: letter.id,
         errorType: letter.errorType,

@@ -5,6 +5,8 @@ import type { Clock } from "../../contracts/clock.ts";
 import { ClaimLostError, ConcurrencyError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { storedAggregateType } from "../aggregate/lineage.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { causedBy } from "../shared/causation.ts";
 import type { ReactionOutcome } from "../shared/in-order.ts";
 import type { PendingRetries } from "../shared/pending-retries.ts";
@@ -42,6 +44,7 @@ export interface EventDelivery {
 
 export interface CreateEventDeliveryArgs {
   readonly units: ProcessUnits;
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
   readonly failures: ProcessFailures;
   readonly handlers: ProcessHandlers;
   readonly schedule: DeadlineSchedule;
@@ -58,6 +61,7 @@ export interface CreateEventDeliveryFunction {
 
 export const createEventDelivery: CreateEventDeliveryFunction = ({
   units,
+  aggregates,
   failures,
   handlers,
   schedule,
@@ -120,7 +124,9 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
       );
     } else if (instance.status === "failed") {
       if (parks(process, event, instance)) {
-        entries.push(lifecycleEntries.parked(event));
+        entries.push(
+          lifecycleEntries.parked(event, storedAggregateType(aggregates, event.aggregateType)),
+        );
         parked = true;
       }
     } else if (instance.status === "started" || followsUp(process, instance, event)) {
@@ -184,7 +190,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     let letter: NewDeadLetter | undefined;
     const outcome = await runAttempt({
       storage,
-      key: { handler: process.name, eventId: event.id },
+      key: { handler: process.identity, eventId: event.id },
       retry: config.forAggregate(process.aggregate).processes.retry,
       backoff: config.runtime.dispatcher.backoff,
       leaseMs: leaseMs(process),
@@ -226,7 +232,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     event: StoredEvent,
     error: unknown,
   ): Promise<ReactionOutcome> => {
-    const key = { handler: process.name, eventId: event.id };
+    const key = { handler: process.identity, eventId: event.id };
     if ((await storage.inboxLedger.get(key))?.status === "succeeded") return "done";
     const claimId = await storage.inboxLedger.tryClaim({
       ...key,

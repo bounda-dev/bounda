@@ -111,3 +111,34 @@ export const checkAppend: CheckAppendFunction = ({ args, keyOf, restrictionsOf }
     }
   }
 };
+
+export interface CheckAppendedEventsFunction {
+  (args: AppendArgs): void;
+}
+
+/**
+ * Throws, before the store writes anything, when an event of the append is not the stream's next:
+ * its `aggregateType` and `aggregateId` are not the append's, or its `version` does not follow
+ * `expectedVersion` in order. A store checks the stream's head on the append's names and writes
+ * each event under its own, so an event that disagreed would land where no head was checked.
+ */
+export const checkAppendedEvents: CheckAppendedEventsFunction = ({
+  aggregateType,
+  aggregateId,
+  expectedVersion,
+  events,
+}) => {
+  for (const [index, event] of events.entries()) {
+    const version = expectedVersion + index + 1;
+    if (
+      event.aggregateType === aggregateType &&
+      event.aggregateId === aggregateId &&
+      event.version === version
+    ) {
+      continue;
+    }
+    throw new Error(
+      `An append to ${streamId({ aggregateType, aggregateId })} at version ${expectedVersion} holds the event ${event.id} of ${streamId(event)} at version ${event.version}: each event of an append is the stream's next, version ${version} there`,
+    );
+  }
+};

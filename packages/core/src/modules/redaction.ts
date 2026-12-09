@@ -59,20 +59,46 @@ type RetiredTargetsOf<Aggregate extends string, Entry> = Entry extends {
     : RedactedFields<Aggregate, TypeNameOf<keyof Retired & string>, string>
   : never;
 
+// Nothing marks a retired process's state any more, so any field it sealed is one.
+type RetiredProcessTargetsOf<Aggregate extends string, Entry> = Entry extends {
+  readonly retiredProcesses: infer Retired;
+}
+  ? {
+      [Key in keyof Retired & string]: RedactedFields<
+        `process:${Aggregate}.${Key}`,
+        ProcessStateEventType,
+        string
+      >;
+    }[keyof Retired & string]
+  : never;
+
+// A retired aggregate's events are read as stored: any of its types, with any field it sealed.
+type RetiredAggregateTargetsOf<R extends Registry> = R extends {
+  readonly retiredAggregates: infer Retired;
+}
+  ? [keyof Retired & string] extends [never]
+    ? never
+    : RedactedFields<keyof Retired & string, string, string>
+  : never;
+
 /**
  * What `redact` takes of one event of the registry `R`: for each event type, retired ones
- * included, its aggregate and its type; for each process, its stream and the lifecycle events
- * that carry its state; each with the fields to seal, those marked `personal` now offered by name.
- * Any event and field names for the untyped `Registry`.
+ * included, its aggregate and its type; for each process, retired ones included, its stream and
+ * the lifecycle events that carry its state; any event of a retired aggregate; each with the
+ * fields to seal, those marked `personal` now offered by name. Any event and field names for the
+ * untyped `Registry`.
  */
 export type RedactionTarget<R extends Registry = AppRegistry> = Registry extends R
   ? RedactedFields
-  : {
-      [Aggregate in keyof R["aggregates"] & string]:
-        | EventTargetsOf<Aggregate, R["aggregates"][Aggregate]["events"]>
-        | RetiredTargetsOf<Aggregate, R["aggregates"][Aggregate]>
-        | ProcessTargetsOf<Aggregate, R["aggregates"][Aggregate]["processes"]>;
-    }[keyof R["aggregates"] & string];
+  :
+      | {
+          [Aggregate in keyof R["aggregates"] & string]:
+            | EventTargetsOf<Aggregate, R["aggregates"][Aggregate]["events"]>
+            | RetiredTargetsOf<Aggregate, R["aggregates"][Aggregate]>
+            | ProcessTargetsOf<Aggregate, R["aggregates"][Aggregate]["processes"]>
+            | RetiredProcessTargetsOf<Aggregate, R["aggregates"][Aggregate]>;
+        }[keyof R["aggregates"] & string]
+      | RetiredAggregateTargetsOf<R>;
 
 /**
  * What `redact(personId, options)` takes besides the person.

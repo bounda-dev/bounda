@@ -7,16 +7,23 @@ import {
   mergedNameProblem,
   mergedReactionProblem,
 } from "../../modules/lineage.ts";
-import { policyTrigger } from "../../modules/naming.ts";
+import { capitalize, policyTrigger } from "../../modules/naming.ts";
 import { RESTRICTION_BASES, type RestrictionBasis } from "../../modules/personal-data.ts";
 import type { PolicyModule } from "../../modules/policy.ts";
 import type { Registry } from "../../modules/registry.ts";
-import { eventTypesOf, onProblems } from "../../modules/validate.ts";
+import { eventTypesOf, missingAggregateProblem, onProblems } from "../../modules/validate.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
 
 export interface PolicyRuntime {
   readonly name: string;
+  /**
+   * What keys its runs across renames of its aggregate or of its source: the inbox's claims, the
+   * idempotency keys and the ids derived from them, its delayed runs and its dead letters.
+   * `<aggregate's identity>.<key>`, a policy of another aggregate's events keyed by its source's
+   * identity.
+   */
+  readonly identity: string;
   readonly aggregate: string;
   /**
    * The aggregate whose events the policy reacts to: its own, or the one of its folder.
@@ -41,6 +48,7 @@ export interface PolicyRuntime {
 
 export interface PoliciesRuntime {
   readonly all: readonly PolicyRuntime[];
+  // By its name, its identity, and the name it had under each former name of its aggregate.
   readonly byName: Readonly<Record<string, PolicyRuntime>>;
   /**
    * Keyed by qualified event type, `order.OrderPlaced`.
@@ -64,7 +72,7 @@ const triggersOf = (
 ): Triggers => {
   if (source !== BOUNDA_AGGREGATE && registry.aggregates[source] === undefined) {
     throw new ConfigurationError(
-      `${path}: there is no aggregate "${source}" whose events to react to`,
+      `${path}: ${missingAggregateProblem(registry, source, "whose events to react to")}`,
     );
   }
   const known = new Set<string>(eventTypesOf(registry.aggregates, source));
@@ -185,8 +193,11 @@ export const buildPolicies: BuildPoliciesFunction = ({ registry, aggregates }) =
         }
         reactions.set(reaction, path);
       }
+      const identityOf = (name: string): string => aggregates.byName[name]?.identity ?? name;
+      const local = policy.source === undefined ? undefined : policy.key;
       return {
         name: `${aggregate}.${key}`,
+        identity: `${identityOf(aggregate)}.${local === undefined ? key : `${identityOf(source)}${capitalize(local)}`}`,
         aggregate,
         source,
         on,
@@ -206,7 +217,16 @@ export const buildPolicies: BuildPoliciesFunction = ({ registry, aggregates }) =
   }
   return {
     all,
-    byName: Object.fromEntries(all.map((policy) => [policy.name, policy])),
+    byName: Object.fromEntries([
+      ...all.flatMap((policy) =>
+        (aggregates.byName[policy.aggregate]?.formerly ?? []).map(
+          (former) =>
+            [`${former}.${policy.name.slice(policy.aggregate.length + 1)}`, policy] as const,
+        ),
+      ),
+      ...all.map((policy) => [policy.identity, policy] as const),
+      ...all.map((policy) => [policy.name, policy] as const),
+    ]),
     byEvent,
   };
 };

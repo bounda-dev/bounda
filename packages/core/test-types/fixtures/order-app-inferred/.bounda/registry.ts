@@ -6,17 +6,21 @@ import * as orderNoteAdded from "../app/domain/order/order-note-added.ts";
 import * as orderPaid from "../app/domain/order/order-paid.ts";
 import * as orderPlaced from "../app/domain/order/order-placed.ts";
 import * as reminderSent from "../app/domain/order/reminder-sent.ts";
+import * as orderState from "../app/domain/order/state.ts";
 
 export const registry = {
   aggregates: {
     order: {
-      stateFingerprint: "753014f1970d68d5",
+      state: orderState,
+      stateFingerprint: "6ba1e7672f2ccefc",
       events: { orderCancelled, orderPaid, orderPlaced, reminderSent },
       retired: { orderNoteAdded },
       commands: { payOrder: { module: payOrder }, placeOrder: { module: placeOrder } },
       policies: {},
       processes: {},
-      literals: {},
+      literals: {
+        state: { formerly: ["purchase"] },
+      },
     },
   },
   readModels: {},

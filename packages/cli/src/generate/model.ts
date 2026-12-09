@@ -76,6 +76,8 @@ export interface PolicyModel extends ModuleRef {
   // The aggregate of `policies/<aggregate>/`, whose key then prefixes the policy's; `null` for the
   // owner's own events.
   readonly source: string | null;
+  // With `source`, its key within that folder, which the registry carries for what keys its runs.
+  readonly localKey?: string;
 }
 
 export interface ProcessHandlerModel extends ModuleRef {
@@ -100,18 +102,51 @@ export interface ProcessModel extends ModuleRef {
   readonly deadlines: readonly ProcessDeadlineModel[];
   // Its `state.upcast.ts`: the schema history of its state.
   readonly stateUpcasts: ModuleRef | null;
+  // The keys the process had before, oldest first; empty without `formerly`, since an empty one is
+  // refused.
+  readonly formerly: readonly string[];
+}
+
+// A process whose folder holds only an index.ts exporting `retired`: its instances stay in the
+// store, read as stored, but nothing runs it.
+export interface RetiredProcessModel extends ModuleRef {
+  readonly key: string;
+  readonly directory: string;
+  // As a current process's.
+  readonly formerly: readonly string[];
+}
+
+// An aggregate's `state.ts`.
+export interface StateModel extends ModuleRef {
+  // Whether it exports `initialState`; without it the state is inferred, as for an aggregate with
+  // no state.ts.
+  readonly initialState: boolean;
+  // The names the aggregate had before, oldest first; empty without `formerly`, since an empty one
+  // is refused.
+  readonly formerly: readonly string[];
+}
+
+// An aggregate whose folder holds only a state.ts exporting `retired`: its events stay in the
+// store, read as stored, but nothing folds, projects or reacts to them.
+export interface RetiredAggregateModel {
+  readonly name: string;
+  readonly directory: string;
+  readonly state: ModuleRef;
+  // As a current aggregate's.
+  readonly formerly: readonly string[];
 }
 
 export interface AggregateModel {
   readonly name: string;
   readonly directory: string;
-  readonly state: ModuleRef | null;
+  readonly state: StateModel | null;
   readonly events: readonly EventModel[];
   readonly retired: readonly RetiredEventModel[];
   readonly ports: readonly PortModel[];
   readonly commands: readonly CommandModel[];
   readonly policies: readonly PolicyModel[];
   readonly processes: readonly ProcessModel[];
+  readonly retiredProcesses: readonly RetiredProcessModel[];
 }
 
 export interface ProjectionModel extends ModuleRef {
@@ -157,6 +192,7 @@ export interface ProjectModel {
   readonly root: string;
   readonly appDir: string;
   readonly aggregates: readonly AggregateModel[];
+  readonly retiredAggregates: readonly RetiredAggregateModel[];
   readonly readModels: readonly ReadModelModel[];
   // `bounda.audit.ts` at the project root, when the project has one.
   readonly audit?: ModuleRef;

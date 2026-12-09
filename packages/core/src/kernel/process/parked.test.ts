@@ -139,7 +139,7 @@ const setUp = async ({
     ...(adapter === undefined ? {} : { adapter }),
   });
   const deadLetters = createDeadLetters({
-    aggregates: { byName: {}, commandLineage: new Map() },
+    names: { aggregates: { byName: {}, commandLineage: new Map() } },
     tracer,
     recordAccess: unrecordedAccess,
     storage: harness.storage,
@@ -434,7 +434,7 @@ describe("events of a failed process", () => {
     const { harness, settle } = context;
     await failOnFirstPayment(context);
     const actor = createDeadLetters({
-      aggregates: { byName: {}, commandLineage: new Map() },
+      names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       recordAccess: unrecordedAccess,
       storage: harness.storage,

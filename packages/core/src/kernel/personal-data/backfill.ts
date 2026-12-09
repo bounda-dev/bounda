@@ -133,7 +133,7 @@ export interface CreatePersonalDataBackfillArgs {
    */
   readonly atRest: AtRestSealer | null;
   readonly aggregates: AggregatesRuntime;
-  readonly processes: Pick<ProcessesRuntime, "byName">;
+  readonly processes: Pick<ProcessesRuntime, "byName" | "all">;
   readonly wrapping: PersonalKeyWrapping;
   /**
    * The fingerprint of what it walks for, as `walkFingerprint` names it.
@@ -610,7 +610,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       const held = last.get(lineageOf(set));
       return held !== undefined && held.type === set.type && held.fingerprint === set.fingerprint;
     };
-    const sets = currentMarkSets(aggregates).filter((set) => !sealedLast(set));
+    const sets = currentMarkSets(aggregates, processes).filter((set) => !sealedLast(set));
     if (sets.length === 0) return;
     const through = await checkpointStore.get(rows.position);
     await storage.transact(async (transaction) => {

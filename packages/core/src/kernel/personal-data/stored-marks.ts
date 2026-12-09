@@ -7,12 +7,20 @@ import type {
 } from "../../adapter/storage/event-store.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
+import { everyAggregate, isRetiredType } from "../aggregate/build-aggregates.ts";
 import { lineageIdentityOf } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { ProcessesRuntime } from "../process/build-processes.ts";
+import {
+  PROCESS_STATE_EVENTS,
+  processAggregateType,
+  processOfStream,
+} from "../process/lifecycle.ts";
 import { digest } from "../read-model/fingerprint.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { isSealed } from "./crypto.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
+import { lifecycleStateOf } from "./process-state.ts";
 
 /**
  * The sets of marks the store recorded for event types, as a start read them. A type is asked
@@ -45,6 +53,11 @@ export interface StoredMarks {
    * Whether a set of any type marks a field `personal` or `person`.
    */
   readonly personalData: boolean;
+  /**
+   * Each name a set was recorded under, once, in the order first recorded: those of a retired
+   * aggregate are known by them alone.
+   */
+  readonly kinds: readonly { readonly aggregateType: string; readonly type: string }[];
 }
 
 export const NO_STORED_MARKS: StoredMarks = {
@@ -53,6 +66,7 @@ export const NO_STORED_MARKS: StoredMarks = {
   begins: () => false,
   personalFields: false,
   personalData: false,
+  kinds: [],
 };
 
 export interface StoredMarksOfFunction {
@@ -72,7 +86,9 @@ export const storedMarksOf: StoredMarksOfFunction = (sets, aggregates) => {
   const byType = new Map<string, (RecordedPersonalMarks | null)[]>();
   const sealedLast = new Map<string, { marks: RecordedPersonalMarks | null; through: number }>();
   const begun = new Set<string>();
+  const kinds = new Map<string, { readonly aggregateType: string; readonly type: string }>();
   for (const { aggregateType, type, marks, sealedThrough, begins } of sets) {
+    kinds.set(JSON.stringify([aggregateType, type]), { aggregateType, type });
     const key = keyOf(aggregateType, type);
     byType.set(key, [...(byType.get(key) ?? []), marks]);
     if (begins) begun.add(key);
@@ -87,6 +103,7 @@ export const storedMarksOf: StoredMarksOfFunction = (sets, aggregates) => {
     begins: (aggregateType, type) => begun.has(keyOf(aggregateType, type)),
     personalFields: sets.some(({ marks }) => (marks?.fields.length ?? 0) > 0),
     personalData: sets.some(({ marks }) => marks !== null),
+    kinds: [...kinds.values()],
   };
 };
 
@@ -180,15 +197,20 @@ export const markSet: MarkSetFunction = ({ aggregateType, type, marks, begins, h
 });
 
 export interface CurrentMarkSetsFunction {
-  (aggregates: AggregatesRuntime): readonly EventTypeMarks[];
+  (
+    aggregates: AggregatesRuntime,
+    processes: Pick<ProcessesRuntime, "all">,
+  ): readonly EventTypeMarks[];
 }
 
 /**
  * The set of marks every event type of the registry has, one that marks nothing included, with
- * whether its module exports `begin`: what a start records.
+ * whether its module exports `begin`, and those of the state every process's lifecycle events
+ * carry, under each of their types: what a start records, so a type, an aggregate or a process
+ * retired later is sealed as it was marked.
  */
-export const currentMarkSets: CurrentMarkSetsFunction = (aggregates) =>
-  Object.values(aggregates.byName).flatMap((aggregate) =>
+export const currentMarkSets: CurrentMarkSetsFunction = (aggregates, processes) => [
+  ...everyAggregate(aggregates).flatMap((aggregate) =>
     Object.values(aggregate.eventsByType).map((event) =>
       markSet({
         aggregateType: aggregate.name,
@@ -199,7 +221,21 @@ export const currentMarkSets: CurrentMarkSetsFunction = (aggregates) =>
         ...(event.schema instanceof z.ZodObject ? { holds: Object.keys(event.schema.shape) } : {}),
       }),
     ),
-  );
+  ),
+  ...processes.all.flatMap((process) =>
+    PROCESS_STATE_EVENTS.map((type) =>
+      markSet({
+        aggregateType: processAggregateType(process.name),
+        type,
+        marks: process.personal,
+        begins: false,
+        ...(process.stateSchema instanceof z.ZodObject
+          ? { holds: Object.keys(process.stateSchema.shape) }
+          : {}),
+      }),
+    ),
+  ),
+];
 
 export interface WithStoredMarksFunction {
   (aggregates: AggregatesRuntime, sets: readonly StoredEventTypeMarks[]): AggregatesRuntime;
@@ -361,19 +397,29 @@ export interface EventMarksOfFunction {
 }
 
 /**
- * What an event's type marks of it: its schema's marks, or, for a type its aggregate retired, what
- * the sets the store recorded for it mark of this event; `null` for one of an aggregate the
- * runtime does not know.
+ * What an event's type marks of it: its schema's marks, or, for a retired type, what the sets the
+ * store recorded for it mark of this event, of the state it carries for a retired process's
+ * lifecycle event; `null` for one of an aggregate the runtime does not know, and for a lifecycle
+ * event of a process it runs, which its state schema marks.
  */
 export const eventMarksOf: EventMarksOfFunction = ({ aggregates, event }) => {
-  const aggregate = aggregates.byName[event.aggregateType];
-  if (aggregate === undefined) return null;
-  if (aggregate.retired.has(event.type)) {
+  if (isRetiredType(aggregates, event.aggregateType, event.type)) {
     return retiredMarksOf({
       sets: aggregates.storedMarks.of(event.aggregateType, event.type),
       authority: aggregates.storedMarks.authority(event.aggregateType, event.type),
-      event,
+      event: markedOf(event),
     }).marks;
   }
-  return aggregate.eventsByType[event.type]?.personal ?? null;
+  return aggregates.byName[event.aggregateType]?.eventsByType[event.type]?.personal ?? null;
 };
+
+export interface MarkedOfFunction {
+  (event: StoredEvent): StoredEvent;
+}
+
+// The event with what its marks mark as its payload: the state a process's lifecycle event
+// carries, none for one that carries no state.
+export const markedOf: MarkedOfFunction = (event) =>
+  processOfStream(event.aggregateType) === null
+    ? event
+    : { ...event, payload: lifecycleStateOf(event.payload) ?? {} };

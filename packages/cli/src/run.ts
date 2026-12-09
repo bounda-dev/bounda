@@ -1554,7 +1554,10 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
     .option("--root <dir>", "project root (default: current directory)")
     .option("--app-dir <dir>", "application directory under the root", "app")
     .option("--tsconfig <file>", "tsconfig used to infer state (default: <root>/tsconfig.json)")
-    .option("--no-infer", "do not infer state for aggregates without state.ts")
+    .option(
+      "--no-infer",
+      "do not infer the state of aggregates whose state.ts declares no initialState",
+    )
     .option("--watch", "regenerate when a module changes", false)
     .action(async (options: GenerateOptions) => {
       if (!options.watch) {

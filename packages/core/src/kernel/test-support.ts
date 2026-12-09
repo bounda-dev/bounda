@@ -457,7 +457,7 @@ export const createKernelHarness: CreateKernelHarnessFunction = async ({
       clock,
     }),
     onRejection: (rejection) => rejections.push(rejection),
-    marks: marksFingerprint({ aggregates, processes: { all: [] } }),
+    marks: marksFingerprint({ aggregates, processes: { all: [], retired: [] } }),
   });
   return { storage, config, aggregates, clock, pipeline, rejections };
 };

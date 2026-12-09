@@ -201,6 +201,39 @@ describe("buildProcesses", () => {
     );
   });
 
+  it("refuses a retired aggregate as what a process reacts to, in its config or a handler", () => {
+    const reacting = (process: Registry["aggregates"][string]["processes"][string]): Registry => ({
+      aggregates: { order: { ...orderAggregateEntry(), processes: { p: process } } },
+      retiredAggregates: { invoice: { state: { retired: true }, literals: {} } },
+      readModels: {},
+    });
+    const retired =
+      'the aggregate "invoice" is retired, and nothing reacts to a retired aggregate\'s events';
+    expect(() =>
+      processesOf(
+        reacting({
+          module: {
+            config: () => ({
+              startedBy: ["order.OrderPlaced"],
+              completedBy: ["invoice.InvoicePaid"],
+            }),
+          },
+          handlers: {},
+        }),
+        config,
+      ),
+    ).toThrow(`aggregates.order.processes.p: ${retired}`);
+    expect(() =>
+      processesOf(
+        reacting({
+          module: { config: () => ({ startedBy: ["order.OrderPlaced"] }) },
+          handlers: { invoice: { invoicePaid: { handler: () => undefined } } },
+        }),
+        config,
+      ),
+    ).toThrow(`aggregates.order.processes.p.handlers.invoice: ${retired}`);
+  });
+
   it("refuses a retired event type wherever a process names it, as its config receives it too", () => {
     const named = (process: Registry["aggregates"][string]["processes"][string]): Registry => ({
       aggregates: {

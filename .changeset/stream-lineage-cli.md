@@ -1,0 +1,5 @@
+---
+"@bounda-dev/cli": minor
+---
+
+`bounda generate` reads `formerly` and `retired` from an aggregate's `state.ts` and a process's `index.ts`, and writes the retired aggregates and processes and the names each had into the registry, with the key of each policy of another aggregate. It refuses, in the words a start uses, a `formerly` without `aggregateId`, a name claimed twice or both current and former, anything that projects or reacts to a retired aggregate, a policy that takes a key a process of its aggregate had or a retired one has, and a retired one's folder holding more than its module; a policy, a projection or a process handler folder named after a name an aggregate had is refused with the name to give it. A `state.ts` without `initialState` keeps the state inferred. **Breaking:** an aggregate's `state.ts` and a process's `index.ts` are read now, so one that re-exports with `export *`, which would hide `formerly` and `retired`, is refused: export by name. The registry it writes needs this version of `@bounda-dev/core`.

@@ -79,6 +79,122 @@ const refused = (...problems: string[]) =>
     `createTestApp cannot store these events:\n${problems.map((problem) => `- ${problem}`).join("\n")}`,
   );
 
+describe("createTestApp events of an aggregate renamed or retired", () => {
+  it("stores a seed under any name the aggregate had, or a retired one's, and boots again over it", async () => {
+    const renamed = stamped({
+      ...registry,
+      aggregates: {
+        client: {
+          ...registry.aggregates.customer,
+          state: { initialState: {}, aggregateId: "customerId", formerly: ["customer"] },
+          processes: {},
+        },
+      },
+      retiredAggregates: { invoice: { state: { retired: true }, literals: {} } },
+    } as unknown as Registry);
+    const events = [
+      registered({}),
+      registered({ aggregateType: "client", aggregateId: "c-2" }),
+      {
+        aggregateType: "invoice",
+        aggregateId: "i-1",
+        type: "InvoiceSent",
+        payload: { amount: 1 },
+      },
+    ];
+    const adapter = memory();
+    const first = await createTestApp({ registry: renamed, adapter, events });
+    await first.app.stop();
+    const again = await createTestApp({ registry: renamed, adapter, events });
+    await again.app.stop();
+    expect(
+      (
+        await (await adapter.createStorage()).eventStore.readAll({ afterPosition: 0, limit: 10 })
+      ).map(({ id, aggregateType }) => `${id}:${aggregateType}`),
+    ).toEqual(["seed-1:customer", "seed-2:customer", "seed-3:invoice"]);
+  });
+});
+
+describe("createTestApp events of a process renamed or retired", () => {
+  const customer = registry.aggregates.customer as unknown as {
+    readonly processes: { readonly onboarding: { readonly module: object } };
+  };
+  const { onboarding } = customer.processes;
+  // `customer` is `client` now, its `signup` process `onboarding`, and `welcome` retired.
+  const renamed = stamped({
+    ...registry,
+    aggregates: {
+      client: {
+        ...registry.aggregates.customer,
+        state: { initialState: {}, aggregateId: "customerId", formerly: ["customer"] },
+        processes: {
+          onboarding: {
+            ...onboarding,
+            module: {
+              ...onboarding.module,
+              config: ({ events }: { events: { client: Record<string, string> } }) => ({
+                startedBy: [events.client.CustomerRegistered],
+              }),
+              formerly: ["signup"],
+            },
+          },
+        },
+        retiredProcesses: { welcome: { retired: true } },
+      },
+    },
+  } as unknown as Registry);
+  const instance = (aggregateType: string, aggregateId: string): SeededEvent => ({
+    aggregateType,
+    aggregateId,
+    type: "ProcessHandled",
+    payload: { state: { note: `${aggregateId} rang` }, eventId: "e-1", eventType: "X" },
+    marks: { fields: ["note"] },
+  });
+
+  it("stores a seed under any name its aggregate and key had, or a retired process's, records the marks it gives, and boots again over it", async () => {
+    const events = [
+      instance("process:customer.signup", "c-1"),
+      instance("process:client.onboarding", "c-2"),
+      instance("process:client.welcome", "c-3"),
+    ];
+    const adapter = memory();
+    const first = await createTestApp({ registry: renamed, adapter, events });
+    await first.app.stop();
+    const again = await createTestApp({ registry: renamed, adapter, events });
+    await again.app.stop();
+
+    const storage = await adapter.createStorage();
+    expect(
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 })).map(
+        ({ id, aggregateType }) => `${id}:${aggregateType}`,
+      ),
+    ).toEqual([
+      "seed-1:process:customer.signup",
+      "seed-2:process:customer.signup",
+      "seed-3:process:customer.welcome",
+    ]);
+    expect(
+      (await storage.eventStore.marksOf())
+        .filter(({ type, marks }) => type === "ProcessHandled" && marks?.fields.includes("note"))
+        .map(({ aggregateType }) => aggregateType)
+        .sort(),
+    ).toEqual(["process:customer.signup", "process:customer.welcome"]);
+  });
+
+  it("refuses a key no process of the aggregate had", async () => {
+    const error = await createTestApp({
+      registry: renamed,
+      adapter: memory(),
+      events: [instance("process:customer.onboard", "c-1")],
+    }).catch((caught) => caught);
+    expect(error).toEqual(
+      refused(
+        'seed-1 (process:customer.onboard.ProcessHandled of process:customer.onboard:c-1) names the process "customer.onboard", which the registry does not have',
+      ),
+    );
+  });
+});
+
 describe("createTestApp events that no version could have stored", () => {
   it("refuses an aggregate the registry does not have", async () => {
     expect(await refusal([registered({ aggregateType: "custmer" })])).toEqual(

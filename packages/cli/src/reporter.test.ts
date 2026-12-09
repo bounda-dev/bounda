@@ -4,7 +4,7 @@ import { ConventionError } from "./generate/problems.ts";
 import { formatConventionError, formatReport, formatWarnings } from "./reporter.ts";
 
 const report = (overrides: Partial<GeneratedProject>): GeneratedProject => ({
-  model: { root: "/p", appDir: "app", aggregates: [], readModels: [] },
+  model: { root: "/p", appDir: "app", aggregates: [], retiredAggregates: [], readModels: [] },
   files: [],
   written: [],
   unchanged: [],
@@ -22,6 +22,7 @@ describe("formatReport", () => {
           root: "/p",
           appDir: "app",
           aggregates: [{} as never],
+          retiredAggregates: [],
           readModels: [{} as never, {} as never],
         },
         files: [{} as never, {} as never, {} as never],
