@@ -674,6 +674,103 @@ export const deadlines = { nextReminder: "followUp" } satisfies Process.RenamedD
 - Boot refuses a target that is no `deadline()` of the state now, a former name that is one, and
   `timeout`, which keeps its name; the generated `+types` refuse the same.
 
+## Scheduled commands
+
+A command dispatched with [`delay`](/guides/reacting-to-events/#delaying-a-command) waits in the
+scheduler, and one that gave up waits in a [dead letter](/guides/dead-letters/), both with the
+payload the code of their day wrote and under the name the command had then. A command whose payload
+changes shape, or that is renamed, while some are stored takes `commands/<command>.upcast.ts`, next
+to it: `upcasts`, its schema history, `formerly`, the names it was stored under before, or both. Say
+`SettleOrder`, which took a `paymentReference`, became `PayOrder`, which takes a `reference` and
+names its order:
+
+```ts
+// app/domain/order/commands/pay-order.upcast.ts
+import type { Command } from "./+types/pay-order";
+
+interface PayloadV1 {
+  readonly method: "card" | "transfer";
+  readonly paymentReference: string;
+}
+
+export const formerly = ["SettleOrder"];
+
+export const upcasts = [
+  // v1 → v2: `paymentReference` became `reference`, and the payload names its order
+  (payload: PayloadV1, { aggregateId }) => ({
+    orderId: aggregateId,
+    method: payload.method,
+    reference: payload.paymentReference,
+  }),
+] satisfies Command.Upcasts;
+```
+It works as an event's upcast module does:
+
+- **The version.** A command with `n` upcasters is scheduled with schema version `n + 1`, which its
+  entry keeps, and its dead letter too, as `schemaVersion`, beside `scheduledAt`. When it runs, from
+  the scheduler or by `deadLetters.retry`, its payload goes through the upcasters from that version
+  on, then through the command's `payload` schema, as a payload its caller gives does. A letter
+  lists its payload as stored, with its `schemaVersion`, under the command's current name.
+- **The last upcaster returns the payload as the caller gives it**, the input of `payload`: a field
+  with a default may be left out, and the schema's transforms run after it. The generated `+types`
+  check every link as they do an event's ([what the types check](#what-the-types-check)), against
+  `satisfies Command.Upcasts`.
+- **The context** is the stored command's, a `CommandUpcastContext`: `type`, the name it was stored
+  under, the current one or one of its `formerly`; `aggregateId`, the aggregate it was sent to; and
+  `timestamp`, when it was scheduled, as an ISO-8601 string. For an entry scheduled before Bounda
+  kept that, it is when the command was due, and for a letter filed before, when it was
+  dead-lettered. Nothing else, no metadata.
+- **`formerly`** lists the names the command was stored under, oldest first: command types,
+  `SettleOrder` for `settle-order.ts`, written as string literals, as an event's are, each once.
+  `app.commands` is one namespace, so none is the name of a command of the app now, of any
+  aggregate, nor one another command lists; `bounda generate` and the start refuse it otherwise, in
+  the same words. Renaming the file, `settle-order.ts` to `pay-order.ts`, renames the command, so
+  the code that sends it, `commands.payOrder(…)`, uses the new name.
+- **Nothing else.** The module exports `upcasts`, `formerly` or both: commands are never merged nor
+  retired, so `merged` and `retired` are refused. A command the domain no longer sends is deleted
+  with its module.
+- **A renamed command stays one command.** The store records each command's names with the identity
+  they share, the first name of its `formerly` at the first start that records them, in
+  `bounda_lineage_names`, as it does an event's. So an answer remembered under an
+  [`idempotencyKey`](/guides/idempotent-commands/) replays under the new name, a rename alone
+  changes none of its [marks of personal data](/guides/personal-data/#in-a-commands-payload), and a
+  reaction retried across the rename gives the commands it sends the same ids: a handler's
+  `idempotencyKey` and a delayed command's place in the scheduler stay the same. A start refuses
+  code that gives a name the store recorded for one command to another, saying what to do, as it
+  does for an event's ([what a start refuses](#what-a-start-refuses)).
+- **The current name, the current shape.** Dead letters, `ScheduledCommandFailed` and the commands
+  `PersonalDataForgotten` and `PersonalDataRedacted` name are handed out under the command's current
+  name. A person's and a tenant's [export](/guides/personal-data/#exporting-a-persons-data) hand a
+  stored command out in its current shape too, a redaction judges it in that shape, and the
+  [backfill](/guides/personal-data/#marking-a-field-later) rewrites one of a command that marks
+  personal data in it. Nothing else rewrites the store.
+
+The upcasters run whenever one of those reads a stored command, as well as when it runs: keep them
+pure, as an event's.
+
+With no upcaster, a command whose schema changed reads what is stored as it is: what its schema
+refuses ends, when it comes due, in a dead letter with `VALIDATION_FAILED`, which a retry fails
+again until an upcaster brings it to the current shape. So a change to a command's payload while
+some are stored takes an upcaster, even one that only fills in a value; a field added optional, or
+with a default, needs none. A command deleted leaves its stored commands to no code: each ends in a
+dead letter with `NOT_FOUND` when it comes due. Delete a command once none of it waits, or discard
+its letters.
+
+A rolling deploy has the previous code meet commands the new one scheduled. It never runs one in a
+shape it does not know: one in a schema version past its own, under a new name the store records for
+one of its commands, or under a name the store recorded after it started, waits in the scheduler,
+spending none of its attempts and filing no letter, until an instance of the new code runs it;
+`deadLetters.retry` rejects with [`CommandAheadError`](/reference/errors/#codes) (`SCHEMA_AHEAD`)
+and leaves the letter `failed`, a person's or a tenant's export fails whole, and a host answers 503.
+Its restart is refused once an instance of the new code that renames a command has started, as for
+an event's rename; restarted after a deploy that only adds a command, it takes that command for a
+deleted one, and files a dead letter for each it meets, which the new code retries. The new code
+runs what the previous code still schedules under the old name, in any version its upcasters cover.
+Without an upcaster, the previous code reads what the new code scheduled with its own schema, and
+what that refuses ends in a dead letter: so a change the previous code must not run takes an
+upcaster too. Roll forward ([deploying a change to
+events](/guides/deployment/#deploying-a-change-to-events)).
+
 ## What is not covered yet
 
 - **Moving an event type to another aggregate.** `formerly` renames a type within its aggregate,

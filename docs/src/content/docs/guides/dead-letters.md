@@ -35,7 +35,7 @@ What a retry runs, and when it marks the letter, depends on the kind:
 | Policy | The handler again, for the stored event, with the event's correlation. The inbox is bypassed on purpose: it already says the handler ran, and you are asking for another run. | In the same transaction as what the run writes |
 | Process | The handler again for the stored event, with the instance's current state, or for a deadline's letter (`deadline:<field>`) the handler of that deadline, with a new `idempotencyKey`; an event that completes the process completes it. Then the events parked behind the failure, in order, and the process is `started` again, its deadlines scheduled at their moments (one already past runs at once); see [a failed process](#a-failed-process). | Once the instance has drained what was parked; a retry cut short is taken up by retrying the same letter |
 | Follow-up of a timed-out process | Its handler and nothing else: the process stays timed out, and a handler a deploy removed lets the event through. | In the same transaction as what the run writes |
-| Scheduled command | The dropped command again, with the payload the letter recorded, its [personal fields](/guides/personal-data/#in-a-commands-payload) opened. A rejection settles the letter too: it is the aggregate's answer, logged as `command rejected`. | In the same transaction as what the run writes |
+| Scheduled command | The dropped command again, with the payload the letter recorded, its [personal fields](/guides/personal-data/#in-a-commands-payload) opened, as the command it is now: one filed under a former name or in an older shape goes through the command's [upcasters](/guides/changing-events/#scheduled-commands) first, and one newer code filed is refused with `CommandAheadError`, the letter left `failed`. A rejection settles the letter too: it is the aggregate's answer, logged as `command rejected`. | In the same transaction as what the run writes |
 | Recipient | The [recipient's](/guides/personal-data/#recipients) handler again, `handler` naming its port, for the stored event, with a new `idempotencyKey`; a notice a later forgetting of the person as a whole superseded is settled without running it. A port no longer declared is refused with the error that filed it, until it is declared again or named in `recipient.formerly`. | Once the handler resolves |
 
 Two retries of one letter, or a retry and a discard, never both settle it, even when they run at
@@ -104,8 +104,10 @@ keys in memory has no text left to open.
 ## What a letter holds
 
 A letter records what gave up and why: its `kind` and `handler`, the event it was about (or the
-dropped command, with its payload), its type under the name it has now, even for a letter filed
-before the type was [renamed](/guides/changing-events/#renaming-an-event-type), for a process the `instanceId` it failed in, how many
+dropped command, with its payload as stored), its type under the name it has now, even for a letter
+filed before the type was [renamed](/guides/changing-events/#renaming-an-event-type) or the
+command [renamed](/guides/changing-events/#scheduled-commands), for a scheduled command its payload's `schemaVersion` and `scheduledAt`, when it was scheduled,
+neither of them kept by a letter filed before Bounda kept them, for a process the `instanceId` it failed in, how many
 `attempts` were made and when, the `errorType`, and
 the error itself as `errorName` (its class, `ValidationError`) and `errorCode` (its
 [code](/reference/errors/), when it is one of Bounda's), with its `errorMessage` and `errorStack`.

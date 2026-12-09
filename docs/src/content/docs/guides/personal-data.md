@@ -492,6 +492,19 @@ forgotten never runs. A query's `PayloadArgs` has no `personal`, since a query i
 A command scheduled before its fields were marked is sealed in place by the
 [backfill](#marking-a-field-later), and `forget` finds it from then on.
 
+A command stored under a former name or in an older shape, which its
+[upcasters](/guides/changing-events/#scheduled-commands) bring up to date when it runs, is judged
+in the shape it takes now wherever its personal data counts: its upcasters run over its payload,
+opened, and its person's data is what the command's `payload` marks now, with every field a value
+sealed for a person feeds, under the category that value's envelope names. So a
+[person's export](#exporting-a-persons-data) and a tenant's hand it out under its current name and
+in its current shape, a [redaction](#correcting-a-persons-data) cancels it, or removes its letter,
+when a field so judged holds the old value, and the [backfill](#marking-a-field-later) rewrites it
+in that shape, sealed. Nothing of the person's is left out for want of an answer: where its
+upcasters throw, every field it holds in the clear counts as personal, in the shape it was stored
+in, as a redaction counts one newer code stored, which an export refuses with `SCHEMA_AHEAD`; and
+where they cannot tell which fields a sealed value feeds, it counts as feeding every one.
+
 ## In a process's state
 
 A [process](/guides/reacting-to-events/) keeps its state in the lifecycle events of its own
@@ -628,10 +641,17 @@ and a value they make there from one is sealed in the default category; when the
 read an envelope where they expect a value, every such value the stored payload did not hold as it
 is counts as made from one. A process's lifecycle event whose [state](#in-a-processs-state) is
 stored in an older version is rewritten the same way: the state in its current shape, the event at
-the state's schema version. While an instance on other marks renews its lease, as one still running
-the previous code in a rolling deploy, which may not know the current version, events are left in
-their stored shape and sealed as their marks say, and the walk goes back to the first it left once
-that instance has stopped; `caughtUp` waits for it. From then on an instance of the
+the state's schema version. So is a scheduled command or a dead letter of a command that marks
+fields, stored in an older version and holding in the clear a value its current shape marks: its
+payload in the command's current shape, sealed, each value under the person it was sealed for, or
+else the one its current shape names, at the command's schema version, under the name it was stored
+under. One whose upcasters throw stays as it was stored, and the worker logs `a scheduled command
+stored in an older shape stays as stored, its upcasts throwing; it fails when it runs`: in the
+scheduler, it ends in a dead letter when it comes due. While an instance on other marks renews its
+lease, as one still running the previous code in a rolling deploy, which may not know the current
+version, events are left in their stored shape and sealed as their marks say, scheduled commands and
+dead letters in an older version are left as they are, and the walk goes back to the first it left
+once that instance has stopped; `caughtUp` waits for it. From then on an instance of the
 previous code refuses those events, as it refuses the events a newer deploy writes: roll forward.
 An event another instance wrote again while a walk read it, in its current shape or sealed, is
 never written over: the walk stops before it and reads it again on its next pass.
@@ -1092,7 +1112,8 @@ the fields marked `personal` of that event, opened, and nothing else of its payl
 without such fields has an empty `data`. A process's lifecycle event names the person [its state
 names](#in-a-processs-state), and its `data` holds the personal fields of that state. `scheduledCommands` are the commands waiting to run
 whose payload holds personal fields of theirs, with `commandId` the id the dispatch answered or,
-for one the runtime scheduled itself, the scheduler's key, each with the same `data`.
+for one the runtime scheduled itself, the scheduler's key, each with the same `data`, under its
+command's current name and in its [current shape](#in-a-commands-payload).
 `deadLetters` are the handler runs that gave up and name the person: work about them or that read
 their data, whose `errorMessage` and `errorStack` are encrypted with their keys and come out
 opened, and the scheduled commands whose payload holds their fields, with its `data`.
@@ -1460,8 +1481,9 @@ fields, the categories of the values, and the scheduled commands and dead letter
 removed, never a value. In the same transaction the
 [snapshots](/concepts/long-streams/#snapshots) of those streams go, as do the person's remembered
 rejections, which may quote the old value; a scheduled command whose payload holds an old value,
-equal to it or quoting it, in a field its command marks or one it holds sealed for the person, of a
-command the app no longer has too, is cancelled, and a scheduled command's dead letter that holds
+equal to it or quoting it, in a field its command marks or one it holds sealed for the person,
+judged in the shape its command takes [now](#in-a-commands-payload), of a command the app no longer
+has too, is cancelled, and a scheduled command's dead letter that holds
 one so is removed, as `forget` cancels and removes them; and the error text of a dead letter that quotes one
 is sealed for good, the letter left in place. It resolves like a command, so `catchUpReadModels({
 through })` waits for the read models, and the Durable Object's `redact` and the one in React
@@ -3481,8 +3503,8 @@ then hands out, in this order:
 | `recipient` | each recipient of the tenant's data, the `person` parts' recipients summed: one per port, identity it had then, its `country` and `transfer` included, and status, the categories concerned, the earliest and latest disclosure, and how many `persons` list it so; and each recipient the app declares that no person lists under its identity now, `declared`, for none |
 | `forgottenRecipient` | each recipient that persons since [forgotten](#forgetting-a-person) were listed with, one per port, identity it had then, its `country` and `transfer` included, and status, `disclosed` or `presumed`: how many `persons` forgettings took off it whole, and each category taken off it with its `basis` and how many `persons`; never whom, nor when |
 | `event` | every event of the stream up to the header's `position`, as the handlers read it today: upcast, its whole `payload` opened, with its `metadata` and the `person` it names; `categories` names the category of each personal field, the one its envelope names for a value the store holds sealed and else the one its marks give, `restricted` the fields the controller may only keep, each by the restrictions of the person its envelope names in that category, and `redacted` the fields a [redaction](#correcting-a-persons-data) sealed for good |
-| `scheduledCommand` | every command waiting to run, its payload opened, with the `persons` it names; `categories` names the category of each personal field as an event's record does, by its envelope for a value held sealed |
-| `deadLetter` | every [dead letter](/guides/dead-letters/), whatever its status, its error's text and payload opened, its payload's `categories` named as a scheduled command's |
+| `scheduledCommand` | every command waiting to run, under its command's current name, its payload opened in the [shape its command takes now](#in-a-commands-payload), with the `persons` it names; `categories` names the category of each personal field as an event's record does, by its envelope for a value held sealed |
+| `deadLetter` | every [dead letter](/guides/dead-letters/), whatever its status, its error's text and payload opened, a scheduled command's under its current name and in its current shape, without the `schemaVersion` it was stored in, its payload's `categories` named as a scheduled command's |
 | `subscriberFailure` | every subscriber's last failure, its text opened |
 | `answer` | every [remembered answer](/guides/idempotent-commands/) that still opens, with the persons it is sealed under |
 | `row` | every row of every read model, every field of its view, with the person its field marked `.person()` names |

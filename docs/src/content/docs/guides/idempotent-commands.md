@@ -55,6 +55,12 @@ marked personal erases the answers remembered before it. One that
 [renames an event type](/guides/changing-events/#renaming-an-event-type) changes no mark, so the
 answers remembered before it replay after it, their `eventTypes` under the current names.
 
+A key names a command by its lineage, not by its name, so a command
+[renamed](/guides/changing-events/#scheduled-commands) keeps its keys: the same key sent again under
+the new name, with the same payload and `delay`, answers what the command answered under the old
+one, and a delayed command stays scheduled once. A payload in a new shape is another payload, so
+the key with it is refused with `IdempotencyKeyConflictError`.
+
 This is not the `idempotencyKey` a command handler receives: that one is the command's own id,
 for the provider the handler calls, the same across the runs a concurrency conflict causes
 ([calling the outside world](/guides/calling-the-outside-world/#deciding-then-acting)). The

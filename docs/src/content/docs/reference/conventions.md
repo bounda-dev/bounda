@@ -37,6 +37,7 @@ Names are kebab-case. `<x>` is a name you choose.
 | `app/domain/<aggregate>/<port>.ts` | `interface <Port>`, named after the file; it is a port because `infrastructure/<port>/` exists. For a port that sends personal data out, `recipient`, `satisfies Port.Recipient`, and the six handlers that tell it: `onPersonalDataForgotten`, `onProcessingRestricted`, `onProcessingRestrictionLiftAnnounced`, `onProcessingRestrictionLifted`, `onPersonalDataRedacted` and `onTenantForgotten` (see [Recipients](/guides/personal-data/#recipients)). For a port whose calls answer what can hold text, `returnsPersonalData`, `satisfies Port.ReturnsPersonalData`: whose personal data each call returns, or `false` (see [personal data a port returns](/guides/calling-the-outside-world/#personal-data-a-port-returns)) |
 | `app/domain/<aggregate>/infrastructure/<port>/<implementation>.ts` | `export default ... satisfies <Port>`, or `create`, typed as `CreateImplementation<Port>` |
 | `app/domain/<aggregate>/commands/<command>.ts` | `payload` (optional), `rejections` (optional), `handler` |
+| `app/domain/<aggregate>/commands/<command>.upcast.ts` | next to its command, `upcasts`, `formerly`, or both, and nothing else. `upcasts`, oldest version first: a tuple, declared with `satisfies Command.Upcasts` or `as const` and no annotation, of upcasters that each take the stored payload and, optionally, a `CommandUpcastContext`, the last returning the payload as the command's caller gives it. `formerly`, the names the command was stored under before, oldest first: an array of string literals (see [scheduled commands](/guides/changing-events/#scheduled-commands)) |
 | `app/domain/<aggregate>/policies/<action>-on-<event>.ts` | `handler`; `on`, `delay` and `restricted`, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway), optional. `on` is a string literal or an array of them: the event types it reacts to, as they are named now |
 | `app/domain/<aggregate>/policies/<other-aggregate>/<action>-on-<event>.ts` | the same, for that aggregate's events; `bounda` for the runtime's own: `PersonalDataForgotten`, `ProcessingRestricted`, `ProcessingRestrictionLiftAnnounced`, `ProcessingRestrictionLifted` |
 | `app/domain/<aggregate>/processes/<process>/index.ts` | `config` (`startedBy`, `completedBy`, `timeout`), `state` (optional), `correlate` (optional), `restricted` (optional, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway)) |
@@ -82,6 +83,11 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
 - a `state.upcast.ts` that exports no `upcasts`, that exports anything besides `upcasts` and
   `deadlines`, such as `formerly`, `merged` or `retired`, which only an event's names need, or
   that re-exports with `export *`;
+- a `commands/<command>.upcast.ts` with no command next to it, that exports neither `upcasts` nor
+  `formerly`, that exports `merged` or `retired`, which commands do not have, or that re-exports
+  with `export *`; a command's `formerly` that is not written as an array of string literals, that
+  is empty, or that names something that is not a command type's name, a name twice, a command of
+  the app or a name another command's `formerly` lists, which boot refuses in the same words;
 - a module at an aggregate's root that exports an event's function (`payload`, `begin`, `evolve`)
   and something else besides, or that exports `retired` and anything else, and an
   `<event>.upcast.ts` with no event next to it, that exports none of `upcasts`, `formerly` and
@@ -218,6 +224,10 @@ Some rules need the modules themselves, so the app checks them when it is create
   with a refusal of its own;
 - a `deadline()` field without its `at-` file, and an `at-` file without its field; the name
   `timeout` is reserved for the process's lifetime;
+- a command's upcast module whose `upcasts` is not a non-empty array of functions, that exports
+  neither `upcasts` nor `formerly`, or that exports `merged` or `retired`; a command's `formerly`
+  that is not a non-empty array of command type names, listed once, none of them a command of the
+  app or a name another command's `formerly` lists;
 - a `state.upcast.ts` for a process without `state`, one whose `upcasts` is not a non-empty array
   of functions, and one that exports `formerly`, `merged` or `retired`; a `deadlines` that is not
   an object of strings, that renames a deadline to a field that is no `deadline()` of the state

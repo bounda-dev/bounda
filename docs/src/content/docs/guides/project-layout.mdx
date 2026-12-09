@@ -25,6 +25,7 @@ What holds for the whole app sits at the project root instead, beside `bounda.co
       - money.ts any other module: a value object, a domain service
       - commands/
         - pay-order.ts a command: payload and handler
+        - pay-order.upcast.ts optional: how older stored commands become today's
         - place-order.ts
       - policies/
         - issue-invoice-on-order-paid.ts reacts to OrderPaid
@@ -317,6 +318,11 @@ Effects on the world (a charge, an email) belong in the policy or process that r
 event, after it is stored. A handler can run more than once for one command and has a time
 limit, so it also receives `idempotencyKey` and `signal` for those calls; see
 [calling the outside world](/guides/calling-the-outside-world/#deciding-then-acting).
+
+A command dispatched with `delay`, or dead-lettered, is stored until it runs. When its payload
+changes shape, or it is renamed, while some are stored, `commands/<name>.upcast.ts` next to it
+brings them up to date as they run, and lists in `formerly` the names it was stored under: see
+[scheduled commands](/guides/changing-events/#scheduled-commands).
 
 #### Rejections
 

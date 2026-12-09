@@ -101,7 +101,8 @@ Files whose content did not change are left alone; `+types` files whose module i
 their removal empties; a folder holding nothing but `+types` (and Finder's `.DS_Store`) is not
 taken for a module. It runs no module: besides what each exports, it reads three values written
 as literals, the [`formerly`](/guides/changing-events/#renaming-an-event-type) and
-[`merged`](/guides/changing-events/#merging-event-types) of an upcast module, held to the rules the
+[`merged`](/guides/changing-events/#merging-event-types) of an event's upcast module and the
+[`formerly`](/guides/changing-events/#scheduled-commands) of a command's, held to the rules the
 start holds them to, and the `on` of a policy or a projection, which types its handler and must
 name events as they are named now
 ([what the generator refuses](/reference/conventions/#what-the-generator-refuses)), each declared

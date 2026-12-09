@@ -292,6 +292,14 @@ event types tells each instance which events it can read
   event, reorders a `formerly` or renames an event back leaves it be. The new code reads what
   instances of the previous code still write under the old name, and a backup from before the
   rename restores as it is.
+- A deploy that renames a command or adds an upcaster to one rolls the same way
+  ([scheduled commands](/guides/changing-events/#scheduled-commands)): an instance of the previous
+  code leaves waiting in the scheduler a command the new code scheduled in a newer version, under
+  the new name or under a name the store recorded after it started, spending none of its attempts,
+  rejects a retry of its dead letter with `SCHEMA_AHEAD`, and is refused at its restart once an
+  instance of the new code that renamed a command has started. A command whose payload changed
+  with no upcaster is read by each code with its own schema, and what that refuses ends in a dead
+  letter with `VALIDATION_FAILED`.
 - A deploy that adds a personal-data category rolls the same way: an instance of the previous code
   never forgets keys the new code gave in it, refusing a forget with `SCHEMA_AHEAD` and holding
   its reactions and retention until the new code runs
