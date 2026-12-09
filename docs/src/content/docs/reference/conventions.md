@@ -40,7 +40,7 @@ Names are kebab-case. `<x>` is a name you choose.
 | `app/domain/<aggregate>/policies/<action>-on-<event>.ts` | `handler`; `on`, `delay` and `restricted`, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway), optional. `on` is a string literal or an array of them: the event types it reacts to, as they are named now |
 | `app/domain/<aggregate>/policies/<other-aggregate>/<action>-on-<event>.ts` | the same, for that aggregate's events; `bounda` for the runtime's own: `PersonalDataForgotten`, `ProcessingRestricted`, `ProcessingRestrictionLiftAnnounced`, `ProcessingRestrictionLifted` |
 | `app/domain/<aggregate>/processes/<process>/index.ts` | `config` (`startedBy`, `completedBy`, `timeout`), `state` (optional), `correlate` (optional), `restricted` (optional, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway)) |
-| `app/domain/<aggregate>/processes/<process>/state.upcast.ts` | `upcasts` and nothing else: the upcasters of the process's state, oldest version first, a tuple declared with `satisfies Process.StateUpcasts` or `as const`, as an event's (see [a process's state](/guides/changing-events/#a-processs-state)) |
+| `app/domain/<aggregate>/processes/<process>/state.upcast.ts` | `upcasts`: the upcasters of the process's state, oldest version first, a tuple declared with `satisfies Process.StateUpcasts` or `as const`, as an event's (see [a process's state](/guides/changing-events/#a-processs-state)). `deadlines`, optional: each name a `deadline()` field had before to the field it is now, declared with `satisfies Process.RenamedDeadlines` or `as const` (see [renaming a deadline](/guides/changing-events/#renaming-a-deadline)). Nothing else |
 | `app/domain/<aggregate>/processes/<process>/on-<event>.ts` | `handler` |
 | `app/domain/<aggregate>/processes/<process>/at-<deadline>.ts`, `at-timeout.ts` | `handler` |
 | `app/domain/<aggregate>/processes/<process>/<other-aggregate>/on-<event>.ts` | `handler`, for that aggregate's event |
@@ -218,7 +218,9 @@ Some rules need the modules themselves, so the app checks them when it is create
 - a `deadline()` field without its `at-` file, and an `at-` file without its field; the name
   `timeout` is reserved for the process's lifetime;
 - a `state.upcast.ts` for a process without `state`, one whose `upcasts` is not a non-empty array
-  of functions, and one that exports `formerly`, `merged` or `retired`;
+  of functions, and one that exports `formerly`, `merged` or `retired`; a `deadlines` that is not
+  an object of strings, that renames a deadline to a field that is no `deadline()` of the state
+  now, or that renames one the state has now or `timeout`;
 - an event of another aggregate that a process listens to and cannot assign to an instance, by an
   id field in its payload or by `correlate`;
 - a policy and a process that share a key;

@@ -625,9 +625,10 @@ It works as an event's chain does:
 - The upcasters run after the state is decrypted, so one that reads a field marked personal takes
   `null` there, as forgetting the person leaves it, and boot refuses one it can tell does not
   ([personal data in a process's state](/guides/personal-data/#in-a-processs-state)).
-- `upcasts` is all the module exports: the lifecycle events are the runtime's, so there is nothing
-  to rename, merge or retire, and the generator refuses `formerly`, `merged` and `retired` there.
-  Boot refuses a `state.upcast.ts` for a process without `state`.
+- Beside `upcasts`, the module exports only [`deadlines`](#renaming-a-deadline): the lifecycle
+  events are the runtime's, so there is no type to rename, merge or retire, and the generator
+  refuses `formerly`, `merged` and `retired` there. Boot refuses a `state.upcast.ts` for a process
+  without `state`.
 - A state written in a version past this code's is never read: a start refuses a store that holds
   one, naming the process, and one newer code wrote after the start makes the step that meets it
   wait with [`SCHEMA_AHEAD`](#what-the-runtime-checks), spending none of its attempts. The
@@ -643,6 +644,34 @@ only fills in a value.
 A change to what the process does, rather than to the shape of what it keeps, is not an upcaster:
 upcasters transform the state, not the steps an instance took. Write a new process for the new
 flow.
+
+### Renaming a deadline
+
+A [deadline](/guides/reacting-to-events/#deadlines) is a field of the state, so renaming it takes
+an upcaster as any field does, and its `at-<field>.ts` is renamed with it. The lifecycle events
+also name a deadline outside the state, the one an instance reached and the one a step failed on,
+and `deadlines` says what each name a deadline had before is now. Say `nextReminder` became
+`followUp`, and `at-next-reminder.ts` became `at-follow-up.ts`:
+
+```ts
+export const upcasts = [
+  // v1 → v2 as above, then v2 → v3: `nextReminder` became `followUp`
+  ({ nextReminder, ...state }: StateV2) => ({ ...state, followUp: nextReminder }),
+] satisfies Process.StateUpcasts;
+
+export const deadlines = { nextReminder: "followUp" } satisfies Process.RenamedDeadlines;
+```
+
+- An instance reads a deadline reached or failed under a former name as the one it has now,
+  whatever version wrote it: a deadline reached at a moment is not reached there again, and a
+  failed one is retried from its dead letter through `at-follow-up.ts`. The moment itself comes
+  from the state, and so does the step a deadline reached is caused by.
+- A deadline renamed twice names both its former names, `{ reminder: "followUp", nextReminder:
+  "followUp" }`, never one onto the other.
+- Boot refuses a target that is no `deadline()` of the state now, a former name that is one, and
+  `timeout`, which keeps its name; the generated `+types` refuse the same.
+- The commands a deadline handler sends take idempotency keys from the deadline's name, so an
+  attempt after the deploy that renames it does not share them with an attempt before.
 
 ## What is not covered yet
 
