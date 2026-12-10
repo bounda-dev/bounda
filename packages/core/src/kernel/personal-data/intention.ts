@@ -89,14 +89,10 @@ export interface ForgetIntentions {
    */
   record(entry: ForgetLedgerEntry): Promise<void>;
   /**
-   * The restrictions of the person the ledger holds, asked or read committed, and the lifts
-   * announced it read committed: what a lift commits, of those the database lacks, before it
-   * plans, so it lifts the restrictions with the rest and one come due finds the restriction that
-   * called it off or the announcement that put it off. Each once, as its own entry says it over a
-   * copy of it, in the order a lift commits them: the restrictions read committed, the lifts
-   * announced, then the restrictions asked alone. None without a ledger. A ledger that cannot be
-   * read rejects with `ForgetLedgerUnavailableError`, and one whose fence refuses the read with
-   * the fence's error.
+   * What a lift commits, of what the database lacks, before it plans: the person's restrictions
+   * the ledger holds, asked or read committed, and the lifts announced it read committed, each
+   * once, in the order `turnOf` gives. None without a ledger. A ledger that cannot be read rejects
+   * with `ForgetLedgerUnavailableError`, and one whose fence refuses the read with its error.
    */
   asked(personId: string): Promise<readonly ChangeBeforeLift[]>;
   /**
@@ -144,12 +140,13 @@ const commitsBeforeLift = (entry: ForgetLedgerEntry): entry is ChangeBeforeLift 
     entry.committed !== false);
 
 // When a lift commits the change among those it commits first. A restriction calls off the lifts
-// announced it finds standing: one read committed names those it called off, and commits before
-// the lifts announced so it calls off no other, and one asked alone commits after them, as at the
-// end of a reconciliation's pass, since its commit may have called off any of them.
-const turnOf = ({ committed, restriction }: ChangeBeforeLift): number => {
-  if (committed === false) return 2;
-  return restriction.type === PROCESSING_RESTRICTED_EVENT ? 0 : 1;
+// announced it finds standing: one its `own` entry reads committed names those it called off, and
+// commits before the lifts announced so it calls off no other. One asked alone, or known by a copy
+// carried of it, which does not say, commits after them, as at the end of a reconciliation's
+// pass: its commit may have called off any of them.
+const turnOf = ({ committed, restriction }: ChangeBeforeLift, own: boolean): number => {
+  if (restriction.type !== PROCESSING_RESTRICTED_EVENT) return 1;
+  return own && committed !== false ? 0 : 2;
 };
 
 // What the ledger keeps a forgetting asked for: the categories of the keys in force it names by
@@ -252,7 +249,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
     record,
     asked: async (personId) => {
       if (ledger === null) return [];
-      const asked = new Map<string, ChangeBeforeLift>();
+      const asked = new Map<string, { readonly change: ChangeBeforeLift; readonly turn: number }>();
       try {
         for (let after: ForgetLedgerPosition | undefined; ; ) {
           const page = await ledger.read({
@@ -267,12 +264,13 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
             if (entry.personId !== personId || !commitsBeforeLift(entry)) continue;
             // The entry itself over a copy of it: only it says whether its commit was read, and
             // what that named.
-            if (read.appliedAgain === undefined || !asked.has(entry.eventId)) {
-              asked.set(entry.eventId, entry);
+            const own = read.appliedAgain === undefined;
+            if (own || !asked.has(entry.eventId)) {
+              asked.set(entry.eventId, { change: entry, turn: turnOf(entry, own) });
             }
           }
           if (page.length < ASKED_PAGE) {
-            return [...asked.values()].sort((a, b) => turnOf(a) - turnOf(b));
+            return [...asked.values()].sort((a, b) => a.turn - b.turn).map(({ change }) => change);
           }
         }
       } catch (error) {

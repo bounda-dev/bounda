@@ -762,9 +762,8 @@ const liftOf = (
  * scheduling, per ground, the lift that long after, in place of those announced of the same
  * before. It writes nothing to the forget ledger before it commits, and first commits the
  * restrictions of the person the ledger holds, asked or read committed, and the lifts announced
- * it read committed, that the database lacks.
- * Rejects with `ValidationError` categories of a restriction of the person as a whole. Nothing to
- * lift appends nothing.
+ * it read committed, that the database lacks. Rejects with `ValidationError` categories of a
+ * restriction of the person as a whole. Nothing to lift appends nothing.
  */
 export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
   storage,

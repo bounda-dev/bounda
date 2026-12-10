@@ -664,6 +664,30 @@ describe("the changes of a person's restrictions the ledger holds for a lift to 
     expect(await intentions.asked("c-1")).toEqual([asked("c-1", "e-1")]);
   });
 
+  it("hold last, as one asked alone, a restriction known by a copy carried of it, which does not say whether its commit was read", async () => {
+    const { committed: _, ...carried } = {
+      ...asked("c-1", "again-1", "2026-03-02T00:00:00.000Z"),
+      appliedAgain: { eventId: "e-1", forgottenAt: NOW.toISOString() },
+    };
+    const { committed: __, ...announced }: ForgetLedgerEntry = {
+      ...asked("c-1", "e-2"),
+      restriction: {
+        type: PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+        payload: {
+          personId: "c-1",
+          grounds: ["legal-claims"],
+          categories: null,
+          lifts: [],
+          replaces: [],
+          liftsAt: "2026-03-08T00:00:00.000Z",
+        },
+      },
+    };
+    const { intentions } = await setUp({ ledger: holding([carried, announced]).ledger });
+    const { committed: ___, ...restriction } = asked("c-1", "e-1");
+    expect(await intentions.asked("c-1")).toEqual([announced, restriction]);
+  });
+
   it("reject with ForgetLedgerUnavailableError when the ledger cannot be read, and with the fence's error when its fence refuses", async () => {
     const failing = (error: Error) =>
       setUp({
