@@ -150,7 +150,8 @@ interface RestrictionArgsBase {
 
 interface Lifting {
   /**
-   * Where the restrictions asked are read, which a lift commits before it plans.
+   * Where the person's restrictions and the lifts announced of them are read of the ledger, of
+   * which a lift commits those the database lacks before it plans.
    */
   readonly intentions: Pick<ForgetIntentions, "asked">;
 }
@@ -579,8 +580,11 @@ interface LiftArgs extends ChangeArgs, Lifting {
 
 // A lift, and its announcement, writes no intention: it is planned in the transaction that commits
 // it, and the ledger reads it committed. One whose commit never happened is not made again, after
-// a stop or on a restored copy: in doubt, the person stays restricted. It first commits the
-// restrictions the ledger holds asked, which count from then, so it lifts them with the rest.
+// a stop or on a restored copy: in doubt, the person stays restricted. It first commits what the
+// ledger holds that the database lacks, the restrictions asked or read committed and the lifts
+// announced read committed, which count from then: it lifts the restrictions with the rest, and
+// one come due on a restored copy finds the restriction that called it off or the announcement
+// that put it off, though no reconciliation read them yet.
 const lift = async ({
   storage,
   ids,
@@ -595,10 +599,16 @@ const lift = async ({
   plan,
 }: LiftArgs): Promise<Changed> => {
   for (const entry of await intentions.asked(personId)) {
+    if (!(await restrictionDue(storage, entry))) continue;
     changing?.();
-    const asked = await restrictAgain({ storage, ids, clock, concurrencyRetries, entry, portOf });
-    if (asked !== null) {
-      logger.info("restriction asked committed before a lift", { personId, eventId: asked.id });
+    const first = await restrictAgain({ storage, ids, clock, concurrencyRetries, entry, portOf });
+    if (first !== null) {
+      logger.info(
+        entry.restriction.type === PROCESSING_RESTRICTED_EVENT
+          ? "restriction asked committed before a lift"
+          : "lift announced committed before a lift",
+        { personId, eventId: first.id },
+      );
     }
   }
   // Its id and time once it read them: on one clock, it comes after the restrictions it lifts.
@@ -751,8 +761,9 @@ const liftOf = (
  * letters they caused; with a duration, appending `ProcessingRestrictionLiftAnnounced` and
  * scheduling, per ground, the lift that long after, in place of those announced of the same
  * before. It writes nothing to the forget ledger before it commits, and first commits the
- * restrictions of the person the ledger holds asked. Rejects with `ValidationError` categories of
- * a restriction of the person as a whole. Nothing to lift appends nothing.
+ * restrictions of the person the ledger holds, asked or read committed, and the lifts announced
+ * it read committed, that the database lacks. Rejects with `ValidationError` categories of a
+ * restriction of the person as a whole. Nothing to lift appends nothing.
  */
 export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
   storage,
@@ -835,8 +846,9 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
  * Lifts what an announcement scheduled, once its notice has run: the rows it named that are still
  * held, with those of an announcement of the same ground and category that never saw it, and
  * nothing once a `restrict` on the ground called it off or another announcement took its place,
- * though the entry was claimed before. As `unrestrictProcessing`, it first commits the
- * restrictions the ledger holds asked, of which one of its ground calls it off.
+ * though the entry was claimed before. As `unrestrictProcessing`, it first commits what the
+ * ledger holds that the database lacks, of which a restriction of its ground calls it off and an
+ * announcement of its ground takes its place.
  */
 export const liftAnnounced: LiftAnnouncedFunction = async ({
   storage,

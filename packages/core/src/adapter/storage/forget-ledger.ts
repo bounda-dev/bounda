@@ -103,7 +103,9 @@ export interface ForgetLedgerEntry {
   /**
    * Present on an entry that records a change of the person's restrictions rather than a
    * forgetting, whose `eventId` and `forgottenAt` are that event's, `reason` `requested` and
-   * `categories` `null`: a restriction has to outlive a restore as a forgetting does.
+   * `categories` `null`: a restriction has to outlive a restore as a forgetting does. On an
+   * intention it is the change as it was asked, and once the entry is committed, as its event
+   * says it.
    */
   readonly restriction?: LedgerRestriction;
   /**
@@ -263,10 +265,12 @@ export interface PruneForgetLedgerArgs {
 export interface ForgetLedger {
   /**
    * Adds the entries, one per `eventId`, each with every field it has: an event names one person
-   * at one time, so appending the same entries again leaves the ledger as it was. The one field an
-   * entry appended again changes is `committed`: an entry appended committed, in this call or
-   * before, reads committed from then on, whatever is appended after. The ledger
-   * lands every write this call takes past `options.landedAfter`.
+   * at one time, so appending the same entries again leaves the ledger as it was. An entry
+   * appended committed, in this call or before, reads committed from then on, whatever is appended
+   * after, and an intention turned committed so takes the `restriction` of the entry that turned
+   * it, when that names one: a restriction commits naming every lift announced it called off,
+   * which its intention could not know of one announced since. Nothing else of an entry appended
+   * again changes. The ledger lands every write this call takes past `options.landedAfter`.
    */
   append(entries: readonly ForgetLedgerEntry[], options?: AppendForgetLedgerOptions): Promise<void>;
   /**

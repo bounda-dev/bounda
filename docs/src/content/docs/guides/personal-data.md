@@ -2521,17 +2521,22 @@ A restriction is in the [forget ledger](#backups) before it commits, as a forget
 id and time its event will have, by the clock of the instance that was asked. It commits as it was
 asked, whatever commits meanwhile: it stands beside a restriction of the same ground another
 instance committed first, and calls off, with the lifts it found announced on its ground, those
-announced by the time it commits. One whose commit never happened, its process stopped in between,
-is committed by the next reconciliation the same way. A restriction that would add nothing and
-call off no announced lift writes nothing to the ledger.
+announced by the time it commits, and the ledger keeps the restriction as its commit said it once
+it reads that commit. One whose commit never happened, its process stopped in between, is
+committed by the next reconciliation the same way. A restriction that would add nothing and call
+off no announced lift writes nothing to the ledger.
 
 A lift and its announcement write nothing to the ledger before they commit: the ledger reads them
 once committed. One whose commit never happened is not made again, after a stop or on a restored
 copy: in doubt the person stays restricted, and whoever asked, left without an answer, asks again.
-Before it lifts or announces anything, `unrestrict` commits the restrictions of the person the
-ledger still holds asked, and so does the worker's lift of an announcement come due. They count
-from then: a lift takes them with the rest, an announcement names them, and one on the ground of a
-lift come due calls it off. A ledger that cannot be read fails `unrestrict` with
+Before it lifts or announces anything, `unrestrict` commits what the ledger holds of the person
+that the database lacks: the restrictions, asked or read committed, and the lifts announced it
+read committed. So does the worker's lift of an announcement come due. They count from then: a
+lift takes the restrictions with the rest, an announcement names them, and a lift come due finds
+the restriction of its ground that called it off or the announcement that put it off. A restored
+copy whose worker runs before its reconciliation read the ledger so lifts nothing by a lift that
+a restriction made since the copy called off, and no sooner than an announcement made since put
+it off to. A ledger that cannot be read fails `unrestrict` with
 `ForgetLedgerUnavailableError`, and the lift come due is retried as any scheduled command that
 fails is. A `restrict` whose restriction a lift committed so and took, or announced the lift of,
 before it could commit it itself asks it again, under a new id: adding wins. When a freeze of the
@@ -2549,7 +2554,9 @@ the same time, and the same lifts announced. One beside a ledger that read only 
 restricted on everything the database answered, and may be on more. A restriction committed again
 after the lift that took it makes none of the rows that lift named, and one committed again after
 a lift announced that names it leaves that lift standing, as it was announced once the restriction
-had committed. Two announcements of a ground
+had committed. One calls off again every lift its commit called off, a lift announced between its
+request and its commit included, whichever of the two commits the ledger read first. Two
+announcements of a ground
 and category of which neither saw the other, as after a restore, both stand: the lift comes when
 the later of the two says, of what both named.
 
@@ -3903,7 +3910,10 @@ environment, the tenant (`default` for an app that names none), `keepForMs` and
 `reconcileEveryMs` when the app starts, and keeps its tenant's entries apart from every other's: it keeps every field of an entry, the
 reason and the fingerprints included, which the reconciliation decides by, and `committed: false`
 on an intention until the same entry is appended without it, in the same call or a later one,
-after which it reads committed whatever is appended again, and an intention's `reached`, where the
+after which it reads committed whatever is appended again, with the `restriction` of the entry that
+turned it committed when that names one, which says the lifts announced a restriction called off
+as it committed where its intention could not, and nothing else of what is appended again, and an
+intention's `reached`, where the
 database stood when it was written, which it may drop once the entry is committed, and a
 disclosure's `transfer` as it was appended, never derived again, which `ledgerDisclosureOf` from
 `@bounda-dev/core/adapter` reads back, and `null` for one it cannot read, one stored before

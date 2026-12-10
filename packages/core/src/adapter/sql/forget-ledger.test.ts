@@ -296,7 +296,7 @@ describe("the SQL forget ledger", () => {
       `INSERT INTO "t" ("tenant", "event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "redaction", "disclosure", "committed", "reached", "applied_again", "landed") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14), ($15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)`,
     );
     expect(first?.[0]).toContain(
-      `($85, $86, $87, $88, $89, $90, $91, $92, $93, $94, $95, $96, $97, $98) ON CONFLICT ("tenant", "event_id") DO UPDATE SET "committed" = 1, "landed" = EXCLUDED."landed" WHERE "t"."committed" = 0 AND EXCLUDED."committed" = 1`,
+      `($85, $86, $87, $88, $89, $90, $91, $92, $93, $94, $95, $96, $97, $98) ON CONFLICT ("tenant", "event_id") DO UPDATE SET "committed" = 1, "landed" = EXCLUDED."landed", "restriction" = COALESCE(EXCLUDED."restriction", "t"."restriction") WHERE "t"."committed" = 0 AND EXCLUDED."committed" = 1`,
     );
     expect(first?.[1]).toHaveLength(98);
     expect(first?.[1].slice(0, 28)).toEqual([

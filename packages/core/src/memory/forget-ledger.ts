@@ -71,7 +71,11 @@ export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = ({
               if (kept === undefined) entries.set(entry.eventId, { ...entry, landed: land() });
               else if (entry.committed !== false && kept.committed === false) {
                 const { committed: _, ...committed } = kept;
-                entries.set(entry.eventId, { ...committed, landed: land() });
+                entries.set(entry.eventId, {
+                  ...committed,
+                  ...(entry.restriction === undefined ? {} : { restriction: entry.restriction }),
+                  landed: land(),
+                });
               }
             }
           }),
