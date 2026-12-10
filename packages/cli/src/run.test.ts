@@ -3306,6 +3306,41 @@ describe("bounda samples capture", () => {
     expect(refused.code).not.toBe(EXIT_OK);
     expect(refused.stderr).toContain("expected a whole number of samples, 1 or more");
   });
+
+  it("says a Durable Object's store is captured from a Worker, and writes nothing", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bounda-samples-"));
+    temporary.push(root);
+    await writeFile(
+      join(root, "bounda.config.ts"),
+      `export default { storage: { kind: "bounda-adapter", name: "cloudflare", options: {} } };\n`,
+    );
+    await writeFile(
+      join(root, "registry.ts"),
+      "export const registry = { aggregates: {}, readModels: {} };\n",
+    );
+    const refused = await cli(["samples", "capture", "--registry", "registry.ts"], root);
+    expect(refused.code).toBe(EXIT_FAILURE);
+    expect(refused.stderr).toBe(
+      "error: The storage is opened only by its host, as a Durable Object's is: capture its samples from a Worker with captureStoredSamples from @bounda-dev/cloudflare\n",
+    );
+    await expect(stat(join(root, "stored-samples.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    // Another root: the configuration a path names is imported once per process.
+    const other = await mkdtemp(join(tmpdir(), "bounda-samples-"));
+    temporary.push(other);
+    await writeFile(
+      join(other, "bounda.config.ts"),
+      `export default { storage: { kind: "bounda-adapter", name: "elsewhere", options: {} } };\n`,
+    );
+    await writeFile(
+      join(other, "registry.ts"),
+      "export const registry = { aggregates: {}, readModels: {} };\n",
+    );
+    const elsewhere = await cli(["samples", "capture", "--registry", "registry.ts"], other);
+    expect(elsewhere.code).toBe(EXIT_FAILURE);
+    // Refused by the app's start, as any other command refuses it, not sent to a Worker.
+    expect(elsewhere.stderr).toContain("error: ConfigurationError (INVALID_CONFIGURATION)");
+    expect(elsewhere.stderr).not.toContain("Durable Object");
+  });
 });
 
 describe("bounda migrate", () => {

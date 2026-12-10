@@ -30,6 +30,7 @@ import {
   kvTenantKeys,
   type RpcOutcome,
 } from "../src/index.ts";
+import type { SamplesStub } from "../src/samples.ts";
 import { tenantStub } from "../src/tenant-stub.ts";
 import type { regionRegistry, registry } from "./app.ts";
 import type { Store } from "./test-worker.ts";
@@ -79,7 +80,10 @@ describe("tenantStub", () => {
     >();
     expectTypeOf<ReturnType<typeof typed>>().toExtend<BoundaStub>();
     const untyped = () => tenantStub({ config, env, tenant: "a" });
-    expectTypeOf<ReturnType<typeof untyped>>().toEqualTypeOf<DurableObjectStub & BoundaStub>();
+    expectTypeOf<ReturnType<typeof untyped>>().toEqualTypeOf<
+      DurableObjectStub & BoundaStub & SamplesStub
+    >();
+    expectTypeOf<ReturnType<typeof typed>>().toExtend<SamplesStub>();
   });
 });
 

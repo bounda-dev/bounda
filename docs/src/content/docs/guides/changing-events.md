@@ -945,9 +945,43 @@ Capture again when the store has gained versions or shapes worth guarding, and r
 the file as you would a change of code.
 
 `app.captureStoredSamples({ perVersion })` is what the command calls, and `serializeStoredSamples`
-from `@bounda-dev/core` is what writes the file. Capturing from a Durable Object's store is not
-supported yet: the CLI cannot open it and the object does not expose the capture. The check itself
-works anywhere, given a samples file.
+from `@bounda-dev/core` is what writes the file.
+
+### On Cloudflare
+
+The CLI cannot open a Durable Object's store, so the object captures its own samples:
+`captureStoredSamples(stub, { perVersion })` from `@bounda-dev/cloudflare` resolves to the text of
+the same file, redacted the same way. Answer it from a route of your own Worker, behind your own
+authentication, as you would [`status()`](/adapters/cloudflare/#the-http-api); `createWorker`
+serves no operator route:
+
+```ts
+import { captureStoredSamples, tenantStub } from "@bounda-dev/cloudflare";
+import config from "../bounda.config.ts";
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/admin/stored-samples") {
+      await requireOperator(request); // your authentication
+      const tenant = url.searchParams.get("tenant") ?? "default";
+      const samples = await captureStoredSamples(tenantStub({ config, env, tenant }));
+      return new Response(samples, { headers: { "content-type": "application/json" } });
+    }
+    // the rest of your Worker
+  },
+} satisfies ExportedHandler<Env>;
+```
+
+Then save what it answers into the file you commit:
+
+```bash
+curl --fail -H "authorization: Bearer $OPERATOR_TOKEN" -o stored-samples.json \
+  "https://<your-worker>/admin/stored-samples?tenant=acme"
+```
+
+Each object is one tenant's store: capture the tenants whose history you want guarded. The check
+itself runs anywhere, given the file.
 
 ## What is not covered yet
 

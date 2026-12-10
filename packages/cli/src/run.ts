@@ -253,15 +253,24 @@ interface ListDeadLettersOptions extends ActingOptions {
 
 type App = Awaited<ReturnType<typeof boot>>;
 
+// `hostOnly` says how a command reaches a Durable Object's store, which only the object opens:
+// with it, a Cloudflare project loads and is refused with that, not with the app's own refusal.
 const withApp = async <T>(
   options: ProjectOptions,
   cwd: string,
   stderr: Output,
   work: (app: App, errorText: ErrorText) => Promise<T>,
+  hostOnly?: string,
 ): Promise<T | typeof EXIT_FAILURE> => {
+  if (hostOnly !== undefined) standInWorkersRuntime();
   const logger = logTo(stderr);
   const project = await load(options, cwd, logger, stderr);
   if (project === undefined) return EXIT_FAILURE;
+  const { storage } = project.config;
+  if (hostOnly !== undefined && !isAdapter(storage) && storage.name === "cloudflare") {
+    line(stderr, `error: ${hostOnly}`);
+    return EXIT_FAILURE;
+  }
   const errorText = resolveErrorText(errorTextArgs(options, project.config));
   let app: App | undefined;
   try {
@@ -907,34 +916,40 @@ const runCaptureSamples = (
   stdout: Output,
   stderr: Output,
 ): Promise<number> =>
-  withApp(options, cwd, stderr, async (app) => {
-    const samples = await app.captureStoredSamples({ perVersion: options.perVersion });
-    const path = resolve(rootOf(options, cwd), options.output);
-    try {
-      await writeFile(path, serializeStoredSamples(samples));
-    } catch (error) {
-      // A file system error names a path, never personal data: its message is safe to print.
+  withApp(
+    options,
+    cwd,
+    stderr,
+    async (app) => {
+      const samples = await app.captureStoredSamples({ perVersion: options.perVersion });
+      const path = resolve(rootOf(options, cwd), options.output);
+      try {
+        await writeFile(path, serializeStoredSamples(samples));
+      } catch (error) {
+        // A file system error names a path, never personal data: its message is safe to print.
+        line(
+          stderr,
+          `error: could not write ${path}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return EXIT_FAILURE;
+      }
+      const total =
+        samples.events.length + samples.processStates.length + samples.scheduledCommands.length;
+      const types = new Set([
+        ...samples.events.map(({ aggregateType, type }) => `event ${aggregateType}.${type}`),
+        ...samples.processStates.map(
+          ({ aggregateType, process }) => `process ${aggregateType}.${process}`,
+        ),
+        ...samples.scheduledCommands.map(({ type }) => `command ${type}`),
+      ]);
       line(
-        stderr,
-        `error: could not write ${path}: ${error instanceof Error ? error.message : String(error)}`,
+        stdout,
+        `captured ${total} ${total === 1 ? "sample" : "samples"} of ${types.size} ${types.size === 1 ? "type" : "types"} into ${path}`,
       );
-      return EXIT_FAILURE;
-    }
-    const total =
-      samples.events.length + samples.processStates.length + samples.scheduledCommands.length;
-    const types = new Set([
-      ...samples.events.map(({ aggregateType, type }) => `event ${aggregateType}.${type}`),
-      ...samples.processStates.map(
-        ({ aggregateType, process }) => `process ${aggregateType}.${process}`,
-      ),
-      ...samples.scheduledCommands.map(({ type }) => `command ${type}`),
-    ]);
-    line(
-      stdout,
-      `captured ${total} ${total === 1 ? "sample" : "samples"} of ${types.size} ${types.size === 1 ? "type" : "types"} into ${path}`,
-    );
-    return EXIT_OK;
-  });
+      return EXIT_OK;
+    },
+    "The storage is opened only by its host, as a Durable Object's is: capture its samples from a Worker with captureStoredSamples from @bounda-dev/cloudflare",
+  );
 
 interface RotateTenantKeyOptions extends ActingOptions {
   readonly reseal: boolean;
