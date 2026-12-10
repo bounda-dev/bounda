@@ -95,10 +95,10 @@ bounda status --tenant acme
 
 Each tenant's store lives in its [Durable Object](/adapters/cloudflare/), which only the object
 opens. `bounda generate` and `bounda personal-data inventory` read a Cloudflare project as any
-other. Every command that opens the store, `rebuild`, `dead-letters`, `status`, `personal-data
-export`, `forget`, `recipients`, `restrict`, `unrestrict`, `redact`, `freeze-tenant`,
-`unfreeze-tenant`, `export-tenant`, `forget-tenant`, `tenant-key rotate` and `retire`, exits with
-`2` there, saying so: call the same operation from a Worker through
+other. The commands that start the app on its store, `rebuild`, `dead-letters`, `status`,
+`personal-data export`, `forget`, `recipients`, `restrict`, `unrestrict`, `redact`,
+`freeze-tenant`, `unfreeze-tenant`, `export-tenant`, `forget-tenant`, `tenant-key rotate` and
+`retire`, exit with `2` there, saying so: call the same operation from a Worker through
 `connect(tenantStub({ config, env, tenant }))`, as [the HTTP API](/adapters/cloudflare/#the-http-api)
 shows, and capture samples through `captureStoredSamples`, as [`bounda samples
 capture`](#bounda-samples-capture) says. `forget --from`, `forget-ledger apply` and `restored`
