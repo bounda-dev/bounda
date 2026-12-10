@@ -4232,8 +4232,10 @@ One command takes every kind because the order matters: a
 restriction applied again calls off the lifts announced it finds on its ground that do not name it, and a store left
 behind holds them interleaved with the rest. An entry the database holds is `held`, so the list applies twice
 safely; one the ledger the configuration names holds where its reconciliation reads is left to
-it, since what the reconciliation applies of an entry the database lost tells it a restore; one
-nothing applies any more is refused. A redaction that applies none of its fields while an instance of
+it, since what the reconciliation applies of an entry the database lost tells it a restore, but a
+lift, or its announcement, whose application stopped after its record and before its commit is
+not: the reconciliation commits no lift the ledger did not read committed, so the next application
+applies it; one nothing applies any more is refused. A redaction that applies none of its fields while an instance of
 the previous code runs, as [a correction](#correcting-a-persons-data) of an event stored in an older
 shape may, is left to the reconciliation too: the record of its application waits in the ledger
 until that instance stops, or, for a field it names as only that shape holds it, until the backfill

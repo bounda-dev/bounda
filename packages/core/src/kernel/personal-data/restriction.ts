@@ -916,7 +916,10 @@ export interface RestrictAgainFunction {
 // or not its commit ever happened, and a lift or an announcement the ledger read committed. One of
 // those the ledger never read committed may never have happened: in doubt, the person stays
 // restricted.
-const commitsAgain = ({ committed, restriction }: RestrictAgainArgs["entry"]): boolean =>
+export const commitsAgain = ({
+  committed,
+  restriction,
+}: Pick<RestrictAgainArgs["entry"], "committed" | "restriction">): boolean =>
   restriction.type === PROCESSING_RESTRICTED_EVENT || committed !== false;
 
 export interface RestrictionDueFunction {

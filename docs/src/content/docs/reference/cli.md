@@ -1193,7 +1193,9 @@ counts the restore its loss tells; one nothing applies any more, a forgetting of
 no key it names, a change of restrictions a later one followed, a redaction whose fields open for
 no one, a disclosure whose category was forgotten since, a redaction its transaction refused, whose
 withdrawal the file, the ledger the configuration names or a store it names before it holds, and
-that withdrawal, is refused. A copy of the database taken
+that withdrawal, is refused. A lift, or its announcement, whose application stopped after its
+record and before its commit is not left to the reconciliation, which commits no lift the ledger
+did not read committed: `stranded` lists it again, and `apply` applies it. A copy of the database taken
 between an entry's time and when it was applied again lacks it, and its cursor read past the
 entry's time, but not past the record's: restored, its reconciliation reads the record and applies
 the entry again, as it applies any entry a restore lost, with nothing to run by hand. The prune keeps
