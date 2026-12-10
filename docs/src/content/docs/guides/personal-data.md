@@ -2347,9 +2347,9 @@ Without `categories` the person is restricted as a whole; `restrict("c-42", { gr
 as when the person contests one kind of data. A person may hold several restrictions at once, one
 per ground, each with the categories it covers; restricting as a whole on a ground takes the place
 of the categories restricted on it. In one transaction `restrict` records the restriction and
-appends `ProcessingRestricted` to the stream `bounda:<personId>`, with the ground, the categories
-and every restriction the person has after it, ids and names alone, and it resolves like a
-command, so `catchUpReadModels({ through })` waits for the read models, and the Durable Object and
+appends `ProcessingRestricted` to the stream `bounda:<personId>`, with the ground, the categories,
+the [announced lifts](#lifting-a-restriction) it calls off and every restriction the person has
+after it, ids and names alone, and it resolves like a command, so `catchUpReadModels({ through })` waits for the read models, and the Durable Object and
 React Router wait for them themselves unless `consistency` is `"eventual"`. A restriction that adds
 nothing appends nothing and resolves without events. An empty id, a ground the article does not
 name, or categories that are empty or that the app does not have are refused with
@@ -2481,18 +2481,21 @@ await app.unrestrict("c-42", { notice: "7d", ground: "accuracy-contested" });
 ```
 
 With a duration, it appends `ProcessingRestrictionLiftAnnounced` to their stream, with the grounds
-and categories it covers and `liftsAt`, and schedules the lift that long after, per ground and
+and categories it covers, `liftsAt` and, in `lifts`, each restriction it is to lift, named by the
+`ProcessingRestricted` that made it, and schedules the lift that long after, per ground and
 category: a policy reacting to that event tells the person. Another announcement adds its own
-lifts beside those. A `restrict` on the same ground before then cancels every lift announced on
-it, and is appended even when the person is restricted on that ground already, since it is what
-calls the lift off. When it comes due, the worker lifts what still matches, as whoever announced it. With
-`notice: "given"`, for a person told already, it lifts at once. Without `ground` it lifts every
+lifts beside those, and of two of the same ground and category the lift comes when the later of
+them says. A `restrict` on the same ground before then cancels every lift announced on it, names
+the announcements in `callsOff`, and is appended even when the person is restricted on that ground
+already, since it is what calls the lift off; to bring a lift forward, call it off so and announce
+it again. When it comes due, the worker lifts the restrictions its announcement named and no
+other, as whoever announced it. With `notice: "given"`, for a person told already, it lifts at once. Without `ground` it lifts every
 ground, and with `categories` only those categories of restrictions of categories; categories of a
 person restricted as a whole on a ground it lifts are refused with `ValidationError`, as is a
 notice missing or not positive.
 
-A lift appends `ProcessingRestrictionLifted`, with the grounds and categories lifted and every
-restriction the person still has, and schedules a run of the worker that retries, in order, every
+A lift appends `ProcessingRestrictionLifted`, with the grounds and categories lifted, in `lifts`
+each restriction it lifted and every restriction the person still has, and schedules a run of the worker that retries, in order, every
 `failed` dead letter the restriction caused, each as
 [`app.deadLetters.retry`](/guides/dead-letters/#retrying-and-discarding) would, so the policies
 run, the processes resume and the scheduled commands are dispatched, without an operator. A letter

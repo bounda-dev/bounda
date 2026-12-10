@@ -1017,6 +1017,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
                 personId: "c-1",
                 ground: "accuracy-contested",
                 categories: ["listed"],
+                callsOff: [],
                 restrictions: [
                   { ground: "accuracy-contested", categories: ["nested"], since: forgottenAt },
                   { ground: "accuracy-contested", categories: null, since: forgottenAt },

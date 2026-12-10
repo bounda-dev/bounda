@@ -92,6 +92,7 @@ import type {
   IsUnreadableFunction,
   KeyRotationStatus,
   LegalBasis,
+  LiftedRestriction,
   Logger,
   LookupField,
   NotifiedRecipient,
@@ -1802,14 +1803,21 @@ describe("personal data", () => {
       readonly personId: string;
       readonly ground: RestrictionGround;
       readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
+      readonly callsOff: readonly string[];
       readonly restrictions: readonly ProcessingRestriction[];
       readonly recipients?: readonly NotifiedRecipient[];
+    }>();
+    expectTypeOf<LiftedRestriction>().toEqualTypeOf<{
+      readonly by: string;
+      readonly ground: RestrictionGround;
+      readonly category: PersonalCategoryName | RetiredPersonalCategoryName | null;
     }>();
     expectTypeOf<ProcessingRestrictionLiftAnnouncedPayload>().toEqualTypeOf<{
       readonly personId: string;
       readonly grounds: readonly RestrictionGround[];
       readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
       readonly liftsAt: string;
+      readonly lifts: readonly LiftedRestriction[];
       readonly recipients?: readonly NotifiedRecipient[];
     }>();
     expectTypeOf<
@@ -1826,6 +1834,7 @@ describe("personal data", () => {
       readonly personId: string;
       readonly grounds: readonly RestrictionGround[];
       readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
+      readonly lifts: readonly LiftedRestriction[];
       readonly restrictions: readonly ProcessingRestriction[];
       readonly recipients?: readonly NotifiedRecipient[];
     }>();

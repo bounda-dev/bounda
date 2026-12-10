@@ -866,7 +866,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
       since: new Date(),
       by: "r-1",
     });
-    await storage.persons.unrestrict("c-2", { categories: null });
+    await storage.persons.unrestrict("c-2", await storage.persons.restrictions("c-2"));
     const steps: string[] = [];
     let release = (): void => {};
     const held = new Promise<void>((resolve) => {

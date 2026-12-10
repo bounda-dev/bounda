@@ -456,7 +456,7 @@ describe("streamTenantExport", () => {
       }),
     ]);
     // Written while they were not restricted.
-    await storage.persons.unrestrict("c-2", { categories: null });
+    await storage.persons.unrestrict("c-2", await storage.persons.restrictions("c-2"));
     await place("o-4", { customerId: "c-2", note: "leave it", total: 5 });
     await restrict("c-2", ["invoices"]);
     await restrict("c-1", null);
@@ -501,7 +501,7 @@ describe("streamTenantExport", () => {
     });
     await restrict("c-2", null);
     expect((await order())?.restricted).toEqual(["gift"]);
-    await storage.persons.unrestrict("c-2", { categories: null });
+    await storage.persons.unrestrict("c-2", await storage.persons.restrictions("c-2"));
     await restrict("c-1", null);
     expect((await order())?.restricted).toEqual(["contact"]);
   });
@@ -906,7 +906,7 @@ describe("streamTenantExport", () => {
       ["dl-3", []],
     ]);
     // A restriction of a category marks what holds its fields, and no text.
-    await storage.persons.unrestrict("c-2", { categories: null });
+    await storage.persons.unrestrict("c-2", await storage.persons.restrictions("c-2"));
     await restrict("c-1", ["default"]);
     const byCategory = await exported();
     expect(
@@ -1133,7 +1133,7 @@ describe("streamTenantExport", () => {
       [],
     ]);
     // What a forgetting kept is opened, marked.
-    await storage.persons.unrestrict("c-1", { categories: null });
+    await storage.persons.unrestrict("c-1", await storage.persons.restrictions("c-1"));
     const [kept] = await storage.personalKeys.list("c-1");
     await storage.personalKeys.retain("c-1", kept?.key.fingerprint ?? "", {
       since: "2026-01-10T00:00:00.000Z",
@@ -1187,7 +1187,7 @@ describe("streamTenantExport", () => {
     // One of the two it names is restricted.
     await restrict("c-2", null);
     expect(await marked()).toEqual([["email"], ["email"]]);
-    await storage.persons.unrestrict("c-2", { categories: null });
+    await storage.persons.unrestrict("c-2", await storage.persons.restrictions("c-2"));
     const [key] = await storage.personalKeys.list("c-1");
     await storage.personalKeys.retain("c-1", key?.key.fingerprint ?? "", {
       since: "2026-01-10T00:00:00.000Z",

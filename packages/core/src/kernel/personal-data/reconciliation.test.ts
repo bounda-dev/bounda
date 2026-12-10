@@ -1617,6 +1617,7 @@ describe("what the reconciliation commits again", () => {
           personId: "c-1",
           ground: "accuracy-contested",
           categories: null,
+          callsOff: [],
           restrictions: [{ ground: "accuracy-contested", categories: null, since: at(0) }],
         },
       },
@@ -1651,6 +1652,7 @@ describe("what the reconciliation commits again", () => {
               personId: "c-1",
               ground: "accuracy-contested",
               categories: null,
+              callsOff: [],
               restrictions: [{ ground: "accuracy-contested", categories: null, since: at(0) }],
             },
           },
@@ -2642,7 +2644,7 @@ describe("the reconciliation of changes of restrictions", () => {
     reason: "requested",
     restriction: {
       type: "ProcessingRestricted",
-      payload: { personId, ground: "legal-claims", categories: null, restrictions },
+      payload: { personId, ground: "legal-claims", categories: null, callsOff: [], restrictions },
     },
   });
 

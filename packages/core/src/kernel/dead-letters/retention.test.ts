@@ -125,7 +125,7 @@ describe("the retention of dead letters", () => {
     expect(await retention.sweep(later(8 * DAY - 1))).toBe(0);
     expect(accesses).toEqual([]);
     expect(await retention.sweep(later(8 * DAY))).toBe(1);
-    await persons.unrestrict("ana", { categories: null });
+    await persons.unrestrict("ana", await persons.restrictions("ana"));
     // The held letter, released once its restriction is lifted, counts in its pass's record.
     expect(await retention.sweep(later(8 * DAY + HELD_RECHECK_MS))).toBe(1);
     expect(accesses).toEqual([
@@ -397,7 +397,7 @@ describe("the retention of dead letters under a restriction", () => {
     });
     expect(await retention.sweep(new Date(due.getTime() + 1))).toBe(0);
     expect(await retention.nextDueAt()).toEqual(new Date(due.getTime() + HELD_RECHECK_MS));
-    await persons.unrestrict("c-3", { categories: null });
+    await persons.unrestrict("c-3", await persons.restrictions("c-3"));
     // Lifted elsewhere: this instance reads the held letters again a while later.
     expect(await retention.sweep(new Date(due.getTime() + HELD_RECHECK_MS - 1))).toBe(0);
     expect(await retention.sweep(new Date(due.getTime() + HELD_RECHECK_MS))).toBe(1);
@@ -554,7 +554,7 @@ describe("the retention of dead letters under a restriction", () => {
     expect(await retention.status()).toMatchObject({ held: DEAD_LETTER_PURGE_LIMIT + 1 });
     expect(pages).toEqual([undefined, "l-099"]);
     pages.length = 1;
-    await persons.unrestrict("c-1", { categories: null });
+    await persons.unrestrict("c-1", await persons.restrictions("c-1"));
     expect(await retention.sweep(due)).toBe(DEAD_LETTER_PURGE_LIMIT);
     await restrict("c-1");
     expect(await retention.sweep(due)).toBe(0);
@@ -575,7 +575,7 @@ describe("the retention of dead letters under a restriction", () => {
     clock.set(due);
     expect(await retention.sweep(due)).toBe(0);
     expect(await store.count()).toBe(2);
-    await persons.unrestrict("c-1", { categories: null });
+    await persons.unrestrict("c-1", await persons.restrictions("c-1"));
     clock.set(new Date(due.getTime() + 1));
     expect(await retention.sweep(clock.now())).toBe(1);
     const reread = new Date(due.getTime() + HELD_RECHECK_MS);
@@ -667,7 +667,7 @@ describe("the retention of dead letters under a restriction", () => {
     const due = later(7 * DAY);
     clock.set(due);
     expect(await retention.sweep(due)).toBe(0);
-    await persons.unrestrict("c-1", { categories: null });
+    await persons.unrestrict("c-1", await persons.restrictions("c-1"));
     expect(await retention.sweep(new Date(due.getTime() + 1))).toBe(1);
   });
 });

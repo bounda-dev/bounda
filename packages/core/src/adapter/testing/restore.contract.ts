@@ -1165,6 +1165,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
                 personId: "cy",
                 ground: "accuracy-contested",
                 categories: null,
+                callsOff: [],
                 restrictions: [
                   { ground: "accuracy-contested", categories: null, since: minutes(-5) },
                 ],
@@ -2848,6 +2849,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
               personId,
               ground: "accuracy-contested" as const,
               categories: null,
+              callsOff: [],
               restrictions: [
                 {
                   ground: "accuracy-contested" as const,
@@ -2943,7 +2945,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           restrictions: readonly ProcessingRestriction[],
         ): LedgerRestriction => ({
           type: "ProcessingRestricted",
-          payload: { personId: "dee", ground, categories, restrictions },
+          payload: { personId: "dee", ground, categories, callsOff: [], restrictions },
         });
         // Legal claims restricted by category on two days, the first category lifted on the third
         // and accuracy contested on the fourth: the ledger saw the first two commit, and a
@@ -2963,6 +2965,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
                 personId: "dee",
                 grounds: ["legal-claims"],
                 categories: ["invoices"],
+                lifts: [],
                 restrictions: [claims(["marketing"], day(2))],
               },
             },

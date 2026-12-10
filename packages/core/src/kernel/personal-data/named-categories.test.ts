@@ -56,6 +56,7 @@ describe("categoriesOfEntry", () => {
             personId: "c-1",
             ground: "accuracy-contested",
             categories: ["profile"],
+            callsOff: [],
             restrictions: [
               {
                 ground: "accuracy-contested",

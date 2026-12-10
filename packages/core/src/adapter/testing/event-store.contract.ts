@@ -137,7 +137,7 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
       await expect(naming(2, { seals: [profile] })).rejects.toBeInstanceOf(
         ProcessingRestrictedError,
       );
-      await storage.persons.unrestrict("c-1", { categories: null });
+      await storage.persons.unrestrict("c-1", await storage.persons.restrictions("c-1"));
       await naming(2, { seals: [marketing, profile], touches: ["c-1"] });
       await storage.personalKeys.remove("c-1", marketing.fingerprint);
       await expect(naming(3, { seals: [marketing] })).rejects.toBeInstanceOf(
@@ -164,7 +164,7 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
       ).rejects.toBeInstanceOf(ProcessingRestrictedError);
       expect(await store.lastPosition()).toBe(0);
       await naming(1, { touches: ["c-2"] });
-      await storage.persons.unrestrict("c-1", { categories: null });
+      await storage.persons.unrestrict("c-1", await storage.persons.restrictions("c-1"));
       await naming(2, { touches: ["c-1", "c-2"] });
       expect(await store.lastPosition()).toBe(2);
     });

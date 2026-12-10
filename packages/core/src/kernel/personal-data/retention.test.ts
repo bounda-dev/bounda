@@ -373,7 +373,7 @@ describe("createRetentionSweep", () => {
           portOf: (port) => port,
           options: { ground: "accuracy-contested" },
         });
-        await storage.persons.unrestrict(personId, { categories: null });
+        await storage.persons.unrestrict(personId, await storage.persons.restrictions(personId));
       }
     };
     await restrictions("c-3", 2);
@@ -577,7 +577,7 @@ describe("createRetentionSweep", () => {
     expect(await forgottenFor()).toEqual([]);
     expect((await storage.persons.get("c-1"))?.restrictedSince).not.toBeNull();
     expect(entries.filter(({ level }) => level === "error")).toEqual([]);
-    await live.persons.unrestrict("c-1", { categories: null });
+    await live.persons.unrestrict("c-1", await live.persons.restrictions("c-1"));
     expect(await sweep.sweep(clock.now())).toBe(1);
     expect(await forgottenFor()).toEqual([["c-1", "retention"]]);
   });
@@ -626,7 +626,7 @@ describe("createRetentionSweep", () => {
         })
         .then(() => undefined);
     expect(await sweep.sweep(clock.now())).toBe(0);
-    await live.persons.unrestrict("c-1", { categories: null });
+    await live.persons.unrestrict("c-1", await live.persons.restrictions("c-1"));
     change = () => live.personalKeys.touch("c-1", clock.now().toISOString());
     expect(await sweep.sweep(clock.now())).toBe(0);
     expect(await forgettings()).toEqual([]);
@@ -813,7 +813,7 @@ describe("createRetentionSweep", () => {
         })
         .then(() => undefined);
     expect(await sweep.sweep(clock.now())).toBe(0);
-    await live.persons.unrestrict("c-1", { categories: null });
+    await live.persons.unrestrict("c-1", await live.persons.restrictions("c-1"));
     change = async () => {
       await live.personalKeys.remove("c-1", testPersonalKey("1").fingerprint);
     };

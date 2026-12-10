@@ -51,9 +51,9 @@ const storedPerson = (row: Record<string, unknown>): StoredPerson => ({
 
 /**
  * The person store of SQLite and PostgreSQL alike, on the SQL both speak. A restriction row is
- * added with `ON CONFLICT DO NOTHING` and removed by one `DELETE`, so two writers racing with one
- * change write it once between them, and `record` only touches a row that records an earlier
- * position.
+ * added with `ON CONFLICT DO NOTHING` and removed by a `DELETE` of its key, so two writers racing
+ * with one change write it once between them, and `record` only touches a row that records an
+ * earlier position.
  */
 export const createSqlPersonStore: CreateSqlPersonStoreFunction = ({
   db,
@@ -103,19 +103,9 @@ export const createSqlPersonStore: CreateSqlPersonStoreFunction = ({
         )
       ).map(storedPerson),
     restrict: async (person, { ground, categories, since, by }) => {
-      const held = new Set(
-        (
-          await db.all(
-            `SELECT "category" FROM ${restrictions} WHERE "person" = ${p(1)} AND "ground" = ${p(2)}`,
-            [person, ground],
-          )
-        ).map((row) => String(row.category)),
-      );
-      const named = categories ?? [WHOLE_PERSON];
-      if (held.has(WHOLE_PERSON) || named.every((category) => held.has(category))) return false;
       const at = since.toISOString();
       let changed = false;
-      for (const category of named) {
+      for (const category of categories ?? [WHOLE_PERSON]) {
         if (await added(person, ground, category, at, by)) changed = true;
       }
       if (changed) {
@@ -126,32 +116,21 @@ export const createSqlPersonStore: CreateSqlPersonStoreFunction = ({
       }
       return changed;
     },
-    unrestrict: async (person, { ground, categories }) => {
-      const conditions = [`"person" = ${p(1)}`];
-      const values: unknown[] = [person];
-      if (ground !== undefined) {
-        values.push(ground);
-        conditions.push(`"ground" = ${p(values.length)}`);
-      }
-      if (categories !== null) {
-        if (categories.length === 0) return [];
-        conditions.push(
-          `"category" IN (${categories.map((category) => {
-            values.push(category);
-            return p(values.length);
-          })})`,
+    unrestrict: async (person, rows) => {
+      const removed = new Set<RestrictionGround>();
+      for (const { ground, category, by } of rows) {
+        const gone = await db.all(
+          `DELETE FROM ${restrictions} WHERE "person" = ${p(1)} AND "ground" = ${p(2)} AND "category" = ${p(3)} AND "by" = ${p(4)} RETURNING "ground"`,
+          [person, ground, category ?? WHOLE_PERSON, by],
         );
+        if (gone.length > 0) removed.add(ground);
       }
-      const removed = await db.all(
-        `DELETE FROM ${restrictions} WHERE ${conditions.join(" AND ")} RETURNING "ground"`,
-        values,
-      );
-      if (removed.length === 0) return [];
+      if (removed.size === 0) return [];
       await db.run(
         `UPDATE ${table} SET "restricted_since" = ${oldest(1)} WHERE "person" = ${p(2)}`,
         [person, person],
       );
-      return [...new Set(removed.map((row) => String(row.ground) as RestrictionGround))].sort();
+      return [...removed].sort();
     },
     record: async ({ person, position, lastActiveAt, forgottenAt }) => {
       await db.run(

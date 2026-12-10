@@ -251,7 +251,7 @@ describe("the retention of subscriber failures", () => {
     expect(await retention.sweep(due)).toBe(0);
     expect(await subscribersOf(store)).toEqual(["policies", "projection:orders"]);
     expect(await retention.status()).toEqual({ retentionMs: 7 * DAY, nextDueAt: null, held: 2 });
-    await persons.unrestrict("c-3", { categories: null });
+    await persons.unrestrict("c-3", await persons.restrictions("c-3"));
     // Lifted elsewhere: this instance reads the held failures again a while later.
     expect(await retention.sweep(new Date(due.getTime() + HELD_RECHECK_MS - 1))).toBe(0);
     expect(await retention.sweep(new Date(due.getTime() + HELD_RECHECK_MS))).toBe(1);
@@ -322,7 +322,7 @@ describe("the retention of subscriber failures", () => {
     clock.set(due);
     expect(await retention.nextDueAt()).toEqual(new Date(due.getTime() + HELD_RECHECK_MS));
     expect(await retention.sweep(due)).toBe(0);
-    await persons.unrestrict("c-1", { categories: null });
+    await persons.unrestrict("c-1", await persons.restrictions("c-1"));
     expect(await retention.nextDueAt()).toEqual(new Date(due.getTime() + HELD_RECHECK_MS));
     clock.set(new Date(due.getTime() + HELD_RECHECK_MS));
     expect(await retention.nextDueAt()).toEqual(clock.now());

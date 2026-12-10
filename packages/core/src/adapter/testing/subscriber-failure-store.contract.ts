@@ -223,7 +223,7 @@ export const subscriberFailureStoreContract: SubscriberFailureStoreContractFunct
       expect(await store.remove(read, ["c-1", "c-2"])).toBe(false);
       expect(await store.remove(read, ["c-2"])).toBe(false);
       expect(await store.get("projection:orders")).not.toBeNull();
-      await persons.unrestrict("c-2", { categories: null });
+      await persons.unrestrict("c-2", await persons.restrictions("c-2"));
       expect(await store.remove(read, ["c-1", "c-2"])).toBe(true);
       expect(await store.get("projection:orders")).toBeNull();
     });

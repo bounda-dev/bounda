@@ -122,6 +122,7 @@ const restricting = (personId: string, eventId: string, at = LOST): ForgetLedger
       personId,
       ground: "accuracy-contested",
       categories: null,
+      callsOff: [],
       restrictions: [{ ground: "accuracy-contested", categories: null, since: at.toISOString() }],
     },
   },

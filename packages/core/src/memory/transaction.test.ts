@@ -179,7 +179,7 @@ describe("createMemoryStorageTransaction", () => {
           since: at(4),
           by: "r-3",
         });
-        await stores.persons.unrestrict("c-2", { categories: null });
+        await stores.persons.unrestrict("c-2", await stores.persons.restrictions("c-2"));
         await stores.persons.restrict("c-2", {
           ground: "accuracy-contested",
           categories: null,

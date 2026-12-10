@@ -174,6 +174,7 @@ describe("restrictProcessing", () => {
           personId: "c-1",
           ground: "accuracy-contested",
           categories: null,
+          callsOff: [],
           restrictions: [
             { ground: "accuracy-contested", categories: null, since: "2026-01-01T00:00:00.000Z" },
           ],
@@ -212,6 +213,7 @@ describe("restrictProcessing", () => {
       personId: "c-1",
       ground: "legal-claims",
       categories: ["invoices"],
+      callsOff: [],
       restrictions: [
         { ground: "legal-claims", categories: ["invoices"], since: "2026-01-01T00:00:01.000Z" },
         {
@@ -235,6 +237,7 @@ describe("restrictProcessing", () => {
       personId: "c-1",
       ground: "legal-claims",
       categories: ["marketing", "invoices"],
+      callsOff: [],
       restrictions: [
         {
           ground: "legal-claims",
@@ -692,6 +695,7 @@ describe("unrestrictProcessing", () => {
         personId: "c-1",
         grounds: ["accuracy-contested"],
         categories: null,
+        lifts: [{ by: "id-2", ground: "accuracy-contested", category: null }],
         restrictions: [],
       },
       metadata: { correlationId: "id-3", causationId: "id-3", system: true },
@@ -735,6 +739,10 @@ describe("unrestrictProcessing", () => {
         grounds: ["accuracy-contested", "legal-claims"],
         categories: ["marketing"],
         liftsAt: "2026-01-08T00:00:00.000Z",
+        lifts: [
+          { by: "id-2", ground: "accuracy-contested", category: "marketing" },
+          { by: "id-4", ground: "legal-claims", category: "marketing" },
+        ],
       },
     });
     expect(await storage.scheduler.list()).toEqual(
@@ -743,7 +751,7 @@ describe("unrestrictProcessing", () => {
         command: {
           type: LIFT_RESTRICTION_COMMAND,
           aggregateId: "c-1",
-          payload: { personId: "c-1", ground, categories: ["marketing"] },
+          payload: { personId: "c-1", ground, categories: ["marketing"], announcement: "id-6" },
         },
         executeAt: "2026-01-08T00:00:00.000Z",
         scheduledAt: "2026-01-01T00:00:00.000Z",
@@ -1075,6 +1083,26 @@ describe("unrestrictProcessing", () => {
     ).toEqual([]);
   });
 
+  it("lifts what two announcements name when the later of them says, and sooner once a restrict calls both off and it is announced again", async () => {
+    const { storage, restrict, unrestrict } = await setup();
+    const scheduled = async () =>
+      (await storage.scheduler.list()).map(({ executeAt, command }) => ({
+        executeAt,
+        announcement: (command.payload as { announcement: string }).announcement,
+      }));
+    await restrict("c-1", { ground: "legal-claims" });
+    await unrestrict("c-1", { notice: "7d" });
+    await unrestrict("c-1", { notice: "1d" });
+    expect(await scheduled()).toEqual([
+      { executeAt: "2026-01-08T00:00:00.000Z", announcement: "id-4" },
+    ]);
+    await restrict("c-1", { ground: "legal-claims" });
+    await unrestrict("c-1", { notice: "1d" });
+    expect(await scheduled()).toEqual([
+      { executeAt: "2026-01-02T00:00:00.000Z", announcement: "id-10" },
+    ]);
+  });
+
   it("keeps a lift announced earlier on a ground pending beside a later one", async () => {
     const { restrict, unrestrict } = await setup();
     await restrict("c-1", { ground: "legal-claims", categories: ["marketing", "invoices"] });
@@ -1322,6 +1350,7 @@ describe("restrictAgain", () => {
         personId: "c-1",
         ground: "legal-claims" as const,
         categories: null,
+        callsOff: [],
         restrictions: [{ ground: "legal-claims" as const, categories: null, since: at }],
       },
     },
@@ -1415,7 +1444,7 @@ describe("restrictAgain", () => {
   ) =>
     changeEntry(eventId, at, {
       type: "ProcessingRestrictionLifted",
-      payload: { personId: "c-1", grounds, categories: null, restrictions },
+      payload: { personId: "c-1", grounds, categories: null, lifts: [], restrictions },
     });
   const announcedEntry = (eventId: string, at: string, grounds: readonly RestrictionGround[]) =>
     changeEntry(eventId, at, {
@@ -1424,6 +1453,7 @@ describe("restrictAgain", () => {
         personId: "c-1",
         grounds,
         categories: null,
+        lifts: [],
         liftsAt: "2026-01-10T00:00:00.000Z",
       },
     });
@@ -1462,6 +1492,7 @@ describe("restrictAgain", () => {
             personId: "c-1",
             ground: "legal-claims",
             categories: null,
+            callsOff: [],
             restrictions: [contested, { ...contested, ground: "legal-claims" }, pending],
           },
         }),
@@ -1474,16 +1505,16 @@ describe("restrictAgain", () => {
       intention(liftedEntry("e-4", T3, ["legal-claims", "objection-pending"], [contested])),
     );
     expect(lifted).toMatchObject({ id: "e-4", type: "ProcessingRestrictionLifted" });
-    // Applied again, what the lift left is its event's.
+    // Applied again, what the lift left keeps the change that made it.
     expect(await storage.persons.restrictions("c-1")).toEqual([
-      { ground: "accuracy-contested", category: null, since: T1, by: "e-4" },
+      { ground: "accuracy-contested", category: null, since: T1, by: "r-3" },
     ]);
   });
 
   // What a restore of a copy taken before them leaves to the reconciliation: each entry applied
   // again in the ledger's order, the first `seen` as the ledger read their commits.
-  // A copy's rows as the original's, whichever event made each: applied again, the restrictions an
-  // entry recorded are its event's.
+  // A copy's rows as the original's, whichever event made each: applied again, a restriction an
+  // entry recorded that the copy did not hold is its event's.
   const unattributed = (rows: readonly StoredRestriction[]) => rows.map(({ by: _, ...row }) => row);
   const replayed = async (entries: readonly ForgetLedgerEntry[], seen: number) => {
     const copy = await memory().createStorage();
@@ -1511,6 +1542,34 @@ describe("restrictAgain", () => {
     expect(await replayed(recorded, 2)).toEqual(
       unattributed(await storage.persons.restrictions("c-1")),
     );
+  });
+
+  it("keeps, on a copy from before them, the change that made each restriction, so a lift announced of what two changes restricted lifts both once due", async () => {
+    const { clock, ids, logger, intentions, restrict, unrestrict, recorded } = await setup();
+    await restrict("c-1", { ground: "legal-claims" });
+    await restrict("c-1", { ground: "accuracy-contested" });
+    await unrestrict("c-1", { notice: "1d" });
+    const copy = await memory().createStorage();
+    for (const entry of recorded) {
+      await again(copy, entry as Parameters<typeof restrictAgain>[0]["entry"]);
+    }
+    expect((await copy.persons.restrictions("c-1")).map(({ by }) => by)).toEqual(["id-4", "id-2"]);
+    clock.advance(86_400_000);
+    for (const { command, context } of await copy.scheduler.list()) {
+      await liftAnnounced({
+        storage: copy,
+        ids,
+        clock,
+        logger,
+        concurrencyRetries: 2,
+        intentions,
+        portOf: (port) => port,
+        personId: "c-1",
+        payload: command.payload as never,
+        context,
+      });
+    }
+    expect(await copy.persons.restrictions("c-1")).toEqual([]);
   });
 
   it("commits again, on a copy from before them, an intention left behind and the changes that overtook it, though the ledger saw none commit", async () => {
@@ -1543,6 +1602,7 @@ describe("restrictAgain", () => {
           personId: "c-1",
           ground,
           categories,
+          callsOff: [],
           restrictions: [{ ground, categories, since: T2 }],
         },
       });
@@ -1615,7 +1675,13 @@ describe("restrictAgain", () => {
       reason: "requested",
       restriction: {
         type: "ProcessingRestrictionLifted",
-        payload: { personId: "c-1", grounds: ["legal-claims"], categories: null, restrictions: [] },
+        payload: {
+          personId: "c-1",
+          grounds: ["legal-claims"],
+          categories: null,
+          lifts: [],
+          restrictions: [],
+        },
       },
     });
     expect(lifted?.type).toBe("ProcessingRestrictionLifted");
@@ -1635,6 +1701,7 @@ describe("restrictAgain", () => {
           personId: "c-1",
           grounds: ["legal-claims"],
           categories: null,
+          lifts: [],
           liftsAt: "2026-01-10T00:00:00.000Z",
         },
       },
