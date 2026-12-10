@@ -522,6 +522,10 @@ result.
   `schemaVersion` that is not a positive integer, or one above what the code reads, as for an event
   newer code wrote.
 
+History you wrote is history you remembered. To test against what the store really holds, capture
+redacted samples of it and check them with `checkStoredSamples`, as
+[guarding what the store holds](/guides/changing-events/#guarding-what-the-store-holds) says.
+
 ### Personal data in old history
 
 A seed is stored as the version that wrote it stored it, personal data included. Give `marks`, what
