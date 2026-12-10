@@ -1,0 +1,115 @@
+import { z } from "zod";
+
+export const STORED_SAMPLES_FORMAT = "bounda-stored-samples";
+export const STORED_SAMPLES_VERSION = 1;
+
+export interface EventSample {
+  readonly aggregateType: string;
+  readonly type: string;
+  readonly schemaVersion: number;
+  readonly aggregateId: string;
+  readonly timestamp: string;
+  readonly payload: unknown;
+}
+
+export interface ProcessStateSample {
+  readonly aggregateType: string;
+  readonly process: string;
+  readonly schemaVersion: number;
+  readonly state: unknown;
+}
+
+export interface ScheduledCommandSample {
+  readonly type: string;
+  readonly schemaVersion: number;
+  readonly aggregateId: string;
+  readonly timestamp: string;
+  readonly payload: unknown;
+}
+
+export interface StoredSamples {
+  readonly format: typeof STORED_SAMPLES_FORMAT;
+  readonly version: typeof STORED_SAMPLES_VERSION;
+  readonly events: readonly EventSample[];
+  readonly processStates: readonly ProcessStateSample[];
+  readonly scheduledCommands: readonly ScheduledCommandSample[];
+}
+
+const version = z.number().int().positive();
+
+export const storedSamplesSchema: z.ZodType<StoredSamples> = z.strictObject({
+  format: z.literal(STORED_SAMPLES_FORMAT),
+  version: z.literal(STORED_SAMPLES_VERSION),
+  events: z.array(
+    z.strictObject({
+      aggregateType: z.string(),
+      type: z.string(),
+      schemaVersion: version,
+      aggregateId: z.string(),
+      timestamp: z.string(),
+      payload: z.json(),
+    }),
+  ),
+  processStates: z.array(
+    z.strictObject({
+      aggregateType: z.string(),
+      process: z.string(),
+      schemaVersion: version,
+      state: z.json(),
+    }),
+  ),
+  scheduledCommands: z.array(
+    z.strictObject({
+      type: z.string(),
+      schemaVersion: version,
+      aggregateId: z.string(),
+      timestamp: z.string(),
+      payload: z.json(),
+    }),
+  ),
+});
+
+const compareText = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
+interface SortKey {
+  readonly scope: string;
+  readonly name: string;
+  readonly schemaVersion: number;
+}
+
+const byKey = (left: SortKey, right: SortKey): number =>
+  compareText(left.scope, right.scope) ||
+  compareText(left.name, right.name) ||
+  left.schemaVersion - right.schemaVersion;
+
+export interface SerializeStoredSamplesFunction {
+  (samples: Omit<StoredSamples, "format" | "version">): string;
+}
+
+/** Stable text of a file: groups sorted, capture order kept inside each, two-space JSON. */
+export const serializeStoredSamples: SerializeStoredSamplesFunction = (samples) => {
+  const file: StoredSamples = {
+    format: STORED_SAMPLES_FORMAT,
+    version: STORED_SAMPLES_VERSION,
+    events: samples.events.toSorted((left, right) =>
+      byKey(
+        { scope: left.aggregateType, name: left.type, schemaVersion: left.schemaVersion },
+        { scope: right.aggregateType, name: right.type, schemaVersion: right.schemaVersion },
+      ),
+    ),
+    processStates: samples.processStates.toSorted((left, right) =>
+      byKey(
+        { scope: left.aggregateType, name: left.process, schemaVersion: left.schemaVersion },
+        { scope: right.aggregateType, name: right.process, schemaVersion: right.schemaVersion },
+      ),
+    ),
+    scheduledCommands: samples.scheduledCommands.toSorted((left, right) =>
+      byKey(
+        { scope: "", name: left.type, schemaVersion: left.schemaVersion },
+        { scope: "", name: right.type, schemaVersion: right.schemaVersion },
+      ),
+    ),
+  };
+  return `${JSON.stringify(file, null, 2)}\n`;
+};

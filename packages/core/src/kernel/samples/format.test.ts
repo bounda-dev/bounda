@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import { serializeStoredSamples, storedSamplesSchema } from "./format.ts";
+
+const event = (
+  aggregateType: string,
+  type: string,
+  schemaVersion: number,
+  aggregateId: string,
+) => ({
+  aggregateType,
+  type,
+  schemaVersion,
+  aggregateId,
+  timestamp: "2026-01-01T00:00:00.000Z",
+  payload: { n: null },
+});
+
+describe("serializeStoredSamples", () => {
+  const text = serializeStoredSamples({
+    events: [
+      event("order", "placed", 2, "first"),
+      event("order", "placed", 1, "second"),
+      event("order", "placed", 2, "third"),
+      event("cart", "opened", 1, "fourth"),
+    ],
+    processStates: [
+      { aggregateType: "order", process: "b", schemaVersion: 1, state: null },
+      { aggregateType: "order", process: "a", schemaVersion: 1, state: null },
+    ],
+    scheduledCommands: [
+      { type: "z", schemaVersion: 1, aggregateId: "x", timestamp: "t", payload: {} },
+      { type: "a", schemaVersion: 1, aggregateId: "x", timestamp: "t", payload: {} },
+    ],
+  });
+  const parsed = storedSamplesSchema.parse(JSON.parse(text));
+
+  it("sorts groups and keeps capture order inside one", () => {
+    expect(parsed.events.map((sample) => sample.aggregateId)).toEqual([
+      "fourth",
+      "second",
+      "first",
+      "third",
+    ]);
+    expect(parsed.processStates.map((sample) => sample.process)).toEqual(["a", "b"]);
+    expect(parsed.scheduledCommands.map((sample) => sample.type)).toEqual(["a", "z"]);
+  });
+
+  it("writes two-space JSON with a trailing newline and the format first", () => {
+    expect(text.startsWith('{\n  "format": "bounda-stored-samples",\n  "version": 1,')).toBe(true);
+    expect(text.endsWith("}\n")).toBe(true);
+  });
+
+  it("is the same text for the same samples", () => {
+    expect(serializeStoredSamples(parsed)).toBe(text);
+  });
+});
+
+describe("storedSamplesSchema", () => {
+  it("refuses another format, a missing group and an unknown key", () => {
+    const valid = {
+      format: "bounda-stored-samples",
+      version: 1,
+      events: [],
+      processStates: [],
+      scheduledCommands: [],
+    };
+    expect(storedSamplesSchema.safeParse(valid).success).toBe(true);
+    expect(storedSamplesSchema.safeParse({ ...valid, format: "other" }).success).toBe(false);
+    expect(storedSamplesSchema.safeParse({ ...valid, version: 2 }).success).toBe(false);
+    expect(storedSamplesSchema.safeParse({ ...valid, events: undefined }).success).toBe(false);
+    expect(storedSamplesSchema.safeParse({ ...valid, extra: 1 }).success).toBe(false);
+  });
+});
