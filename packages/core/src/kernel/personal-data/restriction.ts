@@ -912,14 +912,15 @@ export interface RestrictAgainFunction {
   (args: RestrictAgainArgs): Promise<StoredEvent | null>;
 }
 
+export interface CommitsAgainFunction {
+  (entry: Pick<RestrictAgainArgs["entry"], "committed" | "restriction">): boolean;
+}
+
 // Whether a database that lacks the entry's change commits it again: a restriction, asked whether
 // or not its commit ever happened, and a lift or an announcement the ledger read committed. One of
 // those the ledger never read committed may never have happened: in doubt, the person stays
 // restricted.
-export const commitsAgain = ({
-  committed,
-  restriction,
-}: Pick<RestrictAgainArgs["entry"], "committed" | "restriction">): boolean =>
+export const commitsAgain: CommitsAgainFunction = ({ committed, restriction }) =>
   restriction.type === PROCESSING_RESTRICTED_EVENT || committed !== false;
 
 export interface RestrictionDueFunction {

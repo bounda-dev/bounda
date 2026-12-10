@@ -4221,7 +4221,8 @@ would still apply, and that no reconciliation reads: in a store its configuratio
 as its ledger, unless the ledger it names holds them, or the record of their application by hand,
 where its reconciliation reads, or the store is among its `formerForgetLedgers` and they sit where
 the reconciliation reads that store; or in that ledger, from before there, unless such a record
-sits where it reads. A forgetting for inactivity is left to the retention, which decides it again on its
+sits where it reads, other than the intention the application of a lift, or its announcement,
+leaves when it stops before its commit, which the reconciliation never commits. A forgetting for inactivity is left to the retention, which decides it again on its
 own. `bounda forget-ledger apply` applies each line again, a forgetting, a change of restrictions,
 a redaction or a disclosure, in the order given, as the reconciliation would: decided by the same
 checks in the transaction that applies it, under its own id and time, after the app reconciled
