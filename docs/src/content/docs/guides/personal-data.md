@@ -2534,12 +2534,16 @@ from then: a lift takes them with the rest, an announcement names them, and one 
 lift come due calls it off. A ledger that cannot be read fails `unrestrict` with
 `ForgetLedgerUnavailableError`, and the lift come due is retried as any scheduled command that
 fails is. A `restrict` whose restriction a lift committed so and took, or announced the lift of,
-before it could commit it itself asks it again, under a new id: adding wins.
+before it could commit it itself asks it again, under a new id: adding wins. When a freeze of the
+tenant refuses it then, it rejects with `TenantFrozenError` as any `restrict` during a freeze does,
+and the reconciliation commits what it asked again once the freeze ends.
 
 A restore of a copy taken before a restriction restricts the person again, and one taken before a
 lift the ledger read lifts again the restrictions that lift named and no other, each change with
-its id and time. Two announcements of a ground and category of which neither saw the other, as
-after a restore, both stand: the lift comes when the later of the two says, of what both named.
+its id and time, in whatever order the copy reads them: a restriction committed again after the
+lift that took it makes none of the rows that lift named. Two announcements of a ground and
+category of which neither saw the other, as after a restore, both stand: the lift comes when the
+later of the two says, of what both named.
 
 ### From the command line
 

@@ -228,6 +228,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
             limit: ASKED_PAGE,
           });
           for (const read of page) {
+            after = { forgottenAt: read.forgottenAt, eventId: read.eventId };
             // A copy carried of one, or the record of one applied by hand, stands for it.
             const entry = appliedEntryOf(read);
             if (
@@ -238,9 +239,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
               asked.set(entry.eventId, entry as AskedRestriction);
             }
           }
-          const last = page.at(-1);
-          if (last === undefined || page.length < ASKED_PAGE) return [...asked.values()];
-          after = { forgottenAt: last.forgottenAt, eventId: last.eventId };
+          if (page.length < ASKED_PAGE) return [...asked.values()];
         }
       } catch (error) {
         if (isFenceError(error)) throw error;

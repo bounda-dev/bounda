@@ -43,6 +43,7 @@ import {
   type AnnouncedLift,
   liftsAnnounced,
   names,
+  restrictionsAfter,
   scheduledLifts,
 } from "./restriction-changes.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
@@ -396,9 +397,9 @@ interface ConfirmArgs {
 }
 
 // Commits a restriction as it was asked, under the id and time its intention gave it, whatever
-// committed since: it adds its own rows, which a change that committed meanwhile neither made nor
-// lifted, and calls off, with the lifts it found announced, those that stand on its ground now,
-// so the events say what the scheduler is left with. In doubt, the person stays restricted.
+// committed since: it adds its own rows, which no change that committed meanwhile made, and calls
+// off, with the lifts it found announced, those that stand on its ground now, so the events say
+// what the scheduler is left with. In doubt, the person stays restricted.
 const confirm = async ({
   transaction,
   ids,
@@ -408,8 +409,14 @@ const confirm = async ({
   standing,
   context,
 }: ConfirmArgs): Promise<StoredEvent> => {
-  const { ground, categories, callsOff = [] } = restriction.payload;
+  const { ground, categories, callsOff } = restriction.payload;
   const found = announcementsOf(standingOn(standing, [ground], null));
+  // A lift held that names a row of it took the row after this committed, though a copy reads
+  // the lift first: the row is not made again.
+  const made = restrictionsAfter([
+    ...standing.events,
+    { id: eventId, timestamp: forgottenAt, ...restriction },
+  ]).rows.filter((row) => row.by === eventId);
   const confirmed: RestrictedChange = {
     type: PROCESSING_RESTRICTED_EVENT,
     payload: {
@@ -417,7 +424,7 @@ const confirm = async ({
       ground,
       categories,
       callsOff: [...new Set([...callsOff, ...found])].sort(),
-      restrictions: restrictedWith(standing.rows, ground, categories, forgottenAt),
+      restrictions: processingRestrictionsOf([...standing.rows, ...made]),
     },
   };
   const event = await appendSystemEvent({
@@ -433,12 +440,14 @@ const confirm = async ({
     context,
     identity: { id: eventId, timestamp: forgottenAt },
   });
-  await transaction.persons.restrict(personId, {
-    ground,
-    categories,
-    since: new Date(forgottenAt),
-    by: event.id,
-  });
+  if (made.length > 0) {
+    await transaction.persons.restrict(personId, {
+      ground,
+      categories: categories && made.map(({ category }) => category as string),
+      since: new Date(forgottenAt),
+      by: event.id,
+    });
+  }
   await rescheduleLifts(transaction, personId, standing, event);
   return event;
 };
@@ -451,6 +460,14 @@ const standsAsAsked = ({ rows, events }: Standing, { id, payload }: StoredEvent)
     rows.filter((row) => row.by === id).length === new Set(categories ?? [null]).size &&
     !liftsAnnounced(events, rows).some(({ lifts }) => lifts.some((row) => row.by === id))
   );
+};
+
+// What a restriction answers once its event is held, another change having committed it: the
+// event while it stands as asked, and `"again"` once a lift took it or is to, so it is asked again.
+const answeredBy = (standing: Standing, id: string): Changed | "again" | null => {
+  const held = standing.events.find((event) => event.id === id);
+  if (held === undefined) return null;
+  return standsAsAsked(standing, held) ? { event: held, version: held.version } : "again";
 };
 
 interface ChangeArgs {
@@ -505,31 +522,23 @@ const restrict = async ({
         restriction,
       });
     }
-    const changed = await throughFreeze<Changed | null>({
-      // What a freeze committed of the intention, as `restrictAgain` does, unless a lift took it
-      // before the freeze: the refusal stands then.
-      committed: async () => {
-        const standing = await stateOf(storage, personId);
-        const held = standing.events.find((event) => event.id === id);
-        return held !== undefined && standsAsAsked(standing, held)
-          ? { event: held, version: held.version }
-          : null;
-      },
+    const changed = await throughFreeze<Changed | "again">({
+      // What a freeze committed of the intention, as `restrictAgain` does. One a lift took before
+      // the freeze is asked again all the same: the freeze refuses it, and the ledger holds it.
+      committed: async () => answeredBy(await stateOf(storage, personId), id),
       work: () =>
         transactRetrying({
           storage,
           concurrencyRetries,
-          work: async (transaction): Promise<Changed | null> => {
+          work: async (transaction): Promise<Changed | "again"> => {
             const standing = await stateOf(transaction, personId);
             if (restriction === null) {
               return plan(standing, at) === null
                 ? { event: null, version: await versionOf(transaction, personId) }
-                : null;
+                : "again";
             }
-            const held = standing.events.find((event) => event.id === id);
-            if (held !== undefined) {
-              return standsAsAsked(standing, held) ? { event: held, version: held.version } : null;
-            }
+            const answered = answeredBy(standing, id);
+            if (answered !== null) return answered;
             const event = await confirm({
               transaction,
               ids,
@@ -543,7 +552,7 @@ const restrict = async ({
           },
         }),
     });
-    if (changed !== null) return changed;
+    if (changed !== "again") return changed;
   }
 };
 
@@ -573,8 +582,6 @@ const lift = async ({
   changing,
   plan,
 }: LiftArgs): Promise<Changed> => {
-  const id = ids.next();
-  const at = clock.now().toISOString();
   for (const entry of await intentions.asked(personId)) {
     changing?.();
     const asked = await restrictAgain({ storage, ids, clock, concurrencyRetries, entry, portOf });
@@ -582,6 +589,9 @@ const lift = async ({
       logger.info("restriction asked committed before a lift", { personId, eventId: asked.id });
     }
   }
+  // Its id and time once it read them: on one clock, it comes after the restrictions it lifts.
+  const id = ids.next();
+  const at = clock.now().toISOString();
   return transactRetrying({
     storage,
     concurrencyRetries,

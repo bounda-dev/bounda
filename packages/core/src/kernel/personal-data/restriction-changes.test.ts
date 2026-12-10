@@ -1138,6 +1138,61 @@ describe("changes of a person's restrictions committed again", () => {
     await holdsWhatItsStreamSays(copy);
   });
 
+  // Two instances of the original, on one clock, and a copy restored from before what they do.
+  const original = async () => {
+    const [live, copy] = [await memory().createStorage(), await memory().createStorage()];
+    const ledger: LedgerEntry[] = [];
+    const [app, other] = [instanceOf(live, "app", 0, ledger), instanceOf(live, "other", 0, ledger)];
+    const next = async <Result>(change: Promise<Result>): Promise<Result> => {
+      const result = await change;
+      app.clock.advance(1_000);
+      other.clock.advance(1_000);
+      return result;
+    };
+    const entries = async () => ledgerOf(ledger, await eventsOf(live));
+    return { live, copy, app, other, next, entries };
+  };
+
+  it("makes again no row of a restriction on a restored copy that holds the lift that took it, read before it", async () => {
+    const { live, copy, app, other, next, entries } = await original();
+    await next(app.restrict({ ground: "accuracy-contested" }));
+    await next(app.restrict({ ground: "legal-claims" }));
+    await next(other.unrestrict({ notice: "given" }));
+    expect(await rowsOf(live)).toEqual([]);
+    // The ledger took the restriction's committed entry after the lift's.
+    const [, taken, lift] = await entries();
+    await instanceOf(copy, "app").restrict({ ground: "accuracy-contested" });
+    expect(await again(copy, app, lift as LedgerEntry)).not.toBeNull();
+    expect(await again(copy, app, taken as LedgerEntry)).toMatchObject({
+      payload: { restrictions: [] },
+    });
+    expect(await rowsOf(copy)).toEqual([]);
+    await holdsWhatItsStreamSays(copy);
+  });
+
+  it("makes again on a restored copy the rows alone that the lift it holds left of a restriction, read before it", async () => {
+    const { live, copy, app, other, next, entries } = await original();
+    await next(app.restrict({ ground: "legal-claims", categories: ["invoices", "marketing"] }));
+    await next(other.unrestrict({ notice: "given", categories: ["marketing"] }));
+    const [restriction, lift] = await entries();
+    expect(await again(copy, app, lift as LedgerEntry)).not.toBeNull();
+    expect(await again(copy, app, restriction as LedgerEntry)).not.toBeNull();
+    expect((await rowsOf(copy)).map(({ category }) => category)).toEqual(["invoices"]);
+    expect(await rowsOf(copy)).toEqual(await rowsOf(live));
+    await holdsWhatItsStreamSays(copy);
+  });
+
+  it("commits again on a restored copy the restriction an announcement it holds names, read before it", async () => {
+    const { live, copy, app, other, next, entries } = await original();
+    await next(app.restrict({ ground: "legal-claims" }));
+    await next(other.unrestrict({ notice: "1d" }));
+    const [restriction, announcement] = await entries();
+    expect(await again(copy, app, announcement as LedgerEntry)).not.toBeNull();
+    expect(await again(copy, app, restriction as LedgerEntry)).not.toBeNull();
+    expect(await rowsOf(copy)).toEqual(await rowsOf(live));
+    await holdsWhatItsStreamSays(copy);
+  });
+
   it("lifts what two announcements that did not see each other named, when the later of them says", async () => {
     // What the original committed after the copy was taken, its clock ahead: an announcement the
     // ledger read, which the copy's own, made before the reconciliation, did not see.

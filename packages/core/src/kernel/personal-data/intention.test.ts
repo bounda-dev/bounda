@@ -567,7 +567,7 @@ describe("the restrictions the ledger holds asked", () => {
     ]);
     const { intentions } = await setUp({ ledger });
     expect(await intentions.asked("c-1")).toEqual([restriction]);
-    expect(reads).toEqual([{ limit: ASKED_PAGE }]);
+    expect(reads).toStrictEqual([{ limit: ASKED_PAGE }]);
   });
 
   it("are read a page at a time, each from the last entry of the one before, until one comes short", async () => {

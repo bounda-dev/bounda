@@ -303,8 +303,24 @@ describe("restrictProcessing", () => {
     expect(processingRestrictionsOf(await storage.persons.restrictions("c-1"))).toEqual(marketing);
   });
 
+  // An instance whose first transaction another change overtakes, once its intention is written.
+  const overtaken = (live: Storage, by: () => Promise<unknown>): Storage => {
+    let crossed = false;
+    return {
+      ...live,
+      transact: async (work) => {
+        if (!crossed) {
+          crossed = true;
+          await by();
+        }
+        return live.transact(work);
+      },
+    };
+  };
+
   it("rejects with the freeze of a tenant frozen before anything of the change was committed", async () => {
     const live = await memory().createStorage();
+    await (await setup(live, categories, "other")).restrict("c-1", { ground: "legal-claims" });
     const frozen = new TenantFrozenError("default", "2026-01-01T00:00:00.000Z");
     const { restrict, recorded } = await setup({
       ...live,
@@ -312,7 +328,7 @@ describe("restrictProcessing", () => {
     });
     await expect(restrict("c-1")).rejects.toBe(frozen);
     expect(recorded).toHaveLength(1);
-    expect(await live.eventStore.lastPosition()).toBe(0);
+    expect(await live.eventStore.lastPosition()).toBe(1);
   });
 
   it("answers the restriction a freeze committed of what it asked, its own commit refused", async () => {
@@ -347,19 +363,15 @@ describe("restrictProcessing", () => {
     expect(await live.persons.restrictions("c-1")).toHaveLength(1);
   });
 
-  it("rejects with the freeze of a tenant frozen once a lift committed the restriction it asked and took it", async () => {
+  it("rejects with the freeze of a tenant frozen once a lift committed the restriction it asked and took it, leaving it asked again for the reconciliation", async () => {
     const live = await memory().createStorage();
     const frozen = new TenantFrozenError("default", "2026-01-01T00:00:00.000Z");
     const recorded: ForgetLedgerEntry[] = [];
     const lifting = await setup(live, categories, "lift", recorded);
     const { restrict } = await setup(
-      {
-        ...live,
-        transact: async () => {
-          await lifting.unrestrict("c-1");
-          throw frozen;
-        },
-      },
+      overtaken({ ...live, transact: () => Promise.reject(frozen) }, () =>
+        lifting.unrestrict("c-1"),
+      ),
       categories,
       "id",
       recorded,
@@ -373,6 +385,93 @@ describe("restrictProcessing", () => {
       level: "info",
       message: "restriction asked committed before a lift",
       fields: { personId: "c-1", eventId: recorded[0]?.eventId },
+    });
+    expect(recorded.map(({ eventId }) => eventId)).toEqual(["id-2", "id-3"]);
+    // The reconciliation, once the freeze ends.
+    const [, entry] = await lifting.intentions.asked("c-1");
+    if (entry === undefined) throw new Error("no restriction asked again");
+    await restrictAgain({
+      storage: live,
+      ids: lifting.ids,
+      clock: lifting.clock,
+      concurrencyRetries: 1,
+      entry,
+      portOf: (port) => port,
+    });
+    expect(await live.persons.restrictions("c-1")).toEqual([
+      expect.objectContaining({ ground: "accuracy-contested", by: "id-3" }),
+    ]);
+  });
+
+  it("dates a lift once it committed the restrictions asked, after them on its own clock", async () => {
+    const live = await memory().createStorage();
+    const frozen = new TenantFrozenError("default", "2026-01-01T00:00:00.000Z");
+    const recorded: ForgetLedgerEntry[] = [];
+    const asking = await setup(
+      { ...live, transact: () => Promise.reject(frozen) },
+      categories,
+      "id",
+      recorded,
+    );
+    await expect(asking.restrict("c-1")).rejects.toBe(frozen);
+    const passing: { time?: () => void } = {};
+    const lifting = await setup(
+      overtaken(live, async () => passing.time?.()),
+      categories,
+      "lift",
+      recorded,
+    );
+    passing.time = () => lifting.clock.advance(5_000);
+    await lifting.unrestrict("c-1");
+    expect((await events(live)).map(({ type, timestamp }) => [type, timestamp])).toEqual([
+      ["ProcessingRestricted", "2026-01-01T00:00:00.000Z"],
+      ["ProcessingRestrictionLifted", "2026-01-01T00:00:05.000Z"],
+    ]);
+  });
+
+  it("answers the restriction a lift committed for it, the lift it announced naming another's rows alone", async () => {
+    const live = await memory().createStorage();
+    const recorded: ForgetLedgerEntry[] = [];
+    const other = await setup(live, categories, "other", recorded);
+    await other.restrict("c-1", { ground: "legal-claims" });
+    const { restrict } = await setup(
+      overtaken(live, () => other.unrestrict("c-1", { notice: "1d", ground: "legal-claims" })),
+      categories,
+      "id",
+      recorded,
+    );
+    expect((await restrict("c-1")).eventIds).toEqual([recorded[1]?.eventId]);
+    expect((await events(live)).map(({ type }) => type)).toEqual([
+      "ProcessingRestricted",
+      "ProcessingRestricted",
+      "ProcessingRestrictionLiftAnnounced",
+    ]);
+  });
+
+  it("asks again the restriction a lift committed for it and announced the lift of with another's rows, calling the announcement off", async () => {
+    const live = await memory().createStorage();
+    const recorded: ForgetLedgerEntry[] = [];
+    const other = await setup(live, categories, "other", recorded);
+    await other.restrict("c-1", { ground: "accuracy-contested", categories: ["invoices"] });
+    const { restrict } = await setup(
+      overtaken(live, () => other.unrestrict("c-1", { notice: "1d" })),
+      categories,
+      "id",
+      recorded,
+    );
+    const answered = await restrict("c-1", {
+      ground: "accuracy-contested",
+      categories: ["marketing"],
+    });
+    const [, committed, announcement, again] = await events(live);
+    expect([committed?.id, announcement?.type]).toEqual([
+      recorded[1]?.eventId,
+      "ProcessingRestrictionLiftAnnounced",
+    ]);
+    expect(answered.eventIds).toEqual([again?.id]);
+    expect(again).toMatchObject({
+      type: "ProcessingRestricted",
+      payload: { callsOff: [announcement?.id] },
     });
   });
 
