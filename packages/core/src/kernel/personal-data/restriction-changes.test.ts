@@ -1900,6 +1900,29 @@ describe.each(ENGINES)("a database restored from a copy, on %s", (_name, engine)
     expect(await rowsOf(copy)).toEqual([]);
   });
 
+  it("leaves standing a lift announced that names the restriction it commits again beside another's, whether the ledger read its commit after the lift's or never", async () => {
+    const sequence = restoring(
+      [
+        then(0, restricts("legal-claims", ["invoices"])),
+        then(1, restricts("legal-claims", ["marketing"])),
+        then(0, lifts(null, "1d"), MINUTE),
+      ],
+      { unread: [1] },
+    );
+    const never = await restored(sequence);
+    expect(await heldBy(never.copy)).toEqual(await heldBy(never.database));
+    const { ledger, database, now } = await databaseAfter(engine, sequence);
+    const [, second] = await eventsOf(database);
+    if (second === undefined) throw new Error("the second restriction committed");
+    await ledger.append(ledgerEntries({ events: [second], keepForMs: null, now: START }));
+    const { database: copy } = await databaseAfter(engine, sequence, 0);
+    await reconciled(ledger, copy, now, true);
+    expect(await heldBy(copy)).toEqual(await heldBy(database));
+    expect(await liftsOf(copy)).toHaveLength(1);
+    await allDue(ledger, copy, now);
+    expect(await rowsOf(copy)).toEqual([]);
+  });
+
   it("is restricted on what a reconciliation read of the ledger before it failed, and holds what the database does once one reads it through", async () => {
     const { ledger, database, now } = await databaseAfter(engine, STOPPED_AHEAD);
     const { database: copy } = await databaseAfter(engine, STOPPED_AHEAD, 0);

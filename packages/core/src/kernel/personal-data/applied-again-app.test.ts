@@ -580,6 +580,32 @@ describe("applying a forget ledger's entries again by hand", () => {
     expect(recorded.filter((each) => each === "c-3")).toEqual([]);
   });
 
+  it("applies a lift a ledger read committed though the database holds the restriction it names dated after it", async () => {
+    const storage = memory();
+    const { app, register } = await start(storage, memory());
+    await register("c-1");
+    await app.restrict("c-1", { ground: "legal-claims" });
+    const { persons } = await storage.createStorage();
+    const [{ by } = { by: "" }] = await persons.restrictions("c-1");
+    const lift: ForgetLedgerEntry = {
+      ...forgetting("c-1", "e-lift"),
+      restriction: {
+        type: PROCESSING_RESTRICTION_LIFTED_EVENT,
+        payload: {
+          personId: "c-1",
+          grounds: ["legal-claims"],
+          categories: null,
+          lifts: [{ by, ground: "legal-claims", category: null }],
+          restrictions: [],
+        },
+      },
+    };
+    expect(await app.applyAgain([lift])).toEqual([
+      { personId: "c-1", eventId: "e-lift", kind: "restriction", outcome: "applied" },
+    ]);
+    expect(await persons.restrictions("c-1")).toEqual([]);
+  });
+
   it("applies a disclosure under a transfer the store holds none of, beside the one it holds, and nothing for that one", async () => {
     const storage = memory();
     const opened = await storage.createStorage();

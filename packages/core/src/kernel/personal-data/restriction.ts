@@ -410,14 +410,19 @@ const confirm = async ({
 }: ConfirmArgs): Promise<StoredEvent> => {
   const { ground, categories, callsOff } = restriction.payload;
   // On a copy, a lift announced may be held before the restriction whose row it names, and stands
-  // once that one is committed again: this one calls it off too, as it did when it committed
-  // after both. One that names a row of this restriction was announced after it, and stands.
-  const yet = namedUnmade(standing.events).filter(({ by }) => by !== eventId);
-  const found = announcementsOf(
-    liftsAnnounced(standing.events, [...standing.rows, ...yet]).filter(
-      (lift) => lift.ground === ground,
-    ),
+  // over that row once that one is committed again: this one calls it off too, as it did when it
+  // committed after both. One that names a row of this restriction was announced after it
+  // committed, so this one never called it off: it stands, whatever else it names.
+  const standingNow = liftsAnnounced(standing.events, [
+    ...standing.rows,
+    ...namedUnmade(standing.events),
+  ]).filter((lift) => lift.ground === ground);
+  const after = new Set(
+    standingNow
+      .filter(({ lifts }) => lifts.some(({ by }) => by === eventId))
+      .map(({ announcement }) => announcement),
   );
+  const found = announcementsOf(standingNow.filter(({ announcement }) => !after.has(announcement)));
   // A lift held that names a row of it took the row after this committed, though a copy reads
   // the lift first: the row is not made again.
   const made = restrictionsAfter([
@@ -925,9 +930,10 @@ export const restrictionDue: RestrictionDueFunction = async ({ eventStore }, ent
  * time, and resolves to the event it appended, `null` for one not due, as `restrictionDue` says,
  * decided in the transaction that commits it. Whatever order the changes are committed again in,
  * the person's rows and the lifts the scheduler holds are what the changes of their stream say: a
- * restriction commits as it was asked, calling off what it finds standing on its ground beside what
- * it found when asked, and a lift takes the rows it names that are held. What an event says the
- * person is left restricted on is told anew, by the rows it is committed on.
+ * restriction commits as it was asked, calling off, beside what it found when asked, the lifts it
+ * finds standing on its ground that do not name it, and a lift takes the rows it names that are
+ * held. What an event says the person is left restricted on is told anew, by the rows it is
+ * committed on.
  */
 export const restrictAgain: RestrictAgainFunction = ({
   storage,

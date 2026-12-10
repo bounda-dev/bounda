@@ -1175,7 +1175,7 @@ does at its start, so what the reconciliation applies, and the restore that tell
 one found due then is applied only once that ledger takes the record of its application: an entry made now, under an id of its own,
 that names the one applied in `appliedAgain`, whatever kind it is. One command takes every kind
 because their order matters: a restriction applied again calls off the lifts announced it finds on
-its ground. It
+its ground that do not name it. It
 refuses a file with a line of another tenant than `--tenant`, applying nothing. It prints a line per
 entry and a count:
 

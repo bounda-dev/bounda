@@ -2547,7 +2547,9 @@ their stream say, in whatever order it holds them, so a copy beside a ledger tha
 commit as it returned ends as the database was: the same restrictions, by the same changes since
 the same time, and the same lifts announced. One beside a ledger that read only some is
 restricted on everything the database answered, and may be on more. A restriction committed again
-after the lift that took it makes none of the rows that lift named. Two announcements of a ground
+after the lift that took it makes none of the rows that lift named, and one committed again after
+a lift announced that names it leaves that lift standing, as it was announced once the restriction
+had committed. Two announcements of a ground
 and category of which neither saw the other, as after a restore, both stand: the lift comes when
 the later of the two says, of what both named.
 
@@ -4215,7 +4217,7 @@ the ledger the configuration names first, so the restore what the reconciliation
 counted, and only once that ledger takes the record of its application: an entry of its own, made now, whose
 `appliedAgain` names the one applied. It applies no line of another tenant than the one it serves.
 One command takes every kind because the order matters: a
-restriction applied again calls off the lifts announced it finds on its ground, and a store left
+restriction applied again calls off the lifts announced it finds on its ground that do not name it, and a store left
 behind holds them interleaved with the rest. An entry the database holds is `held`, so the list applies twice
 safely; one the ledger the configuration names holds where its reconciliation reads is left to
 it, since what the reconciliation applies of an entry the database lost tells it a restore; one
