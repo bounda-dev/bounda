@@ -706,6 +706,55 @@ describe("a lift announced again", () => {
   });
 });
 
+describe("the lifts announced that a change names", () => {
+  // Of legal-claims as a whole with unlawful-processing, of each of its two categories, and of the
+  // one category of unlawful-processing: five lifts, of which the last change sees them all.
+  const announcedBeside = async () => {
+    const storage = await memory().createStorage();
+    const app = instanceOf(storage, "app");
+    await app.restrict({ ground: "legal-claims", categories: ["invoices", "marketing"] });
+    await app.restrict({ ground: "unlawful-processing", categories: ["marketing"] });
+    await app.unrestrict({ notice: "10d" });
+    for (const [ground, category] of [
+      ["legal-claims", "marketing"],
+      ["legal-claims", "invoices"],
+      ["unlawful-processing", "marketing"],
+    ] as const) {
+      await app.unrestrict({ ground, notice: "10d", categories: [category] });
+    }
+    const [, , whole, marketing, invoices] = (await eventsOf(storage)).map(({ id }) => id);
+    return { storage, app, whole, marketing, invoices };
+  };
+
+  it("are, for an announcement, those of its own grounds and categories, in order, which lift when it says", async () => {
+    const { storage, app, marketing, invoices } = await announcedBeside();
+    await app.unrestrict({
+      ground: "legal-claims",
+      notice: "1d",
+      categories: ["invoices", "marketing"],
+    });
+    expect((await eventsOf(storage)).at(-1)?.payload).toMatchObject({
+      replaces: [invoices, marketing],
+    });
+    expect([invoices, marketing]).toEqual(["app-10", "app-8"]);
+    await holdsWhatItsStreamSays(storage);
+    app.clock.advance(DAY);
+    await work(storage, app);
+    expect((await rowsOf(storage)).map(({ ground }) => ground)).toEqual(["unlawful-processing"]);
+    await holdsWhatItsStreamSays(storage);
+  });
+
+  it("are, for a restriction, those that stand on its ground, in order, whichever category they are of", async () => {
+    const { storage, app, whole, marketing, invoices } = await announcedBeside();
+    await app.restrict({ ground: "legal-claims", categories: ["invoices"] });
+    expect((await eventsOf(storage)).at(-1)?.payload).toMatchObject({
+      callsOff: [invoices, whole, marketing],
+    });
+    expect([invoices, whole, marketing]).toEqual(["app-10", "app-6", "app-8"]);
+    await holdsWhatItsStreamSays(storage);
+  });
+});
+
 describe("changes of a person's restrictions committed again", () => {
   it("leaves the scheduler what the events say once a restriction whose commit never happened calls off the lift announced meanwhile", async () => {
     const storage = await memory().createStorage();

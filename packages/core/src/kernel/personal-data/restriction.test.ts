@@ -1425,6 +1425,8 @@ describe("restrictAgain", () => {
           ...entry.restriction,
           payload: {
             ...entry.restriction.payload,
+            // One it found when it was planned, which no longer stands.
+            callsOff: ["e-9"],
             restrictions: [
               { ground: "accuracy-contested" as const, categories: ["orders"], since: T1 },
               { ground: "legal-claims" as const, categories: null, since: T1 },
@@ -1433,7 +1435,7 @@ describe("restrictAgain", () => {
         },
       }),
     );
-    expect(committed?.payload).toMatchObject({ callsOff: ["e-2"] });
+    expect(committed?.payload).toMatchObject({ callsOff: ["e-2", "e-9"] });
     expect(await scheduled()).toEqual([liftRestrictionKey("c-1", "accuracy-contested", null)]);
   });
 
@@ -1535,14 +1537,23 @@ describe("restrictAgain", () => {
 
   it("keeps, on a copy from before them, the change that made each restriction, so a lift announced of what two changes restricted lifts both once due", async () => {
     const { clock, ids, logger, intentions, restrict, unrestrict, recorded } = await setup();
-    await restrict("c-1", { ground: "legal-claims" });
+    await restrict("c-1", { ground: "legal-claims", categories: ["marketing"] });
+    await restrict("c-1", { ground: "legal-claims", categories: ["invoices"] });
     await restrict("c-1", { ground: "accuracy-contested" });
     await unrestrict("c-1", { notice: "1d" });
     const copy = await memory().createStorage();
     for (const entry of recorded) {
       await again(copy, entry as Parameters<typeof restrictAgain>[0]["entry"]);
     }
-    expect((await copy.persons.restrictions("c-1")).map(({ by }) => by)).toEqual(["id-4", "id-2"]);
+    expect(
+      (await copy.persons.restrictions("c-1"))
+        .map(({ ground, category, by }) => `${ground}/${category}: ${by}`)
+        .sort(),
+    ).toEqual([
+      "accuracy-contested/null: id-6",
+      "legal-claims/invoices: id-4",
+      "legal-claims/marketing: id-2",
+    ]);
     clock.advance(86_400_000);
     for (const { command, context } of await copy.scheduler.list()) {
       await liftAnnounced({
@@ -1710,6 +1721,7 @@ describe("restrictAgain", () => {
     const dedupeKey = liftRestrictionKey("c-1", "legal-claims", null);
     const announced = await again(storage, announcedEntry("e-2", T2, "2026-01-10T00:00:00.000Z"));
     expect(announced?.type).toBe("ProcessingRestrictionLiftAnnounced");
+    expect(announced?.payload).not.toHaveProperty("callsOff");
     const first = { dedupeKey, executeAt: "2026-01-10T00:00:00.000Z", announcement: "e-2" };
     expect(await scheduled()).toEqual([first]);
     await again(storage, announcedEntry("e-3", T3, "2026-01-05T00:00:00.000Z"));
