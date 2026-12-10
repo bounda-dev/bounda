@@ -117,6 +117,19 @@ describe("checkStoredSamples, events", () => {
     ).toMatchObject([{ reason: "upcast", index: 1 }]);
   });
 
+  it("hands an upcast the type the sample was stored under, a former name as it was", () => {
+    const upcasts = [
+      (_payload: object, context: { readonly type: string }) =>
+        context.type === "CustomerSignedUp" ? { email: null, name: "Ada" } : { email: null },
+    ];
+    expect(problemsOf([sample({ type: "CustomerSignedUp", payload: {} })], { upcasts })).toEqual(
+      [],
+    );
+    expect(problemsOf([sample({ payload: {} })], { upcasts })).toMatchObject([
+      { reason: "schema", path: "name", type: "CustomerRegistered" },
+    ]);
+  });
+
   it("reports an upcast that throws, naming the step", () => {
     const upcasts = [
       () => {

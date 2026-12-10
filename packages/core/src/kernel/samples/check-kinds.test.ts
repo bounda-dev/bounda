@@ -49,15 +49,23 @@ const upcastsOf = (change: Change, field: string) => {
 interface RegistryOptions {
   readonly state?: Change;
   readonly command?: Change;
+  // Whether the aggregate, the process and the command were named differently before.
+  readonly renamed?: boolean;
 }
 
-const registryOf = ({ state = "none", command = "none" }: RegistryOptions = {}) => {
+const registryOf = ({
+  state = "none",
+  command = "none",
+  renamed = false,
+}: RegistryOptions = {}) => {
   const stateUpcasts = upcastsOf(state, "count");
   const commandUpcasts = upcastsOf(command, "times");
   return stamped({
     aggregates: {
       customer: {
-        state: { initialState: {} },
+        state: renamed
+          ? { initialState: {}, formerly: ["client"], aggregateId: "clientId" }
+          : { initialState: {} },
         events: {
           customerRegistered: {
             payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
@@ -78,7 +86,14 @@ const registryOf = ({ state = "none", command = "none" }: RegistryOptions = {}) 
                 }),
               handler: () => [],
             },
-            ...(commandUpcasts === undefined ? {} : { upcasts: { upcasts: commandUpcasts } }),
+            ...(commandUpcasts === undefined && !renamed
+              ? {}
+              : {
+                  upcasts: {
+                    ...(commandUpcasts === undefined ? {} : { upcasts: commandUpcasts }),
+                    ...(renamed ? { formerly: ["WelcomeCustomer"] } : {}),
+                  },
+                }),
           },
         },
         policies: {},
@@ -89,6 +104,7 @@ const registryOf = ({ state = "none", command = "none" }: RegistryOptions = {}) 
               config: ({ events }: { events: { customer: Record<string, string> } }) => ({
                 startedBy: [events.customer.CustomerRegistered],
               }),
+              ...(renamed ? { formerly: ["welcomeFlow"] } : {}),
               state: ({ z, personal, notPersonal }: ProcessStateArgs) =>
                 z.object({
                   note:
@@ -173,6 +189,27 @@ describe("checkStoredSamples, process states", () => {
     ).toEqual([]);
   });
 
+  it("reads a state stored under a former process key or a former aggregate name", () => {
+    expect(
+      problemsOf(
+        {
+          processStates: [
+            stateSample({ process: "welcomeFlow" }),
+            stateSample({ aggregateType: "client" }),
+            stateSample({ aggregateType: "client", process: "welcomeFlow" }),
+          ],
+        },
+        { renamed: true },
+      ),
+    ).toEqual([]);
+  });
+
+  it("reports a former process key once the code no longer declares it", () => {
+    expect(problemsOf({ processStates: [stateSample({ process: "welcomeFlow" })] })).toMatchObject([
+      { kind: "processState", type: "welcomeFlow", reason: "unknown" },
+    ]);
+  });
+
   it("reports a version past the current one as ahead", () => {
     expect(problemsOf({ processStates: [stateSample({ schemaVersion: 2 })] })).toMatchObject([
       { kind: "processState", reason: "ahead", schemaVersion: 2 },
@@ -219,6 +256,21 @@ describe("checkStoredSamples, scheduled commands", () => {
     expect(problemsOf({ scheduledCommands: [commandSample({ type: "Gone" })] })).toMatchObject([
       { kind: "scheduledCommand", type: "Gone", reason: "unknown", index: 0 },
     ]);
+  });
+
+  it("reads a command stored under a former name", () => {
+    expect(
+      problemsOf(
+        { scheduledCommands: [commandSample({ type: "WelcomeCustomer" })] },
+        { renamed: true },
+      ),
+    ).toEqual([]);
+  });
+
+  it("reports a former command name once the code no longer declares it", () => {
+    expect(
+      problemsOf({ scheduledCommands: [commandSample({ type: "WelcomeCustomer" })] }),
+    ).toMatchObject([{ kind: "scheduledCommand", type: "WelcomeCustomer", reason: "unknown" }]);
   });
 
   it("reports a version past the current one as ahead", () => {
