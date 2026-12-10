@@ -117,13 +117,14 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
     }
   }
 
-  // The scan pages by key, not by age: keep the oldest command of each shape per type and
-  // version (memory stays bounded by the shapes), then take the oldest of those.
+  // The scan pages by key, not by age: per type and version keep the oldest command of each
+  // shape, and when there are more shapes than perVersion evict the one whose oldest command
+  // is youngest, so memory stays bounded and what is left is the oldest shapes.
   const ageOf = (entry: ScheduledCommand): string => entry.scheduledAt ?? entry.executeAt;
   const olderThan = (a: ScheduledCommand, b: ScheduledCommand): number =>
     Date.parse(ageOf(a)) - Date.parse(ageOf(b)) ||
     (a.dedupeKey < b.dedupeKey ? -1 : a.dedupeKey > b.dedupeKey ? 1 : 0);
-  const oldestOfShape = new Map<string, ScheduledCommand>();
+  const oldestOfShape = new Map<string, Map<string, ScheduledCommand>>();
   let afterKey: string | undefined;
   for (;;) {
     const page = await scheduler.scan({ after: afterKey, limit: PAGE });
@@ -134,12 +135,19 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
       if (!aggregates.commandLineage.has(command.type)) continue;
       const persons = (entry.persons ?? []).map(({ person }) => person);
       const shape = shapeOf(createRedactor()({ value: command.payload, persons }));
-      const id = JSON.stringify([command.type, schemaVersion, shape]);
-      const kept = oldestOfShape.get(id);
-      if (kept === undefined || olderThan(entry, kept) < 0) oldestOfShape.set(id, entry);
+      const group = JSON.stringify([command.type, schemaVersion]);
+      const shapes = oldestOfShape.get(group) ?? new Map<string, ScheduledCommand>();
+      oldestOfShape.set(group, shapes);
+      const kept = shapes.get(shape);
+      if (kept !== undefined && olderThan(entry, kept) >= 0) continue;
+      shapes.set(shape, entry);
+      if (shapes.size <= perVersion) continue;
+      const [youngest] = [...shapes].sort(([, a], [, b]) => olderThan(b, a));
+      if (youngest !== undefined) shapes.delete(youngest[0]);
     }
   }
-  for (const entry of [...oldestOfShape.values()].sort(olderThan)) {
+  const survivors = [...oldestOfShape.values()].flatMap((shapes) => [...shapes.values()]);
+  for (const entry of survivors.sort(olderThan)) {
     const { command, schemaVersion } = entry;
     const persons = (entry.persons ?? []).map(({ person }) => person);
     if (!admits(["command", command.type, schemaVersion], command.payload, persons)) continue;

@@ -316,23 +316,50 @@ describe("captureStoredSamples", () => {
     }
   });
 
-  it("breaks a tie of age between scheduled commands of one shape by dedupe key", async () => {
+  it("breaks a tie of age between scheduled commands of different shapes by dedupe key", async () => {
     const adapter = memory();
     const scheduler = (await adapter.createStorage()).scheduler;
-    for (const dedupeKey of ["b", "c", "a"]) {
+    const schedule = (dedupeKey: string, scheduledAt: string, tag: string) =>
+      scheduler.schedule({
+        dedupeKey,
+        command: { ...testCommand(dedupeKey, { [tag]: "x" }), type: "GreetCustomer" },
+        executeAt: new Date("2026-03-01T00:00:00.000Z"),
+        scheduledAt: new Date(scheduledAt),
+        schemaVersion: 1,
+        context: testContext,
+      });
+    // Shape X is first seen at t2 under "a", then older at t1 under "d"; shape Y is at t1 under "b".
+    await schedule("a", "2026-02-02T00:00:00.000Z", "x");
+    await schedule("b", "2026-02-01T00:00:00.000Z", "y");
+    await schedule("d", "2026-02-01T00:00:00.000Z", "x");
+    const { scheduledCommands } = await captured([], 1, adapter);
+    expect(scheduledCommands.map(({ aggregateId }) => aggregateId)).toEqual(["b"]);
+  });
+
+  it("keeps the oldest shapes when more arrive than are kept, youngest first", async () => {
+    const adapter = memory();
+    const scheduler = (await adapter.createStorage()).scheduler;
+    for (const [dedupeKey, day] of [
+      ["a", "05"],
+      ["b", "04"],
+      ["c", "03"],
+      ["d", "02"],
+      ["e", "01"],
+    ] as const) {
       await scheduler.schedule({
         dedupeKey,
-        command: { ...testCommand(dedupeKey, { customerId: dedupeKey }), type: "GreetCustomer" },
+        command: { ...testCommand("c-1", { [dedupeKey]: "x" }), type: "GreetCustomer" },
         executeAt: new Date("2026-03-01T00:00:00.000Z"),
-        scheduledAt: new Date("2026-02-01T00:00:00.000Z"),
+        scheduledAt: new Date(`2026-02-${day}T00:00:00.000Z`),
         schemaVersion: 1,
         context: testContext,
       });
     }
-    const { scheduledCommands } = await captured([], undefined, adapter);
-    expect(scheduledCommands).toHaveLength(1);
-    // The id is a stand-in for none of them (no person is named): the oldest by key is "a".
-    expect(scheduledCommands[0]?.aggregateId).toBe("a");
+    const { scheduledCommands } = await captured([], 2, adapter);
+    expect(scheduledCommands.map(({ payload }) => Object.keys(payload as object))).toEqual([
+      ["e"],
+      ["d"],
+    ]);
   });
 
   it("reads past one page of scheduled commands", async () => {
