@@ -78,6 +78,7 @@ export type {
   CreateSqlForgetLedgerArgs,
   CreateSqlForgetLedgerFunction,
   ForgetLedgerLatestSchemaFunction,
+  ForgetLedgerPersonIndexStatementFunction,
   ForgetLedgerStatementsFunction,
 } from "./forget-ledger.ts";
 export {
@@ -95,6 +96,7 @@ export {
   forgetLedgerMarksStatement,
   forgetLedgerMarksTableFor,
   forgetLedgerMarkTimeStatement,
+  forgetLedgerPersonIndexStatement,
   forgetLedgerReachedStatement,
   forgetLedgerReasonStatements,
   forgetLedgerRedactionStatement,

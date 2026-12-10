@@ -3911,7 +3911,9 @@ disclosures kept their transfer included, whose transfer nothing derives, which 
 as an entry without a disclosure, a forgetting of the person as a whole: a ledger fails the read
 rather than leave it out; its `read` returns
 entries in the order of their time, then of their event's id, and `byForgetLedgerOrder` from
-`@bounda-dev/core/adapter` sorts them so; its `readLanded`, required, returns them in the order it
+`@bounda-dev/core/adapter` sorts them so, and, given a `personId`, only that person's entries, which a
+lift reads for the restrictions asked of the person: a ledger that ignores it is read whole instead,
+and still works; its `readLanded`, required, returns them in the order it
 took them, each with `landed`, past every value it gave a write before, past the `landedAfter`
 its `append` was given, the highest landing the database has read, and no lower than the time
 the write landed in milliseconds times `LANDED_PER_MS`, an entry turned committed landing again and

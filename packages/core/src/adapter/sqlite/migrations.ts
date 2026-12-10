@@ -23,6 +23,7 @@ import {
   forgetLedgerMarksStatement,
   forgetLedgerMarksTableFor,
   forgetLedgerMarkTimeStatement,
+  forgetLedgerPersonIndexStatement,
   forgetLedgerReachedStatement,
   forgetLedgerReasonStatements,
   forgetLedgerRedactionStatement,
@@ -718,6 +719,7 @@ export const sqliteForgetLedgerScope: SqliteForgetLedgerScopeFunction = (table) 
         await tx.run(tenantFenceTokenStatement(fence, sqliteDialect), []);
       },
     },
+    { version: 17, migrate: (tx) => tx.run(forgetLedgerPersonIndexStatement(table), []) },
   ],
 });
 

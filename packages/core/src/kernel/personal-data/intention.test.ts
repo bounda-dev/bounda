@@ -518,7 +518,8 @@ const asked = (
   },
 });
 
-// A ledger that holds the entries, read a page at a time from after the position asked.
+// A ledger that holds the entries, read a page at a time from after the position asked, every
+// person's: one that ignores the person asked for, as a ledger of your own may.
 const holding = (entries: readonly ForgetLedgerEntry[]) => {
   const reads: ReadForgetLedgerArgs[] = [];
   const ledger = recordingLedger(
@@ -541,7 +542,7 @@ describe("the restrictions the ledger holds asked", () => {
     expect(await intentions.asked("c-1")).toEqual([]);
   });
 
-  it("are those of the person it holds as intentions: none it read committed, none of another person, no lift and no forgetting", async () => {
+  it("are those of the person it holds as intentions, asked of it by person: none it read committed, none of another person a ledger hands out all the same, no lift and no forgetting", async () => {
     const restriction = asked("c-1", "e-1");
     const lifted: ForgetLedgerEntry = {
       ...asked("c-1", "e-4"),
@@ -567,7 +568,7 @@ describe("the restrictions the ledger holds asked", () => {
     ]);
     const { intentions } = await setUp({ ledger });
     expect(await intentions.asked("c-1")).toEqual([restriction]);
-    expect(reads).toStrictEqual([{ limit: ASKED_PAGE }]);
+    expect(reads).toStrictEqual([{ personId: "c-1", limit: ASKED_PAGE }]);
   });
 
   it("are read a page at a time, each from the last entry of the one before, until one comes short", async () => {
@@ -579,8 +580,12 @@ describe("the restrictions the ledger holds asked", () => {
       last,
     ]);
     expect(pages.reads).toEqual([
-      { limit: ASKED_PAGE },
-      { after: { forgottenAt: first.forgottenAt, eventId: "first" }, limit: ASKED_PAGE },
+      { personId: "c-1", limit: ASKED_PAGE },
+      {
+        after: { forgottenAt: first.forgottenAt, eventId: "first" },
+        personId: "c-1",
+        limit: ASKED_PAGE,
+      },
     ]);
     // A page that comes full is not the last, though nothing follows it.
     const exact = holding([...full.slice(1), first]);

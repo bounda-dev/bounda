@@ -18,6 +18,7 @@ import {
   forgetLedgerLatestSchema,
   forgetLedgerMarksStatement,
   forgetLedgerMarkTimeStatement,
+  forgetLedgerPersonIndexStatement,
   forgetLedgerReachedStatement,
   forgetLedgerReasonStatements,
   forgetLedgerRedactionStatement,
@@ -751,6 +752,7 @@ export const postgresqlForgetLedgerScope: PostgresqlForgetLedgerScopeFunction = 
       migrate: (tx) =>
         tx.run(tenantFenceTokenStatement(forgetLedgerFenceTableFor(table), postgresqlDialect), []),
     },
+    { version: 17, migrate: (tx) => tx.run(forgetLedgerPersonIndexStatement(table), []) },
   ],
 });
 

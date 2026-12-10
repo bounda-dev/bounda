@@ -428,6 +428,68 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(read[2]).not.toHaveProperty("fingerprints");
     });
 
+    it("reads one person's entries alone, in its order, past a position in bounded pages, the position another person's or its own", async () => {
+      const entries = [
+        entry("c-2", "e-1", 1),
+        entry("c-1", "e-3", 1),
+        entry("c-1", "e-2", 2),
+        entry("c-2", "e-4", 2),
+        entry("c-1", "e-5", 3),
+        entry("c-3", "e-6", 4),
+        entry("c-1", "e-7", 5),
+      ];
+      await ledger.append(entries);
+      await (await ledgerFor("tenant-b")).append([entry("c-1", "e-8", 1)]);
+      const ofC1 = entries.filter(({ personId }) => personId === "c-1");
+      expect(await ledger.read({ personId: "c-1", limit: 10 })).toEqual(ofC1);
+      const paged: ForgetLedgerEntry[] = [];
+      for (;;) {
+        const last = paged.at(-1);
+        const page = await ledger.read({
+          personId: "c-1",
+          limit: 2,
+          ...(last === undefined ? {} : { after: last }),
+        });
+        paged.push(...page);
+        if (page.length < 2) break;
+      }
+      expect(paged).toEqual(ofC1);
+      expect(
+        await ledger.read({ personId: "c-1", after: entries[3] as ForgetLedgerEntry, limit: 10 }),
+      ).toEqual(ofC1.slice(2));
+      expect(
+        await ledger.read({ personId: "c-1", after: entries[1] as ForgetLedgerEntry, limit: 1 }),
+      ).toEqual([entries[2]]);
+      expect(
+        await ledger.read({ personId: "c-1", after: entries[6] as ForgetLedgerEntry, limit: 10 }),
+      ).toEqual([]);
+      expect(await ledger.read({ personId: "c-9", limit: 10 })).toEqual([]);
+    });
+
+    it("shows a person's write to the next read of that person as to a read of every person's", async () => {
+      const ofC1 = async (): Promise<readonly ForgetLedgerEntry[]> =>
+        (await (await ledgerFor("tenant-a")).read({ limit: 10 })).filter(
+          ({ personId }) => personId === "c-1",
+        );
+      const intended: ForgetLedgerEntry = { ...entry("c-1", "e-1", 1), committed: false };
+      const applied: ForgetLedgerEntry = {
+        ...entry("c-1", "r-1", 3),
+        appliedAgain: { eventId: "e-0", forgottenAt: entry("c-1", "e-0", 0).forgottenAt },
+      };
+      await ledger.append([intended, entry("c-2", "e-2", 2), applied]);
+      expect(await (await ledgerFor("tenant-a")).read({ personId: "c-1", limit: 10 })).toEqual(
+        await ofC1(),
+      );
+      expect(await ofC1()).toEqual([intended, applied]);
+      const { committed: _, ...committed } = intended;
+      await ledger.append([committed]);
+      expect(await (await ledgerFor("tenant-a")).read({ personId: "c-1", limit: 10 })).toEqual([
+        committed,
+        applied,
+      ]);
+      expect(await ofC1()).toEqual([committed, applied]);
+    });
+
     it("keeps one person's forgettings apart, each under its event", async () => {
       await ledger.append([entry("c-1", "e-1", 1), entry("c-1", "e-2", 2)]);
       expect(await ledger.read({ limit: 10 })).toEqual([
