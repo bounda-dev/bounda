@@ -278,11 +278,6 @@ const scheduleRetry = (
     context: { ...causedBy(event), depth: 0 },
   });
 
-type Announced = Extract<
-  LedgerRestriction,
-  { readonly type: typeof PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT }
->;
-
 const scheduleLift = (
   transaction: StorageTransaction,
   personId: string,
@@ -302,20 +297,6 @@ const scheduleLift = (
     scheduledAt: new Date(announcement.timestamp),
     context: { ...causedBy(announcement), depth: 0 },
   });
-};
-
-// One entry per category announced, so a later announcement on the ground adds its own rather
-// than replacing what the person was told before.
-const scheduleLifts = async (
-  transaction: StorageTransaction,
-  event: StoredEvent,
-  { payload: { personId, grounds, categories, liftsAt } }: Announced,
-): Promise<void> => {
-  for (const ground of grounds) {
-    for (const category of categories ?? [null]) {
-      await scheduleLift(transaction, personId, event, { ground, category, liftsAt });
-    }
-  }
 };
 
 // Leaves the scheduler the lifts announced that stand once `event` is among the person's changes
@@ -439,7 +420,7 @@ interface ChangeArgs {
 }
 
 // The lifts announced on each ground since the last restriction on it, which calls them all off,
-// by category, `null` for the whole ground, as `scheduleLifts` keys their entries. One that came
+// by category, `null` for the whole ground, as `liftRestrictionKey` keys their entries. One that came
 // due or whose category was lifted meanwhile lifts nothing more, which `liftsPending` tells from
 // the rows.
 const pendingLifts = (events: readonly StoredEvent[]): PendingLifts => {
@@ -969,6 +950,7 @@ export const restrictAgain: RestrictAgainFunction = ({
     concurrencyRetries,
     work: async (transaction) => {
       if (!(await restrictionDue(transaction, entry))) return null;
+      const standing = await stateOf(transaction, personId);
       const event = await appendSystemEvent({
         eventStore: transaction.eventStore,
         categories: transaction.personalKeys,
@@ -983,10 +965,10 @@ export const restrictAgain: RestrictAgainFunction = ({
         identity: { id: eventId, timestamp: forgottenAt },
       });
       if (restriction.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT) {
-        await scheduleLifts(transaction, event, restriction);
+        await rescheduleLifts(transaction, personId, standing, event);
         return event;
       }
-      const held = await transaction.persons.restrictions(personId);
+      const held = standing.rows;
       const before = restrictionCells(held);
       await transaction.persons.unrestrict(personId, held);
       for (const { ground, categories, since } of restriction.payload.restrictions) {
