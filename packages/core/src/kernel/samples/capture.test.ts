@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { testCommand, testContext } from "../../adapter/testing/fixtures.ts";
 import { ValidationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
-import type { EventPayloadArgs } from "../../modules/payload.ts";
+import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp, type SeededEvent } from "../../testing/index.ts";
@@ -28,7 +29,16 @@ const registry = stamped({
       },
       upcasts: { customerRegistered: { upcasts: [(payload: object) => payload] } },
       retired: { noteTaken: { retired: true } },
-      commands: {},
+      commands: {
+        greetCustomer: {
+          module: {
+            payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+              z.object({ customerId: notPersonal(z.string()), greeting: notPersonal(z.string()) }),
+            handler: () => [],
+          },
+          upcasts: { upcasts: [(payload: object) => payload] },
+        },
+      },
       policies: {},
       processes: {
         onboarding: {
@@ -36,9 +46,13 @@ const registry = stamped({
             config: ({ events }: { events: { customer: Record<string, string> } }) => ({
               startedBy: [events.customer.CustomerRegistered],
             }),
-            state: ({ z, notPersonal }: ProcessStateArgs) =>
-              z.object({ note: notPersonal(z.string()).default("") }),
+            state: ({ z, personal, notPersonal }: ProcessStateArgs) =>
+              z.object({
+                note: notPersonal(z.string()).default(""),
+                email: personal(z.string()).optional(),
+              }),
           },
+          stateUpcasts: { upcasts: [(state: object) => state] },
           handlers: {},
         },
       },
@@ -57,8 +71,12 @@ const registered = (id: string, rest: Partial<SeededEvent> = {}): SeededEvent =>
   ...rest,
 });
 
-const captured = async (events: readonly SeededEvent[], perVersion?: number) => {
-  const { app } = await createTestApp({ registry, adapter: memory(), events });
+const captured = async (
+  events: readonly SeededEvent[],
+  perVersion?: number,
+  adapter: ReturnType<typeof memory> = memory(),
+) => {
+  const { app } = await createTestApp({ registry, adapter, events });
   try {
     return await app.captureStoredSamples(perVersion === undefined ? undefined : { perVersion });
   } finally {
@@ -137,5 +155,115 @@ describe("captureStoredSamples", () => {
       await expect(captured([], perVersion)).rejects.toBeInstanceOf(ValidationError);
     }
     expect(DEFAULT_SAMPLES_PER_VERSION).toBeGreaterThan(0);
+  });
+
+  it("keeps process lifecycle events out of events and their state in processStates", async () => {
+    const unmarked = (type: string, state: object, rest: Partial<SeededEvent> = {}) => ({
+      aggregateType: "process:customer.onboarding",
+      aggregateId: "c-1",
+      type,
+      payload: { state, eventId: "e-1" },
+      ...rest,
+    });
+    const lifecycle = (type: string, state: object) =>
+      unmarked(type, state, { marks: { fields: ["email"] }, person: "c-1" });
+    const { events, processStates } = await captured([
+      registered("c-1"),
+      lifecycle("ProcessStarted", { note: "c-1", email: "a@b.c" }),
+      lifecycle("ProcessHandled", { note: "c-1", email: "a@b.c" }),
+      unmarked("ProcessHandled", { note: "x" }),
+      unmarked("ProcessHandled", { note: "y" }, { schemaVersion: 2 }),
+      {
+        aggregateType: "process:customer.onboarding",
+        aggregateId: "c-1",
+        type: "ProcessCompleted",
+        payload: { eventId: "e-1" },
+      },
+    ]);
+    expect(events.map(({ type }) => type)).toEqual(["CustomerRegistered"]);
+    expect(
+      processStates.map(({ aggregateType, process, schemaVersion }) => [
+        aggregateType,
+        process,
+        schemaVersion,
+      ]),
+    ).toEqual([
+      ["customer", "onboarding", 1],
+      ["customer", "onboarding", 1],
+      ["customer", "onboarding", 2],
+    ]);
+    const [first, plain, newer] = processStates;
+    expect(first?.state).toEqual({ note: expect.stringMatching(/^[a-z]-\d$/), email: null });
+    expect(plain?.state).toEqual({ note: "x" });
+    expect(newer?.state).toEqual({ note: "y" });
+  });
+
+  it("keeps scheduled commands as stored, standing in for the persons they name", async () => {
+    const adapter = memory();
+    const scheduler = (await adapter.createStorage()).scheduler;
+    const schedule = (dedupeKey: string, schemaVersion: number, type = "GreetCustomer") =>
+      scheduler.schedule({
+        dedupeKey,
+        command: {
+          ...testCommand("c-1", { customerId: "c-1", greeting: "hi" }),
+          type,
+        },
+        executeAt: new Date("2026-03-01T00:00:00.000Z"),
+        scheduledAt: new Date("2026-02-01T00:00:00.000Z"),
+        schemaVersion,
+        context: testContext,
+        persons: [{ person: "c-1", fingerprint: null }],
+      });
+    await scheduler.schedule({
+      dedupeKey: "sealed",
+      command: {
+        ...testCommand("c-1", {
+          customerId: "c-1",
+          greeting: {
+            $personal: { person: "c-1", key: "k", iv: "i", data: "x" },
+          },
+        }),
+        type: "GreetCustomer",
+      },
+      executeAt: new Date("2026-03-01T00:00:00.000Z"),
+      scheduledAt: new Date("2026-02-01T00:00:00.000Z"),
+      schemaVersion: 3,
+      context: testContext,
+      persons: [{ person: "c-1", fingerprint: "f" }],
+    });
+    await schedule("a", 1);
+    await schedule("b", 1);
+    await schedule("c", 2);
+    await schedule("d", 1, "RemovedCommand");
+    const { scheduledCommands } = await captured([], undefined, adapter);
+    expect(scheduledCommands.map(({ type, schemaVersion }) => [type, schemaVersion])).toEqual([
+      ["GreetCustomer", 1],
+      ["GreetCustomer", 2],
+      ["GreetCustomer", 3],
+    ]);
+    expect(scheduledCommands[2]?.payload).toEqual({
+      customerId: scheduledCommands[2]?.aggregateId,
+      greeting: null,
+    });
+    const [first] = scheduledCommands;
+    expect(first?.aggregateId).not.toBe("c-1");
+    expect(first?.payload).toEqual({ customerId: first?.aggregateId, greeting: "hi" });
+    expect(first?.timestamp).toBe("2026-02-01T00:00:00.000Z");
+  });
+
+  it("reads past one page of scheduled commands", async () => {
+    const adapter = memory();
+    const scheduler = (await adapter.createStorage()).scheduler;
+    for (let index = 0; index < 1_005; index += 1) {
+      await scheduler.schedule({
+        dedupeKey: `k-${String(index).padStart(5, "0")}`,
+        command: { ...testCommand("c-1", { n: index }), type: "GreetCustomer" },
+        executeAt: new Date("2026-03-01T00:00:00.000Z"),
+        scheduledAt: new Date("2026-02-01T00:00:00.000Z"),
+        schemaVersion: index === 1_004 ? 2 : 1,
+        context: testContext,
+      });
+    }
+    expect((await captured([], 1, adapter)).scheduledCommands).toHaveLength(2);
   });
 });

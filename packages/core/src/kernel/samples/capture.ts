@@ -1,7 +1,10 @@
 import type { EventStore } from "../../adapter/storage/event-store.ts";
+import type { Scheduler } from "../../adapter/storage/scheduler.ts";
 import { ValidationError } from "../../contracts/errors.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { processOfStream } from "../process/lifecycle.ts";
+import { processStateHistory } from "../aggregate/stored-types.ts";
+import { lifecycleStateOf } from "../personal-data/process-state.ts";
+import { PROCESS_STATE_TYPES, processOfStream } from "../process/lifecycle.ts";
 import type { StoredSamples } from "./format.ts";
 import { createRedactor } from "./redaction.ts";
 import { shapeOf } from "./shape.ts";
@@ -13,8 +16,8 @@ const PAGE = 1_000;
 
 export interface CaptureStoredSamplesOptions {
   /**
-   * The most samples kept for each event type and schema version, each of a shape the others
-   * lack. A positive whole number; defaults to `DEFAULT_SAMPLES_PER_VERSION`.
+   * The most samples kept for each event type, process and scheduled command type, per schema
+   * version, each of a shape the others lack. A positive whole number; defaults to `DEFAULT_SAMPLES_PER_VERSION`.
    */
   readonly perVersion?: number;
 }
@@ -25,7 +28,9 @@ export type CapturedSamples = Omit<StoredSamples, "format" | "version">;
 export interface CaptureStoredSamplesArgs extends CaptureStoredSamplesOptions {
   /** The store as written, not the upcasting one handlers read through. */
   readonly eventStore: EventStore;
-  readonly aggregates: Pick<AggregatesRuntime, "byName">;
+  /** The scheduler as written, whose commands hold their payload as stored. */
+  readonly scheduler: Pick<Scheduler, "scan">;
+  readonly aggregates: Pick<AggregatesRuntime, "byName" | "commandLineage">;
 }
 
 export interface CaptureStoredSamplesFunction {
@@ -34,6 +39,7 @@ export interface CaptureStoredSamplesFunction {
 
 export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
   eventStore,
+  scheduler,
   aggregates,
   perVersion = DEFAULT_SAMPLES_PER_VERSION,
 }) => {
@@ -45,6 +51,21 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
   const redact = createRedactor();
   const seen = new Map<string, Set<string>>();
   const events: CapturedSamples["events"][number][] = [];
+  const processStates: CapturedSamples["processStates"][number][] = [];
+  const scheduledCommands: CapturedSamples["scheduledCommands"][number][] = [];
+
+  // Whether a value of the key's kind, type and version is a new shape and there is room for it.
+  // Shaped on a redactor of its own: only a sample kept gives the file's redactor an id to stand
+  // in for.
+  const admits = (key: readonly unknown[], value: unknown, persons: readonly string[]): boolean => {
+    const shape = shapeOf(createRedactor()({ value, persons }));
+    const id = JSON.stringify(key);
+    const shapes = seen.get(id) ?? new Set<string>();
+    seen.set(id, shapes);
+    if (shapes.size >= perVersion || shapes.has(shape)) return false;
+    shapes.add(shape);
+    return true;
+  };
 
   let after = 0;
   for (;;) {
@@ -52,27 +73,65 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
     if (page.length === 0) break;
     for (const event of page) {
       after = event.position;
-      if (event.metadata.system || processOfStream(event.aggregateType) !== null) continue;
+      const persons = event.person === null ? [] : [event.person];
+      const process = processOfStream(event.aggregateType);
+      if (process !== null) {
+        const state = PROCESS_STATE_TYPES.has(event.type) ? lifecycleStateOf(event.payload) : null;
+        const dot = process.indexOf(".");
+        if (
+          state === null ||
+          dot < 0 ||
+          processStateHistory(aggregates, event.aggregateType) === null
+        )
+          continue;
+        const aggregateType = process.slice(0, dot);
+        const name = process.slice(dot + 1);
+        const { schemaVersion } = event.metadata;
+        if (!admits(["state", aggregateType, name, schemaVersion], state, persons)) continue;
+        processStates.push({
+          aggregateType,
+          process: name,
+          schemaVersion,
+          state: redact({ value: state, persons }),
+        });
+        continue;
+      }
+      if (event.metadata.system) continue;
       const lineage = aggregates.byName[event.aggregateType]?.lineage.get(event.type);
       if (lineage === undefined || lineage.retired) continue;
-      const persons = event.person === null ? [] : [event.person];
-      // Shaped on a redactor of its own: only a sample kept gives the file's redactor an id to
-      // stand in for.
-      const shape = shapeOf(createRedactor()({ value: event.payload, persons }));
-      const key = JSON.stringify([event.aggregateType, event.type, event.metadata.schemaVersion]);
-      const shapes = seen.get(key) ?? new Set<string>();
-      seen.set(key, shapes);
-      if (shapes.size >= perVersion || shapes.has(shape)) continue;
-      shapes.add(shape);
+      const { schemaVersion } = event.metadata;
+      if (!admits([event.aggregateType, event.type, schemaVersion], event.payload, persons)) {
+        continue;
+      }
       events.push({
         aggregateType: event.aggregateType,
         type: event.type,
-        schemaVersion: event.metadata.schemaVersion,
+        schemaVersion,
         aggregateId: String(redact({ value: event.aggregateId, persons })),
         timestamp: event.timestamp,
         payload: redact({ value: event.payload, persons }),
       });
     }
   }
-  return { events, processStates: [], scheduledCommands: [] };
+
+  let afterKey: string | undefined;
+  for (;;) {
+    const page = await scheduler.scan({ after: afterKey, limit: PAGE });
+    if (page.length === 0) break;
+    for (const entry of page) {
+      afterKey = entry.dedupeKey;
+      const { command, schemaVersion } = entry;
+      if (!aggregates.commandLineage.has(command.type)) continue;
+      const persons = (entry.persons ?? []).map(({ person }) => person);
+      if (!admits(["command", command.type, schemaVersion], command.payload, persons)) continue;
+      scheduledCommands.push({
+        type: command.type,
+        schemaVersion,
+        aggregateId: String(redact({ value: command.aggregateId, persons })),
+        timestamp: entry.scheduledAt ?? entry.executeAt,
+        payload: redact({ value: command.payload, persons }),
+      });
+    }
+  }
+  return { events, processStates, scheduledCommands };
 };

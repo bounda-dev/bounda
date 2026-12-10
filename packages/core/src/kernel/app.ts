@@ -524,14 +524,17 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    */
   runUntilIdle(options?: RunUntilIdleOptions): Promise<RunUntilIdleResult>;
   /**
-   * Reads the events the store holds, as stored, into redacted samples for `checkStoredSamples`,
-   * from `@bounda-dev/core/testing`, to check that today's upcasters and schemas still read what
-   * the store keeps. Keeps up to `perVersion` samples of distinct shape for each event type and
-   * schema version, oldest first, under the names they are stored by; leaves out events the
-   * runtime writes, lifecycle events of processes and retired types. A sealed value becomes
-   * `null`, as a forgotten read gives it, and each person id the record names, wherever it
-   * appears, a stand-in of the same form; what was written in the clear is kept. Rejects with
-   * `ValidationError` a `perVersion` that is not a positive whole number.
+   * Reads what the store holds, as stored, into redacted samples for `checkStoredSamples`, from
+   * `@bounda-dev/core/testing`, to check that today's upcasters and schemas still read it: events,
+   * the state of process instances, and scheduled commands. Keeps up to `perVersion` samples of
+   * distinct shape for each event type, each process and each command type, per schema version
+   * (a process's is its state's), oldest first, under the names they are stored by. Leaves out
+   * events the runtime writes and retired types, and commands no command of the code names; a
+   * process's lifecycle events appear only as its state, never among `events`. A sealed value
+   * becomes `null`, as a forgotten read gives it, and each person id the record names (an event's
+   * person, a scheduled command's `persons`), wherever it appears, a stand-in of the same form;
+   * what was written in the clear is kept. Rejects with `ValidationError` a `perVersion` that is
+   * not a positive whole number.
    */
   captureStoredSamples(options?: CaptureStoredSamplesOptions): Promise<CapturedSamples>;
   /**
@@ -2032,7 +2035,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       }),
       restored: restoring.declare,
       captureStoredSamples: (options?: CaptureStoredSamplesOptions) =>
-        captureSamples({ ...options, eventStore: raw.eventStore, aggregates }),
+        captureSamples({
+          ...options,
+          eventStore: raw.eventStore,
+          scheduler: raw.scheduler,
+          aggregates,
+        }),
     });
     const appMembers: Omit<BoundaApp<R>, Exclude<keyof BoundaClient<R>, "rebuildReadModel">> = {
       config,
