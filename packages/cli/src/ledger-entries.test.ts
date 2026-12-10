@@ -23,19 +23,47 @@ const restricted = {
     personId: "c-1",
     ground: "legal-claims",
     categories: ["contact"],
+    callsOff: ["e-announced"],
     restrictions: [{ ground: "legal-claims", categories: ["contact"], since: AT }],
   },
 };
 
+const LIFTS = [
+  { by: "e-0", ground: "legal-claims", category: null },
+  { by: "e-0", ground: "legal-claims", category: "contact" },
+];
+
 const announced = {
   type: "ProcessingRestrictionLiftAnnounced",
-  payload: { personId: "c-1", grounds: ["legal-claims"], categories: null, liftsAt: AT },
+  payload: {
+    personId: "c-1",
+    grounds: ["legal-claims"],
+    categories: null,
+    liftsAt: AT,
+    lifts: LIFTS,
+    replaces: ["e-announced"],
+  },
 };
 
 const lifted = {
   type: "ProcessingRestrictionLifted",
-  payload: { personId: "c-1", grounds: ["legal-claims"], categories: null, restrictions: [] },
+  payload: {
+    personId: "c-1",
+    grounds: ["legal-claims"],
+    categories: null,
+    lifts: LIFTS,
+    restrictions: [],
+  },
 };
+
+// A change's payload without the lists it names.
+const unnamed = (
+  { type, payload }: { readonly type: string; readonly payload: object },
+  ...names: readonly string[]
+) => ({
+  type,
+  payload: Object.fromEntries(Object.entries(payload).filter(([name]) => !names.includes(name))),
+});
 
 const redaction = {
   events: [
@@ -120,6 +148,22 @@ describe("parseLedgerEntries", () => {
     expect(parseLedgerEntries(`\n${lines(...entries)}\n\n`)).toStrictEqual(
       entries.map((entry, index) => ({ line: index + 2, tenant: "acme", entry })),
     );
+  });
+
+  it("reads a change of restrictions written before changes named what they call off, lift or replace as naming nothing", () => {
+    expect(
+      parsed(
+        lines(
+          { ...base, restriction: unnamed(restricted, "callsOff") },
+          { ...base, restriction: unnamed(announced, "lifts", "replaces") },
+          { ...base, restriction: unnamed(lifted, "lifts") },
+        ),
+      ).map(({ restriction }) => restriction),
+    ).toStrictEqual([
+      { ...restricted, payload: { ...restricted.payload, callsOff: [] } },
+      { ...announced, payload: { ...announced.payload, lifts: [], replaces: [] } },
+      { ...lifted, payload: { ...lifted.payload, lifts: [] } },
+    ]);
   });
 
   it("reads back each line bounda forget-ledger stranded prints, with whose entry it is", () => {
@@ -235,6 +279,30 @@ describe("parseLedgerEntries", () => {
       },
       { ...base, restriction: { ...lifted, payload: { ...lifted.payload, grounds: "a" } } },
       { ...base, restriction: { ...lifted, payload: { ...lifted.payload, restrictions: null } } },
+      // What a change names, present and not as it names it.
+      ...[
+        { change: restricted, name: "callsOff" },
+        { change: announced, name: "replaces" },
+      ].flatMap(({ change, name }) =>
+        [null, "e-announced", [""], ["e-announced", 1]].map((bad) => ({
+          ...base,
+          restriction: { ...change, payload: { ...change.payload, [name]: bad } },
+        })),
+      ),
+      ...[announced, lifted].flatMap((change) =>
+        [
+          null,
+          LIFTS[0],
+          [null],
+          [{ ...LIFTS[0], by: "" }],
+          [{ ...LIFTS[0], ground: "none" }],
+          [LIFTS[0], { ...LIFTS[0], category: "" }],
+          [{ ...LIFTS[0], category: undefined }],
+        ].map((lifts) => ({
+          ...base,
+          restriction: { ...change, payload: { ...change.payload, lifts } },
+        })),
+      ),
       // Of no event, under an id no withdrawal has.
       { ...base, redaction: { events: [] } },
       { ...base, eventId: "e-5:refused:x", redaction: { events: [] } },

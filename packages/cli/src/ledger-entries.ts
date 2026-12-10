@@ -65,6 +65,31 @@ const isRestrictions = (value: unknown): boolean =>
       isTime(fieldOf(each, "since")),
   );
 
+const isLiftedRow = (value: unknown): boolean => {
+  const category = fieldOf(value, "category");
+  return (
+    isName(fieldOf(value, "by")) &&
+    isGround(fieldOf(value, "ground")) &&
+    (category === null || isName(category))
+  );
+};
+
+// The lists each kind of change names, and what each holds. An entry written before changes named
+// them lacks them, read as naming nothing, as Bounda reads such an event.
+const NAMED: Readonly<
+  Record<LedgerRestriction["type"], Readonly<Record<string, (each: unknown) => boolean>>>
+> = {
+  [PROCESSING_RESTRICTED_EVENT]: { callsOff: isName },
+  [PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT]: { lifts: isLiftedRow, replaces: isName },
+  [PROCESSING_RESTRICTION_LIFTED_EVENT]: { lifts: isLiftedRow },
+};
+
+const namesWell = (type: LedgerRestriction["type"], payload: unknown): boolean =>
+  Object.entries(NAMED[type]).every(([name, is]) => {
+    const value = fieldOf(payload, name);
+    return value === undefined || (Array.isArray(value) && value.every(is));
+  });
+
 // What restrictAgain reads of each kind of change, the person it names being the entry's.
 const isRestriction = (value: unknown, personId: string): value is LedgerRestriction => {
   const type = fieldOf(value, "type");
@@ -75,21 +100,32 @@ const isRestriction = (value: unknown, personId: string): value is LedgerRestric
     return (
       isGround(fieldOf(payload, "ground")) &&
       categories &&
-      isRestrictions(fieldOf(payload, "restrictions"))
+      isRestrictions(fieldOf(payload, "restrictions")) &&
+      namesWell(type, payload)
     );
   }
   const grounds = fieldOf(payload, "grounds");
   const named = Array.isArray(grounds) && grounds.length > 0 && grounds.every(isGround);
   if (type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT) {
-    return named && categories && isTime(fieldOf(payload, "liftsAt"));
+    return named && categories && isTime(fieldOf(payload, "liftsAt")) && namesWell(type, payload);
   }
   return (
     type === PROCESSING_RESTRICTION_LIFTED_EVENT &&
     named &&
     categories &&
-    isRestrictions(fieldOf(payload, "restrictions"))
+    isRestrictions(fieldOf(payload, "restrictions")) &&
+    namesWell(type, payload)
   );
 };
+
+const withNamed = ({ type, payload }: LedgerRestriction): LedgerRestriction =>
+  ({
+    type,
+    payload: {
+      ...Object.fromEntries(Object.keys(NAMED[type]).map((name) => [name, []])),
+      ...payload,
+    },
+  }) as LedgerRestriction;
 
 const isVersion = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) > 0;
 
@@ -196,7 +232,7 @@ const lineOf = (line: string, number: number): LedgerLine => {
     reason: reason as ForgetLedgerEntry["reason"],
     categories,
     ...(fingerprints === undefined ? {} : { fingerprints }),
-    ...(restriction === undefined ? {} : { restriction }),
+    ...(restriction === undefined ? {} : { restriction: withNamed(restriction) }),
     ...(redaction === undefined ? {} : { redaction }),
     ...(disclosure === undefined ? {} : { disclosure }),
     ...(committed === undefined ? {} : { committed: false as const }),
