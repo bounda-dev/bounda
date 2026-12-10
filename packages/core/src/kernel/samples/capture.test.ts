@@ -38,6 +38,27 @@ const registry = stamped({
           },
           upcasts: { upcasts: [(payload: object) => payload] },
         },
+        remindCustomer: {
+          module: {
+            payload: ({ z, personal, person, notPersonal }: CommandPayloadArgs) =>
+              z.object({
+                customerId: notPersonal(z.string()),
+                contact: person(z.string()),
+                note: personal(z.string()).optional(),
+              }),
+            handler: () => [],
+          },
+        },
+        noteCustomer: {
+          module: {
+            payload: ({ z, personal, notPersonal }: CommandPayloadArgs) =>
+              z.object({
+                customerId: notPersonal(z.string()),
+                note: personal(z.string()).optional(),
+              }),
+            handler: () => [],
+          },
+        },
       },
       policies: {},
       processes: {
@@ -259,6 +280,42 @@ describe("captureStoredSamples", () => {
     expect(first?.aggregateId).not.toBe("c-1");
     expect(first?.payload).toEqual({ customerId: first?.aggregateId, greeting: "hi" });
     expect(first?.timestamp).toBe("2026-02-01T00:00:00.000Z");
+  });
+
+  it("stands in for the person a scheduled command's marks name, though it seals nothing", async () => {
+    const contact = "cus_4fGh7JkL9mNp2QrS";
+    const adapter = memory();
+    await (await adapter.createStorage()).scheduler.schedule({
+      dedupeKey: "unreadable",
+      command: { ...testCommand("c-3", null), type: "RemindCustomer" },
+      executeAt: new Date("2026-03-01T00:00:00.000Z"),
+      scheduledAt: new Date("2025-12-01T00:00:00.000Z"),
+      schemaVersion: 1,
+      context: testContext,
+    });
+    const { app } = await createTestApp({ registry, adapter });
+    try {
+      const { remindCustomer, noteCustomer } = app.commands;
+      if (remindCustomer === undefined || noteCustomer === undefined) throw new Error("no command");
+      await remindCustomer({ customerId: "c-1", contact }, { delay: "1h" });
+      await noteCustomer({ customerId: "c-2" }, { delay: "1h" });
+      const { scheduledCommands } = await app.captureStoredSamples();
+      const [unreadable, remind] = scheduledCommands.filter(
+        ({ type }) => type === "RemindCustomer",
+      );
+      const note = scheduledCommands.find(({ type }) => type === "NoteCustomer");
+      expect(remind?.aggregateId).toBe("c-1");
+      expect(remind?.payload).toEqual({
+        customerId: "c-1",
+        contact: expect.stringMatching(/^cus_[0-9A-Za-z]{16}$/),
+      });
+      expect(JSON.stringify(remind)).not.toContain(contact);
+      expect(note?.aggregateId).not.toBe("c-2");
+      expect(note?.payload).toEqual({ customerId: note?.aggregateId });
+      expect(unreadable).toMatchObject({ aggregateId: "c-3", payload: null });
+    } finally {
+      await app.stop();
+    }
   });
 
   it("keeps the scheduled commands scheduled earliest, whatever their keys and times to run", async () => {

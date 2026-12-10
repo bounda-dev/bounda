@@ -895,13 +895,14 @@ Retired types and the runtime's own events are left out, and so is metadata. The
 The file is meant to be committed, so capture removes what it can tell is personal, and no more:
 
 - Every sealed value becomes `null`, as it reads once its person is forgotten.
-- Every value exactly equal to an id of a person the record names (the event's `person`, a
-  scheduled command's `persons`) is replaced, wherever it stands as a whole value: in a payload, in
-  a state or as an aggregate id. A string id gets a stand-in of the same form, the same one across
-  the file: digits stay digits, letters keep their case, separators stay, a tag of one to eight
-  lowercase letters and `_` (`cus_`) stays when the rest is at least twelve letters and digits with
-  both cases, a cuid keeps its leading `c`, a UUID, ULID or hex id keeps its alphabet, a TypeID its
-  prefix and alphabet, and a UUID its version and variant. A number id becomes its ordinal.
+- Every value exactly equal to an id of a person the record names (the event's `person`; for a
+  scheduled command, whom it names by its `person` field or its aggregate id, as an event does, and
+  whoever its sealed fields belong to) is replaced, wherever it stands as a whole value: in a
+  payload, in a state or as an aggregate id. A string id gets a stand-in of the same form, the same
+  one across the file: digits stay digits, letters keep their case, separators stay, a tag of one to
+  eight lowercase letters and `_` (`cus_`) stays when the rest is at least twelve letters and digits
+  with both cases, a cuid keeps its leading `c`, a UUID, ULID or hex id keeps its alphabet, a TypeID
+  its prefix and alphabet, and a UUID its version and variant. A number id becomes its ordinal.
 - Everything else is kept as written: values in the clear, which you declared not personal, an id
   inside a longer string, and the id of a person the record does not name. If one is more than you
   want committed, [mark it personal](/guides/personal-data/#marking-a-field-later). Look over the
