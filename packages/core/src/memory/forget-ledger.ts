@@ -75,9 +75,13 @@ export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = ({
               }
             }
           }),
-        read: async ({ after, limit }) =>
+        read: async ({ after, personId, limit }) =>
           [...entries.values()]
-            .filter((entry) => after === undefined || byForgetLedgerOrder(entry, after) > 0)
+            .filter(
+              (entry) =>
+                (personId === undefined || entry.personId === personId) &&
+                (after === undefined || byForgetLedgerOrder(entry, after) > 0),
+            )
             .sort(byForgetLedgerOrder)
             .slice(0, limit)
             .map(({ landed: _, ...entry }) => entry),

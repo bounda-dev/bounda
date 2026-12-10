@@ -45,6 +45,17 @@ const orderIndexStatement = (table: string): string =>
 const landedIndexStatement = (table: string): string =>
   `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(`${table.slice(1, -1)}_landed_idx`)} ON ${table} ("tenant", "landed", "event_id")`;
 
+export interface ForgetLedgerPersonIndexStatementFunction {
+  (table: string): string;
+}
+
+/**
+ * The seventeenth version: an index by tenant and person, in the ledger's order, on the ledger's
+ * own `table`, quoted, which a read of one person's entries goes by.
+ */
+export const forgetLedgerPersonIndexStatement: ForgetLedgerPersonIndexStatementFunction = (table) =>
+  `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(`${table.slice(1, -1)}_person_idx`)} ON ${table} ("tenant", "person", "forgotten_at", "event_id")`;
+
 // What a mark raised before the ledger kept the time reads as raised at.
 const EPOCH = "1970-01-01T00:00:00.000Z";
 
@@ -124,6 +135,7 @@ export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table
   )`,
       orderIndexStatement(table),
       landedIndexStatement(table),
+      forgetLedgerPersonIndexStatement(table),
       marksTableStatement(
         forgetLedgerMarksTableFor(table),
         { name },
@@ -600,18 +612,23 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
         }
       });
     },
-    read: async ({ after, limit }) => {
+    read: async ({ after, personId, limit }) => {
       await prepared();
-      const rows =
-        after === undefined
-          ? await db.all(
-              `SELECT ${SELECTED} FROM ${table} WHERE "tenant" = ${p(1)} ORDER BY "forgotten_at", "event_id" LIMIT ${p(2)}`,
-              [tenant, limit],
-            )
-          : await db.all(
-              `SELECT ${SELECTED} FROM ${table} WHERE "tenant" = ${p(1)} AND ("forgotten_at", "event_id") > (${p(2)}, ${p(3)}) ORDER BY "forgotten_at", "event_id" LIMIT ${p(4)}`,
-              [tenant, after.forgottenAt, after.eventId, limit],
-            );
+      const params: unknown[] = [];
+      const bind = (value: unknown): string => p(params.push(value));
+      const where = [
+        `"tenant" = ${bind(tenant)}`,
+        ...(personId === undefined ? [] : [`"person" = ${bind(personId)}`]),
+        ...(after === undefined
+          ? []
+          : [
+              `("forgotten_at", "event_id") > (${bind(after.forgottenAt)}, ${bind(after.eventId)})`,
+            ]),
+      ];
+      const rows = await db.all(
+        `SELECT ${SELECTED} FROM ${table} WHERE ${where.join(" AND ")} ORDER BY "forgotten_at", "event_id" LIMIT ${bind(limit)}`,
+        params,
+      );
       return rows.map(entryOf);
     },
     readLanded: async ({ after, limit }) => {

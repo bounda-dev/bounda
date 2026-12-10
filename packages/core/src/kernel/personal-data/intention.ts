@@ -225,6 +225,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
         for (let after: ForgetLedgerPosition | undefined; ; ) {
           const page = await ledger.read({
             ...(after === undefined ? {} : { after }),
+            personId,
             limit: ASKED_PAGE,
           });
           for (const read of page) {

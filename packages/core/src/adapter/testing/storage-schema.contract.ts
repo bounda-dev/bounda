@@ -80,7 +80,7 @@ const LATEST = [
 ];
 
 const CHECKPOINTS_LATEST = 6;
-const FORGET_LEDGER_LATEST = 16;
+const FORGET_LEDGER_LATEST = 17;
 
 // PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
@@ -1608,6 +1608,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         { scope: "forget-ledger", version: 14 },
         { scope: "forget-ledger", version: 15 },
         { scope: "forget-ledger", version: 16 },
+        { scope: "forget-ledger", version: 17 },
       ]);
     });
 

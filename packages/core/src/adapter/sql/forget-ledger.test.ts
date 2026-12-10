@@ -12,6 +12,7 @@ import {
   forgetLedgerLandedStatements,
   forgetLedgerLatestSchema,
   forgetLedgerMarkTimeStatement,
+  forgetLedgerPersonIndexStatement,
   forgetLedgerReachedStatement,
   forgetLedgerReasonStatements,
   forgetLedgerRedactionStatement,
@@ -117,6 +118,14 @@ describe("the SQL forget ledger", () => {
     expect(index).toBe(
       `CREATE INDEX IF NOT EXISTS "t_forget_ledger_order_idx" ON "t_forget_ledger" ("tenant", "forgotten_at", "event_id")`,
     );
+  });
+
+  it("indexes the entries by tenant and person in the ledger's order, in the seventeenth version and the latest", () => {
+    const index = `CREATE INDEX IF NOT EXISTS "t_forget_ledger_person_idx" ON "t_forget_ledger" ("tenant", "person", "forgotten_at", "event_id")`;
+    expect(forgetLedgerPersonIndexStatement(`"t_forget_ledger"`)).toBe(index);
+    for (const dialect of [postgresqlDialect, sqliteDialect]) {
+      expect(forgetLedgerLatestSchema(`"t_forget_ledger"`, dialect).statements).toContain(index);
+    }
   });
 
   it("keeps every value of a mark with each time, the times by code unit and the key named on PostgreSQL", () => {

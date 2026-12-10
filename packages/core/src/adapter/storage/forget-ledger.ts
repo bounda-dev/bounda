@@ -173,6 +173,12 @@ export interface ReadForgetLedgerArgs {
    * Read the entries past this position; from the first when omitted.
    */
   readonly after?: ForgetLedgerPosition;
+  /**
+   * Read only the entries whose `personId` is this, in the same order past `after`; every
+   * person's when omitted. The runtime keeps only that person's of what the read hands out, so a
+   * ledger that ignores it is still correct, but is read whole where a part would do.
+   */
+  readonly personId?: string;
   readonly limit: number;
 }
 
