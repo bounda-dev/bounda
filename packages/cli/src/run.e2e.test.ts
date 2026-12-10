@@ -219,6 +219,22 @@ describe("bounda binary end to end", () => {
     });
   }, 60_000);
 
+  it("says a Cloudflare project's samples are captured from a Worker, since a terminal opens no Durable Object", async () => {
+    const captured = run(
+      process.execPath,
+      [join(repoRoot, "packages/cli/src/cli.ts"), "samples", "capture"],
+      {
+        cwd: join(repoRoot, "packages/cli/src/fixtures/cloudflare-project"),
+        env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      },
+    );
+    await expect(captured).rejects.toMatchObject({
+      code: 2,
+      stderr:
+        "error: The storage is opened only by its host, as a Durable Object's is: capture its samples from a Worker with captureStoredSamples from @bounda-dev/cloudflare\n",
+    });
+  }, 60_000);
+
   it("refuses the record of a Cloudflare project the app would refuse to start", async () => {
     const refused = run(
       process.execPath,

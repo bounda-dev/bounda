@@ -548,7 +548,9 @@ of an app wherever it runs: the same `commands` and `queries` as `app.commands` 
 stream of the export's parts, one JSON per line, read on the object a page at a time as the Worker
 reads them, and stopped when the Worker stops reading, so a person's long history, or a whole
 tenant, never has to fit in one RPC answer. `bounda status` runs where Node can open the store, so a Durable Object's is read
-through `status()`, from an admin route of the Worker, say. A part the object cannot read comes
+through `status()`, from an admin route of the Worker, say, and `bounda samples capture` likewise
+through `captureStoredSamples(stub)`, as [guarding what the store
+holds](/guides/changing-events/#on-cloudflare) shows. A part the object cannot read comes
 back marked `{ unreadable: true }` rather than failing the call, as on any host
 ([observability](/reference/observability/)): check `unreadableParts(status)` before answering it
 as complete.

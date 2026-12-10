@@ -4,6 +4,7 @@ import {
   type AppStatus,
   type BoundaApp,
   type BoundaClient,
+  type CaptureStoredSamplesOptions,
   type Clock,
   ConfigurationError,
   type Consistency,
@@ -38,6 +39,7 @@ import {
   type StoredDispatch,
   type StoredEvent,
   type SubscriberFailure,
+  serializeStoredSamples,
   systemClock,
   type TenantForgottenResult,
   type TenantFrozenResult,
@@ -253,6 +255,13 @@ export interface BoundaObjectMethods {
    * Retires the older versions of the tenant's key, as `BoundaClient.retireTenantKeys` does.
    */
   retireTenantKeys(actor?: string): Promise<RpcOutcome<readonly string[]>>;
+  /**
+   * Captures redacted samples of what the object's store holds, as
+   * `BoundaApp.captureStoredSamples` does, and answers the text of the samples file
+   * `bounda samples capture` writes, for `checkStoredSamples`. Call it through
+   * `captureStoredSamples(stub)`, from an operator's route of your own Worker.
+   */
+  captureStoredSamples(options?: CaptureStoredSamplesOptions): Promise<RpcOutcome<string>>;
   /**
    * Runs the next slice of every paused rebuild, then policies, processes, due scheduled commands
    * and retries, in bounded slices, and arms the next alarm. Called by the platform.
@@ -703,6 +712,12 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
 
     retireTenantKeys(actor?: string): Promise<RpcOutcome<readonly string[]>> {
       return settle(async () => (await this.#as(actor)).retireTenantKeys());
+    }
+
+    captureStoredSamples(options?: CaptureStoredSamplesOptions): Promise<RpcOutcome<string>> {
+      return settle(async () =>
+        serializeStoredSamples(await this.#ready().captureStoredSamples(options)),
+      );
     }
 
     override async alarm(): Promise<void> {

@@ -1241,8 +1241,10 @@ captured 14 samples of 6 types into /app/stored-samples.json
 | `--per-version <n>` | Samples of distinct shapes kept per type and schema version, a whole number of 1 or more; 5 without it |
 | `--root`, `--config`, `--registry`, `--error-text`, `--tenant` | As for `bounda rebuild` |
 
-It captures one tenant's store, as [which tenant](#which-tenant) says. Capturing from a Durable
-Object's store is not supported yet: the command cannot open it. Exit codes: `0` done, `1` bad
+It captures one tenant's store, as [which tenant](#which-tenant) says. It cannot open a Durable
+Object's store and exits with `2` there, saying so: the object captures its own, through
+`captureStoredSamples` from a Worker, as [on
+Cloudflare](/guides/changing-events/#on-cloudflare) says. Exit codes: `0` done, `1` bad
 arguments, `2` the project could not be loaded, the app refused to start, the store could not be
 read or the file written.
 
