@@ -1132,8 +1132,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         : createCommittedCopies({ ledger: ledgerStore, keepForMs, clock, logger });
     // Every event this instance commits is the newest the watch knows of until it reads another.
     // What it commits of a forgetting, a restriction or a redaction marks its intention in the
-    // ledger committed as soon as the commit returns, ahead of the stream's copy; what the ledger
-    // does not take then is appended again before each look for a restore, and at stop.
+    // ledger committed as soon as the commit returns, ahead of the stream's copy, and a lift or
+    // its announcement, which wrote none, is written there then; what the ledger does not take
+    // then is appended again before each look for a restore, and at stop.
     const committed = async (events: readonly StoredEvent[]): Promise<void> => {
       for (const event of events) restores.saw(event);
       await copies?.copy(events);

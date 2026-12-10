@@ -2517,18 +2517,29 @@ each of the three by the runtime (article 19). They are typed
 
 ### Restrictions and restores
 
-Every change of a person's restrictions is in the [forget ledger](#backups) before it commits, as a
-forgetting is: a restore of a copy taken before a restriction restricts the person
-again, and one taken before a lift lifts them again, each change with its id and time, in order.
-A change the ledger holds whose commit never happened is committed by the next reconciliation,
-unless a later change of the person's restrictions is in the store, or it would no longer change
-them: a restriction that adds nothing and calls off no announced lift, a lift or an announcement
-with nothing left to lift. That is the change another one overtook, whose caller was answered that
-nothing changed, so it restricts, narrows or lifts nothing later. A restriction committed so calls
-off every lift announced on its ground by then, one announced after it was asked included: in
-doubt the person stays restricted. Two announcements of a ground and category of which neither saw
-the other, one of them committed so, both stand: the lift comes when the later of the two says, of
-what both named.
+A restriction is in the [forget ledger](#backups) before it commits, as a forgetting is, under the
+id and time its event will have, by the clock of the instance that was asked. It commits as it was
+asked, whatever commits meanwhile: it stands beside a restriction of the same ground another
+instance committed first, and calls off, with the lifts it found announced on its ground, those
+announced by the time it commits. One whose commit never happened, its process stopped in between,
+is committed by the next reconciliation the same way. A restriction that would add nothing and
+call off no announced lift writes nothing to the ledger.
+
+A lift and its announcement write nothing to the ledger before they commit: the ledger reads them
+once committed. One whose commit never happened is not made again, after a stop or on a restored
+copy: in doubt the person stays restricted, and whoever asked, left without an answer, asks again.
+Before it lifts or announces anything, `unrestrict` commits the restrictions of the person the
+ledger still holds asked, and so does the worker's lift of an announcement come due. They count
+from then: a lift takes them with the rest, an announcement names them, and one on the ground of a
+lift come due calls it off. A ledger that cannot be read fails `unrestrict` with
+`ForgetLedgerUnavailableError`, and the lift come due is retried as any scheduled command that
+fails is. A `restrict` whose restriction a lift committed so and took, or announced the lift of,
+before it could commit it itself asks it again, under a new id: adding wins.
+
+A restore of a copy taken before a restriction restricts the person again, and one taken before a
+lift the ledger read lifts again the restrictions that lift named and no other, each change with
+its id and time. Two announcements of a ground and category of which neither saw the other, as
+after a restore, both stand: the lift comes when the later of the two says, of what both named.
 
 ### From the command line
 

@@ -1,0 +1,9 @@
+---
+"@bounda-dev/core": minor
+---
+
+A `restrict` commits as it was asked, and a lift writes nothing to the forget ledger before it commits. `restrict` writes its intention under the id and time its event will have, by the clock of the instance that was asked, and commits it whatever commits meanwhile: beside a restriction of the same ground another instance committed first, calling off the lifts announced on its ground by the time it commits. It is no longer planned again when another change overtakes it, nor dated after the person's last change, and it leaves no intention behind for the reconciliation to tell from one whose process stopped: the reconciliation commits every restriction the ledger holds whose event the store lacks, as it was asked. `ProcessingRestricted` says in `restrictions` what the person holds once its own rows are added, each ground since its oldest.
+
+`unrestrict`, and the worker's lift of an announcement come due, are planned in the transaction that commits them and reach the ledger once committed. One whose commit never happened is not made again, after a stop or on a restored copy, so in doubt the person stays restricted; the reconciliation used to commit such a lift once it was a minute old. Before they plan, they commit the restrictions of the person the ledger still holds asked, which a lift then takes with the rest, an announcement names, and of which one on the ground of a lift come due calls it off. A `restrict` whose restriction was committed so and taken, or its lift announced, before it could commit it itself asks it again under a new id. `unrestrict` now reads the ledger: one that cannot be read fails it with `ForgetLedgerUnavailableError`.
+
+On a restored copy, a lift committed again takes the restrictions it names and no other, where it used to leave the restrictions its event said: a restriction made since, asked on a clock behind the lift's, stays.

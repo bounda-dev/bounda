@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import type {
+  ForgetLedger,
+  ForgetLedgerEntry,
+  ReadForgetLedgerArgs,
+} from "../../adapter/storage/forget-ledger.ts";
 import { testPersonalKey } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import {
@@ -9,12 +13,15 @@ import {
 } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
-import { PROCESSING_RESTRICTED_EVENT } from "../../modules/bounda-events.ts";
+import {
+  PROCESSING_RESTRICTED_EVENT,
+  PROCESSING_RESTRICTION_LIFTED_EVENT,
+} from "../../modules/bounda-events.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import { createRecordingLogger, unrecordedCategories } from "../test-support.ts";
 import type { ForgetScope } from "./forget.ts";
 import { type BoundedForgetLedger, boundForgetLedger } from "./forget-ledger.ts";
-import { createForgetIntentions } from "./intention.ts";
+import { ASKED_PAGE, createForgetIntentions } from "./intention.ts";
 
 const NOW = new Date("2026-03-01T00:00:00.000Z");
 
@@ -33,11 +40,14 @@ const setUp = async ({ ledger }: { readonly ledger: BoundedForgetLedger | null }
   return { storage, intentions, logs };
 };
 
-const recordingLedger = (append: (entries: readonly ForgetLedgerEntry[]) => Promise<void>) =>
+const recordingLedger = (
+  append: (entries: readonly ForgetLedgerEntry[]) => Promise<void>,
+  read: ForgetLedger["read"] = async () => [],
+) =>
   boundForgetLedger({
     ledger: {
       append,
-      read: async () => [],
+      read,
       readLanded: async () => [],
       readMark: async () => [],
       raiseMark: async () => undefined,
@@ -487,5 +497,130 @@ describe("the intentions of forgetting", () => {
       failing.intentions.disclose([disclosure], NOW.toISOString()),
     ).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
     expect(failing.logs).toEqual([]);
+  });
+});
+
+// A restriction of the person as the ledger holds it asked.
+const asked = (
+  personId: string,
+  eventId: string,
+  forgottenAt = NOW.toISOString(),
+): ForgetLedgerEntry => ({
+  personId,
+  categories: null,
+  eventId,
+  forgottenAt,
+  reason: "requested",
+  committed: false,
+  restriction: {
+    type: PROCESSING_RESTRICTED_EVENT,
+    payload: { personId, ground: "legal-claims", categories: null, callsOff: [], restrictions: [] },
+  },
+});
+
+// A ledger that holds the entries, read a page at a time from after the position asked.
+const holding = (entries: readonly ForgetLedgerEntry[]) => {
+  const reads: ReadForgetLedgerArgs[] = [];
+  const ledger = recordingLedger(
+    async () => undefined,
+    async (args) => {
+      reads.push(args);
+      const from =
+        args.after === undefined
+          ? 0
+          : entries.findIndex(({ eventId }) => eventId === args.after?.eventId) + 1;
+      return entries.slice(from, from + args.limit);
+    },
+  );
+  return { ledger, reads };
+};
+
+describe("the restrictions the ledger holds asked", () => {
+  it("are none without a ledger", async () => {
+    const { intentions } = await setUp({ ledger: null });
+    expect(await intentions.asked("c-1")).toEqual([]);
+  });
+
+  it("are those of the person it holds as intentions: none it read committed, none of another person, no lift and no forgetting", async () => {
+    const restriction = asked("c-1", "e-1");
+    const lifted: ForgetLedgerEntry = {
+      ...asked("c-1", "e-4"),
+      restriction: {
+        type: PROCESSING_RESTRICTION_LIFTED_EVENT,
+        payload: {
+          personId: "c-1",
+          grounds: ["legal-claims"],
+          categories: null,
+          lifts: [],
+          restrictions: [],
+        },
+      },
+    };
+    const { committed: _, ...committed } = asked("c-1", "e-2");
+    const { restriction: __, ...forgetting } = asked("c-1", "e-5");
+    const { ledger, reads } = holding([
+      restriction,
+      committed,
+      asked("c-2", "e-3"),
+      lifted,
+      forgetting,
+    ]);
+    const { intentions } = await setUp({ ledger });
+    expect(await intentions.asked("c-1")).toEqual([restriction]);
+    expect(reads).toEqual([{ limit: ASKED_PAGE }]);
+  });
+
+  it("are read a page at a time, each from the last entry of the one before, until one comes short", async () => {
+    const full = Array.from({ length: ASKED_PAGE }, (_, index) => asked("c-2", `e-${index}`));
+    const [first, last] = [asked("c-1", "first", "2026-03-01T00:00:01.000Z"), asked("c-1", "last")];
+    const pages = holding([...full.slice(1), first, last]);
+    expect(await (await setUp({ ledger: pages.ledger })).intentions.asked("c-1")).toEqual([
+      first,
+      last,
+    ]);
+    expect(pages.reads).toEqual([
+      { limit: ASKED_PAGE },
+      { after: { forgottenAt: first.forgottenAt, eventId: "first" }, limit: ASKED_PAGE },
+    ]);
+    // A page that comes full is not the last, though nothing follows it.
+    const exact = holding([...full.slice(1), first]);
+    expect(await (await setUp({ ledger: exact.ledger })).intentions.asked("c-1")).toEqual([first]);
+    expect(exact.reads).toHaveLength(2);
+  });
+
+  it("hold once, under its own id and time, a restriction that a record of its application names too", async () => {
+    const restriction = asked("c-1", "e-1");
+    const record: ForgetLedgerEntry = {
+      ...asked("c-1", "again-1", "2026-03-02T00:00:00.000Z"),
+      appliedAgain: { eventId: "e-1", forgottenAt: restriction.forgottenAt },
+    };
+    const carried: ForgetLedgerEntry = {
+      ...asked("c-1", "again-2", "2026-03-02T00:00:00.000Z"),
+      appliedAgain: { eventId: "e-9", forgottenAt: restriction.forgottenAt },
+    };
+    const { intentions } = await setUp({ ledger: holding([restriction, record, carried]).ledger });
+    expect(await intentions.asked("c-1")).toEqual([
+      restriction,
+      { ...restriction, eventId: "e-9" },
+    ]);
+  });
+
+  it("reject with ForgetLedgerUnavailableError when the ledger cannot be read, and with the fence's error when its fence refuses", async () => {
+    const failing = (error: Error) =>
+      setUp({
+        ledger: recordingLedger(
+          async () => undefined,
+          async () => {
+            throw error;
+          },
+        ),
+      });
+    const down = new Error("down");
+    await expect((await failing(down)).intentions.asked("c-1")).rejects.toMatchObject({
+      name: "ForgetLedgerUnavailableError",
+      cause: down,
+    });
+    const frozen = new TenantFrozenError("acme", "2026-03-01T00:00:00.000Z");
+    await expect((await failing(frozen)).intentions.asked("c-1")).rejects.toBe(frozen);
   });
 });

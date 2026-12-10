@@ -1,7 +1,9 @@
 import type {
   ForgetLedgerEntry,
+  ForgetLedgerPosition,
   LedgerDisclosure,
   LedgerReached,
+  LedgerRestriction,
 } from "../../adapter/storage/forget-ledger.ts";
 import type {
   HeldPersonalKey,
@@ -12,8 +14,12 @@ import type { Clock } from "../../contracts/clock.ts";
 import { ForgetLedgerUnavailableError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
-import type { PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
+import {
+  type PersonalDataForgottenReason,
+  PROCESSING_RESTRICTED_EVENT,
+} from "../../modules/bounda-events.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
+import { appliedEntryOf } from "./applied-record.ts";
 import type { ForgetScope } from "./forget.ts";
 import type { BoundedForgetLedger } from "./forget-ledger.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
@@ -39,6 +45,14 @@ export interface ForgetIntention {
   readonly fingerprints?: readonly string[] | undefined;
 }
 
+// A restriction as it was asked, under the id and time its event has once it commits.
+export interface AskedRestriction extends ForgetLedgerEntry {
+  readonly restriction: Extract<LedgerRestriction, { type: typeof PROCESSING_RESTRICTED_EVENT }>;
+}
+
+// How many entries `asked` reads of the ledger at once.
+export const ASKED_PAGE = 1_000;
+
 export interface IntendArgs {
   readonly personId: string;
   readonly reason: PersonalDataForgottenReason;
@@ -62,6 +76,13 @@ export interface ForgetIntentions {
    * it with the fence's error.
    */
   record(entry: ForgetLedgerEntry): Promise<void>;
+  /**
+   * The restrictions of the person the ledger holds as intentions, whose commit it never read:
+   * what a lift commits before it plans, so it lifts them with the rest. None without a ledger. A
+   * ledger that cannot be read rejects with `ForgetLedgerUnavailableError`, and one whose fence
+   * refuses the read with the fence's error.
+   */
+  asked(personId: string): Promise<readonly AskedRestriction[]>;
   /**
    * Records each disclosure in the ledger, under an id derived from what tells it apart, so
    * recording it again changes nothing. A ledger that does not take them rejects with
@@ -197,6 +218,35 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
       return { eventId, forgottenAt, reason, fingerprints };
     },
     record,
+    asked: async (personId) => {
+      if (ledger === null) return [];
+      const asked = new Map<string, AskedRestriction>();
+      try {
+        for (let after: ForgetLedgerPosition | undefined; ; ) {
+          const page = await ledger.read({
+            ...(after === undefined ? {} : { after }),
+            limit: ASKED_PAGE,
+          });
+          for (const read of page) {
+            // A copy carried of one, or the record of one applied by hand, stands for it.
+            const entry = appliedEntryOf(read);
+            if (
+              entry.personId === personId &&
+              entry.committed === false &&
+              entry.restriction?.type === PROCESSING_RESTRICTED_EVENT
+            ) {
+              asked.set(entry.eventId, entry as AskedRestriction);
+            }
+          }
+          const last = page.at(-1);
+          if (last === undefined || page.length < ASKED_PAGE) return [...asked.values()];
+          after = { forgottenAt: last.forgottenAt, eventId: last.eventId };
+        }
+      } catch (error) {
+        if (isFenceError(error)) throw error;
+        throw new ForgetLedgerUnavailableError(error);
+      }
+    },
     disclose: (disclosures, at) =>
       append(async () =>
         disclosures.map(({ person, ...disclosure }) => ({

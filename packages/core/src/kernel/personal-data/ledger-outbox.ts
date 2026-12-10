@@ -83,7 +83,8 @@ export interface RestrictionEntryFunction {
 }
 
 /**
- * The entry of a change of restrictions, as its intention wrote it.
+ * The entry of a change of restrictions its event records: all the ledger holds of a lift or its
+ * announcement, which write none before they commit.
  */
 export const restrictionEntry: RestrictionEntryFunction = (event) => ({
   personId: event.aggregateId,

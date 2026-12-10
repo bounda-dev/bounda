@@ -4,7 +4,9 @@ import type { Storage } from "../../adapter/adapter.ts";
 import type { NamedRestriction } from "../../adapter/storage/person-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import type { StoredDispatch } from "../../contracts/command.ts";
 import { ScheduledClaimLostError, ValidationError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -15,15 +17,19 @@ import type {
   UnrestrictOptions,
 } from "../../modules/personal-data.ts";
 import { buildPersonalCategories } from "./categories.ts";
+import type { AskedRestriction } from "./intention.ts";
+import { restrictionEntry } from "./ledger-outbox.ts";
 import {
   LIFT_RESTRICTION_COMMAND,
   type LiftRestrictionPayload,
   liftAnnounced,
   liftRestrictionKey,
+  processingRestrictionsOf,
   restrictAgain,
   restrictProcessing,
   unrestrictProcessing,
 } from "./restriction.ts";
+import { restrictionCells } from "./restriction-cells.ts";
 import {
   type AnnouncedLift,
   liftsAnnounced,
@@ -327,17 +333,56 @@ const categories = buildPersonalCategories({
 
 type LedgerEntry = Parameters<typeof restrictAgain>[0]["entry"];
 
-// An instance of the app on `storage`, with its own ids and its own clock, `ahead` of the others'.
-const instanceOf = (storage: Storage, name: string, ahead = 0) => {
+// What a change was asked: a lift at once without a notice, and one come due as the scheduler held
+// it.
+type Asked =
+  | {
+      readonly kind: "restrict";
+      readonly ground: RestrictionGround;
+      readonly categories: readonly string[] | null;
+    }
+  | {
+      readonly kind: "lift";
+      readonly ground: RestrictionGround | null;
+      readonly categories: readonly string[] | null;
+      readonly notice: number | null;
+    }
+  | { readonly kind: "due"; readonly payload: LiftRestrictionPayload };
+
+interface Answer {
+  readonly asked: Asked;
+  // The event it answered with, `null` when it answered that nothing changed.
+  readonly eventId: string | null;
+  // How many changes the person's stream held when it answered.
+  readonly after: number;
+}
+
+// An instance of the app on `storage`, with its own ids and its own clock, `ahead` of the others',
+// which writes the restrictions it is asked to `ledger`, where every instance's lift reads them,
+// and what it answers to `answers`.
+const instanceOf = (
+  storage: Storage,
+  name: string,
+  ahead = 0,
+  ledger: LedgerEntry[] = [],
+  answers: Answer[] = [],
+) => {
   const clock = createFixedClock(new Date(START.getTime() + ahead));
   let meanwhile: (() => Promise<unknown>) | undefined;
-  let dying = false;
+  let dying: number | null = null;
   const recorded: LedgerEntry[] = [];
+  const between = async (): Promise<void> => {
+    const run = meanwhile;
+    meanwhile = undefined;
+    await run?.();
+  };
   const live: Storage = {
     ...storage,
     transact: (work) => {
-      if (!dying) return storage.transact(work);
-      dying = false;
+      if (dying === null) return storage.transact(work);
+      dying -= 1;
+      if (dying >= 0) return storage.transact(work);
+      dying = null;
       return Promise.reject(new Error(DIED));
     },
   };
@@ -351,35 +396,63 @@ const instanceOf = (storage: Storage, name: string, ahead = 0) => {
     intentions: {
       record: async (entry: unknown) => {
         recorded.push(entry as LedgerEntry);
-        const run = meanwhile;
-        meanwhile = undefined;
-        await run?.();
+        ledger.push({ ...(entry as LedgerEntry), committed: false });
+        await between();
+      },
+      asked: async (personId: string) => {
+        const asked = ledger.filter((entry) => entry.personId === personId) as AskedRestriction[];
+        await between();
+        return asked;
       },
     },
     portOf: (port: string) => port,
+  };
+  const answering = async (
+    asked: Asked,
+    made: Promise<StoredDispatch>,
+  ): Promise<StoredDispatch> => {
+    const answer = await made;
+    const [eventId = null] = answer.eventIds;
+    answers.push({ asked, eventId, after: (await eventsOf(storage)).length });
+    return answer;
   };
   return {
     clock,
     // The entries it wrote to the ledger, each before its transaction.
     recorded,
-    restrict: (options: RestrictOptions) => restrictProcessing({ ...base, categories, options }),
+    restrict: (options: RestrictOptions) =>
+      answering(
+        { kind: "restrict", ground: options.ground, categories: options.categories ?? null },
+        restrictProcessing({ ...base, categories, options }),
+      ),
     unrestrict: (options: UnrestrictOptions) =>
-      unrestrictProcessing({ ...base, categories, options }),
+      answering(
+        {
+          kind: "lift",
+          ground: options.ground ?? null,
+          categories: options.categories ?? null,
+          notice:
+            options.notice === "given" ? null : Number.parseInt(String(options.notice), 10) * DAY,
+        },
+        unrestrictProcessing({ ...base, categories, options }),
+      ),
     // The worker's run of a lift come due, which it had claimed.
-    lift: ({ command, context }: ScheduledCommand) =>
-      liftAnnounced({ ...base, payload: command.payload as LiftRestrictionPayload, context }),
-    // What runs once its next change wrote its intention, before its transaction: what another
-    // instance commits between the two.
+    lift: ({ command, context }: ScheduledCommand) => {
+      const payload = command.payload as LiftRestrictionPayload;
+      return answering({ kind: "due", payload }, liftAnnounced({ ...base, payload, context }));
+    },
+    // What runs once its next restriction wrote its intention, or its next lift read those asked,
+    // before its transaction: what another instance commits between the two.
     meanwhile: (run: () => Promise<unknown>): void => {
       meanwhile = run;
     },
-    // Its process stops before its next transaction.
-    dies: (): void => {
-      dying = true;
+    // Its process stops at its next transaction, or once it made so many more.
+    dies: (after = 0): void => {
+      dying = after;
     },
     settle: (): void => {
       meanwhile = undefined;
-      dying = false;
+      dying = null;
     },
   };
 };
@@ -421,6 +494,25 @@ const again = (storage: Storage, { clock }: Instance, entry: LedgerEntry) =>
     portOf: (port) => port,
   });
 
+// The ledger as its reconciliation reads it, in its order: every restriction asked, as its
+// intention wrote it, read committed where the stream holds its event, and every other change the
+// stream holds, as the ledger read it committed.
+const ledgerOf = (
+  asked: readonly LedgerEntry[],
+  events: readonly StoredEvent[],
+): readonly LedgerEntry[] =>
+  [
+    ...asked.map(
+      ({ committed: _, ...entry }): LedgerEntry =>
+        events.some(({ id }) => id === entry.eventId) ? entry : { ...entry, committed: false },
+    ),
+    ...events
+      .filter(({ id }) => !asked.some(({ eventId }) => eventId === id))
+      .map((event) => restrictionEntry(event) as LedgerEntry),
+  ].sort(
+    (a, b) => a.forgottenAt.localeCompare(b.forgottenAt) || a.eventId.localeCompare(b.eventId),
+  );
+
 const inOrder = <Item>(items: readonly Item[]): readonly Item[] =>
   [...items].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 
@@ -447,6 +539,24 @@ const liftsOf = async (storage: Storage) =>
 
 const eventsOf = async (storage: Storage) =>
   (await storage.eventStore.load({ aggregateType: BOUNDA_AGGREGATE, aggregateId: PERSON })).events;
+
+type Cells = readonly Pick<NamedRestriction, "ground" | "category">[];
+
+const cellsOf = async (storage: Storage): Promise<Cells> =>
+  inOrder(
+    restrictionCells(await storage.persons.restrictions(PERSON)).map(({ ground, category }) => ({
+      ground,
+      category,
+    })),
+  );
+
+// Whether the person is restricted on every ground and category of `answered`.
+const noLessThan = (held: Cells, answered: Cells): boolean =>
+  answered.every(({ ground, category }) =>
+    held.some(
+      (cell) => cell.ground === ground && (cell.category === null || cell.category === category),
+    ),
+  );
 
 // The lifts the scheduler is to hold, by the changes read.
 const liftsSaidBy = (changes: Changes) =>
@@ -479,6 +589,135 @@ const holdsWhatItsStreamSays = async (storage: Storage): Promise<void> => {
   }
 };
 
+const announcementsOf = (lifts: readonly AnnouncedLift[]): readonly string[] =>
+  [...new Set(lifts.map(({ announcement }) => announcement))].sort();
+
+// The change a command makes of what those before it left, made alone after them, `null` when it
+// finds nothing to lift. A restriction adds its rows whatever it finds.
+const madeAfter = (
+  before: Changes,
+  asked: Asked,
+  id: string,
+  timestamp: string,
+): Changes[number] | null => {
+  const { rows, announced: standing } = restrictionsAfter(before);
+  if (asked.kind === "restrict") {
+    const callsOff = announcementsOf(standing.filter(({ ground }) => ground === asked.ground));
+    return restricted(id, asked.ground, asked.categories, callsOff, timestamp);
+  }
+  if (asked.kind === "due") {
+    const { announcement, ground, categories } = asked.payload;
+    const due = scheduledLifts(standing).find(
+      (lift) =>
+        lift.announcement === announcement &&
+        lift.ground === ground &&
+        lift.category === (categories?.[0] ?? null),
+    );
+    return due === undefined ? null : lifted(id, due.lifts);
+  }
+  const on = rows.filter(({ ground }) => asked.ground === null || ground === asked.ground);
+  if (asked.categories !== null && on.some(({ category }) => category === null)) return null;
+  const lifts = on
+    .filter(({ category }) => asked.categories?.some((name) => name === category) ?? true)
+    .map(({ by, ground, category }) => ({ by, ground, category }));
+  if (lifts.length === 0) return null;
+  if (asked.notice === null) return lifted(id, lifts);
+  const grounds = new Set(lifts.map(({ ground }) => ground));
+  const cells: readonly (string | null)[] = asked.categories ?? [null];
+  return announced(
+    id,
+    lifts,
+    asked.categories,
+    new Date(Date.parse(timestamp) + asked.notice).toISOString(),
+    announcementsOf(
+      standing.filter(({ ground, category }) => grounds.has(ground) && cells.includes(category)),
+    ),
+  );
+};
+
+// Whether a command made alone after the changes finds nothing to change: a restriction, that the
+// person's cover its ground and categories and no lift is announced of the ground.
+const changesNothingAfter = (before: Changes, asked: Asked): boolean => {
+  if (asked.kind !== "restrict") return madeAfter(before, asked, "none", at(0)) === null;
+  const { rows, announced: standing } = restrictionsAfter(before);
+  const on = rows.filter(({ ground }) => ground === asked.ground);
+  return (
+    !standing.some(({ ground }) => ground === asked.ground) &&
+    (on.some(({ category }) => category === null) ||
+      (asked.categories?.every((name) => on.some(({ category }) => category === name)) ?? false))
+  );
+};
+
+interface Named {
+  readonly ground?: RestrictionGround;
+  readonly categories?: readonly string[] | null;
+  readonly callsOff?: readonly string[];
+  readonly lifts?: readonly NamedRestriction[];
+  readonly replaces?: readonly string[];
+  readonly liftsAt?: string;
+  readonly restrictions?: unknown;
+}
+
+// What the instances answered and left is a serial history of their changes: every event of the
+// stream names, and says it leaves, what its command finds made alone after those before it, a
+// change answered with no event found nothing to change when it answered, a restriction answered
+// held every row it made then, and the rows and the scheduler are what those changes leave.
+const isASerialHistory = async (storage: Storage, answers: readonly Answer[]): Promise<void> => {
+  const serial: Changes[number][] = [];
+  for (const { id, type, timestamp, payload } of await eventsOf(storage)) {
+    const said = payload as Named;
+    const asked =
+      type === "ProcessingRestricted"
+        ? ({ kind: "restrict", ground: said.ground, categories: said.categories } as Asked)
+        : answers.find(({ eventId }) => eventId === id)?.asked;
+    const made = madeAfter(serial, asked as Asked, id, timestamp);
+    expect({ id, type: made?.type }).toEqual({ id, type });
+    const names = (made as Changes[number]).payload as Named;
+    if (type === "ProcessingRestricted") {
+      // With those that stand on its ground, it may name some it found when it was asked.
+      expect(said.callsOff).toEqual(expect.arrayContaining([...(names.callsOff ?? [])]));
+      expect(serial.map((change) => change.id)).toEqual(
+        expect.arrayContaining([...(said.callsOff ?? [])]),
+      );
+    } else {
+      expect({ ...said, lifts: inOrder(said.lifts ?? []) }).toMatchObject({
+        lifts: inOrder(names.lifts ?? []),
+        ...(names.replaces === undefined
+          ? {}
+          : { replaces: names.replaces, liftsAt: names.liftsAt }),
+      });
+    }
+    serial.push(made as Changes[number]);
+    if (said.restrictions !== undefined) {
+      expect(said.restrictions).toEqual(processingRestrictionsOf(restrictionsAfter(serial).rows));
+    }
+  }
+  for (const { asked, eventId, after } of answers) {
+    const before = serial.slice(0, after);
+    if (eventId === null)
+      expect({ asked, nothing: changesNothingAfter(before, asked) }).toEqual({
+        asked,
+        nothing: true,
+      });
+    else if (asked.kind === "restrict") {
+      expect(restrictionsAfter(before).rows.filter(({ by }) => by === eventId)).toHaveLength(
+        (asked.categories ?? [null]).length,
+      );
+    } else expect(before.map(({ id }) => id)).toContain(eventId);
+  }
+  expect(await rowsOf(storage)).toEqual(
+    inOrder(
+      restrictionsAfter(serial).rows.map(({ ground, category, by, since }) => ({
+        ground,
+        category,
+        by,
+        since,
+      })),
+    ),
+  );
+  expect(await liftsOf(storage)).toEqual(liftsSaidBy(serial));
+};
+
 type Change =
   | {
       readonly kind: "restrict";
@@ -497,10 +736,11 @@ type Change =
 interface Step {
   readonly instance: 0 | 1;
   readonly change: Change;
-  // Whether it commits, its process stops before its commit, or the other instance commits `other`
-  // between its intention and its transaction or, for a lift come due, between its commit and the
-  // worker completing its entry.
-  readonly fate: "commits" | "stops" | "overtaken" | "beforeComplete";
+  // Whether it commits, its process stops before its commit, the other instance commits `other`
+  // between its intention, or its read of the restrictions asked, and its transaction, the other
+  // goes as far with `other` meanwhile and commits it after, or, for a lift come due, the other
+  // commits `other` between its commit and the worker completing its entry.
+  readonly fate: "commits" | "stops" | "overtaken" | "crossed" | "beforeComplete";
   readonly other: Exclude<Change, { readonly kind: "due" }>;
   // How long after the step before it, on every clock.
   readonly wait: number;
@@ -538,21 +778,52 @@ const made = async (
   }
 };
 
-const holdsItsStreamThroughout = async ({ ahead, steps }: Scenario): Promise<void> => {
+// Plays a sequence on two instances that share a ledger, then commits every restriction the ledger
+// holds asked, as its reconciliation does, and checks what `holds` after each step and at the end.
+const played = async (
+  { ahead, steps }: Scenario,
+  holds: (storage: Storage, answers: readonly Answer[]) => Promise<void>,
+): Promise<void> => {
   const storage = await memory().createStorage();
-  const instances = [instanceOf(storage, "a"), instanceOf(storage, "b", ahead)] as const;
+  const ledger: LedgerEntry[] = [];
+  const answers: Answer[] = [];
+  const instances = [
+    instanceOf(storage, "a", 0, ledger, answers),
+    instanceOf(storage, "b", ahead, ledger, answers),
+  ] as const;
   for (const step of steps) {
     const wait = step.change.kind === "due" ? step.change.days * DAY : step.wait;
     for (const each of instances) each.clock.advance(wait);
     const own = instances[step.instance];
     const beside = instances[step.instance === 0 ? 1 : 0];
     const meanwhile = () => made(storage, beside, step.other);
+    let crossing: Promise<void> | undefined;
+    let committed = (): void => undefined;
     if (step.fate === "overtaken") own.meanwhile(meanwhile);
+    if (step.fate === "crossed") {
+      own.meanwhile(async () => {
+        const waiting = new Promise<void>((resolve) => {
+          committed = resolve;
+        });
+        const reached = new Promise<void>((resolve) => {
+          beside.meanwhile(() => {
+            resolve();
+            return waiting;
+          });
+        });
+        crossing = meanwhile();
+        await Promise.race([reached, crossing]);
+      });
+    }
     if (step.fate === "stops") own.dies();
     await made(storage, own, step.change, step.fate === "beforeComplete" ? meanwhile : undefined);
-    own.settle();
-    await holdsWhatItsStreamSays(storage);
+    committed();
+    await crossing;
+    for (const each of instances) each.settle();
+    await holds(storage, answers);
   }
+  for (const entry of ledger) await again(storage, instances[0], entry);
+  await holds(storage, answers);
 };
 
 const anyGround = fc.constantFrom<RestrictionGround>(
@@ -596,7 +867,14 @@ const anyChange: fc.Arbitrary<Change> = fc.oneof(
 const anyStep: fc.Arbitrary<Step> = fc.record({
   instance: fc.constantFrom<0 | 1>(0, 1),
   change: anyChange,
-  fate: fc.constantFrom<Step["fate"]>("commits", "commits", "stops", "overtaken", "beforeComplete"),
+  fate: fc.constantFrom<Step["fate"]>(
+    "commits",
+    "commits",
+    "stops",
+    "overtaken",
+    "crossed",
+    "beforeComplete",
+  ),
   other: anyChangeMade,
   wait: fc.constantFrom(0, 1, 1_000, MINUTE),
 });
@@ -614,8 +892,18 @@ const DRAWN = {
 };
 
 describe("a person's restrictions after changes two instances make at once", () => {
-  it("are, with the lifts the scheduler holds of them, what the events of their stream say, after every change and every lift come due, whichever stopped or was overtaken", async () => {
-    await fc.assert(fc.asyncProperty(anySequence, holdsItsStreamThroughout), DRAWN);
+  it("are, with the lifts the scheduler holds of them, what the events of their stream say, after every change and every lift come due, whichever stopped or was overtaken, and once the ledger is reconciled", async () => {
+    await fc.assert(
+      fc.asyncProperty(anySequence, (sequence) => played(sequence, holdsWhatItsStreamSays)),
+      DRAWN,
+    );
+  }, 120_000);
+
+  it("are, with what each change answered and the lifts the scheduler holds, what the changes answered leave made one after another in the order they committed, each restriction as it was asked", async () => {
+    await fc.assert(
+      fc.asyncProperty(anySequence, (sequence) => played(sequence, isASerialHistory)),
+      DRAWN,
+    );
   }, 120_000);
 });
 
@@ -637,7 +925,7 @@ describe("a lift come due and a restriction of its ground", () => {
   const first = { ground: "legal-claims", category: null, by: "app-2", since: at(0) };
   const second = { ...first, by: "other-2", since: at(8 * DAY - 1_000) };
 
-  it("keeps the person restricted when the restriction commits between the lift's intention and its commit, the worker having claimed its entry", async () => {
+  it("keeps the person restricted when the restriction commits between the lift's read of the restrictions asked and its commit, the worker having claimed its entry", async () => {
     const { storage, claimed, worker, other } = await announcedOn();
     worker.meanwhile(async () => {
       expect((await other.restrict({ ground: "legal-claims" })).eventTypes).toEqual([
@@ -647,6 +935,20 @@ describe("a lift come due and a restriction of its ground", () => {
     expect((await worker.lift(claimed)).eventIds).toEqual([]);
     expect(await rowsOf(storage)).toEqual([first, second]);
     expect(await liftsOf(storage)).toEqual([]);
+    await holdsWhatItsStreamSays(storage);
+  });
+
+  it("keeps the person restricted once the ledger is reconciled, the restriction that overtook the lift having been asked on a clock behind the lift's", async () => {
+    const { storage, claimed, worker, other } = await announcedOn();
+    worker.meanwhile(() => other.restrict({ ground: "legal-claims" }));
+    expect((await worker.lift(claimed)).eventIds).toEqual([]);
+    // The lift left the ledger nothing to commit after the restriction.
+    expect(worker.recorded).toEqual([]);
+    worker.clock.advance(2 * MINUTE);
+    for (const entry of ledgerOf(other.recorded, await eventsOf(storage))) {
+      expect(await again(storage, worker, entry)).toBeNull();
+    }
+    expect(await rowsOf(storage)).toEqual([first, second]);
     await holdsWhatItsStreamSays(storage);
   });
 
@@ -795,14 +1097,17 @@ describe("changes of a person's restrictions committed again", () => {
     await app.restrict({ ground: "legal-claims" });
     app.clock.advance(DAY);
     await app.unrestrict({ ground: "legal-claims", notice: "1d" });
-    const since = app.recorded.slice(1);
-    expect(since.map(({ restriction }) => restriction.type)).toEqual([
+    // As the ledger read them committed.
+    const since = (await eventsOf(live)).slice(1).map((event) => restrictionEntry(event));
+    expect(since.map(({ restriction }) => restriction?.type)).toEqual([
       "ProcessingRestrictionLiftAnnounced",
       "ProcessingRestricted",
       "ProcessingRestrictionLiftAnnounced",
     ]);
     restored.clock.advance(2 * DAY + 1_000);
-    for (const entry of since) expect(await again(copy, restored, entry)).not.toBeNull();
+    for (const entry of since) {
+      expect(await again(copy, restored, entry as LedgerEntry)).not.toBeNull();
+    }
     expect(await liftsOf(copy)).toEqual(await liftsOf(live));
     expect(await liftsOf(copy)).toHaveLength(1);
     for (const [storage, worker] of [
@@ -815,19 +1120,41 @@ describe("changes of a person's restrictions committed again", () => {
     }
   });
 
+  it("keeps on a restored copy the restriction answered after a lift, though it was asked on a clock behind the lift's: the lift lifts again only what it named", async () => {
+    const [live, copy] = [await memory().createStorage(), await memory().createStorage()];
+    const ledger: LedgerEntry[] = [];
+    const app = instanceOf(live, "app", MINUTE, ledger);
+    await app.restrict({ ground: "legal-claims" });
+    await app.unrestrict({ notice: "given" });
+    await instanceOf(live, "behind", 0, ledger).restrict({ ground: "legal-claims" });
+    const answered = await rowsOf(live);
+    expect(answered).toEqual([
+      { ground: "legal-claims", category: null, by: "behind-2", since: at(0) },
+    ]);
+    const entries = ledgerOf(ledger, await eventsOf(live));
+    expect(entries.map(({ eventId }) => eventId)).toEqual(["behind-2", "app-2", "app-4"]);
+    for (const entry of entries) expect(await again(copy, app, entry)).not.toBeNull();
+    expect(await rowsOf(copy)).toEqual(answered);
+    await holdsWhatItsStreamSays(copy);
+  });
+
   it("lifts what two announcements that did not see each other named, when the later of them says", async () => {
+    // What the original committed after the copy was taken, its clock ahead: an announcement the
+    // ledger read, which the copy's own, made before the reconciliation, did not see.
+    const original = await memory().createStorage();
+    const other = instanceOf(original, "other", 60 * MINUTE);
+    await instanceOf(original, "app").restrict({
+      ground: "legal-claims",
+      categories: ["invoices"],
+    });
+    await other.unrestrict({ ground: "legal-claims", notice: "7d" });
+    const intention = restrictionEntry((await eventsOf(original)).at(-1) as StoredEvent);
     const storage = await memory().createStorage();
     const app = instanceOf(storage, "app");
-    const stopped = instanceOf(storage, "stopped", 60 * MINUTE);
     await app.restrict({ ground: "legal-claims", categories: ["invoices"] });
-    stopped.dies();
-    await expect(stopped.unrestrict({ ground: "legal-claims", notice: "7d" })).rejects.toThrow(
-      DIED,
-    );
     await app.restrict({ ground: "legal-claims", categories: ["marketing"] });
     await app.unrestrict({ ground: "legal-claims", notice: "1d" });
-    const intention = stopped.recorded[0] as LedgerEntry;
-    expect(await again(storage, stopped, { ...intention, committed: false })).toMatchObject({
+    expect(await again(storage, other, intention as LedgerEntry)).toMatchObject({
       type: "ProcessingRestrictionLiftAnnounced",
       payload: { replaces: [] },
     });
@@ -845,5 +1172,151 @@ describe("changes of a person's restrictions committed again", () => {
     await work(storage, app);
     expect(await rowsOf(storage)).toEqual([]);
     expect(await liftsOf(storage)).toEqual([]);
+  });
+});
+
+describe("a change of a person's restrictions whose process stops", () => {
+  const LEGAL_CLAIMS = { ground: "legal-claims", category: null } as const;
+  const ACCURACY = { ground: "accuracy-contested", category: null } as const;
+
+  interface Stopping {
+    readonly storage: Storage;
+    readonly app: Instance;
+    readonly other: Instance;
+  }
+
+  // Makes `earlier` on the database and on the copy taken then, and `later` on the database alone,
+  // where a process stops and which resolves to what the database held by its last answer. Then
+  // the ledger is reconciled on the database, and on the copy restored in its place: neither
+  // holds less than was answered, both hold `left`, and the scheduler of each holds what its
+  // events say, the second time as the first.
+  const stopping = async (
+    earlier: (app: Instance) => Promise<unknown>,
+    later: (instances: Stopping) => Promise<Cells>,
+    left: Cells,
+  ): Promise<void> => {
+    const [storage, copy] = [await memory().createStorage(), await memory().createStorage()];
+    const ledger: LedgerEntry[] = [];
+    const app = instanceOf(storage, "app", 0, ledger);
+    const other = instanceOf(storage, "other", 0, ledger);
+    await earlier(app);
+    await earlier(instanceOf(copy, "app"));
+    for (const each of [app, other]) each.clock.advance(MINUTE);
+    const answered = await later({ storage, app, other });
+    for (const each of [app, other]) each.settle();
+    app.clock.advance(2 * MINUTE);
+    const entries = ledgerOf(ledger, await eventsOf(storage));
+    for (const reconciled of [storage, copy]) {
+      for (const pass of [1, 2]) {
+        for (const entry of entries) await again(reconciled, app, entry);
+        const held = await cellsOf(reconciled);
+        expect({ pass, noLess: noLessThan(held, answered) }).toEqual({ pass, noLess: true });
+        expect(held).toEqual(left);
+        await holdsWhatItsStreamSays(reconciled);
+      }
+    }
+  };
+
+  it("commits a restriction that stopped once it wrote its intention, as it was asked, which calls off the lift announced before it", async () => {
+    let lifts: unknown;
+    await stopping(
+      (app) => app.restrict({ ground: "legal-claims", categories: ["invoices"] }),
+      async ({ storage, app, other }) => {
+        await app.unrestrict({ ground: "legal-claims", notice: "7d" });
+        const answered = await cellsOf(storage);
+        other.dies();
+        await expect(other.restrict({ ground: "legal-claims" })).rejects.toThrow(DIED);
+        expect(other.recorded).toHaveLength(1);
+        lifts = await liftsOf(storage);
+        return answered;
+      },
+      [LEGAL_CLAIMS],
+    );
+    expect(lifts).toHaveLength(1);
+  });
+
+  it.each([
+    ["a lift", { notice: "given" }],
+    ["the announcement of a lift", { notice: "7d" }],
+  ] as const)(
+    "commits nothing of %s that stopped before its commit, which wrote no intention: the person stays restricted",
+    async (_, options) => {
+      await stopping(
+        (app) => app.restrict({ ground: "legal-claims" }),
+        async ({ storage, other }) => {
+          other.dies();
+          await expect(other.unrestrict(options)).rejects.toThrow(DIED);
+          expect(other.recorded).toEqual([]);
+          return cellsOf(storage);
+        },
+        [LEGAL_CLAIMS],
+      );
+    },
+  );
+
+  it("commits nothing of a lift come due that stopped before its commit, which wrote no intention: the person stays restricted and the scheduler holds its entry", async () => {
+    await stopping(
+      async (app) => {
+        await app.restrict({ ground: "legal-claims" });
+        await app.unrestrict({ notice: "7d" });
+      },
+      async ({ storage, other }) => {
+        other.clock.advance(8 * DAY);
+        other.dies();
+        await expect(work(storage, other)).rejects.toThrow(DIED);
+        expect(other.recorded).toEqual([]);
+        expect(await liftsOf(storage)).toHaveLength(1);
+        return cellsOf(storage);
+      },
+      [LEGAL_CLAIMS],
+    );
+  });
+
+  it("keeps the restrictions a lift found asked and committed, though it stopped before it lifted any", async () => {
+    await stopping(
+      (app) => app.restrict({ ground: "legal-claims" }),
+      async ({ storage, app, other }) => {
+        other.dies();
+        await expect(other.restrict({ ground: "accuracy-contested" })).rejects.toThrow(DIED);
+        const answered = await cellsOf(storage);
+        expect(answered).toEqual([LEGAL_CLAIMS]);
+        // It stops once it made two transactions: those of the restrictions it found asked, its
+        // own, which the ledger had not read committed yet, and the one it commits.
+        app.dies(2);
+        await expect(app.unrestrict({ notice: "given" })).rejects.toThrow(DIED);
+        expect((await eventsOf(storage)).map(({ type }) => type)).toEqual([
+          "ProcessingRestricted",
+          "ProcessingRestricted",
+        ]);
+        return answered;
+      },
+      [ACCURACY, LEGAL_CLAIMS],
+    );
+  });
+
+  it("commits a restriction asked again, after a lift committed and took the first, that stopped once it wrote its second intention", async () => {
+    await stopping(
+      (app) => app.restrict({ ground: "accuracy-contested" }),
+      async ({ storage, app, other }) => {
+        const tick = (): void => {
+          for (const each of [app, other]) each.clock.advance(1_000);
+        };
+        app.meanwhile(async () => {
+          tick();
+          expect(
+            (await other.unrestrict({ ground: "legal-claims", notice: "given" })).eventTypes,
+          ).toEqual(["ProcessingRestrictionLifted"]);
+          tick();
+        });
+        // It stops once it found its restriction committed and taken, at the commit of the second.
+        app.dies(1);
+        await expect(app.restrict({ ground: "legal-claims" })).rejects.toThrow(DIED);
+        expect(app.recorded).toHaveLength(3);
+        const answered = await cellsOf(storage);
+        expect(answered).toEqual([ACCURACY]);
+        return answered;
+      },
+      [ACCURACY, LEGAL_CLAIMS],
+    );
   });
 });

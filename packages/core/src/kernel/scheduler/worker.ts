@@ -133,9 +133,9 @@ export interface CreateScheduledCommandWorkerArgs {
    */
   readonly reconciliation?: ForgetLedgerReconciliation | undefined;
   /**
-   * Where the lift of an announced restriction is recorded before it commits.
+   * Where the restrictions asked are read, which the lift of an announced one commits first.
    */
-  readonly intentions: Pick<ForgetIntentions, "record">;
+  readonly intentions: Pick<ForgetIntentions, "asked">;
   // The key a port goes by now, of any it had: the recipients a lift tells are addressed by it.
   readonly portOf: (port: string) => string;
   /**

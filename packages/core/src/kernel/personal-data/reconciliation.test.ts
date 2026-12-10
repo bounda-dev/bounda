@@ -1640,7 +1640,7 @@ describe("what the reconciliation commits again", () => {
     }
   });
 
-  it("commits no intention of a restriction the person was restricted under before it could commit", async () => {
+  it("commits the intention of a restriction though the person was restricted the same before it could commit, beside that one", async () => {
     const since = new Date(Date.parse(at(0)) - 1_000);
     const { reconciliation, storage } = await setUp({
       entries: [
@@ -1665,13 +1665,15 @@ describe("what the reconciliation commits again", () => {
       ground: "accuracy-contested",
       categories: null,
       since,
-      by: "r-1",
+      by: "other",
     });
-    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
     expect(await storage.persons.restrictions("c-1")).toEqual([
-      { ground: "accuracy-contested", category: null, since: since.toISOString(), by: "r-1" },
+      { ground: "accuracy-contested", category: null, since: since.toISOString(), by: "other" },
+      { ground: "accuracy-contested", category: null, since: at(0), by: "r-1" },
     ]);
-    expect(await storage.eventStore.lastPosition()).toBe(0);
+    expect(await storage.eventStore.lastPosition()).toBe(1);
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
   });
 });
 
