@@ -38,37 +38,81 @@ const randomFrom = (seed: number): (() => number) => {
 const pick = (alphabet: string, random: () => number): string =>
   alphabet[Math.floor(random() * alphabet.length)] ?? alphabet[0] ?? "";
 
+const ULID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/i;
+const HEX = /^[0-9a-f]+$/i;
+const CUID = /^c[0-9a-z]{24}$/;
+const TYPEID = /^([a-z]+_)[0-7][0-9a-hjkmnp-tv-z]{25}$/;
+// A type tag such as `cus_` before a base62 id: at least 12 alphanumerics, upper and lower case.
+const TAGGED = /^([a-z]{1,8}_)(?=[0-9A-Za-z]{12,}$)(?=[0-9A-Za-z]*[a-z])(?=[0-9A-Za-z]*[A-Z])/;
+
 const DIGITS = "0123456789";
 const LOWER = "abcdefghijklmnopqrstuvwxyz";
 const UPPER = LOWER.toUpperCase();
 const HEX_LOWER = "abcdef";
 const HEX_UPPER = "ABCDEF";
+const CROCKFORD_LOWER = "abcdefghjkmnpqrstvwxyz";
+const CROCKFORD_UPPER = CROCKFORD_LOWER.toUpperCase();
+const ULID_FIRST = "01234567";
 
-const standInChar = (char: string, random: () => number, hex: boolean): string => {
+type Alphabet = "free" | "hex" | "crockford";
+
+const lettersOf = (alphabet: Alphabet, upper: boolean): string => {
+  if (alphabet === "hex") return upper ? HEX_UPPER : HEX_LOWER;
+  if (alphabet === "crockford") return upper ? CROCKFORD_UPPER : CROCKFORD_LOWER;
+  return upper ? UPPER : LOWER;
+};
+
+const standInChar = (char: string, random: () => number, alphabet: Alphabet): string => {
   if (/[0-9]/.test(char)) return pick(DIGITS, random);
-  if (/[a-z]/.test(char)) return pick(hex ? HEX_LOWER : LOWER, random);
-  if (/[A-Z]/.test(char)) return pick(hex ? HEX_UPPER : UPPER, random);
+  if (/[a-z]/.test(char)) return pick(lettersOf(alphabet, false), random);
+  if (/[A-Z]/.test(char)) return pick(lettersOf(alphabet, true), random);
   return char;
+};
+
+interface Form {
+  readonly alphabet: Alphabet;
+  /** How many leading characters stay as they are. */
+  readonly kept: number;
+  /** Index of a Crockford character that must stay in 0-7, when there is one. */
+  readonly bounded?: number;
+}
+
+const formOf = (id: string): Form => {
+  if (UUID.test(id)) return { alphabet: "hex", kept: 0 };
+  if (ULID.test(id)) return { alphabet: "crockford", kept: 0, bounded: 0 };
+  const typeId = TYPEID.exec(id)?.[1];
+  if (typeId !== undefined) {
+    return { alphabet: "crockford", kept: typeId.length, bounded: typeId.length };
+  }
+  if (CUID.test(id)) return { alphabet: "free", kept: 1 };
+  return {
+    alphabet: HEX.test(id) ? "hex" : "free",
+    kept: TAGGED.exec(id)?.[1]?.length ?? 0,
+  };
 };
 
 const standInOf = (id: string, ordinal: number, salt: number): string => {
   // Seeded by the ordinal, never by the id, so a stand-in carries nothing of the real value.
   const random = randomFrom(hashOf(String(ordinal), salt));
+  const { alphabet, kept, bounded } = formOf(id);
   const uuid = UUID.test(id);
   return [...id]
-    .map((char, index) =>
-      uuid && (index === UUID_VERSION_AT || index === UUID_VARIANT_AT)
-        ? char
-        : standInChar(char, random, uuid),
-    )
+    .map((char, index) => {
+      if (index < kept) return char;
+      if (uuid && (index === UUID_VERSION_AT || index === UUID_VARIANT_AT)) return char;
+      if (bounded !== undefined && index === bounded) return pick(ULID_FIRST, random);
+      return standInChar(char, random, alphabet);
+    })
     .join("");
 };
 
 /**
  * A redactor for one file: sealed envelopes become `null`, as a forgotten read gives them, and a
- * person id becomes a stand-in of the same form (length, separators, character classes, a UUID's
- * version and variant), the same one wherever the file names it. A number equal to a person id
- * becomes the id's ordinal, the order in which the file named it.
+ * person id becomes a stand-in of the same form (length, separators, character classes, a type tag
+ * such as `cus_` before a base62 id, a cuid's leading `c`, the alphabet of a UUID, ULID or hex id,
+ * a TypeID's prefix and alphabet, a UUID's version and variant), the same one wherever the file
+ * names it. A number equal to a person id becomes the id's ordinal, the order in which the file
+ * named it.
  */
 export const createRedactor: CreateRedactorFunction = () => {
   const standIns = new Map<string, string>();
@@ -81,7 +125,8 @@ export const createRedactor: CreateRedactorFunction = () => {
     const ordinal = ordinals.size + 1;
     let salt = 0;
     let candidate = standInOf(id, ordinal, salt);
-    // An id with no digit or letter in it (only separators) can never differ; it stays as it is.
+    // An id with no digit or letter in it (only separators) can never differ, so the cap ends the
+    // loop and it stays as it is; a one-character id may likewise end repeating a stand-in or itself.
     while ((candidate === id || taken.has(candidate)) && salt < 64) {
       salt += 1;
       candidate = standInOf(id, ordinal, salt);
