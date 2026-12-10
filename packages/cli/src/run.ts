@@ -200,6 +200,32 @@ const failed = (stderr: Output, error: unknown, errorText: ErrorText): typeof EX
   return EXIT_FAILURE;
 };
 
+// What a command that opens the store says on a Durable Object's, which only the object opens,
+// instead of the app's own refusal of a definition without factories.
+const REACH_THROUGH_A_WORKER =
+  "The storage is opened only by its host, as a Durable Object's is: reach it from a Worker through connect(tenantStub({ config, env, tenant })) from @bounda-dev/cloudflare";
+const NO_CALL_FROM_A_WORKER =
+  "The storage is opened only by its host, as a Durable Object's is, and no call from a Worker does this";
+
+// A Cloudflare project loads, so its storage is refused with `refusal`; `undefined` once printed.
+const loadOutsideItsHost = async (
+  options: ProjectOptions,
+  cwd: string,
+  logger: Logger,
+  stderr: Output,
+  refusal: string = REACH_THROUGH_A_WORKER,
+): Promise<Awaited<ReturnType<typeof loadProject>> | undefined> => {
+  standInWorkersRuntime();
+  const project = await load(options, cwd, logger, stderr);
+  if (project === undefined) return undefined;
+  const { storage } = project.config;
+  if (!isAdapter(storage) && storage.name === "cloudflare") {
+    line(stderr, `error: ${refusal}`);
+    return undefined;
+  }
+  return project;
+};
+
 const runRebuild = async (
   readModel: string,
   options: ActingOptions,
@@ -208,7 +234,7 @@ const runRebuild = async (
   stderr: Output,
 ): Promise<number> => {
   const logger = logTo(stderr);
-  const project = await load(options, cwd, logger, stderr);
+  const project = await loadOutsideItsHost(options, cwd, logger, stderr);
   if (project === undefined) return EXIT_FAILURE;
   try {
     const { tenant: _tenant, ...loaded } = project;
@@ -253,24 +279,16 @@ interface ListDeadLettersOptions extends ActingOptions {
 
 type App = Awaited<ReturnType<typeof boot>>;
 
-// `hostOnly` says how a command reaches a Durable Object's store, which only the object opens:
-// with it, a Cloudflare project loads and is refused with that, not with the app's own refusal.
 const withApp = async <T>(
   options: ProjectOptions,
   cwd: string,
   stderr: Output,
   work: (app: App, errorText: ErrorText) => Promise<T>,
-  hostOnly?: string,
+  refusal?: string,
 ): Promise<T | typeof EXIT_FAILURE> => {
-  if (hostOnly !== undefined) standInWorkersRuntime();
   const logger = logTo(stderr);
-  const project = await load(options, cwd, logger, stderr);
+  const project = await loadOutsideItsHost(options, cwd, logger, stderr, refusal);
   if (project === undefined) return EXIT_FAILURE;
-  const { storage } = project.config;
-  if (hostOnly !== undefined && !isAdapter(storage) && storage.name === "cloudflare") {
-    line(stderr, `error: ${hostOnly}`);
-    return EXIT_FAILURE;
-  }
   const errorText = resolveErrorText(errorTextArgs(options, project.config));
   let app: App | undefined;
   try {
@@ -522,18 +540,24 @@ const runForget = async (
     line(stderr, `error: ${from}: ${error instanceof Error ? error.message : String(error)}`);
     return EXIT_FAILURE;
   }
-  return withApp(options, cwd, stderr, async (app) => {
-    const forgotten = await app.forgetAgain(
-      entries,
-      options.actor === undefined ? {} : { actor: options.actor },
-    );
-    for (const personId of forgotten) line(stdout, `forgot again ${personId}`);
-    line(
-      stdout,
-      `forgot again ${forgotten.length} of ${entries.length} listed; the rest hold no key the line names, or this store holds their forgetting`,
-    );
-    return EXIT_OK;
-  });
+  return withApp(
+    options,
+    cwd,
+    stderr,
+    async (app) => {
+      const forgotten = await app.forgetAgain(
+        entries,
+        options.actor === undefined ? {} : { actor: options.actor },
+      );
+      for (const personId of forgotten) line(stdout, `forgot again ${personId}`);
+      line(
+        stdout,
+        `forgot again ${forgotten.length} of ${entries.length} listed; the rest hold no key the line names, or this store holds their forgetting`,
+      );
+      return EXIT_OK;
+    },
+    NO_CALL_FROM_A_WORKER,
+  );
 };
 
 interface RestrictCommandOptions extends ActingOptions {
@@ -997,11 +1021,17 @@ const runRestored = (
   stdout: Output,
   stderr: Output,
 ): Promise<number> =>
-  withApp(options, cwd, stderr, async (app) => {
-    const declared = await app.restored({ again: options.again === true });
-    line(stdout, formatRestored((await app.status()).restoresFound, declared));
-    return EXIT_OK;
-  });
+  withApp(
+    options,
+    cwd,
+    stderr,
+    async (app) => {
+      const declared = await app.restored({ again: options.again === true });
+      line(stdout, formatRestored((await app.status()).restoresFound, declared));
+      return EXIT_OK;
+    },
+    NO_CALL_FROM_A_WORKER,
+  );
 
 // In place, through the adapter's own engine, which counts the restore in the same transaction.
 const runRestore = async (
@@ -1547,24 +1577,30 @@ const runApplyLedger = async (
     line(stderr, `error: ${from}: ${error instanceof Error ? error.message : String(error)}`);
     return EXIT_FAILURE;
   }
-  return withApp(options, cwd, stderr, async (app) => {
-    // Nothing is applied while a line is another tenant's: its entry is not this database's.
-    const others = lines.filter(({ tenant }) => tenant !== app.tenant);
-    if (others.length > 0) {
-      line(
-        stderr,
-        `error: ${from}: line(s) ${others.map(({ line: number }) => number).join(", ")} name another tenant than ${app.tenant}, the one the app serves: apply each tenant's list with its --tenant`,
+  return withApp(
+    options,
+    cwd,
+    stderr,
+    async (app) => {
+      // Nothing is applied while a line is another tenant's: its entry is not this database's.
+      const others = lines.filter(({ tenant }) => tenant !== app.tenant);
+      if (others.length > 0) {
+        line(
+          stderr,
+          `error: ${from}: line(s) ${others.map(({ line: number }) => number).join(", ")} name another tenant than ${app.tenant}, the one the app serves: apply each tenant's list with its --tenant`,
+        );
+        return EXIT_FAILURE;
+      }
+      const applied = await app.applyAgain(
+        lines.map(({ entry }) => entry),
+        options.actor === undefined ? {} : { actor: options.actor },
       );
-      return EXIT_FAILURE;
-    }
-    const applied = await app.applyAgain(
-      lines.map(({ entry }) => entry),
-      options.actor === undefined ? {} : { actor: options.actor },
-    );
-    for (const each of applied) line(stdout, formatApplied(each));
-    line(stdout, formatAppliedCount(applied, lines.length));
-    return EXIT_OK;
-  });
+      for (const each of applied) line(stdout, formatApplied(each));
+      line(stdout, formatAppliedCount(applied, lines.length));
+      return EXIT_OK;
+    },
+    NO_CALL_FROM_A_WORKER,
+  );
 };
 
 // Records, so a kind or status added to core fails to compile here until the CLI accepts it.

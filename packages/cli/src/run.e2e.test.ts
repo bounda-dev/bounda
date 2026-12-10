@@ -235,6 +235,18 @@ describe("bounda binary end to end", () => {
     });
   }, 60_000);
 
+  it("sends a command over a Cloudflare project's store to a Worker, since a terminal opens no Durable Object", async () => {
+    const status = run(process.execPath, [join(repoRoot, "packages/cli/src/cli.ts"), "status"], {
+      cwd: join(repoRoot, "packages/cli/src/fixtures/cloudflare-project"),
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+    });
+    await expect(status).rejects.toMatchObject({
+      code: 2,
+      stderr:
+        "error: The storage is opened only by its host, as a Durable Object's is: reach it from a Worker through connect(tenantStub({ config, env, tenant })) from @bounda-dev/cloudflare\n",
+    });
+  }, 60_000);
+
   it("refuses the record of a Cloudflare project the app would refuse to start", async () => {
     const refused = run(
       process.execPath,
