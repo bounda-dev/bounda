@@ -7,6 +7,7 @@ import { captureStoredSamples } from "../src/samples.ts";
 import { processRegistry } from "./app.ts";
 
 const CUSTOMER = "cus_8hTq2LmZ9vXa4KpR";
+const NOTE = "leave it with the porter";
 
 const fresh = () => env.PROCESS_STORE.get(env.PROCESS_STORE.newUniqueId());
 
@@ -18,7 +19,7 @@ describe("captureStoredSamples", () => {
       orderId: "o-1",
       total: 42,
       customer: CUSTOMER,
-      note: "ring",
+      note: NOTE,
     });
     // The process the order starts runs in the alarm, which stores its state.
     await runInDurableObject(stub, (instance) => instance.alarm());
@@ -27,7 +28,7 @@ describe("captureStoredSamples", () => {
     const text = await captureStoredSamples(stub, { perVersion: 1 });
 
     expect(text).not.toContain(CUSTOMER);
-    expect(text).not.toContain("ring");
+    expect(text).not.toContain(NOTE);
     const samples: unknown = JSON.parse(text);
     expect(samples).toMatchObject({
       format: "bounda-stored-samples",

@@ -253,8 +253,8 @@ interface ListDeadLettersOptions extends ActingOptions {
 
 type App = Awaited<ReturnType<typeof boot>>;
 
-// `hostOnly` says how a command reaches a store only its host opens, as a Durable Object's: with
-// it, a Cloudflare project loads and is refused with that, not with the app's own refusal.
+// `hostOnly` says how a command reaches a Durable Object's store, which only the object opens:
+// with it, a Cloudflare project loads and is refused with that, not with the app's own refusal.
 const withApp = async <T>(
   options: ProjectOptions,
   cwd: string,
@@ -266,7 +266,8 @@ const withApp = async <T>(
   const logger = logTo(stderr);
   const project = await load(options, cwd, logger, stderr);
   if (project === undefined) return EXIT_FAILURE;
-  if (hostOnly !== undefined && !isAdapter(project.config.storage)) {
+  const { storage } = project.config;
+  if (hostOnly !== undefined && !isAdapter(storage) && storage.name === "cloudflare") {
     line(stderr, `error: ${hostOnly}`);
     return EXIT_FAILURE;
   }
