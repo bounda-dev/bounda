@@ -34,6 +34,7 @@ import {
   liftRestrictionKey,
   processingRestrictionsOf,
   restrictAgain,
+  restrictionDue,
   restrictProcessing,
   unrestrictProcessing,
 } from "./restriction.ts";
@@ -1878,13 +1879,18 @@ describe("restrictAgain", () => {
       // Planned where the person held nothing, as it says: it says what they are left now.
       liftedEntry("e-3", T3, ["accuracy-contested"], []),
     ]) {
-      expect(await again(storage, entry)).toMatchObject({
+      const event = await again(storage, entry);
+      expect(event).toMatchObject({
         id: entry.eventId,
         timestamp: entry.forgottenAt,
         ...(entry.restriction.type === "ProcessingRestrictionLifted"
           ? { payload: { restrictions: held } }
           : {}),
       });
+      // An announcement changes no restriction and says none.
+      if (entry.restriction.type === "ProcessingRestrictionLiftAnnounced") {
+        expect(event?.payload).not.toHaveProperty("restrictions");
+      }
       expect(await again(storage, entry)).toBeNull();
     }
     expect(await storage.persons.restrictions("c-1")).toEqual([
@@ -1896,6 +1902,25 @@ describe("restrictAgain", () => {
       ),
     ).toEqual([]);
     expect(await storage.eventStore.lastPosition()).toBe(4);
+  });
+
+  it("is due while the person's events lack it: a restriction asked or read committed, and a lift or an announcement only when read committed", async () => {
+    const storage = await memory().createStorage();
+    const changes = [
+      restrictedEntry("e-1", T1),
+      liftedEntry("e-2", T2, ["legal-claims"], []),
+      announcedEntry("e-3", T3, ["legal-claims"]),
+    ];
+    expect(
+      await Promise.all(
+        changes.map((entry) => restrictionDue(storage, { ...entry, committed: false })),
+      ),
+    ).toEqual([true, false, false]);
+    for (const entry of changes) {
+      expect(await restrictionDue(storage, entry)).toBe(true);
+      await again(storage, entry);
+      expect(await restrictionDue(storage, entry)).toBe(false);
+    }
   });
 
   it("commits a lift again, its rows gone and the retry of the person's letters scheduled", async () => {

@@ -580,6 +580,49 @@ describe("the forget ledger's reconciliation", () => {
     ]);
   });
 
+  it("commits and records once a restriction asked that a record of an application by hand names too", async () => {
+    const accesses: unknown[] = [];
+    const asked: ForgetLedgerEntry = {
+      ...intended("c-1", "r-1", at(0)),
+      restriction: {
+        type: "ProcessingRestricted",
+        payload: {
+          personId: "c-1",
+          ground: "legal-claims",
+          categories: null,
+          callsOff: [],
+          restrictions: [],
+        },
+      },
+    };
+    const { reconciliation, storage } = await setUp({
+      entries: [
+        asked,
+        {
+          ...asked,
+          eventId: "record-1",
+          forgottenAt: at(1),
+          appliedAgain: { eventId: asked.eventId, forgottenAt: asked.forgottenAt },
+        },
+      ],
+      persons: ["c-1"],
+      recordAccess: async (access) => {
+        accesses.push(access);
+      },
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(await storage.persons.restrictions("c-1")).toEqual([
+      { ground: "legal-claims", category: null, since: at(0), by: "r-1" },
+    ]);
+    expect(accesses).toMatchObject([
+      {
+        detail: { forgettings: 0, restrictions: 1, redactions: 0, disclosures: 0, intended: 1 },
+        personCount: 1,
+        outcome: "ok",
+      },
+    ]);
+  });
+
   it("records a pass that failed once it applied some as failed, with what it applied by then", async () => {
     const accesses: { readonly outcome: string; readonly detail: unknown }[] = [];
     const { reconciliation } = await setUp({
@@ -2227,7 +2270,7 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
       readsSince = 0;
       fails = which;
     };
-    let transactionsFail = false;
+    let transactionsFail: { readonly error: Error; left: number } | null = null;
     let appendsFail = false;
     const ids = createSequentialIdGenerator({ prefix: "carried" });
     const reconciliation = createForgetLedgerReconciliation({
@@ -2260,8 +2303,12 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
       },
       storage: {
         ...storage,
-        transact: (work) =>
-          transactionsFail ? Promise.reject(new Error("database is down")) : storage.transact(work),
+        transact: (work) => {
+          if (transactionsFail === null || transactionsFail.left === 0)
+            return storage.transact(work);
+          transactionsFail.left -= 1;
+          return Promise.reject(transactionsFail.error);
+        },
       },
       ids,
       clock,
@@ -2281,8 +2328,11 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
       reconcileAt,
       failReads,
       reads: () => readsSince,
-      failTransactions: () => {
-        transactionsFail = true;
+      failTransactions: (
+        error: Error = new Error("database is down"),
+        times = Number.POSITIVE_INFINITY,
+      ) => {
+        transactionsFail = { error, left: times };
       },
       failAppends: () => {
         appendsFail = true;
@@ -2495,6 +2545,67 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
     failTransactions();
     expect(await reconcileAt(HALF_MS)).toEqual({ failed: new Error("database is down") });
     expect(await ledger.read({ limit: 10 })).toEqual([lacked]);
+  });
+
+  // A restriction asked whose commit no ledger read, which a round commits once it read every store.
+  const asked = (personId: string, eventId: string): ForgetLedgerEntry => ({
+    ...intended(personId, eventId, NOW.toISOString()),
+    restriction: {
+      type: "ProcessingRestricted",
+      payload: {
+        personId,
+        ground: "legal-claims",
+        categories: null,
+        callsOff: [],
+        restrictions: [],
+      },
+    },
+  });
+  const copiedOf = async (ledger: ForgetLedger) =>
+    (await ledger.read({ limit: 10 })).map(({ appliedAgain }) => appliedAgain?.eventId ?? null);
+
+  it("is a restriction asked read before the entry on which the round met newer code, which the round does not commit", async () => {
+    const ahead = { ...entry("c-1", "e-1", NOW.toISOString()), categories: ["profile"] };
+    const { storage, ledger, reconcileAt } = await setUpKept(KEEP_FOR_MS, {
+      entries: [asked("c-2", "r-2"), ahead],
+      categories: buildPersonalCategories({ module: undefined, retention: null, recorded: [] }),
+    });
+    await storage.eventStore.append({
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: BOUNDA_AGGREGATE,
+          aggregateId: "c-1",
+          version: 1,
+          id: "e-1",
+        }),
+      ],
+    });
+    expect(await reconcileAt(HALF_MS)).toEqual({ failed: new CategoryAheadError("profile") });
+    expect(await storage.persons.restrictions("c-2")).toEqual([]);
+    expect(await copiedOf(ledger)).toEqual([null, null, "r-2"]);
+  });
+
+  it("is each restriction asked from the one whose commit met newer code on, none of them committed by that round", async () => {
+    const { storage, ledger, reconcileAt, failTransactions } = await setUpKept(KEEP_FOR_MS, {
+      entries: [asked("c-1", "r-1"), asked("c-2", "r-2")],
+    });
+    failTransactions(new CategoryAheadError("profile"), 1);
+    expect(await reconcileAt(HALF_MS)).toEqual({ failed: new CategoryAheadError("profile") });
+    expect(await storage.persons.restrictions("c-2")).toEqual([]);
+    expect(await copiedOf(ledger)).toEqual([null, null, "r-1", "r-2"]);
+  });
+
+  it("is no restriction asked whose commit fails for any reason but newer code, nor one asked after it, which the round leaves for the next", async () => {
+    const { storage, ledger, reconcileAt, failTransactions } = await setUpKept(KEEP_FOR_MS, {
+      entries: [asked("c-1", "r-1"), asked("c-2", "r-2")],
+    });
+    failTransactions(new Error("database is down"), 1);
+    expect(await reconcileAt(HALF_MS)).toEqual({ failed: new Error("database is down") });
+    expect(await storage.persons.restrictions("c-2")).toEqual([]);
+    expect(await copiedOf(ledger)).toEqual([null, null]);
   });
 
   it("is left as it was by a round that cannot write its copy, which fails with why, or logs why and fails with what failed first", async () => {
