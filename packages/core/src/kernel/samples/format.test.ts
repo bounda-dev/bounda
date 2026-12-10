@@ -50,6 +50,20 @@ describe("serializeStoredSamples", () => {
     expect(text.endsWith("}\n")).toBe(true);
   });
 
+  it("sorts the keys inside payloads and states, whatever order the store returned", () => {
+    const sample = (payload: unknown) => ({
+      events: [{ ...event("a", "b", 1, "x"), payload }],
+      processStates: [],
+      scheduledCommands: [],
+    });
+    const left = serializeStoredSamples(sample({ b: [{ z: 1, a: 2 }], a: { y: 1, x: 2 } }));
+    const right = serializeStoredSamples(sample({ a: { x: 2, y: 1 }, b: [{ a: 2, z: 1 }] }));
+    expect(left).toBe(right);
+    expect(left.indexOf('"a"', left.indexOf('"payload"'))).toBeLessThan(
+      left.indexOf('"b"', left.indexOf('"payload"')),
+    );
+  });
+
   it("is the same text for the same samples", () => {
     expect(serializeStoredSamples(parsed)).toBe(text);
   });

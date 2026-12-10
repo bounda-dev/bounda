@@ -160,6 +160,11 @@ import {
   recordedPendingRecipients,
   withPendingDeclarations,
 } from "./recipients/pending.ts";
+import {
+  type CapturedSamples,
+  type CaptureStoredSamplesOptions,
+  captureStoredSamples as captureSamples,
+} from "./samples/capture.ts";
 import { createScheduledCommandWorker, type ScheduledCommandWorker } from "./scheduler/worker.ts";
 import { withCommittedEvents } from "./shared/committed-events.ts";
 import { guardedLogger } from "./shared/guarded-logger.ts";
@@ -518,6 +523,17 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * Durable Object alarm, runs in bounded slices. Works in every role.
    */
   runUntilIdle(options?: RunUntilIdleOptions): Promise<RunUntilIdleResult>;
+  /**
+   * Reads the events the store holds, as stored, into redacted samples for `checkStoredSamples`,
+   * from `@bounda-dev/core/testing`, to check that today's upcasters and schemas still read what
+   * the store keeps. Keeps up to `perVersion` samples of distinct shape for each event type and
+   * schema version, oldest first, under the names they are stored by; leaves out events the
+   * runtime writes, lifecycle events of processes and retired types. A sealed value becomes
+   * `null`, as a forgotten read gives it, and each person id the record names, wherever it
+   * appears, a stand-in of the same form; what was written in the clear is kept. Rejects with
+   * `ValidationError` a `perVersion` that is not a positive whole number.
+   */
+  captureStoredSamples(options?: CaptureStoredSamplesOptions): Promise<CapturedSamples>;
   /**
    * The earliest moment a scheduled command or a process deadline becomes due, a person becomes
    * due for forgetting under `runtime.personalData.retention`, a person's key waits to be
@@ -2015,6 +2031,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         logger,
       }),
       restored: restoring.declare,
+      captureStoredSamples: (options?: CaptureStoredSamplesOptions) =>
+        captureSamples({ ...options, eventStore: raw.eventStore, aggregates }),
     });
     const appMembers: Omit<BoundaApp<R>, Exclude<keyof BoundaClient<R>, "rebuildReadModel">> = {
       config,
@@ -2025,6 +2043,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       forgetAgain: (entries, options) => operations.forgetAgain(entries, options),
       applyAgain: (entries, options) => operations.applyAgain(entries, options),
       restored: (options) => operations.restored(options),
+      captureStoredSamples: (options) => operations.captureStoredSamples(options),
       removeKeyCopies: keyCopies.removeKeyCopies,
       pendingRebuilds: lifecycle.pendingRebuilds,
     };

@@ -425,6 +425,7 @@ export const forgottenApp = <R extends Registry>({
     forgetAgain: reject,
     applyAgain: reject,
     restored: reject,
+    captureStoredSamples: reject,
     removeKeyCopies,
   };
 };

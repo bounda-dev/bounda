@@ -67,7 +67,7 @@ const standInOf = (id: string, ordinal: number, salt: number): string => {
 /**
  * A redactor for one file: sealed envelopes become `null`, as a forgotten read gives them, and a
  * person id becomes a stand-in of the same form (length, separators, character classes, a UUID's
- * version and variant), the same one wherever the file names it, derived from the order the file names ids in. A number equal to a person id
+ * version and variant), the same one wherever the file names it. A number equal to a person id
  * becomes the id's ordinal, the order in which the file named it.
  */
 export const createRedactor: CreateRedactorFunction = () => {
@@ -81,7 +81,7 @@ export const createRedactor: CreateRedactorFunction = () => {
     const ordinal = ordinals.size + 1;
     let salt = 0;
     let candidate = standInOf(id, ordinal, salt);
-    // Ids too short to vary (one separator) can never differ; they stay as they are.
+    // An id with no digit or letter in it (only separators) can never differ; it stays as it is.
     while ((candidate === id || taken.has(candidate)) && salt < 64) {
       salt += 1;
       candidate = standInOf(id, ordinal, salt);

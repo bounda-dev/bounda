@@ -87,29 +87,50 @@ export interface SerializeStoredSamplesFunction {
   (samples: Omit<StoredSamples, "format" | "version">): string;
 }
 
-/** Stable text of a file: groups sorted, capture order kept inside each, two-space JSON. */
+const sortedKeys = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(sortedKeys);
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort(compareText)
+        .map((key) => [key, sortedKeys(Reflect.get(value, key))]),
+    );
+  }
+  return value;
+};
+
+/**
+ * Stable text of a file: groups sorted, capture order kept inside each, keys inside a payload or a
+ * state sorted, two-space JSON.
+ */
 export const serializeStoredSamples: SerializeStoredSamplesFunction = (samples) => {
   const file: StoredSamples = {
     format: STORED_SAMPLES_FORMAT,
     version: STORED_SAMPLES_VERSION,
-    events: samples.events.toSorted((left, right) =>
-      byKey(
-        { scope: left.aggregateType, name: left.type, schemaVersion: left.schemaVersion },
-        { scope: right.aggregateType, name: right.type, schemaVersion: right.schemaVersion },
-      ),
-    ),
-    processStates: samples.processStates.toSorted((left, right) =>
-      byKey(
-        { scope: left.aggregateType, name: left.process, schemaVersion: left.schemaVersion },
-        { scope: right.aggregateType, name: right.process, schemaVersion: right.schemaVersion },
-      ),
-    ),
-    scheduledCommands: samples.scheduledCommands.toSorted((left, right) =>
-      byKey(
-        { scope: "", name: left.type, schemaVersion: left.schemaVersion },
-        { scope: "", name: right.type, schemaVersion: right.schemaVersion },
-      ),
-    ),
+    events: samples.events
+      .toSorted((left, right) =>
+        byKey(
+          { scope: left.aggregateType, name: left.type, schemaVersion: left.schemaVersion },
+          { scope: right.aggregateType, name: right.type, schemaVersion: right.schemaVersion },
+        ),
+      )
+      .map((sample) => ({ ...sample, payload: sortedKeys(sample.payload) })),
+    processStates: samples.processStates
+      .toSorted((left, right) =>
+        byKey(
+          { scope: left.aggregateType, name: left.process, schemaVersion: left.schemaVersion },
+          { scope: right.aggregateType, name: right.process, schemaVersion: right.schemaVersion },
+        ),
+      )
+      .map((sample) => ({ ...sample, state: sortedKeys(sample.state) })),
+    scheduledCommands: samples.scheduledCommands
+      .toSorted((left, right) =>
+        byKey(
+          { scope: "", name: left.type, schemaVersion: left.schemaVersion },
+          { scope: "", name: right.type, schemaVersion: right.schemaVersion },
+        ),
+      )
+      .map((sample) => ({ ...sample, payload: sortedKeys(sample.payload) })),
   };
   return `${JSON.stringify(file, null, 2)}\n`;
 };
