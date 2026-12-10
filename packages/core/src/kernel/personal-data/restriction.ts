@@ -42,6 +42,7 @@ import { type RestrictionCell, restrictionCells } from "./restriction-cells.ts";
 import {
   type AnnouncedLift,
   liftsAnnounced,
+  namedUnmade,
   names,
   restrictionsAfter,
   scheduledLifts,
@@ -130,8 +131,6 @@ const restrictedWith = (
     ...rows,
     ...(categories ?? [null]).map((category) => ({ ground, category, since })),
   ]);
-
-const sameAs = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 interface RestrictionArgsBase {
   readonly storage: Pick<Storage, "transact" | "persons" | "eventStore">;
@@ -410,7 +409,20 @@ const confirm = async ({
   context,
 }: ConfirmArgs): Promise<StoredEvent> => {
   const { ground, categories, callsOff } = restriction.payload;
-  const found = announcementsOf(standingOn(standing, [ground], null));
+  // On a copy, a lift announced may be held before the restriction whose row it names, and stands
+  // over that row once that one is committed again: this one calls it off too, as it did when it
+  // committed after both. One that names a row of this restriction was announced after it
+  // committed, so this one never called it off: it stands, whatever else it names.
+  const standingNow = liftsAnnounced(standing.events, [
+    ...standing.rows,
+    ...namedUnmade(standing.events),
+  ]).filter((lift) => lift.ground === ground);
+  const after = new Set(
+    standingNow
+      .filter(({ lifts }) => lifts.some(({ by }) => by === eventId))
+      .map(({ announcement }) => announcement),
+  );
+  const found = announcementsOf(standingNow.filter(({ announcement }) => !after.has(announcement)));
   // A lift held that names a row of it took the row after this committed, though a copy reads
   // the lift first: the row is not made again.
   const made = restrictionsAfter([
@@ -888,70 +900,40 @@ export interface RestrictAgainFunction {
   (args: RestrictAgainArgs): Promise<StoredEvent | null>;
 }
 
-const RESTRICTION_TYPES: ReadonlySet<string> = new Set([
-  PROCESSING_RESTRICTED_EVENT,
-  PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
-  PROCESSING_RESTRICTION_LIFTED_EVENT,
-]);
-
-// In the ledger's order: by time, then by id.
-const isLater = (
-  event: StoredEvent,
-  entry: Pick<ForgetLedgerEntry, "eventId" | "forgottenAt">,
-): boolean =>
-  event.timestamp > entry.forgottenAt ||
-  (event.timestamp === entry.forgottenAt && event.id > entry.eventId);
-
-export interface RestrictionSettledFunction {
-  (
-    events: readonly StoredEvent[],
-    entry: Pick<ForgetLedgerEntry, "eventId" | "forgottenAt">,
-  ): boolean;
-}
-
-// Whether the person's events hold the lift, or the announcement of one, the entry records, or a
-// change after it: either way nothing commits the entry again while they do.
-export const restrictionSettled: RestrictionSettledFunction = (events, entry) =>
-  events.some(
-    (event) =>
-      RESTRICTION_TYPES.has(event.type) && (event.id === entry.eventId || isLater(event, entry)),
-  );
+// Whether a database that lacks the entry's change commits it again: a restriction, asked whether
+// or not its commit ever happened, and a lift or an announcement the ledger read committed. One of
+// those the ledger never read committed may never have happened: in doubt, the person stays
+// restricted.
+const commitsAgain = ({ committed, restriction }: RestrictAgainArgs["entry"]): boolean =>
+  restriction.type === PROCESSING_RESTRICTED_EVENT || committed !== false;
 
 export interface RestrictionDueFunction {
   (
-    stores: Pick<StorageTransaction, "eventStore" | "persons">,
-    entry: ForgetLedgerEntry & { readonly restriction: LedgerRestriction },
+    stores: Pick<StorageTransaction, "eventStore">,
+    entry: RestrictAgainArgs["entry"],
   ): Promise<boolean>;
 }
 
-// Whether committing the entry again changes anything, read on the stores given. A restriction is
-// due until the person's events hold it, whatever they hold since: it commits as it was asked. A
-// lift or an announcement the ledger never read committed is never due, since its commit may not
-// have happened; one a restore undid is while no change of the person's restrictions from it on
-// is held and the rows are not already what it left.
-export const restrictionDue: RestrictionDueFunction = async (stores, entry) => {
-  const { personId, eventId, restriction } = entry;
-  const { events } = await stores.eventStore.load({
+// Whether committing the entry again changes anything, read on the stores given: the person's
+// events lack its change, which `commitsAgain` says a database commits again. No order of the
+// ledger's and no clock decides it.
+export const restrictionDue: RestrictionDueFunction = async ({ eventStore }, entry) =>
+  commitsAgain(entry) &&
+  (await eventStore.readOne({
     aggregateType: BOUNDA_AGGREGATE,
-    aggregateId: personId,
-  });
-  if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
-    return !events.some((event) => event.id === eventId);
-  }
-  if (entry.committed === false || restrictionSettled(events, entry)) return false;
-  // An announcement says no restrictions, having changed none: it is due until a later change is
-  // held.
-  const { restrictions } = restriction.payload as { readonly restrictions?: unknown };
-  const rows = restrictionCells(await stores.persons.restrictions(personId));
-  return !sameAs(processingRestrictionsOf(rows), restrictions);
-};
+    aggregateId: entry.personId,
+    eventId: entry.eventId,
+  })) === null;
 
 /**
  * Commits again a change of restrictions the ledger holds and the store does not, with its id and
- * time, and resolves to the event it appended: due as `restrictionDue` says, decided in the
- * transaction that commits it. A restriction commits as it was asked, whether its commit never
- * happened or a restore undid it; a lift takes the rows it names that are held. Resolves `null`
- * for one not due.
+ * time, and resolves to the event it appended, `null` for one not due, as `restrictionDue` says,
+ * decided in the transaction that commits it. Whatever order the changes are committed again in,
+ * the person's rows and the lifts the scheduler holds are what the changes of their stream say: a
+ * restriction commits as it was asked, calling off, beside what it found when asked, the lifts it
+ * finds standing on its ground that do not name it, and a lift takes the rows it names that are
+ * held. What an event says the person is left restricted on is told anew, by the rows it is
+ * committed on.
  */
 export const restrictAgain: RestrictAgainFunction = ({
   storage,
@@ -967,13 +949,30 @@ export const restrictAgain: RestrictAgainFunction = ({
     storage,
     concurrencyRetries,
     work: async (transaction) => {
-      if (!(await restrictionDue(transaction, entry))) return null;
       const standing = await stateOf(transaction, personId);
+      if (!commitsAgain(entry) || standing.events.some(({ id }) => id === eventId)) return null;
       const context = startedBy(ids.next(), actor);
       if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
         const asked = { personId, eventId, forgottenAt, restriction };
         return confirm({ transaction, ids, clock, portOf, asked, standing, context });
       }
+      // Only the rows it names: one a restriction made since, though read before it, stays.
+      const lifted =
+        restriction.type === PROCESSING_RESTRICTION_LIFTED_EVENT
+          ? standing.rows.filter(names(restriction.payload.lifts))
+          : [];
+      const again: Exclude<LedgerRestriction, RestrictedChange> =
+        restriction.type === PROCESSING_RESTRICTION_LIFTED_EVENT
+          ? {
+              type: restriction.type,
+              payload: {
+                ...restriction.payload,
+                restrictions: processingRestrictionsOf(
+                  standing.rows.filter((row) => !lifted.includes(row)),
+                ),
+              },
+            }
+          : restriction;
       const event = await appendSystemEvent({
         eventStore: transaction.eventStore,
         categories: transaction.personalKeys,
@@ -981,16 +980,13 @@ export const restrictAgain: RestrictAgainFunction = ({
         clock,
         aggregateType: BOUNDA_AGGREGATE,
         aggregateId: personId,
-        type: restriction.type,
-        payload: await addressed(transaction, restriction, portOf),
+        type: again.type,
+        payload: await addressed(transaction, again, portOf),
         person: personId,
         context,
         identity: { id: eventId, timestamp: forgottenAt },
       });
-      if (restriction.type === PROCESSING_RESTRICTION_LIFTED_EVENT) {
-        // Only the rows it names: one a restriction made since, though asked on a clock behind
-        // the lift's and so read before it, stays.
-        const lifted = standing.rows.filter(names(restriction.payload.lifts));
+      if (again.type === PROCESSING_RESTRICTION_LIFTED_EVENT) {
         await transaction.persons.unrestrict(personId, lifted);
         await scheduleRetry(transaction, personId, event);
       }

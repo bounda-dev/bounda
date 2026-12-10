@@ -13,7 +13,11 @@ import { type BoundaError, CategoryAheadError, ValidationError } from "../../con
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AccessOutcome } from "../../modules/audit.ts";
-import { BOUNDA_AGGREGATE, type PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
+import {
+  BOUNDA_AGGREGATE,
+  type PersonalDataForgottenReason,
+  PROCESSING_RESTRICTED_EVENT,
+} from "../../modules/bounda-events.ts";
 import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/again.ts";
 import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
@@ -372,6 +376,13 @@ export const forgetAgain: ForgetAgainFunction = async ({
 };
 
 export type AppliedEntryKind = "forgetting" | "restriction" | "redaction" | "disclosure";
+
+// Whether the entry, as `appliedEntryOf` gives it, records a restriction whose commit the ledger
+// never read.
+const asksRestriction = (read: ForgetLedgerEntry): boolean => {
+  const { committed, restriction } = appliedEntryOf(read);
+  return committed === false && restriction?.type === PROCESSING_RESTRICTED_EVENT;
+};
 
 export interface ApplyEntryAgainArgs {
   readonly storage: ForgetAgainArgs["storage"] & Pick<Storage, "recipients">;
@@ -1036,6 +1047,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // redaction's intention, nor what the database holds.
     const applicable = async (entry: ForgetLedgerEntry, store: ForgetLedger): Promise<boolean> =>
       !isWithdrawal(entry) && !(await withdrawn(store, entry)) && !(await heldNow(entry));
+    // The restrictions asked whose commit no ledger read, committed once every store is read: each
+    // calls off the lifts announced it finds standing, and one announced before it that a store
+    // holds committed further on would stand on a restored copy otherwise.
+    const asked: { readonly entry: ForgetLedgerEntry; readonly store: ForgetLedger }[] = [];
     // Why the pass fails, once every store is read: the first error.
     let failure: { readonly error: unknown } | null = null;
     // Whether an entry of a page read through was written where the database had gone further than
@@ -1122,6 +1137,12 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
               waits ??= new CategoryAheadError(unknown);
               continue;
             }
+            if (asksRestriction(entry) && !(await heldNow(entry))) {
+              // The row stays where it landed, for a read after a pass that stopped before the end.
+              leftAt ??= entry.landed;
+              asked.push({ entry, store });
+              continue;
+            }
             let kind: Awaited<ReturnType<typeof appliedAgain>>;
             try {
               kind = await appliedAgain(entry, store);
@@ -1199,6 +1220,25 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       if (wentBack) {
         undone += 1;
         past = Math.max(past, reachedPast);
+      }
+    }
+    // Whatever store failed, the restrictions asked that were read are committed: a person is
+    // restricted on what was read rather than left for the read that failed.
+    for (const { entry, store } of asked) {
+      if (met) {
+        leaveFor(entry, unapplied);
+        continue;
+      }
+      try {
+        const kind = await appliedAgain(entry, store);
+        if (kind !== "restriction") continue;
+        tally.add(entry, kind);
+        applied(entry);
+      } catch (error) {
+        failure ??= { error };
+        if (!metNewerCode(error)) break;
+        met = true;
+        leaveFor(entry, unapplied);
       }
     }
     // Carried whatever failed, from what was read: the rounds that fail until code that applies an

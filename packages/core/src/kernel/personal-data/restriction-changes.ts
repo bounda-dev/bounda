@@ -97,6 +97,22 @@ export const liftsAnnounced: LiftsAnnouncedFunction = (events, rows) => {
   return announced;
 };
 
+export interface NamedUnmadeFunction {
+  (events: readonly Change[]): readonly NamedRestriction[];
+}
+
+// The rows the announcements among `events` name that no change among them made: on a restored
+// copy, those of a restriction read after the lift announced of it, which stands over them once
+// the restriction is committed again.
+export const namedUnmade: NamedUnmadeFunction = (events) => {
+  const made = new Set(events.map(({ id }) => id));
+  return events.flatMap((event) => {
+    const change = changeOf(event);
+    if (change.type !== PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT) return [];
+    return (change.payload.lifts ?? []).filter(({ by }) => !made.has(by));
+  });
+};
+
 // A person's restrictions as the changes of their stream leave them, in whatever order they are
 // read: a restriction holds the rows it made until a lift names them, and the lifts announced are
 // those that stand over them.

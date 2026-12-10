@@ -2540,10 +2540,24 @@ and the reconciliation commits what it asked again once the freeze ends.
 
 A restore of a copy taken before a restriction restricts the person again, and one taken before a
 lift the ledger read lifts again the restrictions that lift named and no other, each change with
-its id and time, in whatever order the copy reads them: a restriction committed again after the
-lift that took it makes none of the rows that lift named. Two announcements of a ground and
-category of which neither saw the other, as after a restore, both stand: the lift comes when the
-later of the two says, of what both named.
+its id and time. No clock decides which: the reconciliation commits again every change the ledger
+read committed that the copy lacks, in the order the ledger read them, then the restrictions it
+holds asked. The person's restrictions and the lifts scheduled are then what the changes of
+their stream say, in whatever order it holds them, so a copy beside a ledger that read every
+commit as it returned ends as the database was: the same restrictions, by the same changes since
+the same time, and the same lifts announced. One beside a ledger that read only some is
+restricted on everything the database answered, and may be on more. A restriction committed again
+after the lift that took it makes none of the rows that lift named, and one committed again after
+a lift announced that names it leaves that lift standing, as it was announced once the restriction
+had committed. Two announcements of a ground
+and category of which neither saw the other, as after a restore, both stand: the lift comes when
+the later of the two says, of what both named.
+
+An event committed again keeps its id and its time and tells anew what it found: the lifts
+announced a restriction calls off (`callsOff`) and the restrictions a restriction or a lift leaves
+the person with (`restrictions`) are those of the copy it is committed on, which may differ from
+what the event of the same id said on the database the copy was taken of. So may the order of the
+person's events.
 
 ### From the command line
 
@@ -3943,8 +3957,8 @@ read back at once from a ledger opened anew among its cases.
 ### What the runtime does with it
 
 Every forgetting writes its intention to the ledger first, and commits after: `forget`, a policy
-or process, the retention, `forgetAgain`. So does every restriction, lift, redaction and first
-disclosure. Nothing is forgotten, restricted, redacted or disclosed that the ledger has not taken:
+or process, the retention, `forgetAgain`. So does every restriction, redaction and first
+disclosure; a lift of restrictions and its announcement are written once they commit. Nothing is forgotten, restricted, redacted or disclosed that the ledger has not taken:
 an intention it does not take, refused or not answered within its `timeout`, fails the call with
 [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes), the ledger's error as its `cause`, and
 nothing is changed, so trying again is safe; a policy's run fails and is retried as any other, a
@@ -4119,9 +4133,10 @@ An intention whose commit never happened, a forgetting that failed and was asked
 once nothing can apply it, decided as the reconciliation decides it, with the project's registry
 and configuration: the database stands where the intention was written or further, so it tells no
 restore, and the person holds no key it covers and names, as the app's categories read them, or,
-for a forgetting for inactivity, the retention would not forget them now; for a change of
-restrictions, the database holds a later change; for a redaction, no field it names holds a value
-the person's keys still open, as the app's aggregates mark them. A commit the database lacks goes
+for a forgetting for inactivity, the retention would not forget them now; for a lift of
+restrictions or its announcement, the ledger never read its commit, which nothing makes again; for
+a redaction, no field it names holds a value the person's keys still open, as the app's aggregates
+mark them. A commit the database lacks goes
 the same way once nothing can apply it, if written by the time the latest restore it counted was,
 which that restore lost and which tells no other. So the command loads the registry
 `bounda generate` writes, as every command that reads the app's modules does.
@@ -4176,8 +4191,8 @@ reconciliation has read past, and that the store left holds from before where th
 reconciliation reads it, or at all when the configuration does not name it among
 `formerForgetLedgers`, no app applies: the command says so on stderr and fails until it is applied again by hand,
 after which the next prune removes it. A committed entry the database lacks that nothing applies
-any more, a later change of the person's restrictions held, say, stays there while it tells a
-restore, written after the latest one the database counted, and the command says nothing of it.
+any more, a forgetting whose keys an earlier one applied again destroyed, say, stays there while
+it tells a restore, written after the latest one the database counted, and the command says nothing of it.
 
 To apply them again, list the tenant's entries no app applies, and apply the list:
 
@@ -4201,9 +4216,9 @@ checks in the transaction that applies it, under its own id and time, after the 
 the ledger the configuration names first, so the restore what the reconciliation applies tells is
 counted, and only once that ledger takes the record of its application: an entry of its own, made now, whose
 `appliedAgain` names the one applied. It applies no line of another tenant than the one it serves.
-One command takes every kind because the order matters: a change of
-restrictions is applied only while no later change is held, and a store left behind holds them
-interleaved with the rest. An entry the database holds is `held`, so the list applies twice
+One command takes every kind because the order matters: a
+restriction applied again calls off the lifts announced it finds on its ground that do not name it, and a store left
+behind holds them interleaved with the rest. An entry the database holds is `held`, so the list applies twice
 safely; one the ledger the configuration names holds where its reconciliation reads is left to
 it, since what the reconciliation applies of an entry the database lost tells it a restore; one
 nothing applies any more is refused. A redaction that applies none of its fields while an instance of

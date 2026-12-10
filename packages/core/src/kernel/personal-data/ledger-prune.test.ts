@@ -930,16 +930,16 @@ describe("pruning intentions nothing applies, with no app running", () => {
         restrictions: [{ ground: "accuracy-contested", categories: null, since: at(3) }],
       },
     };
-    for (const [events, expected] of [
-      [[], KEPT],
-      [[change(PROCESSING_RESTRICTION_LIFTED_EVENT, "e-later", at(2))], KEPT],
-      [[change(PROCESSING_RESTRICTED_EVENT, "e-9", at(3))], KEPT],
-      [[change(PROCESSING_RESTRICTION_LIFTED_EVENT, "e-earlier", at(4))], KEPT],
-      [[change(PROCESSING_RESTRICTED_EVENT, "e-1", at(3))], REMOVED],
+    for (const [events, held, expected] of [
+      [[], [], KEPT],
+      [[change(PROCESSING_RESTRICTION_LIFTED_EVENT, "e-later", at(2))], [], KEPT],
+      [[change(PROCESSING_RESTRICTED_EVENT, "e-9", at(3))], [], KEPT],
+      [[change(PROCESSING_RESTRICTION_LIFTED_EVENT, "e-earlier", at(4))], [], KEPT],
+      [[change(PROCESSING_RESTRICTED_EVENT, "e-1", at(3))], ["e-1"], REMOVED],
     ] as const) {
-      expect(await pruneIntention({ restriction, fingerprints: undefined }, { events })).toEqual(
-        expected,
-      );
+      expect(
+        await pruneIntention({ restriction, fingerprints: undefined }, { events, held }),
+      ).toEqual(expected);
     }
   });
 
