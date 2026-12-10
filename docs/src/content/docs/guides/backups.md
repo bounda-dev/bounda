@@ -188,10 +188,14 @@ moment than the other.
   start, once it can, applies the whole restore.
 - **Whoever was [restricted](/guides/personal-data/#restricting-processing) after the copy is
   restricted again, and whoever's restriction was lifted is lifted again,** each change committed
-  once more with its id and time: their rows leave the queries, their commands are refused, and a
-  lift announced is scheduled again. A restriction whose commit never happened is committed at the
-  restored start too, as it was asked. A lift or an announcement whose commit the ledger never
-  read is not: [in doubt the person stays restricted](/guides/personal-data/#restrictions-and-restores).
+  once more with its id and time, whatever the clocks of the instances that made them: their rows
+  leave the queries, their commands are refused, and a lift announced is scheduled again. A copy
+  beside a ledger that read every commit ends with the restrictions the database held, each since
+  when, and the same lifts announced. A restriction whose commit never happened, or the ledger
+  never read, is committed at the restored start too, as it was asked. A lift or an announcement
+  whose commit the ledger never read is not, so such a copy is never restricted on less than the
+  database answered, and may be on more:
+  [in doubt the person stays restricted](/guides/personal-data/#restrictions-and-restores).
 - **What a port disclosed after the copy is recorded again,** from the first disclosure of each
   category of a person to a [recipient](/guides/personal-data/#recipients), under each identity and
   transfer, the ledger holds, unless

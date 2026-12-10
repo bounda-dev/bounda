@@ -529,9 +529,10 @@ describe("applying a forget ledger's entries again by hand", () => {
     const entries: readonly ForgetLedgerEntry[] = [
       // Nobody of that id holds a key.
       forgetting("c-9", "e-nobody"),
-      // A lift of c-2's restrictions, of which a later change is held.
+      // A lift of c-2's restrictions whose commit no ledger read, which may never have happened.
       {
         ...forgetting("c-2", "e-earlier"),
+        committed: false,
         restriction: {
           type: PROCESSING_RESTRICTION_LIFTED_EVENT,
           payload: {

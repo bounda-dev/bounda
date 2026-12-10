@@ -9,7 +9,6 @@ import {
   TenantFrozenError,
   ValidationError,
 } from "../../contracts/errors.ts";
-import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
 import type { LiftedRestriction } from "../../modules/bounda-events.ts";
@@ -35,7 +34,6 @@ import {
   liftRestrictionKey,
   processingRestrictionsOf,
   restrictAgain,
-  restrictionSettled,
   restrictProcessing,
   unrestrictProcessing,
 } from "./restriction.ts";
@@ -110,27 +108,6 @@ const setup = async (
 };
 
 const events = (storage: Storage) => storage.eventStore.readAll({ afterPosition: 0, limit: 50 });
-
-describe("restrictionSettled", () => {
-  const AT = "2026-05-01T10:00:00.000Z";
-  const change = (type: string, id: string, timestamp: string) =>
-    ({ type, id, timestamp }) as unknown as StoredEvent;
-  const entry = { eventId: "e-5", forgottenAt: AT };
-
-  it("holds a change of restrictions that is the entry's own, or one after it in the ledger's order", () => {
-    for (const [events, settled] of [
-      [[change("ProcessingRestrictionLiftAnnounced", "e-5", AT)], true],
-      [[change("ProcessingRestricted", "e-6", AT)], true],
-      [[change("ProcessingRestricted", "e-1", "2026-05-01T10:00:00.001Z")], true],
-      [[change("ProcessingRestricted", "e-4", AT)], false],
-      [[change("ProcessingRestrictionLifted", "e-9", "2026-05-01T09:59:59.999Z")], false],
-      [[change("PersonalDataForgotten", "e-9", "2026-05-02T00:00:00.000Z")], false],
-      [[], false],
-    ] as const) {
-      expect(restrictionSettled(events, entry)).toBe(settled);
-    }
-  });
-});
 
 describe("processingRestrictionsOf", () => {
   it("says one restriction per ground, in the order of article 18(1), since its oldest row, those of the categories under the person as a whole left out", () => {
@@ -1890,21 +1867,35 @@ describe("restrictAgain", () => {
     expect(await storage.eventStore.lastPosition()).toBe(4);
   });
 
-  it("commits no lift and no announcement a later change superseded, nor a lift that left what the person holds already", async () => {
+  it("commits again a lift and an announcement the store lost, whatever change it holds dated after them: they take and stand over the rows they name alone", async () => {
     const storage = await memory().createStorage();
     await again(storage, restrictedEntry("e-2", T2));
     const held = [{ ground: "legal-claims" as const, categories: null, since: T2 }];
     for (const entry of [
       liftedEntry("e-1", T1, ["legal-claims"], []),
-      announcedEntry("e-1", T1, ["legal-claims"]),
-      // Dated when the change they hold is, under an id before its own.
-      liftedEntry("e-0", T2, ["legal-claims"], []),
-      liftedEntry("e-3", T3, ["accuracy-contested"], held),
+      // Dated when the change the store holds is, under an id before its own.
+      announcedEntry("e-0", T2, ["legal-claims"]),
+      // Planned where the person held nothing, as it says: it says what they are left now.
+      liftedEntry("e-3", T3, ["accuracy-contested"], []),
     ]) {
+      expect(await again(storage, entry)).toMatchObject({
+        id: entry.eventId,
+        timestamp: entry.forgottenAt,
+        ...(entry.restriction.type === "ProcessingRestrictionLifted"
+          ? { payload: { restrictions: held } }
+          : {}),
+      });
       expect(await again(storage, entry)).toBeNull();
     }
-    expect(await storage.persons.restrictions("c-1")).toHaveLength(1);
-    expect(await storage.eventStore.lastPosition()).toBe(1);
+    expect(await storage.persons.restrictions("c-1")).toEqual([
+      { ground: "legal-claims", category: null, since: T2, by: "e-2" },
+    ]);
+    expect(
+      (await storage.scheduler.list()).filter(
+        ({ command }) => command.type === LIFT_RESTRICTION_COMMAND,
+      ),
+    ).toEqual([]);
+    expect(await storage.eventStore.lastPosition()).toBe(4);
   });
 
   it("commits a lift again, its rows gone and the retry of the person's letters scheduled", async () => {

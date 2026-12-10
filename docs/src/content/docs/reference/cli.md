@@ -1080,9 +1080,8 @@ lacks written by the time the latest restore it counted was, that nothing can ap
 reconciliation decides them, with the registry: the database stands where the intention was
 written or further, and the person holds no key it covers and
 names, as the app's categories read them, or, for a forgetting for inactivity, the retention would
-not forget them now; for a lift of restrictions or its announcement, the database holds a later
-change of the person's restrictions, or the ledger never read its commit, which nothing makes
-again; for a redaction, no field it names holds a value the person's keys still open. It stops at the oldest
+not forget them now; for a lift of restrictions or its announcement, the ledger never read its
+commit, which nothing makes again; for a redaction, no field it names holds a value the person's keys still open. It stops at the oldest
 entry older than `keepFor` the database has yet to apply, as one a copy restored while the app was
 stopped lacks, and keeps it and every later one, so that copy is forgotten again at its next start;
 run it again after. A forgotten tenant's ledger is pruned past `keepFor` alone, as its app does. It
@@ -1175,7 +1174,8 @@ transaction that applies it. The app first reconciles the ledger the configurati
 does at its start, so what the reconciliation applies, and the restore that tells, is its own. Each
 one found due then is applied only once that ledger takes the record of its application: an entry made now, under an id of its own,
 that names the one applied in `appliedAgain`, whatever kind it is. One command takes every kind
-because their order matters: a change of restrictions applies only while no later one is held. It
+because their order matters: a restriction applied again calls off the lifts announced it finds on
+its ground. It
 refuses a file with a line of another tenant than `--tenant`, applying nothing. It prints a line per
 entry and a count:
 

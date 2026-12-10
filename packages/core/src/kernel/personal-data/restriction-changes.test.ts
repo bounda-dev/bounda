@@ -1,13 +1,15 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import type { Storage } from "../../adapter/adapter.ts";
+import type { Adapter, Storage } from "../../adapter/adapter.ts";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import type { NamedRestriction } from "../../adapter/storage/person-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
-import { createFixedClock } from "../../contracts/clock.ts";
+import { type Clock, createFixedClock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
 import { ScheduledClaimLostError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
-import { createSequentialIdGenerator } from "../../contracts/ids.ts";
+import { createSequentialIdGenerator, type IdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
@@ -16,9 +18,18 @@ import type {
   RestrictOptions,
   UnrestrictOptions,
 } from "../../modules/personal-data.ts";
+import { NO_RECIPIENTS } from "../recipients/build.ts";
+import { withCommittedEvents } from "../shared/committed-events.ts";
+import { unrecordedCategories } from "../test-support.ts";
 import { buildPersonalCategories } from "./categories.ts";
-import type { AskedRestriction } from "./intention.ts";
-import { restrictionEntry } from "./ledger-outbox.ts";
+import { boundForgetLedger } from "./forget-ledger.ts";
+import {
+  type AskedRestriction,
+  createForgetIntentions,
+  type ForgetIntentions,
+} from "./intention.ts";
+import { ledgerEntries, restrictionEntry } from "./ledger-outbox.ts";
+import { createForgetLedgerReconciliation, NEVER_DUE, standOf } from "./reconciliation.ts";
 import {
   LIFT_RESTRICTION_COMMAND,
   type LiftRestrictionPayload,
@@ -33,10 +44,12 @@ import { restrictionCells } from "./restriction-cells.ts";
 import {
   type AnnouncedLift,
   liftsAnnounced,
+  namedUnmade,
   names,
   restrictionsAfter,
   scheduledLifts,
 } from "./restriction-changes.ts";
+import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const START = new Date("2026-03-01T00:00:00.000Z");
 const MINUTE = 60_000;
@@ -260,6 +273,23 @@ describe("liftsAnnounced", () => {
   });
 });
 
+describe("namedUnmade", () => {
+  it("gives the rows the lifts announced name whose restriction is not among the changes, and none of a change that names nothing", () => {
+    const named = [row("r-1", "legal-claims"), row("r-2", "accuracy-contested")];
+    const { payload } = announced("a-0", []);
+    const { lifts: _, ...before } = payload as { readonly lifts: unknown };
+    expect(
+      namedUnmade([
+        restricted("r-1", "legal-claims"),
+        announced("a-1", named),
+        announced("a-2", [row("r-3", "legal-claims", "invoices")]),
+        { ...announced("a-0", []), payload: before },
+        lifted("l-1", [row("r-4", "legal-claims")]),
+      ]),
+    ).toEqual([named[1], row("r-3", "legal-claims", "invoices")]);
+  });
+});
+
 describe("names", () => {
   it("tells a row by its ground, its category and the change that made it, all three", () => {
     const named = names([row("r-1", "legal-claims", "marketing"), row("r-2", "legal-claims")]);
@@ -357,17 +387,35 @@ interface Answer {
   readonly after: number;
 }
 
+// The intentions an app writes to a ledger of an adapter's, each with where its database stood.
+const intentionsOf = (
+  ledger: ForgetLedger,
+  storage: Storage,
+  ids: IdGenerator,
+  clock: Clock,
+): ForgetIntentions =>
+  createForgetIntentions({
+    ledger: boundForgetLedger({ ledger, timeoutMs: MINUTE, clock }),
+    categories: unrecordedCategories,
+    ids,
+    clock,
+    logger: silentLogger,
+    reached: () => standOf(storage),
+  });
+
 // An instance of the app on `storage`, with its own ids and its own clock, `ahead` of the others',
 // which writes the restrictions it is asked to `ledger`, where every instance's lift reads them,
-// and what it answers to `answers`.
+// and what it answers to `answers`. The ledger is an adapter's, written as an app writes it, or a
+// list of what its intentions would leave there.
 const instanceOf = (
   storage: Storage,
   name: string,
   ahead = 0,
-  ledger: LedgerEntry[] = [],
+  ledger: LedgerEntry[] | ForgetLedger = [],
   answers: Answer[] = [],
 ) => {
   const clock = createFixedClock(new Date(START.getTime() + ahead));
+  const ids = createSequentialIdGenerator({ prefix: name });
   let meanwhile: (() => Promise<unknown>) | undefined;
   let dying: number | null = null;
   const recorded: LedgerEntry[] = [];
@@ -386,21 +434,30 @@ const instanceOf = (
       return Promise.reject(new Error(DIED));
     },
   };
+  const written: Pick<ForgetIntentions, "record" | "asked"> = Array.isArray(ledger)
+    ? {
+        record: async (entry) => {
+          ledger.push({ ...(entry as LedgerEntry), committed: false });
+        },
+        asked: async (personId) =>
+          ledger.filter((entry) => entry.personId === personId) as AskedRestriction[],
+      }
+    : intentionsOf(ledger, storage, ids, clock);
   const base = {
     storage: live,
-    ids: createSequentialIdGenerator({ prefix: name }),
+    ids,
     clock,
     logger: silentLogger,
     concurrencyRetries: 2,
     personId: PERSON,
     intentions: {
-      record: async (entry: unknown) => {
+      record: async (entry: Parameters<ForgetIntentions["record"]>[0]) => {
         recorded.push(entry as LedgerEntry);
-        ledger.push({ ...(entry as LedgerEntry), committed: false });
+        await written.record(entry);
         await between();
       },
       asked: async (personId: string) => {
-        const asked = ledger.filter((entry) => entry.personId === personId) as AskedRestriction[];
+        const asked = await written.asked(personId);
         await between();
         return asked;
       },
@@ -778,6 +835,42 @@ const made = async (
   }
 };
 
+// A step of a sequence, on two instances that share a database and a ledger.
+const stepped = async (
+  storage: Storage,
+  instances: readonly [Instance, Instance],
+  step: Step,
+): Promise<void> => {
+  const wait = step.change.kind === "due" ? step.change.days * DAY : step.wait;
+  for (const each of instances) each.clock.advance(wait);
+  const own = instances[step.instance];
+  const beside = instances[step.instance === 0 ? 1 : 0];
+  const meanwhile = () => made(storage, beside, step.other);
+  let crossing: Promise<void> | undefined;
+  let committed = (): void => undefined;
+  if (step.fate === "overtaken") own.meanwhile(meanwhile);
+  if (step.fate === "crossed") {
+    own.meanwhile(async () => {
+      const waiting = new Promise<void>((resolve) => {
+        committed = resolve;
+      });
+      const reached = new Promise<void>((resolve) => {
+        beside.meanwhile(() => {
+          resolve();
+          return waiting;
+        });
+      });
+      crossing = meanwhile();
+      await Promise.race([reached, crossing]);
+    });
+  }
+  if (step.fate === "stops") own.dies();
+  await made(storage, own, step.change, step.fate === "beforeComplete" ? meanwhile : undefined);
+  committed();
+  await crossing;
+  for (const each of instances) each.settle();
+};
+
 // Plays a sequence on two instances that share a ledger, then commits every restriction the ledger
 // holds asked, as its reconciliation does, and checks what `holds` after each step and at the end.
 const played = async (
@@ -792,34 +885,7 @@ const played = async (
     instanceOf(storage, "b", ahead, ledger, answers),
   ] as const;
   for (const step of steps) {
-    const wait = step.change.kind === "due" ? step.change.days * DAY : step.wait;
-    for (const each of instances) each.clock.advance(wait);
-    const own = instances[step.instance];
-    const beside = instances[step.instance === 0 ? 1 : 0];
-    const meanwhile = () => made(storage, beside, step.other);
-    let crossing: Promise<void> | undefined;
-    let committed = (): void => undefined;
-    if (step.fate === "overtaken") own.meanwhile(meanwhile);
-    if (step.fate === "crossed") {
-      own.meanwhile(async () => {
-        const waiting = new Promise<void>((resolve) => {
-          committed = resolve;
-        });
-        const reached = new Promise<void>((resolve) => {
-          beside.meanwhile(() => {
-            resolve();
-            return waiting;
-          });
-        });
-        crossing = meanwhile();
-        await Promise.race([reached, crossing]);
-      });
-    }
-    if (step.fate === "stops") own.dies();
-    await made(storage, own, step.change, step.fate === "beforeComplete" ? meanwhile : undefined);
-    committed();
-    await crossing;
-    for (const each of instances) each.settle();
+    await stepped(storage, instances, step);
     await holds(storage, answers);
   }
   for (const entry of ledger) await again(storage, instances[0], entry);
@@ -1373,5 +1439,543 @@ describe("a change of a person's restrictions whose process stops", () => {
       },
       [ACCURACY, LEGAL_CLAIMS],
     );
+  });
+});
+
+type Engine = () => Adapter;
+
+// A database and a ledger of each kind the stores are tested on.
+const ENGINES: readonly (readonly [string, Engine])[] = [
+  ["memory", () => memory()],
+  ["SQLite", () => createNodeSqliteAdapter().adapter],
+];
+
+const HOUR = 60 * MINUTE;
+
+// The storage whose commits the ledger reads as they return, as an app's does, but those `reads`
+// says it never did.
+const readBy = (
+  database: Storage,
+  ledger: ForgetLedger,
+  reads: () => boolean = () => true,
+): Storage =>
+  withCommittedEvents({
+    storage: database,
+    committed: async (events) => {
+      if (reads()) await ledger.append(ledgerEntries({ events, keepForMs: null, now: START }));
+    },
+  });
+
+interface Restore extends Scenario {
+  // How many of the steps the database had taken when the copy was made.
+  readonly copied: number;
+  // The commits, counted from the first, whose copy the ledger never read.
+  readonly unread: readonly number[];
+  // Whether the database reconciled with the ledger before the copy was restored beside it.
+  readonly settled: boolean;
+}
+
+// The database once two instances made the first `upTo` steps of a sequence on it, the ledger they
+// wrote to, and a time by which every intention is past its grace. The same steps leave the same
+// database every time: a copy of it is the steps it had taken, played again.
+const databaseAfter = async (
+  engine: Engine,
+  { ahead, steps, unread }: Restore,
+  upTo = steps.length,
+) => {
+  const ledger = await engine().createForgetLedger({ tenant: DEFAULT_TENANT });
+  const database = await engine().createStorage();
+  let commits = 0;
+  const storage = readBy(database, ledger, () => {
+    commits += 1;
+    return !unread.includes(commits - 1);
+  });
+  const instances = [
+    instanceOf(storage, "a", 0, ledger),
+    instanceOf(storage, "b", ahead, ledger),
+  ] as const;
+  for (const step of steps.slice(0, upTo)) await stepped(storage, instances, step);
+  const latest = Math.max(...instances.map(({ clock }) => clock.now().getTime()));
+  return { ledger, database, now: new Date(latest + HOUR) };
+};
+
+// The reconciliation an instance runs of `database` with the ledger.
+const reconciliationOf = (
+  ledger: ForgetLedger,
+  database: Storage,
+  now: Date,
+  { name = "reconciled", pageSize }: { readonly name?: string; readonly pageSize?: number } = {},
+) => {
+  const clock = createFixedClock(now);
+  const ids = createSequentialIdGenerator({ prefix: name });
+  const storage = readBy(database, ledger);
+  return createForgetLedgerReconciliation({
+    recipients: NO_RECIPIENTS,
+    intentions: intentionsOf(ledger, storage, ids, clock),
+    retentionDue: NEVER_DUE,
+    ledger,
+    storage,
+    ids,
+    clock,
+    logger: silentLogger,
+    concurrencyRetries: 3,
+    categories,
+    batchSize: 10,
+    reconcileEveryMs: 5 * MINUTE,
+    keepForMs: null,
+    ...(pageSize === undefined ? {} : { pageSize }),
+  });
+};
+
+// Reconciles `database` with the ledger, read through: the database the changes were made on, or a
+// copy of it once restored.
+const reconciled = async (
+  ledger: ForgetLedger,
+  database: Storage,
+  now: Date,
+  restored = false,
+): Promise<void> => {
+  const reconciliation = reconciliationOf(ledger, database, now);
+  if (restored) await reconciliation.restored(true);
+  expect(await reconciliation.reconcile(now)).toEqual(expect.any(Number));
+};
+
+// The worker's pass over the lifts announced, long after the last of them comes due.
+const allDue = async (ledger: ForgetLedger, database: Storage, now: Date): Promise<void> => {
+  const storage = readBy(database, ledger);
+  const ahead = now.getTime() - START.getTime() + 30 * DAY;
+  await made(storage, instanceOf(storage, "worker", ahead, ledger), { kind: "due", days: 0 });
+};
+
+const heldBy = async (database: Storage) => ({
+  rows: await rowsOf(database),
+  lifts: await liftsOf(database),
+});
+
+// A copy restored and reconciled with a ledger that read every commit as it returned holds what the
+// database does once reconciled: the same rows, each by the same change since the same time, and
+// the same lifts, which leave the same once they come due. Reconciled again, it changes nothing.
+const restoresWhatWasHeld = async (engine: Engine, sequence: Restore): Promise<void> => {
+  const whole = { ...sequence, unread: [] };
+  const original = await databaseAfter(engine, whole);
+  await reconciled(original.ledger, original.database, original.now);
+  // The same changes on another database: its ledger is the one the copy is restored beside, which
+  // the copy's reconciliation writes to.
+  const beside = await databaseAfter(engine, whole);
+  if (sequence.settled) await reconciled(beside.ledger, beside.database, beside.now);
+  const { database: copy } = await databaseAfter(engine, whole, sequence.copied);
+  const taken = await eventsOf(copy);
+  expect((await eventsOf(original.database)).slice(0, taken.length)).toEqual(taken);
+  await reconciled(beside.ledger, copy, beside.now, true);
+  expect(await heldBy(copy)).toEqual(await heldBy(original.database));
+  await holdsWhatItsStreamSays(copy);
+  const events = await eventsOf(copy);
+  await reconciled(beside.ledger, copy, beside.now, true);
+  expect(await eventsOf(copy)).toEqual(events);
+  await allDue(original.ledger, original.database, original.now);
+  await allDue(beside.ledger, copy, beside.now);
+  expect(await heldBy(copy)).toEqual(await heldBy(original.database));
+};
+
+// A copy restored and reconciled with a ledger that read only some commits is restricted on every
+// ground and category the database answered, and on every one it holds once reconciled itself,
+// then and once every lift came due.
+const restoresNoLess = async (engine: Engine, sequence: Restore): Promise<void> => {
+  const original = await databaseAfter(engine, sequence);
+  const answered = await cellsOf(original.database);
+  const beside = await databaseAfter(engine, sequence);
+  if (sequence.settled) await reconciled(beside.ledger, beside.database, beside.now);
+  const { database: copy } = await databaseAfter(engine, sequence, sequence.copied);
+  await reconciled(beside.ledger, copy, beside.now, true);
+  expect(noLessThan(await cellsOf(copy), answered)).toBe(true);
+  await holdsWhatItsStreamSays(copy);
+  await reconciled(original.ledger, original.database, original.now);
+  expect(noLessThan(await cellsOf(copy), await cellsOf(original.database))).toBe(true);
+  await allDue(original.ledger, original.database, original.now);
+  await allDue(beside.ledger, copy, beside.now);
+  expect(noLessThan(await cellsOf(copy), await cellsOf(original.database))).toBe(true);
+};
+
+const anyRestore: fc.Arbitrary<Restore> = fc
+  .record({
+    sequence: anySequence,
+    copied: fc.nat(7),
+    unread: fc.uniqueArray(fc.nat(11), { maxLength: 4 }),
+    settled: fc.boolean(),
+  })
+  .map(({ sequence, copied, ...restore }) => ({
+    ...sequence,
+    ...restore,
+    copied: Math.min(copied, sequence.steps.length),
+  }));
+
+// As many sequences as `DRAWN` says in memory, and a few of them on SQLite.
+const drawnOn = (name: string) =>
+  name === "memory" ? DRAWN : { ...DRAWN, numRuns: Math.min(DRAWN.numRuns, 20) };
+const WITHIN = 120_000 + DRAWN.numRuns * 60;
+
+describe.each(ENGINES)(
+  "a copy restored from before changes of a person's restrictions, on %s",
+  (name, engine) => {
+    it(
+      "holds, once reconciled with a ledger that read every commit as it returned, the rows the database does, each by the same change since the same time, and the lifts announced of them, and nothing else reconciled again",
+      async () => {
+        await fc.assert(
+          fc.asyncProperty(anyRestore, (restore) => restoresWhatWasHeld(engine, restore)),
+          drawnOn(name),
+        );
+      },
+      WITHIN,
+    );
+
+    it(
+      "is never restricted on less than the database answered, whichever of its commits the ledger read, then or once every lift came due",
+      async () => {
+        await fc.assert(
+          fc.asyncProperty(anyRestore, (restore) => restoresNoLess(engine, restore)),
+          drawnOn(name),
+        );
+      },
+      WITHIN,
+    );
+  },
+);
+
+const then = (
+  instance: 0 | 1,
+  change: Change,
+  wait = 0,
+  fate: Step["fate"] = "commits",
+  other: Step["other"] = { kind: "restrict", ground: "legal-claims", categories: null },
+): Step => ({ instance, change, fate, other, wait });
+
+const restricts = (
+  ground: RestrictionGround,
+  categories: readonly string[] | null = null,
+): Extract<Change, { readonly kind: "restrict" }> => ({ kind: "restrict", ground, categories });
+
+// A lift at once, or announced with the notice given.
+const lifts = (ground: RestrictionGround | null = null, notice?: "1d" | "3d"): Change => ({
+  kind: notice === undefined ? "lift" : "announce",
+  ground,
+  categories: null,
+  notice: notice ?? "1d",
+});
+
+const restoring = (
+  steps: readonly Step[],
+  { ahead = 0, copied = 0, unread = [], settled = false }: Partial<Omit<Restore, "steps">> = {},
+): Restore => ({ ahead, steps, copied, unread, settled });
+
+const STOPPED_AHEAD = restoring(
+  [then(1, restricts("legal-claims"), 0, "stops"), then(0, restricts("accuracy-contested"))],
+  { ahead: 5_000 },
+);
+const LIFTED_BEHIND = restoring(
+  [
+    then(0, restricts("legal-claims")),
+    then(0, restricts("accuracy-contested")),
+    then(1, lifts("legal-claims")),
+    then(1, lifts("accuracy-contested", "3d")),
+  ],
+  { ahead: -MINUTE },
+);
+const stoppedLift = (ahead: number): Restore =>
+  restoring(
+    [
+      then(0, restricts("legal-claims", ["invoices"])),
+      then(1, lifts(), 0, "stops"),
+      then(0, restricts("legal-claims", ["marketing"]), 1_000),
+    ],
+    { ahead },
+  );
+// The third commit, of the restriction after the lift, is the one the ledger never read.
+const unreadAfterLift = (ahead: number): Restore =>
+  restoring(
+    [
+      then(0, restricts("legal-claims")),
+      then(0, lifts(), 1_000),
+      then(1, restricts("legal-claims"), 2_000),
+    ],
+    { ahead, unread: [2] },
+  );
+// The lift is announced between the intention of the restriction of another category and its
+// commit, the third, which calls the lift off and the ledger never read.
+const UNREAD_CALLED_OFF = restoring(
+  [
+    then(0, restricts("legal-claims", ["invoices"])),
+    then(0, lifts(null, "1d"), 0, "crossed", restricts("legal-claims", ["marketing"])),
+  ],
+  { unread: [2] },
+);
+// The ledger never read the first commit, of the restriction the lift announced names, and read
+// that of the restriction that called the lift off.
+const UNREAD_NAMED = restoring(
+  [
+    then(0, restricts("legal-claims", ["marketing"])),
+    then(0, lifts(null, "1d"), 0, "crossed", restricts("legal-claims", ["invoices"])),
+    then(0, { kind: "due", days: 1 }),
+  ],
+  { ahead: -MINUTE, unread: [0] },
+);
+
+const KNOWN: readonly (readonly [name: string, sequence: Restore])[] = [
+  ["a restriction whose process stopped, beside the one another instance made", STOPPED_AHEAD],
+  [
+    "a lift whose process stopped, asked again",
+    restoring(
+      [
+        then(0, restricts("legal-claims")),
+        then(0, restricts("accuracy-contested")),
+        then(1, lifts("legal-claims"), 0, "stops"),
+        then(1, lifts("legal-claims")),
+      ],
+      { ahead: DAY, copied: 2 },
+    ),
+  ],
+  ["a lift whose process stopped on a clock ahead, then a restriction", stoppedLift(30_000)],
+  ["a lift whose process stopped, then a restriction", stoppedLift(0)],
+  ["a restriction after a lift, on a clock ahead, its commit unread", unreadAfterLift(50_000)],
+  ["a restriction after a lift, its commit unread", unreadAfterLift(0)],
+  [
+    "a lift whose process stopped, then its restriction asked again and answered as held",
+    restoring([
+      then(0, restricts("legal-claims")),
+      then(1, lifts(), 0, "stops"),
+      then(0, restricts("legal-claims"), MINUTE),
+    ]),
+  ],
+  ["a lift and a lift announced on a clock behind the restrictions they name", LIFTED_BEHIND],
+  ["a restriction that called a lift off as it committed, its commit unread", UNREAD_CALLED_OFF],
+  ["a lift called off, the commit of the restriction it names unread", UNREAD_NAMED],
+];
+
+describe.each(ENGINES)("a database restored from a copy, on %s", (_name, engine) => {
+  // A copy from before every change, reconciled with the ledger the changes were written to.
+  const restored = async (sequence: Restore) => {
+    const original = await databaseAfter(engine, sequence);
+    const { database: copy } = await databaseAfter(engine, sequence, sequence.copied);
+    await reconciled(original.ledger, copy, original.now, true);
+    return { ...original, copy };
+  };
+  const idsOf = async (database: Storage): Promise<readonly string[]> =>
+    (await eventsOf(database)).map(({ id }) => id);
+
+  it.each(KNOWN)(
+    "holds what the database does, and no less whichever commits the ledger read, after %s",
+    async (_case, sequence) => {
+      await restoresWhatWasHeld(engine, sequence);
+      await restoresNoLess(engine, sequence);
+    },
+  );
+
+  it("dates a restriction it commits again when it was asked, on the clock of whoever asked it", async () => {
+    const { copy } = await restored(STOPPED_AHEAD);
+    expect((await rowsOf(copy)).map(({ ground, since }) => ({ ground, since }))).toEqual([
+      { ground: "accuracy-contested", since: at(0) },
+      { ground: "legal-claims", since: at(5_000) },
+    ]);
+  });
+
+  it("commits again a lift and a lift announced the ledger read committed, though dated before the restrictions they name", async () => {
+    const { copy, database } = await restored(LIFTED_BEHIND);
+    expect(await heldBy(copy)).toEqual(await heldBy(database));
+    expect(await cellsOf(copy)).toEqual([{ ground: "accuracy-contested", category: null }]);
+    expect(await liftsOf(copy)).toEqual([
+      {
+        dedupeKey: liftRestrictionKey(PERSON, "accuracy-contested", null),
+        executeAt: at(3 * DAY - MINUTE),
+        announcement: expect.any(String),
+      },
+    ]);
+  });
+
+  it("is restricted since the restriction that called a lift off was asked, though its worker ran the lift, due, before it read the ledger", async () => {
+    const sequence = restoring(
+      [
+        then(0, restricts("legal-claims")),
+        then(0, lifts(null, "1d"), MINUTE),
+        then(0, restricts("legal-claims"), DAY),
+      ],
+      { copied: 2 },
+    );
+    const { ledger, database, now } = await databaseAfter(engine, sequence);
+    const { database: copy } = await databaseAfter(engine, sequence, sequence.copied);
+    await allDue(ledger, copy, now);
+    expect(await rowsOf(copy)).toEqual([]);
+    await reconciled(ledger, copy, now, true);
+    // The row the lift took is gone, where the database holds it beside the one made after.
+    expect(await cellsOf(copy)).toEqual(await cellsOf(database));
+    expect(await heldBy(copy)).toEqual({
+      rows: [
+        {
+          ground: "legal-claims",
+          category: null,
+          by: (await idsOf(database)).at(-1),
+          since: at(DAY + MINUTE),
+        },
+      ],
+      lifts: [],
+    });
+  });
+
+  it("is restricted since a restriction asked after a lift, on a clock ahead of the lift's, whose commit the ledger never read", async () => {
+    const { ledger, copy, database } = await restored(unreadAfterLift(50_000));
+    expect(await heldBy(copy)).toEqual(await heldBy(database));
+    expect((await rowsOf(copy)).map(({ since }) => since)).toEqual([at(53_000)]);
+    // Committed again, the ledger reads its commit: until then it held the one intention.
+    const { ledger: unread } = await databaseAfter(engine, unreadAfterLift(50_000));
+    for (const [store, asked] of [
+      [unread, 1],
+      [ledger, 0],
+    ] as const) {
+      expect(
+        (await store.read({ limit: 10 })).filter(({ committed }) => committed === false),
+      ).toHaveLength(asked);
+    }
+  });
+
+  it("keeps a category restricted since its own restriction, which the ledger no longer holds, beside one restricted after", async () => {
+    const sequence = restoring(
+      [
+        then(0, restricts("legal-claims", ["invoices"])),
+        then(0, restricts("legal-claims", ["marketing"]), DAY),
+      ],
+      { copied: 1 },
+    );
+    const { ledger, database, now } = await databaseAfter(engine, sequence);
+    expect(await ledger.prune?.({ before: at(HOUR) })).toBe(1);
+    const { database: copy } = await databaseAfter(engine, sequence, sequence.copied);
+    await reconciled(ledger, copy, now, true);
+    expect(await heldBy(copy)).toEqual(await heldBy(database));
+    expect((await rowsOf(copy)).map(({ category, since }) => ({ category, since }))).toEqual([
+      { category: "invoices", since: at(0) },
+      { category: "marketing", since: at(DAY) },
+    ]);
+  });
+
+  it("commits again a restriction with what it calls off and holds on the copy, and one whose commit the ledger never read after every other", async () => {
+    // The ledger never read the lift, the third commit, nor the restriction of another ground, the
+    // fourth: on the copy the first restriction is still held when the last is committed again,
+    // and the lift announced of it stands.
+    const sequence = restoring(
+      [
+        then(0, restricts("legal-claims")),
+        then(0, lifts(null, "1d")),
+        then(0, lifts()),
+        then(0, restricts("accuracy-contested")),
+        then(0, restricts("legal-claims")),
+      ],
+      { unread: [2, 3] },
+    );
+    const { copy, database } = await restored(sequence);
+    const [first, announced, , other, last] = await idsOf(database);
+    expect(await idsOf(copy)).toEqual([first, announced, last, other]);
+    const payloadOf = async (store: Storage) =>
+      (await eventsOf(store)).find(({ id }) => id === last)?.payload;
+    expect(await payloadOf(database)).toMatchObject({
+      callsOff: [],
+      restrictions: [{ ground: "accuracy-contested" }, { ground: "legal-claims" }],
+    });
+    expect(await payloadOf(copy)).toMatchObject({
+      callsOff: [announced],
+      restrictions: [{ ground: "legal-claims" }],
+    });
+    expect(await cellsOf(copy)).toEqual([
+      { ground: "accuracy-contested", category: null },
+      { ground: "legal-claims", category: null },
+    ]);
+    expect(await liftsOf(copy)).toEqual([]);
+  });
+
+  it("lifts when announced a restriction whose commit the ledger never read, which the lift announced after it names", async () => {
+    const sequence = restoring(
+      [then(0, restricts("legal-claims")), then(0, lifts(null, "1d"), MINUTE)],
+      { unread: [0] },
+    );
+    const { ledger, copy, database, now } = await restored(sequence);
+    expect(await heldBy(copy)).toEqual(await heldBy(database));
+    expect(await liftsOf(copy)).toHaveLength(1);
+    await allDue(ledger, copy, now);
+    expect(await rowsOf(copy)).toEqual([]);
+  });
+
+  it("is restricted on what a reconciliation read of the ledger before it failed, and holds what the database does once one reads it through", async () => {
+    const { ledger, database, now } = await databaseAfter(engine, STOPPED_AHEAD);
+    const { database: copy } = await databaseAfter(engine, STOPPED_AHEAD, 0);
+    let reads = 0;
+    const failing: ForgetLedger = {
+      ...ledger,
+      readLanded: async (args) => {
+        reads += 1;
+        if (reads === 2) throw new Error("the ledger is down");
+        return ledger.readLanded(args);
+      },
+    };
+    const reconciliation = reconciliationOf(failing, copy, now, { pageSize: 1 });
+    await reconciliation.restored(true);
+    expect(await reconciliation.reconcile(now)).toEqual({ failed: expect.any(Error) });
+    expect(await cellsOf(copy)).toEqual([{ ground: "legal-claims", category: null }]);
+    expect(await reconciliation.reconcile(now)).toEqual(expect.any(Number));
+    await reconciled(ledger, database, now);
+    expect(await heldBy(copy)).toEqual(await heldBy(database));
+  });
+
+  it("commits the restriction asked that a reconciliation read and stopped before committing, once another reads the ledger", async () => {
+    const { ledger, database, now } = await databaseAfter(engine, STOPPED_AHEAD);
+    const { database: copy } = await databaseAfter(engine, STOPPED_AHEAD, 0);
+    let stopped = false;
+    // It stops at the transaction after the one that committed again what the ledger read
+    // committed: that of the restriction asked.
+    const stopping: Storage = {
+      ...copy,
+      transact: async (work) => {
+        if (!stopped && (await eventsOf(copy)).length === 1) {
+          stopped = true;
+          throw new Error(DIED);
+        }
+        return copy.transact(work);
+      },
+    };
+    const reconciliation = reconciliationOf(ledger, stopping, now);
+    await reconciliation.restored(true);
+    expect(await reconciliation.reconcile(now)).toEqual({ failed: new Error(DIED) });
+    expect(await cellsOf(copy)).toEqual([{ ground: "accuracy-contested", category: null }]);
+    await reconciled(ledger, copy, now, true);
+    await reconciled(ledger, database, now);
+    expect(await heldBy(copy)).toEqual(await heldBy(database));
+  });
+
+  it("holds what the database does when two instances reconcile it at once", async () => {
+    const { ledger, database, now } = await databaseAfter(engine, UNREAD_CALLED_OFF);
+    await reconciled(ledger, database, now);
+    const beside = await databaseAfter(engine, UNREAD_CALLED_OFF);
+    const { database: copy } = await databaseAfter(engine, UNREAD_CALLED_OFF, 0);
+    const instances = ["one", "other"].map((name) =>
+      reconciliationOf(beside.ledger, copy, now, { name }),
+    );
+    for (const instance of instances) await instance.restored(true);
+    expect(await Promise.all(instances.map((instance) => instance.reconcile(now)))).toEqual([
+      expect.any(Number),
+      expect.any(Number),
+    ]);
+    expect(await heldBy(copy)).toEqual(await heldBy(database));
+    await holdsWhatItsStreamSays(copy);
+  });
+
+  it("commits, when the tenant freezes, the restriction a change asked and had not committed, which the change then answers with", async () => {
+    const ledger = await engine().createForgetLedger({ tenant: DEFAULT_TENANT });
+    const database = await engine().createStorage();
+    const storage = readBy(database, ledger);
+    const app = instanceOf(storage, "a", 0, ledger);
+    app.meanwhile(async () => {
+      await reconciliationOf(ledger, database, START).drain(START);
+      expect(await cellsOf(database)).toEqual([{ ground: "legal-claims", category: null }]);
+    });
+    const { eventIds } = await app.restrict({ ground: "legal-claims" });
+    expect(eventIds).toEqual(await idsOf(database));
+    expect(await rowsOf(database)).toEqual([
+      { ground: "legal-claims", category: null, by: eventIds[0], since: at(0) },
+    ]);
   });
 });
