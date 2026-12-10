@@ -261,6 +261,8 @@ export type {
 export { checkConsistency, readYourWrites } from "./kernel/read-your-writes.ts";
 export type { CapturedSamples, CaptureStoredSamplesOptions } from "./kernel/samples/capture.ts";
 export { DEFAULT_SAMPLES_PER_VERSION } from "./kernel/samples/capture.ts";
+export type { SerializeStoredSamplesFunction } from "./kernel/samples/format.ts";
+export { serializeStoredSamples } from "./kernel/samples/format.ts";
 export type {
   ErrorFields,
   ErrorFieldsArgs,

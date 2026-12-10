@@ -112,8 +112,8 @@ const sortedKeys = (value: unknown): unknown => {
 };
 
 /**
- * Stable text of a file: groups sorted, capture order kept inside each, keys inside a payload or a
- * state sorted, two-space JSON.
+ * The text of a stored-samples file for what `app.captureStoredSamples()` returned: the same text
+ * for the same samples, ready to commit, ending in a newline.
  */
 export const serializeStoredSamples: SerializeStoredSamplesFunction = (samples) => {
   const file: StoredSamples = {

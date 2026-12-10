@@ -170,7 +170,10 @@ describe("captureStoredSamples", () => {
       unmarked(type, state, { marks: { fields: ["email"] }, person: "c-1" });
     const { events, processStates } = await captured([
       registered("c-1"),
-      lifecycle("ProcessStarted", { note: "c-1", email: "a@b.c" }),
+      {
+        ...lifecycle("ProcessStarted", { note: "c-1", email: "a@b.c" }),
+        timestamp: new Date("2026-03-03T00:00:00.000Z"),
+      },
       lifecycle("ProcessHandled", { note: "c-1", email: "a@b.c" }),
       unmarked("ProcessHandled", { note: "x" }),
       unmarked("ProcessHandled", { note: "y" }, { schemaVersion: 2 }),
@@ -198,6 +201,7 @@ describe("captureStoredSamples", () => {
       type: "ProcessStarted",
       aggregateId: expect.stringMatching(/^[a-z]-\d$/),
       version: 1,
+      timestamp: "2026-03-03T00:00:00.000Z",
     });
     expect(first?.state).toEqual({ note: expect.stringMatching(/^[a-z]-\d$/), email: null });
     expect(plain?.state).toEqual({ note: "x" });

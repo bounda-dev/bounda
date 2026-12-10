@@ -1,8 +1,9 @@
 import { createReadStream, readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
   checkActor,
+  DEFAULT_SAMPLES_PER_VERSION,
   DEFAULT_TENANT,
   type DeadLetterKind,
   type DeadLetterStatus,
@@ -30,6 +31,7 @@ import {
   resolveErrorText,
   rewrapTenantKeys,
   type SubscriberFailure,
+  serializeStoredSamples,
   type TenantExportPart,
   tenantExportJsonLines,
   unreadableParts,
@@ -295,6 +297,14 @@ const parseActor = (value: string): string => {
     );
   }
   return value;
+};
+
+const parsePerVersion = (value: string): number => {
+  const count = Number(value);
+  if (!Number.isInteger(count) || count < 1 || value.trim() === "") {
+    throw new InvalidArgumentError("expected a whole number of samples, 1 or more");
+  }
+  return count;
 };
 
 const parseLimit = (value: string): number => {
@@ -885,6 +895,37 @@ const runCheckTenantExport = async (
     return EXIT_FAILURE;
   }
 };
+
+interface CaptureSamplesOptions extends ProjectOptions {
+  readonly output: string;
+  readonly perVersion: number;
+}
+
+const runCaptureSamples = (
+  options: CaptureSamplesOptions,
+  cwd: string,
+  stdout: Output,
+  stderr: Output,
+): Promise<number> =>
+  withApp(options, cwd, stderr, async (app) => {
+    const samples = await app.captureStoredSamples({ perVersion: options.perVersion });
+    const path = resolve(rootOf(options, cwd), options.output);
+    await writeFile(path, serializeStoredSamples(samples));
+    const total =
+      samples.events.length + samples.processStates.length + samples.scheduledCommands.length;
+    const types = new Set([
+      ...samples.events.map(({ aggregateType, type }) => `event ${aggregateType}.${type}`),
+      ...samples.processStates.map(
+        ({ aggregateType, process }) => `process ${aggregateType}.${process}`,
+      ),
+      ...samples.scheduledCommands.map(({ type }) => `command ${type}`),
+    ]);
+    line(
+      stdout,
+      `captured ${total} ${total === 1 ? "sample" : "samples"} of ${types.size} ${types.size === 1 ? "type" : "types"} into ${path}`,
+    );
+    return EXIT_OK;
+  });
 
 interface RotateTenantKeyOptions extends ActingOptions {
   readonly reseal: boolean;
@@ -1880,6 +1921,25 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
       ),
   ).action(async (tenant: string, options: ExportTenantOptions) => {
     exitCode = await runExportTenant(tenant, options, cwd, stdout, stderr);
+  });
+
+  projectOptions(
+    program
+      .command("samples")
+      .description("samples of what the store holds, to check today's code still reads it")
+      .command("capture")
+      .description(
+        "write redacted samples of the events, process states and scheduled commands the store holds, a few of each shape per version: sealed values become null and person ids are replaced by stand-ins of the same form, so the file can be committed and checked with checkStoredSamples",
+      )
+      .option("--output <file>", "the file to write, under the root", "stored-samples.json")
+      .option(
+        "--per-version <n>",
+        "samples of distinct shapes kept per type and schema version",
+        parsePerVersion,
+        DEFAULT_SAMPLES_PER_VERSION,
+      ),
+  ).action(async (options: CaptureSamplesOptions) => {
+    exitCode = await runCaptureSamples(options, cwd, stdout, stderr);
   });
 
   program
