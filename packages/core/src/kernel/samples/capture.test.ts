@@ -261,6 +261,80 @@ describe("captureStoredSamples", () => {
     expect(first?.timestamp).toBe("2026-02-01T00:00:00.000Z");
   });
 
+  it("keeps the scheduled commands scheduled earliest, whatever their keys and times to run", async () => {
+    const adapter = memory();
+    const scheduler = (await adapter.createStorage()).scheduler;
+    // Each tag is a key of its own, so every payload has a shape of its own.
+    const schedule = (dedupeKey: string, scheduledAt: string, executeAt: string, tag: string) =>
+      scheduler.schedule({
+        dedupeKey,
+        command: { ...testCommand("c-1", { [tag]: "x" }), type: "GreetCustomer" },
+        executeAt: new Date(executeAt),
+        scheduledAt: new Date(scheduledAt),
+        schemaVersion: 1,
+        context: testContext,
+      });
+    await schedule("a", "2026-02-03T00:00:00.000Z", "2026-03-01T00:00:00.000Z", "newest");
+    await schedule("b", "2026-02-01T00:00:00.000Z", "2026-03-03T00:00:00.000Z", "oldest");
+    await schedule("c", "2026-02-02T00:00:00.000Z", "2026-03-02T00:00:00.000Z", "middle");
+    const { scheduledCommands } = await captured([], 2, adapter);
+    expect(scheduledCommands.map(({ payload }) => Object.keys(payload as object))).toEqual([
+      ["oldest"],
+      ["middle"],
+    ]);
+  });
+
+  it("leaves out the state of a process the code has since retired", async () => {
+    const adapter = memory();
+    const lifecycle = {
+      aggregateType: "process:customer.onboarding",
+      aggregateId: "c-1",
+      type: "ProcessStarted",
+      payload: { state: { note: "x" }, eventId: "e-1" },
+    };
+    const current = await createTestApp({ registry, adapter, events: [lifecycle] });
+    try {
+      expect((await current.app.captureStoredSamples()).processStates).toHaveLength(1);
+    } finally {
+      await current.app.stop();
+    }
+    const retiredRegistry = stamped({
+      aggregates: {
+        customer: {
+          ...(registry.aggregates as unknown as Record<string, object>).customer,
+          processes: {},
+          retiredProcesses: { onboarding: { retired: true } },
+        },
+      },
+      readModels: {},
+    } as unknown as Registry);
+    const retired = await createTestApp({ registry: retiredRegistry, adapter });
+    try {
+      expect((await retired.app.captureStoredSamples()).processStates).toEqual([]);
+    } finally {
+      await retired.app.stop();
+    }
+  });
+
+  it("breaks a tie of age between scheduled commands of one shape by dedupe key", async () => {
+    const adapter = memory();
+    const scheduler = (await adapter.createStorage()).scheduler;
+    for (const dedupeKey of ["b", "c", "a"]) {
+      await scheduler.schedule({
+        dedupeKey,
+        command: { ...testCommand(dedupeKey, { customerId: dedupeKey }), type: "GreetCustomer" },
+        executeAt: new Date("2026-03-01T00:00:00.000Z"),
+        scheduledAt: new Date("2026-02-01T00:00:00.000Z"),
+        schemaVersion: 1,
+        context: testContext,
+      });
+    }
+    const { scheduledCommands } = await captured([], undefined, adapter);
+    expect(scheduledCommands).toHaveLength(1);
+    // The id is a stand-in for none of them (no person is named): the oldest by key is "a".
+    expect(scheduledCommands[0]?.aggregateId).toBe("a");
+  });
+
   it("reads past one page of scheduled commands", async () => {
     const adapter = memory();
     const scheduler = (await adapter.createStorage()).scheduler;

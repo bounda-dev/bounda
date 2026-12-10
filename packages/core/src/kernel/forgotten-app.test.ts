@@ -115,6 +115,7 @@ describe("an app started for a forgotten tenant", () => {
       () => app.retireTenantKeys(),
       () => app.forgetAgain([]),
       () => app.restored(),
+      () => app.captureStoredSamples(),
       () => app.as("ops-1").exportPersonalData("c-1"),
     ];
     for (const call of calls) {

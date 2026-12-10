@@ -1,5 +1,5 @@
 import type { EventStore } from "../../adapter/storage/event-store.ts";
-import type { Scheduler } from "../../adapter/storage/scheduler.ts";
+import type { ScheduledCommand, Scheduler } from "../../adapter/storage/scheduler.ts";
 import { ValidationError } from "../../contracts/errors.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { processStateHistory } from "../aggregate/stored-types.ts";
@@ -78,13 +78,10 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
       const process = processOfStream(event.aggregateType);
       if (process !== null) {
         const state = PROCESS_STATE_TYPES.has(event.type) ? lifecycleStateOf(event.payload) : null;
-        const dot = process.indexOf(".");
-        if (
-          state === null ||
-          dot < 0 ||
-          processStateHistory(aggregates, event.aggregateType) === null
-        )
+        if (state === null || processStateHistory(aggregates, event.aggregateType) === null) {
           continue;
+        }
+        const dot = process.indexOf(".");
         const aggregateType = process.slice(0, dot);
         const name = process.slice(dot + 1);
         const { schemaVersion } = event.metadata;
@@ -120,6 +117,13 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
     }
   }
 
+  // The scan pages by key, not by age: keep the oldest command of each shape per type and
+  // version (memory stays bounded by the shapes), then take the oldest of those.
+  const ageOf = (entry: ScheduledCommand): string => entry.scheduledAt ?? entry.executeAt;
+  const olderThan = (a: ScheduledCommand, b: ScheduledCommand): number =>
+    Date.parse(ageOf(a)) - Date.parse(ageOf(b)) ||
+    (a.dedupeKey < b.dedupeKey ? -1 : a.dedupeKey > b.dedupeKey ? 1 : 0);
+  const oldestOfShape = new Map<string, ScheduledCommand>();
   let afterKey: string | undefined;
   for (;;) {
     const page = await scheduler.scan({ after: afterKey, limit: PAGE });
@@ -129,15 +133,23 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
       const { command, schemaVersion } = entry;
       if (!aggregates.commandLineage.has(command.type)) continue;
       const persons = (entry.persons ?? []).map(({ person }) => person);
-      if (!admits(["command", command.type, schemaVersion], command.payload, persons)) continue;
-      scheduledCommands.push({
-        type: command.type,
-        schemaVersion,
-        aggregateId: String(redact({ value: command.aggregateId, persons })),
-        timestamp: entry.scheduledAt ?? entry.executeAt,
-        payload: redact({ value: command.payload, persons }),
-      });
+      const shape = shapeOf(createRedactor()({ value: command.payload, persons }));
+      const id = JSON.stringify([command.type, schemaVersion, shape]);
+      const kept = oldestOfShape.get(id);
+      if (kept === undefined || olderThan(entry, kept) < 0) oldestOfShape.set(id, entry);
     }
+  }
+  for (const entry of [...oldestOfShape.values()].sort(olderThan)) {
+    const { command, schemaVersion } = entry;
+    const persons = (entry.persons ?? []).map(({ person }) => person);
+    if (!admits(["command", command.type, schemaVersion], command.payload, persons)) continue;
+    scheduledCommands.push({
+      type: command.type,
+      schemaVersion,
+      aggregateId: String(redact({ value: command.aggregateId, persons })),
+      timestamp: ageOf(entry),
+      payload: redact({ value: command.payload, persons }),
+    });
   }
   return { events, processStates, scheduledCommands };
 };
