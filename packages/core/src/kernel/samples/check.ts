@@ -2,7 +2,9 @@ import { ValidationError } from "../../contracts/errors.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { validateRegistry } from "../../modules/validate.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { checkCommandSamples } from "./check-commands.ts";
 import { checkEventSamples } from "./check-events.ts";
+import { checkProcessStateSamples } from "./check-process-states.ts";
 import { storedSamplesSchema } from "./format.ts";
 import type { StoredSampleProblem } from "./problem.ts";
 
@@ -40,5 +42,9 @@ export const checkStoredSamples: CheckStoredSamplesFunction = ({ registry, sampl
     );
   }
   const aggregates = buildAggregates({ registry: validateRegistry(registry), ports: {} });
-  return checkEventSamples({ aggregates, samples: parsed.data.events });
+  return [
+    ...checkEventSamples({ aggregates, samples: parsed.data.events }),
+    ...checkProcessStateSamples({ aggregates, samples: parsed.data.processStates }),
+    ...checkCommandSamples({ aggregates, samples: parsed.data.scheduledCommands }),
+  ];
 };

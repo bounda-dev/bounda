@@ -18,6 +18,11 @@ export interface ProcessStateSample {
   readonly aggregateType: string;
   readonly process: string;
   readonly schemaVersion: number;
+  /** The lifecycle event that held the state, as an upcast of it reads it from its context. */
+  readonly type: string;
+  readonly aggregateId: string;
+  readonly timestamp: string;
+  readonly version: number;
   readonly state: unknown;
 }
 
@@ -58,6 +63,10 @@ export const storedSamplesSchema: z.ZodType<StoredSamples> = z.strictObject({
       aggregateType: z.string(),
       process: z.string(),
       schemaVersion: version,
+      type: z.string(),
+      aggregateId: z.string(),
+      timestamp: z.string(),
+      version,
       state: z.json(),
     }),
   ),

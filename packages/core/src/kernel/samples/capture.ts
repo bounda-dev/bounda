@@ -93,6 +93,10 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
           aggregateType,
           process: name,
           schemaVersion,
+          type: event.type,
+          aggregateId: String(redact({ value: event.aggregateId, persons })),
+          timestamp: event.timestamp,
+          version: event.version,
           state: redact({ value: state, persons }),
         });
         continue;

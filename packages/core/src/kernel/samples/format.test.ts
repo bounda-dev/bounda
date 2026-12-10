@@ -16,6 +16,13 @@ const event = (
   payload: { n: null },
 });
 
+const held = {
+  type: "ProcessStarted",
+  aggregateId: "o-1",
+  timestamp: "2026-01-01T00:00:00.000Z",
+  version: 1,
+};
+
 describe("serializeStoredSamples", () => {
   const text = serializeStoredSamples({
     events: [
@@ -25,8 +32,8 @@ describe("serializeStoredSamples", () => {
       event("cart", "opened", 1, "fourth"),
     ],
     processStates: [
-      { aggregateType: "order", process: "b", schemaVersion: 1, state: null },
-      { aggregateType: "order", process: "a", schemaVersion: 1, state: null },
+      { aggregateType: "order", process: "b", schemaVersion: 1, ...held, state: null },
+      { aggregateType: "order", process: "a", schemaVersion: 1, ...held, state: null },
     ],
     scheduledCommands: [
       { type: "z", schemaVersion: 1, aggregateId: "x", timestamp: "t", payload: {} },

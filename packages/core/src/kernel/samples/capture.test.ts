@@ -88,14 +88,14 @@ describe("captureStoredSamples", () => {
   it("keeps what is stored under its stored version and name, sealed values as null", async () => {
     const { events } = await captured([
       registered("c-1"),
-      registered("c-2", { schemaVersion: 2, timestamp: new Date("2026-02-02T00:00:00.000Z") }),
+      registered("c-1", { schemaVersion: 2, timestamp: new Date("2026-02-02T00:00:00.000Z") }),
     ]);
     expect(events.map(({ type, schemaVersion }) => [type, schemaVersion])).toEqual([
       ["CustomerRegistered", 1],
       ["CustomerRegistered", 2],
     ]);
     expect(events[0]?.payload).toEqual({ email: null, name: "Ada" });
-    expect(events.map(({ version }) => version)).toEqual([1, 1]);
+    expect(events.map(({ version }) => version)).toEqual([1, 2]);
     expect(events[1]?.timestamp).toBe("2026-02-02T00:00:00.000Z");
   });
 
@@ -194,6 +194,11 @@ describe("captureStoredSamples", () => {
       ["customer", "onboarding", 2],
     ]);
     const [first, plain, newer] = processStates;
+    expect(first).toMatchObject({
+      type: "ProcessStarted",
+      aggregateId: expect.stringMatching(/^[a-z]-\d$/),
+      version: 1,
+    });
     expect(first?.state).toEqual({ note: expect.stringMatching(/^[a-z]-\d$/), email: null });
     expect(plain?.state).toEqual({ note: "x" });
     expect(newer?.state).toEqual({ note: "y" });
