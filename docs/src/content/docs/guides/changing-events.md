@@ -927,7 +927,7 @@ personal fields as nullable since the file holds them as `null`. It throws when 
 
 | `reason` | Meaning |
 | --- | --- |
-| `unknown` | The code declares nothing a sample was stored under: a type removed without being retired, or an aggregate or process gone without being retired; retired types, aggregates and processes are read as stored and pass |
+| `unknown` | The code declares nothing a sample was stored under: a type removed without being retired, or an aggregate or process gone without being retired; retired types, aggregates and processes have their events and process states read as stored and pass, but a scheduled command of a retired aggregate is still `unknown`, since no code can run it |
 | `ahead` | The sample's schema version is past what the code reads, as an event newer code wrote |
 | `upcast` | An upcaster threw on it |
 | `schema` | The upcast result no longer satisfies the current schema; `path` names the field |

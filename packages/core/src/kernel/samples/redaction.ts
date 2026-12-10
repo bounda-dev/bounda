@@ -42,7 +42,7 @@ const ULID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/i;
 const HEX = /^[0-9a-f]+$/i;
 const CUID = /^c[0-9a-z]{24}$/;
 const TYPEID = /^([a-z]+_)[0-7][0-9a-hjkmnp-tv-z]{25}$/;
-// A type tag such as `cus_` before a base62 id: at least 12 alphanumerics, upper and lower case.
+// A type tag such as `cus_` before a base62 id: a long enough alphanumeric run, mixed case.
 const TAGGED = /^([a-z]{1,8}_)(?=[0-9A-Za-z]{12,}$)(?=[0-9A-Za-z]*[a-z])(?=[0-9A-Za-z]*[A-Z])/;
 
 const DIGITS = "0123456789";
@@ -79,7 +79,8 @@ interface Form {
 
 const formOf = (id: string): Form => {
   if (UUID.test(id)) return { alphabet: "hex", kept: 0 };
-  if (ULID.test(id)) return { alphabet: "crockford", kept: 0, bounded: 0 };
+  // An all-hex id of ULID length stays hex, which both `z.hex()` and `z.ulid()` accept.
+  if (ULID.test(id)) return { alphabet: HEX.test(id) ? "hex" : "crockford", kept: 0, bounded: 0 };
   const typeId = TYPEID.exec(id)?.[1];
   if (typeId !== undefined) {
     return { alphabet: "crockford", kept: typeId.length, bounded: typeId.length };

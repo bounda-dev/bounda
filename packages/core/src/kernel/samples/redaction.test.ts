@@ -74,7 +74,16 @@ describe("createRedactor", () => {
     expect(z.cuid2().safeParse(standInOfId(cuid2)).success).toBe(true);
   });
 
-  it("keeps the letters before the first separator", () => {
+  it("gives an all-hex id of ULID length a stand-in both z.hex() and z.ulid() accept", () => {
+    for (const id of ["01234567890abcdef0123456ab", "01234567890ABCDEF0123456AB"]) {
+      const out = standInOfId(id);
+      expect(out).not.toBe(id);
+      expect(z.hex().safeParse(out).success).toBe(true);
+      expect(z.ulid().safeParse(out).success).toBe(true);
+    }
+  });
+
+  it("keeps a short lowercase tag before a mixed-case base62 id", () => {
     const id = "cus_NffrFeUfNVHib";
     const out = standInOfId(id);
     expect(z.string().startsWith("cus_").safeParse(out).success).toBe(true);
@@ -99,6 +108,7 @@ describe("createRedactor", () => {
       ["maria_garcia85", "pedro_lopezz85"],
       ["bob_smith1234", "eve_jones9876"],
       ["cus_alice", "cus_zorro"],
+      ["john_smithjones1985", "mary_brownwhite2001"],
     ] as const) {
       expect(standInOfId(id)).toBe(standInOfId(other));
     }
