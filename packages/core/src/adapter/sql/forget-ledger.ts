@@ -444,16 +444,19 @@ export const forgetLedgerAppliedAgainStatement: ForgetLedgerAppliedAgainStatemen
 ) =>
   `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"applied_again" TEXT`;
 
-// One entry per event, committed when any of its appends is: an upsert that meets one event twice
-// in a statement fails on PostgreSQL.
+// One entry per event, committed when any of its appends is, with the change of restrictions the
+// first of those names: an upsert that meets one event twice in a statement fails on PostgreSQL.
 const onePerEvent = (entries: readonly ForgetLedgerEntry[]): readonly ForgetLedgerEntry[] => {
   const byEvent = new Map<string, ForgetLedgerEntry>();
   for (const entry of entries) {
     const kept = byEvent.get(entry.eventId);
     if (kept === undefined) byEvent.set(entry.eventId, entry);
-    else if (entry.committed !== false) {
+    else if (entry.committed !== false && kept.committed === false) {
       const { committed: _, ...committed } = kept;
-      byEvent.set(entry.eventId, committed);
+      byEvent.set(entry.eventId, {
+        ...committed,
+        ...(entry.restriction === undefined ? {} : { restriction: entry.restriction }),
+      });
     }
   }
   return [...byEvent.values()];
@@ -568,7 +571,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
               `(${COLUMNS.map((_, column) => p(row * COLUMNS.length + column + 1)).join(", ")})`,
           );
           await tx.run(
-            `INSERT INTO ${table} (${COLUMNS.map((column) => `"${column}"`).join(", ")}) VALUES ${rows.join(", ")} ON CONFLICT ("tenant", "event_id") DO UPDATE SET "committed" = 1, "landed" = EXCLUDED."landed" WHERE ${table}."committed" = 0 AND EXCLUDED."committed" = 1`,
+            `INSERT INTO ${table} (${COLUMNS.map((column) => `"${column}"`).join(", ")}) VALUES ${rows.join(", ")} ON CONFLICT ("tenant", "event_id") DO UPDATE SET "committed" = 1, "landed" = EXCLUDED."landed", "restriction" = COALESCE(EXCLUDED."restriction", ${table}."restriction") WHERE ${table}."committed" = 0 AND EXCLUDED."committed" = 1`,
             chunk.flatMap(
               (
                 {

@@ -15,6 +15,7 @@ import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
 import {
   PROCESSING_RESTRICTED_EVENT,
+  PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
   PROCESSING_RESTRICTION_LIFTED_EVENT,
 } from "../../modules/bounda-events.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
@@ -536,15 +537,32 @@ const holding = (entries: readonly ForgetLedgerEntry[]) => {
   return { ledger, reads };
 };
 
-describe("the restrictions the ledger holds asked", () => {
+describe("the changes of a person's restrictions the ledger holds for a lift to commit first", () => {
   it("are none without a ledger", async () => {
     const { intentions } = await setUp({ ledger: null });
     expect(await intentions.asked("c-1")).toEqual([]);
   });
 
-  it("are those of the person it holds as intentions, asked of it by person: none it read committed, none of another person a ledger hands out all the same, no lift and no forgetting", async () => {
-    const restriction = asked("c-1", "e-1");
-    const lifted: ForgetLedgerEntry = {
+  it("are the person's restrictions, asked or read committed, and the lifts announced it read committed, asked of it by person, the restrictions read committed first and those asked alone last: none of another person a ledger hands out all the same, no lift announced it never read committed, no lift and no forgetting", async () => {
+    const read = (entry: ForgetLedgerEntry): ForgetLedgerEntry => {
+      const { committed: _, ...committed } = entry;
+      return committed;
+    };
+    const announced = (eventId: string): ForgetLedgerEntry => ({
+      ...asked("c-1", eventId),
+      restriction: {
+        type: PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+        payload: {
+          personId: "c-1",
+          grounds: ["legal-claims"],
+          categories: null,
+          lifts: [],
+          replaces: [],
+          liftsAt: "2026-03-08T00:00:00.000Z",
+        },
+      },
+    });
+    const lifted: ForgetLedgerEntry = read({
       ...asked("c-1", "e-4"),
       restriction: {
         type: PROCESSING_RESTRICTION_LIFTED_EVENT,
@@ -556,18 +574,27 @@ describe("the restrictions the ledger holds asked", () => {
           restrictions: [],
         },
       },
-    };
-    const { committed: _, ...committed } = asked("c-1", "e-2");
-    const { restriction: __, ...forgetting } = asked("c-1", "e-5");
+    });
+    const { restriction: _, ...forgetting } = asked("c-1", "e-5");
     const { ledger, reads } = holding([
-      restriction,
-      committed,
+      asked("c-1", "e-1"),
+      read(asked("c-1", "e-2")),
       asked("c-2", "e-3"),
       lifted,
       forgetting,
+      read(announced("e-6")),
+      announced("e-7"),
+      asked("c-1", "e-8"),
+      read(asked("c-1", "e-9")),
     ]);
     const { intentions } = await setUp({ ledger });
-    expect(await intentions.asked("c-1")).toEqual([restriction]);
+    expect(await intentions.asked("c-1")).toEqual([
+      read(asked("c-1", "e-2")),
+      read(asked("c-1", "e-9")),
+      read(announced("e-6")),
+      asked("c-1", "e-1"),
+      asked("c-1", "e-8"),
+    ]);
     expect(reads).toStrictEqual([{ personId: "c-1", limit: ASKED_PAGE }]);
   });
 
@@ -608,6 +635,33 @@ describe("the restrictions the ledger holds asked", () => {
       restriction,
       { ...restriction, eventId: "e-9" },
     ]);
+  });
+
+  it("hold a restriction as its own entry says it, read committed with what its commit named, whichever side of it a copy carried of it as it was asked is read", async () => {
+    const { committed: _, ...read } = asked("c-1", "e-1");
+    const committed: ForgetLedgerEntry = {
+      ...read,
+      restriction: {
+        type: PROCESSING_RESTRICTED_EVENT,
+        payload: { ...asked("c-1", "e-1").restriction?.payload, callsOff: ["e-0"] },
+      } as ForgetLedgerEntry["restriction"],
+    };
+    const { committed: __, ...carried } = {
+      ...asked("c-1", "again-1", "2026-03-02T00:00:00.000Z"),
+      appliedAgain: { eventId: "e-1", forgottenAt: committed.forgottenAt },
+    };
+    for (const entries of [
+      [committed, carried],
+      [carried, committed],
+    ]) {
+      const { intentions } = await setUp({ ledger: holding(entries).ledger });
+      expect(await intentions.asked("c-1")).toEqual([committed]);
+    }
+    // Asked still, beside a copy carried of it, which does not say so.
+    const { intentions } = await setUp({
+      ledger: holding([carried, asked("c-1", "e-1")]).ledger,
+    });
+    expect(await intentions.asked("c-1")).toEqual([asked("c-1", "e-1")]);
   });
 
   it("reject with ForgetLedgerUnavailableError when the ledger cannot be read, and with the fence's error when its fence refuses", async () => {

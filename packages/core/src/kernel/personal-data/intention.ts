@@ -17,6 +17,7 @@ import type { Logger } from "../../contracts/logger.ts";
 import {
   type PersonalDataForgottenReason,
   PROCESSING_RESTRICTED_EVENT,
+  PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
 } from "../../modules/bounda-events.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import { appliedEntryOf } from "./applied-record.ts";
@@ -50,6 +51,17 @@ export interface AskedRestriction extends ForgetLedgerEntry {
   readonly restriction: Extract<LedgerRestriction, { type: typeof PROCESSING_RESTRICTED_EVENT }>;
 }
 
+// A change of a person's restrictions a lift commits before it plans: a restriction, or a lift
+// announced the ledger read committed.
+export interface ChangeBeforeLift extends ForgetLedgerEntry {
+  readonly restriction: Extract<
+    LedgerRestriction,
+    {
+      type: typeof PROCESSING_RESTRICTED_EVENT | typeof PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT;
+    }
+  >;
+}
+
 // How many entries `asked` reads of the ledger at once.
 export const ASKED_PAGE = 1_000;
 
@@ -77,12 +89,16 @@ export interface ForgetIntentions {
    */
   record(entry: ForgetLedgerEntry): Promise<void>;
   /**
-   * The restrictions of the person the ledger holds as intentions, whose commit it never read:
-   * what a lift commits before it plans, so it lifts them with the rest. None without a ledger. A
-   * ledger that cannot be read rejects with `ForgetLedgerUnavailableError`, and one whose fence
-   * refuses the read with the fence's error.
+   * The restrictions of the person the ledger holds, asked or read committed, and the lifts
+   * announced it read committed: what a lift commits, of those the database lacks, before it
+   * plans, so it lifts the restrictions with the rest and one come due finds the restriction that
+   * called it off or the announcement that put it off. Each once, as its own entry says it over a
+   * copy of it, in the order a lift commits them: the restrictions read committed, the lifts
+   * announced, then the restrictions asked alone. None without a ledger. A ledger that cannot be
+   * read rejects with `ForgetLedgerUnavailableError`, and one whose fence refuses the read with
+   * the fence's error.
    */
-  asked(personId: string): Promise<readonly AskedRestriction[]>;
+  asked(personId: string): Promise<readonly ChangeBeforeLift[]>;
   /**
    * Records each disclosure in the ledger, under an id derived from what tells it apart, so
    * recording it again changes nothing. A ledger that does not take them rejects with
@@ -119,6 +135,22 @@ export const coveredBy: CoveredByFunction = (scope, held, ends) =>
           (retainedSince === null || ends?.(category) === true) &&
           (scope.kind === "whole" || scope.categories.includes(category)),
       );
+
+// A lift announced only when the ledger read it committed: one it never read may never have
+// happened.
+const commitsBeforeLift = (entry: ForgetLedgerEntry): entry is ChangeBeforeLift =>
+  entry.restriction?.type === PROCESSING_RESTRICTED_EVENT ||
+  (entry.restriction?.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT &&
+    entry.committed !== false);
+
+// When a lift commits the change among those it commits first. A restriction calls off the lifts
+// announced it finds standing: one read committed names those it called off, and commits before
+// the lifts announced so it calls off no other, and one asked alone commits after them, as at the
+// end of a reconciliation's pass, since its commit may have called off any of them.
+const turnOf = ({ committed, restriction }: ChangeBeforeLift): number => {
+  if (committed === false) return 2;
+  return restriction.type === PROCESSING_RESTRICTED_EVENT ? 0 : 1;
+};
 
 // What the ledger keeps a forgetting asked for: the categories of the keys in force it names by
 // fingerprint, so a retention's comes back as the categories it ended, and none for the keys an
@@ -220,7 +252,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
     record,
     asked: async (personId) => {
       if (ledger === null) return [];
-      const asked = new Map<string, AskedRestriction>();
+      const asked = new Map<string, ChangeBeforeLift>();
       try {
         for (let after: ForgetLedgerPosition | undefined; ; ) {
           const page = await ledger.read({
@@ -232,15 +264,16 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
             after = { forgottenAt: read.forgottenAt, eventId: read.eventId };
             // A copy carried of one, or the record of one applied by hand, stands for it.
             const entry = appliedEntryOf(read);
-            if (
-              entry.personId === personId &&
-              entry.committed === false &&
-              entry.restriction?.type === PROCESSING_RESTRICTED_EVENT
-            ) {
-              asked.set(entry.eventId, entry as AskedRestriction);
+            if (entry.personId !== personId || !commitsBeforeLift(entry)) continue;
+            // The entry itself over a copy of it: only it says whether its commit was read, and
+            // what that named.
+            if (read.appliedAgain === undefined || !asked.has(entry.eventId)) {
+              asked.set(entry.eventId, entry);
             }
           }
-          if (page.length < ASKED_PAGE) return [...asked.values()];
+          if (page.length < ASKED_PAGE) {
+            return [...asked.values()].sort((a, b) => turnOf(a) - turnOf(b));
+          }
         }
       } catch (error) {
         if (isFenceError(error)) throw error;

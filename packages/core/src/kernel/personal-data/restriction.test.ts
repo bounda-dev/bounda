@@ -407,6 +407,56 @@ describe("restrictProcessing", () => {
     ]);
   });
 
+  it("commits before a lift the restriction and the lift announced the ledger read committed that the person's events lack, and writes nothing for one they hold", async () => {
+    // Made on the database a copy was taken of, after it: the copy lacks them.
+    const since = await setup(undefined, categories, "since");
+    await since.restrict("c-1", { ground: "legal-claims" });
+    await since.unrestrict("c-1", { notice: "3d" });
+    const [lacked, announced] = (await events(since.storage)).map(restrictionEntry);
+    const copy = await setup();
+    await copy.restrict("c-1");
+    const [held] = (await events(copy.storage)).map(restrictionEntry);
+    if (lacked === undefined || announced === undefined || held === undefined) {
+      throw new Error("no change committed");
+    }
+    let changes = 0;
+    await unrestrictProcessing({
+      storage: copy.storage,
+      ids: copy.ids,
+      clock: copy.clock,
+      logger: copy.logger,
+      concurrencyRetries: 2,
+      personId: "c-1",
+      categories,
+      intentions: { asked: async () => [held, lacked, announced] as AskedRestriction[] },
+      portOf: (port) => port,
+      options: { notice: "given" },
+      report: {
+        changing: () => {
+          changes += 1;
+        },
+        changed: () => undefined,
+      },
+    });
+    expect((await events(copy.storage)).map(({ id, type }) => [id, type])).toEqual([
+      [held.eventId, "ProcessingRestricted"],
+      [lacked.eventId, "ProcessingRestricted"],
+      [announced.eventId, "ProcessingRestrictionLiftAnnounced"],
+      [expect.any(String), "ProcessingRestrictionLifted"],
+    ]);
+    expect(await copy.storage.persons.restrictions("c-1")).toEqual([]);
+    // Once for each change it committed first and once for the lift: none for the one held.
+    expect(changes).toBe(3);
+    expect(
+      copy.logs
+        .filter(({ message }) => message.endsWith("committed before a lift"))
+        .map(({ message, fields }) => [message, fields]),
+    ).toEqual([
+      ["restriction asked committed before a lift", { personId: "c-1", eventId: lacked.eventId }],
+      ["lift announced committed before a lift", { personId: "c-1", eventId: announced.eventId }],
+    ]);
+  });
+
   it("answers the restriction a lift committed for it, the lift it announced naming another's rows alone", async () => {
     const live = await memory().createStorage();
     const recorded: ForgetLedgerEntry[] = [];
