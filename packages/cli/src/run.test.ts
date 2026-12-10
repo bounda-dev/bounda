@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { createApp, type PersonalDataExport, silentLogger } from "@bounda-dev/core";
 import type {
   Adapter,
@@ -3183,6 +3183,128 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       const help = await cli(["tenant-key", command, "--help"], fixture);
       for (const text of texts) expect(help.stdout.replace(/\s+/g, " ")).toContain(text);
     }
+  });
+});
+
+describe("bounda samples capture", () => {
+  const fixture = resolve(import.meta.dirname, "fixtures/rebuild-project");
+  const config = ["--config", "tenants.config.ts"];
+
+  // Joined events of the given payloads, written as stored, so their shapes differ.
+  const joinedWith = async (
+    tenant: string,
+    payloads: readonly Record<string, string>[],
+  ): Promise<void> => {
+    const project = await loadProject<typeof fixtureRegistry>({
+      root: fixture,
+      configPath: "tenants.config.ts",
+      tenant,
+      logger: silentLogger,
+    });
+    const storage = await (project.config.storage as Adapter).createStorage();
+    for (const [index, payload] of payloads.entries()) {
+      await storage.eventStore.append({
+        aggregateType: "member",
+        aggregateId: `m-${index}`,
+        expectedVersion: 0,
+        events: [
+          pendingEvent({
+            aggregateType: "member",
+            aggregateId: `m-${index}`,
+            version: 1,
+            type: "Joined",
+            payload,
+          }),
+        ],
+      });
+    }
+    await storage.close();
+  };
+
+  const shapes = [{ name: "Ana" }, { name: "Ana", nick: "a" }, { name: "Bo", nick: "b" }];
+
+  it("writes the samples the store holds, resolving --output against --root and not the cwd, and says how many", async () => {
+    const tenant = `samples-${Date.now()}`;
+    await joinedWith(tenant, shapes);
+    const root = await mkdtemp(join(tmpdir(), "bounda-samples-"));
+    temporary.push(root);
+    const run = await cli(
+      [
+        "samples",
+        "capture",
+        ...config,
+        "--tenant",
+        tenant,
+        "--root",
+        fixture,
+        "--output",
+        relative(fixture, join(root, "elsewhere.json")),
+      ],
+      root,
+    );
+    expect(run.code).toBe(EXIT_OK);
+    const text = await readFile(join(root, "elsewhere.json"), "utf8");
+    const file = JSON.parse(text) as { format: string; version: number; events: unknown[] };
+    expect(file).toMatchObject({ format: "bounda-stored-samples", version: 1 });
+    expect(file.events).toHaveLength(2);
+    expect(text.endsWith("\n")).toBe(true);
+    expect(run.stdout).toBe(`captured 2 samples of 1 type into ${join(root, "elsewhere.json")}\n`);
+  });
+
+  it("says why the file could not be written, with its path, and exits with 2", async () => {
+    const tenant = `samples-${Date.now()}-w`;
+    await joinedWith(tenant, shapes);
+    const run = await cli(
+      [
+        "samples",
+        "capture",
+        ...config,
+        "--tenant",
+        tenant,
+        "--root",
+        fixture,
+        "--output",
+        "no-such-folder/samples.json",
+      ],
+      fixture,
+    );
+    expect(run.code).toBe(EXIT_FAILURE);
+    expect(run.stderr).toContain(
+      `error: could not write ${join(fixture, "no-such-folder", "samples.json")}: `,
+    );
+    expect(run.stderr).toContain("ENOENT");
+  });
+
+  it("keeps a sample of each shape by default, --per-version fewer, and refuses a bad count", async () => {
+    const tenant = `samples-${Date.now()}-n`;
+    await joinedWith(tenant, shapes);
+    const root = await mkdtemp(join(tmpdir(), "bounda-samples-"));
+    temporary.push(root);
+    const captureEvents = async (name: string, extra: readonly string[]): Promise<unknown[]> => {
+      const run = await cli(
+        [
+          "samples",
+          "capture",
+          ...config,
+          "--tenant",
+          tenant,
+          "--root",
+          fixture,
+          "--output",
+          relative(fixture, join(root, name)),
+          ...extra,
+        ],
+        root,
+      );
+      expect(run.code).toBe(EXIT_OK);
+      const file = JSON.parse(await readFile(join(root, name), "utf8")) as { events: unknown[] };
+      return file.events;
+    };
+    expect(await captureEvents("all.json", [])).toHaveLength(2);
+    expect(await captureEvents("one.json", ["--per-version", "1"])).toHaveLength(1);
+    const refused = await cli(["samples", "capture", ...config, "--per-version", "0"], fixture);
+    expect(refused.code).not.toBe(EXIT_OK);
+    expect(refused.stderr).toContain("expected a whole number of samples, 1 or more");
   });
 });
 

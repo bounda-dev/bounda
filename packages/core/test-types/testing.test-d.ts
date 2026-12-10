@@ -10,6 +10,7 @@ import type { BootArgs } from "@bounda-dev/core/node";
 import type { AppTestPorts } from "@bounda-dev/core/register";
 import {
   type CreateTestAppArgs,
+  type checkStoredSamples,
   type createTestApp,
   createWitness,
   type ExpectForgottenOptions,
@@ -22,6 +23,7 @@ import {
   type NotForgottenError,
   type SeededEvent,
   type SeededMarks,
+  type StoredSampleProblem,
   type Witness as TestingWitness,
 } from "@bounda-dev/core/testing";
 import { describe, expectTypeOf, it } from "vitest";
@@ -190,5 +192,27 @@ describe("createTestApp events", () => {
       readonly categories?: Readonly<Record<string, string>>;
     }>();
     expectTypeOf<{ fields: ["email"] }>().toExtend<SeededMarks>();
+  });
+});
+
+describe("checkStoredSamples", () => {
+  it("takes the project's registry and a parsed file, and returns the problems it found", () => {
+    type Args = Parameters<typeof checkStoredSamples>[0];
+    expectTypeOf<Args["samples"]>().toBeUnknown();
+    expectTypeOf<typeof registry>().toExtend<Args["registry"]>();
+    expectTypeOf<ReturnType<typeof checkStoredSamples>>().toEqualTypeOf<
+      readonly StoredSampleProblem[]
+    >();
+  });
+
+  it("names the kind, the version and the reason of each problem", () => {
+    expectTypeOf<StoredSampleProblem["kind"]>().toEqualTypeOf<
+      "event" | "processState" | "scheduledCommand"
+    >();
+    expectTypeOf<StoredSampleProblem["reason"]>().toEqualTypeOf<
+      "unknown" | "ahead" | "upcast" | "schema"
+    >();
+    expectTypeOf<StoredSampleProblem["schemaVersion"]>().toBeNumber();
+    expectTypeOf<StoredSampleProblem["path"]>().toEqualTypeOf<string | undefined>();
   });
 });

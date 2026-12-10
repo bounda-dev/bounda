@@ -1,6 +1,6 @@
 ---
 title: CLI
-description: "The bounda command: generate the registry and the types, rebuild a read model, deal with dead letters, read the runtime's status, print the record of processing activities, list the recipients of personal data, forget a tenant and rotate its key, prune a forget ledger, migrate its tables and declare a restore."
+description: "The bounda command: generate the registry and the types, rebuild a read model, deal with dead letters, read the runtime's status, print the record of processing activities, list the recipients of personal data, forget a tenant and rotate its key, prune a forget ledger, capture samples of the store, migrate its tables and declare a restore."
 sidebar:
   order: 0
 ---
@@ -1218,6 +1218,33 @@ failed, a tenant's stores could not
 be listed, or a store could not be opened for the tenant, so a store only it names may hold more,
 or the file could not be read, has a line that is not a forget ledger's entry or names another
 tenant, in which case nothing is applied.
+
+## `bounda samples capture`
+
+Writes redacted samples of what the store holds: events, process states and scheduled commands,
+up to a few of each distinct shape per type and schema version, with sealed values as `null` and
+the ids of the persons a record names replaced by stand-ins. Commit the file and check it with
+`checkStoredSamples` from `@bounda-dev/core/testing`, as
+[guarding what the store holds](/guides/changing-events/#guarding-what-the-store-holds) says:
+
+```bash
+bounda samples capture --per-version 3
+```
+
+```
+captured 14 samples of 6 types into /app/stored-samples.json
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--output <file>` | The file to write, under the root; `stored-samples.json` without it |
+| `--per-version <n>` | Samples of distinct shapes kept per type and schema version, a whole number of 1 or more; 5 without it |
+| `--root`, `--config`, `--registry`, `--error-text`, `--tenant` | As for `bounda rebuild` |
+
+It captures one tenant's store, as [which tenant](#which-tenant) says. Capturing from a Durable
+Object's store is not supported yet: the command cannot open it. Exit codes: `0` done, `1` bad
+arguments, `2` the project could not be loaded, the app refused to start, the store could not be
+read or the file written.
 
 ## Programmatic use
 

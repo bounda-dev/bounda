@@ -18,7 +18,7 @@ export interface CompileProcessStateFunction {
 
 // A personal field reads as `null` once its person is forgotten, and the instance carries on, so
 // the schema every step's state goes through takes `null` for it.
-const forgettable = (schema: z.ZodType, marks: PersonalMarks | null): z.ZodType => {
+export const forgettable = (schema: z.ZodType, marks: PersonalMarks | null): z.ZodType => {
   if (marks === null || !(schema instanceof z.ZodObject)) return schema;
   const shape = schema.shape as Readonly<Record<string, z.ZodType>>;
   return schema.safeExtend(
