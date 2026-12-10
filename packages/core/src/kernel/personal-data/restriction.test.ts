@@ -457,6 +457,68 @@ describe("restrictProcessing", () => {
     ]);
   });
 
+  it("writes nothing and tells of none for a restriction another instance committed once the lift found the person's events lacking it", async () => {
+    const since = await setup(undefined, categories, "since");
+    await since.restrict("c-1", { ground: "legal-claims" });
+    const [lacked] = (await events(since.storage)).map(restrictionEntry);
+    const copy = await setup();
+    await copy.restrict("c-1");
+    if (lacked === undefined) throw new Error("no change committed");
+    const entry = lacked as AskedRestriction;
+    // The other instance commits it between the lift's read and its transaction.
+    let other: Promise<unknown> | undefined;
+    const overtaking: Storage = {
+      ...copy.storage,
+      eventStore: {
+        ...copy.storage.eventStore,
+        readOne: async (query) => {
+          const read = await copy.storage.eventStore.readOne(query);
+          if (query.eventId === entry.eventId) {
+            other ??= restrictAgain({
+              storage: copy.storage,
+              ids: copy.ids,
+              clock: copy.clock,
+              concurrencyRetries: 2,
+              entry,
+              portOf: (port) => port,
+            });
+            await other;
+          }
+          return read;
+        },
+      },
+    };
+    let changes = 0;
+    await unrestrictProcessing({
+      storage: overtaking,
+      ids: copy.ids,
+      clock: copy.clock,
+      logger: copy.logger,
+      concurrencyRetries: 2,
+      personId: "c-1",
+      categories,
+      intentions: { asked: async () => [entry] },
+      portOf: (port) => port,
+      options: { notice: "given" },
+      report: {
+        changing: () => {
+          changes += 1;
+        },
+        changed: () => undefined,
+      },
+    });
+    expect((await events(copy.storage)).map(({ id, type }) => [id, type])).toEqual([
+      [expect.any(String), "ProcessingRestricted"],
+      [entry.eventId, "ProcessingRestricted"],
+      [expect.any(String), "ProcessingRestrictionLifted"],
+    ]);
+    // It found the restriction due, and then the lift: the other instance's commit is not its own.
+    expect(changes).toBe(2);
+    expect(copy.logs.filter(({ message }) => message.endsWith("committed before a lift"))).toEqual(
+      [],
+    );
+  });
+
   it("answers the restriction a lift committed for it, the lift it announced naming another's rows alone", async () => {
     const live = await memory().createStorage();
     const recorded: ForgetLedgerEntry[] = [];

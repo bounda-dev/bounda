@@ -445,11 +445,16 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       // Turned by an entry that names no change, it keeps the one it was asked with.
       await ledger.append([asked("e-4", 4)]);
       await ledger.append([entry("c-1", "e-4", 4)]);
+      await ledger.append([asked("e-5", 5), entry("c-1", "e-5", 5)]);
+      // Appended committed twice in one call, it is the first.
+      await ledger.append([restricted("e-6", 6, ["a-6"]), restricted("e-6", 6, ["a-7"])]);
       const committed = [
         restricted("e-1", 1, ["a-1"]),
         restricted("e-2", 2, ["a-2"]),
         restricted("e-3", 3, ["a-3"]),
         restricted("e-4", 4, []),
+        restricted("e-5", 5, []),
+        restricted("e-6", 6, ["a-6"]),
       ];
       expect(await ledger.read({ limit: 10 })).toEqual(committed);
       await ledger.append([
