@@ -236,6 +236,16 @@ export type { EphemeralKeys } from "../adapter/adapter.ts";
 export { createFixedClock, type FixedClock } from "../contracts/clock.ts";
 export { createSequentialIdGenerator } from "../contracts/ids.ts";
 export { silentLogger } from "../contracts/logger.ts";
+export type {
+  CheckStoredSamplesArgs,
+  CheckStoredSamplesFunction,
+} from "../kernel/samples/check.ts";
+export { checkStoredSamples } from "../kernel/samples/check.ts";
+export type {
+  StoredSampleKind,
+  StoredSampleProblem,
+  StoredSampleReason,
+} from "../kernel/samples/problem.ts";
 export { MIN_SUBSTRING_LENGTH } from "../kernel/shared/value-search.ts";
 export type { Witness } from "../kernel/witness.ts";
 export { memory } from "../memory/index.ts";

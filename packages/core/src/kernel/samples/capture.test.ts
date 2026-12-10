@@ -95,6 +95,7 @@ describe("captureStoredSamples", () => {
       ["CustomerRegistered", 2],
     ]);
     expect(events[0]?.payload).toEqual({ email: null, name: "Ada" });
+    expect(events.map(({ version }) => version)).toEqual([1, 1]);
     expect(events[1]?.timestamp).toBe("2026-02-02T00:00:00.000Z");
   });
 

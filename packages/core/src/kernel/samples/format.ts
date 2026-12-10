@@ -9,6 +9,8 @@ export interface EventSample {
   readonly schemaVersion: number;
   readonly aggregateId: string;
   readonly timestamp: string;
+  /** The event's position in its stream, which an upcast reads as `context.version`. */
+  readonly version: number;
   readonly payload: unknown;
 }
 
@@ -47,6 +49,7 @@ export const storedSamplesSchema: z.ZodType<StoredSamples> = z.strictObject({
       schemaVersion: version,
       aggregateId: z.string(),
       timestamp: z.string(),
+      version,
       payload: z.json(),
     }),
   ),

@@ -17,7 +17,8 @@ const PAGE = 1_000;
 export interface CaptureStoredSamplesOptions {
   /**
    * The most samples kept for each event type, process and scheduled command type, per schema
-   * version, each of a shape the others lack. A positive whole number; defaults to `DEFAULT_SAMPLES_PER_VERSION`.
+   * version, each of a shape the others lack. A positive whole number; defaults to
+   * `DEFAULT_SAMPLES_PER_VERSION`.
    */
   readonly perVersion?: number;
 }
@@ -109,6 +110,7 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
         schemaVersion,
         aggregateId: String(redact({ value: event.aggregateId, persons })),
         timestamp: event.timestamp,
+        version: event.version,
         payload: redact({ value: event.payload, persons }),
       });
     }
