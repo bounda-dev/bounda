@@ -42,6 +42,7 @@ const registryOf = ({
         processes: {},
       },
     },
+    retiredAggregates: { invoice: { state: { retired: true }, literals: {} } },
     readModels: {},
   } as unknown as Registry);
 
@@ -90,6 +91,12 @@ describe("checkStoredSamples, events", () => {
 
   it("leaves a retired event alone", () => {
     expect(problemsOf([sample({ type: "NoteTaken", payload: { anything: 1 } })])).toEqual([]);
+  });
+
+  it("leaves the events of a retired aggregate alone", () => {
+    expect(
+      problemsOf([sample({ aggregateType: "invoice", type: "InvoiceSent", payload: { x: 1 } })]),
+    ).toEqual([]);
   });
 
   it("reports a version past the current one as ahead", () => {

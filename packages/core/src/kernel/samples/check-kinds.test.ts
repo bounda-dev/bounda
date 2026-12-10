@@ -82,6 +82,7 @@ const registryOf = ({ state = "none", command = "none" }: RegistryOptions = {}) 
           },
         },
         policies: {},
+        retiredProcesses: { welcome: { retired: true } },
         processes: {
           onboarding: {
             module: {
@@ -103,6 +104,7 @@ const registryOf = ({ state = "none", command = "none" }: RegistryOptions = {}) 
         },
       },
     },
+    retiredAggregates: { invoice: { state: { retired: true }, literals: {} } },
     readModels: {},
   } as unknown as Registry);
 };
@@ -158,6 +160,17 @@ describe("checkStoredSamples, process states", () => {
       },
       { aggregateType: "ghost", reason: "unknown", index: 1 },
     ]);
+  });
+
+  it("reads the state of a retired process, or of a retired aggregate's, as stored", () => {
+    expect(
+      problemsOf({
+        processStates: [
+          stateSample({ process: "welcome", state: { anything: 1 } }),
+          stateSample({ aggregateType: "invoice", process: "billing", state: { anything: 1 } }),
+        ],
+      }),
+    ).toEqual([]);
   });
 
   it("reports a version past the current one as ahead", () => {

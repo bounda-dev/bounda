@@ -1,10 +1,12 @@
+import { aggregateNamed } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { checkPayload } from "./check-payload.ts";
 import type { EventSample } from "./format.ts";
 import type { StoredSampleProblem } from "./problem.ts";
 
 export interface CheckEventSamplesArgs {
-  readonly aggregates: Pick<AggregatesRuntime, "byName">;
+  readonly aggregates: Pick<AggregatesRuntime, "byName"> &
+    Partial<Pick<AggregatesRuntime, "retiredAggregates">>;
   readonly samples: readonly EventSample[];
 }
 
@@ -17,6 +19,10 @@ export const checkEventSamples: CheckEventSamplesFunction = ({ aggregates, sampl
     const { aggregateType, type, schemaVersion } = sample;
     const about = { kind: "event", aggregateType, type, schemaVersion, index } as const;
     const aggregate = aggregates.byName[aggregateType];
+    // A retired aggregate's streams are read as stored and never folded.
+    if (aggregate === undefined && aggregateNamed(aggregates, aggregateType) !== undefined) {
+      return [];
+    }
     const lineage = aggregate?.lineage.get(type);
     if (aggregate === undefined || lineage === undefined) {
       const reason = aggregate === undefined ? `no aggregate "${aggregateType}"` : "no such event";
