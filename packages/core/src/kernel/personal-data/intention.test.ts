@@ -79,6 +79,7 @@ describe("the intentions of forgetting", () => {
           personId: "c-1",
           ground: "accuracy-contested",
           categories: null,
+          callsOff: [],
           restrictions: [
             { ground: "accuracy-contested", categories: ["marketing"], since: NOW.toISOString() },
           ],

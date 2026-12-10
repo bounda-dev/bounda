@@ -12,6 +12,7 @@ import {
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
+import type { LiftedRestriction } from "../../modules/bounda-events.ts";
 import type {
   ProcessingRestriction,
   RestrictionGround,
@@ -174,6 +175,7 @@ describe("restrictProcessing", () => {
           personId: "c-1",
           ground: "accuracy-contested",
           categories: null,
+          callsOff: [],
           restrictions: [
             { ground: "accuracy-contested", categories: null, since: "2026-01-01T00:00:00.000Z" },
           ],
@@ -212,6 +214,7 @@ describe("restrictProcessing", () => {
       personId: "c-1",
       ground: "legal-claims",
       categories: ["invoices"],
+      callsOff: [],
       restrictions: [
         { ground: "legal-claims", categories: ["invoices"], since: "2026-01-01T00:00:01.000Z" },
         {
@@ -235,6 +238,7 @@ describe("restrictProcessing", () => {
       personId: "c-1",
       ground: "legal-claims",
       categories: ["marketing", "invoices"],
+      callsOff: [],
       restrictions: [
         {
           ground: "legal-claims",
@@ -692,6 +696,7 @@ describe("unrestrictProcessing", () => {
         personId: "c-1",
         grounds: ["accuracy-contested"],
         categories: null,
+        lifts: [{ by: "id-2", ground: "accuracy-contested", category: null }],
         restrictions: [],
       },
       metadata: { correlationId: "id-3", causationId: "id-3", system: true },
@@ -735,6 +740,10 @@ describe("unrestrictProcessing", () => {
         grounds: ["accuracy-contested", "legal-claims"],
         categories: ["marketing"],
         liftsAt: "2026-01-08T00:00:00.000Z",
+        lifts: [
+          { by: "id-2", ground: "accuracy-contested", category: "marketing" },
+          { by: "id-4", ground: "legal-claims", category: "marketing" },
+        ],
       },
     });
     expect(await storage.scheduler.list()).toEqual(
@@ -743,7 +752,7 @@ describe("unrestrictProcessing", () => {
         command: {
           type: LIFT_RESTRICTION_COMMAND,
           aggregateId: "c-1",
-          payload: { personId: "c-1", ground, categories: ["marketing"] },
+          payload: { personId: "c-1", ground, categories: ["marketing"], announcement: "id-6" },
         },
         executeAt: "2026-01-08T00:00:00.000Z",
         scheduledAt: "2026-01-01T00:00:00.000Z",
@@ -1322,76 +1331,21 @@ describe("restrictAgain", () => {
         personId: "c-1",
         ground: "legal-claims" as const,
         categories: null,
+        callsOff: [],
         restrictions: [{ ground: "legal-claims" as const, categories: null, since: at }],
       },
     },
   });
 
-  it("commits a restriction the store lost, cancelling a lift announced on its ground, and nothing once it holds it", async () => {
+  it("commits a restriction the store lost, and nothing once it holds it", async () => {
     const storage = await memory().createStorage();
-    await storage.scheduler.schedule({
-      dedupeKey: liftRestrictionKey("c-1", "legal-claims", null),
-      command: { type: LIFT_RESTRICTION_COMMAND, aggregateId: "c-1", payload: {} },
-      executeAt: new Date(T2),
-      scheduledAt: new Date(T2),
-      context: { correlationId: "c", causationId: "c", depth: 0 },
-    });
     const event = await again(storage, restrictedEntry("e-1", T1));
     expect(event).toMatchObject({ id: "e-1", timestamp: T1, type: "ProcessingRestricted" });
     expect(await storage.persons.restrictions("c-1")).toEqual([
       { ground: "legal-claims", category: null, since: T1, by: "e-1" },
     ]);
-    expect(await storage.scheduler.list()).toEqual([]);
     expect(await again(storage, restrictedEntry("e-1", T1))).toBeNull();
     expect(await storage.eventStore.lastPosition()).toBe(1);
-  });
-
-  it("cancels the lifts announced of the categories its ground held, and of those it names", async () => {
-    const storage = await memory().createStorage();
-    await storage.persons.restrict("c-1", {
-      ground: "legal-claims",
-      categories: ["marketing"],
-      since: new Date(T1),
-      by: "r-1",
-    });
-    await storage.persons.restrict("c-1", {
-      ground: "accuracy-contested",
-      categories: ["orders"],
-      since: new Date(T1),
-      by: "r-2",
-    });
-    const announced = [
-      liftRestrictionKey("c-1", "legal-claims", "marketing"),
-      liftRestrictionKey("c-1", "legal-claims", "invoices"),
-      liftRestrictionKey("c-1", "accuracy-contested", "orders"),
-    ];
-    for (const dedupeKey of announced) {
-      await storage.scheduler.schedule({
-        dedupeKey,
-        command: { type: LIFT_RESTRICTION_COMMAND, aggregateId: "c-1", payload: {} },
-        executeAt: new Date(T2),
-        scheduledAt: new Date(T2),
-        context: { correlationId: "c", causationId: "c", depth: 0 },
-      });
-    }
-    const entry = restrictedEntry("e-1", T2);
-    await again(storage, {
-      ...entry,
-      restriction: {
-        ...entry.restriction,
-        payload: {
-          ...entry.restriction.payload,
-          categories: ["invoices"],
-          restrictions: [
-            { ground: "accuracy-contested", categories: ["orders"], since: T1 },
-            { ground: "legal-claims", categories: ["invoices", "marketing"], since: T1 },
-          ],
-        },
-      },
-    });
-    expect((await storage.scheduler.list()).map(({ dedupeKey }) => dedupeKey)).toEqual([
-      liftRestrictionKey("c-1", "accuracy-contested", "orders"),
-    ]);
   });
 
   // An entry as the ledger reads one whose commit it never saw.
@@ -1415,18 +1369,75 @@ describe("restrictAgain", () => {
   ) =>
     changeEntry(eventId, at, {
       type: "ProcessingRestrictionLifted",
-      payload: { personId: "c-1", grounds, categories: null, restrictions },
+      payload: { personId: "c-1", grounds, categories: null, lifts: [], restrictions },
     });
-  const announcedEntry = (eventId: string, at: string, grounds: readonly RestrictionGround[]) =>
+  const announcedEntry = (
+    eventId: string,
+    at: string,
+    grounds: readonly RestrictionGround[],
+    lifts: readonly LiftedRestriction[] = [],
+  ) =>
     changeEntry(eventId, at, {
       type: "ProcessingRestrictionLiftAnnounced",
       payload: {
         personId: "c-1",
         grounds,
         categories: null,
+        lifts,
+        replaces: [],
         liftsAt: "2026-01-10T00:00:00.000Z",
       },
     });
+
+  it("calls off, committed again, the lifts announced on its ground that stand, which its event names, and leaves those of another ground", async () => {
+    const storage = await memory().createStorage();
+    await again(storage, restrictedEntry("e-1", T1));
+    await storage.persons.restrict("c-1", {
+      ground: "accuracy-contested",
+      categories: ["orders"],
+      since: new Date(T1),
+      by: "r-2",
+    });
+    await again(
+      storage,
+      announcedEntry(
+        "e-2",
+        T2,
+        ["accuracy-contested", "legal-claims"],
+        [
+          { by: "r-2", ground: "accuracy-contested", category: "orders" },
+          { by: "e-1", ground: "legal-claims", category: null },
+        ],
+      ),
+    );
+    const scheduled = async () =>
+      (await storage.scheduler.list()).map(({ dedupeKey }) => dedupeKey);
+    expect(await scheduled()).toEqual([
+      liftRestrictionKey("c-1", "accuracy-contested", null),
+      liftRestrictionKey("c-1", "legal-claims", null),
+    ]);
+    const entry = restrictedEntry("e-3", T3);
+    const committed = await again(
+      storage,
+      intention({
+        ...entry,
+        restriction: {
+          ...entry.restriction,
+          payload: {
+            ...entry.restriction.payload,
+            // One it found when it was planned, which no longer stands.
+            callsOff: ["e-9"],
+            restrictions: [
+              { ground: "accuracy-contested" as const, categories: ["orders"], since: T1 },
+              { ground: "legal-claims" as const, categories: null, since: T1 },
+            ],
+          },
+        },
+      }),
+    );
+    expect(committed?.payload).toMatchObject({ callsOff: ["e-2", "e-9"] });
+    expect(await scheduled()).toEqual([liftRestrictionKey("c-1", "accuracy-contested", null)]);
+  });
 
   it("commits an intention whose commit never happened while it would still change the person's restrictions", async () => {
     const storage = await memory().createStorage();
@@ -1447,7 +1458,17 @@ describe("restrictAgain", () => {
     for (const beside of [contested, pending]) {
       await storage.persons.restrict("c-1", { ...beside, since: new Date(T1), by: "r-3" });
     }
-    const announced = await again(storage, intention(announcedEntry("e-2", T1, ["legal-claims"])));
+    const announced = await again(
+      storage,
+      intention(
+        announcedEntry(
+          "e-2",
+          T1,
+          ["legal-claims"],
+          [{ by: "e-1", ground: "legal-claims", category: null }],
+        ),
+      ),
+    );
     expect(announced?.type).toBe("ProcessingRestrictionLiftAnnounced");
     expect((await storage.scheduler.list()).map(({ dedupeKey }) => dedupeKey)).toEqual([
       liftRestrictionKey("c-1", "legal-claims", null),
@@ -1462,6 +1483,7 @@ describe("restrictAgain", () => {
             personId: "c-1",
             ground: "legal-claims",
             categories: null,
+            callsOff: ["e-2"],
             restrictions: [contested, { ...contested, ground: "legal-claims" }, pending],
           },
         }),
@@ -1474,16 +1496,16 @@ describe("restrictAgain", () => {
       intention(liftedEntry("e-4", T3, ["legal-claims", "objection-pending"], [contested])),
     );
     expect(lifted).toMatchObject({ id: "e-4", type: "ProcessingRestrictionLifted" });
-    // Applied again, what the lift left is its event's.
+    // Applied again, what the lift left keeps the change that made it.
     expect(await storage.persons.restrictions("c-1")).toEqual([
-      { ground: "accuracy-contested", category: null, since: T1, by: "e-4" },
+      { ground: "accuracy-contested", category: null, since: T1, by: "r-3" },
     ]);
   });
 
   // What a restore of a copy taken before them leaves to the reconciliation: each entry applied
   // again in the ledger's order, the first `seen` as the ledger read their commits.
-  // A copy's rows as the original's, whichever event made each: applied again, the restrictions an
-  // entry recorded are its event's.
+  // A copy's rows as the original's, whichever event made each: applied again, a restriction an
+  // entry recorded that the copy did not hold is its event's.
   const unattributed = (rows: readonly StoredRestriction[]) => rows.map(({ by: _, ...row }) => row);
   const replayed = async (entries: readonly ForgetLedgerEntry[], seen: number) => {
     const copy = await memory().createStorage();
@@ -1511,6 +1533,43 @@ describe("restrictAgain", () => {
     expect(await replayed(recorded, 2)).toEqual(
       unattributed(await storage.persons.restrictions("c-1")),
     );
+  });
+
+  it("keeps, on a copy from before them, the change that made each restriction, so a lift announced of what two changes restricted lifts both once due", async () => {
+    const { clock, ids, logger, intentions, restrict, unrestrict, recorded } = await setup();
+    await restrict("c-1", { ground: "legal-claims", categories: ["marketing"] });
+    await restrict("c-1", { ground: "legal-claims", categories: ["invoices"] });
+    await restrict("c-1", { ground: "accuracy-contested" });
+    await unrestrict("c-1", { notice: "1d" });
+    const copy = await memory().createStorage();
+    for (const entry of recorded) {
+      await again(copy, entry as Parameters<typeof restrictAgain>[0]["entry"]);
+    }
+    expect(
+      (await copy.persons.restrictions("c-1"))
+        .map(({ ground, category, by }) => `${ground}/${category}: ${by}`)
+        .sort(),
+    ).toEqual([
+      "accuracy-contested/null: id-6",
+      "legal-claims/invoices: id-4",
+      "legal-claims/marketing: id-2",
+    ]);
+    clock.advance(86_400_000);
+    for (const { command, context } of await copy.scheduler.list()) {
+      await liftAnnounced({
+        storage: copy,
+        ids,
+        clock,
+        logger,
+        concurrencyRetries: 2,
+        intentions,
+        portOf: (port) => port,
+        personId: "c-1",
+        payload: command.payload as never,
+        context,
+      });
+    }
+    expect(await copy.persons.restrictions("c-1")).toEqual([]);
   });
 
   it("commits again, on a copy from before them, an intention left behind and the changes that overtook it, though the ledger saw none commit", async () => {
@@ -1543,6 +1602,7 @@ describe("restrictAgain", () => {
           personId: "c-1",
           ground,
           categories,
+          callsOff: [],
           restrictions: [{ ground, categories, since: T2 }],
         },
       });
@@ -1604,7 +1664,7 @@ describe("restrictAgain", () => {
     expect(await storage.eventStore.lastPosition()).toBe(1);
   });
 
-  it("commits a lift again, its rows gone and the retry of the person's letters scheduled, and an announcement with its lifts", async () => {
+  it("commits a lift again, its rows gone and the retry of the person's letters scheduled", async () => {
     const storage = await memory().createStorage();
     await again(storage, restrictedEntry("e-1", T1));
     const lifted = await again(storage, {
@@ -1615,7 +1675,13 @@ describe("restrictAgain", () => {
       reason: "requested",
       restriction: {
         type: "ProcessingRestrictionLifted",
-        payload: { personId: "c-1", grounds: ["legal-claims"], categories: null, restrictions: [] },
+        payload: {
+          personId: "c-1",
+          grounds: ["legal-claims"],
+          categories: null,
+          lifts: [],
+          restrictions: [],
+        },
       },
     });
     expect(lifted?.type).toBe("ProcessingRestrictionLifted");
@@ -1623,28 +1689,49 @@ describe("restrictAgain", () => {
     expect((await storage.scheduler.list()).map(({ dedupeKey }) => dedupeKey)).toEqual([
       "retry-restricted:c-1",
     ]);
-    const announced = await again(storage, {
+  });
+
+  it("commits an announcement again with the lift of what it names, which the one that comes due last holds", async () => {
+    const storage = await memory().createStorage();
+    await again(storage, restrictedEntry("e-1", T1));
+    const announcedEntry = (eventId: string, at: string, liftsAt: string) => ({
       personId: "c-1",
-      eventId: "e-3",
-      forgottenAt: "2026-01-03T00:00:00.000Z",
+      eventId,
+      forgottenAt: at,
       categories: null,
-      reason: "requested",
+      reason: "requested" as const,
       restriction: {
-        type: "ProcessingRestrictionLiftAnnounced",
+        type: "ProcessingRestrictionLiftAnnounced" as const,
         payload: {
           personId: "c-1",
-          grounds: ["legal-claims"],
+          grounds: ["legal-claims" as const],
           categories: null,
-          liftsAt: "2026-01-10T00:00:00.000Z",
+          liftsAt,
+          lifts: [{ by: "e-1", ground: "legal-claims" as const, category: null }],
+          replaces: [],
         },
       },
     });
+    const scheduled = async () =>
+      (await storage.scheduler.list()).map(({ dedupeKey, executeAt, command }) => ({
+        dedupeKey,
+        executeAt,
+        announcement: (command.payload as { announcement: string }).announcement,
+      }));
+    const dedupeKey = liftRestrictionKey("c-1", "legal-claims", null);
+    const announced = await again(storage, announcedEntry("e-2", T2, "2026-01-10T00:00:00.000Z"));
     expect(announced?.type).toBe("ProcessingRestrictionLiftAnnounced");
-    expect(await storage.scheduler.list()).toContainEqual(
-      expect.objectContaining({
-        dedupeKey: liftRestrictionKey("c-1", "legal-claims", null),
-        executeAt: "2026-01-10T00:00:00.000Z",
-      }),
+    expect(announced?.payload).not.toHaveProperty("callsOff");
+    const first = { dedupeKey, executeAt: "2026-01-10T00:00:00.000Z", announcement: "e-2" };
+    expect(await scheduled()).toEqual([first]);
+    await again(storage, announcedEntry("e-3", T3, "2026-01-05T00:00:00.000Z"));
+    expect(await scheduled()).toEqual([first]);
+    await again(
+      storage,
+      announcedEntry("e-4", "2026-01-04T00:00:00.000Z", "2026-01-12T00:00:00.000Z"),
     );
+    expect(await scheduled()).toEqual([
+      { dedupeKey, executeAt: "2026-01-12T00:00:00.000Z", announcement: "e-4" },
+    ]);
   });
 });

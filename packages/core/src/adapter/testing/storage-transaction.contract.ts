@@ -652,7 +652,7 @@ export const storageTransactionContract: StorageTransactionContractFunction = ({
       expect((await storage.persons.get("c-1"))?.restrictedSince).toBe(now.toISOString());
       await expect(
         storage.transact(async (tx) => {
-          expect(await tx.persons.unrestrict("c-1", { categories: null })).toEqual([
+          expect(await tx.persons.unrestrict("c-1", await tx.persons.restrictions("c-1"))).toEqual([
             "accuracy-contested",
           ]);
           throw new Error("boom");
@@ -661,7 +661,7 @@ export const storageTransactionContract: StorageTransactionContractFunction = ({
       expect((await storage.persons.get("c-1"))?.restrictedSince).toBe(now.toISOString());
       expect(await storage.persons.restrictions("c-1")).toHaveLength(1);
       await storage.transact(async (tx) => {
-        expect(await tx.persons.unrestrict("c-1", { categories: null })).toEqual([
+        expect(await tx.persons.unrestrict("c-1", await tx.persons.restrictions("c-1"))).toEqual([
           "accuracy-contested",
         ]);
       });

@@ -339,7 +339,7 @@ export const deadLetterStoreContract: DeadLetterStoreContractFunction = ({ creat
         "state",
       ]);
       expect(await store.firstResolvedAt()).toBeNull();
-      await persons.unrestrict("c-1", { categories: null });
+      await persons.unrestrict("c-1", await persons.restrictions("c-1"));
       expect(await store.firstHeldAt()).toBeNull();
       expect(await store.firstResolvedAt()).toEqual(at(1));
       expect(await store.purge({ resolvedBy: at(30), limit: 10 })).toBe(4);

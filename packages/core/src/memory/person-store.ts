@@ -105,32 +105,32 @@ export const createKeptPersonStore: CreateKeptPersonStoreFunction = () => {
         pageByKey([...persons.values()], ({ person }) => person, page).map(stored),
       restrict: async (person, { ground, categories, since, by }) => {
         const kept = existing(person);
-        const on = kept.restrictions.filter((row) => row.ground === ground);
-        const named = categories === null ? [null] : [...new Set(categories)];
-        if (
-          on.some((row) => row.category === null) ||
-          named.every((category) => on.some((row) => row.category === category))
-        ) {
-          return false;
-        }
         const at = since.toISOString();
-        const added = named
-          .filter((category) => !on.some((row) => row.category === category && row.by === by))
+        const added = (categories === null ? [null] : [...new Set(categories)])
+          .filter(
+            (category) =>
+              !kept.restrictions.some(
+                (row) => row.ground === ground && row.category === category && row.by === by,
+              ),
+          )
           .map((category) => ({ ground, category, since: at, by }));
+        if (added.length === 0) return false;
         withRestrictions(kept, [...kept.restrictions, ...added]);
         return true;
       },
-      unrestrict: async (person, { ground, categories }) => {
+      unrestrict: async (person, rows) => {
         const kept = persons.get(person);
         if (kept === undefined) return [];
-        const matches = (row: StoredRestriction): boolean =>
-          (ground === undefined || row.ground === ground) &&
-          (categories === null || (row.category !== null && categories.includes(row.category)));
-        const removed = kept.restrictions.filter(matches);
+        const named = (row: StoredRestriction): boolean =>
+          rows.some(
+            (each) =>
+              each.ground === row.ground && each.category === row.category && each.by === row.by,
+          );
+        const removed = kept.restrictions.filter(named);
         if (removed.length === 0) return [];
         withRestrictions(
           kept,
-          kept.restrictions.filter((row) => !matches(row)),
+          kept.restrictions.filter((row) => !named(row)),
         );
         return [...new Set(removed.map((row) => row.ground))].sort();
       },

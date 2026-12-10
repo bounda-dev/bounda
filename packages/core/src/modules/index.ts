@@ -53,6 +53,7 @@ export type {
 export { MAX_ACCESS_PERSONS } from "./audit.ts";
 export type {
   CancelledCommand,
+  LiftedRestriction,
   PersonalDataForgottenEvent,
   PersonalDataForgottenPayload,
   PersonalDataForgottenReason,

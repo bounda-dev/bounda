@@ -926,6 +926,7 @@ describe("pruning intentions nothing applies, with no app running", () => {
         personId: "p-1",
         ground: "accuracy-contested",
         categories: null,
+        callsOff: [],
         restrictions: [{ ground: "accuracy-contested", categories: null, since: at(3) }],
       },
     };
@@ -952,16 +953,17 @@ describe("pruning intentions nothing applies, with no app running", () => {
         personId: "p-1",
         ground,
         categories: null,
+        callsOff: [],
         restrictions: [{ ground, categories: null, since: at(3) }],
       },
     };
     const lifted: LedgerRestriction = {
       type: PROCESSING_RESTRICTION_LIFTED_EVENT,
-      payload: { ...lifting, restrictions: [] },
+      payload: { ...lifting, lifts: [], restrictions: [] },
     };
     const announced: LedgerRestriction = {
       type: PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
-      payload: { ...lifting, liftsAt: at(-7) },
+      payload: { ...lifting, liftsAt: at(-7), lifts: [], replaces: [] },
     };
     // Held since before the intention, by a change it was not planned on.
     const row: StoredRestriction = { ground, category: null, since: at(4), by: "r-1" };

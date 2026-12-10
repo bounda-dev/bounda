@@ -80,16 +80,11 @@ export interface RestrictArgs {
   readonly by: string;
 }
 
-export interface UnrestrictArgs {
-  /**
-   * Every ground when omitted.
-   */
-  readonly ground?: RestrictionGround | undefined;
-  /**
-   * Removes the rows of these categories alone; every row of the grounds when `null`.
-   */
-  readonly categories: readonly string[] | null;
-}
+/**
+ * A row of a person's restrictions as a lift names it: by its ground, its category and the change
+ * that made it.
+ */
+export type NamedRestriction = Pick<StoredRestriction, "ground" | "category" | "by">;
 
 export interface ListIdleArgs {
   /**
@@ -122,18 +117,20 @@ export interface PersonStore {
   scan(args: ScanArgs): Promise<readonly StoredPerson[]>;
   /**
    * Adds the change's rows, one for each category it names or one for the person as a whole,
-   * creating the person's row when they are new, and keeps `restrictedSince` the oldest of all.
-   * Resolves `false`, changing nothing, when every category is restricted on that ground already,
-   * or the person is as a whole. Of writers at once, one per change resolves `true`: writers of
-   * different changes may each add theirs.
+   * beside those other changes made of the same, creating the person's row when they are new, and
+   * keeps `restrictedSince` the oldest of all. Resolves `false`, changing nothing, when it holds
+   * them all already: of writers at once with one change, one resolves `true`.
    */
   restrict(person: string, args: RestrictArgs): Promise<boolean>;
   /**
-   * Removes the rows that match, whichever change made them, keeps `restrictedSince` the oldest
-   * left, `null` once none is, and resolves to the grounds it removed rows of: none, and no row
-   * created, for a person without such rows.
+   * Removes the rows named and no other, keeps `restrictedSince` the oldest left, `null` once
+   * none is, and resolves to the grounds it removed rows of: none, and no row created, for a
+   * person without such rows.
    */
-  unrestrict(person: string, args: UnrestrictArgs): Promise<readonly RestrictionGround[]>;
+  unrestrict(
+    person: string,
+    rows: readonly NamedRestriction[],
+  ): Promise<readonly RestrictionGround[]>;
   /**
    * Records what events said about the person, creating the row when the person is new, unless
    * the row already records an event at `position` or later: a run recorded again, or late, by a

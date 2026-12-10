@@ -228,6 +228,7 @@ const restricting: ForgetLedgerEntry = {
       personId: "c-1",
       ground: "accuracy-contested",
       categories: ["marketing" as never],
+      callsOff: [],
       restrictions: [
         {
           ground: "accuracy-contested",

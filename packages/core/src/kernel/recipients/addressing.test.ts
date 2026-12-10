@@ -134,7 +134,13 @@ describe("addressed", () => {
         transaction,
         {
           type: "ProcessingRestricted",
-          payload: { personId: "c-1", ground: "legal-claims", categories: null, restrictions: [] },
+          payload: {
+            personId: "c-1",
+            ground: "legal-claims",
+            categories: null,
+            callsOff: [],
+            restrictions: [],
+          },
         },
         samePort,
       ),
@@ -157,6 +163,7 @@ describe("addressed", () => {
             personId: "c-1",
             grounds: ["legal-claims"],
             categories: ["invoices"],
+            lifts: [],
             restrictions: [],
           },
         },

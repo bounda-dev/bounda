@@ -23,6 +23,7 @@ const restricting = (eventId: string, category: string): ForgetLedgerEntry => ({
       personId: "c-1",
       ground: "accuracy-contested",
       categories: [category as never],
+      callsOff: [],
       restrictions: [],
     },
   },

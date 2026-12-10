@@ -134,8 +134,9 @@ export const PROCESSING_RESTRICTED_EVENT: "ProcessingRestricted" = "ProcessingRe
 /**
  * Appended by `unrestrict(personId, { notice })` with a duration, to the stream
  * `bounda:<personId>`, when the lift is announced: article 18(3) asks that the person be told
- * before it, so a policy reacting to it tells them. The restriction holds until `liftsAt`, when
- * the runtime lifts it, unless a `restrict` on the same ground comes first.
+ * before it, so a policy reacting to it tells them. The restrictions it names hold until
+ * `liftsAt`, when the runtime lifts them and no other, unless a `restrict` on the same ground or
+ * another announcement of them comes first.
  */
 export const PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT: "ProcessingRestrictionLiftAnnounced" =
   "ProcessingRestrictionLiftAnnounced";
@@ -148,6 +149,16 @@ export const PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT: "ProcessingRestriction
 export const PROCESSING_RESTRICTION_LIFTED_EVENT: "ProcessingRestrictionLifted" =
   "ProcessingRestrictionLifted";
 
+/**
+ * A restriction as a lift names it: its ground, its category, `null` for the person as a whole,
+ * and `by`, the id of the `ProcessingRestricted` event that made it.
+ */
+export interface LiftedRestriction {
+  readonly by: string;
+  readonly ground: RestrictionGround;
+  readonly category: PersonalCategoryName | RetiredPersonalCategoryName | null;
+}
+
 export interface ProcessingRestrictedPayload {
   readonly personId: string;
   readonly ground: RestrictionGround;
@@ -155,6 +166,11 @@ export interface ProcessingRestrictedPayload {
    * The categories restricted, `null` for the person as a whole.
    */
   readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
+  /**
+   * The ids of the `ProcessingRestrictionLiftAnnounced` events whose lifts of this ground it
+   * calls off: those standing when it committed, none when no lift was announced.
+   */
+  readonly callsOff: readonly string[];
   /**
    * Every restriction the person has once this one is recorded, as `app.restrictions` reads them.
    */
@@ -187,6 +203,17 @@ export interface ProcessingRestrictionLiftAnnouncedPayload {
    */
   readonly liftsAt: string;
   /**
+   * The restrictions the lift covers, as the announcement found them: once due it lifts those
+   * still held, and none made since.
+   */
+  readonly lifts: readonly LiftedRestriction[];
+  /**
+   * The ids of the announcements it takes the place of: those that stood, when it was appended,
+   * over a ground and category it announces. What they were to lift there lifts at this one's
+   * `liftsAt`.
+   */
+  readonly replaces: readonly string[];
+  /**
    * The recipients to tell of it (article 19): every port whose recipient was disclosed data of
    * the person, or may have been, in a category the change touches, as the store recorded it when
    * the event committed; absent when there is none to tell.
@@ -209,6 +236,10 @@ export interface ProcessingRestrictionLiftedPayload {
    * The categories lifted, `null` for every category the grounds covered.
    */
   readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
+  /**
+   * The restrictions it lifted, each named by the change that made it.
+   */
+  readonly lifts: readonly LiftedRestriction[];
   /**
    * Every restriction the person still has, none once their processing is no longer restricted.
    */

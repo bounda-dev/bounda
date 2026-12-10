@@ -2347,9 +2347,9 @@ Without `categories` the person is restricted as a whole; `restrict("c-42", { gr
 as when the person contests one kind of data. A person may hold several restrictions at once, one
 per ground, each with the categories it covers; restricting as a whole on a ground takes the place
 of the categories restricted on it. In one transaction `restrict` records the restriction and
-appends `ProcessingRestricted` to the stream `bounda:<personId>`, with the ground, the categories
-and every restriction the person has after it, ids and names alone, and it resolves like a
-command, so `catchUpReadModels({ through })` waits for the read models, and the Durable Object and
+appends `ProcessingRestricted` to the stream `bounda:<personId>`, with the ground, the categories,
+the [announced lifts](#lifting-a-restriction) it calls off and every restriction the person has
+after it, ids and names alone, and it resolves like a command, so `catchUpReadModels({ through })` waits for the read models, and the Durable Object and
 React Router wait for them themselves unless `consistency` is `"eventual"`. A restriction that adds
 nothing appends nothing and resolves without events. An empty id, a ground the article does not
 name, or categories that are empty or that the app does not have are refused with
@@ -2481,18 +2481,22 @@ await app.unrestrict("c-42", { notice: "7d", ground: "accuracy-contested" });
 ```
 
 With a duration, it appends `ProcessingRestrictionLiftAnnounced` to their stream, with the grounds
-and categories it covers and `liftsAt`, and schedules the lift that long after, per ground and
-category: a policy reacting to that event tells the person. Another announcement adds its own
+and categories it covers, `liftsAt` and, in `lifts`, each restriction it is to lift, named by the
+`ProcessingRestricted` that made it, and schedules the lift that long after, per ground and
+category: a policy reacting to that event tells the person. Announcing the lift of a ground and
+category again takes the place of the one announced before, which the event names in `replaces`,
+so the lift comes when the last announcement says; one of another ground or category adds its own
 lifts beside those. A `restrict` on the same ground before then cancels every lift announced on
-it, and is appended even when the person is restricted on that ground already, since it is what
-calls the lift off. When it comes due, the worker lifts what still matches, as whoever announced it. With
+it, names the announcements in `callsOff`, and is appended even when the person is restricted on
+that ground already, since it is what calls the lift off. When it comes due, the worker lifts the
+restrictions its announcement named and no other, as whoever announced it. With
 `notice: "given"`, for a person told already, it lifts at once. Without `ground` it lifts every
 ground, and with `categories` only those categories of restrictions of categories; categories of a
 person restricted as a whole on a ground it lifts are refused with `ValidationError`, as is a
 notice missing or not positive.
 
-A lift appends `ProcessingRestrictionLifted`, with the grounds and categories lifted and every
-restriction the person still has, and schedules a run of the worker that retries, in order, every
+A lift appends `ProcessingRestrictionLifted`, with the grounds and categories lifted, in `lifts`
+each restriction it lifted and every restriction the person still has, and schedules a run of the worker that retries, in order, every
 `failed` dead letter the restriction caused, each as
 [`app.deadLetters.retry`](/guides/dead-letters/#retrying-and-discarding) would, so the policies
 run, the processes resume and the scheduled commands are dispatched, without an operator. A letter
@@ -2520,7 +2524,11 @@ A change the ledger holds whose commit never happened is committed by the next r
 unless a later change of the person's restrictions is in the store, or it would no longer change
 them: a restriction that adds nothing and calls off no announced lift, a lift or an announcement
 with nothing left to lift. That is the change another one overtook, whose caller was answered that
-nothing changed, so it restricts, narrows or lifts nothing later.
+nothing changed, so it restricts, narrows or lifts nothing later. A restriction committed so calls
+off every lift announced on its ground by then, one announced after it was asked included: in
+doubt the person stays restricted. Two announcements of a ground and category of which neither saw
+the other, one of them committed so, both stand: the lift comes when the later of the two says, of
+what both named.
 
 ### From the command line
 
