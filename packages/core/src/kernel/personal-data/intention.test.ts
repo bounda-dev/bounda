@@ -643,8 +643,14 @@ describe("the changes of a person's restrictions the ledger holds for a lift to 
       ...read,
       restriction: {
         type: PROCESSING_RESTRICTED_EVENT,
-        payload: { ...asked("c-1", "e-1").restriction?.payload, callsOff: ["e-0"] },
-      } as ForgetLedgerEntry["restriction"],
+        payload: {
+          personId: "c-1",
+          ground: "legal-claims",
+          categories: null,
+          callsOff: ["e-0"],
+          restrictions: [],
+        },
+      },
     };
     const { committed: __, ...carried } = {
       ...asked("c-1", "again-1", "2026-03-02T00:00:00.000Z"),
