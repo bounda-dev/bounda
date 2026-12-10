@@ -315,6 +315,67 @@ describe("restrictProcessing", () => {
     expect(await live.eventStore.lastPosition()).toBe(0);
   });
 
+  it("answers the restriction a freeze committed of what it asked, its own commit refused", async () => {
+    const live = await memory().createStorage();
+    const frozen = new TenantFrozenError("default", "2026-01-01T00:00:00.000Z");
+    const recorded: ForgetLedgerEntry[] = [];
+    const { ids, clock } = await setup(live, categories, "freeze");
+    const { restrict } = await setup(
+      {
+        ...live,
+        transact: async () => {
+          const [entry] = await (await setup(live, categories, "x", recorded)).intentions.asked(
+            "c-1",
+          );
+          if (entry === undefined) throw new Error("no restriction asked");
+          await restrictAgain({
+            storage: live,
+            ids,
+            clock,
+            concurrencyRetries: 1,
+            entry,
+            portOf: (port) => port,
+          });
+          throw frozen;
+        },
+      },
+      categories,
+      "id",
+      recorded,
+    );
+    expect(await restrict("c-1")).toMatchObject({ eventIds: [recorded[0]?.eventId] });
+    expect(await live.persons.restrictions("c-1")).toHaveLength(1);
+  });
+
+  it("rejects with the freeze of a tenant frozen once a lift committed the restriction it asked and took it", async () => {
+    const live = await memory().createStorage();
+    const frozen = new TenantFrozenError("default", "2026-01-01T00:00:00.000Z");
+    const recorded: ForgetLedgerEntry[] = [];
+    const lifting = await setup(live, categories, "lift", recorded);
+    const { restrict } = await setup(
+      {
+        ...live,
+        transact: async () => {
+          await lifting.unrestrict("c-1");
+          throw frozen;
+        },
+      },
+      categories,
+      "id",
+      recorded,
+    );
+    await expect(restrict("c-1")).rejects.toBe(frozen);
+    expect((await events(live)).map(({ type }) => type)).toEqual([
+      "ProcessingRestricted",
+      "ProcessingRestrictionLifted",
+    ]);
+    expect(lifting.logs).toContainEqual({
+      level: "info",
+      message: "restriction asked committed before a lift",
+      fields: { personId: "c-1", eventId: recorded[0]?.eventId },
+    });
+  });
+
   it("restricts as a whole a ground restricted in categories, replacing them, beside the other grounds", async () => {
     const { storage, clock, restrict, recorded } = await setup();
     await restrict("c-1", { ground: "legal-claims" });

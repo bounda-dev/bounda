@@ -506,14 +506,14 @@ const restrict = async ({
       });
     }
     const changed = await throughFreeze<Changed | null>({
-      // What a freeze committed of the intention, as `restrictAgain` does.
+      // What a freeze committed of the intention, as `restrictAgain` does, unless a lift took it
+      // before the freeze: the refusal stands then.
       committed: async () => {
-        const event = await storage.eventStore.readOne({
-          aggregateType: BOUNDA_AGGREGATE,
-          aggregateId: personId,
-          eventId: id,
-        });
-        return event === null ? null : { event, version: event.version };
+        const standing = await stateOf(storage, personId);
+        const held = standing.events.find((event) => event.id === id);
+        return held !== undefined && standsAsAsked(standing, held)
+          ? { event: held, version: held.version }
+          : null;
       },
       work: () =>
         transactRetrying({
@@ -548,6 +548,7 @@ const restrict = async ({
 };
 
 interface LiftArgs extends ChangeArgs, Lifting {
+  readonly logger: Logger;
   /**
    * What the lift, or its announcement, does to what its transaction reads, dated `at`; `null`
    * when it finds nothing to lift.
@@ -564,6 +565,7 @@ const lift = async ({
   ids,
   clock,
   concurrencyRetries,
+  logger,
   intentions,
   portOf,
   personId,
@@ -575,7 +577,10 @@ const lift = async ({
   const at = clock.now().toISOString();
   for (const entry of await intentions.asked(personId)) {
     changing?.();
-    await restrictAgain({ storage, ids, clock, concurrencyRetries, entry, portOf });
+    const asked = await restrictAgain({ storage, ids, clock, concurrencyRetries, entry, portOf });
+    if (asked !== null) {
+      logger.info("restriction asked committed before a lift", { personId, eventId: asked.id });
+    }
   }
   return transactRetrying({
     storage,
@@ -757,6 +762,7 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
     storage,
     ids,
     clock,
+    logger,
     concurrencyRetries,
     intentions,
     portOf,
@@ -827,6 +833,7 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
     storage,
     ids,
     clock,
+    logger,
     concurrencyRetries,
     intentions,
     portOf,
