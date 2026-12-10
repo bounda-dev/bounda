@@ -75,6 +75,47 @@ describe("serializeStoredSamples", () => {
   it("is the same text for the same samples", () => {
     expect(serializeStoredSamples(parsed)).toBe(text);
   });
+
+  it("writes only the fields of an entry, in the schema's order", () => {
+    const stray = { extra: "x", secret: 1 };
+    const out = JSON.parse(
+      serializeStoredSamples({
+        events: [{ ...stray, ...event("a", "b", 1, "x") }],
+        processStates: [
+          { ...stray, aggregateType: "a", process: "p", schemaVersion: 1, ...held, state: null },
+        ],
+        scheduledCommands: [
+          { ...stray, payload: {}, timestamp: "t", aggregateId: "x", schemaVersion: 1, type: "c" },
+        ],
+      }),
+    );
+    expect(Object.keys(out.events[0])).toEqual([
+      "aggregateType",
+      "type",
+      "schemaVersion",
+      "aggregateId",
+      "version",
+      "timestamp",
+      "payload",
+    ]);
+    expect(Object.keys(out.processStates[0])).toEqual([
+      "aggregateType",
+      "process",
+      "schemaVersion",
+      "type",
+      "aggregateId",
+      "version",
+      "timestamp",
+      "state",
+    ]);
+    expect(Object.keys(out.scheduledCommands[0])).toEqual([
+      "type",
+      "schemaVersion",
+      "aggregateId",
+      "timestamp",
+      "payload",
+    ]);
+  });
 });
 
 describe("storedSamplesSchema", () => {
@@ -91,5 +132,72 @@ describe("storedSamplesSchema", () => {
     expect(storedSamplesSchema.safeParse({ ...valid, version: 2 }).success).toBe(false);
     expect(storedSamplesSchema.safeParse({ ...valid, events: undefined }).success).toBe(false);
     expect(storedSamplesSchema.safeParse({ ...valid, extra: 1 }).success).toBe(false);
+  });
+
+  const entries = {
+    events: event("order", "placed", 1, "o-1"),
+    processStates: {
+      aggregateType: "order",
+      process: "p",
+      schemaVersion: 1,
+      ...held,
+      state: null,
+    },
+    scheduledCommands: {
+      type: "c",
+      schemaVersion: 1,
+      aggregateId: "o-1",
+      timestamp: "t",
+      payload: {},
+    },
+  } as const;
+  const withEntry = (group: keyof typeof entries, entry: object) => ({
+    format: "bounda-stored-samples",
+    version: 1,
+    events: [],
+    processStates: [],
+    scheduledCommands: [],
+    [group]: [entry],
+  });
+
+  describe.each(Object.keys(entries) as (keyof typeof entries)[])("a %s entry", (group) => {
+    const entry = entries[group];
+    const accepts = (changed: object) =>
+      storedSamplesSchema.safeParse(withEntry(group, changed)).success;
+
+    it("is accepted as written", () => {
+      expect(accepts(entry)).toBe(true);
+    });
+
+    it("refuses an unknown key", () => {
+      expect(accepts({ ...entry, extra: 1 })).toBe(false);
+    });
+
+    it.each(Object.keys(entry))("refuses a missing %s", (field) => {
+      const { [field as keyof typeof entry]: _removed, ...rest } = entry;
+      expect(accepts(rest)).toBe(false);
+    });
+
+    it.each([0, 1.5, -1])("refuses a schemaVersion of %s", (schemaVersion) => {
+      expect(accepts({ ...entry, schemaVersion })).toBe(false);
+    });
+
+    it("refuses a payload that is not JSON", () => {
+      const field = group === "processStates" ? "state" : "payload";
+      expect(accepts({ ...entry, [field]: undefined })).toBe(false);
+      expect(accepts({ ...entry, [field]: () => 1 })).toBe(false);
+      expect(accepts({ ...entry, [field]: { at: new Date() } })).toBe(false);
+    });
+  });
+
+  it.each([0, 1.5])("refuses a version of %s on an event and on a process state", (version) => {
+    expect(
+      storedSamplesSchema.safeParse(withEntry("events", { ...entries.events, version })).success,
+    ).toBe(false);
+    expect(
+      storedSamplesSchema.safeParse(
+        withEntry("processStates", { ...entries.processStates, version }),
+      ).success,
+    ).toBe(false);
   });
 });

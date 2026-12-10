@@ -53,8 +53,8 @@ export const storedSamplesSchema: z.ZodType<StoredSamples> = z.strictObject({
       type: z.string(),
       schemaVersion: version,
       aggregateId: z.string(),
-      timestamp: z.string(),
       version,
+      timestamp: z.string(),
       payload: z.json(),
     }),
   ),
@@ -65,8 +65,8 @@ export const storedSamplesSchema: z.ZodType<StoredSamples> = z.strictObject({
       schemaVersion: version,
       type: z.string(),
       aggregateId: z.string(),
-      timestamp: z.string(),
       version,
+      timestamp: z.string(),
       state: z.json(),
     }),
   ),
@@ -126,7 +126,15 @@ export const serializeStoredSamples: SerializeStoredSamplesFunction = (samples) 
           { scope: right.aggregateType, name: right.type, schemaVersion: right.schemaVersion },
         ),
       )
-      .map((sample) => ({ ...sample, payload: sortedKeys(sample.payload) })),
+      .map((sample) => ({
+        aggregateType: sample.aggregateType,
+        type: sample.type,
+        schemaVersion: sample.schemaVersion,
+        aggregateId: sample.aggregateId,
+        version: sample.version,
+        timestamp: sample.timestamp,
+        payload: sortedKeys(sample.payload),
+      })),
     processStates: samples.processStates
       .toSorted((left, right) =>
         byKey(
@@ -134,7 +142,16 @@ export const serializeStoredSamples: SerializeStoredSamplesFunction = (samples) 
           { scope: right.aggregateType, name: right.process, schemaVersion: right.schemaVersion },
         ),
       )
-      .map((sample) => ({ ...sample, state: sortedKeys(sample.state) })),
+      .map((sample) => ({
+        aggregateType: sample.aggregateType,
+        process: sample.process,
+        schemaVersion: sample.schemaVersion,
+        type: sample.type,
+        aggregateId: sample.aggregateId,
+        version: sample.version,
+        timestamp: sample.timestamp,
+        state: sortedKeys(sample.state),
+      })),
     scheduledCommands: samples.scheduledCommands
       .toSorted((left, right) =>
         byKey(
@@ -142,7 +159,13 @@ export const serializeStoredSamples: SerializeStoredSamplesFunction = (samples) 
           { scope: "", name: right.type, schemaVersion: right.schemaVersion },
         ),
       )
-      .map((sample) => ({ ...sample, payload: sortedKeys(sample.payload) })),
+      .map((sample) => ({
+        type: sample.type,
+        schemaVersion: sample.schemaVersion,
+        aggregateId: sample.aggregateId,
+        timestamp: sample.timestamp,
+        payload: sortedKeys(sample.payload),
+      })),
   };
   return `${JSON.stringify(file, null, 2)}\n`;
 };
