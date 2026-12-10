@@ -7,7 +7,7 @@ import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import { createRecordingLogger, unrecordedCategories } from "../test-support.ts";
 import { appliedEntryOf, createApplicationRecords } from "./applied-record.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
-import { createForgetIntentions } from "./intention.ts";
+import { type AskedRestriction, createForgetIntentions } from "./intention.ts";
 
 const NOW = new Date("2026-03-01T00:00:00.000Z");
 const LOST = "2026-01-01T00:00:00.000Z";
@@ -181,6 +181,7 @@ describe("the records of hand applications", () => {
       record: async () => {
         throw fence;
       },
+      asked: async () => [],
       disclose: async () => undefined,
     };
     const ids = createSequentialIdGenerator();
@@ -201,6 +202,30 @@ describe("the records of hand applications", () => {
         keys: { list: async () => [], predecessors: async () => [] },
       }),
     ).rejects.toBe(fence);
+  });
+
+  it("read the restrictions asked of a person as the intentions do", async () => {
+    const restriction = { personId: "c-1", eventId: "e-1" } as AskedRestriction;
+    const read: string[] = [];
+    const records = createApplicationRecords({
+      intentions: {
+        intend: async () => {
+          throw new Error("nothing is intended");
+        },
+        record: async () => undefined,
+        asked: async (personId) => {
+          read.push(personId);
+          return [restriction];
+        },
+        disclose: async () => undefined,
+      },
+      ledger: null,
+      ids: createSequentialIdGenerator(),
+      clock: createFixedClock(NOW),
+      logger: createRecordingLogger().logger,
+    });
+    expect(await records.intentions.asked("c-1")).toEqual([restriction]);
+    expect(read).toEqual(["c-1"]);
   });
 
   it("keep an intention, and say so, the record whose committed copy the ledger does not take", async () => {

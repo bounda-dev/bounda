@@ -10,7 +10,10 @@ import { ValidationError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
-import { PROCESSING_RESTRICTED_EVENT } from "../../modules/bounda-events.ts";
+import {
+  PROCESSING_RESTRICTED_EVENT,
+  PROCESSING_RESTRICTION_LIFTED_EVENT,
+} from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { stamped } from "../../testing/stamped.ts";
@@ -526,8 +529,20 @@ describe("applying a forget ledger's entries again by hand", () => {
     const entries: readonly ForgetLedgerEntry[] = [
       // Nobody of that id holds a key.
       forgetting("c-9", "e-nobody"),
-      // A later change of c-2's restrictions is held.
-      restricting("c-2", "e-earlier"),
+      // A lift of c-2's restrictions, of which a later change is held.
+      {
+        ...forgetting("c-2", "e-earlier"),
+        restriction: {
+          type: PROCESSING_RESTRICTION_LIFTED_EVENT,
+          payload: {
+            personId: "c-2",
+            grounds: ["legal-claims"],
+            categories: null,
+            lifts: [],
+            restrictions: [],
+          },
+        },
+      },
       // c-3's name opens for nobody any more.
       {
         ...forgetting("c-3", "e-redact"),

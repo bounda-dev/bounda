@@ -917,7 +917,7 @@ describe("pruning intentions nothing applies, with no app running", () => {
     }
   });
 
-  it("removes a change of restrictions' intention the database holds a later change after", async () => {
+  it("keeps a restriction's intention whatever change the database holds after it, and removes it once the database holds its event", async () => {
     const change = (type: string, id: string, timestamp: string) =>
       ({ type, id, timestamp }) as unknown as StoredEvent;
     const restriction: LedgerRestriction = {
@@ -932,11 +932,10 @@ describe("pruning intentions nothing applies, with no app running", () => {
     };
     for (const [events, expected] of [
       [[], KEPT],
-      [[change(PROCESSING_RESTRICTION_LIFTED_EVENT, "e-later", at(2))], REMOVED],
-      [[change(PROCESSING_RESTRICTION_LIFTED_EVENT, "e-0", at(3))], KEPT],
-      [[change(PROCESSING_RESTRICTION_LIFTED_EVENT, "e-9", at(3))], REMOVED],
+      [[change(PROCESSING_RESTRICTION_LIFTED_EVENT, "e-later", at(2))], KEPT],
+      [[change(PROCESSING_RESTRICTED_EVENT, "e-9", at(3))], KEPT],
       [[change(PROCESSING_RESTRICTION_LIFTED_EVENT, "e-earlier", at(4))], KEPT],
-      [[change("CustomerRegistered", "e-later", at(2))], KEPT],
+      [[change(PROCESSING_RESTRICTED_EVENT, "e-1", at(3))], REMOVED],
     ] as const) {
       expect(await pruneIntention({ restriction, fingerprints: undefined }, { events })).toEqual(
         expected,
@@ -944,7 +943,7 @@ describe("pruning intentions nothing applies, with no app running", () => {
     }
   });
 
-  it("removes a change of restrictions' intention once it would no longer change the restrictions held", async () => {
+  it("keeps a restriction's intention though the person is restricted the same already, and removes a lift's and an announcement's, which nothing applies", async () => {
     const ground = "accuracy-contested";
     const lifting = { personId: "p-1", grounds: [ground], categories: null } as const;
     const restricted: LedgerRestriction = {
@@ -969,10 +968,10 @@ describe("pruning intentions nothing applies, with no app running", () => {
     const row: StoredRestriction = { ground, category: null, since: at(4), by: "r-1" };
     for (const [restriction, rows, expected] of [
       [restricted, [], KEPT],
-      [restricted, [row], REMOVED],
-      [lifted, [row], KEPT],
+      [restricted, [row], KEPT],
+      [lifted, [row], REMOVED],
       [lifted, [], REMOVED],
-      [announced, [row], KEPT],
+      [announced, [row], REMOVED],
       [announced, [], REMOVED],
     ] as const) {
       expect(

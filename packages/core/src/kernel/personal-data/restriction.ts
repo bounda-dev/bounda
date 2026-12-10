@@ -16,7 +16,6 @@ import {
   PROCESSING_RESTRICTED_EVENT,
   PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
   PROCESSING_RESTRICTION_LIFTED_EVENT,
-  type ProcessingRestrictedPayload,
 } from "../../modules/bounda-events.ts";
 import {
   type ProcessingRestriction,
@@ -38,12 +37,13 @@ import {
   pendsObjection,
   type StoredCategoryName,
 } from "./categories.ts";
-import type { ForgetIntentions } from "./intention.ts";
+import type { AskedRestriction, ForgetIntentions } from "./intention.ts";
 import { type RestrictionCell, restrictionCells } from "./restriction-cells.ts";
 import {
   type AnnouncedLift,
   liftsAnnounced,
   names,
+  restrictionsAfter,
   scheduledLifts,
 } from "./restriction-changes.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
@@ -105,35 +105,31 @@ export const processingRestrictionsOf: ProcessingRestrictionsOfFunction = (rows)
   });
 };
 
-// What the store's `restrict` leaves, as `restrictionCells` reads it, `null` when it would change
-// nothing: the rows an intention is written for before the transaction reads them again.
-const restricted = (
+// Whether the person's restrictions cover one of the ground and categories already.
+const covers = (
+  rows: readonly RestrictionCell[],
+  ground: RestrictionGround,
+  categories: readonly string[] | null,
+): boolean => {
+  const on = rows.filter((row) => row.ground === ground);
+  return (
+    on.some((row) => row.category === null) ||
+    (categories?.every((category) => on.some((row) => row.category === category)) ?? false)
+  );
+};
+
+// What an event says of the person's restrictions once one of the ground and categories adds its
+// rows to theirs, which it does whether or not they covered it.
+const restrictedWith = (
   rows: readonly RestrictionCell[],
   ground: RestrictionGround,
   categories: readonly string[] | null,
   since: string,
-): readonly RestrictionCell[] | null => {
-  const on = rows.filter((row) => row.ground === ground);
-  if (on.some((row) => row.category === null)) return null;
-  if (categories === null) {
-    return [...rows.filter((row) => row.ground !== ground), { ground, category: null, since }];
-  }
-  const added = categories
-    .filter((category) => !on.some((row) => row.category === category))
-    .map((category) => ({ ground, category, since }));
-  return added.length === 0 ? null : [...rows, ...added];
-};
-
-const matches =
-  (ground: RestrictionGround | undefined, categories: readonly string[] | null) =>
-  (row: RestrictionCell): boolean =>
-    (ground === undefined || row.ground === ground) &&
-    (categories === null || categories.some((category) => category === row.category));
-
-const matchesAny =
-  (grounds: readonly RestrictionGround[], categories: readonly string[] | null) =>
-  (row: RestrictionCell): boolean =>
-    grounds.some((ground) => matches(ground, categories)(row));
+): readonly ProcessingRestriction[] =>
+  processingRestrictionsOf([
+    ...rows,
+    ...(categories ?? [null]).map((category) => ({ ground, category, since })),
+  ]);
 
 const sameAs = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -149,16 +145,23 @@ interface RestrictionArgsBase {
    * The categories the app has, which `categories` must name.
    */
   readonly categories: CategoryNames;
-  /**
-   * Where each change is recorded before it commits, as a forgetting is.
-   */
-  readonly intentions: Pick<ForgetIntentions, "record">;
   // The key a port goes by now, of any it had: the recipients told are addressed by it.
   readonly portOf: (port: string) => string;
 }
 
+interface Lifting {
+  /**
+   * Where the restrictions asked are read, which a lift commits before it plans.
+   */
+  readonly intentions: Pick<ForgetIntentions, "asked">;
+}
+
 export interface RestrictProcessingArgs extends RestrictionArgsBase {
   readonly categories: Pick<PersonalCategories, "of" | "declared">;
+  /**
+   * Where the restriction is recorded before it commits, as a forgetting is.
+   */
+  readonly intentions: Pick<ForgetIntentions, "record">;
   readonly options: RestrictOptions;
   readonly report?: ChangeReport<NonNullable<RestrictAccess["detail"]>>;
 }
@@ -167,7 +170,7 @@ export interface RestrictProcessingFunction {
   (args: RestrictProcessingArgs): Promise<StoredDispatch>;
 }
 
-export interface UnrestrictProcessingArgs extends RestrictionArgsBase {
+export interface UnrestrictProcessingArgs extends RestrictionArgsBase, Lifting {
   readonly options: UnrestrictOptions;
   readonly report?: ChangeReport<NonNullable<UnrestrictAccess["detail"]>>;
 }
@@ -176,7 +179,9 @@ export interface UnrestrictProcessingFunction {
   (args: UnrestrictProcessingArgs): Promise<StoredDispatch>;
 }
 
-export interface LiftAnnouncedArgs extends Omit<RestrictionArgsBase, "categories" | "actor"> {
+export interface LiftAnnouncedArgs
+  extends Omit<RestrictionArgsBase, "categories" | "actor">,
+    Lifting {
   readonly payload: LiftRestrictionPayload;
   /**
    * The context the lift was scheduled with: whoever announced it lifts it.
@@ -347,8 +352,10 @@ const rescheduleLifts = async (
   }
 };
 
+type RestrictedChange = AskedRestriction["restriction"];
+
 interface Planned {
-  readonly restriction: LedgerRestriction;
+  readonly restriction: Exclude<LedgerRestriction, RestrictedChange>;
   /**
    * Writes the change's rows in the transaction, after its event.
    */
@@ -361,76 +368,6 @@ interface Standing {
   readonly rows: readonly StoredRestriction[];
   readonly events: readonly StoredEvent[];
 }
-
-interface ChangeArgs {
-  readonly storage: RestrictionArgsBase["storage"];
-  readonly ids: IdGenerator;
-  readonly clock: Clock;
-  readonly concurrencyRetries: number;
-  readonly intentions: RestrictionArgsBase["intentions"];
-  readonly portOf: RestrictionArgsBase["portOf"];
-  readonly personId: string;
-  readonly context: CausationContext;
-  readonly changing: (() => void) | undefined;
-  /**
-   * What the change does to what it reads, at the intention's time; `null` when it does nothing.
-   */
-  readonly plan: (standing: Standing, at: string) => Planned | null;
-}
-
-// The lifts announced on each ground since the last restriction on it, which calls them all off,
-// by category, `null` for the whole ground, as `liftRestrictionKey` keys their entries. One that came
-// due or whose category was lifted meanwhile lifts nothing more, which `liftsPending` tells from
-// the rows.
-const pendingLifts = (events: readonly StoredEvent[]): PendingLifts => {
-  const pending = new Map<RestrictionGround, Set<string | null>>();
-  for (const event of events) {
-    const restriction = { type: event.type, payload: event.payload } as LedgerRestriction;
-    switch (restriction.type) {
-      case PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT:
-        for (const ground of restriction.payload.grounds) {
-          const lifts = pending.get(ground) ?? new Set();
-          for (const category of restriction.payload.categories ?? [null]) lifts.add(category);
-          pending.set(ground, lifts);
-        }
-        break;
-      case PROCESSING_RESTRICTED_EVENT:
-        pending.delete(restriction.payload.ground);
-        break;
-    }
-  }
-  return pending;
-};
-
-type PendingLifts = ReadonlyMap<RestrictionGround, ReadonlySet<string | null>>;
-
-// Whether a lift announced on the ground would still lift something of the rows, which hold the
-// ground: the whole of it, or a category it still holds.
-const liftsPending = (
-  pending: PendingLifts,
-  rows: readonly RestrictionCell[],
-  ground: RestrictionGround,
-): boolean => {
-  const lifts = pending.get(ground);
-  return (
-    lifts !== undefined &&
-    [...lifts].some(
-      (category) =>
-        category === null || rows.some((row) => row.ground === ground && row.category === category),
-    )
-  );
-};
-
-// The rows a restriction on the ground leaves, `null` when it does nothing: one that adds nothing
-// still stands while a lift of its ground is announced, since it is what calls that lift off.
-const restrictedBy = (
-  rows: readonly RestrictionCell[],
-  ground: RestrictionGround,
-  categories: readonly string[] | null,
-  at: string,
-  pending: PendingLifts,
-): readonly RestrictionCell[] | null =>
-  restricted(rows, ground, categories, at) ?? (liftsPending(pending, rows, ground) ? rows : null);
 
 interface RestrictionState {
   readonly persons: Pick<Storage["persons"], "restrictions">;
@@ -449,14 +386,116 @@ const stateOf = async (
   return { rows, events };
 };
 
-// The change is planned on the rows as they stand, written to the ledger with the id and time its
-// event will have, and committed as its transaction plans it, while that is still the same; rows
-// changed meanwhile plan it again, under a new intention, as a forgetting that finds a key given
-// meanwhile does. Its event names what it found: the rows a lift takes, the lifts a restriction
-// calls off, so neither reaches a change it did not read. An
-// intention left behind stays in the ledger: nothing commits it again once it would change nothing,
-// which `restrictionDue` asks.
-const change = async ({
+interface ConfirmArgs {
+  readonly transaction: StorageTransaction;
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+  readonly portOf: RestrictionArgsBase["portOf"];
+  readonly asked: Pick<AskedRestriction, "personId" | "eventId" | "forgottenAt" | "restriction">;
+  readonly standing: Standing;
+  readonly context: CausationContext;
+}
+
+// Commits a restriction as it was asked, under the id and time its intention gave it, whatever
+// committed since: it adds its own rows, which no change that committed meanwhile made, and calls
+// off, with the lifts it found announced, those that stand on its ground now, so the events say
+// what the scheduler is left with. In doubt, the person stays restricted.
+const confirm = async ({
+  transaction,
+  ids,
+  clock,
+  portOf,
+  asked: { personId, eventId, forgottenAt, restriction },
+  standing,
+  context,
+}: ConfirmArgs): Promise<StoredEvent> => {
+  const { ground, categories, callsOff } = restriction.payload;
+  const found = announcementsOf(standingOn(standing, [ground], null));
+  // A lift held that names a row of it took the row after this committed, though a copy reads
+  // the lift first: the row is not made again.
+  const made = restrictionsAfter([
+    ...standing.events,
+    { id: eventId, timestamp: forgottenAt, ...restriction },
+  ]).rows.filter((row) => row.by === eventId);
+  const confirmed: RestrictedChange = {
+    type: PROCESSING_RESTRICTED_EVENT,
+    payload: {
+      personId,
+      ground,
+      categories,
+      callsOff: [...new Set([...callsOff, ...found])].sort(),
+      restrictions: processingRestrictionsOf([...standing.rows, ...made]),
+    },
+  };
+  const event = await appendSystemEvent({
+    eventStore: transaction.eventStore,
+    categories: transaction.personalKeys,
+    ids,
+    clock,
+    aggregateType: BOUNDA_AGGREGATE,
+    aggregateId: personId,
+    type: confirmed.type,
+    payload: await addressed(transaction, confirmed, portOf),
+    person: personId,
+    context,
+    identity: { id: eventId, timestamp: forgottenAt },
+  });
+  if (made.length > 0) {
+    await transaction.persons.restrict(personId, {
+      ground,
+      categories: categories && made.map(({ category }) => category as string),
+      since: new Date(forgottenAt),
+      by: event.id,
+    });
+  }
+  await rescheduleLifts(transaction, personId, standing, event);
+  return event;
+};
+
+// Whether a restriction another change committed for it, a lift that found it asked, still holds
+// every row it made, with no lift announced of any: that lift took it otherwise, or is to.
+const standsAsAsked = ({ rows, events }: Standing, { id, payload }: StoredEvent): boolean => {
+  const { categories } = payload as RestrictedChange["payload"];
+  return (
+    rows.filter((row) => row.by === id).length === new Set(categories ?? [null]).size &&
+    !liftsAnnounced(events, rows).some(({ lifts }) => lifts.some((row) => row.by === id))
+  );
+};
+
+// What a restriction answers once its event is held, another change having committed it: the
+// event while it stands as asked, and `"again"` once a lift took it or is to, so it is asked again.
+const answeredBy = (standing: Standing, id: string): Changed | "again" | null => {
+  const held = standing.events.find((event) => event.id === id);
+  if (held === undefined) return null;
+  return standsAsAsked(standing, held) ? { event: held, version: held.version } : "again";
+};
+
+interface ChangeArgs {
+  readonly storage: RestrictionArgsBase["storage"];
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+  readonly concurrencyRetries: number;
+  readonly portOf: RestrictionArgsBase["portOf"];
+  readonly personId: string;
+  readonly context: CausationContext;
+  readonly changing: (() => void) | undefined;
+}
+
+interface RestrictArgs extends ChangeArgs {
+  readonly intentions: RestrictProcessingArgs["intentions"];
+  /**
+   * What it asks of what it reads, dated `at`; `null` when the person's restrictions cover it
+   * and no lift is announced of its ground.
+   */
+  readonly plan: (standing: Standing, at: string) => RestrictedChange | null;
+}
+
+// A restriction is written to the ledger with the id and time its event will have, and commits as
+// it was asked, whatever committed meanwhile: nothing gives it up, so no intention is left behind
+// for a reconciliation to tell from one whose process stopped. One a lift committed for it and
+// took, or announced the lift of, while it was on its way is asked again: adding wins. One that
+// would add nothing writes no intention, and is asked again if that changed by its transaction.
+const restrict = async ({
   storage,
   ids,
   clock,
@@ -467,12 +506,12 @@ const change = async ({
   context,
   changing,
   plan,
-}: ChangeArgs): Promise<Changed> => {
+}: RestrictArgs): Promise<Changed> => {
   for (;;) {
     const id = ids.next();
     const at = clock.now().toISOString();
-    const planned = plan(await stateOf(storage, personId), at);
-    if (planned !== null) {
+    const restriction = plan(await stateOf(storage, personId), at);
+    if (restriction !== null) {
       changing?.();
       await intentions.record({
         personId,
@@ -480,61 +519,113 @@ const change = async ({
         eventId: id,
         forgottenAt: at,
         reason: "requested",
-        restriction: planned.restriction,
+        restriction,
       });
     }
-    const changed = await throughFreeze<Changed | null>({
-      // What a freeze committed of the intention, as `restrictAgain` does.
-      committed: async () => {
-        const event = await storage.eventStore.readOne({
-          aggregateType: BOUNDA_AGGREGATE,
-          aggregateId: personId,
-          eventId: id,
-        });
-        return event === null ? null : { event, version: event.version };
-      },
+    const changed = await throughFreeze<Changed | "again">({
+      // What a freeze committed of the intention, as `restrictAgain` does. One a lift took before
+      // the freeze is asked again all the same: the freeze refuses it, and the ledger holds it.
+      committed: async () => answeredBy(await stateOf(storage, personId), id),
       work: () =>
         transactRetrying({
           storage,
           concurrencyRetries,
-          work: async (transaction): Promise<Changed | null> => {
+          work: async (transaction): Promise<Changed | "again"> => {
             const standing = await stateOf(transaction, personId);
-            const now = plan(standing, at);
-            if (now === null && planned === null) {
-              return { event: null, version: await versionOf(transaction, personId) };
+            if (restriction === null) {
+              return plan(standing, at) === null
+                ? { event: null, version: await versionOf(transaction, personId) }
+                : "again";
             }
-            if (now === null || planned === null || !sameAs(now.restriction, planned.restriction)) {
-              return null;
-            }
-            const event = await appendSystemEvent({
-              eventStore: transaction.eventStore,
-              categories: transaction.personalKeys,
+            const answered = answeredBy(standing, id);
+            if (answered !== null) return answered;
+            const event = await confirm({
+              transaction,
               ids,
               clock,
-              aggregateType: BOUNDA_AGGREGATE,
-              aggregateId: personId,
-              type: now.restriction.type,
-              payload: await addressed(transaction, now.restriction, portOf),
-              person: personId,
+              portOf,
+              asked: { personId, eventId: id, forgottenAt: at, restriction },
+              standing,
               context,
-              identity: { id, timestamp: at },
             });
-            await now.apply(transaction, event);
-            await rescheduleLifts(transaction, personId, standing, event);
             return { event, version: event.version };
           },
         }),
     });
-    if (changed !== null) return changed;
+    if (changed !== "again") return changed;
   }
+};
+
+interface LiftArgs extends ChangeArgs, Lifting {
+  readonly logger: Logger;
+  /**
+   * What the lift, or its announcement, does to what its transaction reads, dated `at`; `null`
+   * when it finds nothing to lift.
+   */
+  readonly plan: (standing: Standing, at: string) => Planned | null;
+}
+
+// A lift, and its announcement, writes no intention: it is planned in the transaction that commits
+// it, and the ledger reads it committed. One whose commit never happened is not made again, after
+// a stop or on a restored copy: in doubt, the person stays restricted. It first commits the
+// restrictions the ledger holds asked, which count from then, so it lifts them with the rest.
+const lift = async ({
+  storage,
+  ids,
+  clock,
+  concurrencyRetries,
+  logger,
+  intentions,
+  portOf,
+  personId,
+  context,
+  changing,
+  plan,
+}: LiftArgs): Promise<Changed> => {
+  for (const entry of await intentions.asked(personId)) {
+    changing?.();
+    const asked = await restrictAgain({ storage, ids, clock, concurrencyRetries, entry, portOf });
+    if (asked !== null) {
+      logger.info("restriction asked committed before a lift", { personId, eventId: asked.id });
+    }
+  }
+  // Its id and time once it read them: on one clock, it comes after the restrictions it lifts.
+  const id = ids.next();
+  const at = clock.now().toISOString();
+  return transactRetrying({
+    storage,
+    concurrencyRetries,
+    work: async (transaction): Promise<Changed> => {
+      const standing = await stateOf(transaction, personId);
+      const planned = plan(standing, at);
+      if (planned === null) return { event: null, version: await versionOf(transaction, personId) };
+      changing?.();
+      const event = await appendSystemEvent({
+        eventStore: transaction.eventStore,
+        categories: transaction.personalKeys,
+        ids,
+        clock,
+        aggregateType: BOUNDA_AGGREGATE,
+        aggregateId: personId,
+        type: planned.restriction.type,
+        payload: await addressed(transaction, planned.restriction, portOf),
+        person: personId,
+        context,
+        identity: { id, timestamp: at },
+      });
+      await planned.apply(transaction, event);
+      await rescheduleLifts(transaction, personId, standing, event);
+      return { event, version: event.version };
+    },
+  });
 };
 
 /**
  * Restricts the processing of the person's data on a ground, of some categories or of the person
- * as a whole: records it and appends `ProcessingRestricted` to their stream, in one transaction,
- * and cancels the lifts announced on that ground, which the event names, written first to the
- * forget ledger when there is one. A restriction that adds nothing and calls nothing off appends
- * nothing.
+ * as a whole: written first to the forget ledger when there is one, it records the restriction
+ * and appends `ProcessingRestricted` to their stream, in one transaction, as it was asked whatever
+ * committed meanwhile, and cancels the lifts announced on that ground, which the event names. A
+ * restriction that adds nothing and calls nothing off appends nothing.
  */
 export const restrictProcessing: RestrictProcessingFunction = async ({
   storage,
@@ -574,7 +665,7 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
       );
     }
   }
-  const changed = await change({
+  const changed = await restrict({
     storage,
     ids,
     clock,
@@ -585,28 +676,16 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
     context: startedBy(ids.next(), actor),
     changing: report?.changing,
     plan: ({ rows, events }, at) => {
-      const cells = restrictionCells(rows);
-      const after = restricted(cells, ground, categories, at);
       const callsOff = announcementsOf(standingOn({ rows, events }, [ground], null));
-      if (after === null && callsOff.length === 0) return null;
+      if (covers(rows, ground, categories) && callsOff.length === 0) return null;
       return {
-        restriction: {
-          type: PROCESSING_RESTRICTED_EVENT,
-          payload: {
-            personId,
-            ground,
-            categories: categories as readonly StoredCategoryName[] | null,
-            callsOff,
-            restrictions: processingRestrictionsOf(after ?? cells),
-          },
-        },
-        apply: async (transaction, event) => {
-          await transaction.persons.restrict(personId, {
-            ground,
-            categories,
-            since: new Date(at),
-            by: event.id,
-          });
+        type: PROCESSING_RESTRICTED_EVENT,
+        payload: {
+          personId,
+          ground,
+          categories: categories as readonly StoredCategoryName[] | null,
+          callsOff,
+          restrictions: restrictedWith(rows, ground, categories, at),
         },
       };
     },
@@ -659,8 +738,9 @@ const liftOf = (
  * `notice: "given"`, appending `ProcessingRestrictionLifted` and scheduling the retry of the dead
  * letters they caused; with a duration, appending `ProcessingRestrictionLiftAnnounced` and
  * scheduling, per ground, the lift that long after, in place of those announced of the same
- * before. Rejects with `ValidationError` categories of a
- * restriction of the person as a whole. Nothing to lift appends nothing.
+ * before. It writes nothing to the forget ledger before it commits, and first commits the
+ * restrictions of the person the ledger holds asked. Rejects with `ValidationError` categories of
+ * a restriction of the person as a whole. Nothing to lift appends nothing.
  */
 export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
   storage,
@@ -688,10 +768,11 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
           asked: options.categories,
           operation: "unrestrict",
         });
-  const changed = await change({
+  const changed = await lift({
     storage,
     ids,
     clock,
+    logger,
     concurrencyRetries,
     intentions,
     portOf,
@@ -742,7 +823,8 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
  * Lifts what an announcement scheduled, once its notice has run: the rows it named that are still
  * held, with those of an announcement of the same ground and category that never saw it, and
  * nothing once a `restrict` on the ground called it off or another announcement took its place,
- * though the entry was claimed before.
+ * though the entry was claimed before. As `unrestrictProcessing`, it first commits the
+ * restrictions the ledger holds asked, of which one of its ground calls it off.
  */
 export const liftAnnounced: LiftAnnouncedFunction = async ({
   storage,
@@ -757,10 +839,11 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
   context,
   report,
 }) => {
-  const changed = await change({
+  const changed = await lift({
     storage,
     ids,
     clock,
+    logger,
     concurrencyRetries,
     intentions,
     portOf,
@@ -826,8 +909,8 @@ export interface RestrictionSettledFunction {
   ): boolean;
 }
 
-// Whether the person's events hold the change of restrictions the entry records, or one after it:
-// either way nothing commits the entry again while they do.
+// Whether the person's events hold the lift, or the announcement of one, the entry records, or a
+// change after it: either way nothing commits the entry again while they do.
 export const restrictionSettled: RestrictionSettledFunction = (events, entry) =>
   events.some(
     (event) =>
@@ -841,82 +924,34 @@ export interface RestrictionDueFunction {
   ): Promise<boolean>;
 }
 
-// Whether the change an intention recorded would still change the rows: a restriction adds to
-// them or calls off a lift announced, a lift or its announcement finds something to lift. One that
-// would not was left behind by a change that overtook it, which no event's time tells: that change
-// may be dated before the intention, its clock read first and its transaction committed after the
-// intention was planned. Nothing else it recorded is compared with the rows: a restore of a copy
-// from before it applies it again on the rows the entries before it left, not those it was
-// planned on.
-const stillChanges = (
-  {
-    forgottenAt,
-    restriction,
-  }: Pick<ForgetLedgerEntry, "forgottenAt"> & {
-    readonly restriction: LedgerRestriction;
-  },
-  rows: readonly RestrictionCell[],
-  pending: PendingLifts,
-): boolean => {
-  if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
-    const { ground, categories } = restriction.payload;
-    return restrictedBy(rows, ground, categories, forgottenAt, pending) !== null;
-  }
-  const { grounds, categories } = restriction.payload;
-  return rows.some(matchesAny(grounds, categories));
-};
-
-// Whether committing the entry again changes anything, read on the stores given: no change of the
-// person's restrictions from it on is held, and it would still change the rows, for an intention
-// the ledger never saw committed, or, for a restriction or a lift a restore undid, the rows are not
-// already what it left.
+// Whether committing the entry again changes anything, read on the stores given. A restriction is
+// due until the person's events hold it, whatever they hold since: it commits as it was asked. A
+// lift or an announcement the ledger never read committed is never due, since its commit may not
+// have happened; one a restore undid is while no change of the person's restrictions from it on
+// is held and the rows are not already what it left.
 export const restrictionDue: RestrictionDueFunction = async (stores, entry) => {
-  const { personId, restriction } = entry;
+  const { personId, eventId, restriction } = entry;
   const { events } = await stores.eventStore.load({
     aggregateType: BOUNDA_AGGREGATE,
     aggregateId: personId,
   });
-  if (restrictionSettled(events, entry)) return false;
-  const held = await stores.persons.restrictions(personId);
-  const rows = restrictionCells(held);
-  if (entry.committed === false) return stillChanges(entry, rows, pendingLifts(events));
+  if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
+    return !events.some((event) => event.id === eventId);
+  }
+  if (entry.committed === false || restrictionSettled(events, entry)) return false;
   // An announcement says no restrictions, having changed none: it is due until a later change is
   // held.
-  const {
-    restrictions,
-    ground,
-    callsOff = [],
-  } = restriction.payload as Partial<ProcessingRestrictedPayload>;
-  if (!sameAs(processingRestrictionsOf(rows), restrictions)) return true;
-  // A restriction that only called lifts off left the rows as they were: it is due while one of
-  // those stands.
-  return (
-    ground !== undefined &&
-    standingOn({ rows: held, events }, [ground], null).some(({ announcement }) =>
-      callsOff.includes(announcement),
-    )
-  );
-};
-
-// A restriction committed again calls off, with the lifts it found announced, those that stand on
-// its ground when it commits, so the events say what the scheduler is left with: in doubt, the
-// person stays restricted.
-const callingOff = (restriction: LedgerRestriction, standing: Standing): LedgerRestriction => {
-  if (restriction.type !== PROCESSING_RESTRICTED_EVENT) return restriction;
-  const { ground, callsOff = [] } = restriction.payload;
-  const found = announcementsOf(standingOn(standing, [ground], null));
-  return {
-    ...restriction,
-    payload: { ...restriction.payload, callsOff: [...new Set([...callsOff, ...found])].sort() },
-  };
+  const { restrictions } = restriction.payload as { readonly restrictions?: unknown };
+  const rows = restrictionCells(await stores.persons.restrictions(personId));
+  return !sameAs(processingRestrictionsOf(rows), restrictions);
 };
 
 /**
  * Commits again a change of restrictions the ledger holds and the store does not, with its id and
  * time, and resolves to the event it appended: due as `restrictionDue` says, decided in the
- * transaction that commits it. An intention whose commit never happened is committed the same
- * way, since it is what was asked, while it would still change the person's restrictions.
- * Resolves `null` for one not due.
+ * transaction that commits it. A restriction commits as it was asked, whether its commit never
+ * happened or a restore undid it; a lift takes the rows it names that are held. Resolves `null`
+ * for one not due.
  */
 export const restrictAgain: RestrictAgainFunction = ({
   storage,
@@ -934,6 +969,11 @@ export const restrictAgain: RestrictAgainFunction = ({
     work: async (transaction) => {
       if (!(await restrictionDue(transaction, entry))) return null;
       const standing = await stateOf(transaction, personId);
+      const context = startedBy(ids.next(), actor);
+      if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
+        const asked = { personId, eventId, forgottenAt, restriction };
+        return confirm({ transaction, ids, clock, portOf, asked, standing, context });
+      }
       const event = await appendSystemEvent({
         eventStore: transaction.eventStore,
         categories: transaction.personalKeys,
@@ -942,30 +982,17 @@ export const restrictAgain: RestrictAgainFunction = ({
         aggregateType: BOUNDA_AGGREGATE,
         aggregateId: personId,
         type: restriction.type,
-        payload: await addressed(transaction, callingOff(restriction, standing), portOf),
+        payload: await addressed(transaction, restriction, portOf),
         person: personId,
-        context: startedBy(ids.next(), actor),
+        context,
         identity: { id: eventId, timestamp: forgottenAt },
       });
-      if (restriction.type !== PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT) {
-        await transaction.persons.unrestrict(personId, standing.rows);
-        for (const { ground, categories, since } of restriction.payload.restrictions) {
-          for (const category of categories ?? [null]) {
-            // A row the store held keeps the change that made it, which a lift announced names.
-            const row = standing.rows.find(
-              (each) => each.ground === ground && each.category === category,
-            );
-            await transaction.persons.restrict(personId, {
-              ground,
-              categories: category === null ? null : [category],
-              since: new Date(since),
-              by: row?.by ?? event.id,
-            });
-          }
-        }
-        if (restriction.type === PROCESSING_RESTRICTION_LIFTED_EVENT) {
-          await scheduleRetry(transaction, personId, event);
-        }
+      if (restriction.type === PROCESSING_RESTRICTION_LIFTED_EVENT) {
+        // Only the rows it names: one a restriction made since, though asked on a clock behind
+        // the lift's and so read before it, stays.
+        const lifted = standing.rows.filter(names(restriction.payload.lifts));
+        await transaction.persons.unrestrict(personId, lifted);
+        await scheduleRetry(transaction, personId, event);
       }
       await rescheduleLifts(transaction, personId, standing, event);
       return event;

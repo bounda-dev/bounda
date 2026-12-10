@@ -1156,19 +1156,17 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
             fingerprints: bobKeys ?? [],
             reached: { generation: 0, position: 0 },
           },
-          // A restriction of cy's that never committed, which a later change superseded.
+          // A lift of cy's restrictions that never committed, which nothing commits again.
           {
             ...intention("cy", -5),
             restriction: {
-              type: "ProcessingRestricted",
+              type: "ProcessingRestrictionLifted",
               payload: {
                 personId: "cy",
-                ground: "accuracy-contested",
+                grounds: ["objection-pending"],
                 categories: null,
-                callsOff: [],
-                restrictions: [
-                  { ground: "accuracy-contested", categories: null, since: minutes(-5) },
-                ],
+                lifts: [],
+                restrictions: [],
               },
             },
           },
@@ -2829,7 +2827,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     );
 
     it(
-      "commits at the restored start a restriction the ledger recorded before a commit that never happened, and not one a later change superseded or the person was restricted under already",
+      "commits at the restored start every restriction the ledger recorded before a commit that never happened, beside the one the person holds already, and none a lift committed and took",
       async () => {
         const target = await create();
         const clock = createFixedClock(START);
@@ -2860,16 +2858,17 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
             },
           },
         });
-        // Ana's was left alone by a process that stopped in between; bob's was superseded by a
-        // restriction and a lift committed after it, which the copy holds; cy's was overtaken by
-        // the same restriction, which another instance dated before it and the copy holds too.
+        // Each was left by a process that stopped before its commit. Ana's alone; bob's before a
+        // restriction and a lift, which commits it and takes it with the rest, as the copy holds;
+        // cy's beside the same restriction asked again, which the copy holds too.
         await opened[0]?.append([
           intention("ana", "019a6b1e-0000-7000-8000-00000000a7a1", -2),
           intention("bob", "019a6b1e-0000-7000-8000-00000000a7a2", -2),
           intention("cy", "019a6b1e-0000-7000-8000-00000000a7a3", 1),
         ]);
-        await first.app.restrict("bob", { ground: "objection-pending" });
-        await first.app.unrestrict("bob", { notice: "given" });
+        const bobRestricted = (await first.app.restrict("bob", { ground: "objection-pending" }))
+          .eventIds;
+        const bobLifted = (await first.app.unrestrict("bob", { notice: "given" })).eventIds;
         const cyRestricted = (await first.app.restrict("cy", { ground: "accuracy-contested" }))
           .eventIds;
         await target.backUp();
@@ -2879,22 +2878,30 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         const storage = await target.restore();
         const restored = await start(storage, definition, BEFORE_ROTATION, clock);
         await restored.app.runUntilIdle();
+        const changesOf = async (person: string) =>
+          (await restored.app.events.read({ limit: 1_000 }))
+            .filter((event) => event.aggregateType === "bounda" && event.aggregateId === person)
+            .map(({ id }) => id);
         expect(await restored.queries.getCustomer?.({ customerId: "ana" })).toBeNull();
         await expectReadable(restored, "bob");
+        expect(await changesOf("bob")).toEqual([
+          ...bobRestricted,
+          "019a6b1e-0000-7000-8000-00000000a7a2",
+          ...bobLifted,
+        ]);
         expect((await restored.app.exportPersonalData("cy")).restrictions).toEqual([
           { ground: "accuracy-contested", categories: null, since: START.toISOString() },
         ]);
-        expect(
-          (await restored.app.events.read({ limit: 1_000 }))
-            .filter((event) => event.aggregateType === "bounda" && event.aggregateId === "cy")
-            .map(({ id }) => id),
-        ).toEqual(cyRestricted);
+        expect(await changesOf("cy")).toEqual([
+          ...cyRestricted,
+          "019a6b1e-0000-7000-8000-00000000a7a3",
+        ]);
       },
       RESTORE_CASE_TIMEOUT_MS,
     );
 
     it(
-      "commits at the restored start a lift of one category of a ground and the restriction of another ground after it, though the ledger never saw them commit",
+      "commits at the restored start the restriction the ledger never saw commit, and not the lift it never saw commit before it: the person stays restricted",
       async () => {
         const target = await create();
         const clock = createFixedClock(START);
@@ -2948,8 +2955,8 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           payload: { personId: "dee", ground, categories, callsOff: [], restrictions },
         });
         // Legal claims restricted by category on two days, the first category lifted on the third
-        // and accuracy contested on the fourth: the ledger saw the first two commit, and a
-        // restriction applied again leaves its ground one `since`, the oldest.
+        // and accuracy contested on the fourth: the ledger saw the first two commit, and the lift
+        // may never have.
         await opened[0]?.append([
           change(1, restricted("legal-claims", ["invoices"], [claims(["invoices"], day(1))]), true),
           change(
@@ -2987,7 +2994,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         await restored.runUntilIdle();
         expect((await restored.exportPersonalData("dee")).restrictions).toEqual([
           { ground: "accuracy-contested", categories: null, since: day(4) },
-          { ground: "legal-claims", categories: ["marketing"], since: day(2) },
+          { ground: "legal-claims", categories: ["invoices", "marketing"], since: day(1) },
         ]);
       },
       RESTORE_CASE_TIMEOUT_MS,

@@ -77,7 +77,7 @@ const setup = async (config?: Parameters<typeof createReactiveHarness>[0]["confi
       personId,
       actor,
       categories: buildPersonalCategories({ module: undefined, retention: null }),
-      intentions: { record: async () => {} },
+      intentions: { asked: async () => [] },
       portOf: (port) => port,
       options: { notice },
     });
