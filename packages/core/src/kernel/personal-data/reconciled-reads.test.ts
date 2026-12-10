@@ -2,9 +2,15 @@ import { describe, expect, it } from "vitest";
 import type {
   ForgetLedger,
   ForgetLedgerEntry,
+  LedgerRestriction,
   ReadLandedForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
+import {
+  PROCESSING_RESTRICTED_EVENT,
+  PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+  PROCESSING_RESTRICTION_LIFTED_EVENT,
+} from "../../modules/bounda-events.ts";
 import { FORGET_LEDGER_STORE_MARK, landedRowOf } from "./landing.ts";
 import {
   eitherReads,
@@ -126,6 +132,44 @@ describe("what the reconciliation of a database reads", () => {
       checkpoints: { get: async (name) => (name === landedRowOf(7) ? recorded + 1 : 0) },
     });
     expect(await past.reads(lost)).toBe(false);
+  });
+});
+
+describe("what the reconciliation reads of a change of restrictions", () => {
+  it("reads no lift, nor announcement, the ledger never read committed, as the record a hand application leaves when it stops before its commit: the reconciliation commits none", async () => {
+    const change = (id: string, type: LedgerRestriction["type"]): ForgetLedgerEntry => ({
+      ...entry(id, "2025-06-01T00:00:00.000Z"),
+      restriction: { type, payload: {} } as LedgerRestriction,
+    });
+    const recordOf = ({ eventId, forgottenAt, ...applied }: ForgetLedgerEntry) => ({
+      ...applied,
+      eventId: `r-${eventId}`,
+      forgottenAt: "2026-01-01T00:00:00.000Z",
+      appliedAgain: { eventId, forgottenAt },
+    });
+    const lift = change("e-lift", PROCESSING_RESTRICTION_LIFTED_EVENT);
+    const announced = change("e-announced", PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT);
+    const restricted = change("e-restricted", PROCESSING_RESTRICTED_EVENT);
+    const settled = change("e-settled", PROCESSING_RESTRICTION_LIFTED_EVENT);
+    const intended = change("e-intended", PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT);
+    const { landed } = await ledgerWith([
+      ...[lift, announced, restricted, settled].map((each) => ({
+        ...recordOf(each),
+        committed: false as const,
+      })),
+      // Its application committed, which the ledger took once it had.
+      recordOf(settled),
+      { ...intended, committed: false },
+    ]);
+    const reads = await reconciledReadsOf({ ledger: landed, checkpoints: null });
+    const read = async (each: ForgetLedgerEntry) => [each.eventId, await reads.reads(each)];
+    expect(await Promise.all([lift, announced, restricted, settled, intended].map(read))).toEqual([
+      ["e-lift", false],
+      ["e-announced", false],
+      ["e-restricted", true],
+      ["e-settled", true],
+      ["e-intended", false],
+    ]);
   });
 });
 

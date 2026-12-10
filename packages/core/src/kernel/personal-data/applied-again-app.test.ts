@@ -4,6 +4,7 @@ import type {
   ForgetLedger,
   ForgetLedgerEntry,
   LedgerDisclosure,
+  LedgerRestriction,
 } from "../../adapter/storage/forget-ledger.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ValidationError } from "../../contracts/errors.ts";
@@ -12,7 +13,9 @@ import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import {
   PROCESSING_RESTRICTED_EVENT,
+  PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
   PROCESSING_RESTRICTION_LIFTED_EVENT,
+  type ProcessingRestrictionLiftedPayload,
 } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
@@ -604,6 +607,100 @@ describe("applying a forget ledger's entries again by hand", () => {
       { personId: "c-1", eventId: "e-lift", kind: "restriction", outcome: "applied" },
     ]);
     expect(await persons.restrictions("c-1")).toEqual([]);
+  });
+
+  describe("a lift whose application by hand stopped once it recorded it", () => {
+    type Lifts = ProcessingRestrictionLiftedPayload["lifts"];
+
+    const lifted = (lifts: Lifts): LedgerRestriction => ({
+      type: PROCESSING_RESTRICTION_LIFTED_EVENT,
+      payload: {
+        personId: "c-1",
+        grounds: ["legal-claims"],
+        categories: null,
+        lifts,
+        restrictions: [],
+      },
+    });
+
+    const announced = (lifts: Lifts): LedgerRestriction => ({
+      type: PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+      payload: {
+        personId: "c-1",
+        grounds: ["legal-claims"],
+        categories: null,
+        liftsAt: new Date(START.getTime() + DAY).toISOString(),
+        lifts,
+        replaces: [],
+      },
+    });
+
+    // Restricts the person, then applies by hand the change `of` makes of that restriction, which
+    // stops once the ledger took its record, before it commits; then starts again.
+    const stopped = async (of: (lifts: Lifts) => LedgerRestriction) => {
+      const storage = memory();
+      const kept = memory();
+      let stopping = true;
+      const ledger = defineForgetLedger(async ({ tenant }) => {
+        const inner = await kept.createForgetLedger({ tenant });
+        return {
+          ...inner,
+          append: async (entries) => {
+            await inner.append(entries);
+            if (stopping && entries.some(({ appliedAgain }) => appliedAgain !== undefined)) {
+              stopping = false;
+              throw new Error("the process stopped");
+            }
+          },
+        };
+      });
+      const first = await start(storage, ledger);
+      await first.register("c-1");
+      await first.app.restrict("c-1", { ground: "legal-claims" });
+      const { persons } = await storage.createStorage();
+      const [{ by } = { by: "" }] = await persons.restrictions("c-1");
+      const change: ForgetLedgerEntry = {
+        ...forgetting("c-1", "e-change"),
+        restriction: of([{ by, ground: "legal-claims", category: null }]),
+      };
+      await expect(first.app.applyAgain([change])).rejects.toThrow();
+      await first.app.stop();
+      // Started again, it reconciles the ledger first.
+      return { ...(await start(storage, ledger)), kept, persons, change };
+    };
+
+    it.each([
+      ["a lift", lifted, []],
+      [
+        "the announcement of a lift",
+        announced,
+        [expect.objectContaining({ ground: "legal-claims" })],
+      ],
+    ])("applies %s again, which the reconciliation commits nothing of", async (_, of, left) => {
+      const { app, eventOf, persons, change } = await stopped(of);
+      expect(await eventOf("e-change")).toBeUndefined();
+      expect(await persons.restrictions("c-1")).toHaveLength(1);
+      expect(await app.applyAgain([change])).toEqual([
+        { personId: "c-1", eventId: "e-change", kind: "restriction", outcome: "applied" },
+      ]);
+      expect(await eventOf("e-change")).toMatchObject({ type: change.restriction?.type });
+      expect(await persons.restrictions("c-1")).toEqual(left);
+      expect((await app.applyAgain([change])).map(({ outcome }) => outcome)).toEqual(["held"]);
+    });
+
+    it("keeps the second application committed in the ledger, so a copy taken before either lifts it too", async () => {
+      const { app, kept, change } = await stopped(lifted);
+      await app.applyAgain([change]);
+      expect(
+        (await (await ledgerOf(kept)).read({ limit: 20 }))
+          .filter(({ appliedAgain }) => appliedAgain?.eventId === "e-change")
+          .map(({ committed }) => committed),
+      ).toEqual([false, undefined]);
+      const copy = memory();
+      await start(copy, kept);
+      const { persons } = await copy.createStorage();
+      expect(await persons.restrictions("c-1")).toEqual([]);
+    });
   });
 
   it("applies a disclosure under a transfer the store holds none of, beside the one it holds, and nothing for that one", async () => {

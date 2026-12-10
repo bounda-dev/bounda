@@ -28,7 +28,7 @@ import {
   type ReconciliationRules,
   strandedEntries,
 } from "./ledger-prune.ts";
-import type { ReconciledReads } from "./reconciled-reads.ts";
+import { type ReconciledReads, reconciledReadsOf } from "./reconciled-reads.ts";
 import { FORGET_LEDGER_CURSOR } from "./reconciliation.ts";
 import { refusalRowOf, withdrawalOf } from "./redaction-withdrawal.ts";
 import { NO_STORED_MARKS } from "./stored-marks.ts";
@@ -1127,6 +1127,42 @@ describe("a refused redaction in a database without Bounda's tables", () => {
 
     expect(await listed([intention, { ...withdrawalOf(intention), committed: false }])).toEqual([]);
     expect(await listed([intention])).toEqual([intention]);
+  });
+});
+
+describe("a lift whose application by hand stopped once it recorded it", () => {
+  it("is listed again, since the reconciliation commits nothing of its record, and no more once that record is committed", async () => {
+    const lift = entry("1", 5, {
+      restriction: {
+        type: PROCESSING_RESTRICTION_LIFTED_EVENT,
+        payload: {
+          personId: "p-1",
+          grounds: ["legal-claims"],
+          categories: null,
+          lifts: [{ by: "e-0", ground: "legal-claims", category: null }],
+          restrictions: [],
+        },
+      },
+    });
+    const record = entry("1", 1, {
+      eventId: "r-1",
+      ...(lift.restriction === undefined ? {} : { restriction: lift.restriction }),
+      appliedAgain: { eventId: lift.eventId, forgottenAt: lift.forgottenAt },
+    });
+    const listed = async (named: ForgetLedgerEntry) =>
+      strandedEntries({
+        storage: null,
+        rules: NO_TABLES,
+        now: NOW,
+        ledger: await landedLedgerWith([lift]),
+        reads: await reconciledReadsOf({
+          ledger: await landedLedgerWith([named]),
+          checkpoints: null,
+        }),
+        limit: 10,
+      });
+    expect(await listed({ ...record, committed: false })).toEqual([lift]);
+    expect(await listed(record)).toEqual([]);
   });
 });
 

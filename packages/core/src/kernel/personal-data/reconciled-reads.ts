@@ -7,6 +7,7 @@ import type {
 } from "../../adapter/storage/forget-ledger.ts";
 import { landedCursorOf } from "./landing.ts";
 import { FORGET_LEDGER_PAGE, landedReadFrom } from "./reconciliation.ts";
+import { commitsAgain } from "./restriction.ts";
 
 export type ReadLedger = Pick<ForgetLedger, "readLanded" | "readMark">;
 
@@ -14,7 +15,8 @@ export type ReadLedger = Pick<ForgetLedger, "readLanded" | "readMark">;
 // its cursors say.
 export interface ReconciledReads {
   // Whether it reads the entry there, as `appliedEntryOf` gives it: the ledger holds the entry's
-  // event, or a record of a hand application of it, where it reads.
+  // event, or a record of a hand application of it, where it reads, and the reconciliation applies
+  // it from there.
   reads(entry: ForgetLedgerEntry): Promise<boolean>;
 }
 
@@ -57,6 +59,12 @@ export interface ReconciledReadsOfFunction {
   (args: ReconciledReadsOfArgs): Promise<ReconciledReads>;
 }
 
+// Whether the reconciliation applies an entry it reads: never a lift, nor its announcement, the
+// ledger did not read committed, as the record a hand application leaves when it stops before its
+// commit.
+const appliesThere = ({ restriction, ...entry }: ForgetLedgerEntry): boolean =>
+  restriction === undefined || commitsAgain({ ...entry, restriction });
+
 // Whether the event, or a record of its application, landed past the database's landed cursor of
 // that store: what a database has yet to read is what landed since it last read, walked a page at
 // a time for each entry asked, so nothing held grows with the ledger.
@@ -72,7 +80,11 @@ export const reconciledReadsOf: ReconciledReadsOfFunction = async ({
     reads: async ({ eventId }) => {
       for await (const page of landedSince(landed, from, pageSize)) {
         if (
-          page.some((entry) => entry.eventId === eventId || entry.appliedAgain?.eventId === eventId)
+          page.some(
+            (entry) =>
+              (entry.eventId === eventId || entry.appliedAgain?.eventId === eventId) &&
+              appliesThere(entry),
+          )
         ) {
           return true;
         }
