@@ -963,7 +963,7 @@ describe("pruning intentions nothing applies, with no app running", () => {
     };
     const announced: LedgerRestriction = {
       type: PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
-      payload: { ...lifting, liftsAt: at(-7), lifts: [] },
+      payload: { ...lifting, liftsAt: at(-7), lifts: [], replaces: [] },
     };
     // Held since before the intention, by a change it was not planned on.
     const row: StoredRestriction = { ground, category: null, since: at(4), by: "r-1" };

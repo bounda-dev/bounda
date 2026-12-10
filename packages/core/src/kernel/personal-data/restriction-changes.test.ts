@@ -4,7 +4,7 @@ import type { Storage } from "../../adapter/adapter.ts";
 import type { NamedRestriction } from "../../adapter/storage/person-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { ValidationError } from "../../contracts/errors.ts";
+import { ScheduledClaimLostError, ValidationError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -16,9 +16,11 @@ import type {
 } from "../../modules/personal-data.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import {
+  LIFT_RESTRICTION_COMMAND,
   type LiftRestrictionPayload,
   liftAnnounced,
   liftRestrictionKey,
+  restrictAgain,
   restrictProcessing,
   unrestrictProcessing,
 } from "./restriction.ts";
@@ -71,6 +73,7 @@ const announced = (
   lifts: readonly NamedRestriction[],
   categories: readonly string[] | null = null,
   liftsAt = at(DAY),
+  replaces: readonly string[] = [],
 ): Changes[number] => ({
   id,
   type: "ProcessingRestrictionLiftAnnounced",
@@ -81,6 +84,7 @@ const announced = (
     categories,
     liftsAt,
     lifts,
+    replaces,
   },
 });
 
@@ -173,6 +177,39 @@ describe("restrictionsAfter", () => {
       ["a-2", "legal-claims"],
     ]);
   });
+
+  it("stands an announcement no longer on the grounds and categories of one that names it as replaced, and on every other", () => {
+    const named = [
+      row("r-1", "legal-claims", "marketing"),
+      row("r-1", "legal-claims", "invoices"),
+      row("r-2", "accuracy-contested"),
+    ];
+    const changes = [
+      restricted("r-1", "legal-claims", ["marketing", "invoices"]),
+      restricted("r-2", "accuracy-contested"),
+      announced("a-1", named),
+      announced("a-2", named.slice(0, 2), ["marketing", "invoices"]),
+      announced("a-3", named.slice(0, 1), ["marketing"], at(2 * DAY), ["a-1", "a-2"]),
+      announced("a-4", named.slice(2), null, at(3 * DAY), ["a-1"]),
+    ];
+    const standing = [
+      ["a-1", "legal-claims", null],
+      ["a-2", "legal-claims", "invoices"],
+      ["a-3", "legal-claims", "marketing"],
+      ["a-4", "accuracy-contested", null],
+    ];
+    for (const read of [changes, [...changes].reverse()]) {
+      expect(
+        inOrder(
+          restrictionsAfter(read).announced.map(({ announcement, ground, category }) => [
+            announcement,
+            ground,
+            category,
+          ]),
+        ),
+      ).toEqual(standing);
+    }
+  });
 });
 
 describe("liftsAnnounced", () => {
@@ -253,6 +290,18 @@ describe("scheduledLifts", () => {
     ).toEqual([whole, marketing, other]);
     expect(scheduledLifts([])).toEqual([]);
   });
+
+  it("lifts, with the lift that holds a ground and category, what every lift announced of them named", () => {
+    const invoices = row("r-1", "legal-claims", "invoices");
+    const last = { ...lift("a-1", at(2 * DAY)), lifts: [invoices] };
+    const sooner = {
+      ...lift("a-2", at(DAY)),
+      lifts: [invoices, row("r-2", "legal-claims", "marketing")],
+    };
+    const held = [{ ...last, lifts: sooner.lifts }];
+    expect(scheduledLifts([last, sooner])).toEqual(held);
+    expect(scheduledLifts([sooner, last])).toEqual(held);
+  });
 });
 
 const categories = buildPersonalCategories({
@@ -276,11 +325,14 @@ const categories = buildPersonalCategories({
   retention: null,
 });
 
+type LedgerEntry = Parameters<typeof restrictAgain>[0]["entry"];
+
 // An instance of the app on `storage`, with its own ids and its own clock, `ahead` of the others'.
 const instanceOf = (storage: Storage, name: string, ahead = 0) => {
   const clock = createFixedClock(new Date(START.getTime() + ahead));
   let meanwhile: (() => Promise<unknown>) | undefined;
   let dying = false;
+  const recorded: LedgerEntry[] = [];
   const live: Storage = {
     ...storage,
     transact: (work) => {
@@ -297,7 +349,8 @@ const instanceOf = (storage: Storage, name: string, ahead = 0) => {
     concurrencyRetries: 2,
     personId: PERSON,
     intentions: {
-      record: async () => {
+      record: async (entry: unknown) => {
+        recorded.push(entry as LedgerEntry);
         const run = meanwhile;
         meanwhile = undefined;
         await run?.();
@@ -307,6 +360,8 @@ const instanceOf = (storage: Storage, name: string, ahead = 0) => {
   };
   return {
     clock,
+    // The entries it wrote to the ledger, each before its transaction.
+    recorded,
     restrict: (options: RestrictOptions) => restrictProcessing({ ...base, categories, options }),
     unrestrict: (options: UnrestrictOptions) =>
       unrestrictProcessing({ ...base, categories, options }),
@@ -330,6 +385,41 @@ const instanceOf = (storage: Storage, name: string, ahead = 0) => {
 };
 
 type Instance = ReturnType<typeof instanceOf>;
+
+// The worker's pass: it claims the lifts due on its clock, runs each and completes its entry, after
+// `between` when another change lands between the two.
+const work = async (
+  storage: Storage,
+  worker: Instance,
+  between?: () => Promise<unknown>,
+): Promise<void> => {
+  const due = await storage.scheduler.claimDue({
+    now: worker.clock.now(),
+    limit: 50,
+    leaseMs: MINUTE,
+  });
+  for (const entry of due) {
+    if (entry.command.type !== LIFT_RESTRICTION_COMMAND) continue;
+    await worker.lift(entry);
+    await between?.();
+    try {
+      await storage.scheduler.complete(entry);
+    } catch (error) {
+      if (!(error instanceof ScheduledClaimLostError)) throw error;
+    }
+  }
+};
+
+// The reconciliation's commit of an entry of the ledger, on the instance's clock.
+const again = (storage: Storage, { clock }: Instance, entry: LedgerEntry) =>
+  restrictAgain({
+    storage,
+    ids: createSequentialIdGenerator({ prefix: "again" }),
+    clock,
+    concurrencyRetries: 2,
+    entry,
+    portOf: (port) => port,
+  });
 
 const inOrder = <Item>(items: readonly Item[]): readonly Item[] =>
   [...items].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
@@ -355,27 +445,37 @@ const liftsOf = async (storage: Storage) =>
       })),
   );
 
+const eventsOf = async (storage: Storage) =>
+  (await storage.eventStore.load({ aggregateType: BOUNDA_AGGREGATE, aggregateId: PERSON })).events;
+
+// The lifts the scheduler is to hold, by the changes read.
+const liftsSaidBy = (changes: Changes) =>
+  inOrder(
+    scheduledLifts(restrictionsAfter(changes).announced).map(
+      ({ announcement, ground, category, liftsAt }) => ({
+        dedupeKey: liftRestrictionKey(PERSON, ground, category),
+        executeAt: liftsAt,
+        announcement,
+      }),
+    ),
+  );
+
 // The person's rows and the lifts the scheduler holds of them are what their stream says, read in
 // either order.
 const holdsWhatItsStreamSays = async (storage: Storage): Promise<void> => {
-  const { events } = await storage.eventStore.load({
-    aggregateType: BOUNDA_AGGREGATE,
-    aggregateId: PERSON,
-  });
+  const events = await eventsOf(storage);
   for (const changes of [events, [...events].reverse()]) {
-    const { rows, announced: standing } = restrictionsAfter(changes);
     expect(await rowsOf(storage)).toEqual(
-      inOrder(rows.map(({ ground, category, by, since }) => ({ ground, category, by, since }))),
-    );
-    expect(await liftsOf(storage)).toEqual(
       inOrder(
-        scheduledLifts(standing).map(({ announcement, ground, category, liftsAt }) => ({
-          dedupeKey: liftRestrictionKey(PERSON, ground, category),
-          executeAt: liftsAt,
-          announcement,
+        restrictionsAfter(changes).rows.map(({ ground, category, by, since }) => ({
+          ground,
+          category,
+          by,
+          since,
         })),
       ),
     );
+    expect(await liftsOf(storage)).toEqual(liftsSaidBy(changes));
   }
 };
 
@@ -389,15 +489,19 @@ type Change =
       readonly kind: "lift" | "announce";
       readonly ground: RestrictionGround | null;
       readonly categories: readonly string[] | null;
-    };
+      readonly notice: "1d" | "3d" | "7d";
+    }
+  // The worker's pass over the lifts due so many days later.
+  | { readonly kind: "due"; readonly days: number };
 
 interface Step {
   readonly instance: 0 | 1;
   readonly change: Change;
   // Whether it commits, its process stops before its commit, or the other instance commits `other`
-  // between its intention and its transaction.
-  readonly fate: "commits" | "stops" | "overtaken";
-  readonly other: Change;
+  // between its intention and its transaction or, for a lift come due, between its commit and the
+  // worker completing its entry.
+  readonly fate: "commits" | "stops" | "overtaken" | "beforeComplete";
+  readonly other: Exclude<Change, { readonly kind: "due" }>;
   // How long after the step before it, on every clock.
   readonly wait: number;
 }
@@ -411,15 +515,23 @@ interface Scenario {
 const named = (chosen: readonly string[] | null) => (chosen === null ? {} : { categories: chosen });
 
 // A refusal and a process that stopped are part of a sequence; any other failure fails the run.
-const made = async (instance: Instance, change: Change): Promise<void> => {
+const made = async (
+  storage: Storage,
+  instance: Instance,
+  change: Change,
+  between?: () => Promise<unknown>,
+): Promise<void> => {
   try {
-    await (change.kind === "restrict"
-      ? instance.restrict({ ground: change.ground, ...named(change.categories) })
-      : instance.unrestrict({
-          notice: change.kind === "lift" ? "given" : "7d",
-          ...(change.ground === null ? {} : { ground: change.ground }),
-          ...named(change.categories),
-        }));
+    if (change.kind === "due") await work(storage, instance, between);
+    else if (change.kind === "restrict") {
+      await instance.restrict({ ground: change.ground, ...named(change.categories) });
+    } else {
+      await instance.unrestrict({
+        notice: change.kind === "lift" ? "given" : change.notice,
+        ...(change.ground === null ? {} : { ground: change.ground }),
+        ...named(change.categories),
+      });
+    }
   } catch (error) {
     if (error instanceof ValidationError) return;
     if (!(error instanceof Error) || error.message !== DIED) throw error;
@@ -430,12 +542,14 @@ const holdsItsStreamThroughout = async ({ ahead, steps }: Scenario): Promise<voi
   const storage = await memory().createStorage();
   const instances = [instanceOf(storage, "a"), instanceOf(storage, "b", ahead)] as const;
   for (const step of steps) {
-    for (const each of instances) each.clock.advance(step.wait);
+    const wait = step.change.kind === "due" ? step.change.days * DAY : step.wait;
+    for (const each of instances) each.clock.advance(wait);
     const own = instances[step.instance];
     const beside = instances[step.instance === 0 ? 1 : 0];
-    if (step.fate === "overtaken") own.meanwhile(() => made(beside, step.other));
+    const meanwhile = () => made(storage, beside, step.other);
+    if (step.fate === "overtaken") own.meanwhile(meanwhile);
     if (step.fate === "stops") own.dies();
-    await made(own, step.change);
+    await made(storage, own, step.change, step.fate === "beforeComplete" ? meanwhile : undefined);
     own.settle();
     await holdsWhatItsStreamSays(storage);
   }
@@ -453,7 +567,7 @@ const anyCategories = fc.constantFrom<readonly string[] | null>(
   ["marketing"],
   ["invoices", "marketing"],
 );
-const anyChange: fc.Arbitrary<Change> = fc.oneof(
+const anyChangeMade = fc.oneof(
   {
     weight: 3,
     arbitrary: fc.record({
@@ -463,24 +577,32 @@ const anyChange: fc.Arbitrary<Change> = fc.oneof(
     }),
   },
   {
-    weight: 2,
+    weight: 3,
     arbitrary: fc.record({
-      kind: fc.constantFrom("lift" as const, "announce" as const),
+      kind: fc.constantFrom("lift" as const, "announce" as const, "announce" as const),
       ground: fc.option(anyGround, { nil: null }),
       categories: anyCategories,
+      notice: fc.constantFrom("1d" as const, "3d" as const, "7d" as const),
     }),
+  },
+);
+const anyChange: fc.Arbitrary<Change> = fc.oneof(
+  { weight: 3, arbitrary: anyChangeMade },
+  {
+    weight: 1,
+    arbitrary: fc.record({ kind: fc.constant("due" as const), days: fc.constantFrom(1, 2, 4, 8) }),
   },
 );
 const anyStep: fc.Arbitrary<Step> = fc.record({
   instance: fc.constantFrom<0 | 1>(0, 1),
   change: anyChange,
-  fate: fc.constantFrom<Step["fate"]>("commits", "commits", "stops", "overtaken"),
-  other: anyChange,
+  fate: fc.constantFrom<Step["fate"]>("commits", "commits", "stops", "overtaken", "beforeComplete"),
+  other: anyChangeMade,
   wait: fc.constantFrom(0, 1, 1_000, MINUTE),
 });
 const anySequence: fc.Arbitrary<Scenario> = fc.record({
   ahead: fc.constantFrom(-MINUTE, -1_000, -1, 0, 1, 1_000, MINUTE),
-  steps: fc.array(anyStep, { minLength: 1, maxLength: 5 }),
+  steps: fc.array(anyStep, { minLength: 1, maxLength: 7 }),
 });
 
 // Every run draws the same sequences, so one that fails is the change's doing, not the draw's.
@@ -492,7 +614,7 @@ const DRAWN = {
 };
 
 describe("a person's restrictions after changes two instances make at once", () => {
-  it("are, with the lifts the scheduler holds of them, what the events of their stream say, after every change, whichever stopped or was overtaken", async () => {
+  it("are, with the lifts the scheduler holds of them, what the events of their stream say, after every change and every lift come due, whichever stopped or was overtaken", async () => {
     await fc.assert(fc.asyncProperty(anySequence, holdsItsStreamThroughout), DRAWN);
   }, 120_000);
 });
@@ -557,5 +679,122 @@ describe("a lift come due and a restriction of its ground", () => {
         announcement: "other-2",
       },
     ]);
+  });
+});
+
+describe("a lift announced again", () => {
+  it("takes the place of the one announced before of its ground and category, which it names, and lifts when it says", async () => {
+    const storage = await memory().createStorage();
+    const app = instanceOf(storage, "app");
+    await app.restrict({ ground: "legal-claims" });
+    await app.unrestrict({ notice: "10d" });
+    await app.unrestrict({ notice: "1d" });
+    const [, first, second] = await eventsOf(storage);
+    expect(second?.payload).toMatchObject({ replaces: [first?.id] });
+    expect(await liftsOf(storage)).toEqual([
+      {
+        dedupeKey: liftRestrictionKey(PERSON, "legal-claims", null),
+        executeAt: at(DAY),
+        announcement: second?.id,
+      },
+    ]);
+    await holdsWhatItsStreamSays(storage);
+    app.clock.advance(DAY);
+    await work(storage, app);
+    expect(await rowsOf(storage)).toEqual([]);
+    expect(await liftsOf(storage)).toEqual([]);
+  });
+});
+
+describe("changes of a person's restrictions committed again", () => {
+  it("leaves the scheduler what the events say once a restriction whose commit never happened calls off the lift announced meanwhile", async () => {
+    const storage = await memory().createStorage();
+    const app = instanceOf(storage, "app");
+    const stopped = instanceOf(storage, "stopped", 1_000);
+    await app.restrict({ ground: "legal-claims", categories: ["invoices"] });
+    stopped.dies();
+    await expect(
+      stopped.restrict({ ground: "legal-claims", categories: ["marketing"] }),
+    ).rejects.toThrow(DIED);
+    await app.unrestrict({ ground: "legal-claims", notice: "7d" });
+    const [, announcement] = await eventsOf(storage);
+    expect(await liftsOf(storage)).toHaveLength(1);
+    const [intention] = stopped.recorded;
+    expect(
+      await again(storage, stopped, { ...(intention as LedgerEntry), committed: false }),
+    ).toMatchObject({ type: "ProcessingRestricted", payload: { callsOff: [announcement?.id] } });
+    expect(await liftsOf(storage)).toEqual([]);
+    expect(liftsSaidBy(await eventsOf(storage))).toEqual([]);
+    app.clock.advance(DAY);
+    await app.unrestrict({ ground: "legal-claims", notice: "1d" });
+    expect(await liftsOf(storage)).toEqual(liftsSaidBy(await eventsOf(storage)));
+    app.clock.advance(DAY);
+    await work(storage, app);
+    expect(await rowsOf(storage)).toEqual([]);
+  });
+
+  it("lifts a restored person when the live one is, committing again the restriction that only called a lift off", async () => {
+    const live = await memory().createStorage();
+    const copy = await memory().createStorage();
+    const app = instanceOf(live, "app");
+    const restored = instanceOf(copy, "app");
+    await app.restrict({ ground: "legal-claims" });
+    await restored.restrict({ ground: "legal-claims" });
+    app.clock.advance(1_000);
+    await app.unrestrict({ ground: "legal-claims", notice: "30d" });
+    app.clock.advance(DAY);
+    await app.restrict({ ground: "legal-claims" });
+    app.clock.advance(DAY);
+    await app.unrestrict({ ground: "legal-claims", notice: "1d" });
+    const since = app.recorded.slice(1);
+    expect(since.map(({ restriction }) => restriction.type)).toEqual([
+      "ProcessingRestrictionLiftAnnounced",
+      "ProcessingRestricted",
+      "ProcessingRestrictionLiftAnnounced",
+    ]);
+    restored.clock.advance(2 * DAY + 1_000);
+    for (const entry of since) expect(await again(copy, restored, entry)).not.toBeNull();
+    expect(await liftsOf(copy)).toEqual(await liftsOf(live));
+    expect(await liftsOf(copy)).toHaveLength(1);
+    for (const [storage, worker] of [
+      [live, app],
+      [copy, restored],
+    ] as const) {
+      worker.clock.advance(DAY);
+      await work(storage, worker);
+      expect(await rowsOf(storage)).toEqual([]);
+    }
+  });
+
+  it("lifts what two announcements that did not see each other named, when the later of them says", async () => {
+    const storage = await memory().createStorage();
+    const app = instanceOf(storage, "app");
+    const stopped = instanceOf(storage, "stopped", 60 * MINUTE);
+    await app.restrict({ ground: "legal-claims", categories: ["invoices"] });
+    stopped.dies();
+    await expect(stopped.unrestrict({ ground: "legal-claims", notice: "7d" })).rejects.toThrow(
+      DIED,
+    );
+    await app.restrict({ ground: "legal-claims", categories: ["marketing"] });
+    await app.unrestrict({ ground: "legal-claims", notice: "1d" });
+    const intention = stopped.recorded[0] as LedgerEntry;
+    expect(await again(storage, stopped, { ...intention, committed: false })).toMatchObject({
+      type: "ProcessingRestrictionLiftAnnounced",
+      payload: { replaces: [] },
+    });
+    expect(await liftsOf(storage)).toEqual([
+      {
+        dedupeKey: liftRestrictionKey(PERSON, "legal-claims", null),
+        executeAt: at(60 * MINUTE + 7 * DAY),
+        announcement: intention.eventId,
+      },
+    ]);
+    app.clock.advance(DAY);
+    await work(storage, app);
+    expect(await rowsOf(storage)).toHaveLength(2);
+    app.clock.advance(7 * DAY);
+    await work(storage, app);
+    expect(await rowsOf(storage)).toEqual([]);
+    expect(await liftsOf(storage)).toEqual([]);
   });
 });

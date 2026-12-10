@@ -54,25 +54,36 @@ const changeOf = ({ type, payload }: Change): LedgerRestriction =>
   ({ type, payload }) as LedgerRestriction;
 
 // The lifts announced that stand over the rows a person holds, in whatever order their changes are
-// read: an announcement stands on a ground until a restriction of that ground names it, or nothing
-// it named there is held.
+// read: an announcement stands on a ground and category until a restriction of the ground names
+// it, another announcement of the two takes its place, or nothing it named there is held.
 export const liftsAnnounced: LiftsAnnouncedFunction = (events, rows) => {
   const held = names(rows);
-  const calledOff = new Set<string>();
-  const announced: AnnouncedLift[] = [];
+  const off = new Set<string>();
   for (const event of events) {
     const change = changeOf(event);
-    if (change.type !== PROCESSING_RESTRICTED_EVENT) continue;
-    const { ground, callsOff = [] } = change.payload;
-    for (const announcement of callsOff) calledOff.add(JSON.stringify([announcement, ground]));
+    if (change.type === PROCESSING_RESTRICTED_EVENT) {
+      const { ground, callsOff = [] } = change.payload;
+      for (const announcement of callsOff) off.add(JSON.stringify([announcement, ground]));
+    } else if (change.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT) {
+      const { grounds, categories, replaces = [] } = change.payload;
+      for (const ground of grounds) {
+        for (const category of categories ?? [null]) {
+          for (const announcement of replaces) {
+            off.add(JSON.stringify([announcement, ground, category]));
+          }
+        }
+      }
+    }
   }
+  const announced: AnnouncedLift[] = [];
   for (const event of events) {
     const change = changeOf(event);
     if (change.type !== PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT) continue;
     const { grounds, categories, liftsAt, lifts = [] } = change.payload;
     for (const ground of grounds) {
-      if (calledOff.has(JSON.stringify([event.id, ground]))) continue;
+      if (off.has(JSON.stringify([event.id, ground]))) continue;
       for (const category of categories ?? [null]) {
+        if (off.has(JSON.stringify([event.id, ground, category]))) continue;
         const left = lifts.filter(
           (row) =>
             row.ground === ground && (category === null || row.category === category) && held(row),
@@ -113,20 +124,27 @@ export interface ScheduledLiftsFunction {
   (announced: readonly AnnouncedLift[]): readonly AnnouncedLift[];
 }
 
-// The lift the scheduler holds of each ground and category: of those announced of it, the last to
-// come due, so the person stays restricted for as long as any announcement said.
+// The lift the scheduler holds of each ground and category. Several announcements stand of one
+// only where none saw the others, after a reconciliation or a restore: the last of them to come
+// due holds it and lifts what they all named, so the person stays restricted for as long as any
+// said and no row an announcement names is left without its lift.
 export const scheduledLifts: ScheduledLiftsFunction = (announced) => {
   const last = new Map<string, AnnouncedLift>();
   for (const lift of announced) {
     const key = JSON.stringify([lift.ground, lift.category]);
     const held = last.get(key);
-    if (
-      held === undefined ||
-      lift.liftsAt > held.liftsAt ||
-      (lift.liftsAt === held.liftsAt && lift.announcement > held.announcement)
-    ) {
+    if (held === undefined) {
       last.set(key, lift);
+      continue;
     }
+    const later =
+      lift.liftsAt > held.liftsAt ||
+      (lift.liftsAt === held.liftsAt && lift.announcement > held.announcement);
+    const named = names(held.lifts);
+    last.set(key, {
+      ...(later ? lift : held),
+      lifts: [...held.lifts, ...lift.lifts.filter((row) => !named(row))],
+    });
   }
   return [...last.values()];
 };

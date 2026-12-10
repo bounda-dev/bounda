@@ -195,6 +195,7 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
               grounds: ["accuracy-contested"],
               categories: null,
               lifts: [],
+              replaces: [],
               liftsAt: "2026-11-14T12:03:00.000Z",
             },
           },

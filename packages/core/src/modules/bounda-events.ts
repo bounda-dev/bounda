@@ -135,8 +135,8 @@ export const PROCESSING_RESTRICTED_EVENT: "ProcessingRestricted" = "ProcessingRe
  * Appended by `unrestrict(personId, { notice })` with a duration, to the stream
  * `bounda:<personId>`, when the lift is announced: article 18(3) asks that the person be told
  * before it, so a policy reacting to it tells them. The restrictions it names hold until
- * `liftsAt`, when the runtime lifts them and no other, unless a `restrict` on the same ground
- * comes first.
+ * `liftsAt`, when the runtime lifts them and no other, unless a `restrict` on the same ground or
+ * another announcement of them comes first.
  */
 export const PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT: "ProcessingRestrictionLiftAnnounced" =
   "ProcessingRestrictionLiftAnnounced";
@@ -207,6 +207,12 @@ export interface ProcessingRestrictionLiftAnnouncedPayload {
    * still held, and none made since.
    */
   readonly lifts: readonly LiftedRestriction[];
+  /**
+   * The ids of the announcements it takes the place of: those that stood, when it was appended,
+   * over a ground and category it announces. What they were to lift there lifts at this one's
+   * `liftsAt`.
+   */
+  readonly replaces: readonly string[];
   /**
    * The recipients to tell of it (article 19): every port whose recipient was disclosed data of
    * the person, or may have been, in a category the change touches, as the store recorded it when

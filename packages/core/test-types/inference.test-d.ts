@@ -1818,6 +1818,7 @@ describe("personal data", () => {
       readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[] | null;
       readonly liftsAt: string;
       readonly lifts: readonly LiftedRestriction[];
+      readonly replaces: readonly string[];
       readonly recipients?: readonly NotifiedRecipient[];
     }>();
     expectTypeOf<

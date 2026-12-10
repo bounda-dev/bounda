@@ -2483,13 +2483,14 @@ await app.unrestrict("c-42", { notice: "7d", ground: "accuracy-contested" });
 With a duration, it appends `ProcessingRestrictionLiftAnnounced` to their stream, with the grounds
 and categories it covers, `liftsAt` and, in `lifts`, each restriction it is to lift, named by the
 `ProcessingRestricted` that made it, and schedules the lift that long after, per ground and
-category: a policy reacting to that event tells the person. Another announcement adds its own
-lifts beside those, and of two of the same ground and category the lift comes when the later of
-them says. A `restrict` on the same ground before then cancels every lift announced on it, names
-the announcements in `callsOff`, and is appended even when the person is restricted on that ground
-already, since it is what calls the lift off; to bring a lift forward, call it off so and announce
-it again. When it comes due, the worker lifts the restrictions its announcement named and no
-other, as whoever announced it. With `notice: "given"`, for a person told already, it lifts at once. Without `ground` it lifts every
+category: a policy reacting to that event tells the person. Announcing the lift of a ground and
+category again takes the place of the one announced before, which the event names in `replaces`,
+so the lift comes when the last announcement says; one of another ground or category adds its own
+lifts beside those. A `restrict` on the same ground before then cancels every lift announced on
+it, names the announcements in `callsOff`, and is appended even when the person is restricted on
+that ground already, since it is what calls the lift off. When it comes due, the worker lifts the
+restrictions its announcement named and no other, as whoever announced it. With
+`notice: "given"`, for a person told already, it lifts at once. Without `ground` it lifts every
 ground, and with `categories` only those categories of restrictions of categories; categories of a
 person restricted as a whole on a ground it lifts are refused with `ValidationError`, as is a
 notice missing or not positive.
@@ -2523,7 +2524,11 @@ A change the ledger holds whose commit never happened is committed by the next r
 unless a later change of the person's restrictions is in the store, or it would no longer change
 them: a restriction that adds nothing and calls off no announced lift, a lift or an announcement
 with nothing left to lift. That is the change another one overtook, whose caller was answered that
-nothing changed, so it restricts, narrows or lifts nothing later.
+nothing changed, so it restricts, narrows or lifts nothing later. A restriction committed so calls
+off every lift announced on its ground by then, one announced after it was asked included: in
+doubt the person stays restricted. Two announcements of a ground and category of which neither saw
+the other, one of them committed so, both stand: the lift comes when the later of the two says, of
+what both named.
 
 ### From the command line
 
