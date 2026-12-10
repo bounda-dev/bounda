@@ -3,8 +3,10 @@ import type { ScheduledCommand, Scheduler } from "../../adapter/storage/schedule
 import { ValidationError } from "../../contracts/errors.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { processStateHistory } from "../aggregate/stored-types.ts";
+import { personNamedBy } from "../personal-data/marks.ts";
 import { lifecycleStateOf } from "../personal-data/process-state.ts";
 import { PROCESS_STATE_TYPES, processOfStream } from "../process/lifecycle.ts";
+import { isRecord } from "../shared/merge-fields.ts";
 import type { StoredSamples } from "./format.ts";
 import { createRedactor } from "./redaction.ts";
 import { shapeOf } from "./shape.ts";
@@ -117,6 +119,17 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
     }
   }
 
+  // Whoever its sealed fields belong to, and whom its marks name though it seals nothing, as an
+  // event's `person` does: `persons` holds only the former.
+  const personsOf = ({ command, persons = [] }: ScheduledCommand): readonly string[] => {
+    const sealed = persons.map(({ person }) => person);
+    const marks = aggregates.commandLineage.get(command.type)?.command.personal ?? null;
+    if (marks === null || !isRecord(command.payload)) return sealed;
+    const named =
+      marks.person === null ? command.aggregateId : personNamedBy(command.payload[marks.person]);
+    return named === null ? sealed : [...sealed, named];
+  };
+
   // The scan pages by key, not by age: per type and version keep the oldest command of each
   // shape, and when there are more shapes than perVersion evict the one whose oldest command
   // is youngest, so memory stays bounded and what is left is the oldest shapes.
@@ -133,7 +146,7 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
       afterKey = entry.dedupeKey;
       const { command, schemaVersion } = entry;
       if (!aggregates.commandLineage.has(command.type)) continue;
-      const persons = (entry.persons ?? []).map(({ person }) => person);
+      const persons = personsOf(entry);
       const shape = shapeOf(createRedactor()({ value: command.payload, persons }));
       const group = JSON.stringify([command.type, schemaVersion]);
       const shapes = oldestOfShape.get(group) ?? new Map<string, ScheduledCommand>();
@@ -149,7 +162,7 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
   const survivors = [...oldestOfShape.values()].flatMap((shapes) => [...shapes.values()]);
   for (const entry of survivors.sort(olderThan)) {
     const { command, schemaVersion } = entry;
-    const persons = (entry.persons ?? []).map(({ person }) => person);
+    const persons = personsOf(entry);
     if (!admits(["command", command.type, schemaVersion], command.payload, persons)) continue;
     scheduledCommands.push({
       type: command.type,
