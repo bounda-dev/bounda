@@ -3223,7 +3223,7 @@ describe("bounda samples capture", () => {
 
   const shapes = [{ name: "Ana" }, { name: "Ana", nick: "a" }, { name: "Bo", nick: "b" }];
 
-  it("writes the samples the store holds under the root, and says how many", async () => {
+  it("writes the samples the store holds, resolving --output against --root and not the cwd, and says how many", async () => {
     const tenant = `samples-${Date.now()}`;
     await joinedWith(tenant, shapes);
     const root = await mkdtemp(join(tmpdir(), "bounda-samples-"));
@@ -3238,17 +3238,41 @@ describe("bounda samples capture", () => {
         "--root",
         fixture,
         "--output",
-        relative(fixture, join(root, "nested.json")),
+        relative(fixture, join(root, "elsewhere.json")),
       ],
       root,
     );
     expect(run.code).toBe(EXIT_OK);
-    const text = await readFile(join(root, "nested.json"), "utf8");
+    const text = await readFile(join(root, "elsewhere.json"), "utf8");
     const file = JSON.parse(text) as { format: string; version: number; events: unknown[] };
     expect(file).toMatchObject({ format: "bounda-stored-samples", version: 1 });
     expect(file.events).toHaveLength(2);
     expect(text.endsWith("\n")).toBe(true);
-    expect(run.stdout).toBe(`captured 2 samples of 1 type into ${join(root, "nested.json")}\n`);
+    expect(run.stdout).toBe(`captured 2 samples of 1 type into ${join(root, "elsewhere.json")}\n`);
+  });
+
+  it("says why the file could not be written, with its path, and exits with 2", async () => {
+    const tenant = `samples-${Date.now()}-w`;
+    await joinedWith(tenant, shapes);
+    const run = await cli(
+      [
+        "samples",
+        "capture",
+        ...config,
+        "--tenant",
+        tenant,
+        "--root",
+        fixture,
+        "--output",
+        "no-such-folder/samples.json",
+      ],
+      fixture,
+    );
+    expect(run.code).toBe(EXIT_FAILURE);
+    expect(run.stderr).toContain(
+      `error: could not write ${join(fixture, "no-such-folder", "samples.json")}: `,
+    );
+    expect(run.stderr).toContain("ENOENT");
   });
 
   it("keeps a sample of each shape by default, --per-version fewer, and refuses a bad count", async () => {

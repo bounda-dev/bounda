@@ -910,7 +910,16 @@ const runCaptureSamples = (
   withApp(options, cwd, stderr, async (app) => {
     const samples = await app.captureStoredSamples({ perVersion: options.perVersion });
     const path = resolve(rootOf(options, cwd), options.output);
-    await writeFile(path, serializeStoredSamples(samples));
+    try {
+      await writeFile(path, serializeStoredSamples(samples));
+    } catch (error) {
+      // A file system error names a path, never personal data: its message is safe to print.
+      line(
+        stderr,
+        `error: could not write ${path}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return EXIT_FAILURE;
+    }
     const total =
       samples.events.length + samples.processStates.length + samples.scheduledCommands.length;
     const types = new Set([
