@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { z } from "zod";
 import type { StorageTransaction } from "../../adapter/adapter.ts";
 import { codePointOrder } from "../../adapter/sql/order.ts";
 import {
@@ -34,7 +34,7 @@ import {
   unseal,
 } from "./crypto.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
-import { type RedactedFeeds, redactedFeeds } from "./older-shapes.ts";
+import { type RedactedFeeds, redactedFeeds, undeclaredIn } from "./older-shapes.ts";
 import { lifecycleStateOf, sealState, statePersonOf } from "./process-state.ts";
 import { canonicalMarks, markedOf, type RetiredMarks, retiredMarksOf } from "./stored-marks.ts";
 import { type CategoryKey, inSealingOrder, type PersonalKeys } from "./wrapped-keys.ts";
@@ -719,14 +719,6 @@ export interface UpcastPlan extends ResealPlan<unknown> {
 export interface PlanUpcastResealFunction {
   (args: UpcastRewriteArgs): UpcastPlan | BareRewrite | "unsealable" | null;
 }
-
-export interface UndeclaredInFunction {
-  (schema: z.ZodType | null, payload: Readonly<Record<string, unknown>>): readonly string[];
-}
-
-// The keys of the current shape the schema does not declare; none unless it is an object's.
-export const undeclaredIn: UndeclaredInFunction = (schema, payload) =>
-  Object.keys(payload).filter((field) => schema instanceof z.ZodObject && !(field in schema.shape));
 
 interface Undeclared {
   readonly current: unknown;

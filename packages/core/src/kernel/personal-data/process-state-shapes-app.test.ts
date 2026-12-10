@@ -96,6 +96,17 @@ const registryOf = ({
       },
     },
     readModels: {},
+    personalData: {
+      automatedDecisions: {},
+      categories: {
+        contact: {
+          basis: "contract",
+          retention: "2y",
+          purposes: ["Reach the buyer"],
+          sources: ["data-subject"],
+        },
+      },
+    },
   } as unknown as Registry);
 
 const BUYER = { email: "ada@example.com", phone: "+34 600", note: "ring twice", buyerId: "c-1" };
@@ -105,6 +116,20 @@ const sealedBefore: Version = {
   state: ({ z, personal, person }) =>
     z.object({
       email: personal(z.string()).nullable().default(null),
+      phone: personal(z.string()).nullable().default(null),
+      note: personal(z.string()).nullable().default(null),
+      buyerId: person(z.string()).nullable().default(null),
+    }),
+  placed: () => BUYER,
+};
+
+// The same, the email sealed in `contact`.
+const contactBefore: Version = {
+  state: ({ z, personal, person }) =>
+    z.object({
+      email: personal(z.string(), { category: "contact" as never })
+        .nullable()
+        .default(null),
       phone: personal(z.string()).nullable().default(null),
       note: personal(z.string()).nullable().default(null),
       buyerId: person(z.string()).nullable().default(null),
@@ -344,6 +369,22 @@ describe.each([
         redacted: [],
       },
     ]);
+  });
+
+  it("is exported by the category the envelope of its former field names until the walk writes it, and by the one its marks name after", async () => {
+    const store = storeOf();
+    await writtenBefore(store, contactBefore);
+    const { app, adapter } = await start(store, renamed());
+    const contactIn = async () =>
+      (await app.exportPersonalData("c-1")).events
+        .filter(({ aggregateType }) => aggregateType === STREAM)
+        .map(({ data, categories }) => [data.contact, categories.contact]);
+
+    expect((await handledOf(adapter)).metadata.schemaVersion).toBe(1);
+    expect(await contactIn()).toEqual([[BUYER.email, "contact"]]);
+    await app.runUntilIdle();
+    expect((await handledOf(adapter)).metadata.schemaVersion).toBe(2);
+    expect(await contactIn()).toEqual([[BUYER.email, "default"]]);
   });
 
   it("is redacted by the name the export gives, written in its current shape first, and stays listed as redacted once walked", async () => {

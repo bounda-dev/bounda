@@ -395,13 +395,13 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
     const process = processOfStream(event.aggregateType);
     if (process === null) {
       const marks = eventMarksOf({ aggregates, event });
-      return heldFields(marks, event.payload, envelopesIn(event), personId);
+      return heldFields(marks, event.payload, envelopesIn(event, personId), personId);
     }
     const running = processes.byName[process];
     return heldFields(
       running === undefined ? eventMarksOf({ aggregates, event }) : running.personal,
       lifecycleStateOf(event.payload),
-      envelopesIn(event),
+      envelopesIn(event, personId),
       personId,
     );
   };

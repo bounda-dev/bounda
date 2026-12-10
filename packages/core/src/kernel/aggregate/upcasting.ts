@@ -2,8 +2,14 @@ import type { EventStore, ReadAllArgs } from "../../adapter/storage/event-store.
 import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
-import { carryOpening, redactedIn, retainedHidden } from "../personal-data/event-store.ts";
-import { redactedFeeds } from "../personal-data/older-shapes.ts";
+import {
+  carryOpening,
+  envelopesIn,
+  type FedEnvelopes,
+  redactedIn,
+  retainedHidden,
+} from "../personal-data/event-store.ts";
+import { fedEnvelopes, redactedFeeds, undeclaredIn } from "../personal-data/older-shapes.ts";
 import { handedOutPayload } from "../personal-data/redaction-targets.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { isRecord } from "../shared/merge-fields.ts";
@@ -102,12 +108,18 @@ interface GuardArgs extends WithUpcastingArgs {
   readonly current: boolean;
 }
 
-// The fields of what holds those of `changed` that those of `event` a redaction sealed for good give.
-type RedactedAs = (
-  event: StoredEvent,
-  changed: StoredEvent,
-  redacted: readonly string[],
-) => readonly string[];
+// What the fields of an event stored in an older shape, in its payload or its process's state, give
+// in `changed`, its copy in the current shape.
+interface Feeds {
+  // The fields of `changed` that `redacted`, sealed for good, give.
+  readonly redacted: (
+    event: StoredEvent,
+    changed: StoredEvent,
+    redacted: readonly string[],
+  ) => readonly string[];
+  // The envelopes of `event`, by the fields of `changed` their values give.
+  readonly envelopes: (event: StoredEvent, changed: StoredEvent) => FedEnvelopes;
+}
 
 // The event with each of `fields` its holder holds `null`, as a redaction that sealed it for good
 // leaves it.
@@ -124,28 +136,36 @@ const redactedAway = (event: StoredEvent, fields: readonly string[]): StoredEven
       };
 };
 
-// The fields of the current shape of what holds an event's fields, its payload or its process's
-// state, that what a redaction sealed for good in its older shape gives. One a redaction sealed
-// fields of holds them in a record.
-const feedsOf =
-  (shape: ShapeRuntime, from: number): RedactedAs =>
-  (read, changed, redacted) =>
-    redactedFeeds({
-      upcast: (holder) => upcastPayload(shape.upcasts, from, holder, contextOf(read)),
-      payload: holderOf(read) as Readonly<Record<string, unknown>>,
-      current: holderOf(changed),
-      redacted,
-      marked: shape.personal?.fields ?? [],
-    }).fields;
+// The feeds of an event stored at version `from` of `shape`, through the upcasts after it. What a
+// redaction sealed for good, or an envelope, names is held in a record.
+const feedsOf = (shape: ShapeRuntime, from: number): Feeds => {
+  const fedFrom = (read: StoredEvent, changed: StoredEvent) => ({
+    upcast: (holder: Readonly<Record<string, unknown>>) =>
+      upcastPayload(shape.upcasts, from, holder, contextOf(read)),
+    payload: holderOf(read) as Readonly<Record<string, unknown>>,
+    current: holderOf(changed),
+    marked: shape.personal?.fields ?? [],
+  });
+  return {
+    redacted: (read, changed, redacted) =>
+      redactedFeeds({ ...fedFrom(read, changed), redacted }).fields,
+    envelopes: (read, changed) => {
+      const { marked, ...args } = fedFrom(read, changed);
+      const undeclared = args.current === null ? [] : undeclaredIn(shape.schema, args.current);
+      const personal = [...marked, ...undeclared];
+      return fedEnvelopes({ ...args, envelopes: envelopesIn(read), personal });
+    },
+  };
+};
 
 // What `change` makes of an event read, and of its variant that reads what a forgetting kept as
-// `null`, each carrying what the personal-data store knew of the event, with what a redaction
-// sealed for good named as `redactedAs` names it, and what it was read from. Each field
-// `redactedAs` names reads `null`, as once the event is written in that shape it is sealed for good.
+// `null`, each carrying what the personal-data store knew of the event, by the fields `feeds` tells
+// in its new shape, and what it was read from. Each field a redaction sealed for good gives reads
+// `null`, as once the event is written in that shape it is sealed for good.
 const rewritten = (
   event: StoredEvent,
   change: (held: StoredEvent) => StoredEvent,
-  redactedAs?: RedactedAs,
+  feeds?: Feeds,
 ): StoredEvent => {
   const changed = change(event);
   if (changed === event) return event;
@@ -154,13 +174,15 @@ const rewritten = (
   const redacted = redactedIn(event);
   const holder = holderOf(changed);
   const named =
-    redactedAs === undefined || redacted.length === 0
+    feeds === undefined || redacted.length === 0
       ? undefined
-      : redactedAs(event, changed, redacted).filter((field) => holder?.[field] !== undefined);
+      : feeds.redacted(event, changed, redacted).filter((field) => holder?.[field] !== undefined);
   const read = redactedAway(changed, named ?? []);
   const readHidden = hidden === undefined ? undefined : redactedAway(hidden, named ?? []);
   for (const each of [read, readHidden]) if (each !== undefined) readAs(each, event);
-  return carryOpening(event, read, readHidden, named);
+  // Told only when asked, as an export asks: most reads never do.
+  const envelopes = feeds === undefined ? undefined : () => feeds.envelopes(event, changed);
+  return carryOpening({ from: event, to: read, hidden: readHidden, redacted: named, envelopes });
 };
 
 const guarded = ({
