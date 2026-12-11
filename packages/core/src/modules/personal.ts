@@ -103,7 +103,8 @@ export interface NotPersonalFunction {
 
 // The mark of each schema `personal`, `person` or `notPersonal` returned. A zod registry, so the
 // copies zod makes of a schema by a method typed to return `this` (`.describe()`, `.refine()`,
-// `.min()`...) keep its mark as their type keeps it, and no schema derived otherwise has it.
+// `.min()`...) keep its mark as their type keeps it, while `.extend()`, `.pick()` and the other
+// methods typed to return another schema drop it.
 const MARKS = z.registry<PersonalMark>();
 
 const refuseNotPersonal = (schema: z.ZodType, by: string): void => {
