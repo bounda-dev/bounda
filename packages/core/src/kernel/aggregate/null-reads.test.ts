@@ -6,8 +6,15 @@ import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { Upcast, UpcastContext } from "../../modules/upcast.ts";
 import { marksSetFingerprint, withStoredMarks } from "../personal-data/stored-marks.ts";
+import { PROCESS_EVENTS, processAggregateType } from "../process/lifecycle.ts";
 import { buildAggregates } from "./build-aggregates.ts";
-import { checkNullReads, probeContext, probedFrom, probeUpcasts } from "./null-reads.ts";
+import {
+  checkNullReads,
+  EVERY_UNION_UP_TO,
+  probeContext,
+  probedFrom,
+  probeUpcasts,
+} from "./null-reads.ts";
 
 type Shape = Readonly<Record<string, unknown>>;
 
@@ -230,14 +237,18 @@ const refusalOf = (...problems: readonly string[]) =>
 
 const check = (aggregates: ReturnType<typeof aggregatesOf>) => () => checkNullReads({ aggregates });
 
-const setOf = (type: string, fields: readonly string[]): StoredEventTypeMarks => {
+const setOf = (
+  type: string,
+  fields: readonly string[],
+  aggregateType = "customer",
+): StoredEventTypeMarks => {
   const marks = {
     person: null,
     fields,
     categories: Object.fromEntries(fields.map((field) => [field, "default"])),
   };
   return {
-    aggregateType: "customer",
+    aggregateType,
     type,
     fingerprint: marksSetFingerprint(marks),
     marks,
@@ -546,6 +557,142 @@ describe("checkNullReads", () => {
     }
   });
 
+  interface Contact {
+    readonly name: string | null;
+    readonly phone: string | null;
+    readonly email: string | null;
+  }
+
+  // A name and the phone and email that reach its holder, both in `contact`, and since version 2
+  // whether they can be reached.
+  const contactGivenOf = (reachable: (given: Contact) => boolean) =>
+    aggregatesOf({
+      customer: aggregateOf(
+        {
+          contactGiven: {
+            payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+              z.object({
+                name: personal(z.string()).nullable(),
+                phone: personal(z.string(), { category: "contact" as never }).nullable(),
+                email: personal(z.string(), { category: "contact" as never }).nullable(),
+                reachable: notPersonal(z.boolean()),
+              }),
+            evolve: same,
+          },
+        },
+        {
+          contactGiven: {
+            upcasts: [(given: Contact) => ({ ...given, reachable: reachable(given) })],
+          },
+        },
+      ),
+    });
+
+  it("refuses the fields of a category an upcast cannot read as null together, though it reads each alone and all of them, and starts one that reads them", () => {
+    const careless = contactGivenOf(({ name, phone, email }) =>
+      name === null ? false : (phone ?? (email as string)).length > 0,
+    );
+    const careful = contactGivenOf(({ name, phone, email }) =>
+      name === null ? false : (phone ?? email ?? "").length > 0,
+    );
+
+    expect(check(careless)).toThrow(
+      refusalOf(
+        'customer.ContactGiven: its upcaster from version 1 throws when "email", "phone" are null in an event stored in version 1',
+      ),
+    );
+    expect(check(careful)).not.toThrow();
+  });
+
+  it("refuses fields of different categories an upcast cannot read as null together, as a redaction of them leaves them", () => {
+    const careless = contactGivenOf(({ name, phone, email }) =>
+      email === null ? false : (name ?? (phone as string)).length > 0,
+    );
+
+    expect(check(careless)).toThrow(
+      refusalOf(
+        'customer.ContactGiven: its upcaster from version 1 throws when "name", "phone" are null in an event stored in version 1',
+      ),
+    );
+  });
+
+  it("names each set of fields an upcast cannot read as null, none that holds another", () => {
+    const careless = contactGivenOf(
+      ({ name, phone, email }) =>
+        (phone as string).trim() !== "" && (name ?? (email as string)).length > 0,
+    );
+
+    expect(check(careless)).toThrow(
+      refusalOf(
+        'customer.ContactGiven: its upcaster from version 1 throws when "phone" is null in an event stored in version 1',
+        'customer.ContactGiven: its upcaster from version 1 throws when "email", "name" are null in an event stored in version 1',
+      ),
+    );
+  });
+
+  // An event whose fields are each marked in the category given, the default one for `null`.
+  const wideOf = (
+    categories: Readonly<Record<string, string | null>>,
+    upcast: (payload: Readonly<Record<string, string | null>>) => unknown,
+  ) =>
+    aggregatesOf({
+      customer: aggregateOf(
+        {
+          wideGiven: {
+            payload: ({ z, personal }: EventPayloadArgs) =>
+              z.object(
+                Object.fromEntries(
+                  Object.entries(categories).map(([field, category]) => [
+                    field,
+                    personal(
+                      z.string(),
+                      category === null ? {} : { category: category as never },
+                    ).nullable(),
+                  ]),
+                ),
+              ),
+            evolve: same,
+          },
+        },
+        { wideGiven: { upcasts: [upcast] } },
+      ),
+    });
+
+  // `size` fields of the default category, but `x` and `y`, each in a category of its own.
+  const twoApart = (size: number) => ({
+    ...Object.fromEntries(Array.from({ length: size - 2 }, (_, index) => [`f${index}`, null])),
+    x: "x",
+    y: "y",
+  });
+
+  // Throws once `first` and `second` are `null` and `third` is not.
+  const throwsOnTwo =
+    (first: string, second: string, third: string) =>
+    (payload: Readonly<Record<string, string | null>>) =>
+      payload[third] === null ? payload : (payload[first] ?? (payload[second] as string)).length;
+
+  it("tries every set of up to EVERY_UNION_UP_TO fields, and past it each field alone and every union of whole categories", () => {
+    const wideRefusal = (fields: string) =>
+      refusalOf(
+        `customer.WideGiven: its upcaster from version 1 throws when ${fields} are null in an event stored in version 1`,
+      );
+
+    expect(check(wideOf(twoApart(EVERY_UNION_UP_TO), throwsOnTwo("f0", "f1", "f2")))).toThrow(
+      wideRefusal('"f0", "f1"'),
+    );
+    expect(
+      check(wideOf(twoApart(EVERY_UNION_UP_TO + 1), throwsOnTwo("f0", "f1", "f2"))),
+    ).not.toThrow();
+    expect(check(wideOf(twoApart(EVERY_UNION_UP_TO + 1), throwsOnTwo("x", "y", "f0")))).toThrow(
+      wideRefusal('"x", "y"'),
+    );
+    // Past it in categories too, each category alone and all of them.
+    const ownCategories = Object.fromEntries(
+      Array.from({ length: EVERY_UNION_UP_TO + 1 }, (_, index) => [`f${index}`, `c${index}`]),
+    );
+    expect(check(wideOf(ownCategories, throwsOnTwo("f0", "f1", "f2")))).not.toThrow();
+  });
+
   it("probes a type once for the fields it probes, and again once a set the store recorded since marks more", () => {
     let runs = 0;
     const customer = customerOf(
@@ -744,6 +891,30 @@ describe("checkNullReads, of a process's state", () => {
     expect(check(careful)).not.toThrow();
     expect(check(unmarked)).not.toThrow();
     expect(runs).toBe(0);
+  });
+
+  it("refuses an upcast that cannot read null in a field a set the store recorded marks, though the state marks it no more, and starts one that reads it", () => {
+    const domainOf = (domain: (email: string | null) => string | null) =>
+      aggregatesOf({
+        customer: onboardingOf(
+          [({ email, ...rest }: Onboarding) => ({ ...rest, domain: domain(email) })],
+          ({ z, notPersonal }) =>
+            z.object({ domain: notPersonal(z.string()).nullable().default(null) }),
+        ),
+      });
+    const careless = domainOf((email) => (email as string).split("@")[1] ?? null);
+    const careful = domainOf((email) => email?.split("@")[1] ?? null);
+    const recorded = [
+      setOf(PROCESS_EVENTS.handled, ["email"], processAggregateType("customer.onboarding")),
+    ];
+
+    expect(check(careless)).not.toThrow();
+    expect(check(withStoredMarks(careless, recorded))).toThrow(
+      refusalOf(
+        'the state of the process customer.onboarding: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
+      ),
+    );
+    expect(check(withStoredMarks(careful, recorded))).not.toThrow();
   });
 
   it("hands the upcasts the context of a lifecycle event that carries the state", () => {

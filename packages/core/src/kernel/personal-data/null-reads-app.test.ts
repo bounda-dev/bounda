@@ -7,6 +7,7 @@ import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
+import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp } from "../../testing/index.ts";
@@ -177,4 +178,183 @@ describe("an upcast that cannot read null in a field marked personal", () => {
     await expect(prune(true)).rejects.toThrow(new ConfigurationError(REFUSAL));
     await expect(prune(false)).resolves.toBeDefined();
   });
+});
+
+const CONTACT_CATEGORY = {
+  automatedDecisions: {},
+  categories: {
+    contact: {
+      basis: "contract",
+      retention: "2y",
+      purposes: ["Reach the customer"],
+      sources: ["data-subject"],
+    },
+  },
+};
+
+interface Contact {
+  readonly name: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+}
+
+// A name and the phone and email that reach its holder, both in `contact`, and since version 2
+// whether they can be reached, as an upcast that reads both `null` at once tells it or not.
+const contactRegistryOf = (careful: boolean): Registry =>
+  stamped({
+    aggregates: {
+      customer: {
+        state: { initialState: {} },
+        events: {
+          contactGiven: {
+            payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+              z.object({
+                name: personal(z.string()).nullable(),
+                phone: personal(z.string(), { category: "contact" as never }).nullable(),
+                email: personal(z.string(), { category: "contact" as never }).nullable(),
+                reachable: notPersonal(z.boolean()),
+              }),
+            evolve: ({ state }: { readonly state: object }) => state,
+          },
+        },
+        upcasts: {
+          contactGiven: {
+            upcasts: [
+              ({ name, phone, email }: Contact) => ({
+                name,
+                phone,
+                email,
+                reachable:
+                  name === null
+                    ? false
+                    : (careful ? (phone ?? email ?? "") : (phone ?? (email as string))).length > 0,
+              }),
+            ],
+          },
+        },
+        commands: {},
+        policies: {},
+        processes: {},
+      },
+    },
+    readModels: {},
+    personalData: CONTACT_CATEGORY,
+  } as unknown as Registry);
+
+describe("an upcast that cannot read null in the fields of a category together", () => {
+  it("refuses a test app, and starts one whose upcast reads them", async () => {
+    await expect(createTestApp({ registry: contactRegistryOf(false) })).rejects.toThrow(
+      new ConfigurationError(
+        'An upcaster must read null in every field marked personal, as forgetting a person or redacting a field leaves it there, or every event it reads fails once forgotten. Make these read null:\n- customer.ContactGiven: its upcaster from version 1 throws when "email", "phone" are null in an event stored in version 1',
+      ),
+    );
+    const { app } = await createTestApp({ registry: contactRegistryOf(true) });
+    stops.push(() => app.stop());
+  });
+});
+
+// The names an app declares the aggregate and its process under, with those they had before.
+interface Names {
+  readonly aggregate: string;
+  readonly aggregateFormerly?: readonly string[];
+  readonly key: string;
+  readonly formerly?: readonly string[];
+}
+
+const NOW: Names = { aggregate: "customer", key: "onboarding" };
+
+// A customer onboarded by a process whose state holds what `state` gives, upcast by `upcasts`.
+const onboardingRegistryOf = (
+  { aggregate, aggregateFormerly, key, formerly }: Names,
+  state: (args: ProcessStateArgs) => unknown,
+  upcasts?: readonly ((state: never) => unknown)[],
+): Registry =>
+  stamped({
+    aggregates: {
+      [aggregate]: {
+        state: {
+          initialState: {},
+          aggregateId: "customerId",
+          ...(aggregateFormerly === undefined ? {} : { formerly: aggregateFormerly }),
+        },
+        events: {
+          customerJoined: { evolve: ({ state: held }: { readonly state: object }) => held },
+        },
+        commands: {},
+        policies: {},
+        processes: {
+          [key]: {
+            module: {
+              config: ({
+                events,
+              }: {
+                events: Record<string, Record<"CustomerJoined", string>>;
+              }) => ({ startedBy: [events[aggregate]?.CustomerJoined] }),
+              state,
+              ...(formerly === undefined ? {} : { formerly }),
+            },
+            handlers: {},
+            ...(upcasts === undefined ? {} : { stateUpcasts: { upcasts } }),
+          },
+        },
+      },
+    },
+    readModels: {},
+  } as unknown as Registry);
+
+interface Onboarded {
+  readonly email: string | null;
+  readonly customerId: string | null;
+}
+
+describe("a state's upcast that cannot read null in a field its state marked before", () => {
+  it.each([
+    ["", NOW, NOW],
+    [
+      " under the process's former key",
+      { ...NOW, key: "signup" },
+      { ...NOW, formerly: ["signup"] },
+    ],
+    [
+      " under its aggregate's former name",
+      { ...NOW, aggregate: "client" },
+      { ...NOW, aggregateFormerly: ["client"] },
+    ],
+  ])(
+    "refuses an app over a store an app that marked it wrote to%s, and starts one whose upcast reads it",
+    async (_under, before, after) => {
+      const adapter = memory();
+      const marked = await createApp({
+        registry: onboardingRegistryOf(before, ({ z, personal, person }) =>
+          z.object({
+            email: personal(z.string()).nullable().default(null),
+            customerId: person(z.string()).nullable().default(null),
+          }),
+        ),
+        config: configOf(adapter),
+      });
+      await marked.stop();
+      const domained = (domain: (email: string | null) => string | null) =>
+        createApp({
+          registry: onboardingRegistryOf(
+            after,
+            ({ z, notPersonal, person }) =>
+              z.object({
+                domain: notPersonal(z.string()).nullable().default(null),
+                customerId: person(z.string()).nullable().default(null),
+              }),
+            [({ email, customerId }: Onboarded) => ({ domain: domain(email), customerId })],
+          ),
+          config: configOf(adapter),
+        });
+
+      await expect(domained((email) => (email as string).split("@")[1] ?? null)).rejects.toThrow(
+        new ConfigurationError(
+          'An upcaster must read null in every field marked personal, as forgetting a person or redacting a field leaves it there, or every event it reads fails once forgotten. Make these read null:\n- the state of the process customer.onboarding: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
+        ),
+      );
+      const app = await domained((email) => email?.split("@")[1] ?? null);
+      stops.push(() => app.stop());
+    },
+  );
 });
