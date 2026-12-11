@@ -3307,6 +3307,44 @@ describe("bounda samples capture", () => {
     expect(refused.stderr).toContain("expected a whole number of samples, 1 or more");
   });
 
+  it("sends every command that opens a Durable Object's store to a Worker, or says none does it", async () => {
+    // A root of its own: the configuration a path names is imported once per process.
+    const root = await mkdtemp(join(tmpdir(), "bounda-durable-object-"));
+    temporary.push(root);
+    await writeFile(
+      join(root, "bounda.config.ts"),
+      `export default { storage: { kind: "bounda-adapter", name: "cloudflare", options: {} } };\n`,
+    );
+    await writeFile(
+      join(root, "registry.ts"),
+      "export const registry = { aggregates: {}, readModels: {} };\n",
+    );
+    await writeFile(join(root, "forgotten.jsonl"), "");
+    const registry = ["--registry", "registry.ts"];
+    const throughConnect =
+      "error: The storage is opened only by its host, as a Durable Object's is: reach it from a Worker through connect(tenantStub({ config, env, tenant })) from @bounda-dev/cloudflare\n";
+    const noCall =
+      "error: The storage is opened only by its host, as a Durable Object's is, and no call from a Worker does this\n";
+    for (const [args, refusal] of [
+      [["status"], throughConnect],
+      [["rebuild", "orders"], throughConnect],
+      [["dead-letters", "list"], throughConnect],
+      [["forget", "person-1"], throughConnect],
+      [["restrict", "person-1", "--ground", "accuracy-contested"], throughConnect],
+      [["forget-tenant", "acme", "--yes"], throughConnect],
+      [["forget", "--from", "forgotten.jsonl"], noCall],
+      [["restored"], noCall],
+      [["forget-ledger", "apply", "--from", "forgotten.jsonl"], noCall],
+    ] as const) {
+      const refused = await cli([...args, ...registry], root);
+      expect({ args, code: refused.code, stderr: refused.stderr }).toEqual({
+        args,
+        code: EXIT_FAILURE,
+        stderr: refusal,
+      });
+    }
+  });
+
   it("says a Durable Object's store is captured from a Worker, and writes nothing", async () => {
     const root = await mkdtemp(join(tmpdir(), "bounda-samples-"));
     temporary.push(root);
