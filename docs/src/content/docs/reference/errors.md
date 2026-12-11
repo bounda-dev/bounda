@@ -187,8 +187,8 @@ dead letter with `errorType: "retriable_exhausted"`.
   change, and `type`, that change's type, `null` otherwise; the reconciliation leaves the entry for
   newer code, applies the rest and counts it in `waiting`, and `freezeTenant` rejects with it while
   it waits, as `applyAgain` and `forgetAgain` do before applying any entry, and a lift of the
-  person's restrictions, asked or announced, while such an entry asks a restriction of them. A command, a forget of a
-  person as a whole or a tenant's forget fails with it; a policy, process, scheduled command,
+  person's restrictions, asked or announced, while the ledger holds such an entry of them. A
+  command, a forget of a person as a whole or a tenant's forget fails with it; a policy, process, scheduled command,
   deadline or delayed policy tries again every `dispatcher.backoff.baseDelay`, spending none of its
   attempts, and never becomes a dead letter for it; the retention and the forget ledger's
   reconciliation hold and try again later, spending none either; a projection or other subscriber

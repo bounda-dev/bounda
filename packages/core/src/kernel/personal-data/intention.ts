@@ -5,13 +5,17 @@ import type {
   LedgerReached,
   LedgerRestriction,
 } from "../../adapter/storage/forget-ledger.ts";
+import { ledgerEntryAheadOf } from "../../adapter/storage/forget-ledger-fields.ts";
 import type {
   HeldPersonalKey,
   PersonalKeyStore,
 } from "../../adapter/storage/personal-key-store.ts";
 import { isFenceError } from "../../adapter/storage/tenant-fence.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { ForgetLedgerUnavailableError } from "../../contracts/errors.ts";
+import {
+  ForgetLedgerEntryAheadError,
+  ForgetLedgerUnavailableError,
+} from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import {
@@ -92,7 +96,9 @@ export interface ForgetIntentions {
    * What a lift commits, of what the database lacks, before it plans: the person's restrictions
    * the ledger holds, asked or read committed, and the lifts announced it read committed, each
    * once, in the order `turnOf` gives. None without a ledger. A ledger that cannot be read rejects
-   * with `ForgetLedgerUnavailableError`, and one whose fence refuses the read with its error.
+   * with `ForgetLedgerUnavailableError`, and one whose fence refuses the read with its error. One
+   * that holds an entry of the person recording what only newer code knows rejects with
+   * `ForgetLedgerEntryAheadError`, since this code cannot tell what it keeps restricted.
    */
   asked(personId: string): Promise<readonly ChangeBeforeLift[]>;
   /**
@@ -250,8 +256,9 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
     asked: async (personId) => {
       if (ledger === null) return [];
       const asked = new Map<string, { readonly change: ChangeBeforeLift; readonly turn: number }>();
+      let newer: ForgetLedgerEntryAheadError | null = null;
       try {
-        for (let after: ForgetLedgerPosition | undefined; ; ) {
+        for (let after: ForgetLedgerPosition | undefined; newer === null; ) {
           const page = await ledger.read({
             ...(after === undefined ? {} : { after }),
             personId,
@@ -261,7 +268,13 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
             after = { forgottenAt: read.forgottenAt, eventId: read.eventId };
             // A copy carried of one, or the record of one applied by hand, stands for it.
             const entry = appliedEntryOf(read);
-            if (entry.personId !== personId || !commitsBeforeLift(entry)) continue;
+            if (entry.personId !== personId) continue;
+            const ahead = ledgerEntryAheadOf(read);
+            if (ahead !== null) {
+              newer = new ForgetLedgerEntryAheadError({ eventId: read.eventId, ...ahead });
+              break;
+            }
+            if (!commitsBeforeLift(entry)) continue;
             // The entry itself over one standing for it: it says whether its commit was read, and
             // what that named, which one standing for it says only when it names it read committed.
             const own = read.appliedAgain === undefined;
@@ -270,14 +283,14 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
               asked.set(entry.eventId, { change: entry, turn: turnOf(entry, says) });
             }
           }
-          if (page.length < ASKED_PAGE) {
-            return [...asked.values()].sort((a, b) => a.turn - b.turn).map(({ change }) => change);
-          }
+          if (page.length < ASKED_PAGE) break;
         }
       } catch (error) {
         if (isFenceError(error)) throw error;
         throw new ForgetLedgerUnavailableError(error);
       }
+      if (newer !== null) throw newer;
+      return [...asked.values()].sort((a, b) => a.turn - b.turn).map(({ change }) => change);
     },
     disclose: (disclosures, at) =>
       append(async () =>

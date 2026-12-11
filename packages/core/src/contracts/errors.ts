@@ -572,7 +572,8 @@ export interface ForgetLedgerEntryAheadErrorArgs {
  * reconciliation leaves the entry for that code, applies the rest and counts it as waiting, and
  * `freezeTenant` rejects with it while it waits; `applyAgain` and `forgetAgain` reject with it
  * before applying any entry, and a lift of the person's restrictions, asked or announced, waits with
- * it while such an entry asks a restriction of them. A host answers it with 503, for the client to try again.
+ * it while the ledger holds such an entry of them. A host answers it with 503, for the client to
+ * try again.
  */
 export class ForgetLedgerEntryAheadError extends BoundaError {
   readonly eventId: string | null;
