@@ -1144,7 +1144,7 @@ describe("a refused redaction in a database without Bounda's tables", () => {
 });
 
 describe("a lift whose application by hand stopped once it recorded it", () => {
-  it("is listed again, since the reconciliation commits nothing of its record, and no more once that record is committed", async () => {
+  it("is listed again while its record names it no read commit, since the reconciliation commits nothing of that record, and no more once the record names one or is committed", async () => {
     const lift = entry("1", 5, {
       restriction: {
         type: PROCESSING_RESTRICTION_LIFTED_EVENT,
@@ -1176,6 +1176,13 @@ describe("a lift whose application by hand stopped once it recorded it", () => {
       });
     expect(await listed({ ...record, committed: false })).toEqual([lift]);
     expect(await listed(record)).toEqual([]);
+    expect(
+      await listed({
+        ...record,
+        committed: false,
+        appliedAgain: { eventId: lift.eventId, forgottenAt: lift.forgottenAt, committed: true },
+      }),
+    ).toEqual([]);
   });
 });
 

@@ -115,23 +115,26 @@ describe("an entry made again under another id and time", () => {
     ).toStrictEqual({ ...forgetting, ...at, appliedAgain: { eventId: "e-1", forgottenAt: LOST } });
   });
 
-  it("names, made again from one made again, the entry that one stands for, with whether the ledger read that entry committed", () => {
-    const again = (committed?: true): ForgetLedgerEntry => ({
+  it("names, made again from one made again, the entry that one stands for, with whether the ledger read that entry committed, whatever that one's own commit", () => {
+    const again = (own: boolean, committed?: true): ForgetLedgerEntry => ({
       ...forgetting,
       eventId: "r-0",
       forgottenAt: "2026-02-01T00:00:00.000Z",
-      committed: false,
+      ...(own ? {} : { committed: false }),
       appliedAgain: { eventId: "e-1", forgottenAt: LOST, ...(committed ? { committed } : {}) },
     });
-    expect(entryAgain(again(true), at).appliedAgain).toStrictEqual({
-      eventId: "e-1",
-      forgottenAt: LOST,
-      committed: true,
-    });
-    expect(entryAgain(again(), at).appliedAgain).toStrictEqual({
-      eventId: "e-1",
-      forgottenAt: LOST,
-    });
+    for (const own of [false, true]) {
+      expect(entryAgain(again(own, true), at).appliedAgain).toStrictEqual({
+        eventId: "e-1",
+        forgottenAt: LOST,
+        committed: true,
+      });
+      // As the record of an intention applied by hand, committed once its application was.
+      expect(entryAgain(again(own), at).appliedAgain).toStrictEqual({
+        eventId: "e-1",
+        forgottenAt: LOST,
+      });
+    }
   });
 });
 
@@ -165,7 +168,7 @@ describe("the records of hand applications", () => {
       ...forgetting,
       eventId: "r-0",
       forgottenAt: "2026-02-01T00:00:00.000Z",
-      appliedAgain: { eventId: "e-1", forgottenAt: LOST },
+      appliedAgain: { eventId: "e-1", forgottenAt: LOST, committed: true },
     });
     expect(appended[0]?.appliedAgain).toStrictEqual({
       eventId: "e-1",

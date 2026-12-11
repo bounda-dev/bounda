@@ -37,9 +37,14 @@ export interface EntryAgainFunction {
 
 // The entry under the id and time given, naming in `appliedAgain` the entry under which the
 // database holds what it records, as `appliedEntryOf` gives it, and whether the ledger read it
-// committed.
+// committed: one standing for another passes on only what it names of that one, since its own
+// commit is its record's, made with the payload as asked.
 export const entryAgain: EntryAgainFunction = (entry, { eventId, forgottenAt }) => {
-  const { committed, reached: _, ...applied } = appliedEntryOf(entry);
+  const { committed: _, reached: __, ...applied } = appliedEntryOf(entry);
+  const read =
+    entry.appliedAgain === undefined
+      ? entry.committed !== false
+      : entry.appliedAgain.committed === true;
   return {
     ...applied,
     eventId,
@@ -47,7 +52,7 @@ export const entryAgain: EntryAgainFunction = (entry, { eventId, forgottenAt }) 
     appliedAgain: {
       eventId: applied.eventId,
       forgottenAt: applied.forgottenAt,
-      ...(committed === false ? {} : { committed: true }),
+      ...(read ? { committed: true } : {}),
     },
   };
 };

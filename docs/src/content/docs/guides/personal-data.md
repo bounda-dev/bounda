@@ -4240,8 +4240,7 @@ would still apply, and that no reconciliation reads: in a store its configuratio
 as its ledger, unless the ledger it names holds them, or the record of their application by hand,
 where its reconciliation reads, or the store is among its `formerForgetLedgers` and they sit where
 the reconciliation reads that store; or in that ledger, from before there, unless such a record
-sits where it reads, other than the intention the application of a lift, or its announcement,
-leaves when it stops before its commit, which the reconciliation never commits. A forgetting for inactivity is left to the retention, which decides it again on its
+sits where it reads. A forgetting for inactivity is left to the retention, which decides it again on its
 own. `bounda forget-ledger apply` applies each line again, a forgetting, a change of restrictions,
 a redaction or a disclosure, in the order given, as the reconciliation would: decided by the same
 checks in the transaction that applies it, under its own id and time, after the app reconciled
@@ -4252,10 +4251,10 @@ One command takes every kind because the order matters: a
 restriction applied again calls off the lifts announced it finds on its ground that do not name it, and a store left
 behind holds them interleaved with the rest. An entry the database holds is `held`, so the list applies twice
 safely; one the ledger the configuration names holds where its reconciliation reads is left to
-it, since what the reconciliation applies of an entry the database lost tells it a restore, but a
-lift, or its announcement, whose application stopped after its record and before its commit is
-not: the reconciliation commits no lift the ledger did not read committed, so the next application
-applies it; one nothing applies any more is refused. A redaction that applies none of its fields while an instance of
+it, since what the reconciliation applies of an entry the database lost tells it a restore, a
+lift, or its announcement, whose application stopped after its record and before its commit
+included: the record names it read committed, and the reconciliation commits it from there once
+the record is older than `FORGET_LEDGER_GRACE_MS`; one nothing applies any more is refused. A redaction that applies none of its fields while an instance of
 the previous code runs, as [a correction](#correcting-a-persons-data) of an event stored in an older
 shape may, is left to the reconciliation too: the record of its application waits in the ledger
 until that instance stops, or, for a field it names as only that shape holds it, until the backfill

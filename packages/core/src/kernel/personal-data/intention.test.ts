@@ -20,6 +20,7 @@ import {
 } from "../../modules/bounda-events.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import { createRecordingLogger, unrecordedCategories } from "../test-support.ts";
+import { entryAgain } from "./applied-record.ts";
 import type { ForgetScope } from "./forget.ts";
 import { type BoundedForgetLedger, boundForgetLedger } from "./forget-ledger.ts";
 import { ASKED_PAGE, createForgetIntentions } from "./intention.ts";
@@ -743,6 +744,23 @@ describe("the changes of a person's restrictions the ledger holds for a lift to 
       ]).ledger,
     });
     expect(await intentions.asked("c-1")).toEqual([announcedOf("e-1")]);
+  });
+
+  it("hold last, as the record itself, a restriction known by a copy carried of the record of its application by hand once asked, though that record is committed", async () => {
+    const record = entryAgain(asked("c-1", "e-1"), {
+      eventId: "r-1",
+      forgottenAt: "2026-03-01T00:00:00.000Z",
+    });
+    const copy = {
+      ...entryAgain(record, { eventId: "again-1", forgottenAt: "2026-03-02T00:00:00.000Z" }),
+      committed: false as const,
+    };
+    for (const standing of [record, copy]) {
+      const { intentions } = await setUp({
+        ledger: holding([standing, announcedOf("e-2")]).ledger,
+      });
+      expect((await intentions.asked("c-1")).map(({ eventId }) => eventId)).toEqual(["e-2", "e-1"]);
+    }
   });
 
   it("reject with ForgetLedgerUnavailableError when the ledger cannot be read, and with the fence's error when its fence refuses", async () => {
