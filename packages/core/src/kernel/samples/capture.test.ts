@@ -404,6 +404,18 @@ describe("captureStoredSamples", () => {
       ]);
     });
 
+    it("stands in for the person its stored shape names where its upcasts put another", async () => {
+      const adapter = await scheduledAsStored("CallCustomer", "c-9", { reason: "late", contact });
+      const { scheduledCommands } = await captured([], undefined, adapter);
+      expect(JSON.stringify(scheduledCommands)).not.toContain(contact);
+      const [call] = scheduledCommands;
+      expect(call?.aggregateId).toMatch(/^[a-z]-\d$/);
+      expect(call?.payload).toEqual({
+        reason: "late",
+        contact: expect.stringMatching(/^cus_[0-9A-Za-z]{16}$/),
+      });
+    });
+
     it("keeps one its upcasts throw on, reading its person in its stored shape", async () => {
       const adapter = await scheduledAsStored("ContactCustomer", "c-1", {
         customerId: "c-1",

@@ -131,19 +131,21 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
   }
 
   // Whoever its sealed fields belong to, and whom its marks name though it seals nothing, as an
-  // event's `person` does: `persons` holds only the former. The marks are today's, so they read
-  // the payload in its current shape.
+  // event's `person` does: `persons` holds only the former. The marks are today's, so they name
+  // the person in the payload's current shape; read in its stored shape too, they still find the
+  // stored id when an upcaster changes the value it carries over.
   const personsOf = (entry: ScheduledCommand): readonly string[] => {
     const { command, persons = [] } = entry;
     const sealed = persons.map(({ person }) => person);
     const of = aggregates.commandLineage.get(command.type);
     const marks = of?.command.personal ?? null;
     if (of === undefined || marks === null) return sealed;
-    const current = currentShapeOf(of, entry);
-    if (!isRecord(current)) return sealed;
-    const named =
-      marks.person === null ? command.aggregateId : personNamedBy(current[marks.person]);
-    return named === null ? sealed : [...sealed, named];
+    const namedIn = (payload: unknown): string | null => {
+      if (!isRecord(payload)) return null;
+      return marks.person === null ? command.aggregateId : personNamedBy(payload[marks.person]);
+    };
+    const named = [namedIn(command.payload), namedIn(currentShapeOf(of, entry))];
+    return [...sealed, ...named.filter((person) => person !== null)];
   };
 
   // The scan pages by key, not by age: per type and version keep the oldest command of each
