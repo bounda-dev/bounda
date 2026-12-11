@@ -16,6 +16,14 @@ const namesInEach = (value: unknown, fields: readonly string[]): readonly string
       )
     : [];
 
+const nameInEach = (value: unknown, field: string): readonly string[] =>
+  Array.isArray(value)
+    ? value.flatMap((entry) => {
+        const name = isRecord(entry) ? entry[field] : undefined;
+        return typeof name === "string" ? [name] : [];
+      })
+    : [];
+
 const sorted = (names: readonly string[]): readonly string[] =>
   [...new Set(names)].sort(codePointOrder);
 
@@ -27,6 +35,7 @@ export const categoriesNamedBy: CategoriesNamedByFunction = (payload) =>
         ...namesIn(payload.expired),
         ...namesInEach(payload.restrictions, ["categories"]),
         ...namesInEach(payload.recipients, ["categories", "retained"]),
+        ...nameInEach(payload.lifts, "category"),
       ])
     : [];
 

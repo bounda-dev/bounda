@@ -915,6 +915,24 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
             recipients: [{ port: "crm", categories: ["told"], retained: ["kept"] }],
           }),
           runtime("c-2", "PersonalDataForgotten", { retained: ["retained"], expired: ["expired"] }),
+          runtime("c-4", "ProcessingRestrictionLiftAnnounced", {
+            personId: "c-4",
+            grounds: ["objection-pending"],
+            categories: null,
+            liftsAt: "2026-02-01T00:00:00.000Z",
+            lifts: [{ by: "r-4", ground: "objection-pending", category: "announced" }],
+            replaces: [],
+          }),
+          runtime("c-5", "ProcessingRestrictionLifted", {
+            personId: "c-5",
+            grounds: ["objection-pending", "legal-claims"],
+            categories: null,
+            lifts: [
+              { by: "r-5", ground: "objection-pending", category: "lifted" },
+              { by: "r-6", ground: "legal-claims", category: null },
+            ],
+            restrictions: [],
+          }),
           // Neither a kind of the runtime's that names categories, nor the runtime's aggregate.
           runtime("c-3", "ScheduledCommandFailed", { categories: ["not-runtime-naming"] }),
           {
@@ -976,11 +994,13 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       );
       await opened(target.adapter, async (storage) => {
         expect(await storage.personalKeys.recordedCategories()).toEqual([
+          "announced",
           "counted",
           "declared",
           "disclosed",
           "expired",
           "kept",
+          "lifted",
           "listed",
           "nested",
           "restricted",
@@ -1045,6 +1065,26 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           },
           {
             personId: "c-1",
+            eventId: "e-5",
+            forgottenAt,
+            categories: null,
+            reason: "requested",
+            restriction: {
+              type: "ProcessingRestrictionLifted",
+              payload: {
+                personId: "c-1",
+                grounds: ["objection-pending", "legal-claims"],
+                categories: null,
+                lifts: [
+                  { by: "r-1", ground: "objection-pending", category: "lifted" },
+                  { by: "r-2", ground: "legal-claims", category: null },
+                ],
+                restrictions: [],
+              },
+            },
+          },
+          {
+            personId: "c-1",
             eventId: "e-4",
             forgottenAt,
             categories: null,
@@ -1080,6 +1120,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           "disclosed",
           "forgotten",
           "kept",
+          "lifted",
           "listed",
           "nested",
           "told",
