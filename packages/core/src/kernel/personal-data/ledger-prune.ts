@@ -9,6 +9,7 @@ import type {
   ForgetLedgerEntry,
   ForgetLedgerPosition,
 } from "../../adapter/storage/forget-ledger.ts";
+import { ledgerEntryAheadOf } from "../../adapter/storage/forget-ledger-fields.ts";
 import type { TenantKeyRecord } from "../../adapter/storage/tenant-key-store.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config, ErrorText, ResolvedConfig } from "../../config/types.ts";
@@ -264,6 +265,8 @@ export interface AppliesNowFunction {
 // Whether a reconciliation reading the entry now would apply anything of it, decided by the checks
 // each kind's is applied again with, whether or not the database holds it.
 export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now, ledger) => {
+  // Only the newer code that knows what it records can tell: read as a forgetting, it would not be.
+  if (ledgerEntryAheadOf(entry) !== null) return true;
   const { personId, disclosure, redaction, restriction } = entry;
   if (disclosure !== undefined) {
     const { events } = await storage.eventStore.load({

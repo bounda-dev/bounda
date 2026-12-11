@@ -14,7 +14,14 @@ const whole: Required<LandedForgetLedgerEntry> = {
   fingerprints: ["k-1"],
   restriction: {
     type: "ProcessingRestrictionLiftAnnounced",
-    payload: { personId: "c-1", grounds: ["legal-claims"], categories: null, liftsAt: AT },
+    payload: {
+      personId: "c-1",
+      grounds: ["legal-claims"],
+      categories: null,
+      liftsAt: AT,
+      lifts: [],
+      replaces: [],
+    },
   },
   redaction: { events: [] },
   disclosure: {

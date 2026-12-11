@@ -1,10 +1,11 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import type { ForgetLedgerEntry, LedgerRestriction } from "../../adapter/storage/forget-ledger.ts";
+import { ledgerEntryAheadOf } from "../../adapter/storage/forget-ledger-fields.ts";
 import type { StoredRestriction } from "../../adapter/storage/person-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
 import { type LooseDurationInput, parseDuration } from "../../contracts/duration.ts";
-import { ValidationError } from "../../contracts/errors.ts";
+import { ForgetLedgerEntryAheadError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -599,6 +600,9 @@ const lift = async ({
   plan,
 }: LiftArgs): Promise<Changed> => {
   for (const entry of await intentions.asked(personId)) {
+    // Committed as this code reads it, it could lift what that newer code's entry keeps.
+    const ahead = ledgerEntryAheadOf(entry);
+    if (ahead !== null) throw new ForgetLedgerEntryAheadError({ eventId: entry.eventId, ...ahead });
     if (!(await restrictionDue(storage, entry))) continue;
     changing?.();
     const first = await restrictAgain({ storage, ids, clock, concurrencyRetries, entry, portOf });

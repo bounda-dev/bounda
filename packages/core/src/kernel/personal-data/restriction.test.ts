@@ -5,6 +5,7 @@ import type { PersonStore, StoredRestriction } from "../../adapter/storage/perso
 import { createFixedClock } from "../../contracts/clock.ts";
 import {
   ConcurrencyError,
+  ForgetLedgerEntryAheadError,
   ProcessingRestrictedError,
   TenantFrozenError,
   ValidationError,
@@ -520,6 +521,49 @@ describe("restrictProcessing", () => {
     expect(copy.logs.filter(({ message }) => message.endsWith("committed before a lift"))).toEqual(
       [],
     );
+  });
+
+  it("waits for newer code, lifting nothing, while the ledger holds a restriction asked that records a field only that code knows", async () => {
+    const storage = await memory().createStorage();
+    const { restrict } = await setup(storage, categories, "app", []);
+    await restrict("c-1", { ground: "legal-claims" });
+    const before = await storage.persons.restrictions("c-1");
+    const asked = {
+      personId: "c-1",
+      eventId: "r-newer",
+      forgottenAt: "2026-01-01T00:00:00.000Z",
+      categories: null,
+      reason: "requested",
+      committed: false,
+      restriction: {
+        type: "ProcessingRestricted",
+        payload: {
+          personId: "c-1",
+          ground: "legal-claims",
+          categories: null,
+          callsOff: [],
+          restrictions: [],
+        },
+      },
+      scope: { until: "2027-01-01" },
+    } as unknown as AskedRestriction;
+    const lifting = unrestrictProcessing({
+      storage,
+      ids: createSequentialIdGenerator({ prefix: "lift" }),
+      clock: createFixedClock(new Date("2026-03-01T00:00:00.000Z")),
+      logger: createRecordingLogger().logger,
+      concurrencyRetries: 2,
+      personId: "c-1",
+      categories,
+      intentions: { asked: async () => [asked] },
+      portOf: (port) => port,
+      options: { grounds: ["legal-claims"], notice: "given" },
+    });
+    await expect(lifting).rejects.toEqual(
+      new ForgetLedgerEntryAheadError({ eventId: "r-newer", field: "scope", type: null }),
+    );
+    expect(await storage.persons.restrictions("c-1")).toEqual(before);
+    expect((await events(storage)).map(({ type }) => type)).toEqual(["ProcessingRestricted"]);
   });
 
   it("answers the restriction a lift committed for it, the lift it announced naming another's rows alone", async () => {
