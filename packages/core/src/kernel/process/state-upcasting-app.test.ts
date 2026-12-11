@@ -478,6 +478,43 @@ describe.each([
     expect(await app.deadLetters.list()).toMatchObject([{ id: letter?.id, status: "retried" }]);
   });
 
+  it("fails, on the deadline its entry names, the instance whose state its upcast cannot read when that deadline comes due, and reaches it once a retry meets code that reads the state", async () => {
+    const store = storeOf();
+    const before = await deploy(store, first);
+    await send(before.app, "placeOrder", "o-1");
+    await before.app.stop();
+    const unreadRenamed = renamed({
+      stateUpcasts: [
+        ({ reminder, ...state }: FirstState, context: UpcastContext) => {
+          if (context.aggregateId === "o-1") throw new Error(UNREAD);
+          return { ...state, nudge: reminder };
+        },
+      ],
+    });
+    const broken = await deploy(store, unreadRenamed);
+
+    broken.clock.advance(HOUR_MS);
+    await broken.app.runUntilIdle();
+
+    expect(seen).toEqual([]);
+    expect(await broken.app.deadLetters.list()).toMatchObject([
+      { handler: "order.orderPayment", instanceId: "o-1", errorMessage: UNREAD },
+    ]);
+    expect((await deadlinesOf(broken.adapter)).at(-1)).toEqual([PROCESS_EVENTS.failed, "nudge"]);
+    await broken.app.stop();
+
+    const { app, adapter } = await deploy(store, renamed(), broken.clock.now());
+    const [letter] = await app.deadLetters.list();
+    await app.deadLetters.retry(letter?.id as string);
+    await app.runUntilIdle();
+
+    expect(seen).toEqual([{ step: "nudge", state: { amount: 5, nudge: REMINDER_AT } }]);
+    expect((await deadlinesOf(adapter)).slice(-2)).toEqual([
+      [PROCESS_EVENTS.deadlineReached, "nudge"],
+      [PROCESS_EVENTS.resumed, null],
+    ]);
+  });
+
   it("waits on a state newer code wrote after the start, giving up nothing, until the code that reads it runs the step", async () => {
     const store = storeOf();
     const { app, adapter, clock } = await deploy(store, first);

@@ -122,7 +122,12 @@ export const createDeadlineDelivery: CreateDeadlineDeliveryFunction = ({
     }
     const step = async (unit: UnitOfWork): Promise<void> => {
       const instance = await units.over(unit).load(process, payload.aggregateId);
-      const due = dueDeadline(process, instance);
+      // A state its upcast cannot read names its deadlines in an older shape, so the deadline due
+      // is the entry's, under the name this code gives it: the step fails on it with why.
+      const due =
+        instance.refused?.unread === true
+          ? { field: process.renamedDeadlines.get(payload.field) ?? payload.field, at: payload.at }
+          : dueDeadline(process, instance);
       if (instance.status === "started" && due !== undefined) {
         await deadlineStep.attempt({
           unit,

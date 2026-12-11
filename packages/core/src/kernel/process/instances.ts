@@ -91,7 +91,7 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
       ...folded,
       ...(unread === undefined
         ? loadedState(process, folded.state, instanceId)
-        : { state: folded.state, refused: unread }),
+        : { state: folded.state, refused: { error: unread.error, unread: true } }),
       persons: opened,
       [VIEW]: view,
     };

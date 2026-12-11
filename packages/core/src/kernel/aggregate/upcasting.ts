@@ -74,9 +74,6 @@ export interface ReadableEvents {
   readonly unreadable?: UnreadableEvent;
 }
 
-/**
- * What an upcast threw on an event.
- */
 export interface Unread {
   readonly error: unknown;
 }
@@ -89,20 +86,14 @@ export interface UnreadOfFunction {
 // mark never outlives the read that made it.
 const unreadEvents = new WeakMap<StoredEvent, Unread>();
 
-/**
- * What an upcast threw on the event, for an event `readReadable`, or `load` of a process
- * instance's stream, handed out as stored, under its current name, rather than rejecting: whoever
- * takes it fails on it, on the way it fails on anything else, and anyone else passes it by.
- */
+// An event `readReadable`, or `load` of a process instance's stream, hands out as stored rather than
+// rejecting: whoever takes it fails on it the way it fails on anything else; anyone else passes by.
 export const unreadOf: UnreadOfFunction = (event) => unreadEvents.get(event);
 
 export interface ReadOrThrowFunction {
   (event: StoredEvent): void;
 }
 
-/**
- * Throws what an upcast threw on the event, if it did, before anything reads its payload.
- */
 export const readOrThrow: ReadOrThrowFunction = (event) => {
   const unread = unreadOf(event);
   if (unread !== undefined) throw unread.error;

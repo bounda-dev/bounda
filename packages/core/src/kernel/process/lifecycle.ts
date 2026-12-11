@@ -81,9 +81,10 @@ export interface ProcessInstance {
   readonly state: object;
   /**
    * Why the state is refused, which `carriedState` throws: the `ValidationError` of a state its
-   * schema refuses, or what the upcast of a state threw; `null` when the state is read.
+   * schema refuses, or what the upcast of a state threw, `unread` then, since `state` keeps a shape
+   * older than this code's; `null` when the state is read.
    */
-  readonly refused: { readonly error: unknown } | null;
+  readonly refused: { readonly error: unknown; readonly unread?: true } | null;
   readonly version: number;
   /**
    * The events whose handler already ran; the starting event only if it has a handler of its own.
