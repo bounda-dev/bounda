@@ -486,9 +486,11 @@ export const loadedState: LoadedStateFunction = (process, stored, instanceId) =>
   if (parsed.success) return { state: parsed.data as object, refused: null };
   return {
     state: stored,
-    refused: new ValidationError(
-      `Process ${process.name} loaded a state for ${instanceId} its schema refuses`,
-      issuesOf(parsed.error),
-    ),
+    refused: {
+      error: new ValidationError(
+        `Process ${process.name} loaded a state for ${instanceId} its schema refuses`,
+        issuesOf(parsed.error),
+      ),
+    },
   };
 };

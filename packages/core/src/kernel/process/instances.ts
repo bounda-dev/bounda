@@ -4,6 +4,7 @@ import { ConcurrencyError, NotFoundError } from "../../contracts/errors.ts";
 import { type StoredEvent, streamId } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import { RUNTIME_SCHEMA_VERSION } from "../../modules/bounda-events.ts";
+import { unreadOf } from "../aggregate/upcasting.ts";
 import { hidingRetained } from "../personal-data/event-store.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
@@ -83,9 +84,14 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
       renamedDeadlines: process.renamedDeadlines,
       events,
     });
+    // A state its upcast threw on is refused as one its schema refuses is: the instance is read,
+    // and only a step that hands its state on fails.
+    const unread = events.map(unreadOf).find((each) => each !== undefined);
     const instance: Viewed = {
       ...folded,
-      ...loadedState(process, folded.state, instanceId),
+      ...(unread === undefined
+        ? loadedState(process, folded.state, instanceId)
+        : { state: folded.state, refused: unread }),
       persons: opened,
       [VIEW]: view,
     };

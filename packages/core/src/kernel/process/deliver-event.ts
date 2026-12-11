@@ -7,6 +7,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { storedAggregateType } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { readOrThrow } from "../aggregate/upcasting.ts";
 import { causedBy } from "../shared/causation.ts";
 import type { ReactionOutcome } from "../shared/in-order.ts";
 import type { PendingRetries } from "../shared/pending-retries.ts";
@@ -131,6 +132,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
       }
     } else if (instance.status === "started" || followsUp(process, instance, event)) {
       if (handlerOf(process, event) !== undefined && !instance.handledEventIds.has(event.id)) {
+        readOrThrow(event);
         const state = await handlers.runEventHandler({
           process,
           event,

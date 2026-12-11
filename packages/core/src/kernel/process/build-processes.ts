@@ -16,6 +16,7 @@ import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { ProcessCorrelation, ProcessEntry } from "../../modules/process.ts";
 import type { AggregateEntry, Registry } from "../../modules/registry.ts";
 import type { AggregateRuntime, AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
+import { readOrThrow } from "../aggregate/upcasting.ts";
 import type { PersonalMarks } from "../personal-data/marks.ts";
 import { restrictionBasisOf } from "../policy/build-policies.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
@@ -461,6 +462,7 @@ const buildProcess = (
       if (correlator === undefined) {
         return event.aggregateType === aggregate ? event.aggregateId : null;
       }
+      readOrThrow(event);
       const instanceId: unknown = correlator(event);
       if (instanceId === null || (typeof instanceId === "string" && instanceId !== "")) {
         return instanceId;

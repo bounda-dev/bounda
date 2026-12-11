@@ -309,10 +309,12 @@ describe("carriedState", () => {
     expect(carriedState({ state, refused: null })).toBe(state);
   });
 
-  it("throws why the schema refused the state", () => {
+  it("throws why the state is refused", () => {
     const refused = new ValidationError("refused", []);
 
-    expect(() => carriedState({ state: { attempts: "two" }, refused })).toThrow(refused);
+    expect(() => carriedState({ state: { attempts: "two" }, refused: { error: refused } })).toThrow(
+      refused,
+    );
   });
 });
 

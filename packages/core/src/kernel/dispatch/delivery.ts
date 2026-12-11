@@ -3,7 +3,7 @@ import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts"
 import type { ErrorText } from "../../config/types.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
-import type { ReadableEvents, UnreadableEvent } from "../aggregate/upcasting.ts";
+import { type ReadableEvents, type UnreadableEvent, unreadOf } from "../aggregate/upcasting.ts";
 import { type ErrorFields, errorFields } from "../shared/error-fields.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
 
@@ -86,7 +86,7 @@ export class PartialBatchError extends Error {
 
 export interface DeliverArgs {
   /**
-   * Reads at most `batchSize` events, up to the first one this code cannot read.
+   * Reads at most `batchSize` events, up to the first one newer code wrote.
    */
   readonly read: (afterPosition: number) => Promise<ReadableEvents>;
   readonly batchSize: number;
@@ -244,6 +244,18 @@ export const createCheckpointedSubscriber: CreateCheckpointedSubscriberFunction 
     }
   };
 
+  const failedAt = (event: StoredEvent, error: unknown): Delivery => ({
+    outcome: "failed",
+    failure: {
+      position: event.position,
+      eventId: event.id,
+      eventType: event.type,
+      ...withoutStack(errorFields({ error, errorText })),
+    },
+    event,
+    error,
+  });
+
   const attempt = async (
     afterPosition: number,
     events: readonly StoredEvent[],
@@ -266,21 +278,11 @@ export const createCheckpointedSubscriber: CreateCheckpointedSubscriberFunction 
         error: cause,
       });
       if (done > 0) await salvage(afterPosition, events.slice(0, done), wait, span);
-      return {
-        outcome: "failed",
-        failure: {
-          position: failed.position,
-          eventId: failed.id,
-          eventType: failed.type,
-          ...withoutStack(errorFields({ error: cause, errorText })),
-        },
-        event: failed,
-        error: cause,
-      };
+      return failedAt(failed, cause);
     }
   };
 
-  // The subscriber stops before an event this code cannot read, whether or not it handles it: what
+  // The subscriber stops before an event newer code wrote, whether or not it handles it: what
   // reads it is the code that wrote it.
   const stopped = (afterPosition: number, { event, error }: UnreadableEvent): Delivery => {
     logger.warn("subscriber waits at an event this code cannot read", {
@@ -289,17 +291,26 @@ export const createCheckpointedSubscriber: CreateCheckpointedSubscriberFunction 
       failedPosition: event.position,
       error,
     });
-    return {
-      outcome: "failed",
-      failure: {
-        position: event.position,
-        eventId: event.id,
-        eventType: event.type,
-        ...withoutStack(errorFields({ error, errorText })),
-      },
-      event,
+    return failedAt(event, error);
+  };
+
+  // Policies and processes fail each reaction on its own, through the inbox and its letters, so
+  // an event an upcast threw on reaches their batch like any other, for each reaction that takes it
+  // to fail on. Any other subscriber that takes one fails on it before its batch reaches it.
+  const unreadTaken = (events: readonly StoredEvent[]): number =>
+    kind === "policy" || kind === "process"
+      ? -1
+      : events.findIndex((event) => unreadOf(event) !== undefined && (handles?.(event) ?? true));
+
+  const unread = (afterPosition: number, event: StoredEvent): Delivery => {
+    const error = unreadOf(event)?.error;
+    logger.error("subscriber failed; batch will be redelivered", {
+      subscriber: name,
+      afterPosition,
+      failedPosition: event.position,
       error,
-    };
+    });
+    return failedAt(event, error);
   };
 
   return {
@@ -309,12 +320,19 @@ export const createCheckpointedSubscriber: CreateCheckpointedSubscriberFunction 
     position,
     deliver: async ({ read, batchSize, wait }) => {
       const afterPosition = await position();
-      const { events, unreadable } = await read(afterPosition);
+      const batch = await read(afterPosition);
+      const taken = unreadTaken(batch.events);
+      const [at] = batch.events;
+      if (taken === 0 && at !== undefined) return unread(afterPosition, at);
+      // Cut before the event it fails on, the batch is never rested on: it moves the checkpoint
+      // up to that event.
+      const { events, unreadable } =
+        taken === -1 ? batch : { events: batch.events.slice(0, taken) };
       const [first] = events;
       if (first === undefined) {
         return unreadable === undefined ? { outcome: "idle" } : stopped(afterPosition, unreadable);
       }
-      if (unreadable === undefined && restsOn({ handles, events, batchSize })) {
+      if (taken === -1 && unreadable === undefined && restsOn({ handles, events, batchSize })) {
         return { outcome: "idle" };
       }
       return traced({

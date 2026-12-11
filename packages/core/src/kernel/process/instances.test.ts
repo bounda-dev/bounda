@@ -110,7 +110,7 @@ describe("createProcessInstances", () => {
     const refusing = { ...counted, stateSchema: z.object({ count: z.string().default("none") }) };
     const refused = await instances.load(refusing, "o-1");
     expect(refused.state).toEqual({ count: 2, removed: true });
-    expect(refused.refused?.message).toBe(
+    expect((refused.refused?.error as Error | undefined)?.message).toBe(
       "Process order.settlement loaded a state for o-1 its schema refuses",
     );
     expect(refused.version).toBe(1);
