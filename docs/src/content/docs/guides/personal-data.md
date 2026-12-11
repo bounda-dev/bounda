@@ -3958,10 +3958,10 @@ another tenant, keeping that tenant's entries apart and telling the same `storeI
 definition that opens another store depending on the tenant gives, so a tenant's entries in a
 store its definition no longer opens for it are [listed, pruned and applied again](#keeping-the-ledger-short)
 there; an entry's `appliedAgain`, on the record of an entry applied again by hand or on the copy of
-one [carried](#keeping-the-ledger-short) while it waits, is kept as appended, and
-`ledgerAppliedAgainOf` from `@bounda-dev/core/adapter` reads it back, `null` for one it
-cannot read, which must never be read as the entry it applied: a ledger in a database fails the
-read, or leaves the entry out; its `readMark` and `raiseMark` keep marks, numbers whose
+one [carried](#keeping-the-ledger-short) while it waits, is kept as appended, its `committed` when
+`true` included, and `ledgerAppliedAgainOf` from `@bounda-dev/core/adapter` reads it back, `null`
+for one it cannot read, which must never be read as the entry it applied: a ledger in a database
+fails the read, or leaves the entry out; its `readMark` and `raiseMark` keep marks, numbers whose
 highest only goes up, each value with the time the runtime raised it at, which the runtime uses to
 tell a copy [restored while the app was stopped](#restores), and its store from every other: it keeps every value with each time it
 was raised, highest first and each value at its earliest time first, until its `pruneMarks` removes
@@ -4126,7 +4126,10 @@ entry the rounds leave to apply later once it is `keepFor` old, whatever the app
 a round that leaves an entry half of `keepFor` old, or `keepFor` less `reconcileEvery` when that
 comes sooner, so the round after still finds it, copies it under its own time and a new id: an
 entry that names it in `appliedAgain`, which every reconciliation, the prunes and
-`bounda forget-ledger stranded` read as it, and `status().forgetLedger` counts once with it. Once
+`bounda forget-ledger stranded` read as it, and `status().forgetLedger` counts once with it. The
+copy is an intention, which tells no restore, and names in `appliedAgain` with `committed: true`
+an entry the ledger read committed, so a lift or an announcement of a lift the ledger read
+committed is still committed again from its copy once that entry is gone. Once
 the latest copy is that old, it copies that one again, so one stands for the entry until code that
 can apply it runs. `forgetLedgerCarryAge` from `@bounda-dev/core/adapter` gives that age, for a
 ledger that erases its entries on its own and wakes an app that sleeps by then. A round that fails

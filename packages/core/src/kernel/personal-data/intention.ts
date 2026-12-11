@@ -140,13 +140,13 @@ const commitsBeforeLift = (entry: ForgetLedgerEntry): entry is ChangeBeforeLift 
     entry.committed !== false);
 
 // When a lift commits the change among those it commits first. A restriction calls off the lifts
-// announced it finds standing: one its `own` entry reads committed names those it called off, and
-// commits before the lifts announced so it calls off no other. One asked alone, or known by a copy
-// carried of it, which does not say, commits after them, as at the end of a reconciliation's
-// pass: its commit may have called off any of them.
-const turnOf = ({ committed, restriction }: ChangeBeforeLift, own: boolean): number => {
+// announced it finds standing: one read committed, by its own entry or by one standing for it that
+// `says` so, names those it called off, and commits before the lifts announced so it calls off no
+// other. One asked alone, or known by an entry that does not say, commits after them, as at the end
+// of a reconciliation's pass: its commit may have called off any of them.
+const turnOf = ({ committed, restriction }: ChangeBeforeLift, says: boolean): number => {
   if (restriction.type !== PROCESSING_RESTRICTED_EVENT) return 1;
-  return own && committed !== false ? 0 : 2;
+  return says && committed !== false ? 0 : 2;
 };
 
 // What the ledger keeps a forgetting asked for: the categories of the keys in force it names by
@@ -262,11 +262,12 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
             // A copy carried of one, or the record of one applied by hand, stands for it.
             const entry = appliedEntryOf(read);
             if (entry.personId !== personId || !commitsBeforeLift(entry)) continue;
-            // The entry itself over a copy of it: only it says whether its commit was read, and
-            // what that named.
+            // The entry itself over one standing for it: it says whether its commit was read, and
+            // what that named, which one standing for it says only when it names it read committed.
             const own = read.appliedAgain === undefined;
             if (own || !asked.has(entry.eventId)) {
-              asked.set(entry.eventId, { change: entry, turn: turnOf(entry, own) });
+              const says = own || read.appliedAgain?.committed === true;
+              asked.set(entry.eventId, { change: entry, turn: turnOf(entry, says) });
             }
           }
           if (page.length < ASKED_PAGE) {

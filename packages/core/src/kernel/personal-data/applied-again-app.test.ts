@@ -235,22 +235,28 @@ describe("applying a forget ledger's entries again by hand", () => {
     expect(records).toHaveLength(4);
     expect(records).toEqual(
       expect.arrayContaining(
-        [
-          { ...forgetting("c-1", "e-forget"), committed: undefined },
-          restricting("c-2", "e-restrict"),
-          redacting,
-          // Named by the id what tells the disclosure apart gives it.
-          {
-            ...disclosing("c-2"),
-            eventId: disclosureEntryId({ person: "c-2", ...DISCLOSURE }),
-            committed: false,
-          },
-        ].map(({ eventId, forgottenAt, committed, ...applied }) =>
+        (
+          [
+            // Each with whether the ledger read it committed, which its record names.
+            [{ ...forgetting("c-1", "e-forget"), committed: undefined }, true],
+            [restricting("c-2", "e-restrict"), false],
+            [redacting, true],
+            // Named by the id what tells the disclosure apart gives it.
+            [
+              {
+                ...disclosing("c-2"),
+                eventId: disclosureEntryId({ person: "c-2", ...DISCLOSURE }),
+                committed: false,
+              },
+              false,
+            ],
+          ] as const
+        ).map(([{ eventId, forgottenAt, committed, ...applied }, read]) =>
           expect.objectContaining({
             ...applied,
             eventId: expect.not.stringMatching(eventId),
             forgottenAt: START.toISOString(),
-            appliedAgain: { eventId, forgottenAt },
+            appliedAgain: { eventId, forgottenAt, ...(read ? { committed: true } : {}) },
             ...(committed === false ? { committed } : {}),
           }),
         ),
@@ -304,7 +310,7 @@ describe("applying a forget ledger's entries again by hand", () => {
         ["e-forget", "e-restrict"].map((eventId) => ({
           eventId: expect.any(String),
           committed: false,
-          appliedAgain: { eventId, forgottenAt: LOST.toISOString() },
+          appliedAgain: { eventId, forgottenAt: LOST.toISOString(), committed: true },
         })),
       ),
     );

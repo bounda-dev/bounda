@@ -3,12 +3,22 @@ import { PARTIAL_ADEQUACY } from "../../modules/recipient.ts";
 import { forgottenReasonOf, ledgerAppliedAgainOf, ledgerDisclosureOf } from "./forget-ledger.ts";
 
 describe("ledgerAppliedAgainOf", () => {
-  it("reads back the id and time of the entry a record applied, and nothing else", () => {
+  it("reads back the id and time of the entry a record applied, whether it was read committed, and nothing else", () => {
     const at = "2026-01-01T00:00:00.000Z";
     expect(ledgerAppliedAgainOf({ eventId: "e-1", forgottenAt: at, extra: 1 })).toStrictEqual({
       eventId: "e-1",
       forgottenAt: at,
     });
+    expect(
+      ledgerAppliedAgainOf({ eventId: "e-1", forgottenAt: at, committed: true }),
+    ).toStrictEqual({ eventId: "e-1", forgottenAt: at, committed: true });
+    // Anything but `true` says nothing of it, as an entry written before it was kept.
+    for (const committed of [false, "true", 1, null]) {
+      expect(ledgerAppliedAgainOf({ eventId: "e-1", forgottenAt: at, committed })).toStrictEqual({
+        eventId: "e-1",
+        forgottenAt: at,
+      });
+    }
     for (const stored of [
       null,
       undefined,

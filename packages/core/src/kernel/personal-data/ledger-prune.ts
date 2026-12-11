@@ -318,9 +318,9 @@ const leftAsIs = async (
   const entry = appliedEntryOf(listed);
   if (await heldEntry(storage, entry, rules.portOf)) return true;
   if (entry.disclosure === undefined) {
-    if (entry.committed !== false) {
-      // A record of a hand application tells a restore by when it was made, as the
-      // reconciliation reads it, not by the time of the entry it applied.
+    // A record of a hand application tells a restore by its own commit and when it was made, as
+    // the reconciliation reads it, not by those of the entry it applied.
+    if (listed.committed !== false) {
       if (Date.parse(listed.forgottenAt) > (await covered())) return false;
     } else if (entry.reached !== undefined && standsShortOf(await stand(), entry.reached)) {
       return false;

@@ -102,7 +102,7 @@ const lines = (...entries: readonly unknown[]): string =>
 const parsed = (text: string) => parseLedgerEntries(text).map(({ entry }) => entry);
 
 const NOT_AN_ENTRY =
-  'line 2 is not a forget ledger\'s entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt"';
+  'line 2 is not a forget ledger\'s entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true';
 
 const NOT_ONE_KIND =
   'line 2 records at most one of a "restriction", a "redaction" and a "disclosure", each as a forget ledger keeps it';
@@ -144,6 +144,14 @@ describe("parseLedgerEntries", () => {
         disclosure: { ...disclosure, transfer: { ...scc, regime: "CA" } },
       },
       { ...base, eventId: "e-8", appliedAgain: { eventId: "e-0", forgottenAt: AT } },
+      // A copy carried of an entry the ledger read committed, which says so.
+      {
+        ...base,
+        eventId: "e-9",
+        restriction: lifted,
+        committed: false,
+        appliedAgain: { eventId: "e-0", forgottenAt: AT, committed: true },
+      },
     ];
     expect(parseLedgerEntries(`\n${lines(...entries)}\n\n`)).toStrictEqual(
       entries.map((entry, index) => ({ line: index + 2, tenant: "acme", entry })),
@@ -177,10 +185,15 @@ describe("parseLedgerEntries", () => {
   });
 
   it("reads back each line bounda forget-ledger stranded prints, with whose entry it is", () => {
-    const entry = { ...base, appliedAgain: { eventId: "e-0", forgottenAt: AT } };
-    expect(parseLedgerEntries(formatLedgerLine("globex", entry))).toStrictEqual([
-      { line: 1, tenant: "globex", entry },
-    ]);
+    for (const appliedAgain of [
+      { eventId: "e-0", forgottenAt: AT },
+      { eventId: "e-0", forgottenAt: AT, committed: true as const },
+    ]) {
+      const entry = { ...base, appliedAgain };
+      expect(parseLedgerEntries(formatLedgerLine("globex", entry))).toStrictEqual([
+        { line: 1, tenant: "globex", entry },
+      ]);
+    }
   });
 
   it("leaves out what is not an entry's", () => {
@@ -227,6 +240,8 @@ describe("parseLedgerEntries", () => {
       { ...base, appliedAgain: { eventId: "", forgottenAt: AT } },
       { ...base, appliedAgain: { eventId: "e-0", forgottenAt: "yesterday" } },
       { ...base, appliedAgain: { forgottenAt: AT } },
+      { ...base, appliedAgain: { eventId: "e-0", forgottenAt: AT, committed: false } },
+      { ...base, appliedAgain: { eventId: "e-0", forgottenAt: AT, committed: "true" } },
     ]) {
       expect(() => parseLedgerEntries(lines(base, entry))).toThrow(NOT_AN_ENTRY);
     }

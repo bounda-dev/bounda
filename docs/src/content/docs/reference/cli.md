@@ -1167,7 +1167,8 @@ bounda forget-ledger apply --tenant acme --from stranded.jsonl --actor ops-ana
 ```
 
 `bounda forget-ledger stranded` prints, one line of JSON each, the entry as a forget ledger keeps
-it with the tenant whose it is, `{"tenant":"acme","personId":…,"eventId":…,…}`, its events named by
+it with the tenant whose it is, `{"tenant":"acme","personId":…,"eventId":…,…}`, an `appliedAgain`
+with its `committed` when the ledger read the entry it names committed, its events named by
 the types they have now, one recorded before a type was
 [renamed](/guides/changing-events/#renaming-an-event-type) included, every entry of the
 tenant its database lacks, that something would still apply, decided as the reconciliation decides

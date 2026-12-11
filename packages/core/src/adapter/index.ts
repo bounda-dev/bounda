@@ -104,6 +104,7 @@ export type {
   ByLandingFunction,
   CreateForgetLedgerArgs,
   ForgetLedger,
+  ForgetLedgerAppliedAgain,
   ForgetLedgerEntry,
   ForgetLedgerLanding,
   ForgetLedgerMark,

@@ -694,6 +694,57 @@ describe("the changes of a person's restrictions the ledger holds for a lift to 
     expect(await intentions.asked("c-1")).toEqual([announced, restriction]);
   });
 
+  // A copy carried of the entry given, an intention, which names it read committed when it was.
+  const carriedOf = (
+    { committed, ...entry }: ForgetLedgerEntry,
+    eventId: string,
+  ): ForgetLedgerEntry => ({
+    ...entry,
+    eventId,
+    forgottenAt: "2026-03-02T00:00:00.000Z",
+    committed: false,
+    appliedAgain: {
+      eventId: entry.eventId,
+      forgottenAt: entry.forgottenAt,
+      ...(committed === false ? {} : { committed: true }),
+    },
+  });
+  const announcedOf = (eventId: string): ForgetLedgerEntry => {
+    const { committed: _, ...announced } = asked("c-1", eventId);
+    return {
+      ...announced,
+      restriction: {
+        type: PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+        payload: {
+          personId: "c-1",
+          grounds: ["legal-claims"],
+          categories: null,
+          lifts: [],
+          replaces: [],
+          liftsAt: "2026-03-08T00:00:00.000Z",
+        },
+      },
+    };
+  };
+
+  it("hold first, as read committed, a restriction known by a copy carried of it that names it read committed", async () => {
+    const { committed: _, ...restriction } = asked("c-1", "e-1");
+    const { intentions } = await setUp({
+      ledger: holding([carriedOf(restriction, "again-1"), announcedOf("e-2")]).ledger,
+    });
+    expect(await intentions.asked("c-1")).toEqual([restriction, announcedOf("e-2")]);
+  });
+
+  it("hold a lift announced known by a copy carried of it that names it read committed, and none known by one carried of it as an intention", async () => {
+    const { intentions } = await setUp({
+      ledger: holding([
+        carriedOf(announcedOf("e-1"), "again-1"),
+        carriedOf({ ...announcedOf("e-2"), committed: false }, "again-2"),
+      ]).ledger,
+    });
+    expect(await intentions.asked("c-1")).toEqual([announcedOf("e-1")]);
+  });
+
   it("reject with ForgetLedgerUnavailableError when the ledger cannot be read, and with the fence's error when its fence refuses", async () => {
     const failing = (error: Error) =>
       setUp({

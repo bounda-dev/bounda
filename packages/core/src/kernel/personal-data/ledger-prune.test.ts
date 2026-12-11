@@ -859,6 +859,19 @@ describe("pruning intentions nothing applies, with no app running", () => {
     }
   });
 
+  it("removes a copy carried of a commit the database lacks that nothing applies, which tells no restore however late, and keeps it while something applies", async () => {
+    const copy = {
+      appliedAgain: { eventId: "e-0", forgottenAt: at(10), committed: true as const },
+    };
+    // Counted before the copy was made, after the commit it names.
+    for (const [args, expected] of [
+      [{ covered: Date.parse(at(4)) }, REMOVED],
+      [{ covered: Date.parse(at(4)), keys: [key("f-1")] }, KEPT],
+    ] as const) {
+      expect(await pruneIntention(copy, args)).toEqual(expected);
+    }
+  });
+
   it("removes a retention's intention whose keys the retention would not forget now, as the app's retention reads them", async () => {
     const idle = (days: number) => ({
       ...key("f-1", "contact"),
