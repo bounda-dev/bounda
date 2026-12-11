@@ -40,6 +40,7 @@ const orderPayment: ProcessRuntime = {
   ports: {},
   restricted: null,
   instanceOf: (event) => event.aggregateId,
+  readsToRoute: () => false,
 };
 
 const registry: Registry = {

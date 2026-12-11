@@ -399,6 +399,7 @@ describe("deadlineContext", () => {
     ports: {},
     restricted: null,
     instanceOf: (event) => event.aggregateId,
+    readsToRoute: () => false,
   };
 
   it("puts a deadline under the event that set it at its moment, and under the instance when none did", () => {

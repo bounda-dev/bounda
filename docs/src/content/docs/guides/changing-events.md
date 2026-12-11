@@ -181,6 +181,9 @@ A database written before the catalogue has it filled from its events when it mi
   - A policy or a process that takes it retries it and dead-letters it as when its handler
     throws, and carries on with its other events. An instance whose state cannot be read fails
     its next step so, and parks what comes for it after; the other instances carry on.
+  - An event a process finds its instance by reading, through `correlate` or the id field, cannot
+    tell it which instance to fail: the processes stop before it, as a projection does, until
+    code whose upcaster reads it runs, and then take it in order.
   - Retrying the dead letter once code whose upcaster reads it runs goes through.
 
 An event of a type its aggregate [retired](#retiring-an-event-type) is read as stored, in whatever

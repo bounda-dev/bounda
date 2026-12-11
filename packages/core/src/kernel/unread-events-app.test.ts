@@ -62,10 +62,32 @@ const note = (reaction: string) => ({
   },
 });
 
+// The process `invoicing` routes `OrderPaid` to its instance with `correlate`, which reads the event.
+const invoicing = {
+  module: {
+    config: ({
+      events,
+    }: {
+      events: { order: Record<"OrderPlaced" | "OrderArchived", string> };
+    }) => ({
+      startedBy: [events.order.OrderPlaced],
+      completedBy: [events.order.OrderArchived],
+      timeout: "48h",
+    }),
+    correlate: ({
+      from,
+    }: {
+      from: { order: Record<"OrderPaid", (correlate: (event: StoredEvent) => string) => unknown> };
+    }) => [from.order.OrderPaid((event) => event.aggregateId)],
+  },
+  handlers: { order: { orderPaid: note("invoicing") } },
+};
+
 // The order app: `payments` and the policy `noteOnOrderPaid` take `OrderPaid`, `placements` and
-// `noteOnOrderPlaced` only `OrderPlaced`, and the process `fulfilment` both. Without an upcast,
-// as the code that wrote `OrderPaid` in its first schema version; with one, as the code after it.
-const registryOf = (upcast?: Upcast) =>
+// `noteOnOrderPlaced` only `OrderPlaced`, and the process `fulfilment` both, as `invoicing` does
+// when `correlated`. Without an upcast, as the code that wrote `OrderPaid` in its first schema
+// version; with one, as the code after it.
+const registryOf = (upcast?: Upcast, correlated = false) =>
   stamped({
     aggregates: {
       order: {
@@ -90,6 +112,7 @@ const registryOf = (upcast?: Upcast) =>
             },
             handlers: { order: { orderPaid: note("fulfilment") } },
           },
+          ...(correlated ? { invoicing } : {}),
         },
       },
     },
@@ -145,10 +168,10 @@ const onFile = (): Store => {
   };
 };
 
-const deploy = async (store: Store, upcast?: Upcast, now?: Date) => {
+const deploy = async (store: Store, upcast?: Upcast, now?: Date, correlated = false) => {
   const adapter = store.open();
   const deployed = await createTestApp({
-    registry: registryOf(upcast),
+    registry: registryOf(upcast, correlated),
     adapter,
     ports,
     ...(now === undefined ? {} : { now }),
@@ -309,6 +332,54 @@ describe.each([
       "retried",
       "retried",
     ]);
+    expect((await app.getLag()).maxLag).toBe(0);
+  });
+
+  it("holds the processes at it, giving up nothing, when a process finds its instance by reading it, and goes through them in order once code whose upcast reads it runs", async () => {
+    const store = storeOf();
+    const paid = await paidBefore(store);
+    const broken = await deploy(
+      store,
+      unreadFor(() => new Error(UNREAD)),
+      undefined,
+      true,
+    );
+
+    await broken.app.runUntilIdle();
+    await place(broken.app, "o-3");
+    await pay(broken.app, "o-3");
+    await broken.app.runUntilIdle();
+
+    // No process is handed it, nor anything after it; the policies go on.
+    expect([...handled].sort()).toEqual([
+      "paid o-2",
+      "paid o-3",
+      "placed o-1",
+      "placed o-2",
+      "placed o-3",
+    ]);
+    expect(await broken.app.deadLetters.list()).toMatchObject([
+      { kind: "policy", handler: "order.noteOnOrderPaid", eventId: paid },
+    ]);
+    const { subscribers } = await broken.app.getLag();
+    expect(lagOf(subscribers, "processes")).toMatchObject({
+      failing: { position: 3, eventId: paid, eventType: "OrderPaid", errorName: "Error" },
+    });
+    expect(await broken.app.subscriberFailures.get("processes")).toMatchObject({
+      eventId: paid,
+      errorMessage: UNREAD,
+    });
+    await broken.app.stop();
+    handled.length = 0;
+
+    const { app } = await deploy(store, (payload) => payload, broken.clock.now(), true);
+    await app.runUntilIdle();
+
+    for (const process of ["fulfilment", "invoicing"]) {
+      expect(handled.filter((each) => each.startsWith(process))).toEqual(
+        ["o-1", "o-2", "o-3"].map((orderId) => `${process} ${orderId}`),
+      );
+    }
     expect((await app.getLag()).maxLag).toBe(0);
   });
 

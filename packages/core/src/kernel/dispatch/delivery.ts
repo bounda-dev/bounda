@@ -32,6 +32,11 @@ export interface Subscriber {
    */
   readonly handles?: (event: StoredEvent) => boolean;
   /**
+   * Whether a policy or process subscriber reads the event to know where it goes: an event an
+   * upcast threw on that it reads stops it, as it stops any other subscriber that takes it.
+   */
+  readonly readsToRoute?: (event: StoredEvent) => boolean;
+  /**
    * `span` is the batch's `bounda.subscriber` span.
    */
   process(events: readonly StoredEvent[], span: Span): Promise<number>;
@@ -161,6 +166,7 @@ export interface CreateCheckpointedSubscriberArgs<Claim extends CheckpointClaim>
   readonly claim: ClaimFunction<Claim>;
   readonly process: (events: readonly StoredEvent[], claim: Claim, span: Span) => Promise<number>;
   readonly handles?: (event: StoredEvent) => boolean;
+  readonly readsToRoute?: (event: StoredEvent) => boolean;
   readonly logger: Logger;
   readonly errorText: ErrorText;
   readonly tracer: TracerFunction;
@@ -193,6 +199,7 @@ export const createCheckpointedSubscriber: CreateCheckpointedSubscriberFunction 
   claim,
   process,
   handles,
+  readsToRoute,
   logger,
   errorText,
   tracer,
@@ -296,11 +303,14 @@ export const createCheckpointedSubscriber: CreateCheckpointedSubscriberFunction 
 
   // Policies and processes fail each reaction on its own, through the inbox and its letters, so
   // an event an upcast threw on reaches their batch like any other, for each reaction that takes it
-  // to fail on. Any other subscriber that takes one fails on it before its batch reaches it.
-  const unreadTaken = (events: readonly StoredEvent[]): number =>
+  // to fail on, unless they read it to know where it goes: that, as any other subscriber that takes
+  // one, fails on it before its batch reaches it, so nothing of it is lost or overtaken.
+  const stopsAt = (event: StoredEvent): boolean =>
     kind === "policy" || kind === "process"
-      ? -1
-      : events.findIndex((event) => unreadOf(event) !== undefined && (handles?.(event) ?? true));
+      ? (readsToRoute?.(event) ?? false)
+      : (handles?.(event) ?? true);
+  const unreadTaken = (events: readonly StoredEvent[]): number =>
+    events.findIndex((event) => unreadOf(event) !== undefined && stopsAt(event));
 
   const unread = (afterPosition: number, event: StoredEvent): Delivery => {
     const error = unreadOf(event)?.error;
@@ -399,6 +409,7 @@ export const checkpointedByStore: CheckpointedByStoreFunction = ({
     }),
     process: (events, _claim, span) => subscriber.process(events, span),
     ...(subscriber.handles === undefined ? {} : { handles: subscriber.handles }),
+    ...(subscriber.readsToRoute === undefined ? {} : { readsToRoute: subscriber.readsToRoute }),
     logger,
     errorText,
     tracer,

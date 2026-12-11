@@ -35,6 +35,7 @@ const process: ProcessRuntime = {
   ports: {},
   restricted: null,
   instanceOf: (event) => event.aggregateId,
+  readsToRoute: () => false,
 };
 
 const context = { correlationId: "c", causationId: "c", depth: 0 };

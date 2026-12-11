@@ -78,6 +78,10 @@ export interface ProcessRuntime extends ProcessLineage {
    * but a non-empty string or `null`.
    */
   instanceOf(event: StoredEvent): string | null;
+  /**
+   * Whether `instanceOf` reads the event, as `correlate` and the id field do.
+   */
+  readsToRoute(event: StoredEvent): boolean;
 }
 
 /**
@@ -456,6 +460,8 @@ const buildProcess = (
     renamedDeadlines: compileRenamedDeadlines(path, entry, deadlineFields),
     ports: aggregates.byName[aggregate]?.ports ?? {},
     restricted: restrictionBasisOf(path, entry.module.restricted),
+    readsToRoute: (event) =>
+      correlate[qualifiedEventType(event.aggregateType, event.type)] !== undefined,
     instanceOf: (event) => {
       const qualified = qualifiedEventType(event.aggregateType, event.type);
       const correlator = correlate[qualified];

@@ -85,8 +85,11 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
       events,
     });
     // A state its upcast threw on is refused as one its schema refuses is: the instance is read,
-    // and only a step that hands its state on fails.
-    const unread = events.map(unreadOf).find((each) => each !== undefined);
+    // and only a step that hands its state on fails. Only the state it carries last counts.
+    const carrier = events.findLast(
+      (event) => (event.payload as { readonly state?: object }).state !== undefined,
+    );
+    const unread = carrier === undefined ? undefined : unreadOf(carrier);
     const instance: Viewed = {
       ...folded,
       ...(unread === undefined

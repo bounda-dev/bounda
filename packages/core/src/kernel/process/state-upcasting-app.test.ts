@@ -404,6 +404,31 @@ describe.each([
     ]);
   });
 
+  it("reads the instance by the state it carries last, when only a state it carried before is one its upcast cannot read", async () => {
+    const store = storeOf();
+    const before = await deploy(store, first);
+    await send(before.app, "placeOrder");
+    await before.app.stop();
+    const middle = await deploy(store, second());
+    await send(middle.app, "payOrder");
+    await middle.app.stop();
+    seen.length = 0;
+    const { app } = await deploy(
+      store,
+      second({
+        stateUpcasts: [...(unreadFor("o-1").stateUpcasts ?? []), (state: SecondState) => state],
+      }),
+      middle.clock.now(),
+    );
+
+    await send(app, "payOrder");
+
+    expect(seen).toEqual([
+      { step: "paid", state: { total: 6, currency: "EUR", reminder: REMINDER_AT } },
+    ]);
+    expect(await app.deadLetters.list()).toEqual([]);
+  });
+
   it("fails on its own the instance whose state its upcast cannot read: the others step on, a new one starts, and what comes for it after parks", async () => {
     const store = storeOf();
     const before = await deploy(store, first);
