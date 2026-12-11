@@ -223,19 +223,24 @@ Some rules need the modules themselves, so the app checks them when it is create
   text and has none of them, and a payload or a state that holds text out of a mark's reach, which
   `rebuildReadModel` refuses too;
 - an upcaster that throws once a field marked personal, by its event's `payload` or by marks the
-  store recorded for any name of the event, is `null`, alone or with the others, as forgetting the
-  person or redacting the field leaves it, where it reads any other value of the field:
-  `customer.EmailGiven: its upcaster from version 1 throws when "email" is null in an event stored
-  in version 1`; and a state's upcaster so, for a field its process's `state` marks personal or one
-  it carries into such a field, under the name the stored state holds it by: `the state of the
-  process order.orderPayment: its upcaster from version 1 throws when "email" is null in a state
-  stored in version 1`. Make it read `null` there, as `consent ? (email?.toLowerCase() ?? null) : null`
-  does. `rebuildReadModel` and the forget ledger's prune refuse it too. The start tries each
-  upcaster on values that take any read, and one that throws on those, as one that checks it reads
-  a string does, on plain text, then on a plain number. One that throws on all of them, as one
-  that checks the form of an email does, is not judged: once the person is forgotten every read of
-  its events fails, and a [redaction](/guides/personal-data/#correcting-a-persons-data) meets them
-  with a refusal of its own;
+  store recorded for any name of the event, is `null`, alone or with any others that forgetting
+  the person or some of their categories, or redacting some fields, leaves `null` with it, where it
+  reads any other value of the field: `customer.EmailGiven: its upcaster from version 1 throws when
+  "email" is null in an event stored in version 1`; and a state's upcaster so, for a field its
+  process's `state` marks personal, or marks the store recorded for the state did, or one it
+  carries into a field the `state` marks, under the name the stored state holds it by: `the state
+  of the process order.orderPayment: its upcaster from version 1 throws when "email" is null in a
+  state stored in version 1`. Make it read `null` there, as
+  `consent ? (email?.toLowerCase() ?? null) : null` does. `rebuildReadModel` and the forget
+  ledger's prune refuse it too. The start tries each upcaster with every set of those fields
+  `null`; past eight in one event or state, with each alone, all of them, and those of every set of
+  whole categories, or of each category alone past eight categories, so a redaction of some fields
+  can leave a set it never tried. It tries it on values that take any read, and one that throws on
+  those, as one that checks it reads a string does, on plain text, then on a plain number. One
+  that throws on all of them, as one that checks the form of an email does, is not judged: once
+  the person is forgotten every read of its events fails, and a
+  [redaction](/guides/personal-data/#correcting-a-persons-data) meets them with a refusal of its
+  own;
 - a `deadline()` field without its `at-` file, and an `at-` file without its field; the name
   `timeout` is reserved for the process's lifetime;
 - a command's upcast module whose `upcasts` is not a non-empty array of functions, that exports

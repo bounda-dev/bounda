@@ -1,7 +1,8 @@
 import { codePointOrder } from "../../adapter/sql/order.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Upcast, UpcastContext } from "../../modules/upcast.ts";
-import { PROCESS_STATE_EVENTS } from "../process/lifecycle.ts";
+import { fieldCategory, type PersonalMarks } from "../personal-data/marks.ts";
+import { PROCESS_STATE_EVENTS, processAggregateType } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { everyAggregate, everyProcessState } from "./build-aggregates.ts";
 import type { AggregateRuntime, AggregatesRuntime, EventRuntime, ShapeRuntime } from "./runtime.ts";
@@ -188,24 +189,62 @@ export const probeContext: ProbeContextFunction = (stored, strays) => {
 
 type Nulling = (nulled: readonly string[]) => number | undefined;
 
+// Past this many fields that may hold a personal value, or past as many categories of them, the
+// sets of them forgetting and redacting can leave `null` are too many to try each.
+export const EVERY_UNION_UP_TO = 8;
+
+// Fewest fields first, then in code-point order.
+const fewestFirst = (a: readonly string[], b: readonly string[]): number =>
+  a.length - b.length || codePointOrder(a.join("\0"), b.join("\0"));
+
+// Every union of some of `units`.
+const unionsOf = (units: readonly (readonly string[])[]): readonly (readonly string[])[] =>
+  Array.from({ length: 2 ** units.length - 1 }, (_, index) =>
+    [...new Set(units.flatMap((unit, at) => (((index + 1) >> at) & 1 ? unit : [])))].sort(
+      codePointOrder,
+    ),
+  );
+
+// The sets of the candidates a probe nulls, fewest first, as forgetting the person or some of
+// their categories, or redacting some fields, leaves them: every one, or, past
+// `EVERY_UNION_UP_TO` candidates, each alone, every union of whole categories and all of them.
+const nullingsOf = (
+  candidates: readonly string[],
+  categories: readonly (readonly string[])[],
+): readonly (readonly string[])[] => {
+  const units =
+    candidates.length <= EVERY_UNION_UP_TO ? candidates.map((field) => [field]) : categories;
+  const sets = [
+    ...candidates.map((field) => [field]),
+    ...(units.length <= EVERY_UNION_UP_TO ? unionsOf(units) : units),
+    candidates,
+  ];
+  return [...new Map(sets.map((set) => [JSON.stringify(set), set])).values()].sort(fewestFirst);
+};
+
 // What the probed fields hold, tried in turn until the upcasts read them: a probe, then, for an
 // upcast that throws on one, as one that checks what it reads does, plain text, then a plain number.
 const HELD: readonly ((field: string) => unknown)[] = [probeValue, () => "1", () => 1];
 
-// Where the upcasts throw on every candidate alone, those; where they throw on none alone but on
-// all of them, the fewest they still throw on.
-const throwsOf = (candidates: readonly string[], threw: Nulling): readonly Throw[] => {
-  const alone = candidates.flatMap((field) => {
-    const step = threw([field]);
-    return step === undefined ? [] : [{ fields: [field], step }];
-  });
-  if (alone.length > 0 || threw(candidates) === undefined) return alone;
-  let fields = candidates;
-  for (const field of candidates) {
-    const without = fields.filter((other) => other !== field);
-    if (threw(without) !== undefined) fields = without;
+// Each set `nullingsOf` gives that the upcasts throw on and that holds none found before it, as
+// the fewest of its fields they still throw on.
+const throwsOf = (
+  candidates: readonly string[],
+  categories: readonly (readonly string[])[],
+  threw: Nulling,
+): readonly Throw[] => {
+  const found: Throw[] = [];
+  for (const nulled of nullingsOf(candidates, categories)) {
+    if (found.some(({ fields }) => fields.every((field) => nulled.includes(field)))) continue;
+    if (threw(nulled) === undefined) continue;
+    let fields = nulled;
+    for (const field of nulled) {
+      const without = fields.filter((other) => other !== field);
+      if (threw(without) !== undefined) fields = without;
+    }
+    found.push({ fields, step: threw(fields) as number });
   }
-  return [{ fields, step: threw(fields) as number }];
+  return found;
 };
 
 // Every upcast that throws once fields of a probe read `null` but not before, each as the probes
@@ -214,6 +253,7 @@ const throwsOf = (candidates: readonly string[], threw: Nulling): readonly Throw
 const nullReadsIn = (
   upcasts: readonly Upcast<never, unknown>[],
   names: readonly string[],
+  categories: readonly (readonly string[])[],
   candidatesAt: (from: number, context: UpcastContext) => readonly string[],
 ): readonly NullRead[] => {
   const found = new Map<string, NullRead>();
@@ -234,7 +274,7 @@ const nullReadsIn = (
             }).threw,
       ).find((nulling) => nulling([]) === undefined);
       if (threw === undefined) continue;
-      for (const { fields, step } of throwsOf(candidates, threw)) {
+      for (const { fields, step } of throwsOf(candidates, categories, threw)) {
         const key = JSON.stringify([fields, step]);
         if (!found.has(key)) found.set(key, { stored, from, fields, step });
       }
@@ -252,27 +292,54 @@ const leavesOf = (value: unknown, seen = new Set<object>()): readonly unknown[] 
   return Object.values(value).flatMap((each) => leavesOf(each, seen));
 };
 
-// The fields of a state stored in version `from` that may hold a personal value: those `marked`
-// now, and those the probe tells the upcasts carry into one of them, as a renamed field. No store
-// records what earlier code marked of a state, so these stand for it.
+// The fields of a state stored in version `from` that may hold a personal value: those `marked`,
+// and those the probe tells the upcasts carry into one its `state` marks `now`, as a renamed
+// field no set the store recorded may name.
 const stateCandidatesAt = (
   upcasts: readonly Upcast<never, unknown>[],
+  now: readonly string[],
   marked: readonly string[],
   from: number,
   context: UpcastContext,
 ): readonly string[] => {
-  const { shape } = probeUpcasts({ upcasts, from, context, fields: marked, nulled: new Set() });
-  if (!isRecord(shape)) return marked;
-  const carried = marked.flatMap((field) =>
-    leavesOf(shape[field]).flatMap((leaf) => {
-      const origin = probedFrom(leaf);
-      return origin === null ? [] : [origin];
-    }),
-  );
+  const { shape } = probeUpcasts({ upcasts, from, context, fields: now, nulled: new Set() });
+  const carried = isRecord(shape)
+    ? now.flatMap((field) =>
+        leavesOf(shape[field]).flatMap((leaf) => {
+          const origin = probedFrom(leaf);
+          return origin === null ? [] : [origin];
+        }),
+      )
+    : [];
   return [...new Set([...marked, ...carried])].sort(codePointOrder);
 };
 
-// By the runtime of what was probed, which a start builds once, and the fields probed.
+interface Marked {
+  readonly fields: readonly string[];
+  // The fields of each category, by its name.
+  readonly categories: readonly (readonly string[])[];
+}
+
+// What `sets` mark, each list in code-point order.
+const markedBy = (sets: readonly (PersonalMarks | null)[]): Marked => {
+  const byCategory = new Map<string, Set<string>>();
+  for (const set of sets) {
+    if (set === null) continue;
+    for (const field of set.fields) {
+      const category = fieldCategory(set, field);
+      byCategory.set(category, (byCategory.get(category) ?? new Set()).add(field));
+    }
+  }
+  const sorted = (fields: Iterable<string>) => [...new Set(fields)].sort(codePointOrder);
+  return {
+    fields: sorted([...byCategory.values()].flatMap((fields) => [...fields])),
+    categories: [...byCategory]
+      .sort(([a], [b]) => codePointOrder(a, b))
+      .map(([, fields]) => sorted(fields)),
+  };
+};
+
+// By the runtime of what was probed, which a start builds once, and what was marked of it.
 const probed = new WeakMap<ShapeRuntime, Map<string, readonly NullRead[]>>();
 
 const memoized = (
@@ -292,26 +359,27 @@ const memoized = (
 const eventNullReads = (
   aggregate: AggregateRuntime,
   event: EventRuntime,
-  candidates: readonly string[],
+  marked: Marked,
 ): readonly NullRead[] =>
-  memoized(event, JSON.stringify(candidates), () =>
+  memoized(event, JSON.stringify(marked), () =>
     nullReadsIn(
       event.upcasts,
       [...aggregate.lineage.entries()]
         .filter(([, lineage]) => lineage.type === event.type)
         .map(([name]) => name)
         .sort(codePointOrder),
-      () => candidates,
+      marked.categories,
+      () => marked.fields,
     ),
   );
 
 // A state's upcasts are told the lifecycle event that carries it.
 const STATE_NAMES = [...PROCESS_STATE_EVENTS].sort(codePointOrder);
 
-const stateNullReads = (state: ShapeRuntime, marked: readonly string[]): readonly NullRead[] =>
-  memoized(state, "state", () =>
-    nullReadsIn(state.upcasts, STATE_NAMES, (from, context) =>
-      stateCandidatesAt(state.upcasts, marked, from, context),
+const stateNullReads = (state: ShapeRuntime, marked: Marked): readonly NullRead[] =>
+  memoized(state, JSON.stringify(marked), () =>
+    nullReadsIn(state.upcasts, STATE_NAMES, marked.categories, (from, context) =>
+      stateCandidatesAt(state.upcasts, state.personal?.fields ?? [], marked.fields, from, context),
     ),
   );
 
@@ -336,9 +404,10 @@ export interface CheckNullReadsFunction {
 }
 
 // Refuses an event type whose upcasts read any value of a field marked personal, by its module or
-// by a set the store recorded for its lineage, but throw once it is `null`, alone or with the
-// others, as forgetting or redacting leaves it: every event they read would fail once forgotten.
-// So too a process's state, whose upcasts read the fields it marks, and those they carry into them.
+// by a set the store recorded for its lineage, but throw once it is `null`, with the others that
+// forgetting or redacting can leave `null` with it: every event they read would fail once
+// forgotten. So too a process's state, whose upcasts read the fields it marks, or a set the store
+// recorded for it marks, and those they carry into the fields it marks.
 export const checkNullReads: CheckNullReadsFunction = ({ aggregates }) => {
   const sorted = [...everyAggregate(aggregates)].sort((a, b) => codePointOrder(a.name, b.name));
   const ofEvents = sorted.flatMap((aggregate) =>
@@ -346,30 +415,31 @@ export const checkNullReads: CheckNullReadsFunction = ({ aggregates }) => {
       .filter((event) => event.upcasts.length > 0)
       .sort((a, b) => codePointOrder(a.type, b.type))
       .flatMap((event) => {
-        const candidates = [
-          ...new Set([
-            ...(event.personal?.fields ?? []),
-            ...aggregates.storedMarks
-              .of(aggregate.name, event.type)
-              .flatMap((set) => set?.fields ?? []),
-          ]),
-        ].sort(codePointOrder);
-        if (candidates.length === 0) return [];
-        return eventNullReads(aggregate, event, candidates).map((read) =>
+        const marked = markedBy([
+          event.personal,
+          ...aggregates.storedMarks.of(aggregate.name, event.type),
+        ]);
+        if (marked.fields.length === 0) return [];
+        return eventNullReads(aggregate, event, marked).map((read) =>
           problemOf(aggregate.name, event.type, read),
         );
       }),
   );
   const ofStates = sorted.flatMap((aggregate) =>
     [...everyProcessState(aggregate)]
+      .filter(([, state]) => state.upcasts.length > 0)
       .sort(([a], [b]) => codePointOrder(a, b))
-      .flatMap(([key, state]) =>
-        state.upcasts.length === 0 || state.personal === null
-          ? []
-          : stateNullReads(state, state.personal.fields).map((read) =>
-              stateProblemOf(`${aggregate.name}.${key}`, read),
-            ),
-      ),
+      .flatMap(([key, state]) => {
+        const process = `${aggregate.name}.${key}`;
+        const marked = markedBy([
+          state.personal,
+          ...PROCESS_STATE_EVENTS.flatMap((type) =>
+            aggregates.storedMarks.of(processAggregateType(process), type),
+          ),
+        ]);
+        if (marked.fields.length === 0) return [];
+        return stateNullReads(state, marked).map((read) => stateProblemOf(process, read));
+      }),
   );
   const problems = [...ofEvents, ...ofStates];
   if (problems.length > 0) {

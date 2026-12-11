@@ -178,9 +178,10 @@ schema version wrote it.
 An upcaster reads `null` where a field marked personal was forgotten or redacted. An app, a
 rebuild and the forget ledger's prune try every upcaster of an event that marks personal data,
 under each name it may be stored under and from each schema version, and refuse with a
-`ConfigurationError` one that throws once such a field is `null` where it reads the field's other
-values, values that take any read or, for one that checks what it reads, plain text or a plain
-number, naming the event, the upcaster and the field:
+`ConfigurationError` one that throws once such a field is `null`, alone or with those a forgetting
+of the person or of some of their categories, or a redaction, leaves `null` with it, where it reads
+the field's other values, values that take any read or, for one that checks what it reads, plain
+text or a plain number, naming the event, the upcaster and the fields:
 
 ```text
 An upcaster must read null in every field marked personal, as forgetting a person or redacting a field leaves it there, or every event it reads fails once forgotten. Make these read null:
