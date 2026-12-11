@@ -127,6 +127,17 @@ const isKind = (
 const textOf = (dialect: Pick<SqlDialect, "name">, alias: string): string =>
   dialect.name === "sqlite" ? `${alias}."value"` : `${alias}."value" #>> '{}'`;
 
+interface JsonText {
+  readonly value: string;
+  readonly where: string;
+}
+
+// The text at `key` of the object `doc`; none where it holds anything else.
+const textAt = (dialect: Pick<SqlDialect, "name">, doc: string, key: string): JsonText =>
+  dialect.name === "sqlite"
+    ? { value: `json_extract(${doc}, '$.${key}')`, where: `json_type(${doc}, '$.${key}') = 'text'` }
+    : { value: `${doc}->>'${key}'`, where: `jsonb_typeof(${doc}->'${key}') = 'string'` };
+
 // The selects of every category a payload, `payload`, names, as `categoriesNamedBy` reads it, of
 // each row `from` gives where `where` holds.
 const namedIn = (
@@ -150,7 +161,13 @@ const namedIn = (
     const names = arrayAt(dialect, `o."value"`, key, "n");
     return `${textOf(dialect, "n")} FROM ${from}, ${entries.from}, ${names.from} WHERE ${where} AND ${entries.where} AND ${isKind(dialect, "o", "object")} AND ${names.where} AND ${isKind(dialect, "n", "text")}`;
   });
-  return [...listed, ...nested];
+  const lifts = arrayAt(dialect, payload, "lifts", "o");
+  const lifted = textAt(dialect, `o."value"`, "category");
+  return [
+    ...listed,
+    ...nested,
+    `${lifted.value} FROM ${from}, ${lifts.from} WHERE ${where} AND ${lifts.where} AND ${isKind(dialect, "o", "object")} AND ${lifted.where}`,
+  ];
 };
 
 // What the ledger's entries name, as `categoriesOfEntry` reads them, from the columns it has. Of
@@ -166,10 +183,11 @@ const namedInLedger = (
     null,
     "n",
   );
-  const disclosed =
-    dialect.name === "sqlite"
-      ? `json_extract(l."disclosure", '$.category') FROM ${from} WHERE json_type(l."disclosure", '$.category') = 'text'`
-      : `l."disclosure"::jsonb->>'category' FROM ${from} WHERE jsonb_typeof(l."disclosure"::jsonb->'category') = 'string'`;
+  const disclosed = textAt(
+    dialect,
+    dialect.name === "sqlite" ? `l."disclosure"` : `l."disclosure"::jsonb`,
+    "category",
+  );
   return [
     ...(columns.has("categories")
       ? [
@@ -186,7 +204,9 @@ const namedInLedger = (
             : `(l."restriction"::jsonb->'payload')`,
         )
       : []),
-    ...(columns.has("disclosure") ? [disclosed] : []),
+    ...(columns.has("disclosure")
+      ? [`${disclosed.value} FROM ${from} WHERE ${disclosed.where}`]
+      : []),
   ];
 };
 

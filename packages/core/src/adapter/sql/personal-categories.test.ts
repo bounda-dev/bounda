@@ -30,7 +30,7 @@ describe("fillPersonalCategoriesStatement", () => {
 });
 
 describe("fillNamedCategoriesStatements", () => {
-  it("reads PostgreSQL's names out of jsonb: the arrays at a payload's keys and at an object's in one, and the recipients' categories cast from text, the strings of each alone", () => {
+  it("reads PostgreSQL's names out of jsonb: the arrays at a payload's keys and at an object's in one, the text at an object's key, and the recipients' categories cast from text, the strings of each alone", () => {
     const sql = fillNamedCategoriesStatements({
       dialect: postgresqlDialect,
       table: '"c"',
@@ -46,6 +46,12 @@ describe("fillNamedCategoriesStatements", () => {
     );
     expect(sql).toContain(
       `AND TRUE AND jsonb_typeof(o."value") = 'object' AND TRUE AND jsonb_typeof(n."value") = 'string' ON CONFLICT DO NOTHING`,
+    );
+    expect(sql).toContain(
+      `INSERT INTO "c" ("category") SELECT DISTINCT o."value"->>'category' FROM "e" AS e, jsonb_array_elements(CASE WHEN jsonb_typeof(e."payload"->'lifts') = 'array' THEN e."payload"->'lifts' ELSE '[]'::jsonb END) AS o("value") WHERE`,
+    );
+    expect(sql).toContain(
+      `AND TRUE AND jsonb_typeof(o."value") = 'object' AND jsonb_typeof(o."value"->'category') = 'string' ON CONFLICT DO NOTHING`,
     );
     expect(sql).toContain(
       `INSERT INTO "c" ("category") SELECT DISTINCT n."value" #>> '{}' FROM "p" AS r, jsonb_array_elements(CASE WHEN jsonb_typeof(r."categories"::jsonb) = 'array' THEN r."categories"::jsonb ELSE '[]'::jsonb END) AS n("value") WHERE TRUE AND jsonb_typeof(n."value") = 'string' ON CONFLICT DO NOTHING`,
@@ -77,7 +83,7 @@ describe("fillNamedCategoriesStatements", () => {
     );
     expect(fill([]).length).toBe(0);
     expect(fill(["categories"]).length).toBe(1);
-    expect(fill(["restriction"]).length).toBe(6);
+    expect(fill(["restriction"]).length).toBe(7);
     expect(fill(["disclosure"]).length).toBe(1);
   });
 });

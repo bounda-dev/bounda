@@ -25,7 +25,7 @@ import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { createRecordingLogger, unrecordedCategories, withoutLedger } from "../test-support.ts";
 import type { RecordAccess, RecordAccessArgs } from "./access.ts";
-import { buildPersonalCategories } from "./categories.ts";
+import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
 import { createForgetIntentions } from "./intention.ts";
@@ -104,6 +104,7 @@ const setUp = async ({
   forgotten,
   recordAccess,
   readsBeforeFailing = Number.POSITIVE_INFINITY,
+  categories = NO_CATEGORIES,
 }: {
   readonly entries: readonly ForgetLedgerEntry[];
   readonly persons?: readonly string[];
@@ -112,6 +113,7 @@ const setUp = async ({
   readonly forgotten?: (personId: string) => void;
   readonly recordAccess?: RecordAccess;
   readonly readsBeforeFailing?: number;
+  readonly categories?: PersonalCategories;
 }) => {
   const storage = await memory().createStorage();
   await keyed(storage, persons);
@@ -134,7 +136,7 @@ const setUp = async ({
     clock: createFixedClock(NOW),
     logger,
     concurrencyRetries: 3,
-    categories: NO_CATEGORIES,
+    categories,
     batchSize: 10,
     reconcileEveryMs: EVERY,
     keepForMs: null,
@@ -2860,5 +2862,63 @@ describe("the reconciliation of changes of restrictions", () => {
       },
     });
     expect(await reconciliation.reconcile(new Date(NOW.getTime() + EVERY))).toBe(0);
+  });
+
+  // A lift committed on a copy that lacks the restriction it lifts, whose own categories are
+  // `null`: it names `marketing` only in the row it lifts.
+  const liftedMarketing = (): ForgetLedgerEntry => {
+    const at = new Date(NOW.getTime() - 120_000).toISOString();
+    return {
+      personId: "ana",
+      eventId: "019a6b1e-0000-7000-8000-0000000000l1",
+      forgottenAt: at,
+      categories: null,
+      reason: "requested",
+      restriction: {
+        type: "ProcessingRestrictionLifted",
+        payload: {
+          personId: "ana",
+          grounds: ["objection-pending"],
+          categories: null,
+          lifts: [
+            {
+              by: "019a6b1e-0000-7000-8000-0000000000r1",
+              ground: "objection-pending",
+              category: "marketing",
+            },
+          ],
+          restrictions: [],
+        },
+      },
+    };
+  };
+
+  it("records the category a lift names only in the rows it lifts when it commits the lift again", async () => {
+    const said = { purposes: ["Write to them"], sources: ["data-subject"] } as const;
+    const { storage, reconciliation } = await setUp({
+      entries: [liftedMarketing()],
+      categories: buildPersonalCategories({
+        module: {
+          automatedDecisions: {},
+          categories: { marketing: { basis: "consent", retention: "30d", ...said } },
+        },
+        retention: null,
+      }),
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(await storage.eventStore.lastPosition()).toBe(1);
+    expect(await storage.personalKeys.recordedCategories()).toEqual(["marketing"]);
+  });
+
+  it("waits, committing nothing, for code that declares the category a lift names only in the rows it lifts", async () => {
+    const { storage, reconciliation } = await setUp({
+      entries: [liftedMarketing()],
+      categories: buildPersonalCategories({ module: undefined, retention: null, recorded: [] }),
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(await reconciliation.status()).toMatchObject({ waiting: 1 });
+    await expect(reconciliation.drain(NOW)).rejects.toEqual(new CategoryAheadError("marketing"));
+    expect(await storage.eventStore.lastPosition()).toBe(0);
+    expect(await storage.personalKeys.recordedCategories()).toEqual([]);
   });
 });
