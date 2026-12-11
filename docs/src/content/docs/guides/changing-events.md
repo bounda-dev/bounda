@@ -841,13 +841,14 @@ export `formerly` from its `index.ts`, with the keys it had (`formerly = ["order
   backup taken before the rename restores as it is: its streams are read under the names they
   were stored under.
 - **Two sets of streams stay two.** A store that has recorded no name of the aggregate yet but
-  holds streams under two of them, as a folder once renamed without `formerly` leaves it, holds
-  the streams of two aggregates, and a start refuses to read them as one: `purchase: the store
-  holds streams under "order" and "sale", and has recorded no name of this aggregate: they are the
-  streams of different aggregates, not of one renamed`, saying to take out of `formerly` the name
-  whose streams it does not read and to [retire](#retiring-an-aggregate-or-a-process) the
-  aggregate of that name. A rebuild and `bounda forget-ledger` refuse it too, and a process whose
-  instances the store holds under two of its keys the same way.
+  holds streams under two of them, as a folder renamed without `formerly` under an earlier Bounda
+  leaves it, holds the streams of two aggregates, and a start refuses to read them as one:
+  `purchase: the store holds streams under "order" and "sale", and has recorded no name of this
+  aggregate: they are the streams of different aggregates, not of one renamed`, saying to take out
+  of `formerly` the name whose streams it does not read and to
+  [retire](#retiring-an-aggregate-or-a-process) the aggregate of that name. A rebuild and
+  `bounda forget-ledger` refuse it too, and a process whose instances the store holds under two of
+  its keys the same way.
 
 ## Retiring an aggregate or a process
 
