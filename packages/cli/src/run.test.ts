@@ -3386,6 +3386,23 @@ describe("bounda samples capture", () => {
     }
   });
 
+  it("leaves to migrate and rekey a storage without factories that is not a Durable Object's", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bounda-elsewhere-"));
+    temporary.push(root);
+    await writeFile(
+      join(root, "bounda.config.ts"),
+      `export default { storage: { kind: "bounda-adapter", name: "elsewhere", options: {} } };\n`,
+    );
+    expect(await cli(["migrate"], root)).toMatchObject({
+      code: EXIT_OK,
+      stdout: "migrated\n  no tables to version\n",
+    });
+    expect(await cli(["rekey"], root)).toMatchObject({
+      code: EXIT_OK,
+      stdout: "no database file is encrypted under the tenant's keys\n",
+    });
+  });
+
   it("says a Durable Object's store is captured from a Worker, and writes nothing", async () => {
     const root = await mkdtemp(join(tmpdir(), "bounda-samples-"));
     temporary.push(root);
