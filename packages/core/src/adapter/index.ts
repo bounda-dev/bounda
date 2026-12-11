@@ -129,6 +129,11 @@ export {
   ledgerAppliedAgainOf,
   ledgerDisclosureOf,
 } from "./storage/forget-ledger.ts";
+export type {
+  LedgerEntryAhead,
+  LedgerEntryAheadOfFunction,
+} from "./storage/forget-ledger-fields.ts";
+export { ledgerEntryAheadOf } from "./storage/forget-ledger-fields.ts";
 export type { Hold } from "./storage/hold.ts";
 export type {
   DispatchOutcome,

@@ -196,12 +196,32 @@ describe("parseLedgerEntries", () => {
     }
   });
 
-  it("leaves out what is not an entry's", () => {
+  it("leaves out what a field holds that is not the entry's", () => {
     expect(
-      parsed(
-        lines({ ...base, extra: "x", appliedAgain: { eventId: "e-0", forgottenAt: AT, x: 1 } }),
-      ),
+      parsed(lines({ ...base, appliedAgain: { eventId: "e-0", forgottenAt: AT, x: 1 } })),
     ).toStrictEqual([{ ...base, appliedAgain: { eventId: "e-0", forgottenAt: AT } }]);
+  });
+
+  it("refuses a line holding a field, or a change of restrictions, only newer code knows, naming the line and the field, before reading it as any kind", () => {
+    const newer = (holds: string) =>
+      `line 2 holds ${holds} this version of Bounda does not know: newer code wrote it, and only that code applies it`;
+    for (const [entry, holds] of [
+      [{ ...base, consent: { purpose: "marketing" } }, '"consent", a field'],
+      [{ ...base, extra: "x" }, '"extra", a field'],
+      // Read first: as it is, it is no entry of this version's.
+      [{ ...base, personId: 3, consent: null }, '"consent", a field'],
+      [{ ...base, restriction: restricted, consent: {} }, '"consent", a field'],
+      [
+        { ...base, restriction: { ...lifted, type: "ProcessingRestrictionPaused" } },
+        '"restriction.type" "ProcessingRestrictionPaused", a change of restrictions',
+      ],
+      [
+        { ...base, restriction: { ...restricted, type: "PersonalDataForgotten" } },
+        '"restriction.type" "PersonalDataForgotten", a change of restrictions',
+      ],
+    ] as const) {
+      expect(() => parseLedgerEntries(lines(base, entry))).toThrow(newer(holds));
+    }
   });
 
   it("refuses a line that names no tenant, naming it", () => {
@@ -253,9 +273,7 @@ describe("parseLedgerEntries", () => {
     for (const entry of [
       { ...base, restriction: restricted, redaction },
       { ...base, disclosure, redaction },
-      { ...base, restriction: { ...restricted, type: "PersonalDataForgotten" } },
-      // A lift's payload under a type no change of restrictions has.
-      { ...base, restriction: { ...lifted, type: "PersonalDataForgotten" } },
+      { ...base, restriction: { ...restricted, type: 3 } },
       { ...base, restriction: { ...restricted, payload: { ...payload, personId: "c-2" } } },
       { ...base, restriction: { ...restricted, payload: "restricted" } },
       { ...base, restriction: { ...restricted, payload: { ...payload, ground: "none" } } },

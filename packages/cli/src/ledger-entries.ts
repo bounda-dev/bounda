@@ -13,6 +13,7 @@ import {
   type LedgerRedaction,
   type LedgerRestriction,
   ledgerDisclosureOf,
+  ledgerEntryAheadOf,
 } from "@bounda-dev/core/adapter";
 
 /**
@@ -168,7 +169,27 @@ const isAppliedAgain = (value: unknown): value is ForgetLedgerAppliedAgain => {
   );
 };
 
-// What fails names the line, never what it holds.
+export interface CheckKnownLineFunction {
+  (parsed: unknown, number: number): void;
+}
+
+// A line only newer code reads whole is refused, never read as another kind: as a forgetting, it
+// would forget the person as a whole. The tenant a line names is the command's, not the entry's.
+export const checkKnownLine: CheckKnownLineFunction = (parsed, number) => {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return;
+  const { tenant: _, ...entry } = parsed as Readonly<Record<string, unknown>>;
+  const ahead = ledgerEntryAheadOf(entry);
+  if (ahead === null) return;
+  const holds =
+    ahead.type === null
+      ? `${JSON.stringify(ahead.field)}, a field`
+      : `"restriction.type" ${JSON.stringify(ahead.type)}, a change of restrictions`;
+  throw new Error(
+    `line ${number} holds ${holds} this version of Bounda does not know: newer code wrote it, and only that code applies it`,
+  );
+};
+
+// What fails names the line and at most a field's name, never what the entry holds.
 const lineOf = (line: string, number: number): LedgerLine => {
   let parsed: unknown;
   try {
@@ -176,6 +197,7 @@ const lineOf = (line: string, number: number): LedgerLine => {
   } catch {
     throw new Error(`line ${number} is not JSON`);
   }
+  checkKnownLine(parsed, number);
   const personId = fieldOf(parsed, "personId");
   const eventId = fieldOf(parsed, "eventId");
   const forgottenAt = fieldOf(parsed, "forgottenAt");

@@ -13,6 +13,7 @@ import { DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS } from "../../config/defaults.
 import { createFixedClock } from "../../contracts/clock.ts";
 import {
   CategoryAheadError,
+  ForgetLedgerEntryAheadError,
   ForgetLedgerUnavailableError,
   ValidationError,
 } from "../../contracts/errors.ts";
@@ -1829,6 +1830,32 @@ describe("forgetAgain", () => {
     expect(await storage.eventStore.lastPosition()).toBe(0);
   });
 
+  it("refuses, forgetting nobody, an entry that records a field only newer code knows", async () => {
+    const storage = await memory().createStorage();
+    await keyed(storage, ["c-1"]);
+    const ids = createSequentialIdGenerator();
+    const clock = createFixedClock(NOW);
+    const newer = { ...entry("c-1", "e-1", at(1)), consent: { purpose: "marketing" } };
+    const refused = forgetAgain({
+      recipients: NO_RECIPIENTS,
+      storage,
+      intentions: withoutLedger({ ids, clock }),
+      ids,
+      clock,
+      concurrencyRetries: 3,
+      categories: NO_CATEGORIES,
+      batchSize: 10,
+      entry: newer,
+      retentionDue: NEVER_DUE,
+      record: true,
+    });
+    await expect(refused).rejects.toEqual(
+      new ForgetLedgerEntryAheadError({ eventId: "e-1", field: "consent", type: null }),
+    );
+    expect(await storage.personalKeys.list("c-1")).toHaveLength(1);
+    expect(await storage.eventStore.lastPosition()).toBe(0);
+  });
+
   it("takes no transaction for a person it has nothing to forget", async () => {
     const storage = await memory().createStorage();
     let transactions = 0;
@@ -3122,5 +3149,62 @@ describe("the reconciliation of changes of restrictions", () => {
     await expect(reconciliation.drain(NOW)).rejects.toEqual(new CategoryAheadError("marketing"));
     expect(await storage.eventStore.lastPosition()).toBe(0);
     expect(await storage.personalKeys.recordedCategories()).toEqual([]);
+  });
+});
+
+describe("an entry that records what only newer code knows", () => {
+  it("waits for that code, forgetting nobody by it, and applies the rest of its page", async () => {
+    const newer = { ...entry("c-1", "e-1", at(1)), consent: { purpose: "marketing" } };
+    const { reconciliation, storage } = await setUp({
+      entries: [entry("c-0", "e-0", at(0)), newer, entry("c-2", "e-2", at(2))],
+      persons: ["c-0", "c-1", "c-2"],
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(2);
+    expect(await storage.personalKeys.get("c-0", "default")).toBeNull();
+    expect(await storage.personalKeys.get("c-1", "default")).not.toBeNull();
+    expect(await storage.personalKeys.get("c-2", "default")).toBeNull();
+    expect(await reconciliation.status()).toMatchObject({ waiting: 1 });
+    await expect(reconciliation.drain(NOW)).rejects.toEqual(
+      new ForgetLedgerEntryAheadError({ eventId: "e-1", field: "consent", type: null }),
+    );
+    expect(await storage.personalKeys.get("c-1", "default")).not.toBeNull();
+  });
+
+  it("waits on a change of restrictions of a type only that code knows, restricting and lifting nothing, and applies the rest of its page", async () => {
+    const paused: ForgetLedgerEntry = {
+      ...entry("c-1", "p-1", at(1)),
+      restriction: written({
+        type: "ProcessingRestrictionPaused",
+        payload: {
+          personId: "c-1",
+          grounds: ["legal-claims"],
+          categories: null,
+          liftsAt: at(30),
+          restrictions: [],
+        },
+      }),
+    };
+    const { reconciliation, storage } = await setUp({
+      entries: [entry("c-0", "e-0", at(0)), paused, entry("c-2", "e-2", at(2))],
+      persons: ["c-0", "c-1", "c-2"],
+    });
+    const held = { ground: "legal-claims", category: null, since: at(0), by: "r-0" } as const;
+    await storage.persons.restrict("c-1", {
+      ground: held.ground,
+      categories: null,
+      since: new Date(held.since),
+      by: held.by,
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(2);
+    expect(await storage.persons.restrictions("c-1")).toEqual([held]);
+    expect(await storage.personalKeys.get("c-1", "default")).not.toBeNull();
+    expect(await storage.eventStore.lastPosition()).toBe(2);
+    await expect(reconciliation.drain(NOW)).rejects.toEqual(
+      new ForgetLedgerEntryAheadError({
+        eventId: "p-1",
+        field: "restriction.type",
+        type: "ProcessingRestrictionPaused",
+      }),
+    );
   });
 });

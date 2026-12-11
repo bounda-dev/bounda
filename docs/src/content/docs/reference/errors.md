@@ -163,8 +163,8 @@ dead letter with `errorType: "retriable_exhausted"`.
   knows: `scope` (`storage`, `checkpoints` or `forget-ledger`), its `version`, and `supported`,
   the newest this version knows. The app does not start and nothing is written: Bounda never takes
   a schema back. Run that version or a later one, or restore a backup taken before it migrated.
-- **`SCHEMA_AHEAD`** (`SchemaAheadError`, `CategoryAheadError`, `CommandAheadError`; waited out,
-  never given up). A read met an event newer code wrote after the app started, in a schema version
+- **`SCHEMA_AHEAD`** (`SchemaAheadError`, `CategoryAheadError`, `CommandAheadError`,
+  `ForgetLedgerEntryAheadError`; waited out, never given up). A read met an event newer code wrote after the app started, in a schema version
   past the one this code reads or of a type it has no module for
   ([what the runtime checks](/guides/changing-events/#what-the-runtime-checks)), or a process's
   lifecycle event whose state is in a version past the one its
@@ -180,7 +180,13 @@ dead letter with `errorType: "retriable_exhausted"`.
   version past the one this code reads, or under a name this code does not declare that the store
   records for one of its commands, or recorded after the app started: `CommandAheadError`, with
   `command`, `schemaVersion` and `known`, `null` when this code has no command of that name;
-  `deadLetters.retry` rejects with it and leaves the letter `failed`. A command, a forget of a
+  `deadLetters.retry` rejects with it and leaves the letter `failed`. Or a forget ledger's entry
+  holds a field this code does not know, as a kind of entry a later version adds, or a change of
+  restrictions of a type it does not know: `ForgetLedgerEntryAheadError`, with `eventId`, the
+  entry's, `null` for one given to `forgetAgain` without it, `field`, `restriction.type` for such a
+  change, and `type`, that change's type, `null` otherwise; the reconciliation leaves the entry for
+  newer code, applies the rest and counts it in `waiting`, and `freezeTenant` rejects with it while
+  it waits, as `applyAgain` and `forgetAgain` do before applying any entry. A command, a forget of a
   person as a whole or a tenant's forget fails with it; a policy, process, scheduled command,
   deadline or delayed policy tries again every `dispatcher.backoff.baseDelay`, spending none of its
   attempts, and never becomes a dead letter for it; the retention and the forget ledger's

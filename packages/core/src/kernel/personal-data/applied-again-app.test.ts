@@ -7,7 +7,7 @@ import type {
   LedgerRestriction,
 } from "../../adapter/storage/forget-ledger.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { ValidationError } from "../../contracts/errors.ts";
+import { ForgetLedgerEntryAheadError, ValidationError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -951,5 +951,38 @@ describe("applying a forget ledger's entries again by hand", () => {
     );
     await expect(app.applyAgain([first], { actor: "" })).rejects.toBeInstanceOf(ValidationError);
     expect(await eventOf("e-forget")).toBeUndefined();
+  });
+
+  it("waits for newer code, applying none, on an entry that records what only that code knows, by hand forgetting too", async () => {
+    const { app, register, eventOf } = await start(memory(), memory());
+    await register("c-1", "c-2");
+    const first = forgetting("c-1", "e-forget");
+    const consenting = { ...forgetting("c-2", "e-consent"), consent: { purpose: "marketing" } };
+    const paused = {
+      ...forgetting("c-2", "e-paused"),
+      restriction: {
+        type: "ProcessingRestrictionPaused",
+        payload: { personId: "c-2", grounds: ["accuracy-contested"], categories: null },
+      } as unknown as LedgerRestriction,
+    };
+    for (const [newer, field, type] of [
+      [consenting, "consent", null],
+      [paused, "restriction.type", "ProcessingRestrictionPaused"],
+    ] as const) {
+      const ahead = new ForgetLedgerEntryAheadError({ eventId: newer.eventId, field, type });
+      await expect(app.applyAgain([first, newer])).rejects.toEqual(ahead);
+      await expect(app.applyAgain([first, newer])).rejects.toMatchObject({ code: "SCHEMA_AHEAD" });
+    }
+    await expect(app.forgetAgain([first, consenting])).rejects.toEqual(
+      new ForgetLedgerEntryAheadError({ eventId: "e-consent", field: "consent", type: null }),
+    );
+    for (const id of ["e-forget", "e-consent", "e-paused"]) {
+      expect(await eventOf(id)).toBeUndefined();
+    }
+    for (const personId of ["c-1", "c-2"]) {
+      expect((await app.exportPersonalData(personId)).events[0]?.data).toEqual({
+        name: `name of ${personId}`,
+      });
+    }
   });
 });

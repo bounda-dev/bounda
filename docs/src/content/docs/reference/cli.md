@@ -801,7 +801,8 @@ taken before then reads and commits again, and forgets no one the ledger does no
 forgotten as a whole, as a request, whenever they hold a key; blank lines are skipped. A line that
 records a change of restrictions, a redaction, a disclosure or an application by hand, as a forget
 ledger keeps one, is refused: [`bounda forget-ledger apply`](#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply)
-applies those. It prints each person it forgot and how many of those listed:
+applies those. So is a line that holds a field, or a change of restrictions, this version of Bounda
+does not know, naming the line and the field: only the newer code that wrote it applies it. It prints each person it forgot and how many of those listed:
 
 ```
 forgot again c-42
@@ -1196,7 +1197,10 @@ that names the one applied in `appliedAgain`, whatever kind it is. One command t
 because their order matters: a restriction applied again calls off the lifts announced it finds on
 its ground that do not name it. It
 refuses a file with a line of another tenant than `--tenant`, applying nothing, and one whose change
-of restrictions names what it calls off, lifts or replaces other than as a ledger keeps it. A line
+of restrictions names what it calls off, lifts or replaces other than as a ledger keeps it, or with a
+line that holds a field this version of Bounda does not know, or a change of restrictions of a type
+it does not know, naming the line and the field, never reading it as another kind: only the newer
+code that wrote it applies it. A line
 that lacks those lists, as one written before changes named them does, is applied as the
 reconciliation applies such an entry ([restrictions and restores](/guides/personal-data/#restrictions-and-restores)).
 It prints a line per entry and a count:

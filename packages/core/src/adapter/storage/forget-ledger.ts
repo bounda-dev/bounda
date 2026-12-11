@@ -287,11 +287,14 @@ export interface ForgetLedger {
    */
   append(entries: readonly ForgetLedgerEntry[], options?: AppendForgetLedgerOptions): Promise<void>;
   /**
-   * Up to `limit` entries past `after`, in the ledger's order.
+   * Up to `limit` entries past `after`, in the ledger's order, each with the fields it was appended
+   * with and no other: a field Bounda does not know reads as one newer code wrote, and the runtime
+   * leaves its entry for that code.
    */
   read(args: ReadForgetLedgerArgs): Promise<readonly ForgetLedgerEntry[]>;
   /**
-   * Up to `limit` entries past `after`, in the order the ledger took them, each with `landed`:
+   * Up to `limit` entries past `after`, in the order the ledger took them, each as `read` hands it
+   * out, with `landed`:
    * what the runtime reads the ledger by, so a write that lands late, however old its
    * `forgottenAt`, is read all the same. A read past a landing shows every write the ledger took
    * after a read that handed out that landing. Required: a ledger read by `forgottenAt` alone

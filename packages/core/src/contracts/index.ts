@@ -40,6 +40,8 @@ export {
   DeadLetterSettledError,
   type DeadLetterSettledErrorArgs,
   DomainError,
+  ForgetLedgerEntryAheadError,
+  type ForgetLedgerEntryAheadErrorArgs,
   ForgetLedgerTimeoutError,
   ForgetLedgerUnavailableError,
   ForgetLedgerUnreconciledError,

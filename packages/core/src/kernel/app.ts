@@ -586,7 +586,8 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * `forget` records it, a whole entry as the record of its application, made now and naming it,
    * which the reconciliation of a copy taken before then reads and commits again. Resolves to the
    * ids of the persons it forgot, in order. Rejects with `ValidationError` an entry without a
-   * person's id, or an `actor` that `as` would refuse, before forgetting anyone; with
+   * person's id, or an `actor` that `as` would refuse, and with `ForgetLedgerEntryAheadError` an
+   * entry that records what only newer code knows, before forgetting anyone; with
    * `ForgetLedgerUnavailableError` once the ledger does not take one, having forgotten those
    * before it. Recorded in the access log as `forget` is, with how many it forgot.
    */
@@ -606,7 +607,9 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * and applies again, and which is pruned `keepFor` after it. One that ledger holds where the
    * reconciliation reads it is left to the reconciliation. Safe to run again: what the database
    * holds is `held`. Resolves to what each one did. Rejects with `ValidationError` an entry
-   * without a person's id, or an `actor` that `as` would refuse, before applying any; with
+   * without a person's id, or an `actor` that `as` would refuse, and with
+   * `ForgetLedgerEntryAheadError` an entry that records what only newer code knows, before applying
+   * any; with
    * `ForgetLedgerUnavailableError` once the ledger does not take a record, having applied those
    * before it. Recorded in the access log as `forget` is, with what it did of each
    * kind.

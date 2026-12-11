@@ -547,6 +547,53 @@ export class CommandAheadError extends BoundaError {
   }
 }
 
+export interface ForgetLedgerEntryAheadErrorArgs {
+  /**
+   * The id of the entry, as the forget ledger keeps it; `null` for an entry given to `forgetAgain`
+   * that names none.
+   */
+  readonly eventId: string | null;
+  /**
+   * The field this code does not know, or `restriction.type` for a change of restrictions of a type
+   * it does not know.
+   */
+  readonly field: string;
+  /**
+   * That type, for `restriction.type`; `null` for any other field.
+   */
+  readonly type: string | null;
+}
+
+/**
+ * Thrown when a forget ledger's entry records what only newer code knows: a field this code does
+ * not know, as a kind of entry added since, or a change of restrictions of a type it does not know.
+ * Nothing of the entry is applied, since read as a forgetting it would forget the person as a
+ * whole. It goes away once that code runs on every instance; roll forward, never back. The
+ * reconciliation leaves the entry for that code, applies the rest and counts it as waiting, and
+ * `freezeTenant` rejects with it while it waits; `applyAgain` and `forgetAgain` reject with it
+ * before applying any entry. A host answers it with 503, for the client to try again.
+ */
+export class ForgetLedgerEntryAheadError extends BoundaError {
+  readonly eventId: string | null;
+  readonly field: string;
+  readonly type: string | null;
+
+  constructor({ eventId, field, type }: ForgetLedgerEntryAheadErrorArgs) {
+    const records =
+      type === null
+        ? `the field ${JSON.stringify(field)}`
+        : `a change of restrictions of type ${JSON.stringify(type)}`;
+    const entry = eventId === null ? "An entry" : `The forget ledger's entry ${eventId}`;
+    super(
+      "SCHEMA_AHEAD",
+      `${entry} records ${records}, which this code does not know: newer code wrote it, and only that code applies it. Deploy that code on every instance; roll forward, never back`,
+    );
+    this.eventId = eventId;
+    this.field = field;
+    this.type = type;
+  }
+}
+
 /**
  * Thrown when a command handler returns events that do not fit whether its aggregate exists: an
  * aggregate one of whose events exports `begin` starts with such an event, and an event that only

@@ -222,6 +222,24 @@ describe("parseForgetList", () => {
     }
   });
 
+  it("refuses a line holding a field, or a change of restrictions, only newer code knows, which forgetting would forget the person by, and reads the tenant a stranded line names", () => {
+    expect(() =>
+      parseForgetList(`c-0\n{"personId":"c-1","eventId":"e-1","consent":{"purpose":"marketing"}}`),
+    ).toThrow(
+      'line 2 holds "consent", a field this version of Bounda does not know: newer code wrote it, and only that code applies it',
+    );
+    expect(() =>
+      parseForgetList(
+        `c-0\n{"personId":"c-1","eventId":"e-1","restriction":{"type":"ProcessingRestrictionPaused"}}`,
+      ),
+    ).toThrow(
+      'line 2 holds "restriction.type" "ProcessingRestrictionPaused", a change of restrictions this version of Bounda does not know: newer code wrote it, and only that code applies it',
+    );
+    expect(parseForgetList('{"tenant":"acme","personId":"c-1"}')).toStrictEqual([
+      { personId: "c-1" },
+    ]);
+  });
+
   it("refuses the record of a forgetting applied again by hand, whose id and time are not the forgetting's", () => {
     expect(() =>
       parseForgetList(
