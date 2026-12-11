@@ -101,8 +101,13 @@ other. The commands that start the app on its store, `rebuild`, `dead-letters`, 
 `retire`, exit with `2` there, saying so: call the same operation from a Worker through
 `connect(tenantStub({ config, env, tenant }))`, as [the HTTP API](/adapters/cloudflare/#the-http-api)
 shows, and capture samples through `captureStoredSamples`, as [`bounda samples
-capture`](#bounda-samples-capture) says. `forget --from`, `forget-ledger apply` and `restored`
-exit with `2` too: no call from a Worker does what they do.
+capture`](#bounda-samples-capture) says. `forgotten`, `forget --from`, `forget-ledger apply` and
+`restored` exit with `2` too: no call from a Worker does what they do. So do the commands whose
+work the object does on its own, saying so: `migrate`, since each object migrates its tables the
+first time it starts on the new code; `restore`, since its storage is restored inside the object,
+as [Backups and restores](/guides/backups/#restoring) shows, and the object restarts on it and
+forgets again whoever the restore brought back; and `rekey`, since the object's storage is no
+database file encrypted under the tenant's keys.
 
 ## `bounda generate`
 
