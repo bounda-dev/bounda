@@ -2337,59 +2337,63 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
     let transactionsFail: { readonly error: Error; left: number } | null = null;
     let appendsFail = false;
     const ids = createSequentialIdGenerator({ prefix: "carried" });
-    const reconciliation = createForgetLedgerReconciliation({
-      recipients: NO_RECIPIENTS,
-      intentions: createForgetIntentions({
-        categories: unrecordedCategories,
-        ledger: boundForgetLedger({
-          ledger: {
-            ...ledger,
-            append: async (appended) => {
-              if (appendsFail) throw new Error("ledger takes no entry");
-              return ledger.append(appended);
+    // The reconciliation of the code given, over the same database and ledger.
+    const reconciliationOf = (code: typeof NO_CATEGORIES) =>
+      createForgetLedgerReconciliation({
+        recipients: NO_RECIPIENTS,
+        intentions: createForgetIntentions({
+          categories: unrecordedCategories,
+          ledger: boundForgetLedger({
+            ledger: {
+              ...ledger,
+              append: async (appended) => {
+                if (appendsFail) throw new Error("ledger takes no entry");
+                return ledger.append(appended);
+              },
             },
-          },
-          timeoutMs: 1_000,
+            timeoutMs: 1_000,
+            clock,
+          }),
+          ids,
           clock,
+          logger: silentLogger,
         }),
+        retentionDue: NEVER_DUE,
+        ledger: {
+          ...ledger,
+          readLanded: async (args) => {
+            readsSince += 1;
+            if (fails(readsSince)) throw new Error("ledger is down");
+            return ledger.readLanded(args);
+          },
+        },
+        storage: {
+          ...storage,
+          transact: (work) => {
+            if (transactionsFail === null || transactionsFail.left === 0)
+              return storage.transact(work);
+            transactionsFail.left -= 1;
+            return Promise.reject(transactionsFail.error);
+          },
+        },
         ids,
         clock,
-        logger: silentLogger,
-      }),
-      retentionDue: NEVER_DUE,
-      ledger: {
-        ...ledger,
-        readLanded: async (args) => {
-          readsSince += 1;
-          if (fails(readsSince)) throw new Error("ledger is down");
-          return ledger.readLanded(args);
-        },
-      },
-      storage: {
-        ...storage,
-        transact: (work) => {
-          if (transactionsFail === null || transactionsFail.left === 0)
-            return storage.transact(work);
-          transactionsFail.left -= 1;
-          return Promise.reject(transactionsFail.error);
-        },
-      },
-      ids,
-      clock,
-      logger,
-      concurrencyRetries: 3,
-      categories,
-      batchSize: 10,
-      reconcileEveryMs,
-      keepForMs,
-      ...(pageSize === undefined ? {} : { pageSize }),
-    });
+        logger,
+        concurrencyRetries: 3,
+        categories: code,
+        batchSize: 10,
+        reconcileEveryMs,
+        keepForMs,
+        ...(pageSize === undefined ? {} : { pageSize }),
+      });
+    const reconciliation = reconciliationOf(categories);
     const reconcileAt = (ms: number) => reconciliation.reconcile(new Date(NOW.getTime() + ms));
     return {
       storage,
       ledger,
       reconciliation,
       reconcileAt,
+      reconciliationOf,
       failReads,
       reads: () => readsSince,
       failTransactions: (
@@ -2408,7 +2412,7 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
     ...waiting,
     eventId,
     forgottenAt: new Date(NOW.getTime() + ms).toISOString(),
-    appliedAgain: { eventId: "e-1", forgottenAt: waiting.forgottenAt },
+    appliedAgain: { eventId: "e-1", forgottenAt: waiting.forgottenAt, committed: true },
     committed: false,
   });
 
@@ -2547,7 +2551,7 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
         ...lacked,
         eventId: "carried-1",
         forgottenAt: new Date(NOW.getTime() + HALF_MS).toISOString(),
-        appliedAgain: { eventId: "e-2", forgottenAt: lacked.forgottenAt },
+        appliedAgain: { eventId: "e-2", forgottenAt: lacked.forgottenAt, committed: true },
         committed: false,
       },
     ]);
@@ -2652,6 +2656,44 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
     expect(await copiedOf(ledger)).toEqual([null, null, "r-2"]);
   });
 
+  it("is a restriction known by a copy carried of it read before the entry on which the round met newer code, unless the copy names it read committed, which the round commits as it does that entry", async () => {
+    const ahead = { ...entry("c-1", "e-1", NOW.toISOString()), categories: ["profile"] };
+    for (const [committed, restricted, copied] of [
+      [true, 1, ["r-2", null]],
+      [false, 0, ["r-2", null, "r-2"]],
+    ] as const) {
+      const copy: ForgetLedgerEntry = {
+        ...asked("c-2", "copy-2"),
+        forgottenAt: new Date(NOW.getTime() - 1_000).toISOString(),
+        appliedAgain: {
+          eventId: "r-2",
+          forgottenAt: new Date(NOW.getTime() - 2_000).toISOString(),
+          ...(committed ? { committed } : {}),
+        },
+      };
+      const { storage, ledger, reconcileAt } = await setUpKept(KEEP_FOR_MS, {
+        entries: [copy, ahead],
+        categories: buildPersonalCategories({ module: undefined, retention: null, recorded: [] }),
+      });
+      await storage.eventStore.append({
+        aggregateType: BOUNDA_AGGREGATE,
+        aggregateId: "c-1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({
+            aggregateType: BOUNDA_AGGREGATE,
+            aggregateId: "c-1",
+            version: 1,
+            id: "e-1",
+          }),
+        ],
+      });
+      expect(await reconcileAt(HALF_MS)).toEqual({ failed: new CategoryAheadError("profile") });
+      expect(await storage.persons.restrictions("c-2")).toHaveLength(restricted);
+      expect(await copiedOf(ledger)).toEqual(copied);
+    }
+  });
+
   it("is each restriction asked from the one whose commit met newer code on, none of them committed by that round", async () => {
     const { storage, ledger, reconcileAt, failTransactions } = await setUpKept(KEEP_FOR_MS, {
       entries: [asked("c-1", "r-1"), asked("c-2", "r-2")],
@@ -2670,6 +2712,166 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
     expect(await reconcileAt(HALF_MS)).toEqual({ failed: new Error("database is down") });
     expect(await storage.persons.restrictions("c-2")).toEqual([]);
     expect(await copiedOf(ledger)).toEqual([null, null]);
+  });
+
+  // Code that declares the category a round of the code before it met as newer code's.
+  const NEWER_CODE = buildPersonalCategories({
+    module: {
+      automatedDecisions: {},
+      categories: {
+        profile: {
+          basis: "consent",
+          retention: "30d",
+          purposes: ["Serve the person"],
+          sources: ["data-subject"],
+        },
+      },
+    },
+    retention: null,
+  });
+  const restrictedAt = new Date(NOW.getTime() - 3_000).toISOString();
+  const lifts = [{ by: "r-2", ground: "legal-claims" as const, category: null }];
+  const lifted: ForgetLedgerEntry = {
+    ...entry("c-2", "l-2", new Date(NOW.getTime() - 1_000).toISOString()),
+    restriction: {
+      type: "ProcessingRestrictionLifted",
+      payload: {
+        personId: "c-2",
+        grounds: ["legal-claims"],
+        categories: null,
+        lifts,
+        restrictions: [],
+      },
+    },
+  };
+  const announced: ForgetLedgerEntry = {
+    ...lifted,
+    restriction: {
+      type: "ProcessingRestrictionLiftAnnounced",
+      payload: {
+        personId: "c-2",
+        grounds: ["legal-claims"],
+        categories: null,
+        liftsAt: "2026-06-01T00:00:00.000Z",
+        lifts,
+        replaces: [],
+      },
+    },
+  };
+
+  // c-2 restricted, c-1 forgotten in a category only newer code declares, its event held, and
+  // `change` of c-2's restrictions, which the database lacks: a round of the code before meets
+  // newer code on the forgetting and leaves the change to its copy. Unless `erasedBefore` is
+  // `false`, the store erases every entry but the copy on its own before newer code runs.
+  const metBefore = async (change: ForgetLedgerEntry, erasedBefore = true) => {
+    const kept = await setUpKept(KEEP_FOR_MS, {
+      entries: [
+        {
+          ...entry("c-2", "r-2", restrictedAt),
+          restriction: {
+            type: "ProcessingRestricted",
+            payload: {
+              personId: "c-2",
+              ground: "legal-claims",
+              categories: null,
+              callsOff: [],
+              restrictions: [{ ground: "legal-claims", categories: null, since: restrictedAt }],
+            },
+          },
+        },
+        {
+          ...entry("c-1", "e-1", new Date(NOW.getTime() - 2_000).toISOString()),
+          categories: ["profile"],
+        },
+        change,
+      ],
+      categories: buildPersonalCategories({ module: undefined, retention: null, recorded: [] }),
+    });
+    await kept.storage.eventStore.append({
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: BOUNDA_AGGREGATE,
+          aggregateId: "c-1",
+          version: 1,
+          id: "e-1",
+        }),
+      ],
+    });
+    expect(await kept.reconcileAt(HALF_MS)).toEqual({ failed: new CategoryAheadError("profile") });
+    expect(await kept.storage.persons.restrictions("c-2")).toHaveLength(1);
+    expect(await copiedOf(kept.ledger)).toEqual([null, null, null, "l-2"]);
+    if (erasedBefore) await kept.ledger.prune?.({ before: NOW.toISOString() });
+    const newer = kept.reconciliationOf(NEWER_CODE);
+    const newerAt = (ms: number) => newer.reconcile(new Date(NOW.getTime() + ms));
+    return { ...kept, newer, newerAt };
+  };
+  // Once the copy, an intention, is past the grace a reconciliation gives one.
+  const AFTER_GRACE = HALF_MS + FORGET_LEDGER_GRACE_MS;
+  const changesOf = async (storage: Storage, personId: string) =>
+    (
+      await storage.eventStore.load({ aggregateType: BOUNDA_AGGREGATE, aggregateId: personId })
+    ).events.map(({ id, type }) => [id, type]);
+
+  it("is a lift the ledger read committed, which code that applies what the round met commits again from the copy alone", async () => {
+    const { storage, newerAt } = await metBefore(lifted);
+    await newerAt(AFTER_GRACE);
+    expect(await storage.persons.restrictions("c-2")).toEqual([]);
+    expect(await changesOf(storage, "c-2")).toEqual([
+      ["r-2", "ProcessingRestricted"],
+      ["l-2", "ProcessingRestrictionLifted"],
+    ]);
+  });
+
+  it("is a lift announced the ledger read committed, which code that applies what the round met commits again from the copy alone", async () => {
+    const { storage, newerAt } = await metBefore(announced);
+    await newerAt(AFTER_GRACE);
+    expect(await changesOf(storage, "c-2")).toEqual([
+      ["r-2", "ProcessingRestricted"],
+      ["l-2", "ProcessingRestrictionLiftAnnounced"],
+    ]);
+    expect((await storage.scheduler.list()).map(({ executeAt }) => executeAt)).toEqual([
+      "2026-06-01T00:00:00.000Z",
+    ]);
+  });
+
+  it("is a lift or an announcement the ledger never read committed, which its copy leaves uncommitted, the person restricted", async () => {
+    for (const change of [lifted, announced]) {
+      const { storage, ledger, newerAt } = await metBefore({ ...change, committed: false });
+      // A copy that says nothing of its commit, as one written before copies said it.
+      expect((await ledger.read({ limit: 10 })).map(({ appliedAgain }) => appliedAgain)).toEqual([
+        { eventId: "l-2", forgottenAt: change.forgottenAt },
+      ]);
+      await newerAt(AFTER_GRACE);
+      expect(await storage.persons.restrictions("c-2")).toHaveLength(1);
+      expect(await changesOf(storage, "c-2")).toEqual([["r-2", "ProcessingRestricted"]]);
+      expect(await storage.scheduler.list()).toEqual([]);
+    }
+  });
+
+  it("is a change committed again once though the store keeps it beside its copy, as when a keeper stopped before erasing it", async () => {
+    for (const change of [lifted, announced]) {
+      const { storage, newerAt } = await metBefore(change, false);
+      await newerAt(AFTER_GRACE);
+      expect(await newerAt(AFTER_GRACE + 1_000)).toBe(0);
+      expect(await changesOf(storage, "c-2")).toEqual([
+        ["r-2", "ProcessingRestricted"],
+        ["l-2", change.restriction?.type],
+      ]);
+    }
+  });
+
+  it("is a change whose copy, committed again, tells no restore the change itself would not", async () => {
+    for (const change of [lifted, announced]) {
+      const { storage, newer, newerAt } = await metBefore(change);
+      // Counted after the change and before its copy: the restore that lost the change.
+      await storage.checkpointStore.set(RESTORE_COVERED, NOW.getTime());
+      await newerAt(AFTER_GRACE);
+      expect(await changesOf(storage, "c-2")).toHaveLength(2);
+      expect(newer.undone()).toBe(0);
+    }
   });
 
   it("is left as it was by a round that cannot write its copy, which fails with why, or logs why and fails with what failed first", async () => {

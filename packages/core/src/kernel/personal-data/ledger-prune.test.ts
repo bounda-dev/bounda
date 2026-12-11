@@ -859,6 +859,19 @@ describe("pruning intentions nothing applies, with no app running", () => {
     }
   });
 
+  it("removes a copy carried of a commit the database lacks that nothing applies, which tells no restore however late, and keeps it while something applies", async () => {
+    const copy = {
+      appliedAgain: { eventId: "e-0", forgottenAt: at(10), committed: true as const },
+    };
+    // Counted before the copy was made, after the commit it names.
+    for (const [args, expected] of [
+      [{ covered: Date.parse(at(4)) }, REMOVED],
+      [{ covered: Date.parse(at(4)), keys: [key("f-1")] }, KEPT],
+    ] as const) {
+      expect(await pruneIntention(copy, args)).toEqual(expected);
+    }
+  });
+
   it("removes a retention's intention whose keys the retention would not forget now, as the app's retention reads them", async () => {
     const idle = (days: number) => ({
       ...key("f-1", "contact"),
@@ -1131,7 +1144,7 @@ describe("a refused redaction in a database without Bounda's tables", () => {
 });
 
 describe("a lift whose application by hand stopped once it recorded it", () => {
-  it("is listed again, since the reconciliation commits nothing of its record, and no more once that record is committed", async () => {
+  it("is listed again while its record names it no read commit, since the reconciliation commits nothing of that record, and no more once the record names one or is committed", async () => {
     const lift = entry("1", 5, {
       restriction: {
         type: PROCESSING_RESTRICTION_LIFTED_EVENT,
@@ -1163,6 +1176,13 @@ describe("a lift whose application by hand stopped once it recorded it", () => {
       });
     expect(await listed({ ...record, committed: false })).toEqual([lift]);
     expect(await listed(record)).toEqual([]);
+    expect(
+      await listed({
+        ...record,
+        committed: false,
+        appliedAgain: { eventId: lift.eventId, forgottenAt: lift.forgottenAt, committed: true },
+      }),
+    ).toEqual([]);
   });
 });
 

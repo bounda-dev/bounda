@@ -3,6 +3,7 @@ import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forg
 import { currentPort } from "../recipients/build.ts";
 import { appliedEntryOf, createApplicationRecords } from "./applied-record.ts";
 import { logForgotten } from "./forget.ts";
+import type { ForgetIntentions } from "./intention.ts";
 import { heldEntry } from "./ledger-prune.ts";
 import { type ReadLedger, reconciledReadsOf } from "./reconciled-reads.ts";
 import {
@@ -136,11 +137,21 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       told(entry, { ...of, outcome: "reconciled" });
       continue;
     }
+    // Its record names it read committed only as the ledger read it, whatever the record rebuilds.
+    const recording: ForgetIntentions =
+      entry.committed === false
+        ? {
+            ...records.intentions,
+            record: (made) =>
+              records.intentions.record(
+                made.eventId === entry.eventId ? { ...made, committed: false } : made,
+              ),
+          }
+        : records.intentions;
     const kind = await applyEntryAgain({
       ...applying,
-      intentions: records.intentions,
-      redactions:
-        redactions === undefined ? undefined : { ...redactions, intentions: records.intentions },
+      intentions: recording,
+      redactions: redactions === undefined ? undefined : { ...redactions, intentions: recording },
       ledger,
       entry,
       record: true,

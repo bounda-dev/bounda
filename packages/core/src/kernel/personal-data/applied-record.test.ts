@@ -5,7 +5,7 @@ import { ForgetLedgerUnavailableError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import { createRecordingLogger, unrecordedCategories } from "../test-support.ts";
-import { appliedEntryOf, createApplicationRecords } from "./applied-record.ts";
+import { appliedEntryOf, createApplicationRecords, entryAgain } from "./applied-record.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
 import { type AskedRestriction, createForgetIntentions } from "./intention.ts";
 
@@ -79,8 +79,62 @@ describe("the entry a record of a hand application applied", () => {
     ).toStrictEqual({ ...forgetting, committed: false, reached: { position: 7, generation: 2 } });
   });
 
+  it("is that entry committed when the record names it read committed, though the record is an intention", () => {
+    const record: ForgetLedgerEntry = {
+      ...forgetting,
+      eventId: "r-1",
+      forgottenAt: NOW.toISOString(),
+      committed: false,
+      reached: { position: 7, generation: 2 },
+      appliedAgain: { eventId: "e-1", forgottenAt: LOST, committed: true },
+    };
+    expect(appliedEntryOf(record)).toStrictEqual({
+      ...forgetting,
+      reached: { position: 7, generation: 2 },
+    });
+    const { committed: _, ...committedRecord } = record;
+    expect(appliedEntryOf(committedRecord)).toStrictEqual(appliedEntryOf(record));
+  });
+
   it("is the entry itself for any other", () => {
     expect(appliedEntryOf(forgetting)).toBe(forgetting);
+  });
+});
+
+describe("an entry made again under another id and time", () => {
+  const at = { eventId: "r-1", forgottenAt: NOW.toISOString() };
+
+  it("names the entry it stands for, read committed only when the ledger read it so", () => {
+    expect(entryAgain(forgetting, at)).toStrictEqual({
+      ...forgetting,
+      ...at,
+      appliedAgain: { eventId: "e-1", forgottenAt: LOST, committed: true },
+    });
+    expect(
+      entryAgain({ ...forgetting, committed: false, reached: { position: 7, generation: 2 } }, at),
+    ).toStrictEqual({ ...forgetting, ...at, appliedAgain: { eventId: "e-1", forgottenAt: LOST } });
+  });
+
+  it("names, made again from one made again, the entry that one stands for, with whether the ledger read that entry committed, whatever that one's own commit", () => {
+    const again = (own: boolean, committed?: true): ForgetLedgerEntry => ({
+      ...forgetting,
+      eventId: "r-0",
+      forgottenAt: "2026-02-01T00:00:00.000Z",
+      ...(own ? {} : { committed: false }),
+      appliedAgain: { eventId: "e-1", forgottenAt: LOST, ...(committed ? { committed } : {}) },
+    });
+    for (const own of [false, true]) {
+      expect(entryAgain(again(own, true), at).appliedAgain).toStrictEqual({
+        eventId: "e-1",
+        forgottenAt: LOST,
+        committed: true,
+      });
+      // As the record of an intention applied by hand, committed once its application was.
+      expect(entryAgain(again(own), at).appliedAgain).toStrictEqual({
+        eventId: "e-1",
+        forgottenAt: LOST,
+      });
+    }
   });
 });
 
@@ -114,9 +168,13 @@ describe("the records of hand applications", () => {
       ...forgetting,
       eventId: "r-0",
       forgottenAt: "2026-02-01T00:00:00.000Z",
-      appliedAgain: { eventId: "e-1", forgottenAt: LOST },
+      appliedAgain: { eventId: "e-1", forgottenAt: LOST, committed: true },
     });
-    expect(appended[0]?.appliedAgain).toStrictEqual({ eventId: "e-1", forgottenAt: LOST });
+    expect(appended[0]?.appliedAgain).toStrictEqual({
+      eventId: "e-1",
+      forgottenAt: LOST,
+      committed: true,
+    });
     expect(appended[0]?.eventId).toBe("r-1");
   });
 

@@ -903,7 +903,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // A store that erases an entry on its own `keepFor` after its time, as a keeper does whatever the
   // app's prune keeps, would lose one left to apply later: once the latest entry standing for it is
   // as old as `forgetLedgerCarryAge` says, a copy under a later time takes its place, an intention
-  // read as the entry it names, which tells no restore.
+  // read as the entry it names, committed as that one was, which tells no restore.
   const carryAgeMs =
     keepForMs === null ? null : forgetLedgerCarryAge({ keepForMs, reconcileEveryMs });
   const due = (latest: readonly ForgetLedgerEntry[], at: number): ForgetLedgerEntry[] =>

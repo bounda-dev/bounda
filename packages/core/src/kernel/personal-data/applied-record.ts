@@ -14,14 +14,21 @@ export interface AppliedEntryOfFunction {
   (entry: ForgetLedgerEntry): ForgetLedgerEntry;
 }
 
-// What the database holds of an entry: for a record of a hand application, the entry it applied,
-// under that entry's id and time, with the record's `committed` and `reached`, which tell of the
-// record; any other entry is itself. Where an entry sits in the ledger stays the entry's own.
+// What the database holds of an entry: for a record of a hand application, or a copy carried, the
+// entry it stands for, under that entry's id and time, committed when `appliedAgain` says the
+// ledger read it so, and with the record's `reached` and otherwise its `committed`; any other
+// entry is itself. Where an entry sits in the ledger, and whether it tells a restore, stay the
+// entry's own.
 export const appliedEntryOf: AppliedEntryOfFunction = (entry) => {
-  const { appliedAgain, ...applied } = entry;
-  return appliedAgain === undefined
-    ? entry
-    : { ...applied, eventId: appliedAgain.eventId, forgottenAt: appliedAgain.forgottenAt };
+  const { appliedAgain, ...record } = entry;
+  if (appliedAgain === undefined) return entry;
+  const { committed, ...applied } = record;
+  return {
+    ...applied,
+    ...(committed === false && appliedAgain.committed !== true ? { committed } : {}),
+    eventId: appliedAgain.eventId,
+    forgottenAt: appliedAgain.forgottenAt,
+  };
 };
 
 export interface EntryAgainFunction {
@@ -29,14 +36,24 @@ export interface EntryAgainFunction {
 }
 
 // The entry under the id and time given, naming in `appliedAgain` the entry under which the
-// database holds what it records, as `appliedEntryOf` gives it.
+// database holds what it records, as `appliedEntryOf` gives it, and whether the ledger read it
+// committed: one standing for another passes on only what it names of that one, since its own
+// commit is its record's, made with the payload as asked.
 export const entryAgain: EntryAgainFunction = (entry, { eventId, forgottenAt }) => {
   const { committed: _, reached: __, ...applied } = appliedEntryOf(entry);
+  const read =
+    entry.appliedAgain === undefined
+      ? entry.committed !== false
+      : entry.appliedAgain.committed === true;
   return {
     ...applied,
     eventId,
     forgottenAt,
-    appliedAgain: { eventId: applied.eventId, forgottenAt: applied.forgottenAt },
+    appliedAgain: {
+      eventId: applied.eventId,
+      forgottenAt: applied.forgottenAt,
+      ...(read ? { committed: true } : {}),
+    },
   };
 };
 
@@ -104,6 +121,7 @@ export const createApplicationRecords: CreateApplicationRecordsFunction = ({
             forgottenAt: at,
             reason: "requested",
             disclosure,
+            committed: false,
           });
         }
       },

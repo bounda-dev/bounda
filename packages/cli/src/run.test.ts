@@ -1606,7 +1606,7 @@ describe("bounda forget-ledger prune", () => {
       expect(named).toEqual([
         expect.objectContaining({
           personId: "m-1",
-          appliedAgain: { eventId: "e-lost", forgottenAt: old },
+          appliedAgain: { eventId: "e-lost", forgottenAt: old, committed: true },
         }),
       ]);
       expect(Date.parse(named[0]?.forgottenAt ?? "")).toBeGreaterThan(Date.parse(old));
@@ -1639,6 +1639,67 @@ describe("bounda forget-ledger prune", () => {
       ),
     );
     expect(await left.read({ limit: 10 })).toEqual([]);
+  });
+
+  it("lists, and applies again from what it printed, a lift a copy carried of it names read committed", async () => {
+    const tenant = tenantOf("moved");
+    const app = await createApp({ ...(await projectOf(tenant)), logger: silentLogger });
+    await app.commands.join({ memberId: "m-1", name: "Ana" });
+    const {
+      eventIds: [restriction = ""],
+    } = await app.restrict("m-1", { ground: "legal-claims" });
+    await app.stop();
+    // Carried while it waited, in a store the configuration no longer names, the lift itself gone.
+    const left = await ledgerOf("default", tenant);
+    await left.append([
+      {
+        ...ledgerEntry("m-1", "e-copy"),
+        committed: false,
+        appliedAgain: { eventId: "e-lift", forgottenAt: old, committed: true },
+        restriction: {
+          type: "ProcessingRestrictionLifted",
+          payload: {
+            personId: "m-1",
+            grounds: ["legal-claims"],
+            categories: null,
+            lifts: [{ by: restriction, ground: "legal-claims", category: null }],
+            restrictions: [],
+          },
+        },
+      },
+    ]);
+    const tenantArgs = [...config, "--tenant", tenant];
+
+    const listed = await cli(["forget-ledger", "stranded", ...tenantArgs], fixture);
+    expect(besidesLogs(listed.stderr)).toBe(`1 entry of ${tenant} no app applies\n`);
+    const directory = await mkdtemp(join(tmpdir(), "bounda-stranded-"));
+    try {
+      const file = join(directory, "stranded.jsonl");
+      await writeFile(file, listed.stdout);
+      const applied = await cli(["forget-ledger", "apply", "--from", file, ...tenantArgs], fixture);
+      expect(besidesLogs(applied.stderr)).toBe("");
+      expect(applied.stdout).toBe(
+        "applied again: the restriction e-lift of m-1\napplied again 1 of 1 listed; 0 held already, 0 left to the reconciliation, 0 refused as applying nothing\n",
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+    const after = await createApp({ ...(await projectOf(tenant)), logger: silentLogger });
+    try {
+      expect(
+        (await after.events.read({ limit: 100 }))
+          .filter(
+            ({ aggregateId, type }) =>
+              aggregateId === "m-1" && type.startsWith("ProcessingRestrict"),
+          )
+          .map(({ id, type }) => [id, type]),
+      ).toEqual([
+        [restriction, "ProcessingRestricted"],
+        ["e-lift", "ProcessingRestrictionLifted"],
+      ]);
+    } finally {
+      await after.stop();
+    }
   });
 
   it("lists no stranded entry for an error text it does not know or a registry it cannot find, and names a tenant it cannot reach, which it prunes nowhere twice", async () => {
@@ -1723,7 +1784,7 @@ describe("bounda forget-ledger prune", () => {
       expect(refused.code).toBe(EXIT_FAILURE);
       expect(refused.stdout).toBe("");
       expect(besidesLogs(refused.stderr)).toBe(
-        `error: ${file}: line 3 is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt"\n`,
+        `error: ${file}: line 3 is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true\n`,
       );
     } finally {
       await rm(directory, { recursive: true, force: true });

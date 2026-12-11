@@ -145,11 +145,24 @@ export interface ForgetLedgerEntry {
    * waits to apply, which the reconciliation copies once as old as `forgetLedgerCarryAge` says so a
    * store that erases entries on its own does not lose it. That entry's `eventId` and `forgottenAt`, under
    * which the database holds or is to hold what it records, while this entry's own are a new id and
-   * when it was made. Every other field is that entry's, and a carried one stays an intention. It
-   * is read as that entry, by the reconciliation of a copy taken before then too, and pruned
-   * `keepFor` after its own time.
+   * when it was made. Every other field is that entry's, and a carried one stays an intention,
+   * naming in `committed` whether the ledger read that entry committed. It is read as that entry,
+   * by the reconciliation of a copy taken before then too, and pruned `keepFor` after its own time.
    */
-  readonly appliedAgain?: ForgetLedgerPosition;
+  readonly appliedAgain?: ForgetLedgerAppliedAgain;
+}
+
+/**
+ * The entry another stands for, as that one names it in `appliedAgain`.
+ */
+export interface ForgetLedgerAppliedAgain extends ForgetLedgerPosition {
+  /**
+   * `true` when the ledger read that entry committed, which the entry standing for it, an
+   * intention until its own commit, does not say: what is applied again of it is decided as for
+   * that entry, while whether it tells a restore is still the standing entry's own. Absent, it is
+   * decided by the standing entry's `committed`, as for an entry written before Bounda kept it.
+   */
+  readonly committed?: true;
 }
 
 /**
@@ -418,20 +431,22 @@ export const byForgetLedgerOrder: ByForgetLedgerOrderFunction = (a, b) =>
   byCodeUnit(a.forgottenAt, b.forgottenAt) || byCodeUnit(a.eventId, b.eventId);
 
 export interface LedgerAppliedAgainOfFunction {
-  (stored: unknown): ForgetLedgerPosition | null;
+  (stored: unknown): ForgetLedgerAppliedAgain | null;
 }
 
 /**
  * The entry another stands for, as a ledger stored it in `appliedAgain`, read back: its id and
- * time, `null` for anything else, which a ledger must not read as an entry that stands for none.
+ * time, with `committed` when it is `true`, `null` for anything else, which a ledger must not read
+ * as an entry that stands for none.
  */
 export const ledgerAppliedAgainOf: LedgerAppliedAgainOfFunction = (stored) => {
   if (typeof stored !== "object" || stored === null) return null;
   const eventId: unknown = Reflect.get(stored, "eventId");
   const forgottenAt: unknown = Reflect.get(stored, "forgottenAt");
-  return typeof eventId === "string" && typeof forgottenAt === "string"
-    ? { eventId, forgottenAt }
-    : null;
+  if (typeof eventId !== "string" || typeof forgottenAt !== "string") return null;
+  return Reflect.get(stored, "committed") === true
+    ? { eventId, forgottenAt, committed: true }
+    : { eventId, forgottenAt };
 };
 
 export interface LedgerDisclosureOfFunction {

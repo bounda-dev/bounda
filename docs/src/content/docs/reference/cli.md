@@ -1167,7 +1167,8 @@ bounda forget-ledger apply --tenant acme --from stranded.jsonl --actor ops-ana
 ```
 
 `bounda forget-ledger stranded` prints, one line of JSON each, the entry as a forget ledger keeps
-it with the tenant whose it is, `{"tenant":"acme","personId":…,"eventId":…,…}`, its events named by
+it with the tenant whose it is, `{"tenant":"acme","personId":…,"eventId":…,…}`, an `appliedAgain`
+with its `committed` when the ledger read the entry it names committed, its events named by
 the types they have now, one recorded before a type was
 [renamed](/guides/changing-events/#renaming-an-event-type) included, every entry of the
 tenant its database lacks, that something would still apply, decided as the reconciliation decides
@@ -1215,8 +1216,8 @@ no key it names, a change of restrictions a later one followed, a redaction whos
 no one, a disclosure whose category was forgotten since, a redaction its transaction refused, whose
 withdrawal the file, the ledger the configuration names or a store it names before it holds, and
 that withdrawal, is refused. A lift, or its announcement, whose application stopped after its
-record and before its commit is not left to the reconciliation, which commits no lift the ledger
-did not read committed: `stranded` lists it again, and `apply` applies it. A copy of the database taken
+record and before its commit is left to the reconciliation too: the record names it read committed,
+which the reconciliation commits once the record is older than `FORGET_LEDGER_GRACE_MS`. A copy of the database taken
 between an entry's time and when it was applied again lacks it, and its cursor read past the
 entry's time, but not past the record's: restored, its reconciliation reads the record and applies
 the entry again, as it applies any entry a restore lost, with nothing to run by hand. The prune keeps

@@ -75,6 +75,7 @@ const start = async (
   storage: Adapter,
   ledger: ForgetLedgerSource | null,
   logger: Logger = silentLogger,
+  now: Date = START,
 ) => {
   starts += 1;
   const app = await createApp({
@@ -86,7 +87,7 @@ const start = async (
       },
     },
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
-    clock: createFixedClock(START),
+    clock: createFixedClock(now),
     logger,
   });
   stops.push(() => app.stop());
@@ -235,22 +236,28 @@ describe("applying a forget ledger's entries again by hand", () => {
     expect(records).toHaveLength(4);
     expect(records).toEqual(
       expect.arrayContaining(
-        [
-          { ...forgetting("c-1", "e-forget"), committed: undefined },
-          restricting("c-2", "e-restrict"),
-          redacting,
-          // Named by the id what tells the disclosure apart gives it.
-          {
-            ...disclosing("c-2"),
-            eventId: disclosureEntryId({ person: "c-2", ...DISCLOSURE }),
-            committed: false,
-          },
-        ].map(({ eventId, forgottenAt, committed, ...applied }) =>
+        (
+          [
+            // Each with whether the ledger read it committed, which its record names.
+            [{ ...forgetting("c-1", "e-forget"), committed: undefined }, true],
+            [restricting("c-2", "e-restrict"), false],
+            [redacting, true],
+            // Named by the id what tells the disclosure apart gives it.
+            [
+              {
+                ...disclosing("c-2"),
+                eventId: disclosureEntryId({ person: "c-2", ...DISCLOSURE }),
+                committed: false,
+              },
+              false,
+            ],
+          ] as const
+        ).map(([{ eventId, forgottenAt, committed, ...applied }, read]) =>
           expect.objectContaining({
             ...applied,
             eventId: expect.not.stringMatching(eventId),
             forgottenAt: START.toISOString(),
-            appliedAgain: { eventId, forgottenAt },
+            appliedAgain: { eventId, forgottenAt, ...(read ? { committed: true } : {}) },
             ...(committed === false ? { committed } : {}),
           }),
         ),
@@ -268,6 +275,46 @@ describe("applying a forget ledger's entries again by hand", () => {
       { personId: "c-2", eventId: "e-restrict", kind: "restriction", outcome: "held" },
       { personId: "c-3", eventId: "e-redact", kind: "redaction", outcome: "held" },
       { personId: "c-2", eventId: "disclosure-c-2", kind: "disclosure", outcome: "held" },
+    ]);
+  });
+
+  it("names in its record an entry the ledger read as an intention, whatever it records, as never read committed", async () => {
+    const storage = memory();
+    const ledger = memory();
+    const { app, register } = await start(storage, ledger);
+    await register("c-1", "c-3");
+    const registered = (await app.events.read({ limit: 100 })).find(
+      (event) => event.aggregateId === "c-3",
+    );
+    if (registered === undefined) throw new Error("c-3 is registered");
+    const entries: readonly ForgetLedgerEntry[] = [
+      { ...forgetting("c-1", "e-forget"), committed: false },
+      {
+        ...forgetting("c-3", "e-redact"),
+        committed: false,
+        redaction: {
+          events: [
+            {
+              id: registered.id,
+              aggregateType: "customer",
+              aggregateId: "c-3",
+              type: "CustomerRegistered",
+              fields: ["name"],
+            },
+          ],
+        },
+      },
+    ];
+    expect((await app.applyAgain(entries)).map(({ outcome }) => outcome)).toEqual([
+      "applied",
+      "applied",
+    ]);
+    const named = (await (await ledgerOf(ledger)).read({ limit: 20 }))
+      .flatMap(({ appliedAgain }) => (appliedAgain === undefined ? [] : [appliedAgain]))
+      .sort((a, b) => a.eventId.localeCompare(b.eventId));
+    expect(named).toStrictEqual([
+      { eventId: "e-forget", forgottenAt: LOST.toISOString() },
+      { eventId: "e-redact", forgottenAt: LOST.toISOString() },
     ]);
   });
 
@@ -304,7 +351,7 @@ describe("applying a forget ledger's entries again by hand", () => {
         ["e-forget", "e-restrict"].map((eventId) => ({
           eventId: expect.any(String),
           committed: false,
-          appliedAgain: { eventId, forgottenAt: LOST.toISOString() },
+          appliedAgain: { eventId, forgottenAt: LOST.toISOString(), committed: true },
         })),
       ),
     );
@@ -666,8 +713,11 @@ describe("applying a forget ledger's entries again by hand", () => {
       await expect(first.app.applyAgain([change])).rejects.toThrow();
       await first.app.stop();
       // Started again, it reconciles the ledger first.
-      return { ...(await start(storage, ledger)), kept, persons, change };
+      return { ...(await start(storage, ledger)), storage, ledger, kept, persons, change };
     };
+
+    // Once its record is old enough for a reconciliation to commit it.
+    const LATER = new Date(START.getTime() + FORGET_LEDGER_GRACE_MS + 60_000);
 
     it.each([
       ["a lift", lifted, []],
@@ -676,28 +726,29 @@ describe("applying a forget ledger's entries again by hand", () => {
         announced,
         [expect.objectContaining({ ground: "legal-claims" })],
       ],
-    ])("applies %s again, which the reconciliation commits nothing of", async (_, of, left) => {
-      const { app, eventOf, persons, change } = await stopped(of);
-      expect(await eventOf("e-change")).toBeUndefined();
-      expect(await persons.restrictions("c-1")).toHaveLength(1);
-      expect(await app.applyAgain([change])).toEqual([
-        { personId: "c-1", eventId: "e-change", kind: "restriction", outcome: "applied" },
-      ]);
-      expect(await eventOf("e-change")).toMatchObject({ type: change.restriction?.type });
-      expect(await persons.restrictions("c-1")).toEqual(left);
-      expect((await app.applyAgain([change])).map(({ outcome }) => outcome)).toEqual(["held"]);
-    });
+    ])(
+      "leaves %s to the reconciliation, which commits it from its record, naming it read committed, once that record is old enough",
+      async (_, of, left) => {
+        const { app, eventOf, storage, ledger, persons, change } = await stopped(of);
+        expect(await eventOf("e-change")).toBeUndefined();
+        expect(await persons.restrictions("c-1")).toHaveLength(1);
+        expect(await app.applyAgain([change])).toEqual([
+          { personId: "c-1", eventId: "e-change", kind: "restriction", outcome: "reconciled" },
+        ]);
+        expect(await eventOf("e-change")).toBeUndefined();
+        const later = await start(storage, ledger, silentLogger, LATER);
+        expect((await later.app.applyAgain([change])).map(({ outcome }) => outcome)).toEqual([
+          "held",
+        ]);
+        expect(await later.eventOf("e-change")).toMatchObject({ type: change.restriction?.type });
+        expect(await persons.restrictions("c-1")).toEqual(left);
+      },
+    );
 
-    it("keeps the second application committed in the ledger, so a copy taken before either lifts it too", async () => {
-      const { app, kept, change } = await stopped(lifted);
-      await app.applyAgain([change]);
-      expect(
-        (await (await ledgerOf(kept)).read({ limit: 20 }))
-          .filter(({ appliedAgain }) => appliedAgain?.eventId === "e-change")
-          .map(({ committed }) => committed),
-      ).toEqual([false, undefined]);
+    it("is lifted too in a copy taken of the ledger, from its record alone", async () => {
+      const { kept } = await stopped(lifted);
       const copy = memory();
-      await start(copy, kept);
+      await start(copy, kept, silentLogger, LATER);
       const { persons } = await copy.createStorage();
       expect(await persons.restrictions("c-1")).toEqual([]);
     });

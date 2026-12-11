@@ -7,8 +7,8 @@ import {
   RESTRICTION_GROUNDS,
 } from "@bounda-dev/core";
 import {
+  type ForgetLedgerAppliedAgain,
   type ForgetLedgerEntry,
-  type ForgetLedgerPosition,
   type LedgerDisclosure,
   type LedgerRedaction,
   type LedgerRestriction,
@@ -159,8 +159,14 @@ const disclosureOf = (value: unknown): LedgerDisclosure | null => {
 const isReached = (value: unknown): boolean =>
   ["position", "generation"].every((name) => Number.isSafeInteger(fieldOf(value, name)));
 
-const isPosition = (value: unknown): value is ForgetLedgerPosition =>
-  isName(fieldOf(value, "eventId")) && isTime(fieldOf(value, "forgottenAt"));
+const isAppliedAgain = (value: unknown): value is ForgetLedgerAppliedAgain => {
+  const committed = fieldOf(value, "committed");
+  return (
+    isName(fieldOf(value, "eventId")) &&
+    isTime(fieldOf(value, "forgottenAt")) &&
+    (committed === undefined || committed === true)
+  );
+};
 
 // What fails names the line, never what it holds.
 const lineOf = (line: string, number: number): LedgerLine => {
@@ -188,10 +194,10 @@ const lineOf = (line: string, number: number): LedgerLine => {
     (fingerprints !== undefined && !isNames(fingerprints)) ||
     (committed !== undefined && committed !== false) ||
     (reached !== undefined && !isReached(reached)) ||
-    (appliedAgain !== undefined && !isPosition(appliedAgain))
+    (appliedAgain !== undefined && !isAppliedAgain(appliedAgain))
   ) {
     throw new Error(
-      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt"`,
+      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true`,
     );
   }
   const kinds = ["restriction", "redaction", "disclosure"].filter(
@@ -234,7 +240,11 @@ const lineOf = (line: string, number: number): LedgerLine => {
     ...(appliedAgain === undefined
       ? {}
       : {
-          appliedAgain: { eventId: appliedAgain.eventId, forgottenAt: appliedAgain.forgottenAt },
+          appliedAgain: {
+            eventId: appliedAgain.eventId,
+            forgottenAt: appliedAgain.forgottenAt,
+            ...(appliedAgain.committed === true ? { committed: true } : {}),
+          },
         }),
   };
   return { line: number, tenant, entry };

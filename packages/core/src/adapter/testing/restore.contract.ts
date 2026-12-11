@@ -1669,7 +1669,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           expect.objectContaining({
             personId: "bob",
             forgottenAt: appliedAt,
-            appliedAgain: { eventId: bob.eventId, forgottenAt: bob.forgottenAt },
+            appliedAgain: { eventId: bob.eventId, forgottenAt: bob.forgottenAt, committed: true },
           }),
         ]);
         await restored.app.stop();

@@ -3958,10 +3958,10 @@ another tenant, keeping that tenant's entries apart and telling the same `storeI
 definition that opens another store depending on the tenant gives, so a tenant's entries in a
 store its definition no longer opens for it are [listed, pruned and applied again](#keeping-the-ledger-short)
 there; an entry's `appliedAgain`, on the record of an entry applied again by hand or on the copy of
-one [carried](#keeping-the-ledger-short) while it waits, is kept as appended, and
-`ledgerAppliedAgainOf` from `@bounda-dev/core/adapter` reads it back, `null` for one it
-cannot read, which must never be read as the entry it applied: a ledger in a database fails the
-read, or leaves the entry out; its `readMark` and `raiseMark` keep marks, numbers whose
+one [carried](#keeping-the-ledger-short) while it waits, is kept as appended, its `committed` when
+`true` included, and `ledgerAppliedAgainOf` from `@bounda-dev/core/adapter` reads it back, `null`
+for one it cannot read, which must never be read as the entry it applied: a ledger in a database
+fails the read, or leaves the entry out; its `readMark` and `raiseMark` keep marks, numbers whose
 highest only goes up, each value with the time the runtime raised it at, which the runtime uses to
 tell a copy [restored while the app was stopped](#restores), and its store from every other: it keeps every value with each time it
 was raised, highest first and each value at its earliest time first, until its `pruneMarks` removes
@@ -4126,7 +4126,10 @@ entry the rounds leave to apply later once it is `keepFor` old, whatever the app
 a round that leaves an entry half of `keepFor` old, or `keepFor` less `reconcileEvery` when that
 comes sooner, so the round after still finds it, copies it under its own time and a new id: an
 entry that names it in `appliedAgain`, which every reconciliation, the prunes and
-`bounda forget-ledger stranded` read as it, and `status().forgetLedger` counts once with it. Once
+`bounda forget-ledger stranded` read as it, and `status().forgetLedger` counts once with it. The
+copy is an intention, which tells no restore, and names in `appliedAgain` with `committed: true`
+an entry the ledger read committed, so a lift or an announcement of a lift the ledger read
+committed is still committed again from its copy once that entry is gone. Once
 the latest copy is that old, it copies that one again, so one stands for the entry until code that
 can apply it runs. `forgetLedgerCarryAge` from `@bounda-dev/core/adapter` gives that age, for a
 ledger that erases its entries on its own and wakes an app that sleeps by then. A round that fails
@@ -4237,8 +4240,7 @@ would still apply, and that no reconciliation reads: in a store its configuratio
 as its ledger, unless the ledger it names holds them, or the record of their application by hand,
 where its reconciliation reads, or the store is among its `formerForgetLedgers` and they sit where
 the reconciliation reads that store; or in that ledger, from before there, unless such a record
-sits where it reads, other than the intention the application of a lift, or its announcement,
-leaves when it stops before its commit, which the reconciliation never commits. A forgetting for inactivity is left to the retention, which decides it again on its
+sits where it reads. A forgetting for inactivity is left to the retention, which decides it again on its
 own. `bounda forget-ledger apply` applies each line again, a forgetting, a change of restrictions,
 a redaction or a disclosure, in the order given, as the reconciliation would: decided by the same
 checks in the transaction that applies it, under its own id and time, after the app reconciled
@@ -4249,10 +4251,10 @@ One command takes every kind because the order matters: a
 restriction applied again calls off the lifts announced it finds on its ground that do not name it, and a store left
 behind holds them interleaved with the rest. An entry the database holds is `held`, so the list applies twice
 safely; one the ledger the configuration names holds where its reconciliation reads is left to
-it, since what the reconciliation applies of an entry the database lost tells it a restore, but a
-lift, or its announcement, whose application stopped after its record and before its commit is
-not: the reconciliation commits no lift the ledger did not read committed, so the next application
-applies it; one nothing applies any more is refused. A redaction that applies none of its fields while an instance of
+it, since what the reconciliation applies of an entry the database lost tells it a restore, a
+lift, or its announcement, whose application stopped after its record and before its commit
+included: the record names it read committed, and the reconciliation commits it from there once
+the record is older than `FORGET_LEDGER_GRACE_MS`; one nothing applies any more is refused. A redaction that applies none of its fields while an instance of
 the previous code runs, as [a correction](#correcting-a-persons-data) of an event stored in an older
 shape may, is left to the reconciliation too: the record of its application waits in the ledger
 until that instance stops, or, for a field it names as only that shape holds it, until the backfill

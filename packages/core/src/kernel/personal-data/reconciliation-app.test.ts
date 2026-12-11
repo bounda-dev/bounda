@@ -1166,7 +1166,11 @@ describe("the forget ledger", () => {
       eventId: expect.any(String),
       forgottenAt: START.toISOString(),
       reached: { position: 3, generation: 1 },
-      appliedAgain: { eventId: elsewhere.eventId, forgottenAt: elsewhere.forgottenAt },
+      appliedAgain: {
+        eventId: elsewhere.eventId,
+        forgottenAt: elsewhere.forgottenAt,
+        committed: true,
+      },
     });
     expect(await forgotten()).toEqual([
       ["c-1", "requested"],

@@ -607,6 +607,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                   : JSON.stringify({
                       eventId: appliedAgain.eventId,
                       forgottenAt: appliedAgain.forgottenAt,
+                      ...(appliedAgain.committed === true ? { committed: true } : {}),
                     }),
                 first + start + row,
               ],

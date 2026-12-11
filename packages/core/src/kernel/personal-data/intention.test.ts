@@ -20,6 +20,7 @@ import {
 } from "../../modules/bounda-events.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import { createRecordingLogger, unrecordedCategories } from "../test-support.ts";
+import { entryAgain } from "./applied-record.ts";
 import type { ForgetScope } from "./forget.ts";
 import { type BoundedForgetLedger, boundForgetLedger } from "./forget-ledger.ts";
 import { ASKED_PAGE, createForgetIntentions } from "./intention.ts";
@@ -692,6 +693,74 @@ describe("the changes of a person's restrictions the ledger holds for a lift to 
     const { intentions } = await setUp({ ledger: holding([carried, announced]).ledger });
     const { committed: ___, ...restriction } = asked("c-1", "e-1");
     expect(await intentions.asked("c-1")).toEqual([announced, restriction]);
+  });
+
+  // A copy carried of the entry given, an intention, which names it read committed when it was.
+  const carriedOf = (
+    { committed, ...entry }: ForgetLedgerEntry,
+    eventId: string,
+  ): ForgetLedgerEntry => ({
+    ...entry,
+    eventId,
+    forgottenAt: "2026-03-02T00:00:00.000Z",
+    committed: false,
+    appliedAgain: {
+      eventId: entry.eventId,
+      forgottenAt: entry.forgottenAt,
+      ...(committed === false ? {} : { committed: true }),
+    },
+  });
+  const announcedOf = (eventId: string): ForgetLedgerEntry => {
+    const { committed: _, ...announced } = asked("c-1", eventId);
+    return {
+      ...announced,
+      restriction: {
+        type: PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+        payload: {
+          personId: "c-1",
+          grounds: ["legal-claims"],
+          categories: null,
+          lifts: [],
+          replaces: [],
+          liftsAt: "2026-03-08T00:00:00.000Z",
+        },
+      },
+    };
+  };
+
+  it("hold first, as read committed, a restriction known by a copy carried of it that names it read committed", async () => {
+    const { committed: _, ...restriction } = asked("c-1", "e-1");
+    const { intentions } = await setUp({
+      ledger: holding([carriedOf(restriction, "again-1"), announcedOf("e-2")]).ledger,
+    });
+    expect(await intentions.asked("c-1")).toEqual([restriction, announcedOf("e-2")]);
+  });
+
+  it("hold a lift announced known by a copy carried of it that names it read committed, and none known by one carried of it as an intention", async () => {
+    const { intentions } = await setUp({
+      ledger: holding([
+        carriedOf(announcedOf("e-1"), "again-1"),
+        carriedOf({ ...announcedOf("e-2"), committed: false }, "again-2"),
+      ]).ledger,
+    });
+    expect(await intentions.asked("c-1")).toEqual([announcedOf("e-1")]);
+  });
+
+  it("hold last, as the record itself, a restriction known by a copy carried of the record of its application by hand once asked, though that record is committed", async () => {
+    const record = entryAgain(asked("c-1", "e-1"), {
+      eventId: "r-1",
+      forgottenAt: "2026-03-01T00:00:00.000Z",
+    });
+    const copy = {
+      ...entryAgain(record, { eventId: "again-1", forgottenAt: "2026-03-02T00:00:00.000Z" }),
+      committed: false as const,
+    };
+    for (const standing of [record, copy]) {
+      const { intentions } = await setUp({
+        ledger: holding([standing, announcedOf("e-2")]).ledger,
+      });
+      expect((await intentions.asked("c-1")).map(({ eventId }) => eventId)).toEqual(["e-2", "e-1"]);
+    }
   });
 
   it("reject with ForgetLedgerUnavailableError when the ledger cannot be read, and with the fence's error when its fence refuses", async () => {

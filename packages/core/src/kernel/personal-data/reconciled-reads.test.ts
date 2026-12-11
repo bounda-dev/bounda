@@ -136,7 +136,7 @@ describe("what the reconciliation of a database reads", () => {
 });
 
 describe("what the reconciliation reads of a change of restrictions", () => {
-  it("reads no lift, nor announcement, the ledger never read committed, as the record a hand application leaves when it stops before its commit: the reconciliation commits none", async () => {
+  it("reads no lift, nor announcement, the ledger never read committed, as a record a hand application left, stopped before its commit, that names none read committed: the reconciliation commits none", async () => {
     const change = (id: string, type: LedgerRestriction["type"]): ForgetLedgerEntry => ({
       ...entry(id, "2025-06-01T00:00:00.000Z"),
       restriction: { type, payload: {} } as LedgerRestriction,
@@ -169,6 +169,38 @@ describe("what the reconciliation reads of a change of restrictions", () => {
       ["e-restricted", true],
       ["e-settled", true],
       ["e-intended", false],
+    ]);
+  });
+
+  it("reads a lift, or an announcement, an entry standing for it names read committed, though that entry is an intention: the reconciliation commits it from there", async () => {
+    const change = (id: string, type: LedgerRestriction["type"]): ForgetLedgerEntry => ({
+      ...entry(id, "2025-06-01T00:00:00.000Z"),
+      restriction: { type, payload: {} } as LedgerRestriction,
+    });
+    const standingFor = (
+      { eventId, forgottenAt, ...applied }: ForgetLedgerEntry,
+      committed?: true,
+    ): ForgetLedgerEntry => ({
+      ...applied,
+      eventId: `r-${eventId}`,
+      forgottenAt: "2026-01-01T00:00:00.000Z",
+      committed: false,
+      appliedAgain: { eventId, forgottenAt, ...(committed === undefined ? {} : { committed }) },
+    });
+    const lift = change("e-lift", PROCESSING_RESTRICTION_LIFTED_EVENT);
+    const announced = change("e-announced", PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT);
+    const asked = change("e-asked", PROCESSING_RESTRICTION_LIFTED_EVENT);
+    const { landed } = await ledgerWith([
+      standingFor(lift, true),
+      standingFor(announced, true),
+      standingFor(asked),
+    ]);
+    const reads = await reconciledReadsOf({ ledger: landed, checkpoints: null });
+    const read = async (each: ForgetLedgerEntry) => [each.eventId, await reads.reads(each)];
+    expect(await Promise.all([lift, announced, asked].map(read))).toEqual([
+      ["e-lift", true],
+      ["e-announced", true],
+      ["e-asked", false],
     ]);
   });
 });

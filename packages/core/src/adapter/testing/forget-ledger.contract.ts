@@ -14,6 +14,7 @@ import {
   type ForgetLedger,
   type ForgetLedgerEntry,
   type ForgetLedgerMark,
+  type ForgetLedgerPosition,
   LANDED_PER_MS,
   type LandedForgetLedgerEntry,
 } from "../storage/forget-ledger.ts";
@@ -638,6 +639,27 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
         record,
         { ...record, eventId: "r-2", committed: false },
       ]);
+    });
+
+    it("keeps whether the entry another stands for was read committed, as it was appended, once the one standing for it is committed too", async () => {
+      const stands: ForgetLedgerPosition = {
+        eventId: "e-1",
+        forgottenAt: entry("c-1", "e-1", 1).forgottenAt,
+      };
+      const copy: ForgetLedgerEntry = {
+        ...entry("c-1", "r-1", 2),
+        committed: false,
+        appliedAgain: { ...stands, committed: true },
+      };
+      const record: ForgetLedgerEntry = { ...entry("c-1", "r-2", 3), appliedAgain: stands };
+      await ledger.append([copy, record]);
+      expect(await ledger.read({ limit: 10 })).toEqual([copy, record]);
+      expect(
+        (await ledger.readLanded({ limit: 10 })).map(({ appliedAgain }) => appliedAgain),
+      ).toEqual([copy.appliedAgain, record.appliedAgain]);
+      const { committed: _, ...committed } = copy;
+      await ledger.append([committed]);
+      expect(await ledger.read({ personId: "c-1", limit: 10 })).toEqual([committed, record]);
     });
 
     it("keeps each tenant's entries apart", async () => {

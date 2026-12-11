@@ -5,6 +5,7 @@ import type {
   ForgetLedgerLanding,
   LandedForgetLedgerEntry,
 } from "../../adapter/storage/forget-ledger.ts";
+import { appliedEntryOf } from "./applied-record.ts";
 import { landedCursorOf } from "./landing.ts";
 import { FORGET_LEDGER_PAGE, landedReadFrom } from "./reconciliation.ts";
 import { commitsAgain } from "./restriction.ts";
@@ -59,11 +60,12 @@ export interface ReconciledReadsOfFunction {
   (args: ReconciledReadsOfArgs): Promise<ReconciledReads>;
 }
 
-// Whether the reconciliation applies an entry it reads: never a lift, nor its announcement, the
-// ledger did not read committed, as the record a hand application leaves when it stops before its
-// commit.
-const appliesThere = ({ restriction, ...entry }: ForgetLedgerEntry): boolean =>
-  restriction === undefined || commitsAgain({ ...entry, restriction });
+// Whether the reconciliation applies an entry it reads, as `appliedEntryOf` gives it: never a lift,
+// nor its announcement, the ledger did not read committed.
+const appliesThere = (read: ForgetLedgerEntry): boolean => {
+  const { restriction, ...entry } = appliedEntryOf(read);
+  return restriction === undefined || commitsAgain({ ...entry, restriction });
+};
 
 // Whether the event, or a record of its application, landed past the database's landed cursor of
 // that store: what a database has yet to read is what landed since it last read, walked a page at
