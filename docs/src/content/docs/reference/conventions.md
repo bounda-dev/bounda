@@ -155,8 +155,9 @@ a field; one that marks two fields `.person()`. `<Aggregate>Classification` and
 `<ReadModel>Classification` fail to compile while a top-level field of an event's or a command's
 payload or of a process's state that can hold text is marked neither `personal`, `person` nor
 `notPersonal`, while a `string` column, or a `json` one whose value can hold text, is marked
-neither `.personal()`, `.person()` nor `.notPersonal()`, and while a payload or a state is not an
-object or keeps keys it does not declare, naming each
+neither `.personal()`, `.person()` nor `.notPersonal()`, while a payload or a state is not an
+object or keeps keys it does not declare, and while it holds a mark the runtime never reads, under a
+root that is not a `z.object` or inside a field, naming each
 ([fields that hold no personal data](/guides/personal-data/#fields-that-hold-no-personal-data)).
 `<Module>PortReturns` fails to compile while a port answers what can hold text and its module does
 not export `returnsPersonalData`, or exports one that does not fit the port

@@ -155,25 +155,39 @@ export interface PersonalMarkOfFunction {
   (schema: z.ZodType): PersonalMark | null;
 }
 
+// The mark on this very schema, not on one it wraps.
+export const markOn: PersonalMarkOfFunction = (schema) => {
+  const category = PERSONAL.get(schema);
+  if (category !== undefined) return { mark: "personal", category };
+  if (PERSON.has(schema)) return { mark: "person" };
+  if (NOT_PERSONAL.has(schema)) return { mark: "not-personal" };
+  return null;
+};
+
 interface Wrapper {
   readonly innerType?: z.ZodType;
   readonly in?: z.ZodType;
 }
 
-// A mark sits on the schema `personal`, `person` or `notPersonal` returned, however it was wrapped afterwards:
+export interface MarkedSchemaOfFunction {
+  (schema: z.ZodType): z.ZodType | undefined;
+}
+
+// The schema `personal`, `person` or `notPersonal` returned, however it was wrapped afterwards:
 // `.optional()`, `.nullable()`, `.default()` and the like keep what they wrap in `innerType`,
-// and a `.transform()` or `.pipe()` in `in`.
-export const personalMarkOf: PersonalMarkOfFunction = (schema) => {
+// and a `.transform()` or `.pipe()` in `in`. Its mark is the only one read on a field.
+export const markedSchemaOf: MarkedSchemaOfFunction = (schema) => {
   let current: z.ZodType | undefined = schema;
-  while (current !== undefined) {
-    const category = PERSONAL.get(current);
-    if (category !== undefined) return { mark: "personal", category };
-    if (PERSON.has(current)) return { mark: "person" };
-    if (NOT_PERSONAL.has(current)) return { mark: "not-personal" };
+  while (current !== undefined && markOn(current) === null) {
     const def = current._zod.def as Wrapper;
     current = def.innerType ?? def.in;
   }
-  return null;
+  return current;
+};
+
+export const personalMarkOf: PersonalMarkOfFunction = (schema) => {
+  const marked = markedSchemaOf(schema);
+  return marked === undefined ? null : markOn(marked);
 };
 
 type Unwrapped<Schema> = Schema extends {
@@ -298,11 +312,9 @@ export type ForgetsPersonalData<
               ? true
               : `Read model ${Name} keeps fields marked .personal({ clear: true }), so it needs a projection of PersonalDataForgotten, such as projections/bounda/personal-data-forgotten.ts`;
 
-type IsMarked<Schema> = Schema extends
-  | { readonly [personalBrand]: true }
-  | { readonly [personBrand]: true }
-  ? true
-  : IsMarkedInside<Unwrapped<Schema>>;
+type MarkBrand = { readonly [personalBrand]: true } | { readonly [personBrand]: true };
+
+type IsMarked<Schema> = Schema extends MarkBrand ? true : IsMarkedInside<Unwrapped<Schema>>;
 
 // Apart so a schema without `innerType` ends the recursion instead of instantiating it on `never`.
 type IsMarkedInside<Inner> = [Inner] extends [never] ? false : IsMarked<Inner>;
@@ -388,12 +400,76 @@ type SchemaHoldsText<Schema> = Schema extends z.ZodType
     : false
   : false;
 
+type PartKey =
+  | "innerType"
+  | "in"
+  | "out"
+  | "left"
+  | "right"
+  | "keyType"
+  | "valueType"
+  | "element"
+  | "rest"
+  | "catchall";
+
+// The schemas a schema's definition holds, but the one under `Skip`.
+type PartsOf<Def, Skip = never> =
+  | Def[Exclude<Extract<keyof Def, PartKey>, Skip>]
+  | (Def extends { readonly shape: infer Shape } ? Shape[keyof Shape] : never)
+  | (Def extends { readonly items: readonly (infer Item)[] } ? Item : never)
+  | (Def extends { readonly options: readonly (infer Option)[] } ? Option : never)
+  | (Def extends { readonly getter: () => infer Got } ? Got : never);
+
+// Whether a `personal` or `person` mark is anywhere in the schema. Past the depth it reads, none.
+type HasMark<Schema, Level extends number = 10> = [Level] extends [never]
+  ? false
+  : Schema extends MarkBrand
+    ? true
+    : Schema extends { readonly _zod: { readonly def: infer Def } }
+      ? MarkAmong<PartsOf<Def>, Depth[Level]>
+      : false;
+
+type MarkAmong<Parts, Level extends number> = true extends (
+  Parts extends unknown
+    ? HasMark<Parts, Level>
+    : never
+)
+  ? true
+  : false;
+
+// The part `Unwrapped` follows, as `markedSchemaOf` does.
+type ChainKey<Def> = "innerType" extends keyof Def
+  ? "innerType"
+  : "in" extends keyof Def
+    ? "in"
+    : never;
+
+// Whether a field holds a `personal` or `person` mark besides the one read, the first its
+// `innerType` and `in` reach: no other is ever applied.
+type HasUnreadMark<Schema, Level extends number = 10> = [Level] extends [never]
+  ? false
+  : Schema extends { readonly _zod: { readonly def: infer Def } }
+    ? Schema extends MarkBrand | { readonly [notPersonalBrand]: true }
+      ? MarkAmong<PartsOf<Def>, Depth[Level]>
+      : true extends
+            | MarkAmong<PartsOf<Def, ChainKey<Def>>, Depth[Level]>
+            | HasUnreadMark<Def[ChainKey<Def>], Depth[Level]>
+        ? true
+        : false
+    : false;
+
+type UnreadMarkFields<Shape> = {
+  [Key in keyof Shape]: HasUnreadMark<Shape[Key]> extends true ? Key : never;
+}[keyof Shape];
+
 type UnclassifiedFields<Shape> = {
   [Key in keyof Shape]: Classified<Shape[Key]> extends true
     ? never
-    : SchemaHoldsText<Shape[Key]> extends true
-      ? Key
-      : never;
+    : HasUnreadMark<Shape[Key]> extends true
+      ? never
+      : SchemaHoldsText<Shape[Key]> extends true
+        ? Key
+        : never;
 }[keyof Shape];
 
 type Classification<Name extends string, Schema> = [Schema] extends [never]
@@ -403,17 +479,21 @@ type Classification<Name extends string, Schema> = [Schema] extends [never]
         | (string extends keyof z.output<Schema>
             ? `${Name} keeps keys it does not declare, which no mark reaches; use z.object or z.strictObject`
             : never)
+        | `${Name}: field ${Extract<UnreadMarkFields<Shape>, string>} has a mark inside it, which is never read; keep one mark, around the whole field`
         | `${Name}: field ${Extract<UnclassifiedFields<Shape>, string>} can hold text; mark it personal(), person() or notPersonal()`
-    : SchemaHoldsText<Schema> extends true
-      ? `${Name} is not an object, so no mark reaches the text it holds; make it z.object({ ... })`
-      : never;
+    : HasMark<Schema> extends true
+      ? `${Name} is not a z.object, so no mark in it is read; make it a z.object({ ... }) that nothing wraps, and mark its fields`
+      : SchemaHoldsText<Schema> extends true
+        ? `${Name} is not an object, so no mark reaches the text it holds; make it z.object({ ... })`
+        : never;
 
 type Checked<Messages> = [Messages] extends [never] ? true : Messages;
 
 /**
  * `true` when every top-level field of an event's or a command's payload that can hold text is
- * marked `personal`, `person` or `notPersonal`, and the payload is an object that keeps only the
- * keys it declares; otherwise a message for each field left undecided, which the generator's
+ * marked `personal`, `person` or `notPersonal`, the payload is an object that keeps only the keys
+ * it declares, and every mark is one the runtime reads: around a whole top-level field of a
+ * `z.object` nothing wraps. Otherwise a message for each problem, which the generator's
  * `.bounda/types.ts` fails to compile on. `Name` names the module in the messages.
  */
 export type ClassifiesPayload<Name extends string, Module> = Checked<
