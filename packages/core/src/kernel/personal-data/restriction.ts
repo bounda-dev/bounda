@@ -941,6 +941,36 @@ export const restrictionDue: RestrictionDueFunction = async ({ eventStore }, ent
     eventId: entry.eventId,
   })) === null;
 
+// The entry's change with the lists changes name now, which one written before lacks: it names
+// nothing it calls off or replaces, and an announcement nothing it lifts, as their events read; a
+// lift took every row that matched, so it names those of its grounds and categories made by its
+// time.
+const namedChange = (
+  { forgottenAt, restriction }: RestrictAgainArgs["entry"],
+  rows: readonly StoredRestriction[],
+): LedgerRestriction => {
+  if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
+    const { callsOff = [] } = restriction.payload;
+    return { type: restriction.type, payload: { ...restriction.payload, callsOff } };
+  }
+  if (restriction.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT) {
+    const { lifts = [], replaces = [] } = restriction.payload;
+    return { type: restriction.type, payload: { ...restriction.payload, lifts, replaces } };
+  }
+  const { grounds, categories } = restriction.payload;
+  const {
+    lifts = namedBy(
+      rows.filter(
+        (row) =>
+          grounds.includes(row.ground) &&
+          (categories === null || categories.some((category) => category === row.category)) &&
+          Date.parse(row.since) <= Date.parse(forgottenAt),
+      ),
+    ),
+  } = restriction.payload;
+  return { type: restriction.type, payload: { ...restriction.payload, lifts } };
+};
+
 /**
  * Commits again a change of restrictions the ledger holds and the store does not, with its id and
  * time, and resolves to the event it appended, `null` for one not due, as `restrictionDue` says,
@@ -960,7 +990,7 @@ export const restrictAgain: RestrictAgainFunction = ({
   actor,
   portOf,
 }) => {
-  const { personId, eventId, forgottenAt, restriction } = entry;
+  const { personId, eventId, forgottenAt } = entry;
   return transactRetrying({
     storage,
     concurrencyRetries,
@@ -968,6 +998,7 @@ export const restrictAgain: RestrictAgainFunction = ({
       const standing = await stateOf(transaction, personId);
       if (!commitsAgain(entry) || standing.events.some(({ id }) => id === eventId)) return null;
       const context = startedBy(ids.next(), actor);
+      const restriction = namedChange(entry, standing.rows);
       if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
         const asked = { personId, eventId, forgottenAt, restriction };
         return confirm({ transaction, ids, clock, portOf, asked, standing, context });

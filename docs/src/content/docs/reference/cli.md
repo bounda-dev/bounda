@@ -1195,9 +1195,10 @@ that names the one applied in `appliedAgain`, whatever kind it is. One command t
 because their order matters: a restriction applied again calls off the lifts announced it finds on
 its ground that do not name it. It
 refuses a file with a line of another tenant than `--tenant`, applying nothing, and one whose change
-of restrictions names what it calls off, lifts or replaces other than as a ledger keeps it; a line
-that lacks those lists, as one written before changes named them does, names nothing, so a lift
-from then lifts no restriction. It prints a line per entry and a count:
+of restrictions names what it calls off, lifts or replaces other than as a ledger keeps it. A line
+that lacks those lists, as one written before changes named them does, is applied as the
+reconciliation applies such an entry ([restrictions and restores](/guides/personal-data/#restrictions-and-restores)).
+It prints a line per entry and a count:
 
 ```
 applied again: the forgetting 019a3f2c-… of c-42

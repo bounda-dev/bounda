@@ -150,20 +150,30 @@ describe("parseLedgerEntries", () => {
     );
   });
 
-  it("reads a change of restrictions written before changes named what they call off, lift or replace as naming nothing", () => {
+  it("keeps a change of restrictions written before changes named what they call off, lift or replace without those lists, which the app reads", () => {
+    const changes = [
+      unnamed(restricted, "callsOff"),
+      unnamed(announced, "lifts", "replaces"),
+      unnamed(lifted, "lifts"),
+    ];
     expect(
-      parsed(
-        lines(
-          { ...base, restriction: unnamed(restricted, "callsOff") },
-          { ...base, restriction: unnamed(announced, "lifts", "replaces") },
-          { ...base, restriction: unnamed(lifted, "lifts") },
-        ),
-      ).map(({ restriction }) => restriction),
-    ).toStrictEqual([
-      { ...restricted, payload: { ...restricted.payload, callsOff: [] } },
-      { ...announced, payload: { ...announced.payload, lifts: [], replaces: [] } },
-      { ...lifted, payload: { ...lifted.payload, lifts: [] } },
-    ]);
+      parsed(lines(...changes.map((restriction) => ({ ...base, restriction })))).map(
+        ({ restriction }) => restriction,
+      ),
+    ).toStrictEqual(changes);
+  });
+
+  it("reads a lift, and its announcement, of a restriction made before restrictions kept the change that made it", () => {
+    const lifts = [{ ...LIFTS[0], by: "" }, LIFTS[1]];
+    const changes = [
+      { ...announced, payload: { ...announced.payload, lifts } },
+      { ...lifted, payload: { ...lifted.payload, lifts } },
+    ];
+    expect(
+      parsed(lines(...changes.map((restriction) => ({ ...base, restriction })))).map(
+        ({ restriction }) => restriction,
+      ),
+    ).toStrictEqual(changes);
   });
 
   it("reads back each line bounda forget-ledger stranded prints, with whose entry it is", () => {
@@ -294,7 +304,8 @@ describe("parseLedgerEntries", () => {
           null,
           LIFTS[0],
           [null],
-          [{ ...LIFTS[0], by: "" }],
+          [{ ...LIFTS[0], by: null }],
+          [{ ...LIFTS[0], by: undefined }],
           [{ ...LIFTS[0], ground: "none" }],
           [LIFTS[0], { ...LIFTS[0], category: "" }],
           [{ ...LIFTS[0], category: undefined }],
