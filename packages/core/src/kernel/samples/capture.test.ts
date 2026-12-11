@@ -59,6 +59,38 @@ const registry = stamped({
             handler: () => [],
           },
         },
+        // Its first version named the contact in `who`, which its marks never named.
+        contactCustomer: {
+          module: {
+            payload: ({ z, person, notPersonal }: CommandPayloadArgs) =>
+              z.object({ customerId: notPersonal(z.string()), contact: person(z.string()) }),
+            handler: () => [],
+          },
+          upcasts: {
+            upcasts: [
+              ({ who, ...rest }: { readonly who?: string }) => {
+                if (who === undefined) throw new Error("No contact to lift");
+                return { ...rest, contact: who };
+              },
+            ],
+          },
+        },
+        // Its first version named the customer by the stream's id.
+        callCustomer: {
+          module: {
+            payload: ({ z, person, notPersonal }: CommandPayloadArgs) =>
+              z.object({ reason: notPersonal(z.string()), contact: person(z.string()) }),
+            handler: () => [],
+          },
+          upcasts: {
+            upcasts: [
+              (payload: object, { aggregateId }: { readonly aggregateId: string }) => ({
+                ...payload,
+                contact: aggregateId,
+              }),
+            ],
+          },
+        },
       },
       policies: {},
       processes: {
@@ -316,6 +348,91 @@ describe("captureStoredSamples", () => {
     } finally {
       await app.stop();
     }
+  });
+
+  describe("a scheduled command stored in an older shape", () => {
+    const contact = "cus_4fGh7JkL9mNp2QrS";
+
+    // Scheduled with `payload` as its first version wrote it, sealing nothing.
+    const scheduledAsStored = async (type: string, aggregateId: string, payload: object) => {
+      const adapter = memory();
+      await (await adapter.createStorage()).scheduler.schedule({
+        dedupeKey: type,
+        command: { ...testCommand(aggregateId, payload), type },
+        executeAt: new Date("2026-03-01T00:00:00.000Z"),
+        scheduledAt: new Date("2026-02-01T00:00:00.000Z"),
+        schemaVersion: 1,
+        context: testContext,
+      });
+      return adapter;
+    };
+
+    it("stands in for the person its current shape names in a field its stored one calls otherwise", async () => {
+      const adapter = await scheduledAsStored("ContactCustomer", "c-1", {
+        customerId: "c-1",
+        who: contact,
+      });
+      const samples = await captured([registered(contact)], undefined, adapter);
+      expect(JSON.stringify(samples)).not.toContain(contact);
+      const standIn = samples.events[0]?.aggregateId;
+      expect(standIn).toMatch(/^cus_[0-9A-Za-z]{16}$/);
+      expect(samples.scheduledCommands).toEqual([
+        {
+          type: "ContactCustomer",
+          schemaVersion: 1,
+          aggregateId: "c-1",
+          timestamp: "2026-02-01T00:00:00.000Z",
+          payload: { customerId: "c-1", who: standIn },
+        },
+      ]);
+    });
+
+    it("stands in for the person its current shape names whom its stored one named by the stream", async () => {
+      const adapter = await scheduledAsStored("CallCustomer", contact, { reason: "late" });
+      const samples = await captured([registered(contact)], undefined, adapter);
+      expect(JSON.stringify(samples)).not.toContain(contact);
+      const standIn = samples.events[0]?.aggregateId;
+      expect(standIn).toMatch(/^cus_[0-9A-Za-z]{16}$/);
+      expect(samples.scheduledCommands).toEqual([
+        {
+          type: "CallCustomer",
+          schemaVersion: 1,
+          aggregateId: standIn,
+          timestamp: "2026-02-01T00:00:00.000Z",
+          payload: { reason: "late" },
+        },
+      ]);
+    });
+
+    it("stands in for the person its stored shape names where its upcasts put another", async () => {
+      const adapter = await scheduledAsStored("CallCustomer", "c-9", { reason: "late", contact });
+      const { scheduledCommands } = await captured([], undefined, adapter);
+      expect(JSON.stringify(scheduledCommands)).not.toContain(contact);
+      const [call] = scheduledCommands;
+      expect(call?.aggregateId).toMatch(/^[a-z]-\d$/);
+      expect(call?.payload).toEqual({
+        reason: "late",
+        contact: expect.stringMatching(/^cus_[0-9A-Za-z]{16}$/),
+      });
+    });
+
+    it("keeps one its upcasts throw on, reading its person in its stored shape", async () => {
+      const adapter = await scheduledAsStored("ContactCustomer", "c-1", {
+        customerId: "c-1",
+        contact,
+      });
+      const { scheduledCommands } = await captured([], undefined, adapter);
+      expect(scheduledCommands).toEqual([
+        {
+          type: "ContactCustomer",
+          schemaVersion: 1,
+          aggregateId: "c-1",
+          timestamp: "2026-02-01T00:00:00.000Z",
+          payload: { customerId: "c-1", contact: expect.stringMatching(/^cus_[0-9A-Za-z]{16}$/) },
+        },
+      ]);
+      expect(JSON.stringify(scheduledCommands)).not.toContain(contact);
+    });
   });
 
   it("keeps the scheduled commands scheduled earliest, whatever their keys and times to run", async () => {
