@@ -1,8 +1,9 @@
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { ScheduledCommand, Scheduler } from "../../adapter/storage/scheduler.ts";
 import { ValidationError } from "../../contracts/errors.ts";
-import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { AggregatesRuntime, CommandOf } from "../aggregate/runtime.ts";
 import { processStateHistory } from "../aggregate/stored-types.ts";
+import { scheduledCommandOf, upcastCommand } from "../command/stored-commands.ts";
 import { personNamedBy } from "../personal-data/marks.ts";
 import { lifecycleStateOf } from "../personal-data/process-state.ts";
 import { PROCESS_STATE_TYPES, processOfStream } from "../process/lifecycle.ts";
@@ -15,6 +16,16 @@ import { shapeOf } from "./shape.ts";
 export const DEFAULT_SAMPLES_PER_VERSION = 5;
 
 const PAGE = 1_000;
+
+// The payload in the shape its command takes now, its sealed values unopened; as stored when the
+// upcasts throw on it.
+const currentShapeOf = (of: CommandOf, entry: ScheduledCommand): unknown => {
+  try {
+    return upcastCommand({ of, stored: scheduledCommandOf(entry), payload: entry.command.payload });
+  } catch {
+    return entry.command.payload;
+  }
+};
 
 export interface CaptureStoredSamplesOptions {
   /**
@@ -120,13 +131,18 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
   }
 
   // Whoever its sealed fields belong to, and whom its marks name though it seals nothing, as an
-  // event's `person` does: `persons` holds only the former.
-  const personsOf = ({ command, persons = [] }: ScheduledCommand): readonly string[] => {
+  // event's `person` does: `persons` holds only the former. The marks are today's, so they read
+  // the payload in its current shape.
+  const personsOf = (entry: ScheduledCommand): readonly string[] => {
+    const { command, persons = [] } = entry;
     const sealed = persons.map(({ person }) => person);
-    const marks = aggregates.commandLineage.get(command.type)?.command.personal ?? null;
-    if (marks === null || !isRecord(command.payload)) return sealed;
+    const of = aggregates.commandLineage.get(command.type);
+    const marks = of?.command.personal ?? null;
+    if (of === undefined || marks === null) return sealed;
+    const current = currentShapeOf(of, entry);
+    if (!isRecord(current)) return sealed;
     const named =
-      marks.person === null ? command.aggregateId : personNamedBy(command.payload[marks.person]);
+      marks.person === null ? command.aggregateId : personNamedBy(current[marks.person]);
     return named === null ? sealed : [...sealed, named];
   };
 
