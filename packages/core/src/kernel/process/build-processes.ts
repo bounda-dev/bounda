@@ -33,7 +33,8 @@ export interface ProcessLineage {
   /**
    * What the process's instances are stored and keyed under across renames of it or of its
    * aggregate, `<aggregate's identity>.<the identity of its key>`: the identity the store recorded
-   * for each lineage, until one is recorded the first of its `formerly`, or its key.
+   * for each lineage; until one is recorded, the key of it the store holds instances under, else
+   * the first of its `formerly`, or its key.
    */
   readonly identity: string;
   // The keys it had before within its aggregate, oldest first.

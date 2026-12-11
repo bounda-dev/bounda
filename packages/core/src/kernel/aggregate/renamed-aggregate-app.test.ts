@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { Table } from "../../adapter/storage/table.ts";
+import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { RuntimeConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
@@ -130,20 +131,20 @@ const before = stamped({
   readModels: readModelsOf("order"),
 } as unknown as Registry);
 
-// The code once `order` is `purchase`: its commands still read the order's id from `orderId`.
-const after = stamped({
-  aggregates: {
-    purchase: {
-      ...aggregateOf("purchase"),
-      state: {
-        initialState: { status: "new", total: 0 },
-        aggregateId: "orderId",
-        formerly: ["order"],
+// The code once `order` is `name`, which lists `formerly`: its commands still read the order's id
+// from `orderId`.
+const renamedTo = (name: string, formerly: readonly string[]) =>
+  stamped({
+    aggregates: {
+      [name]: {
+        ...aggregateOf(name),
+        state: { initialState: { status: "new", total: 0 }, aggregateId: "orderId", formerly },
       },
     },
-  },
-  readModels: readModelsOf("purchase"),
-} as unknown as Registry);
+    readModels: readModelsOf(name),
+  } as unknown as Registry);
+
+const after = renamedTo("purchase", ["order"]);
 
 interface Store {
   readonly open: () => Adapter;
@@ -185,6 +186,24 @@ const onFile = (): Store => {
   });
   return at(join(directory, "store.db"));
 };
+
+// The store as a Bounda that recorded no lineage leaves it, whatever code runs on it.
+const unrecorded = (store: Store): Store => ({
+  copy: null,
+  open: () => {
+    const adapter = store.open();
+    return {
+      ...adapter,
+      createStorage: async () => {
+        const storage = await adapter.createStorage();
+        return {
+          ...storage,
+          eventStore: { ...storage.eventStore, recordLineage: async () => undefined },
+        };
+      },
+    };
+  },
+});
 
 // Every event of an aggregate snapshots its stream.
 const runtimeOf = (registry: Registry): RuntimeConfig => ({
@@ -319,6 +338,53 @@ describe.each([
     await expect(start(store, before)).rejects.toThrow(
       /order: it takes "order", which the store holds as a name of the aggregate "purchase", which this code does not declare: .* if this code is older than the rename,/,
     );
+  });
+
+  describe("on a store a Bounda that recorded no lineage wrote", () => {
+    // The order `o-1`, placed by the code before.
+    const placed = async (store: Store): Promise<void> => {
+      const old = await start(unrecorded(store), before);
+      await command(old.app, "placeOrder", { orderId: "o-1", total: 10 });
+      await old.app.stop();
+    };
+
+    it.each([
+      ["order", ["sale"]],
+      ["purchase", ["sale", "order"]],
+    ])(
+      "reads as %s, formerly %j, the streams kept under the one name of it the store holds streams under, and records that name as its identity",
+      async (name, formerly) => {
+        const store = storeOf();
+        await placed(store);
+        const { app, adapter } = await start(store, renamedTo(name, formerly));
+        await command(app, "payOrder", { orderId: "o-1" });
+        await expect(command(app, "payOrder", { orderId: "o-1" })).rejects.toThrow(ValidationError);
+        await app.runUntilIdle();
+        expect(await storedOf(adapter)).toEqual(["order:o-1@1", "order:o-1@2"]);
+        expect(ran).toEqual([`OrderPaid:${name}:o-1`]);
+        expect(
+          (await (await adapter.createStorage()).eventStore.lineageNames())
+            .filter(({ kind }) => kind === "aggregate")
+            .map(({ name: of, identity }) => `${of}:${identity}`)
+            .sort(),
+        ).toEqual([name, ...formerly].map((of) => `${of}:order`).sort());
+      },
+    );
+
+    it("refuses to start an aggregate whose names the store holds two sets of streams under, as when it was renamed without formerly before", async () => {
+      const store = storeOf();
+      await placed(store);
+      // The code renamed `order` to `sale` without listing `order`, and placed `o-2`.
+      await (await unrecorded(store).open().createStorage()).eventStore.append({
+        aggregateType: "sale",
+        aggregateId: "o-2",
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateType: "sale", aggregateId: "o-2", version: 1 })],
+      });
+      await expect(start(store, renamedTo("sale", ["order"]))).rejects.toThrow(
+        'The store holds events this code does not account for:\n- sale: the store holds streams under "order" and "sale", and has recorded no name of this aggregate: they are the streams of different aggregates, not of one renamed. Take out of formerly each name whose streams it does not read, and retire that aggregate: a folder of its name holding only its state.ts, exporting `export const retired = true`',
+      );
+    });
   });
 
   it.runIf(storeOf().copy !== null)(

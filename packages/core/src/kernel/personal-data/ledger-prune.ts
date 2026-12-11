@@ -1,5 +1,9 @@
 import { type Adapter, isAdapter, type Storage } from "../../adapter/adapter.ts";
-import type { LineageName, StoredEventTypeMarks } from "../../adapter/storage/event-store.ts";
+import type {
+  LineageName,
+  StoredEventType,
+  StoredEventTypeMarks,
+} from "../../adapter/storage/event-store.ts";
 import type {
   ForgetLedger,
   ForgetLedgerEntry,
@@ -161,6 +165,7 @@ export const databaseRulesOf: DatabaseRulesOfFunction = ({ registry, config, rec
     aggregates: rules.aggregates,
     processes: processLineagesOf({ registry, aggregates: rules.aggregates }),
     names: recorded.lineage,
+    types: recorded.types,
   });
   const processes = resolvedProcessLineages(
     processLineagesOf({ registry, aggregates: lineage.aggregates }),
@@ -985,6 +990,8 @@ export interface RecordedByDatabase {
   readonly marks: readonly StoredEventTypeMarks[];
   readonly categories: readonly string[];
   readonly lineage: readonly LineageName[];
+  // The catalogue as the database keeps it, under no lineage.
+  readonly types: readonly StoredEventType[];
 }
 
 export interface WithTenantStorageArgs<T> {
@@ -1040,13 +1047,15 @@ export const withTenantStorage: WithTenantStorageFunction = ({
           ]),
         ];
         const lineage = await created.eventStore.lineageNames();
+        const held = await created.eventStore.types();
         // The names of the streams first: the marks and the catalogue are read under them.
-        const { streams } = rules({ marks: [], categories: recorded, lineage });
+        const { streams } = rules({ marks: [], categories: recorded, lineage, types: held });
         const storage = withLineage({ storage: created, names: streams.names });
         const { aggregates: built, categories } = rules({
           marks: await storage.eventStore.marksOf(),
           categories: recorded,
           lineage,
+          types: held,
         });
         const types = await storage.eventStore.types();
         const stored = checkStoredTypes({

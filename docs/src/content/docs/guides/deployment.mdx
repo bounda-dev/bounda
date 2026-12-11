@@ -332,7 +332,9 @@ stream and each first one there the runtime did not write after only its own, an
 process's dead letter the instance it failed in, from the `ProcessFailed` that names the letter.
 It adds `bounda_lineage_names` empty: the first start records every event's names as its code
 declares them, each lineage under the identity it had, the first name of its `formerly`, so no
-remembered answer is erased and no walk runs again.
+remembered answer is erased and no walk runs again. An aggregate's or a process's lineage goes
+under the name the store holds its streams under, and a start refuses one whose streams it holds
+under two of its names ([renaming an aggregate](/guides/changing-events/#renaming-an-aggregate-or-a-process)).
 Then, before the first deploy that retires anything:
 
 - **Start once with every module.** Since a retired type is sealed by the marks a start recorded,

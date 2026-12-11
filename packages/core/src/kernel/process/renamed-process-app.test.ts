@@ -7,6 +7,7 @@ import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
 import {
+  ConfigurationError,
   DeadLetterNotRetriableError,
   NotFoundError,
   ValidationError,
@@ -147,6 +148,23 @@ const onFile = (): (() => Adapter) => {
     return sqlite.adapter;
   };
 };
+
+// The store as a Bounda that recorded no lineage leaves it, whatever code runs on it.
+const unrecorded =
+  (open: () => Adapter): (() => Adapter) =>
+  () => {
+    const adapter = open();
+    return {
+      ...adapter,
+      createStorage: async () => {
+        const storage = await adapter.createStorage();
+        return {
+          ...storage,
+          eventStore: { ...storage.eventStore, recordLineage: async () => undefined },
+        };
+      },
+    };
+  };
 
 let starts = 0;
 
@@ -369,6 +387,67 @@ describe.each([
         new NotFoundError(`Process "${name}" has no instance for ${is.aggregate}:o-2`),
       );
     });
+  });
+});
+
+describe.each([
+  ["memory", inMemory],
+  ["SQLite file", onFile],
+])("an instance a Bounda that recorded no lineage opened, on %s", (_store, storeOf) => {
+  const opened = async (open: () => Adapter, registry: Registry): Promise<void> => {
+    const old = await start(unrecorded(open), registry);
+    await send(old.app, "placeOrder");
+    await old.app.stop();
+  };
+
+  it.each([
+    ["a process", { aggregate: "order", process: "payment", processFormerly: ["charge"] }],
+    [
+      "a process of an aggregate",
+      { aggregate: "purchase", aggregateFormerly: ["sale", "order"], process: "payment" },
+    ],
+  ] as const)(
+    "is handled by %s listing first in formerly a name the store never held, in the stream it was opened in",
+    async (_of, names) => {
+      const open = storeOf();
+      await opened(open, registryOf({ aggregate: "order", process: "payment" }));
+
+      const renamed = await start(open, registryOf(names));
+      await send(renamed.app, "payOrder");
+      expect(seen).toEqual(["paid:o-1"]);
+      expect(await storedTypes(renamed.adapter, "process:order.payment")).toEqual([
+        PROCESS_EVENTS.started,
+        PROCESS_EVENTS.handled,
+        PROCESS_EVENTS.handled,
+      ]);
+    },
+  );
+
+  it("refuses to start a process whose keys the store holds two sets of instances under, as when it was renamed without formerly before", async () => {
+    const open = storeOf();
+    // The code ran the process as `payment`, then as `charge` too.
+    const both = registryOf({ aggregate: "order", process: "payment" });
+    const order = both.aggregates.order as unknown as { readonly processes: object };
+    const charge = registryOf({ aggregate: "order", process: "charge" }).aggregates
+      .order as unknown as { readonly processes: object };
+    await opened(
+      open,
+      stamped({
+        aggregates: {
+          order: { ...order, processes: { ...order.processes, ...charge.processes } },
+        },
+        readModels: {},
+      } as unknown as Registry),
+    );
+
+    const renamed = start(
+      open,
+      registryOf({ aggregate: "order", process: "charge", processFormerly: ["payment"] }),
+    );
+    await expect(renamed).rejects.toThrow(ConfigurationError);
+    await expect(renamed).rejects.toThrow(
+      'order.charge: the store holds streams under "charge" and "payment", and has recorded no name of this process: they are the streams of different processes, not of one renamed. Take out of formerly each name whose streams it does not read, and retire that process: a folder of its name holding only its index.ts, exporting `export const retired = true`',
+    );
   });
 });
 

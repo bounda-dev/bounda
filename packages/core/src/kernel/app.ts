@@ -1018,6 +1018,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       aggregates: registered,
       processes: builtProcesses,
       names: storedLineageNames,
+      types: await raw.eventStore.types(),
     });
     const processDefinitions = withProcessIdentities(
       builtProcesses,
@@ -1821,7 +1822,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       readModels: Object.keys(readModels.byName),
     });
 
-    // As stored: a stream under the identity of its lineage, the oldest name it had.
+    // As stored: a stream under the identity of its lineage.
     const events = createGlobalStream({ eventStore: raw.eventStore });
     const fencedStores: FencedStores = {
       tenant: tenantId,
@@ -1876,7 +1877,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     if (lineage.changes.length > 0 && fenceAtStart !== "forgotten" && !tenantForgotten()) {
       await thaw.unlessFrozen(() =>
         recordLineages({
-          eventStore: adapted.eventStore,
+          eventStore: raw.eventStore,
           aggregates: registered,
           processes: builtProcesses,
           logger,

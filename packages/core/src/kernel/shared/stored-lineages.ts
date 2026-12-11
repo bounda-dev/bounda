@@ -55,10 +55,21 @@ export type LineageConflict = Located &
       }
   );
 
+// A name the store keeps data under, as it keeps an aggregate's streams under its name.
+export interface HeldName {
+  readonly kind: string;
+  readonly scope: string;
+  readonly name: string;
+}
+
 export interface ResolveLineagesArgs {
   readonly declared: readonly DeclaredLineage[];
   readonly stored: readonly LineageName[];
+  readonly held: readonly HeldName[];
 }
+
+// A lineage the store recorded none of its own names of, which it keeps data under two of, `names`.
+export type ForkedLineage = Located & { readonly names: readonly string[] };
 
 export interface ResolvedLineages {
   /**
@@ -66,6 +77,7 @@ export interface ResolvedLineages {
    */
   readonly identities: readonly string[];
   readonly conflicts: readonly LineageConflict[];
+  readonly forked: readonly ForkedLineage[];
   /**
    * The names the store records otherwise than declared, or not at all, as they are to be recorded
    * once nothing conflicts, in the code-point order of their kind, scope and name.
@@ -93,13 +105,15 @@ interface Held {
 /**
  * The identity of each lineage declared, what conflicts with the store's record, and what to record
  * of it. A lineage keeps the identity the store recorded for its names other than those it merges
- * in; one the store records none of takes its oldest former name, or its current or retired name.
- * A lineage that merges in names of another recorded identity takes in every name recorded of it,
- * those it no longer declares too. A name recorded in a lineage is never another's: the conflicts
- * keep it so, refusing rather than reading one lineage's events as another's.
+ * in; one the store records none of takes the one of them the store holds data under, or else its
+ * oldest former name, or its current or retired name, and is forked when the store holds data
+ * under two. A lineage that merges in names of another recorded identity takes in every name
+ * recorded of it, those it no longer declares too. A name recorded in a lineage is never another's:
+ * the conflicts keep it so, refusing rather than reading one lineage's events as another's.
  */
-export const resolveLineages: ResolveLineagesFunction = ({ declared, stored }) => {
+export const resolveLineages: ResolveLineagesFunction = ({ declared, stored, held }) => {
   const rows = new Map(stored.map((row) => [keyOf(row.kind, row.scope, row.name), row]));
+  const holds = new Set(held.map(({ kind, scope, name }) => keyOf(kind, scope, name)));
   const ofIdentity = new Map<string, LineageName[]>();
   for (const row of stored) {
     const key = keyOf(row.kind, row.scope, row.identity);
@@ -118,12 +132,23 @@ export const resolveLineages: ResolveLineagesFunction = ({ declared, stored }) =
     const own = sorted(
       held.filter(({ declared }) => declared.role !== "merged").map(({ row }) => row.identity),
     );
-    const identity = own[0] ?? names.find(({ role }) => role === "former")?.name ?? head;
+    const holding =
+      own.length > 0
+        ? []
+        : names
+            .filter(({ name, role }) => role !== "merged" && holds.has(keyOf(kind, scope, name)))
+            .map(({ name }) => name);
+    const identity =
+      own[0] ??
+      (holding.length === 1 ? holding[0] : undefined) ??
+      names.find(({ role }) => role === "former")?.name ??
+      head;
     return {
       lineage,
       at: { kind, scope, head },
       held,
       own,
+      holding,
       identity,
       touched: sorted(held.map(({ row }) => row.identity)),
     };
@@ -220,5 +245,8 @@ export const resolveLineages: ResolveLineagesFunction = ({ declared, stored }) =
         codePointOrder(a.scope, b.scope) ||
         codePointOrder(a.name, b.name),
     );
-  return { identities: lineages.map(({ identity }) => identity), conflicts, changes };
+  const forked = lineages
+    .filter(({ holding }) => holding.length > 1)
+    .map(({ at, holding }) => ({ ...at, names: sorted(holding) }));
+  return { identities: lineages.map(({ identity }) => identity), conflicts, forked, changes };
 };

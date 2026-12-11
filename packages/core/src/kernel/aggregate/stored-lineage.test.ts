@@ -3,6 +3,7 @@ import type {
   LineageName,
   LineageRole,
   RecordLineageArgs,
+  StoredEventType,
 } from "../../adapter/storage/event-store.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import type { Registry } from "../../modules/registry.ts";
@@ -79,7 +80,7 @@ const identities = (resolved: ReturnType<typeof storedLineageOf>) =>
 
 describe("storedLineageOf", () => {
   it("records every name of each aggregate's, event's and command's lineage, by its role, on a store that recorded none, and keys each as before", () => {
-    const resolved = storedLineageOf({ aggregates, processes, names: [] });
+    const resolved = storedLineageOf({ aggregates, processes, names: [], types: [] });
     expect(resolved.aggregates).toBe(aggregates);
     expect(resolved.problems).toEqual([]);
     expect(resolved.commandProblems).toEqual([]);
@@ -108,7 +109,7 @@ describe("storedLineageOf", () => {
       row("NoteAdded", "NoteAdded", "former"),
       row("OrderNoted", "NoteAdded", "retired"),
     ];
-    const resolved = storedLineageOf({ aggregates, processes, names });
+    const resolved = storedLineageOf({ aggregates, processes, names, types: [] });
     expect(resolved.problems).toEqual([]);
     expect(identities(resolved)).toEqual({
       OrderCreated: "OrderMade",
@@ -123,7 +124,7 @@ describe("storedLineageOf", () => {
     const order = resolved.aggregates.byName.order;
     expect(resolved.aggregates.commandsByType.PlaceOrder?.aggregate).toBe(order);
     expect(resolved.aggregates.storedMarks).toBe(aggregates.storedMarks);
-    const again = storedLineageOf({ aggregates: resolved.aggregates, processes, names });
+    const again = storedLineageOf({ aggregates: resolved.aggregates, processes, names, types: [] });
     expect(again.aggregates).toBe(resolved.aggregates);
     expect(again.changes).toEqual(resolved.changes);
   });
@@ -131,7 +132,7 @@ describe("storedLineageOf", () => {
   it("keys each command by the identity the store recorded for its lineage, wherever the runtime reaches it", () => {
     // `SettleOrder` was scheduled before `ChargeOrder`'s name was listed first.
     const names = [command("SettleOrder", "SettleOrder", "current")];
-    const resolved = storedLineageOf({ aggregates, processes, names });
+    const resolved = storedLineageOf({ aggregates, processes, names, types: [] });
     expect(resolved.commandProblems).toEqual([]);
     const order = resolved.aggregates.byName.order;
     expect(order?.commands.payOrder?.identity).toBe("SettleOrder");
@@ -142,7 +143,7 @@ describe("storedLineageOf", () => {
     }
     expect(resolved.aggregates.commandsByType.PlaceOrder?.command.identity).toBe("PlaceOrder");
     expect(identities(resolved)).toEqual(
-      identities(storedLineageOf({ aggregates, processes, names: [] })),
+      identities(storedLineageOf({ aggregates, processes, names: [], types: [] })),
     );
     expect(resolved.changes.filter(({ kind }) => kind === COMMAND_LINEAGE)).toEqual([
       command("ArchiveOrder", "ArchiveOrder", "current"),
@@ -157,7 +158,7 @@ describe("storedLineageOf", () => {
 
   it("says what of the commands' lineages refuses, apart from the events', and leaves a command removed alone", () => {
     const problemsOf = (names: readonly LineageName[]) => {
-      const resolved = storedLineageOf({ aggregates, processes, names });
+      const resolved = storedLineageOf({ aggregates, processes, names, types: [] });
       expect(resolved.problems).toEqual([]);
       return resolved.commandProblems;
     };
@@ -202,7 +203,7 @@ describe("storedLineageOf", () => {
 
   it("says what refuses each conflict, naming the aggregate and the event, in code-point order", () => {
     const problems = (names: readonly LineageName[]) =>
-      storedLineageOf({ aggregates, processes, names }).problems;
+      storedLineageOf({ aggregates, processes, names, types: [] }).problems;
     expect(
       problems([
         row("OrderPaid", "OrderPlaced", "former"),
@@ -262,13 +263,15 @@ describe("storedLineageOf", () => {
 });
 
 describe("recordLineages", () => {
-  // A store whose lineages read as `names`, which keeps what each call records.
-  const storeOf = (names: readonly LineageName[]) => {
+  // A store whose lineages read as `names`, and its catalogue as `types`, which keeps what each
+  // call records.
+  const storeOf = (names: readonly LineageName[], types: readonly StoredEventType[] = []) => {
     const recorded: RecordLineageArgs[] = [];
     return {
       recorded,
       eventStore: {
         lineageNames: async () => names,
+        types: async () => types,
         recordLineage: async (args: RecordLineageArgs) => {
           recorded.push(args);
         },
@@ -299,9 +302,35 @@ describe("recordLineages", () => {
     ]);
   });
 
+  it("records each aggregate the store recorded no name of under the one the store holds its streams under as it reads now", async () => {
+    const renamed = buildAggregates({
+      registry: {
+        aggregates: {
+          purchase: {
+            ...orderAggregateEntry(),
+            state: { initialState: {}, aggregateId: "orderId", formerly: ["sale", "order"] },
+          },
+        },
+        readModels: {},
+      } as unknown as Registry,
+      ports: {},
+    });
+    const { recorded, eventStore } = storeOf(
+      [],
+      [{ aggregateType: "order", type: "OrderPlaced", schemaVersion: 1, opened: true }],
+    );
+    await recordLineages({ eventStore, aggregates: renamed, processes, logger: silentLogger });
+    expect(
+      recorded
+        .flatMap(({ names }) => names)
+        .filter(({ kind }) => kind === AGGREGATE_LINEAGE)
+        .map(({ name, identity }) => `${name}:${identity}`),
+    ).toEqual(["order:order", "purchase:order", "sale:order"]);
+  });
+
   it("records nothing when the store holds every lineage as declared", async () => {
     const { recorded, eventStore } = storeOf(
-      storedLineageOf({ aggregates, processes, names: [] }).changes,
+      storedLineageOf({ aggregates, processes, names: [], types: [] }).changes,
     );
     await recordLineages({ eventStore, aggregates, processes, logger: silentLogger });
     expect(recorded).toEqual([]);
@@ -376,7 +405,12 @@ describe("storedLineageOf of aggregates and processes", () => {
     ({ kind, scope, name, identity, role }) as LineageName;
 
   it("keeps a renamed aggregate's streams, its processes' and its events' lineages under the identity of its first name", () => {
-    const resolved = storedLineageOf({ aggregates: renamed, processes: steps, names: [] });
+    const resolved = storedLineageOf({
+      aggregates: renamed,
+      processes: steps,
+      names: [],
+      types: [],
+    });
     expect(resolved.problems).toEqual([]);
     expect(resolved.aggregates.byName.purchase?.identity).toBe("order");
     expect(resolved.aggregates.byName.order).toBe(resolved.aggregates.byName.purchase);
@@ -436,7 +470,7 @@ describe("storedLineageOf of aggregates and processes", () => {
       stream(COMMAND_LINEAGE, "", "PayOrder", "SettleOrder", "current"),
       stream(COMMAND_LINEAGE, "", "SettleOrder", "SettleOrder", "former"),
     ];
-    const resolved = storedLineageOf({ aggregates: paying, processes, names: before });
+    const resolved = storedLineageOf({ aggregates: paying, processes, names: before, types: [] });
     expect([resolved.problems, resolved.commandProblems]).toEqual([[], []]);
     const purchase = resolved.aggregates.byName.purchase;
     expect(purchase?.identity).toBe("order");
@@ -454,6 +488,7 @@ describe("storedLineageOf of aggregates and processes", () => {
         stream(COMMAND_LINEAGE, "", "PayOrder", "PayOrder", "current"),
         stream(COMMAND_LINEAGE, "", "SettleOrder", "SettleOrder", "current"),
       ],
+      types: [],
     });
     expect(conflicting.problems).toEqual([
       'purchase: the store holds "order" and "purchase" as names of different aggregates: list in formerly only the names it had itself',
@@ -461,6 +496,105 @@ describe("storedLineageOf of aggregates and processes", () => {
     expect(conflicting.commandProblems).toEqual([
       'PayOrder: the store holds "PayOrder" and "SettleOrder" as names of different commands: list in formerly only the names the command had itself',
     ]);
+  });
+
+  // The store's catalogue, with a kind of event of each stream as it keeps them.
+  const catalogue = (...aggregateTypes: readonly string[]): readonly StoredEventType[] =>
+    aggregateTypes.map((aggregateType) => ({
+      aggregateType,
+      type: "OrderPlaced",
+      schemaVersion: 1,
+      opened: true,
+    }));
+  // `purchase`, with `formerly`, and its process `payment`, once `charge`.
+  const purchase = (formerly: readonly string[]) =>
+    buildAggregates({
+      registry: {
+        aggregates: {
+          purchase: {
+            ...orderAggregateEntry(),
+            state: { initialState: {}, aggregateId: "orderId", formerly },
+          },
+        },
+        readModels: {},
+      } as unknown as Registry,
+      ports: {},
+    });
+  const payment = {
+    all: [
+      {
+        name: "purchase.payment",
+        aggregate: "purchase",
+        key: "payment",
+        identity: "sale.charge",
+        formerly: ["charge"],
+      },
+    ],
+    retired: [],
+  };
+
+  it("keeps an aggregate or a process the store recorded no name of under the one it holds its streams under, an aggregate's under its processes' too", () => {
+    const resolvedOf = (formerly: readonly string[], ...types: readonly string[]) =>
+      storedLineageOf({
+        aggregates: purchase(formerly),
+        processes: payment,
+        names: [],
+        types: catalogue(...types),
+      });
+    const held = resolvedOf(["sale", "order"], "order", "invoice");
+    expect(held.problems).toEqual([]);
+    expect(held.aggregates.byName.purchase?.identity).toBe("order");
+    expect(held.processes.get("purchase.payment")).toBe("order.charge");
+    expect(
+      held.changes.filter(({ kind }) => kind === AGGREGATE_LINEAGE || kind === "process"),
+    ).toEqual([
+      stream("aggregate", "", "order", "order", "former"),
+      stream("aggregate", "", "purchase", "order", "current"),
+      stream("aggregate", "", "sale", "order", "former"),
+      stream("process", "order", "charge", "charge", "former"),
+      stream("process", "order", "payment", "charge", "current"),
+    ]);
+    expect(resolvedOf(["sale"], "purchase").aggregates.byName.purchase?.identity).toBe("purchase");
+    const processes = resolvedOf(["sale", "order"], "process:order.payment");
+    expect(processes.aggregates.byName.purchase?.identity).toBe("order");
+    expect(processes.processes.get("purchase.payment")).toBe("order.payment");
+    // The instances of a process of another aggregate are none of its own.
+    expect(
+      resolvedOf(["sale", "order"], "order", "process:invoice.payment").processes.get(
+        "purchase.payment",
+      ),
+    ).toBe("order.charge");
+    // With no stream, its oldest former name.
+    expect(resolvedOf(["sale", "order"]).aggregates.byName.purchase?.identity).toBe("sale");
+  });
+
+  it("refuses an aggregate or a process the store recorded no name of that it holds streams under two names of, and keeps one it recorded as recorded", () => {
+    const problemsOf = (names: readonly LineageName[], ...types: readonly string[]) =>
+      storedLineageOf({
+        aggregates: purchase(["sale", "order"]),
+        processes: payment,
+        names,
+        types: catalogue(...types),
+      }).problems;
+    expect([
+      ...problemsOf([], "order", "sale"),
+      ...problemsOf([], "order", "process:order.charge", "process:order.payment"),
+    ]).toEqual([
+      'purchase: the store holds streams under "order" and "sale", and has recorded no name of this aggregate: they are the streams of different aggregates, not of one renamed. Take out of formerly each name whose streams it does not read, and retire that aggregate: a folder of its name holding only its state.ts, exporting `export const retired = true`',
+      'purchase.payment: the store holds streams under "charge" and "payment", and has recorded no name of this process: they are the streams of different processes, not of one renamed. Take out of formerly each name whose streams it does not read, and retire that process: a folder of its name holding only its index.ts, exporting `export const retired = true`',
+    ]);
+    expect(
+      problemsOf(
+        [
+          stream("aggregate", "", "sale", "sale", "current"),
+          stream("process", "sale", "charge", "charge", "current"),
+        ],
+        "order",
+        "sale",
+        "process:sale.charge",
+        "process:sale.payment",
+      ),
+    ).toEqual([]);
   });
 
   it("keeps the aggregates as they are when the store holds them as declared, and a retired one's identity as the store recorded it", () => {
@@ -474,7 +608,7 @@ describe("storedLineageOf of aggregates and processes", () => {
       } as unknown as Registry,
       ports: {},
     });
-    const declared = storedLineageOf({ aggregates: retiring, processes, names: [] });
+    const declared = storedLineageOf({ aggregates: retiring, processes, names: [], types: [] });
     expect(declared.problems).toEqual([]);
     expect(declared.aggregates).toBe(retiring);
     const back = storedLineageOf({
@@ -484,6 +618,7 @@ describe("storedLineageOf of aggregates and processes", () => {
         stream("aggregate", "", "sale", "sale", "former"),
         stream("aggregate", "", "shop", "sale", "current"),
       ],
+      types: [],
     });
     expect(back.problems).toEqual([]);
     expect(back.aggregates.retiredAggregates.map(({ identity }) => identity)).toEqual(["sale"]);
@@ -494,7 +629,7 @@ describe("storedLineageOf of aggregates and processes", () => {
       stream("aggregate", "", "purchase", "purchase", "former"),
       stream("aggregate", "", "order", "purchase", "current"),
     ];
-    const resolved = storedLineageOf({ aggregates: renamed, processes: steps, names });
+    const resolved = storedLineageOf({ aggregates: renamed, processes: steps, names, types: [] });
     expect(resolved.problems).toEqual([]);
     expect(resolved.aggregates.byName.purchase?.identity).toBe("purchase");
     expect(resolved.processes.get("purchase.payment")).toBe("purchase.orderPayment");
@@ -531,8 +666,12 @@ describe("storedLineageOf of aggregates and processes", () => {
       all: readonly ReturnType<typeof step>[],
       names: readonly LineageName[],
     ) =>
-      storedLineageOf({ aggregates: registryOf(states), processes: { all, retired: [] }, names })
-        .problems;
+      storedLineageOf({
+        aggregates: registryOf(states),
+        processes: { all, retired: [] },
+        names,
+        types: [],
+      }).problems;
     expect([
       ...problemsOf(
         { order: {}, purchase: {} },
@@ -614,8 +753,15 @@ describe("storedLineageOf of aggregates and processes", () => {
       ],
       retired: [],
     };
-    const names = storedLineageOf({ aggregates: renamed, processes: steps, names: [] }).changes;
-    expect(storedLineageOf({ aggregates: older, processes: olderSteps, names }).problems).toEqual([
+    const names = storedLineageOf({
+      aggregates: renamed,
+      processes: steps,
+      names: [],
+      types: [],
+    }).changes;
+    expect(
+      storedLineageOf({ aggregates: older, processes: olderSteps, names, types: [] }).problems,
+    ).toEqual([
       'order.refund: "refund" was retired, so no process takes its name again: give the process another, with "refund" in the formerly of its index.ts if it reads the streams retired under it',
       'order: it takes "order", which the store holds as a name of the aggregate "purchase", which this code does not declare: if order is that aggregate renamed back, list "purchase" in the formerly of its state.ts; if it is a new aggregate, give it a name the store never held; if this code is older than the rename, deploy the newer code: roll forward, never back',
       'sale: "sale" was retired, so no aggregate takes its name again: give the aggregate another, with "sale" in the formerly of its state.ts if it reads the streams retired under it',

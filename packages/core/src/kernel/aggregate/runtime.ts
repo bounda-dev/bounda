@@ -91,8 +91,9 @@ export interface AggregateLineage {
   readonly name: string;
   /**
    * What the aggregate's streams, snapshots, catalogue and marks are stored under across renames:
-   * the identity the store recorded for its lineage, until one is recorded the first of `formerly`,
-   * or `name`. Nothing above the storage sees it: what reads hands out `name`.
+   * the identity the store recorded for its lineage; until one is recorded, the name of it the
+   * store holds streams under, else the first of `formerly`, or `name`. Nothing above the storage
+   * sees it: what reads hands out `name`.
    */
   readonly identity: string;
   // The names it had before, oldest first.

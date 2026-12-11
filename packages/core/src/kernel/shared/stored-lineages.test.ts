@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LineageName, LineageRole } from "../../adapter/storage/event-store.ts";
-import { type DeclaredLineage, resolveLineages } from "./stored-lineages.ts";
+import { type DeclaredLineage, type HeldName, resolveLineages } from "./stored-lineages.ts";
 
 // A lineage of `order` events: its current name, then the names it lists with their roles.
 const declared = (
@@ -23,8 +23,15 @@ const row = (
   { kind = "event", scope = "order" }: { kind?: string; scope?: string } = {},
 ): LineageName => ({ kind, scope, name, identity, role });
 
-const resolve = (lineages: readonly DeclaredLineage[], stored: readonly LineageName[] = []) =>
-  resolveLineages({ declared: lineages, stored });
+const resolve = (
+  lineages: readonly DeclaredLineage[],
+  stored: readonly LineageName[] = [],
+  held: readonly HeldName[] = [],
+) => resolveLineages({ declared: lineages, stored, held });
+
+// Names of `order` events the store keeps data under.
+const holding = (...names: readonly string[]): readonly HeldName[] =>
+  names.map((name) => ({ kind: "event", scope: "order", name }));
 
 describe("resolveLineages", () => {
   it("gives a lineage the store holds nothing of its oldest former name, or its own, and records every name it declares", () => {
@@ -44,6 +51,45 @@ describe("resolveLineages", () => {
       row("Q", "Q", "former"),
       row("R", "Q", "retired"),
     ]);
+  });
+
+  it("gives a lineage the store recorded none of its own names of the one of them it keeps data under, before its oldest former name", () => {
+    const renamed = declared("C", { A: "former", B: "former", M: "merged" });
+    const held = resolve([renamed], [], holding("B"));
+    expect(held.identities).toEqual(["B"]);
+    expect(held.conflicts).toEqual([]);
+    expect(held.changes).toEqual([
+      row("A", "B", "former"),
+      row("B", "B", "former"),
+      row("C", "B", "current"),
+      row("M", "B", "merged"),
+    ]);
+    expect(resolve([renamed], [], holding("C")).identities).toEqual(["C"]);
+    // Neither a name it merges in, nor one of another kind or scope, nor one it does not declare.
+    expect(
+      resolve(
+        [renamed],
+        [],
+        [
+          ...holding("M", "X"),
+          { kind: "process", scope: "order", name: "B" },
+          { kind: "event", scope: "invoice", name: "B" },
+        ],
+      ).identities,
+    ).toEqual(["A"]);
+    // Once the store recorded one of its names, the identity it recorded.
+    expect(resolve([renamed], [row("A", "A", "former")], holding("B")).identities).toEqual(["A"]);
+  });
+
+  it("tells a lineage the store recorded none of its own names of that it keeps data under two of them", () => {
+    const renamed = declared("C", { A: "former", B: "former" });
+    const forked = resolve([renamed], [], holding("C", "A"));
+    expect(forked.forked).toEqual([
+      { kind: "event", scope: "order", head: "C", names: ["A", "C"] },
+    ]);
+    expect(forked.conflicts).toEqual([]);
+    expect(resolve([renamed], [], holding("C")).forked).toEqual([]);
+    expect(resolve([renamed], [row("B", "B", "former")], holding("C", "A")).forked).toEqual([]);
   });
 
   it("records the names in the code-point order of their kind, scope and name", () => {
@@ -71,7 +117,12 @@ describe("resolveLineages", () => {
       [declared("C", { B: "former", A: "former" })],
       [row("A", "A", "former"), row("B", "A", "former"), row("C", "A", "current")],
     );
-    expect(reordered).toEqual({ identities: ["A"], conflicts: [], changes: [] });
+    expect(reordered).toEqual({
+      identities: ["A"],
+      conflicts: [],
+      forked: [],
+      changes: [],
+    });
   });
 
   it("records nothing when the store holds the lineages as declared, nor reads names of another kind or scope", () => {
@@ -84,11 +135,13 @@ describe("resolveLineages", () => {
     expect(resolve([declared("A")], stored)).toEqual({
       identities: ["A"],
       conflicts: [],
+      forked: [],
       changes: [],
     });
     expect(resolve([declared("B"), declared("C", { A: "former" })], stored)).toEqual({
       identities: ["B", "A"],
       conflicts: [],
+      forked: [],
       changes: [row("A", "A", "former"), row("B", "B", "current"), row("C", "A", "current")],
     });
   });
@@ -112,6 +165,7 @@ describe("resolveLineages", () => {
     expect(resolve([declared("PayOrder"), command("SettleOrder", ["PayOrder"])], stored)).toEqual({
       identities: ["PayOrder", "PayOrder"],
       conflicts: [],
+      forked: [],
       changes: [],
     });
     expect(

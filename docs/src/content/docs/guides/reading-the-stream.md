@@ -44,8 +44,8 @@ which; only handlers see it upcast. Its `type` is the name it was stored under, 
 before its type was [renamed](/guides/changing-events/#renaming-an-event-type) keeps the name it
 had, which handlers see as the current one. So is its `aggregateType`: the stream of an aggregate
 or a process that was [renamed](/guides/changing-events/#renaming-an-aggregate-or-a-process) is
-stored, and read here, under the oldest name it had, which handlers and projections see as the
-current one. So a read shows what the store holds, and an event written by
+stored, and read here, under the name it was first stored under, which handlers and projections
+see as the current one. So a read shows what the store holds, and an event written by
 newer code, which this code cannot upcast, does not make it fail. A field marked
 [`personal`](/guides/personal-data/) comes as the store holds it too: an envelope with the
 ciphertext and the person's id, never the value, so the stream can be read by an operator without

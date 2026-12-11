@@ -7,6 +7,7 @@ import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { Table } from "../../adapter/storage/table.ts";
+import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { RuntimeConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import type { DispatchOptions, StoredDispatch } from "../../contracts/command.ts";
@@ -26,8 +27,10 @@ import { createTestKeys } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { pruneTenantForgetLedger } from "../personal-data/ledger-prune.ts";
+import { listStrandedForgetLedgerEntries } from "../personal-data/stranded.ts";
 import { DEFAULT_TENANT } from "../personal-data/tenant-keys.ts";
 import { PROCESS_EVENTS, processAggregateType } from "../process/lifecycle.ts";
+import { rebuildReadModel } from "../read-model/rebuild.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
 
@@ -638,5 +641,75 @@ describe("the readers of a forget ledger that names an aggregate that was rename
       { stream: "purchase:o-1", note: null },
       { stream: `${processAggregateType("purchase.followUp")}:o-1`, note: "ring twice" },
     ]);
+  });
+});
+
+describe("the readers that run with no app, on a store that holds an aggregate's streams under two of its names and recorded no name of it", () => {
+  // The configuration of a store that holds the order `o-1` as `order`, then again once `order`
+  // became `purchase` without `formerly`, and a ledger entry old enough to prune.
+  const forked = async () => {
+    const store = inMemory();
+    const adapter = store.open();
+    const { eventStore } = await adapter.createStorage();
+    for (const aggregateType of ["order", "purchase"]) {
+      await eventStore.append({
+        aggregateType,
+        aggregateId: "o-1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({
+            aggregateType,
+            aggregateId: "o-1",
+            version: 1,
+            payload: { customerId: "c-1", note: "ring twice" },
+          }),
+        ],
+      });
+    }
+    await (await store.ledger.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+      {
+        personId: "c-1",
+        categories: null,
+        eventId: "forgotten-c-1",
+        forgottenAt: START.toISOString(),
+        reason: "requested",
+      },
+    ]);
+    return {
+      storage: adapter,
+      runtime: {
+        personalData: {
+          ...store.personalData,
+          forgetLedger: { store: store.ledger, keepFor: "30d" as const },
+        },
+      },
+    };
+  };
+
+  it.each([
+    [
+      "a rebuild",
+      (config: Awaited<ReturnType<typeof forked>>) =>
+        rebuildReadModel({ registry: after, config, name: "noteLengths" }),
+    ],
+    [
+      "a prune of the forget ledger",
+      (config: Awaited<ReturnType<typeof forked>>) =>
+        pruneTenantForgetLedger({
+          logger: silentLogger,
+          registry: after,
+          config,
+          now: new Date(START.getTime() + 40 * 24 * 60 * 60_000),
+        }),
+    ],
+    [
+      "a listing of the forget ledger's stranded entries",
+      (config: Awaited<ReturnType<typeof forked>>) =>
+        listStrandedForgetLedgerEntries({ registry: after, config }),
+    ],
+  ])("refuse it as a start does: %s", async (_reader, read) => {
+    await expect(read(await forked())).rejects.toThrow(
+      'purchase: the store holds streams under "order" and "purchase", and has recorded no name of this aggregate',
+    );
   });
 });
