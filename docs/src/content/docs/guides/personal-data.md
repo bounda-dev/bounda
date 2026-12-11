@@ -31,8 +31,9 @@ export const begin = ({ event }: Event.BeginArgs) => ({
 ```
 
 `personal(schema)` takes any schema: a string, a number, a whole object or an array, which is
-encrypted as one value. It marks a top-level field of the payload; a mark deeper down is not seen,
-so mark the field that holds the nested object. Here the person is the aggregate itself: the key
+encrypted as one value. It marks a top-level field of the payload; a mark deeper down is never read
+and fails the [check](#fields-that-hold-no-personal-data), so mark the field that holds the nested
+object. Here the person is the aggregate itself: the key
 is the customer's id. When the event belongs to another aggregate, `person` names the field that
 identifies them:
 
@@ -86,10 +87,17 @@ The check is the compiler's: `.bounda/types.ts` fails to compile at `<Aggregate>
 or `<ReadModel>Classification` while one is missing, with a message naming each field, such as
 `order.OrderPlaced: field note can hold text; mark it personal(), person() or notPersonal()`. It
 fails the same way on text no mark can reach: a payload or a state that is not an object, or an
-object that keeps keys it does not declare (`z.looseObject`, `.catchall()`), since a mark sits on
-a declared top-level field. The app refuses to start on the same with `ConfigurationError`, for a
-project that skipped the type check; that check reads the schemas themselves, so it cannot see the
-output of a `.transform()` or the `T` of a JSON column, which only the compiler reads.
+object that keeps keys it does not declare (`z.looseObject`, `.catchall()`, wrapped or nested
+too), since a mark sits on a declared top-level field. And it fails on a mark that would never be
+read, leaving its data in the clear or its person unnamed: a mark is read only on a top-level field
+of a `z.object` nothing wraps, and only the first one its field's `.optional()`, `.nullable()`,
+`.default()`, `.transform()` or `.pipe()` reach. So a payload or a state under `.readonly()`,
+`.default()`, `.optional()`, `z.lazy()`, a union or `.and()` carries no mark, and no mark sits
+inside a field, in an object, an array, a union, `z.lazy()` or `z.preprocess()`: put it around the
+whole field, as `personal(z.number().nullable())`. A wrapped payload with neither mark nor text is
+fine. The app refuses to start on the same with `ConfigurationError`, for a project that skipped
+the type check; that check reads the schemas themselves, so it cannot see the output of a
+`.transform()` or the `T` of a JSON column, which only the compiler reads.
 
 The rule is there so personal data is never stored because nobody looked: a field added to a
 payload is decided when it is written, personal or not, and the [record of processing

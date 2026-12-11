@@ -1,0 +1,5 @@
+---
+"@bounda-dev/core": minor
+---
+
+An app no longer starts, and `.bounda/types.ts` no longer compiles, on a `personal()` or `person()` mark the runtime would never read, which left the field's data stored in the clear, out of the person's export and out of reach of `forget`. A mark is read only on a top-level field of a payload or a process state that is a `z.object` nothing wraps, as the first mark the field's own wrappers reach; one under a root wrapped by `.readonly()`, `.default()`, `.prefault()`, `.optional()`, `.nullable()`, `.catch()`, `.transform()`, `z.preprocess()`, `z.lazy()`, a union, a discriminated union or `.and()`, or inside a field (an object, an array, a union, `z.lazy()`, an intersection, `z.preprocess()` or the output side of `.pipe()`), is now refused with a message saying where to put it. The app's own check also counts as text the keys an object does not declare once it is wrapped or nested, as `.bounda/types.ts` already did, so a `.catchall()` of numbers under `.readonly()` no longer starts either. A wrapped payload or state with neither marks nor text starts as before.
