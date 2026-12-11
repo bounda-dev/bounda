@@ -2656,6 +2656,44 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
     expect(await copiedOf(ledger)).toEqual([null, null, "r-2"]);
   });
 
+  it("is a restriction known by a copy carried of it read before the entry on which the round met newer code, unless the copy names it read committed, which the round commits as it does that entry", async () => {
+    const ahead = { ...entry("c-1", "e-1", NOW.toISOString()), categories: ["profile"] };
+    for (const [committed, restricted, copied] of [
+      [true, 1, ["r-2", null]],
+      [false, 0, ["r-2", null, "r-2"]],
+    ] as const) {
+      const copy: ForgetLedgerEntry = {
+        ...asked("c-2", "copy-2"),
+        forgottenAt: new Date(NOW.getTime() - 1_000).toISOString(),
+        appliedAgain: {
+          eventId: "r-2",
+          forgottenAt: new Date(NOW.getTime() - 2_000).toISOString(),
+          ...(committed ? { committed } : {}),
+        },
+      };
+      const { storage, ledger, reconcileAt } = await setUpKept(KEEP_FOR_MS, {
+        entries: [copy, ahead],
+        categories: buildPersonalCategories({ module: undefined, retention: null, recorded: [] }),
+      });
+      await storage.eventStore.append({
+        aggregateType: BOUNDA_AGGREGATE,
+        aggregateId: "c-1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({
+            aggregateType: BOUNDA_AGGREGATE,
+            aggregateId: "c-1",
+            version: 1,
+            id: "e-1",
+          }),
+        ],
+      });
+      expect(await reconcileAt(HALF_MS)).toEqual({ failed: new CategoryAheadError("profile") });
+      expect(await storage.persons.restrictions("c-2")).toHaveLength(restricted);
+      expect(await copiedOf(ledger)).toEqual(copied);
+    }
+  });
+
   it("is each restriction asked from the one whose commit met newer code on, none of them committed by that round", async () => {
     const { storage, ledger, reconcileAt, failTransactions } = await setUpKept(KEEP_FOR_MS, {
       entries: [asked("c-1", "r-1"), asked("c-2", "r-2")],
