@@ -5,6 +5,7 @@ import {
   type ForgetLedger,
   type ForgetLedgerEntry,
   LANDED_PER_MS,
+  type LedgerRestriction,
   type ReadLandedForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
 import { pendingEvent, testPersonalKey } from "../../adapter/testing/fixtures.ts";
@@ -169,6 +170,9 @@ const intended = (personId: string, eventId: string, forgottenAt: string): Forge
   ...entry(personId, eventId, forgottenAt),
   committed: false,
 });
+
+// A change of restrictions as written before changes named what they call off, lift or replace.
+const written = (change: object): LedgerRestriction => change as LedgerRestriction;
 
 // Minutes into the hour before `NOW`: every entry is past the grace a reconciliation gives.
 const at = (minute: number): string =>
@@ -1717,6 +1721,64 @@ describe("what the reconciliation commits again", () => {
     ]);
     expect(await storage.eventStore.lastPosition()).toBe(1);
     expect(await reconciliation.reconcile(NOW)).toBe(0);
+  });
+
+  it("applies, with the rest of its page, a restriction asked or committed and a lift written before changes named what they call off or lift", async () => {
+    // As they were written then, without the lists.
+    const restricted: ForgetLedgerEntry = {
+      ...entry("c-1", "r-1", at(1)),
+      restriction: written({
+        type: "ProcessingRestricted",
+        payload: {
+          personId: "c-1",
+          ground: "legal-claims",
+          categories: null,
+          restrictions: [{ ground: "legal-claims", categories: null, since: at(0) }],
+        },
+      }),
+    };
+    const lifted: ForgetLedgerEntry = {
+      ...entry("c-1", "l-1", at(1)),
+      restriction: written({
+        type: "ProcessingRestrictionLifted",
+        payload: {
+          personId: "c-1",
+          grounds: ["legal-claims"],
+          categories: null,
+          restrictions: [{ ground: "accuracy-contested", categories: null, since: at(0) }],
+        },
+      }),
+    };
+    // Made before rows kept the change that made them, as the migration leaves them.
+    const held = [
+      { ground: "accuracy-contested", category: null, since: at(0), by: "" },
+      { ground: "legal-claims", category: null, since: at(0), by: "" },
+    ] as const;
+    for (const [change, left] of [
+      [restricted, [...held, { ground: "legal-claims", category: null, since: at(1), by: "r-1" }]],
+      [
+        { ...restricted, committed: false as const },
+        [...held, { ground: "legal-claims", category: null, since: at(1), by: "r-1" }],
+      ],
+      [lifted, [held[0]]],
+    ] as const) {
+      const { reconciliation, storage } = await setUp({
+        entries: [entry("c-0", "f-0", at(0)), change, entry("c-2", "f-2", at(2))],
+        persons: ["c-0", "c-1", "c-2"],
+      });
+      for (const { ground, since, by } of held) {
+        await storage.persons.restrict("c-1", {
+          ground,
+          categories: null,
+          since: new Date(since),
+          by,
+        });
+      }
+      expect(await reconciliation.reconcile(NOW)).toBe(3);
+      expect(await storage.persons.restrictions("c-1")).toEqual(left);
+      expect(await storage.personalKeys.get("c-0", "default")).toBeNull();
+      expect(await storage.personalKeys.get("c-2", "default")).toBeNull();
+    }
   });
 });
 

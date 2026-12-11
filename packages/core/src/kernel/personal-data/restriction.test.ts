@@ -108,6 +108,9 @@ const setup = async (
   };
 };
 
+// A change of restrictions as written before changes named what they call off, lift or replace.
+const written = (change: object): LedgerRestriction => change as LedgerRestriction;
+
 const events = (storage: Storage) => storage.eventStore.readAll({ afterPosition: 0, limit: 50 });
 
 describe("processingRestrictionsOf", () => {
@@ -2060,6 +2063,112 @@ describe("restrictAgain", () => {
     expect((await storage.scheduler.list()).map(({ dedupeKey }) => dedupeKey)).toEqual([
       "retry-restricted:c-1",
     ]);
+  });
+
+  it("lifts, for a lift written before changes named what they lift, the restrictions of its grounds and categories made by its time, whichever change made them", async () => {
+    const storage = await memory().createStorage();
+    // Made before rows kept the change that made them, as the migration leaves them.
+    for (const [ground, category] of [
+      ["legal-claims", "contact"],
+      ["legal-claims", "billing"],
+      ["accuracy-contested", "contact"],
+    ] as const) {
+      await storage.persons.restrict("c-1", {
+        ground,
+        categories: [category],
+        since: new Date(T1),
+        by: "",
+      });
+    }
+    // As they were written then, without the lists.
+    const restricted = await again(
+      storage,
+      changeEntry(
+        "e-2",
+        T2,
+        written({
+          type: "ProcessingRestricted",
+          payload: {
+            personId: "c-1",
+            ground: "legal-claims",
+            categories: ["contact"],
+            restrictions: [
+              { ground: "legal-claims", categories: ["billing", "contact"], since: T1 },
+              { ground: "accuracy-contested", categories: ["contact"], since: T1 },
+            ],
+          },
+        }),
+      ),
+    );
+    expect(restricted?.payload).toMatchObject({ callsOff: [] });
+    // Made by other changes at the lift's time, and just after it.
+    const later = new Date(Date.parse(T3) + 1);
+    for (const [since, by] of [
+      [new Date(T3), "e-4"],
+      [later, "e-5"],
+    ] as const) {
+      await storage.persons.restrict("c-1", {
+        ground: "legal-claims",
+        categories: ["contact"],
+        since,
+        by,
+      });
+    }
+    const lifted = await again(
+      storage,
+      changeEntry(
+        "e-3",
+        T3,
+        written({
+          type: "ProcessingRestrictionLifted",
+          payload: {
+            personId: "c-1",
+            grounds: ["legal-claims"],
+            categories: ["contact"],
+            restrictions: [
+              { ground: "legal-claims", categories: ["billing"], since: T1 },
+              { ground: "accuracy-contested", categories: ["contact"], since: T1 },
+            ],
+          },
+        }),
+      ),
+    );
+    expect(lifted?.payload).toMatchObject({
+      lifts: [
+        { by: "", ground: "legal-claims", category: "contact" },
+        { by: "e-2", ground: "legal-claims", category: "contact" },
+        { by: "e-4", ground: "legal-claims", category: "contact" },
+      ],
+    });
+    expect(await storage.persons.restrictions("c-1")).toEqual([
+      { ground: "accuracy-contested", category: "contact", since: T1, by: "" },
+      { ground: "legal-claims", category: "billing", since: T1, by: "" },
+      { ground: "legal-claims", category: "contact", since: later.toISOString(), by: "e-5" },
+    ]);
+  });
+
+  it("commits again an announcement written before changes named what they lift or replace as naming nothing, as its event reads, which schedules no lift", async () => {
+    const storage = await memory().createStorage();
+    await again(storage, restrictedEntry("e-1", T1));
+    const announced = await again(
+      storage,
+      changeEntry(
+        "e-2",
+        T2,
+        written({
+          type: "ProcessingRestrictionLiftAnnounced",
+          payload: {
+            personId: "c-1",
+            grounds: ["legal-claims"],
+            categories: null,
+            liftsAt: "2026-01-10T00:00:00.000Z",
+          },
+        }),
+      ),
+    );
+    expect(announced?.payload).toMatchObject({ lifts: [], replaces: [] });
+    expect(await storage.scheduler.list()).toEqual([]);
+    expect(await storage.persons.restrictions("c-1")).toHaveLength(1);
   });
 
   it("commits an announcement again with the lift of what it names, which the one that comes due last holds", async () => {

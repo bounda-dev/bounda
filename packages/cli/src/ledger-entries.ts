@@ -65,17 +65,18 @@ const isRestrictions = (value: unknown): boolean =>
       isTime(fieldOf(each, "since")),
   );
 
+// Named by the change that made it, `""` for a row made before rows kept it.
 const isLiftedRow = (value: unknown): boolean => {
   const category = fieldOf(value, "category");
   return (
-    isName(fieldOf(value, "by")) &&
+    typeof fieldOf(value, "by") === "string" &&
     isGround(fieldOf(value, "ground")) &&
     (category === null || isName(category))
   );
 };
 
 // The lists each kind of change names, and what each holds. An entry written before changes named
-// them lacks them, read as naming nothing, as Bounda reads such an event.
+// them lacks them, which the app reads as it reads such an entry of its ledger.
 const NAMED: Readonly<
   Record<LedgerRestriction["type"], Readonly<Record<string, (each: unknown) => boolean>>>
 > = {
@@ -117,15 +118,6 @@ const isRestriction = (value: unknown, personId: string): value is LedgerRestric
     namesWell(type, payload)
   );
 };
-
-const withNamed = ({ type, payload }: LedgerRestriction): LedgerRestriction =>
-  ({
-    type,
-    payload: {
-      ...Object.fromEntries(Object.keys(NAMED[type]).map((name) => [name, []])),
-      ...payload,
-    },
-  }) as LedgerRestriction;
 
 const isVersion = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) > 0;
 
@@ -232,7 +224,7 @@ const lineOf = (line: string, number: number): LedgerLine => {
     reason: reason as ForgetLedgerEntry["reason"],
     categories,
     ...(fingerprints === undefined ? {} : { fingerprints }),
-    ...(restriction === undefined ? {} : { restriction: withNamed(restriction) }),
+    ...(restriction === undefined ? {} : { restriction }),
     ...(redaction === undefined ? {} : { redaction }),
     ...(disclosure === undefined ? {} : { disclosure }),
     ...(committed === undefined ? {} : { committed: false as const }),

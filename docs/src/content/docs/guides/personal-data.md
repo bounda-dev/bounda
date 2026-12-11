@@ -2566,6 +2566,13 @@ the person with (`restrictions`) are those of the copy it is committed on, which
 what the event of the same id said on the database the copy was taken of. So may the order of the
 person's events.
 
+A change the ledger holds from before changes named what they change, without `callsOff`,
+`lifts` or `replaces`, is committed again in the shape of today's events. A restriction from then
+calls off the lifts announced it finds on its ground, as any restriction committed again does; an
+announcement from then names nothing, and lifts nothing when due, as on the database it was made
+on; a lift from then, which took every restriction that matched it, takes those of its grounds and
+categories made by its time, whichever change made them.
+
 ### From the command line
 
 ```sh
