@@ -176,11 +176,15 @@ the process as timed out and drops what is parked, as for any timed-out instance
 `at-timeout.ts` causes still reaches its handlers.
 
 An event that arrives during the retry is parked too and handled before the instance resumes, so
-nothing overtakes an older event. If a parked event fails again, for whatever reason, it becomes
-the new failure at once: it is dead-lettered without retries, the instance stays failed, and the
-events after it stay parked until that letter is retried. A parked event the process no longer
-handles, after a deploy removed its handler, is let through. A parked event that completes the
-process completes it, and what is parked after it is dropped, as for any completed instance.
+nothing overtakes an older event. If a parked event fails again, it becomes the new failure at
+once: it is dead-lettered without retries, the instance stays failed, and the events after it stay
+parked until that letter is retried. A parked event or a drained deadline that meets what newer code
+wrote ([`SCHEMA_AHEAD`](/guides/changing-events/#what-the-runtime-checks)) fails nothing instead:
+the retry rejects with that error and the letter stays `failed`, keeping what the retry ran before
+it, so retrying it once that code runs on every instance goes on from there. A parked event the
+process no longer handles, after a deploy removed its handler, is let through. A parked event that
+completes the process completes it, and what is parked after it is dropped, as for any completed
+instance.
 
 `bounda dead-letters list` says how many events wait behind a failure (`3 events are parked behind
 it`), and so does `parked` on the letters of `app.deadLetters`. Discarding the letter gives the

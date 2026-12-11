@@ -7,6 +7,7 @@ import type { Instant } from "../../contracts/instant.ts";
 import { memory } from "../../memory/index.ts";
 import type { ProcessAfterFunction, ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { createTestApp } from "../../testing/index.ts";
 import { createDeadLetters } from "../dead-letters/dead-letters.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
 import { tracer } from "../telemetry.ts";
@@ -29,11 +30,15 @@ interface TallyArgs {
   readonly state: TallyState;
   readonly event: { readonly id: string; readonly type: string };
   readonly after: ProcessAfterFunction;
+  readonly commands: { readonly touchOrder: (payload: { orderId: string }) => Promise<unknown> };
 }
 
 const runs: string[] = [];
 let failing = new Map<string, "terminal" | "retriable">();
 const failingEvents = new Map<string, "terminal" | "retriable">();
+// The steps, by event id or deadline, whose handler touches the order newer code placed.
+const touchingAhead = new Set<string>();
+const AHEAD = "o-ahead";
 
 const failIfAsked = (label: string): void => {
   const kind = failing.get(label);
@@ -45,12 +50,13 @@ let whileHandling: (() => Promise<void>) | undefined;
 
 const tally =
   (label: string) =>
-  async ({ state, event }: TallyArgs): Promise<TallyState> => {
+  async ({ state, event, commands }: TallyArgs): Promise<TallyState> => {
     runs.push(`${label}:${event.id}`);
     const during = whileHandling;
     whileHandling = undefined;
     await during?.();
     failIfAsked(label);
+    if (touchingAhead.has(event.id)) await commands.touchOrder({ orderId: AHEAD });
     if (failingEvents.get(event.id) === "terminal")
       throw new ValidationError(`${event.id} refuses`, []);
     if (failingEvents.get(event.id) === "retriable") throw new Error(`${event.id} is down`);
@@ -71,8 +77,8 @@ const registry: Registry = {
               completedBy: [events.order.OrderArchived],
               timeout: "30d",
             }),
-            state: ({ z, deadline }: ProcessStateArgs) =>
-              z.object({ seen: z.array(z.string()).default([]), nudge: deadline() }),
+            state: ({ z, deadline, notPersonal }: ProcessStateArgs) =>
+              z.object({ seen: notPersonal(z.array(z.string())).default([]), nudge: deadline() }),
           },
           handlers: {
             order: {
@@ -87,12 +93,13 @@ const registry: Registry = {
           },
           deadlines: {
             nudge: {
-              handler: async ({ state }: TallyArgs) => {
+              handler: async ({ state, commands }: TallyArgs) => {
                 runs.push("nudge");
                 const during = whileHandling;
                 whileHandling = undefined;
                 await during?.();
                 failIfAsked("nudge");
+                if (touchingAhead.has("nudge")) await commands.touchOrder({ orderId: AHEAD });
                 return { ...state, nudge: null };
               },
             },
@@ -111,6 +118,7 @@ const reset = (): void => {
   runs.length = 0;
   failing = new Map();
   failingEvents.clear();
+  touchingAhead.clear();
   whileHandling = undefined;
 };
 
@@ -2166,5 +2174,147 @@ describe("an event handled while a deadline writes to its instance", () => {
     const paid = await firstPayment(context);
     expect(runs.filter((run) => run === `paid:${paid.id}`)).toHaveLength(1);
     expect((await types()).at(-1)).toBe(PROCESS_EVENTS.timedOut);
+  });
+});
+
+describe("a step drained after a retry that meets what newer code wrote", () => {
+  const ports = { order: { notifier: "silent" } } as const;
+  const config = { runtime: { processes: { retry: { strategy: "none" as const } } } };
+  // The app once the code that writes `OrderPlaced` in its second schema version is deployed.
+  const newer = {
+    ...registry,
+    aggregates: {
+      order: {
+        ...registry.aggregates.order,
+        upcasts: { orderPlaced: { upcasts: [(payload: unknown) => payload] } },
+      },
+    },
+  } as unknown as Registry;
+
+  // The process failed on the first payment, with a second one, `later`, parked behind it `after`
+  // ms on; then newer code, running beside this one, places an order in a shape this code does
+  // not read.
+  const failedBeside = async (after: number) => {
+    reset();
+    const adapter = memory();
+    const { app, clock } = await createTestApp({ registry, adapter, ports, config });
+    const raw = await adapter.createStorage();
+    await app.commands.placeOrder?.({ orderId: "o-1", total: 10 });
+    await app.runUntilIdle();
+    failing.set("paid", "terminal");
+    await app.commands.payOrder?.({ orderId: "o-1", method: "card" });
+    await app.runUntilIdle();
+    failing.delete("paid");
+    clock.advance(after);
+    const order = await raw.eventStore.load({ aggregateType: "order", aggregateId: "o-1" });
+    const paid = order.events.find((event) => event.type === "OrderPaid");
+    if (paid === undefined) throw new Error("no payment");
+    await raw.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: order.events.length,
+      events: [
+        {
+          ...paid,
+          id: "later",
+          version: order.events.length + 1,
+          timestamp: clock.now().toISOString(),
+        },
+      ],
+    });
+    await app.runUntilIdle();
+    await raw.eventStore.append({
+      aggregateType: "order",
+      aggregateId: AHEAD,
+      expectedVersion: 0,
+      events: [
+        {
+          ...paid,
+          id: "placed-ahead",
+          aggregateId: AHEAD,
+          version: 1,
+          type: "OrderPlaced",
+          payload: { total: 5 },
+          metadata: { ...paid.metadata, schemaVersion: 2 },
+        },
+      ],
+    });
+    const [letter] = await app.deadLetters.list();
+    if (letter === undefined) throw new Error("no letter");
+    const types = async () => (await raw.eventStore.load(stream)).events.map(({ type }) => type);
+    const deploy = () =>
+      createTestApp({ registry: newer, adapter, ports, config, now: clock.now() });
+    return { app, letter, types, deploy, failed: `paid:${letter.eventId}` };
+  };
+
+  it("leaves the letter failed, filing no other, and the parked event runs on the retry once that code is deployed", async () => {
+    const { app, letter, types, deploy, failed } = await failedBeside(0);
+    touchingAhead.add("later");
+
+    await expect(app.deadLetters.retry(letter.id)).rejects.toMatchObject({
+      code: "SCHEMA_AHEAD",
+      eventId: "placed-ahead",
+    });
+    expect(await app.deadLetters.list()).toMatchObject([
+      { id: letter.id, status: "failed", parked: 1 },
+    ]);
+    expect(await types()).toEqual([
+      PROCESS_EVENTS.started,
+      PROCESS_EVENTS.handled,
+      PROCESS_EVENTS.failed,
+      PROCESS_EVENTS.eventParked,
+      PROCESS_EVENTS.handled,
+    ]);
+    await app.stop();
+
+    const deployed = await deploy();
+    expect(await deployed.app.deadLetters.retry(letter.id)).toMatchObject({
+      status: "retried",
+      parked: 0,
+    });
+    expect(runs).toEqual([failed, failed, "paid:later", "paid:later"]);
+    expect((await types()).slice(-3)).toEqual([
+      PROCESS_EVENTS.handled,
+      PROCESS_EVENTS.handled,
+      PROCESS_EVENTS.resumed,
+    ]);
+    expect(await deployed.app.deadLetters.list({ status: "failed" })).toEqual([]);
+    await deployed.app.stop();
+  });
+
+  it("leaves the letter failed, filing no other, at a deadline drained before a parked event, which both run on the retry once that code is deployed", async () => {
+    const { app, letter, types, deploy, failed } = await failedBeside(2 * DAY);
+    touchingAhead.add("nudge");
+
+    await expect(app.deadLetters.retry(letter.id)).rejects.toMatchObject({
+      code: "SCHEMA_AHEAD",
+      eventId: "placed-ahead",
+    });
+    expect(await app.deadLetters.list()).toMatchObject([
+      { id: letter.id, status: "failed", parked: 1 },
+    ]);
+    expect(await types()).toEqual([
+      PROCESS_EVENTS.started,
+      PROCESS_EVENTS.handled,
+      PROCESS_EVENTS.failed,
+      PROCESS_EVENTS.eventParked,
+      PROCESS_EVENTS.handled,
+    ]);
+    await app.stop();
+
+    const deployed = await deploy();
+    expect(await deployed.app.deadLetters.retry(letter.id)).toMatchObject({
+      status: "retried",
+      parked: 0,
+    });
+    expect(runs).toEqual([failed, failed, "nudge", "nudge", "paid:later"]);
+    expect((await types()).slice(-4)).toEqual([
+      PROCESS_EVENTS.handled,
+      PROCESS_EVENTS.deadlineReached,
+      PROCESS_EVENTS.handled,
+      PROCESS_EVENTS.resumed,
+    ]);
+    expect(await deployed.app.deadLetters.list({ status: "failed" })).toEqual([]);
+    await deployed.app.stop();
   });
 });

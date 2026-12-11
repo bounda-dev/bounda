@@ -69,9 +69,10 @@ export interface ProcessDeadLetters {
   /**
    * Ignores the inbox ledger. The retried step is one unit of work; a failed process then drains
    * its parked events in order before it resumes, one unit each; one that fails again becomes the
-   * new failure, and the rest stay parked. A follow-up of a timed-out instance has nothing to
-   * drain, so its retry marks `letter` retried in its own unit and resolves to `true`; any other
-   * resolves to `false`, leaving the letter to the caller.
+   * new failure, and the rest stay parked, unless it met what newer code wrote, which rejects the
+   * retry instead. A follow-up of a timed-out instance has nothing to drain, so its retry marks
+   * `letter` retried in its own unit and resolves to `true`; any other resolves to `false`, leaving
+   * the letter to the caller.
    */
   retry(args: RetryProcessArgs): Promise<boolean>;
   /**

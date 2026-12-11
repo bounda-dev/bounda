@@ -69,14 +69,16 @@ export interface DeadLetters {
    * in an older schema version, runs as the command it became, through its upcasts. A scheduled
    * command its aggregate now rejects counts as retried, as the scheduler would have settled it.
    * Rejects with the handler's error when it fails again, and the letter stays `failed`, as it does
-   * with `CommandAheadError` for a scheduled command newer code wrote. Rejects without running
-   * anything with `NotFoundError` when the letter, or the event or process instance it names, is
-   * missing, and with `DeadLetterNotRetriableError` when the app as it now is cannot retry it, or
-   * the person whose personal fields a scheduled command holds was forgotten since. Rejects with
-   * `DeadLetterSettledError` a letter that is no longer `failed`, or that another retry or a
-   * discard settled while this one ran: a retry marked in its own transaction then writes nothing,
-   * any other process's has already handled its events. Whoever retries acts in what the run
-   * writes, the client's actor (`as`) taking the place of the one the failed run had.
+   * with `CommandAheadError` for a scheduled command newer code wrote, and with `SCHEMA_AHEAD` when
+   * a step a process drains meets what newer code wrote, keeping the steps drained before it.
+   * Rejects without running anything with `NotFoundError` when the letter, or the event or process
+   * instance it names, is missing, and with `DeadLetterNotRetriableError` when the app as it now is
+   * cannot retry it, or the person whose personal fields a scheduled command holds was forgotten
+   * since. Rejects with `DeadLetterSettledError` a letter that is no longer `failed`, or that
+   * another retry or a discard settled while this one ran: a retry marked in its own transaction
+   * then writes nothing, any other process's has already handled its events. Whoever retries acts
+   * in what the run writes, the client's actor (`as`) taking the place of the one the failed run
+   * had.
    */
   retry(id: string): Promise<DeadLetter>;
   /**

@@ -2,6 +2,7 @@ import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { actedBy, causedBy } from "../shared/causation.ts";
+import { metNewerCode } from "../shared/newer-code.ts";
 import type { UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
 import type { DeadlineStep } from "./deadline-step.ts";
@@ -25,7 +26,8 @@ export interface ResumeParked {
    * Called once the failed step succeeded on a dead-letter retry. Drains the parked events in
    * order, each deadline that came due before one of them running first, then writes
    * `ProcessResumed`, acted by `actor`, as the retried step was. Each step is one unit of work.
-   * Stops as soon as the instance is no longer failed on `letter`.
+   * Stops as soon as the instance is no longer failed on `letter`. A step that meets what newer
+   * code wrote rejects with that error and records no failure, leaving it to the next retry.
    */
   resumeParked(
     process: ProcessRuntime,
@@ -54,6 +56,11 @@ class StepFailed extends Error {
     super("step failed", { cause });
   }
 }
+
+// What a drained step's handler threw, as the step throws it: work that met what newer code wrote
+// fails no step but waits for that code, as on delivery, so it is thrown on as it is.
+const stepError = (error: unknown): unknown =>
+  metNewerCode(error) ? error : new StepFailed(error);
 
 // What a drained step's handler threw; any other error, the commit's, is thrown on as it is.
 const failedStep = (error: unknown): unknown => {
@@ -170,7 +177,7 @@ export const createResumeParked: CreateResumeParkedFunction = ({
       if (!completesOn(process, event)) letThrough(process, instanceId, event, logger);
       return state;
     } catch (error) {
-      throw new StepFailed(error);
+      throw stepError(error);
     }
   };
 
@@ -194,7 +201,7 @@ export const createResumeParked: CreateResumeParkedFunction = ({
             context: deadlineContext(process, instanceId, instance, due),
           });
         } catch (error) {
-          throw new StepFailed(error);
+          throw stepError(error);
         }
         await schedule.stage(unit, process, instanceId);
       });
