@@ -23,9 +23,11 @@ import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestKeys } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
-import { checkedString, createRecordingLogger } from "../test-support.ts";
+import { LEASE_MS } from "../shared/lease.ts";
+import { checkedString, createRecordingLogger, readPart } from "../test-support.ts";
 import { isSealed } from "./crypto.ts";
 import { pruneTenantForgetLedger } from "./ledger-prune.ts";
+import { RESEAL_SWITCH_MS } from "./reseal.ts";
 import { listStrandedForgetLedgerEntries } from "./stranded.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
@@ -3765,6 +3767,60 @@ describe.each([
       expect(before).toEqual(read);
       expect(after).toEqual(read);
       expect(redactedIn(walked, "address")).toBe(true);
+    });
+
+    it("reads a marked field what was redacted gives as redacted once a reseal wrote it again, before the walk as once it wrote it", async () => {
+      const store = storeOf();
+      const first = await start(store, streetedBefore);
+      await send(first.app, "giveAddress", {
+        customerId: "c-1",
+        street: "Kale Nagusia",
+        city: "Bilbao",
+      });
+      await first.app.runUntilIdle();
+      const [given] = await contactOf(first.adapter);
+      await first.app.redact("c-1", {
+        events: [
+          {
+            aggregateType: "customer",
+            aggregateId: "c-1",
+            type: given?.type,
+            id: given?.id,
+            fields: ["street"],
+          },
+        ],
+      } as never);
+      await first.app.rotateTenantKey({ reseal: true });
+      await first.app.runUntilIdle();
+      first.clock.advance(RESEAL_SWITCH_MS);
+      await first.app.runUntilIdle();
+      expect(readPart((await first.app.status()).keyRotation)?.reseal).toMatchObject({
+        superseded: 0,
+      });
+      await first.stop();
+      const later = await start(store, joinedAfter);
+      const queries = later.app.queries as unknown as Record<string, (payload: object) => unknown>;
+      const read = async () => {
+        await later.app.rebuildReadModel("places");
+        return {
+          exported: await contactData(later.app),
+          row: await queries.addressGivenOf?.({ customerId: "c-1" }),
+        };
+      };
+      const redacted = {
+        exported: [{ type: "AddressGiven", data: { address: null }, redacted: ["address"] }],
+        row: { customerId: "c-1" },
+      };
+
+      expect((await contactOf(later.adapter))[0]?.metadata.schemaVersion).toBe(1);
+      expect(await read()).toEqual(redacted);
+      // Past the lease the first left, whose clock moved on for the reseal.
+      later.clock.advance(LEASE_MS);
+      await later.app.runUntilIdle();
+      const [walked] = await contactOf(later.adapter);
+      expect(walked?.metadata.schemaVersion).toBe(2);
+      expect(redactedIn(walked, "address")).toBe(true);
+      expect(await read()).toEqual(redacted);
     });
   },
 );

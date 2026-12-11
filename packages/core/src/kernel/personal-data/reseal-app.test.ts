@@ -13,6 +13,7 @@ import { stamped } from "../../testing/stamped.ts";
 import { settledMark } from "../read-model/sealed-settle.ts";
 import { readPart } from "../test-support.ts";
 import { epochMark, epochNumber } from "./blind-index.ts";
+import { isSealed } from "./crypto.ts";
 import { RESEAL_SWITCH_MS } from "./reseal.ts";
 
 interface CustomerRow {
@@ -446,5 +447,128 @@ describe.each(adapters)("a reseal of the tenant's personal data, %s", (_, adapte
     await expectForgotten(app, "ana");
     await expectRedacted(app, "bob");
     expect(await emailOf("bob")).toEqual({ email: null });
+  });
+});
+
+// A customer's welcome that fails quoting the email it read, and a process that keeps the email in
+// its state: each a place a redaction seals the value for good.
+const quoting = stamped({
+  aggregates: {
+    customer: {
+      state: { initialState: {} },
+      events: {
+        customerRegistered: {
+          payload: ({ z, personal }: EventPayloadArgs) => z.object({ email: personal(z.string()) }),
+          evolve: () => ({}),
+        },
+      },
+      commands: {
+        registerCustomer: {
+          module: {
+            payload: ({ z, personal, notPersonal }: CommandPayloadArgs) =>
+              z.object({ customerId: notPersonal(z.string()), email: personal(z.string()) }),
+            handler: ({
+              command,
+              events,
+            }: {
+              command: { payload: { email: string } };
+              events: Events;
+            }) => [events.customerRegistered?.({ email: command.payload.email })],
+          },
+        },
+      },
+      policies: {
+        welcomeOnCustomerRegistered: {
+          module: {
+            handler: ({ event }: { event: { payload: { email: string | null } } }) => {
+              throw new Error(`mailer refuses ${event.payload.email}`);
+            },
+          },
+        },
+      },
+      processes: {
+        contactProcess: {
+          module: {
+            config: ({ events }: { events: { customer: Record<string, string> } }) => ({
+              startedBy: [events.customer.CustomerRegistered],
+            }),
+            state: ({ z, personal }: EventPayloadArgs) =>
+              z.object({ contact: personal(z.string()).nullable().default(null) }),
+          },
+          handlers: {
+            customer: {
+              customerRegistered: {
+                handler: ({ event }: { event: { payload: { email: string | null } } }) => ({
+                  contact: event.payload.email,
+                }),
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  readModels: {},
+} as unknown as Registry);
+
+describe.each(adapters)("a reseal of what a redaction sealed for good, %s", (_, adapterOf) => {
+  it("keeps it sealed for good in an event, a process's state and a letter's text, as the exports name it", async () => {
+    const adapter = adapterOf();
+    const { app, clock } = await createTestApp({
+      registry: quoting,
+      adapter,
+      config: { runtime: { policies: { retry: { strategy: "none" } } } },
+    });
+    stops.push(() => app.stop());
+    const commands = app.commands as unknown as Record<
+      string,
+      (payload: unknown) => Promise<unknown>
+    >;
+    await commands.registerCustomer?.({ customerId: "ana", email: "ana@example.com" });
+    await app.runUntilIdle();
+    const events = (await app.exportPersonalData("ana")).events;
+    await app.redact("ana", {
+      events: events.map((event) => ({
+        ...event,
+        fields: event.type === "CustomerRegistered" ? ["email"] : ["contact"],
+      })) as never,
+    });
+    await app.runUntilIdle();
+    const exported = async () =>
+      (await app.exportPersonalData("ana")).events.map(({ type, redacted }) => ({
+        type,
+        redacted,
+      }));
+    const redacted = [
+      { type: "CustomerRegistered", redacted: ["email"] },
+      { type: "ProcessHandled", redacted: ["contact"] },
+    ];
+    const asExported = [...redacted, { type: "PersonalDataRedacted", redacted: [] }];
+    expect(await exported()).toEqual(asExported);
+    const storage = await adapter.createStorage();
+    const [letter] = await storage.deadLetterStore.list();
+    const sealedForGood = (value: unknown) => isSealed(value) && value.$personal.redacted === true;
+    expect(sealedForGood(letter?.errorMessage)).toBe(true);
+
+    await app.rotateTenantKey({ reseal: true });
+    await app.runUntilIdle();
+    clock.advance(RESEAL_SWITCH_MS);
+    await app.runUntilIdle();
+
+    expect(readPart((await app.status()).keyRotation)?.reseal).toMatchObject({ superseded: 0 });
+    expect(await exported()).toEqual(asExported);
+    const [resealed] = await storage.deadLetterStore.list();
+    // Written again, as anything sealed under a key no store keeps is.
+    expect(resealed?.errorMessage).not.toEqual(letter?.errorMessage);
+    expect([resealed?.errorMessage, resealed?.errorStack].map(sealedForGood)).toEqual([true, true]);
+    await expectRedacted(app, "ana");
+    await app.freezeTenant("default");
+    const inTenant: unknown[] = [];
+    for await (const part of await app.exportTenant("default")) {
+      if (part.kind === "event" && part.event.redacted.length > 0) {
+        inTenant.push({ type: part.event.type, redacted: part.event.redacted });
+      }
+    }
+    expect(inTenant).toEqual(redacted);
   });
 });

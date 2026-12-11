@@ -3,7 +3,7 @@ import { DEFAULT_PERSONAL_CATEGORY as D } from "../../adapter/storage/personal-k
 import { memory } from "../../memory/index.ts";
 import { keysOver, newStoredKey } from "../test-support.ts";
 import { sealedKeys } from "./commands.ts";
-import { seal, unseal } from "./crypto.ts";
+import { createDisposableKey, seal, unseal } from "./crypto.ts";
 import { openTextWith, sealUnderAll } from "./errors.ts";
 import { createRekeying } from "./rekeying.ts";
 
@@ -72,6 +72,34 @@ describe("createRekeying", () => {
     const outer = await rekeying.sealed(layered);
     expect(outer.$personal.key).toBe(bob.fingerprint);
     expect(await open(outer)).toBeNull();
+    expect(scrubbed.$personal).not.toHaveProperty("redacted");
+  });
+
+  it("keeps sealed for good, in the null it writes, what a redaction sealed for good", async () => {
+    const { open, rekeying } = await setUp();
+    const disposable = await createDisposableKey();
+    const redacted = await seal({
+      key: disposable,
+      person: "ana",
+      category: "contact",
+      value: "ana@x",
+      redacted: true,
+    });
+    const scrubbed = await rekeying.sealed(redacted);
+    expect(scrubbed.$personal).toMatchObject({
+      person: "ana",
+      category: "contact",
+      redacted: true,
+    });
+    expect(scrubbed.$personal.key).not.toBe(disposable.fingerprint);
+    expect(await open(scrubbed)).toBeNull();
+    const text = await rekeying.text(redacted);
+    expect(text.$personal.redacted).toBe(true);
+    const payload = await rekeying.payload({ email: redacted, state: { contact: redacted } });
+    expect(payload).toMatchObject({
+      email: { $personal: { redacted: true } },
+      state: { contact: { $personal: { redacted: true } } },
+    });
   });
 
   it("rewrites the sealed fields of a payload, of its state and of a list, keeping the rest as it is", async () => {

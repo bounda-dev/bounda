@@ -12,7 +12,8 @@ export interface Rekeying {
    * A value sealed under one key or under several, one inside the other: each layer under a key a
    * reseal superseded is sealed again under the key in its place, and a layer under a key no store
    * keeps, with what it holds, becomes `null` under a key no one keeps, as a forgetting leaves it,
-   * so no copy of the key that sealed it opens it again.
+   * so no copy of the key that sealed it opens it again; one a redaction sealed for good stays
+   * marked so.
    */
   sealed(value: SealedValue): Promise<SealedValue>;
   /**
@@ -52,19 +53,25 @@ const sealedIn = (value: unknown): readonly SealedValue[] => {
  * key in force, which it opens only to look inside it.
  */
 export const createRekeying: CreateRekeyingFunction = (keys) => {
-  const forgotten = async (person: string, category: string): Promise<SealedValue> =>
-    seal({ key: await keys.discarded(person), person, category, value: null });
+  const forgotten = async (value: SealedValue): Promise<SealedValue> =>
+    seal({
+      key: await keys.discarded(value.$personal.person),
+      person: value.$personal.person,
+      category: categoryOf(value),
+      value: null,
+      redacted: value.$personal.redacted === true,
+    });
 
   const sealed = async (value: SealedValue): Promise<SealedValue> => {
     const { person, key: fingerprint } = value.$personal;
     const category = categoryOf(value);
     const key = await keys.opened(person, fingerprint);
-    if (key === null) return forgotten(person, category);
+    if (key === null) return forgotten(value);
     const opened = await unseal({ key, sealed: value });
     const inside = isSealed(opened) ? await sealed(opened) : opened;
     if (key.successor === undefined && inside === opened) return value;
     const under = key.successor === undefined ? key : await keys.opened(person, key.successor);
-    if (under === null) return forgotten(person, category);
+    if (under === null) return forgotten(value);
     return seal({ key: under, person, category, value: inside });
   };
 
