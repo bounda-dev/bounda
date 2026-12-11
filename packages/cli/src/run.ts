@@ -160,6 +160,9 @@ const errorTextArgs = (options: ProjectOptions, config: Config) => ({
 const rootOf = (options: Pick<ProjectOptions, "root">, cwd: string): string =>
   resolve(cwd, options.root ?? ".");
 
+// Only the configuration is read: the tables are migrated before any app of this release starts.
+const NO_REGISTRY: Registry = { aggregates: {}, readModels: {} };
+
 // What fails while the project's modules load, or a `BOUNDA_ERROR_TEXT` it does not know, tells of
 // files, exports and settings, never of data a handler read, so it is printed in full.
 const load = async (
@@ -167,12 +170,14 @@ const load = async (
   cwd: string,
   logger: Logger,
   stderr: Output,
+  { registry }: { readonly registry?: Registry } = {},
 ): Promise<Awaited<ReturnType<typeof loadProject>> | undefined> => {
   try {
     const project = await loadProject({
       root: rootOf(options, cwd),
       configPath: options.config,
       registryPath: options.registry,
+      ...(registry === undefined ? {} : { registry }),
       logger,
       ...(options.tenant === undefined ? {} : { tenant: options.tenant }),
     });
@@ -206,6 +211,17 @@ const REACH_THROUGH_A_WORKER =
   "The storage is opened only by its host, as a Durable Object's is: reach it from a Worker through connect(tenantStub({ config, env, tenant })) from @bounda-dev/cloudflare";
 const NO_CALL_FROM_A_WORKER =
   "The storage is opened only by its host, as a Durable Object's is, and no call from a Worker does this";
+const RESTORED_BY_ITS_OBJECT =
+  "The storage is opened only by its host, as a Durable Object's is: restore it inside the object with ctx.storage.onNextSessionRestoreBookmark, then ctx.abort(), and the object restarts on the restored storage and forgets again whoever it brought back (https://docs.bounda.dev/guides/backups/#restoring)";
+const MIGRATED_BY_ITS_OBJECT =
+  "The storage is opened only by its host, as a Durable Object's is, and the object migrates its own tables the first time it starts on the new code: deploying it is the migration";
+const NO_FILE_TO_REKEY =
+  "The storage is opened only by its host, as a Durable Object's is, and is no database file encrypted under the tenant's keys: there is nothing to rekey";
+
+interface OutsideItsHost {
+  readonly refusal?: string;
+  readonly registry?: Registry;
+}
 
 // A Cloudflare project loads, so its storage is refused with `refusal`; `undefined` once printed.
 const loadOutsideItsHost = async (
@@ -213,10 +229,16 @@ const loadOutsideItsHost = async (
   cwd: string,
   logger: Logger,
   stderr: Output,
-  refusal: string = REACH_THROUGH_A_WORKER,
+  { refusal = REACH_THROUGH_A_WORKER, registry }: OutsideItsHost = {},
 ): Promise<Awaited<ReturnType<typeof loadProject>> | undefined> => {
   standInWorkersRuntime();
-  const project = await load(options, cwd, logger, stderr);
+  const project = await load(
+    options,
+    cwd,
+    logger,
+    stderr,
+    registry === undefined ? {} : { registry },
+  );
   if (project === undefined) return undefined;
   const { storage } = project.config;
   if (!isAdapter(storage) && storage.name === "cloudflare") {
@@ -284,10 +306,10 @@ const withApp = async <T>(
   cwd: string,
   stderr: Output,
   work: (app: App, errorText: ErrorText) => Promise<T>,
-  refusal?: string,
+  refusal: string = REACH_THROUGH_A_WORKER,
 ): Promise<T | typeof EXIT_FAILURE> => {
   const logger = logTo(stderr);
-  const project = await loadOutsideItsHost(options, cwd, logger, stderr, refusal);
+  const project = await loadOutsideItsHost(options, cwd, logger, stderr, { refusal });
   if (project === undefined) return EXIT_FAILURE;
   const errorText = resolveErrorText(errorTextArgs(options, project.config));
   let app: App | undefined;
@@ -439,7 +461,9 @@ const runForgotten = async (
   stdout: Output,
   stderr: Output,
 ): Promise<number> => {
-  const project = await load(options, cwd, logTo(stderr), stderr);
+  const project = await loadOutsideItsHost(options, cwd, logTo(stderr), stderr, {
+    refusal: NO_CALL_FROM_A_WORKER,
+  });
   if (project === undefined) return EXIT_FAILURE;
   if (!isAdapter(project.config.storage)) {
     line(
@@ -1042,7 +1066,9 @@ const runRestore = async (
   stderr: Output,
 ): Promise<number> => {
   const logger = logTo(stderr);
-  const project = await load(options, cwd, logger, stderr);
+  const project = await loadOutsideItsHost(options, cwd, logger, stderr, {
+    refusal: RESTORED_BY_ITS_OBJECT,
+  });
   if (project === undefined) return EXIT_FAILURE;
   const { config, tenant } = project;
   let unsupported: string | null = null;
@@ -1085,21 +1111,12 @@ const runRekey = async (
   stderr: Output,
 ): Promise<number> => {
   const logger = logTo(stderr);
-  let config: Config;
-  let tenant: string | undefined;
-  try {
-    ({ config, tenant } = await loadProject({
-      root: rootOf(options, cwd),
-      configPath: options.config,
-      registry: NO_REGISTRY,
-      logger,
-      ...(options.tenant === undefined ? {} : { tenant: options.tenant }),
-    }));
-    resolveErrorText({ env: process.env });
-  } catch (error) {
-    line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
-    return EXIT_FAILURE;
-  }
+  const project = await loadOutsideItsHost(options, cwd, logger, stderr, {
+    refusal: NO_FILE_TO_REKEY,
+    registry: NO_REGISTRY,
+  });
+  if (project === undefined) return EXIT_FAILURE;
+  const { config, tenant } = project;
   try {
     const files = await withEncryptedFiles({
       config,
@@ -1140,9 +1157,6 @@ const runRekey = async (
   }
 };
 
-// Only the configuration is read: the tables are migrated before any app of this release starts.
-const NO_REGISTRY: Registry = { aggregates: {}, readModels: {} };
-
 const runMigrate = async (
   options: ProjectOptions,
   cwd: string,
@@ -1150,21 +1164,12 @@ const runMigrate = async (
   stderr: Output,
 ): Promise<number> => {
   const logger = logTo(stderr);
-  let config: Config;
-  let tenant: string | undefined;
-  try {
-    ({ config, tenant } = await loadProject({
-      root: rootOf(options, cwd),
-      configPath: options.config,
-      registry: NO_REGISTRY,
-      logger,
-      ...(options.tenant === undefined ? {} : { tenant: options.tenant }),
-    }));
-    resolveErrorText({ env: process.env });
-  } catch (error) {
-    line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
-    return EXIT_FAILURE;
-  }
+  const project = await loadOutsideItsHost(options, cwd, logger, stderr, {
+    refusal: MIGRATED_BY_ITS_OBJECT,
+    registry: NO_REGISTRY,
+  });
+  if (project === undefined) return EXIT_FAILURE;
+  const { config, tenant } = project;
   try {
     const migrated = await migrateTables({
       config,

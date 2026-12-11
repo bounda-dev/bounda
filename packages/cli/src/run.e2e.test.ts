@@ -247,6 +247,18 @@ describe("bounda binary end to end", () => {
     });
   }, 60_000);
 
+  it("says a Cloudflare project's tables are migrated by its Durable Object, which a terminal never opens", async () => {
+    const migrated = run(process.execPath, [join(repoRoot, "packages/cli/src/cli.ts"), "migrate"], {
+      cwd: join(repoRoot, "packages/cli/src/fixtures/cloudflare-project"),
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+    });
+    await expect(migrated).rejects.toMatchObject({
+      code: 2,
+      stderr:
+        "error: The storage is opened only by its host, as a Durable Object's is, and the object migrates its own tables the first time it starts on the new code: deploying it is the migration\n",
+    });
+  }, 60_000);
+
   it("refuses the record of a Cloudflare project the app would refuse to start", async () => {
     const refused = run(
       process.execPath,

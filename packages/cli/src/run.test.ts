@@ -3345,6 +3345,64 @@ describe("bounda samples capture", () => {
     }
   });
 
+  it("says what a Durable Object does on its own of what restore, migrate and rekey do, and that no call lists the forgotten", async () => {
+    // A root of its own: the configuration a path names is imported once per process.
+    const root = await mkdtemp(join(tmpdir(), "bounda-durable-object-"));
+    temporary.push(root);
+    await writeFile(
+      join(root, "bounda.config.ts"),
+      `export default { storage: { kind: "bounda-adapter", name: "cloudflare", options: {} } };\n`,
+    );
+    await writeFile(
+      join(root, "registry.ts"),
+      "export const registry = { aggregates: {}, readModels: {} };\n",
+    );
+    const registry = ["--registry", "registry.ts"];
+    for (const [args, refusal] of [
+      [
+        ["forgotten", "--since", "0", ...registry],
+        "error: The storage is opened only by its host, as a Durable Object's is, and no call from a Worker does this\n",
+      ],
+      [
+        ["restore", "app.db", ...registry],
+        "error: The storage is opened only by its host, as a Durable Object's is: restore it inside the object with ctx.storage.onNextSessionRestoreBookmark, then ctx.abort(), and the object restarts on the restored storage and forgets again whoever it brought back (https://docs.bounda.dev/guides/backups/#restoring)\n",
+      ],
+      [
+        ["migrate"],
+        "error: The storage is opened only by its host, as a Durable Object's is, and the object migrates its own tables the first time it starts on the new code: deploying it is the migration\n",
+      ],
+      [
+        ["rekey"],
+        "error: The storage is opened only by its host, as a Durable Object's is, and is no database file encrypted under the tenant's keys: there is nothing to rekey\n",
+      ],
+    ] as const) {
+      const refused = await cli(args, root);
+      expect({ args, code: refused.code, stdout: refused.stdout, stderr: refused.stderr }).toEqual({
+        args,
+        code: EXIT_FAILURE,
+        stdout: "",
+        stderr: refusal,
+      });
+    }
+  });
+
+  it("leaves to migrate and rekey a storage without factories that is not a Durable Object's", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bounda-elsewhere-"));
+    temporary.push(root);
+    await writeFile(
+      join(root, "bounda.config.ts"),
+      `export default { storage: { kind: "bounda-adapter", name: "elsewhere", options: {} } };\n`,
+    );
+    expect(await cli(["migrate"], root)).toMatchObject({
+      code: EXIT_OK,
+      stdout: "migrated\n  no tables to version\n",
+    });
+    expect(await cli(["rekey"], root)).toMatchObject({
+      code: EXIT_OK,
+      stdout: "no database file is encrypted under the tenant's keys\n",
+    });
+  });
+
   it("says a Durable Object's store is captured from a Worker, and writes nothing", async () => {
     const root = await mkdtemp(join(tmpdir(), "bounda-samples-"));
     temporary.push(root);
