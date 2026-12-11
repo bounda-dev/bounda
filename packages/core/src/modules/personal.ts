@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { DEFAULT_PERSONAL_CATEGORY } from "../adapter/storage/personal-key-store.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
 import type { AppPersonalCategory } from "../register/index.ts";
@@ -101,10 +101,11 @@ export interface NotPersonalFunction {
   <Schema extends z.ZodType>(schema: Schema): NotPersonalSchema<Schema>;
 }
 
-// Each schema `personal` returned, with the category it was given.
-const PERSONAL = new WeakMap<z.ZodType, string>();
-const PERSON = new WeakSet<z.ZodType>();
-const NOT_PERSONAL = new WeakSet<z.ZodType>();
+// The mark of each schema `personal`, `person` or `notPersonal` returned. A zod registry, so the
+// copies zod makes of a schema by a method typed to return `this` (`.describe()`, `.refine()`,
+// `.min()`...) keep its mark as their type keeps it, while `.extend()`, `.pick()` and the other
+// methods typed to return another schema drop it.
+const MARKS = z.registry<PersonalMark>();
 
 const refuseNotPersonal = (schema: z.ZodType, by: string): void => {
   if (personalMarkOf(schema)?.mark === "not-personal") {
@@ -118,14 +119,14 @@ export const personal: PersonalFunction = <Schema extends z.ZodType>(
 ) => {
   refuseNotPersonal(schema, "personal");
   const marked = schema.transform((value): z.output<Schema> | null => value);
-  PERSONAL.set(marked, options?.category ?? DEFAULT_PERSONAL_CATEGORY);
+  MARKS.add(marked, { mark: "personal", category: options?.category ?? DEFAULT_PERSONAL_CATEGORY });
   return marked as PersonalSchema<Schema>;
 };
 
 export const person: PersonFunction = <Schema extends z.ZodType>(schema: Schema) => {
   refuseNotPersonal(schema, "person");
   const marked = schema.transform((value): z.output<Schema> => value);
-  PERSON.add(marked);
+  MARKS.add(marked, { mark: "person" });
   return marked as PersonSchema<Schema>;
 };
 
@@ -138,7 +139,7 @@ export const notPersonal: NotPersonalFunction = <Schema extends z.ZodType>(schem
     );
   }
   const marked = schema.clone();
-  NOT_PERSONAL.add(marked);
+  MARKS.add(marked, { mark: "not-personal" });
   return marked as NotPersonalSchema<Schema>;
 };
 
@@ -156,13 +157,7 @@ export interface PersonalMarkOfFunction {
 }
 
 // The mark on this very schema, not on one it wraps.
-export const markOn: PersonalMarkOfFunction = (schema) => {
-  const category = PERSONAL.get(schema);
-  if (category !== undefined) return { mark: "personal", category };
-  if (PERSON.has(schema)) return { mark: "person" };
-  if (NOT_PERSONAL.has(schema)) return { mark: "not-personal" };
-  return null;
-};
+export const markOn: PersonalMarkOfFunction = (schema) => MARKS.get(schema) ?? null;
 
 interface Wrapper {
   readonly innerType?: z.ZodType;
@@ -173,7 +168,7 @@ export interface MarkedSchemaOfFunction {
   (schema: z.ZodType): z.ZodType | undefined;
 }
 
-// The schema `personal`, `person` or `notPersonal` returned, however it was wrapped afterwards:
+// The schema `personal`, `person` or `notPersonal` returned, or a copy of it, however wrapped:
 // `.optional()`, `.nullable()`, `.default()` and the like keep what they wrap in `innerType`,
 // and a `.transform()` or `.pipe()` in `in`. Its mark is the only one read on a field.
 export const markedSchemaOf: MarkedSchemaOfFunction = (schema) => {

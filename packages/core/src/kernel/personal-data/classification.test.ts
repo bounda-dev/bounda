@@ -459,6 +459,37 @@ describe("checkClassification", () => {
     });
   });
 
+  it("reads a mark on the copy zod makes of a marked schema, as the types do", () => {
+    const placed = (payload: (args: EventPayloadArgs) => z.ZodType) =>
+      registry({ order: aggregate({ events: { orderPlaced: { payload } } }) });
+    expect(() =>
+      checkClassification(
+        placed(({ z, personal, person, notPersonal }) =>
+          z.object({
+            email: personal(z.string()).describe("where the customer is written to"),
+            customerId: person(z.string()).meta({ title: "customer" }),
+            sku: notPersonal(z.string()).min(1),
+            note: personal(z.string()).refine((value) => value !== ""),
+          }),
+        ),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      checkClassification(
+        placed(({ z, personal }) =>
+          z.object({ nested: z.object({ born: personal(z.number()).describe("born") }) }),
+        ),
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        [
+          HEADER,
+          "  order.OrderPlaced: field nested has a mark inside it, which is never read; keep one mark, around the whole field",
+        ].join("\n"),
+      ),
+    );
+  });
+
   it("refuses to start on a mark a field holds besides the first its wrappers reach, whatever hides it", () => {
     expect(() =>
       checkClassification(

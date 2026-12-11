@@ -91,13 +91,14 @@ object that keeps keys it does not declare (`z.looseObject`, `.catchall()`, wrap
 too), since a mark sits on a declared top-level field. And it fails on a mark that would never be
 read, leaving its data in the clear or its person unnamed: a mark is read only on a top-level field
 of a `z.object` nothing wraps, and only the first one its field's `.optional()`, `.nullable()`,
-`.default()`, `.transform()` or `.pipe()` reach. So a payload or a state under `.readonly()`,
-`.default()`, `.optional()`, `z.lazy()`, a union or `.and()` carries no mark, and no mark sits
-inside a field, in an object, an array, a union, `z.lazy()` or `z.preprocess()`: put it around the
-whole field, as `personal(z.number().nullable())`. A wrapped payload with neither mark nor text is
-fine. The app refuses to start on the same with `ConfigurationError`, for a project that skipped
-the type check; that check reads the schemas themselves, so it cannot see the output of a
-`.transform()` or the `T` of a JSON column, which only the compiler reads.
+`.default()`, `.transform()` or `.pipe()` reach; `.describe()`, `.meta()`, `.refine()`, `.min()`
+and the other methods that return the schema they refine keep its mark. So a payload or a state
+under `.readonly()`, `.default()`, `.optional()`, `z.lazy()`, a union or `.and()` carries no mark,
+and no mark sits inside a field, in an object, an array, a union, `z.lazy()` or `z.preprocess()`:
+put it around the whole field, as `personal(z.number().nullable())`. A wrapped payload with neither
+mark nor text is fine. The app refuses to start on the same with `ConfigurationError`, for a
+project that skipped the type check; that check reads the schemas themselves, so it cannot see the
+output of a `.transform()` or the `T` of a JSON column, which only the compiler reads.
 
 The rule is there so personal data is never stored because nobody looked: a field added to a
 payload is decided when it is written, personal or not, and the [record of processing

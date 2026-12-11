@@ -6,9 +6,13 @@ import type {
   EventPayloadArgs,
   FieldsArgs,
   HoldsText,
+  MarksPersonalData,
+  NotPersonalSchema,
+  PersonalPayloadFieldsOf,
   ProcessStateArgs,
 } from "@bounda-dev/core";
 import { describe, expectTypeOf, it } from "vitest";
+import type { ZodObject, ZodType } from "zod";
 
 describe("HoldsText", () => {
   it("finds free text wherever it can be", () => {
@@ -261,6 +265,172 @@ describe("a field whose mark is not the first its wrappers reach", () => {
         }),
     };
     expectTypeOf<ClassifiesPayload<"o.Born", typeof module>>().toEqualTypeOf<true>();
+  });
+});
+
+type Field<Schema extends ZodType> = PayloadModule<ZodObject<{ readonly field: Schema }>>;
+
+// What the types read of a field: whether it is sealed, whether it marks personal data, and
+// whether the text it holds is classified.
+type Read<Schema> = Schema extends ZodType
+  ? readonly [
+      PersonalPayloadFieldsOf<Field<Schema>>,
+      MarksPersonalData<Field<Schema>>,
+      ClassifiesPayload<"o.F", Field<Schema>>,
+    ]
+  : never;
+
+type Branded<Schema> = Schema extends NotPersonalSchema<ZodType> ? true : false;
+
+type Unclassified = "o.F: field field can hold text; mark it personal(), person() or notPersonal()";
+
+// The same table as `src/modules/personal.test.ts`: what the type says of a mark after each method
+// of zod is what the runtime reads of it.
+describe("a mark through zod's methods", () => {
+  const { z, personal, person, notPersonal } = eventArgs;
+  const kept = <Schema extends ZodType>(schema: Schema) => ({
+    describe: schema.describe("a field"),
+    meta: schema.meta({ title: "a field" }),
+    refine: schema.refine(() => true),
+    refinePredicate: schema.refine((value: unknown): value is string => typeof value === "string"),
+    superRefine: schema.superRefine(() => undefined),
+    check: schema.check(() => undefined),
+    with: schema.with(() => undefined),
+    overwrite: schema.overwrite((value) => value),
+    clone: schema.clone(),
+    brand: schema.brand<"Field">(),
+    oneAfterAnother: schema
+      .describe("a")
+      .refine(() => true)
+      .meta({ title: "a" }),
+    optional: schema.optional(),
+    exactOptional: schema.exactOptional(),
+    nullable: schema.nullable(),
+    nullish: schema.nullish(),
+    nonoptional: schema.nonoptional(),
+    readonly: schema.readonly(),
+    transform: schema.transform((value) => value),
+    describeAfterOptional: schema.optional().describe("a field"),
+  });
+  const hidden = <Schema extends ZodType>(schema: Schema) => ({
+    array: schema.array(),
+    or: schema.or(z.null()),
+    and: schema.and(z.string()),
+  });
+
+  it("is read on what each method typed to return `this` returns, and through what wraps it", () => {
+    const personals = {
+      ...kept(personal(z.string())),
+      register: personal(z.string()).register(z.registry<{ title: string }>(), { title: "a" }),
+      default: personal(z.string()).default("a"),
+      prefault: personal(z.string()).prefault("a"),
+      catch: personal(z.string()).catch("a"),
+      pipe: personal(z.string()).pipe(z.string().nullable()),
+    };
+    const persons = {
+      ...kept(person(z.string())),
+      register: person(z.string()).register(z.registry<{ title: string }>(), { title: "a" }),
+      default: person(z.string()).default("a"),
+      prefault: person(z.string()).prefault("a"),
+      catch: person(z.string()).catch("a"),
+      pipe: person(z.string()).pipe(z.string()),
+    };
+    const notPersonals = {
+      ...kept(notPersonal(z.string())),
+      register: notPersonal(z.string()).register(z.registry<{ title: string }>(), { title: "a" }),
+      default: notPersonal(z.string()).default("a"),
+      prefault: notPersonal(z.string()).prefault("a"),
+      catch: notPersonal(z.string()).catch("a"),
+      pipe: notPersonal(z.string()).pipe(z.string()),
+    };
+    expectTypeOf<{
+      [Key in keyof typeof personals]: Read<(typeof personals)[Key]>;
+    }>().toEqualTypeOf<{
+      [Key in keyof typeof personals]: readonly ["field", true, true];
+    }>();
+    expectTypeOf<{ [Key in keyof typeof persons]: Read<(typeof persons)[Key]> }>().toEqualTypeOf<{
+      [Key in keyof typeof persons]: readonly [never, true, true];
+    }>();
+    expectTypeOf<{
+      [Key in keyof typeof notPersonals]: Read<(typeof notPersonals)[Key]>;
+    }>().toEqualTypeOf<{ [Key in keyof typeof notPersonals]: readonly [never, false, true] }>();
+  });
+
+  it("is never read where a method hides it", () => {
+    const personals = hidden(personal(z.string()));
+    const persons = hidden(person(z.string()));
+    const notPersonals = hidden(notPersonal(z.string()));
+    expectTypeOf<{
+      [Key in keyof typeof personals]: ClassifiesPayload<"o.F", Field<(typeof personals)[Key]>>;
+    }>().toEqualTypeOf<{ [Key in keyof typeof personals]: UnreadField<"o.F", "field"> }>();
+    expectTypeOf<{
+      [Key in keyof typeof persons]: ClassifiesPayload<"o.F", Field<(typeof persons)[Key]>>;
+    }>().toEqualTypeOf<{ [Key in keyof typeof persons]: UnreadField<"o.F", "field"> }>();
+    expectTypeOf<{
+      [Key in keyof typeof notPersonals]: ClassifiesPayload<
+        "o.F",
+        Field<(typeof notPersonals)[Key]>
+      >;
+    }>().toEqualTypeOf<{ [Key in keyof typeof notPersonals]: Unclassified }>();
+  });
+
+  it("is read on a string, a number, an array, a date, a set or a map after the checks on it", () => {
+    const strings = {
+      min: notPersonal(z.string()).min(1),
+      max: notPersonal(z.string()).max(9),
+      regex: notPersonal(z.string()).regex(/a/),
+      email: notPersonal(z.string()).email(),
+      uuid: notPersonal(z.string()).uuid(),
+      datetime: notPersonal(z.string()).datetime(),
+      trim: notPersonal(z.string()).trim(),
+      toLowerCase: notPersonal(z.string()).toLowerCase(),
+    };
+    expectTypeOf<{ [Key in keyof typeof strings]: Read<(typeof strings)[Key]> }>().toEqualTypeOf<{
+      [Key in keyof typeof strings]: readonly [never, false, true];
+    }>();
+    const others = {
+      number: notPersonal(z.number()).int().positive().multipleOf(2),
+      bigint: notPersonal(z.bigint()).min(1n),
+      array: notPersonal(z.array(z.number())).nonempty().max(3),
+      date: notPersonal(z.date()).min(new Date(0)),
+      set: notPersonal(z.set(z.number())).size(2),
+      map: notPersonal(z.map(z.number(), z.number())).min(1),
+    };
+    expectTypeOf<{ [Key in keyof typeof others]: Branded<(typeof others)[Key]> }>().toEqualTypeOf<{
+      [Key in keyof typeof others]: true;
+    }>();
+  });
+
+  it("is dropped by each method typed to return another schema", () => {
+    const object = notPersonal(z.object({ a: z.string(), b: z.number().optional() }));
+    const dropped = {
+      extend: object.extend({ c: z.number() }),
+      safeExtend: object.safeExtend({ c: z.number() }),
+      merge: object.merge(z.object({ c: z.number() })),
+      pick: object.pick({ a: true }),
+      omit: object.omit({ b: true }),
+      partial: object.partial(),
+      required: object.required(),
+      strict: object.strict(),
+      strip: object.strip(),
+      loose: object.loose(),
+      catchall: object.catchall(z.number()),
+      keyof: object.keyof(),
+      extract: notPersonal(z.enum(["a", "b"])).extract(["a"]),
+      exclude: notPersonal(z.enum(["a", "b"])).exclude(["a"]),
+      rest: notPersonal(z.tuple([z.string()])).rest(z.string()),
+    };
+    expectTypeOf<{
+      [Key in keyof typeof dropped]: Branded<(typeof dropped)[Key]>;
+    }>().toEqualTypeOf<{
+      [Key in keyof typeof dropped]: false;
+    }>();
+    expectTypeOf<Branded<typeof object>>().toEqualTypeOf<true>();
+  });
+
+  it("leaves the schemas personal and person return without object methods to drop it with", () => {
+    expectTypeOf(personal(z.object({ a: z.string() }))).not.toHaveProperty("extend");
+    expectTypeOf(person(z.object({ a: z.string() }))).not.toHaveProperty("pick");
   });
 });
 
