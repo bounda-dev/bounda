@@ -1,10 +1,17 @@
 import { codePointOrder } from "../../adapter/sql/order.ts";
-import type { EventStore, LineageName } from "../../adapter/storage/event-store.ts";
+import type {
+  EventStore,
+  LineageName,
+  StoredEventType,
+} from "../../adapter/storage/event-store.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { ProcessLineages } from "../process/build-processes.ts";
+import { processOfStream } from "../process/lifecycle.ts";
 import {
   type DeclaredLineage,
   type DeclaredName,
+  type ForkedLineage,
+  type HeldName,
   type LineageConflict,
   resolveLineages,
 } from "../shared/stored-lineages.ts";
@@ -60,6 +67,20 @@ const streamDeclared = (
   ],
 });
 
+// The names the store keeps streams under: an aggregate's, its own streams' and its processes',
+// and a process's key, scoped by that name of its aggregate.
+const heldOf = (types: readonly StoredEventType[]): readonly HeldName[] =>
+  types.flatMap(({ aggregateType }) => {
+    const process = processOfStream(aggregateType);
+    if (process === null) return [{ kind: AGGREGATE_LINEAGE, scope: "", name: aggregateType }];
+    const dot = process.indexOf(".");
+    const aggregate = process.slice(0, dot);
+    return [
+      { kind: AGGREGATE_LINEAGE, scope: "", name: aggregate },
+      { kind: PROCESS_LINEAGE, scope: aggregate, name: process.slice(dot + 1) },
+    ];
+  });
+
 const listed = (names: readonly string[]): string => {
   const quoted = names.map((name) => `"${name}"`);
   const last = quoted.pop();
@@ -78,9 +99,13 @@ const OWNERS: Readonly<Record<string, { readonly noun: string; readonly file: st
   [PROCESS_LINEAGE]: { noun: "process", file: "index.ts" },
 };
 
+const wordsOf = (kind: string) => {
+  const { noun, file } = OWNERS[kind] ?? { noun: kind, file: "module" };
+  return { noun, file, plural: noun === "process" ? "processes" : `${noun}s` };
+};
+
 const streamProblemOf = (conflict: LineageConflict, at: string): string => {
-  const { noun, file } = OWNERS[conflict.kind] ?? { noun: conflict.kind, file: "module" };
-  const plural = noun === "process" ? "processes" : `${noun}s`;
+  const { noun, file, plural } = wordsOf(conflict.kind);
   const held = (names: readonly string[], of: readonly string[]): string =>
     `${listed(names)}, which the store holds as ${names.length === 1 ? "a name" : "names"} of the ${noun} ${listed(of)}`;
   switch (conflict.conflict) {
@@ -95,6 +120,11 @@ const streamProblemOf = (conflict: LineageConflict, at: string): string => {
     case "remerged":
       return `${at}: the store holds "${conflict.name}" as merged, which no ${noun} is`;
   }
+};
+
+const forkedProblemOf = ({ kind, names }: ForkedLineage, at: string): string => {
+  const { noun, file, plural } = wordsOf(kind);
+  return `${at}: the store holds streams under ${listed(names)}, and has recorded no name of this ${noun}: they are the streams of different ${plural}, not of one renamed. Take out of formerly each name whose streams it does not read, and retire that ${noun}: a folder of its name holding only its ${file}, exporting \`export const retired = true\``;
 };
 
 // `qualified` names a head of the conflict's kind and scope as the app does.
@@ -131,6 +161,9 @@ export interface StoredLineageOfArgs {
   readonly processes: ProcessLineages;
   // Every lineage name the store recorded, of every kind.
   readonly names: readonly LineageName[];
+  // The store's catalogue as it keeps it, under no lineage: what tells the names its streams are
+  // kept under.
+  readonly types: readonly StoredEventType[];
 }
 
 export interface StoredLineage {
@@ -172,9 +205,16 @@ const byKindScopeName = (a: LineageName, b: LineageName): number =>
  * those the store recorded: the identity each keeps across renames, retirements and merges, what of
  * them the store refuses, and what to record. A process's and an event's are scoped by their
  * aggregate's identity, so renaming the aggregate moves none of them; a command's by none, as
- * `app.commands` is one namespace.
+ * `app.commands` is one namespace. An aggregate or a process none of whose names the store recorded
+ * is read where the store holds its streams, and refused when that is under two of its names.
  */
-export const storedLineageOf: StoredLineageOfFunction = ({ aggregates, processes, names }) => {
+export const storedLineageOf: StoredLineageOfFunction = ({
+  aggregates,
+  processes,
+  names,
+  types,
+}) => {
+  const held = heldOf(types);
   const every = everyAggregate(aggregates);
   const owners = [
     ...every.map((aggregate) => ({ aggregate, retired: false })),
@@ -189,6 +229,7 @@ export const storedLineageOf: StoredLineageOfFunction = ({ aggregates, processes
       ...commands,
     ],
     stored: names,
+    held,
   });
   const commandIdentityOf = new Map(
     commands.map((lineage, index) => [
@@ -227,6 +268,7 @@ export const storedLineageOf: StoredLineageOfFunction = ({ aggregates, processes
       ...events.map(({ lineage }) => lineage),
     ],
     stored: names,
+    held,
   });
   const eventIdentityOf = new Map(
     events.map(({ aggregate, lineage }, index) => [
@@ -246,18 +288,22 @@ export const storedLineageOf: StoredLineageOfFunction = ({ aggregates, processes
       aggregate,
     ]),
   ]);
+  // A head of the kind and scope, named as the app names it.
+  const qualified =
+    (kind: string, scope: string) =>
+    (head: string): string =>
+      kind === AGGREGATE_LINEAGE
+        ? head
+        : `${ownerOf.get(JSON.stringify([kind, scope, head])) ?? scope}.${head}`;
   const problems = [
-    ...ofUnscoped.conflicts.filter(({ kind }) => kind === AGGREGATE_LINEAGE),
-    ...ofScoped.conflicts,
-  ]
-    .map((conflict) =>
-      problemOf(conflict, (head) =>
-        conflict.kind === AGGREGATE_LINEAGE
-          ? head
-          : `${ownerOf.get(JSON.stringify([conflict.kind, conflict.scope, head])) ?? conflict.scope}.${head}`,
-      ),
-    )
-    .sort(codePointOrder);
+    ...[
+      ...ofUnscoped.conflicts.filter(({ kind }) => kind === AGGREGATE_LINEAGE),
+      ...ofScoped.conflicts,
+    ].map((conflict) => problemOf(conflict, qualified(conflict.kind, conflict.scope))),
+    ...[...ofUnscoped.forked, ...ofScoped.forked].map((forked) =>
+      forkedProblemOf(forked, qualified(forked.kind, forked.scope)(forked.head)),
+    ),
+  ].sort(codePointOrder);
   const commandProblems = ofUnscoped.conflicts
     .filter(({ kind }) => kind === COMMAND_LINEAGE)
     .map(commandProblemOf)
@@ -318,7 +364,8 @@ export const storedLineageOf: StoredLineageOfFunction = ({ aggregates, processes
 };
 
 export interface RecordLineagesArgs {
-  readonly eventStore: Pick<EventStore, "lineageNames" | "recordLineage">;
+  // As the store keeps it, under no lineage.
+  readonly eventStore: Pick<EventStore, "lineageNames" | "recordLineage" | "types">;
   readonly aggregates: AggregatesRuntime;
   readonly processes: ProcessLineages;
   readonly logger: Logger;
@@ -338,7 +385,12 @@ export const recordLineages: RecordLineagesFunction = async ({
   processes,
   logger,
 }) => {
-  const now = storedLineageOf({ aggregates, processes, names: await eventStore.lineageNames() });
+  const now = storedLineageOf({
+    aggregates,
+    processes,
+    names: await eventStore.lineageNames(),
+    types: await eventStore.types(),
+  });
   const problems = [...now.problems, ...now.commandProblems];
   if (problems.length > 0) {
     logger.warn(

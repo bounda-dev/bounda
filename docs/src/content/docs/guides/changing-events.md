@@ -804,10 +804,13 @@ generate` and a start refuse a `formerly` without it. A `state.ts` without `init
 export `formerly` from its `index.ts`, with the keys it had (`formerly = ["orderPayment"]`).
 
 - **The streams stay where they are.** The store keeps each stream, its snapshot, its kinds of
-  event and their [marks](/guides/personal-data/) under the identity of its lineage, the first name
-  in `formerly`, and every command, handler and projection sees it under the name it has now: no
-  event is rewritten. Code from before the rename, still running during a rolling deploy, writes
-  the same streams, and the store serialises the two as it does any two writers of one stream.
+  event and their [marks](/guides/personal-data/) under the identity of its lineage, and every
+  command, handler and projection sees it under the name it has now: no event is rewritten. The
+  identity is the name the streams were first stored under: the first start that records the
+  lineage takes the one of its names the store already holds streams under, a process's by the
+  streams of its instances, or the first name in `formerly` while it holds none, and every later
+  start keeps it. Code from before the rename, still running during a rolling deploy, writes the
+  same streams, and the store serialises the two as it does any two writers of one stream.
 - **The same rules as for events.** `formerly` lists the names oldest first, as camelCase keys
   (`order`, `orderPayment`); a name is current or former, never both; two aggregates, or two
   processes of one aggregate, never claim one; a retired one's name is not taken again, nor is a
@@ -837,6 +840,15 @@ export `formerly` from its `index.ts`, with the keys it had (`formerly = ["order
   it then refuses to start, as it does after a rename of an event type: deploy the newer code. A
   backup taken before the rename restores as it is: its streams are read under the names they
   were stored under.
+- **Two sets of streams stay two.** A store that has recorded no name of the aggregate yet but
+  holds streams under two of them, as a folder renamed without `formerly` under an earlier Bounda
+  leaves it, holds the streams of two aggregates, and a start refuses to read them as one:
+  `purchase: the store holds streams under "order" and "sale", and has recorded no name of this
+  aggregate: they are the streams of different aggregates, not of one renamed`, saying to take out
+  of `formerly` the name whose streams it does not read and to
+  [retire](#retiring-an-aggregate-or-a-process) the aggregate of that name. A rebuild and
+  `bounda forget-ledger` refuse it too, and a process whose instances the store holds under two of
+  its keys the same way.
 
 ## Retiring an aggregate or a process
 

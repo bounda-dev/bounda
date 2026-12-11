@@ -450,6 +450,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
       aggregates: built,
       processes: processLineagesOf({ registry, aggregates: built }),
       names: await opened.eventStore.lineageNames(),
+      types: await opened.eventStore.types(),
     });
     const aggregates = lineage.aggregates;
     const streams = streamNamesOf({
