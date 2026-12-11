@@ -69,6 +69,7 @@ import type {
   CheckPlacementFunction,
   DataLocationOptions,
   ForgetLedger,
+  ForgetLedgerAppliedAgain,
   ForgetLedgerEntry,
   ForgetLedgerMark,
   ForgetLedgerPosition,
@@ -713,15 +714,21 @@ describe("defineConfig", () => {
       readonly disclosure?: LedgerDisclosure;
       readonly committed?: false;
       readonly reached?: LedgerReached;
-      readonly appliedAgain?: ForgetLedgerPosition;
+      readonly appliedAgain?: ForgetLedgerAppliedAgain;
     }>();
-    // A record of a hand application names the entry it applied by where it sits in a ledger.
+    // A record of a hand application, or a copy carried, names the entry it stands for by where it
+    // sits in a ledger, and whether the ledger read it committed.
     expectTypeOf<ForgetLedgerPosition>().toEqualTypeOf<{
       readonly forgottenAt: string;
       readonly eventId: string;
     }>();
+    expectTypeOf<ForgetLedgerAppliedAgain>().toEqualTypeOf<{
+      readonly forgottenAt: string;
+      readonly eventId: string;
+      readonly committed?: true;
+    }>();
     expectTypeOf(ledgerAppliedAgainOf).toEqualTypeOf<
-      (stored: unknown) => ForgetLedgerPosition | null
+      (stored: unknown) => ForgetLedgerAppliedAgain | null
     >();
     expectTypeOf<LedgerReached>().toEqualTypeOf<{
       readonly position: number;
