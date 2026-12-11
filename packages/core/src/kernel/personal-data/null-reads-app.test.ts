@@ -253,27 +253,45 @@ describe("an upcast that cannot read null in the fields of a category together",
   });
 });
 
+// The names an app declares the aggregate and its process under, with those they had before.
+interface Names {
+  readonly aggregate: string;
+  readonly aggregateFormerly?: readonly string[];
+  readonly key: string;
+  readonly formerly?: readonly string[];
+}
+
+const NOW: Names = { aggregate: "customer", key: "onboarding" };
+
 // A customer onboarded by a process whose state holds what `state` gives, upcast by `upcasts`.
 const onboardingRegistryOf = (
+  { aggregate, aggregateFormerly, key, formerly }: Names,
   state: (args: ProcessStateArgs) => unknown,
   upcasts?: readonly ((state: never) => unknown)[],
 ): Registry =>
   stamped({
     aggregates: {
-      customer: {
-        state: { initialState: {} },
+      [aggregate]: {
+        state: {
+          initialState: {},
+          aggregateId: "customerId",
+          ...(aggregateFormerly === undefined ? {} : { formerly: aggregateFormerly }),
+        },
         events: {
           customerJoined: { evolve: ({ state: held }: { readonly state: object }) => held },
         },
         commands: {},
         policies: {},
         processes: {
-          onboarding: {
+          [key]: {
             module: {
-              config: ({ events }: { events: { customer: Record<"CustomerJoined", string> } }) => ({
-                startedBy: [events.customer.CustomerJoined],
-              }),
+              config: ({
+                events,
+              }: {
+                events: Record<string, Record<"CustomerJoined", string>>;
+              }) => ({ startedBy: [events[aggregate]?.CustomerJoined] }),
               state,
+              ...(formerly === undefined ? {} : { formerly }),
             },
             handlers: {},
             ...(upcasts === undefined ? {} : { stateUpcasts: { upcasts } }),
@@ -290,37 +308,53 @@ interface Onboarded {
 }
 
 describe("a state's upcast that cannot read null in a field its state marked before", () => {
-  it("refuses an app over a store an app that marked it wrote to, and starts one whose upcast reads it", async () => {
-    const adapter = memory();
-    const marked = await createApp({
-      registry: onboardingRegistryOf(({ z, personal, person }) =>
-        z.object({
-          email: personal(z.string()).nullable().default(null),
-          customerId: person(z.string()).nullable().default(null),
-        }),
-      ),
-      config: configOf(adapter),
-    });
-    await marked.stop();
-    const domained = (domain: (email: string | null) => string | null) =>
-      createApp({
-        registry: onboardingRegistryOf(
-          ({ z, notPersonal, person }) =>
-            z.object({
-              domain: notPersonal(z.string()).nullable().default(null),
-              customerId: person(z.string()).nullable().default(null),
-            }),
-          [({ email, customerId }: Onboarded) => ({ domain: domain(email), customerId })],
+  it.each([
+    ["", NOW, NOW],
+    [
+      " under the process's former key",
+      { ...NOW, key: "signup" },
+      { ...NOW, formerly: ["signup"] },
+    ],
+    [
+      " under its aggregate's former name",
+      { ...NOW, aggregate: "client" },
+      { ...NOW, aggregateFormerly: ["client"] },
+    ],
+  ])(
+    "refuses an app over a store an app that marked it wrote to%s, and starts one whose upcast reads it",
+    async (_under, before, after) => {
+      const adapter = memory();
+      const marked = await createApp({
+        registry: onboardingRegistryOf(before, ({ z, personal, person }) =>
+          z.object({
+            email: personal(z.string()).nullable().default(null),
+            customerId: person(z.string()).nullable().default(null),
+          }),
         ),
         config: configOf(adapter),
       });
+      await marked.stop();
+      const domained = (domain: (email: string | null) => string | null) =>
+        createApp({
+          registry: onboardingRegistryOf(
+            after,
+            ({ z, notPersonal, person }) =>
+              z.object({
+                domain: notPersonal(z.string()).nullable().default(null),
+                customerId: person(z.string()).nullable().default(null),
+              }),
+            [({ email, customerId }: Onboarded) => ({ domain: domain(email), customerId })],
+          ),
+          config: configOf(adapter),
+        });
 
-    await expect(domained((email) => (email as string).split("@")[1] ?? null)).rejects.toThrow(
-      new ConfigurationError(
-        'An upcaster must read null in every field marked personal, as forgetting a person or redacting a field leaves it there, or every event it reads fails once forgotten. Make these read null:\n- the state of the process customer.onboarding: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
-      ),
-    );
-    const app = await domained((email) => email?.split("@")[1] ?? null);
-    stops.push(() => app.stop());
-  });
+      await expect(domained((email) => (email as string).split("@")[1] ?? null)).rejects.toThrow(
+        new ConfigurationError(
+          'An upcaster must read null in every field marked personal, as forgetting a person or redacting a field leaves it there, or every event it reads fails once forgotten. Make these read null:\n- the state of the process customer.onboarding: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
+        ),
+      );
+      const app = await domained((email) => email?.split("@")[1] ?? null);
+      stops.push(() => app.stop());
+    },
+  );
 });
