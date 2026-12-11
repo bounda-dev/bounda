@@ -6,10 +6,12 @@ import { DEFAULT_BACKOFF_BASE_DELAY_MS } from "../../config/defaults.ts";
 import {
   DeadLetterNotRetriableError,
   DeadLetterSettledError,
+  PROCESSING_RESTRICTED,
   ProcessingRestrictedError,
 } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { RestrictionNotice } from "../../modules/personal-data.ts";
+import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
@@ -18,10 +20,16 @@ import { buildPersonalCategories } from "../personal-data/categories.ts";
 import { noteReads } from "../personal-data/reads.ts";
 import { unrestrictProcessing } from "../personal-data/restriction.ts";
 import { PROCESS_DEADLINE_COMMAND } from "../process/deadlines.ts";
+import { PROCESS_EVENTS } from "../process/lifecycle.ts";
 import { PROCESSES_SUBSCRIBER } from "../process/runner.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
 import { DEADLINE_WAIT_ROUNDS } from "../scheduler/worker.ts";
-import { createRecordingLogger, orderAggregateEntry, orderRegistry } from "../test-support.ts";
+import {
+  createRecordingLogger,
+  type OrderProcessConfigArgs,
+  orderAggregateEntry,
+  orderRegistry,
+} from "../test-support.ts";
 import { createUnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import { createRestrictedRetries } from "./restricted.ts";
 
@@ -55,6 +63,48 @@ const registry: Registry = stamped({
     order: {
       ...orderAggregateEntry(),
       policies: { noteOnOrderPlaced: { module: { handler: async () => {} } } },
+    },
+  },
+});
+
+// The payments, by event id, whose handler touches the order newer code placed.
+const touchingAhead = new Set<string>();
+
+interface BillingArgs {
+  readonly event: { readonly id: string };
+  readonly commands: { readonly touchOrder: (payload: { orderId: string }) => Promise<unknown> };
+}
+
+// A process whose state names the order's customer, so its steps are refused while they are
+// restricted.
+const billing: Registry = stamped({
+  ...orderRegistry,
+  aggregates: {
+    order: {
+      ...orderAggregateEntry(),
+      processes: {
+        billing: {
+          module: {
+            config: ({ events }: OrderProcessConfigArgs<"OrderPlaced">) => ({
+              startedBy: [events.order.OrderPlaced],
+            }),
+            state: ({ z, person }: ProcessStateArgs) =>
+              z.object({ customer: person(z.string()).nullable().default(null) }),
+          },
+          handlers: {
+            order: {
+              orderPlaced: { handler: () => ({ customer: "c-1" }) },
+              orderPaid: {
+                handler: async ({ event, commands }: BillingArgs) => {
+                  if (touchingAhead.has(event.id))
+                    await commands.touchOrder({ orderId: "o-ahead" });
+                  return undefined;
+                },
+              },
+            },
+          },
+        },
+      },
     },
   },
 });
@@ -655,6 +705,97 @@ describe("the retry of a restricted person's dead letters", () => {
       ),
     ).toEqual(["OrderPlaced", "OrderArchived"]);
     expect(await raw.scheduler.list()).toEqual([]);
+    await deployed.app.stop();
+  });
+
+  it("defers the retry whose process meets an event newer code wrote while it drains, filing no letter, and resumes the process once that code runs", async () => {
+    touchingAhead.clear();
+    const adapter = memory();
+    const ports = { order: { notifier: "silent" } } as const;
+    const { app, clock } = await createTestApp({ registry: billing, adapter, ports });
+    const raw = await adapter.createStorage();
+    const stream = { aggregateType: "process:order.billing", aggregateId: "o-1" };
+    const types = async () => (await raw.eventStore.load(stream)).events.map(({ type }) => type);
+    await app.commands.placeOrder?.({ orderId: "o-1", total: 10 });
+    await app.runUntilIdle();
+    await app.restrict("c-1", { ground: "accuracy-contested" });
+    await app.commands.payOrder?.({ orderId: "o-1", method: "card" });
+    await app.runUntilIdle();
+    const [held] = await raw.deadLetterStore.list();
+    expect(held).toMatchObject({
+      kind: "process",
+      errorCode: PROCESSING_RESTRICTED,
+      person: "c-1",
+    });
+    // A second payment, parked behind the refused one, whose handler touches an order newer code,
+    // running beside this one, places in a shape this code does not read.
+    const order = await raw.eventStore.load({ aggregateType: "order", aggregateId: "o-1" });
+    const paid = order.events.at(-1);
+    if (paid === undefined) throw new Error("no payment");
+    await raw.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: order.events.length,
+      events: [{ ...paid, id: "later", version: order.events.length + 1 }],
+    });
+    await app.runUntilIdle();
+    await raw.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-ahead",
+      expectedVersion: 0,
+      events: [
+        {
+          ...paid,
+          id: "placed-ahead",
+          aggregateId: "o-ahead",
+          version: 1,
+          type: "OrderPlaced",
+          payload: { total: 5 },
+          metadata: { ...paid.metadata, schemaVersion: 2 },
+        },
+      ],
+    });
+    touchingAhead.add("later");
+    await app.unrestrict("c-1", { notice: "given" });
+    const due = clock.now().getTime();
+    await app.runUntilIdle();
+
+    // The refused payment ran, and the one parked behind it met the order: the entry waits the
+    // dispatcher's first back-off, its attempts untouched, the letter failed, and no other filed.
+    const executeAt = new Date(due + DEFAULT_BACKOFF_BASE_DELAY_MS).toISOString();
+    expect(await raw.scheduler.list()).toMatchObject([
+      { dedupeKey: "retry-restricted:c-1", attempts: 0, executeAt },
+    ]);
+    expect(await raw.deadLetterStore.list()).toEqual([held]);
+    expect(await types()).toEqual([
+      PROCESS_EVENTS.started,
+      PROCESS_EVENTS.handled,
+      PROCESS_EVENTS.failed,
+      PROCESS_EVENTS.eventParked,
+      PROCESS_EVENTS.handled,
+    ]);
+    await app.stop();
+
+    // The code that reads it drains the parked payment, and the process resumes.
+    const newer = {
+      ...billing,
+      aggregates: {
+        order: {
+          ...billing.aggregates.order,
+          upcasts: { orderPlaced: { upcasts: [(payload: unknown) => payload] } },
+        },
+      },
+    } as unknown as Registry;
+    const deployed = await createTestApp({ registry: newer, adapter, ports, now: clock.now() });
+    deployed.clock.advance(DEFAULT_BACKOFF_BASE_DELAY_MS);
+    await deployed.app.runUntilIdle();
+    expect(await raw.deadLetterStore.get(held?.id ?? "")).toMatchObject({ status: "retried" });
+    expect((await types()).slice(-2)).toEqual([PROCESS_EVENTS.handled, PROCESS_EVENTS.resumed]);
+    expect((await raw.scheduler.list()).map(({ dedupeKey }) => dedupeKey).sort()).toEqual([
+      "process-deadline:order.billing:o-1",
+      "process-deadline:order.billing:o-ahead",
+    ]);
+    expect(await raw.deadLetterStore.list({ status: "failed" })).toEqual([]);
     await deployed.app.stop();
   });
 });
