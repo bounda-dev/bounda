@@ -5,11 +5,14 @@ import type { PersonStore, StoredRestriction } from "../../adapter/storage/perso
 import { createFixedClock } from "../../contracts/clock.ts";
 import {
   ConcurrencyError,
+  ForgetLedgerEntryAheadError,
   ProcessingRestrictedError,
   TenantFrozenError,
   ValidationError,
 } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
+import { silentLogger } from "../../contracts/logger.ts";
+import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import type { LiftedRestriction } from "../../modules/bounda-events.ts";
 import type {
@@ -18,9 +21,10 @@ import type {
   RestrictOptions,
   UnrestrictOptions,
 } from "../../modules/personal-data.ts";
-import { createRecordingLogger } from "../test-support.ts";
+import { createRecordingLogger, unrecordedCategories } from "../test-support.ts";
 import { buildPersonalCategories } from "./categories.ts";
-import type { AskedRestriction } from "./intention.ts";
+import { boundForgetLedger } from "./forget-ledger.ts";
+import { type AskedRestriction, createForgetIntentions } from "./intention.ts";
 import { restrictionEntry } from "./ledger-outbox.ts";
 import {
   opensRequested,
@@ -38,6 +42,7 @@ import {
   restrictProcessing,
   unrestrictProcessing,
 } from "./restriction.ts";
+import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const categories = buildPersonalCategories({
   module: {
@@ -520,6 +525,65 @@ describe("restrictProcessing", () => {
     expect(copy.logs.filter(({ message }) => message.endsWith("committed before a lift"))).toEqual(
       [],
     );
+  });
+
+  it("waits for newer code, lifting nothing, while the ledger holds an entry of the person that records a field, or a change of restrictions, only that code knows", async () => {
+    const restricted: ForgetLedgerEntry = {
+      personId: "c-1",
+      eventId: "r-newer",
+      forgottenAt: "2026-01-01T00:00:00.000Z",
+      categories: null,
+      reason: "requested",
+      restriction: {
+        type: "ProcessingRestricted",
+        payload: {
+          personId: "c-1",
+          ground: "legal-claims",
+          categories: null,
+          callsOff: [],
+          restrictions: [],
+        },
+      },
+    };
+    for (const [newer, field, type] of [
+      [{ ...restricted, scope: { until: "2027-01-01" } }, "scope", null],
+      [
+        { ...restricted, restriction: { type: "ProcessingRestrictionExtended", payload: {} } },
+        "restriction.type",
+        "ProcessingRestrictionExtended",
+      ],
+    ] as const) {
+      const storage = await memory().createStorage();
+      const { restrict } = await setup(storage, categories, "app", []);
+      await restrict("c-1", { ground: "legal-claims" });
+      const before = await storage.persons.restrictions("c-1");
+      const clock = createFixedClock(new Date("2026-03-01T00:00:00.000Z"));
+      const ledger = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
+      await ledger.append([newer as unknown as ForgetLedgerEntry]);
+      const lifting = unrestrictProcessing({
+        storage,
+        ids: createSequentialIdGenerator({ prefix: "lift" }),
+        clock,
+        logger: silentLogger,
+        concurrencyRetries: 2,
+        personId: "c-1",
+        categories,
+        intentions: createForgetIntentions({
+          categories: unrecordedCategories,
+          ledger: boundForgetLedger({ ledger, timeoutMs: 1_000, clock }),
+          ids: createSequentialIdGenerator({ prefix: "i" }),
+          clock,
+          logger: silentLogger,
+        }),
+        portOf: (port) => port,
+        options: { ground: "legal-claims", notice: "given" },
+      });
+      await expect(lifting).rejects.toEqual(
+        new ForgetLedgerEntryAheadError({ eventId: "r-newer", field, type }),
+      );
+      expect(await storage.persons.restrictions("c-1")).toEqual(before);
+      expect((await events(storage)).map(({ type }) => type)).toEqual(["ProcessingRestricted"]);
+    }
   });
 
   it("answers the restriction a lift committed for it, the lift it announced naming another's rows alone", async () => {

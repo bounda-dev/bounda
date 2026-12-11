@@ -6,10 +6,16 @@ import type {
   LandedForgetLedgerEntry,
   LedgerReached,
 } from "../../adapter/storage/forget-ledger.ts";
+import { ledgerEntryAheadOf } from "../../adapter/storage/forget-ledger-fields.ts";
 import { type Hold, isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { type BoundaError, CategoryAheadError, ValidationError } from "../../contracts/errors.ts";
+import {
+  type BoundaError,
+  CategoryAheadError,
+  ForgetLedgerEntryAheadError,
+  ValidationError,
+} from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AccessOutcome } from "../../modules/audit.ts";
@@ -284,6 +290,19 @@ export interface StandsShortOfFunction {
 export const standsShortOf: StandsShortOfFunction = (stand, reached) =>
   stand.generation < reached.generation || stand.position < reached.position;
 
+export interface EntryAheadErrorFunction {
+  (entry: Pick<ForgetAgainEntry, "eventId">): ForgetLedgerEntryAheadError | null;
+}
+
+// What an entry that records what only newer code knows waits with, `null` for one this code reads
+// whole.
+export const entryAheadError: EntryAheadErrorFunction = (entry) => {
+  const ahead = ledgerEntryAheadOf(entry);
+  return ahead === null
+    ? null
+    : new ForgetLedgerEntryAheadError({ eventId: entry.eventId ?? null, ...ahead });
+};
+
 /**
  * Commits the forgetting again, of the categories the entry asked for, when the store does not
  * hold the event the entry names, the person still holds a key in force it covers and names, and,
@@ -292,8 +311,9 @@ export const standsShortOf: StandsShortOfFunction = (stand, reached) =>
  * conflicts finds it done on its retry. An entry that reads as applied takes no transaction. A
  * complete entry is committed under its own id, time and reason; any other takes an intention of
  * its own, as a request. A category the app no longer has has no key to forget; one only newer code
- * declares throws `CategoryAheadError`, for that code to forget it again. Resolves `null`
- * when it forgot nobody. `storage` is the store as written: nothing here reads a personal field.
+ * declares throws `CategoryAheadError`, for that code to forget it again, as an entry that records
+ * what only newer code knows throws `ForgetLedgerEntryAheadError`. Resolves `null` when it forgot
+ * nobody. `storage` is the store as written: nothing here reads a personal field.
  */
 export const forgetAgain: ForgetAgainFunction = async ({
   storage,
@@ -311,6 +331,8 @@ export const forgetAgain: ForgetAgainFunction = async ({
 }) => {
   const { personId, eventId, forgottenAt, reason, fingerprints, categories: asked = null } = entry;
   checkPersonId(personId, "forgetting again");
+  const newer = entryAheadError(entry);
+  if (newer !== null) throw newer;
   if (
     entry.restriction !== undefined ||
     entry.redaction !== undefined ||
@@ -435,8 +457,8 @@ export interface ApplyEntryAgainFunction {
 // transaction that applies it, logs what it applied, and resolves to its kind; `null` when it
 // applied nothing, `WaitingEntry` for a redaction that applies nothing until it can apply whole,
 // or until newer code applies it, as `WaitingRedaction` tells, and `UnappliedRedaction` for one
-// this code can never apply whole. What the reconciliation applies and what is applied again by
-// hand.
+// this code can never apply whole; it throws `ForgetLedgerEntryAheadError` for an entry that records
+// what only newer code knows. What the reconciliation applies and what is applied again by hand.
 export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   storage,
   intentions,
@@ -455,6 +477,8 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   actor,
 }) => {
   const { personId, eventId, forgottenAt } = entry;
+  const newer = entryAheadError(entry);
+  if (newer !== null) throw newer;
   if (entry.redaction !== undefined) {
     if (redactions === undefined || isWithdrawal(entry)) return null;
     const targets = entry.redaction.events;
@@ -609,8 +633,8 @@ export interface ForgetLedgerReconciliationStatus {
    * for being young, and read again on every one after, the prune keeping them: a redaction that
    * waits for every instance of the previous code to stop, which then applies it as it writes the
    * event in its current shape, one that names an event's fields in a schema version only newer
-   * code reads, and an entry naming a category this code neither declares nor retires, which newer
-   * code wrote.
+   * code reads, an entry naming a category this code neither declares nor retires, which newer
+   * code wrote, and one recording a field or a change of restrictions only newer code knows.
    * `null` before its first, as on a frozen tenant, where none runs: another instance may count
    * otherwise.
    */
@@ -665,7 +689,8 @@ export interface ForgetLedgerReconciliation {
   // included, and resolves to how many persons it forgot: what freezing the tenant runs once its
   // ledger takes no entry more, so the database holds every intention it recorded. Rejects when
   // the ledger cannot be read through, and, once it has committed the rest, when an entry waits:
-  // a redaction that cannot apply whole yet, or one that names a category this code does not have.
+  // a redaction that cannot apply whole yet, or one that names a category this code does not have
+  // or records what only newer code knows.
   drain(now: Date): Promise<number>;
   // How many committed entries written after the latest restore counted the reconciliations
   // applied again, the database having lost them, and reads of such entries lost or written where
@@ -1124,6 +1149,15 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             }
             if (met) {
               if (await applicable(entry, store)) leaveFor(entry, unapplied);
+              continue;
+            }
+            // Read as another kind, it would forget the person as a whole: it is left where the row
+            // stays, for code that knows it.
+            const newer = entryAheadError(entry);
+            if (newer !== null) {
+              leave(entry);
+              leaveFor(entry, waiting);
+              waits ??= newer;
               continue;
             }
             // Applying it would record a category this code cannot tell from one it dropped: it is

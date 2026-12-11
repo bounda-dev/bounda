@@ -7,6 +7,7 @@ import type {
 import { testPersonalKey } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import {
+  ForgetLedgerEntryAheadError,
   ForgetLedgerUnavailableError,
   TenantForgottenError,
   TenantFrozenError,
@@ -597,6 +598,31 @@ describe("the changes of a person's restrictions the ledger holds for a lift to 
       asked("c-1", "e-8"),
     ]);
     expect(reads).toStrictEqual([{ personId: "c-1", limit: ASKED_PAGE }]);
+  });
+
+  it("wait for newer code while the ledger holds an entry of the person, or a copy of one, that records a field or a change of restrictions only that code knows, never for another person's", async () => {
+    const { restriction: _, ...forgetting } = asked("c-1", "e-1");
+    const field = { ...forgetting, scope: { until: "2027-01-01" } } as ForgetLedgerEntry;
+    const type = {
+      ...asked("c-1", "e-2"),
+      restriction: { type: "ProcessingRestrictionExtended", payload: {} },
+    } as unknown as ForgetLedgerEntry;
+    const another = { ...asked("c-2", "e-3"), scope: {} } as ForgetLedgerEntry;
+    const waits = async (entries: readonly ForgetLedgerEntry[]) =>
+      (await setUp({ ledger: holding(entries).ledger })).intentions.asked("c-1");
+    await expect(waits([asked("c-1", "e-0"), field])).rejects.toEqual(
+      new ForgetLedgerEntryAheadError({ eventId: "e-1", field: "scope", type: null }),
+    );
+    await expect(
+      waits([entryAgain(type, { eventId: "c", forgottenAt: NOW.toISOString() })]),
+    ).rejects.toEqual(
+      new ForgetLedgerEntryAheadError({
+        eventId: "c",
+        field: "restriction.type",
+        type: "ProcessingRestrictionExtended",
+      }),
+    );
+    expect(await waits([another, asked("c-1", "e-4")])).toEqual([asked("c-1", "e-4")]);
   });
 
   it("are read a page at a time, each from the last entry of the one before, until one comes short", async () => {

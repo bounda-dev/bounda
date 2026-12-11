@@ -19,7 +19,11 @@ import { checkAppliedCategories, type PersonalCategories } from "../personal-dat
 import type { BoundedForgetLedger } from "../personal-data/forget-ledger.ts";
 import type { FormerLedgers } from "../personal-data/former-ledgers.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
-import type { ForgetAgainEntry, RetentionDueFunction } from "../personal-data/reconciliation.ts";
+import {
+  entryAheadError,
+  type ForgetAgainEntry,
+  type RetentionDueFunction,
+} from "../personal-data/reconciliation.ts";
 import type { Redactions } from "../personal-data/redact.ts";
 import { checkPersonId } from "../personal-data/transact.ts";
 import type { PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
@@ -47,6 +51,15 @@ export interface CreateAppliedAgainArgs {
 export interface CreateAppliedAgainFunction {
   (args: CreateAppliedAgainArgs): Pick<BoundaApp, "forgetAgain" | "applyAgain">;
 }
+
+// Before any is applied: one that records what only newer code knows would be applied as another
+// kind.
+const checkKnown = (entries: readonly ForgetAgainEntry[]): void => {
+  for (const entry of entries) {
+    const newer = entryAheadError(entry);
+    if (newer !== null) throw newer;
+  }
+};
 
 export const createAppliedAgain: CreateAppliedAgainFunction = ({
   written,
@@ -90,6 +103,7 @@ export const createAppliedAgain: CreateAppliedAgainFunction = ({
         if (actor !== undefined) checkActor(actor);
         by = actor;
         for (const { personId } of entries) checkPersonId(personId, "forgetAgain");
+        checkKnown(entries);
         await reconcileFirst();
       });
       return recorded(record, () =>
@@ -137,6 +151,7 @@ export const createAppliedAgain: CreateAppliedAgainFunction = ({
         if (actor !== undefined) checkActor(actor);
         by = actor;
         for (const { personId } of entries) checkPersonId(personId, "applyAgain");
+        checkKnown(entries);
         // What it applies, it records first: a category this code would not know at its next start.
         checkAppliedCategories({ categories: personalCategories, entries });
         await reconcileFirst();

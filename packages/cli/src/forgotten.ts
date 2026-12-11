@@ -10,6 +10,7 @@ import {
 } from "@bounda-dev/core";
 import { type ForgetLedgerEntry, forgottenReasonOf } from "@bounda-dev/core/adapter";
 import { InvalidArgumentError } from "commander";
+import { checkKnownLine } from "./ledger-entries.ts";
 
 const PAGE = 1_000;
 const POSITION = /^\d+$/;
@@ -124,6 +125,7 @@ const entryOf = (line: string, number: number): ForgetAgainEntry => {
   } catch {
     throw new Error(`line ${number} is neither a person's id nor JSON`);
   }
+  checkKnownLine(parsed, number);
   // Forgotten as a forgetting, a change of restrictions would forget the person.
   if (
     ["restriction", "redaction", "disclosure"].some((name) => fieldOf(parsed, name) !== undefined)

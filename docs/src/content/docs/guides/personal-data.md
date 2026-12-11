@@ -3466,12 +3466,14 @@ status.
    database went back, a [restore](#restores) counted then. An entry that cannot be committed yet
    is not left behind: a redaction that [waits](#correcting-a-persons-data) to apply whole to an
    event stored in an older shape, one that names an event's fields in a
-   [schema version](#redactions-across-releases) only newer code reads, or an entry naming a
-   category this code neither declares nor retires, which newer code wrote. `freezeTenant` commits
+   [schema version](#redactions-across-releases) only newer code reads, an entry naming a
+   category this code neither declares nor retires, which newer code wrote, or one that records a
+   field or a change of restrictions only newer code knows. `freezeTenant` commits
    the rest, then rejects, with `ValidationError` for the first redaction, `The forget ledger holds
    a redaction, <id>, that waits to apply to an event stored in an older shape, ...`, naming the
-   entry it applies where it was applied again by hand, `SchemaAheadError` for the second, and
-   `CategoryAheadError` for the category, freezing nothing: once the database's fence stands open,
+   entry it applies where it was applied again by hand, `SchemaAheadError` for the second,
+   `CategoryAheadError` for the category, and `ForgetLedgerEntryAheadError` for the last, freezing
+   nothing: once the database's fence stands open,
    it lowers the ledger's fence it raised, so the ledger takes every forgetting, restriction and
    redaction again, as the database does. Call it again once the deploy has finished. A redaction
    with a target this code can [never apply](#correcting-a-persons-data) is kept in the ledger,
@@ -3924,7 +3926,8 @@ ledger that still sets `visibilityDelayMs` fails the start with `ConfigurationEr
 type refuses it. A ledger of your own receives the host's
 environment, the tenant (`default` for an app that names none), `keepForMs` and
 `reconcileEveryMs` when the app starts, and keeps its tenant's entries apart from every other's: it keeps every field of an entry, the
-reason and the fingerprints included, which the reconciliation decides by, and `committed: false`
+reason and the fingerprints included, which the reconciliation decides by, and adds none of its own,
+since a field Bounda does not know reads as one a later version wrote, whose entry waits for it, and `committed: false`
 on an intention until the same entry is appended without it, in the same call or a later one,
 after which it reads committed whatever is appended again, with the `restriction` of the entry that
 turned it committed when that names one, which says the lifts announced a restriction called off
@@ -4019,7 +4022,12 @@ the key it names is there, so the first to commit destroys it and the others fin
 reconciliation leaves an entry younger than a minute, `FORGET_LEDGER_GRACE_MS` from
 `@bounda-dev/core`, to the next one, due once it is old enough: it may be the intention of a
 forgetting still committing, which then commits with its own actor. After a restore the instances find, it
-commits them at once: the copy cannot be committing any of them.
+commits them at once: the copy cannot be committing any of them. An entry that holds a field this
+version of Bounda does not know, as a kind of entry a later one adds, or a change of restrictions of
+a type it does not know, is never applied as another kind, which as a forgetting would forget the
+person as a whole: the reconciliation leaves it for the newer code that wrote it, applies the rest,
+and counts it in `waiting`, and `applyAgain` and `forgetAgain` reject with
+[`ForgetLedgerEntryAheadError`](/reference/errors/#codes) before applying any entry.
 
 A `forget` that rejected once its intention was written is [recorded](#erasures-restrictions-and-redactions)
 `failed`; the reconciliation that commits it then is recorded as one `reconciliation`, which counts

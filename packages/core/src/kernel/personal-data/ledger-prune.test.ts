@@ -847,6 +847,15 @@ describe("pruning intentions nothing applies, with no app running", () => {
     }
   });
 
+  it("keeps an intention that records a field, or a change of restrictions, only newer code knows, which only that code can tell applied", async () => {
+    for (const intention of [
+      { consent: { purpose: "marketing" } },
+      { restriction: { type: "ProcessingRestrictionPaused", payload: { personId: "c-1" } } },
+    ]) {
+      expect(await pruneIntention(intention as never, { keys: [] })).toEqual(KEPT);
+    }
+  });
+
   it("removes a commit the database lacks that nothing applies once the latest restore counted tells it, and keeps it while it tells a restore or something applies", async () => {
     for (const [args, expected] of [
       [{ covered: Date.parse(at(2)) }, REMOVED],
