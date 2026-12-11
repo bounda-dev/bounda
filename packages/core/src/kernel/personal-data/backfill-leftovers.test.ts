@@ -26,7 +26,8 @@ interface Follow {
 }
 
 // Version 1 marks nothing and stores the contact's address as `mail`; version 2 marks it, under
-// the name `email` an upcast gives it, and the agent of the process's state.
+// the name `email` an upcast gives it, and the agent of the process's state, which no longer
+// handles a missed call.
 const registryOf = (version: 1 | 2): Registry => {
   const marked = version === 2;
   return stamped({
@@ -160,9 +161,50 @@ const registryOf = (version: 1 | 2): Registry => {
                   },
                 },
               },
+              ...(marked
+                ? {}
+                : {
+                    call: {
+                      callMissed: {
+                        handler: ({ state }: { state: Follow }) => {
+                          throw new ValidationError(
+                            `agent ${state.agentPhone ?? "nobody"} missed it`,
+                            [],
+                          );
+                        },
+                      },
+                    },
+                  }),
             },
           },
         },
+      },
+      call: {
+        state: { initialState: {} },
+        events: {
+          callMissed: {
+            payload: ({ z, notPersonal }: EventPayloadArgs) =>
+              z.object({ contactId: notPersonal(z.string()) }),
+            evolve: () => ({}),
+          },
+        },
+        commands: {
+          missCall: {
+            module: {
+              payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+                z.object({ callId: notPersonal(z.string()), contactId: notPersonal(z.string()) }),
+              handler: ({
+                command,
+                events,
+              }: {
+                command: { payload: { contactId: string } };
+                events: Builders;
+              }) => [events.callMissed?.({ contactId: command.payload.contactId })],
+            },
+          },
+        },
+        policies: {},
+        processes: {},
       },
     },
     readModels: {},
@@ -338,6 +380,38 @@ describe.each(adapters)("what the backfill closes on %s", (_name, adapterOf) => 
     expect(
       (await after.app.exportPersonalData("a-1", { includeWithheld: true })).deadLetters,
     ).toEqual([expect.objectContaining({ errorMessage: "agent +34 600 000 000 is away" })]);
+    await after.app.forget("a-1");
+    expect((await after.app.deadLetters.get(filed?.id ?? ""))?.errorMessage).toBeNull();
+  });
+
+  it("names the person of the state of the instance a process letter recorded, for a letter whose event the process no longer handles", async () => {
+    const adapter = adapterOf();
+    const before = await start(adapter, 1);
+    await before.commands.addContact?.({
+      contactId: "x-1",
+      personId: "p-1",
+      email: "ana@example.com",
+    });
+    await before.commands.missCall?.({ callId: "k-1", contactId: "x-1" });
+    await before.app.runUntilIdle();
+    await before.stop();
+    const storage = await adapter.createStorage();
+    const [filed] = await storage.deadLetterStore.list({ kind: "process" });
+    expect(filed).toMatchObject({
+      person: null,
+      instanceId: "x-1",
+      errorMessage: "agent +34 600 000 000 missed it",
+    });
+
+    const after = await start(adapter, 2, later(before.clock));
+    await after.app.runUntilIdle();
+    const resealed = await storage.deadLetterStore.get(filed?.id ?? "");
+    expect(resealed).toMatchObject({ person: "a-1" });
+    expect(resealed?.errorMessage).toMatchObject({ $personal: { person: "a-1" } });
+    expect(JSON.stringify(resealed)).not.toContain("600 000");
+    expect(
+      (await after.app.exportPersonalData("a-1", { includeWithheld: true })).deadLetters,
+    ).toEqual([expect.objectContaining({ errorMessage: "agent +34 600 000 000 missed it" })]);
     await after.app.forget("a-1");
     expect((await after.app.deadLetters.get(filed?.id ?? ""))?.errorMessage).toBeNull();
   });

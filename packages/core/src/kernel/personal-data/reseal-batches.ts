@@ -574,15 +574,21 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   };
 
   // Whom the state of a process letter's instance names, as the marks of now name them, as it
-  // stood when the step failed: the instance the event routes to, or the deadline's own. Read as a
-  // handler reads it, in its current shape, where the marks name its fields.
+  // stood when the step failed: the instance the letter recorded, or else the one the event routes
+  // to, or the deadline's own. Read as a handler reads it, in its current shape, where the marks
+  // name its fields.
   const instanceStatePerson = async (letter: StoredDeadLetter): Promise<string | null> => {
     const process = processes.byName[letter.handler];
     if (process === undefined || process.personal === null) return null;
     const aggregateType = processAggregateType(process.name);
-    let instanceId: string | null = letter.aggregateId;
+    // Never routed again when recorded: a type retired or no longer handled since routes nowhere,
+    // and a `correlate` changed since may route to another instance.
+    let instanceId: string | null = letter.instanceId ?? letter.aggregateId;
     // A deadline's letter names the instance's stream, by any name of its lineage.
-    if (processes.byName[processOfStream(letter.aggregateType) ?? ""] !== process) {
+    if (
+      letter.instanceId === undefined &&
+      processes.byName[processOfStream(letter.aggregateType) ?? ""] !== process
+    ) {
       const event = await reading.readOne({
         aggregateType: letter.aggregateType,
         aggregateId: letter.aggregateId,

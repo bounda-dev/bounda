@@ -1545,8 +1545,10 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
     personal: { person: "agentId", fields: ["phone"], categories: {} },
     initialState: { agentId: null, phone: null },
     deadlineFields: [],
-    instanceOf: (routed: { readonly aggregateId: string }) => {
+    instanceOf: (routed: { readonly type: string; readonly aggregateId: string }) => {
       if (routed.aggregateId === "broken") throw new Error("cannot route");
+      // A type the process no longer handles, retired since or dropped from its handlers.
+      if (routed.type === "CustomerMoved") return null;
       return routed.aggregateId;
     },
   };
@@ -1890,6 +1892,77 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
     expect(await storage.deadLetterStore.get("b")).toMatchObject({ statePerson: "a-1" });
     expect(watched.read).toEqual(["c-1", "a-1"]);
     expect(watched.unwrapped).toEqual(["ahead", "ahead"]);
+  });
+
+  it("names whom the state of the instance a process letter recorded named, wherever its event routes now", async () => {
+    warnings.length = 0;
+    const storage: Storage = await memory().createStorage();
+    const stream = processAggregateType("shop.delivery");
+    const startedAs = (instance: string, agentId: string): PendingEvent => ({
+      ...event(stream, instance, 1, "ProcessStarted", {
+        state: { agentId, phone: "+34" },
+        eventId: "e",
+      }),
+      metadata: { ...metadata, system: true },
+    });
+    await appendAll(
+      storage,
+      event("customer", "c-1", 1, "CustomerRegistered", { email: "ada@example.com" }),
+      event("customer", "c-2", 1, "CustomerMoved", { city: "Bilbao" }),
+      startedAs("i-1", "a-1"),
+      // The instance the event routes to now, which the step did not run for.
+      startedAs("c-1", "a-2"),
+    );
+    for (const person of ["c-1", "a-1", "a-2"]) {
+      await storage.personalKeys.add(person, "default", await newStoredKey());
+    }
+    const filed = (id: string, overrides: Partial<NewDeadLetter>): NewDeadLetter => ({
+      id,
+      kind: "process",
+      handler: "shop.delivery",
+      eventId: "customer-c-1-1",
+      eventType: "CustomerRegistered",
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      person: null,
+      instanceId: "i-1",
+      errorType: "terminal",
+      errorName: "Error",
+      errorMessage: "agent +34 away",
+      errorStack: "Error: agent +34 away",
+      attempts: 1,
+      firstFailedAt: "2026-01-02T00:00:00.000Z",
+      lastFailedAt: "2026-01-02T00:00:00.000Z",
+      ...overrides,
+    });
+    await storage.deadLetterStore.add(
+      filed("unrouted", {
+        eventId: "customer-c-2-1",
+        eventType: "CustomerMoved",
+        aggregateId: "c-2",
+      }),
+    );
+    await storage.deadLetterStore.add(filed("rerouted", {}));
+
+    const sealed = await reseal(storage).letters(
+      await storage.deadLetterStore.list(),
+      started,
+      NO_STORED_MARKS,
+      true,
+    );
+    expect(sealed.resealed).toBe(2);
+    const unrouted = await storage.deadLetterStore.get("unrouted");
+    expect(unrouted).toMatchObject({ person: "a-1" });
+    expect(unrouted).not.toHaveProperty("statePerson");
+    for (const text of [unrouted?.errorMessage, unrouted?.errorStack]) {
+      expect(text).toMatchObject({ $personal: { person: "a-1" } });
+    }
+    const rerouted = await storage.deadLetterStore.get("rerouted");
+    expect(rerouted).toMatchObject({ person: "c-1", statePerson: "a-1" });
+    for (const text of [rerouted?.errorMessage, rerouted?.errorStack]) {
+      expect(text).toMatchObject({ $personal: { person: "a-1" } });
+    }
+    expect(warnings).toEqual([]);
   });
 
   const deadlineLetter = (handler: string, aggregateType: string): NewDeadLetter => ({
