@@ -26,6 +26,7 @@ import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { createRecordingLogger, unrecordedCategories, withoutLedger } from "../test-support.ts";
 import type { RecordAccess, RecordAccessArgs } from "./access.ts";
+import { entryAgain } from "./applied-record.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
@@ -3235,20 +3236,68 @@ describe("a restriction applied by hand whose lift announced a former store hold
     restriction: written({ ...asked, payload: { ...asked.payload, callsOff: ["a"] } }),
   };
 
-  // A copy restored with r0 alone, `inForce` in the store in force and A in a former one, the
-  // latest restore counted at `covered`, the configuration naming that store until `unname` is
-  // called. Until `heal` is called, what `failing` names fails: the former store's read, or A's
-  // commit, the first the reconciliation makes.
+  // r0 and A over a category only newer code declares.
+  const PROFILE = buildPersonalCategories({
+    module: {
+      automatedDecisions: {},
+      categories: {
+        profile: {
+          basis: "consent",
+          retention: "30d",
+          purposes: ["Serve the person"],
+          sources: ["data-subject"],
+        },
+      },
+    },
+    retention: null,
+  });
+  const profileRestricted = {
+    ...r0,
+    restriction: written({
+      type: "ProcessingRestricted",
+      payload: {
+        personId: "p",
+        ground: "legal-claims",
+        categories: ["profile"],
+        callsOff: [],
+        restrictions: [{ ground: "legal-claims", categories: ["profile"], since: ago(4) }],
+      },
+    }),
+  };
+  const profileAnnounced: ForgetLedgerEntry = {
+    ...announced,
+    restriction: written({
+      type: "ProcessingRestrictionLiftAnnounced",
+      payload: {
+        personId: "p",
+        grounds: ["legal-claims"],
+        categories: ["profile"],
+        liftsAt: LIFTS_AT,
+        lifts: [{ by: "r0", ground: "legal-claims", category: "profile" }],
+        replaces: [],
+      },
+    }),
+  };
+
+  // A copy restored with `restricted` alone, `inForce` in the store in force and `former` in a
+  // former one, the latest restore counted at `covered`, the configuration naming that store until
+  // `unname` is called. Until `heal` is called, what `failing` names fails: the former store's
+  // read, or A's commit, the first the reconciliation makes. `reconciliationOf` gives another
+  // instance, of code that declares `categories`.
   const restoredBeside = async (
     inForce: readonly ForgetLedgerEntry[],
     {
       covered = 0,
       failing = null,
       keepForMs = null,
+      restricted = r0,
+      former: held = [announced],
     }: {
       readonly covered?: number;
       readonly failing?: "read" | "commit" | null;
       readonly keepForMs?: number | null;
+      readonly restricted?: typeof r0;
+      readonly former?: readonly ForgetLedgerEntry[];
     } = {},
   ) => {
     const clock = createFixedClock(NOW);
@@ -3259,72 +3308,74 @@ describe("a restriction applied by hand whose lift announced a former store hold
       ids,
       clock,
       concurrencyRetries: 3,
-      entry: r0,
+      entry: restricted,
       portOf: (port) => port,
     });
     const ledger = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
     for (const each of inForce) await ledger.append([each]);
     const former = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
-    await former.append([announced]);
+    for (const each of held) await former.append([each]);
     await storage.checkpointStore.set(RESTORE_COVERED, covered);
     let fails = failing;
     let named = true;
-    const reconciliation = createForgetLedgerReconciliation({
-      ledger,
-      formers: async () => ({
-        ledgers: named
-          ? [
-              {
-                ledger: {
-                  ...former,
-                  readLanded: async (args) => {
-                    if (fails === "read") throw new Error("the former store is down");
-                    return former.readLanded(args);
+    const reconciliationOf = (categories: PersonalCategories) =>
+      createForgetLedgerReconciliation({
+        ledger,
+        formers: async () => ({
+          ledgers: named
+            ? [
+                {
+                  ledger: {
+                    ...former,
+                    readLanded: async (args) => {
+                      if (fails === "read") throw new Error("the former store is down");
+                      return former.readLanded(args);
+                    },
                   },
+                  landing: formerLanding({
+                    ledger: former,
+                    checkpoints: () => storage.checkpointStore,
+                    clock,
+                  }).landing,
                 },
-                landing: formerLanding({
-                  ledger: former,
-                  checkpoints: () => storage.checkpointStore,
-                  clock,
-                }).landing,
-              },
-            ]
-          : [],
-        failure: null,
-      }),
-      recipients: NO_RECIPIENTS,
-      intentions: createForgetIntentions({
-        categories: unrecordedCategories,
-        ledger: boundForgetLedger({ ledger, timeoutMs: 1_000, clock }),
+              ]
+            : [],
+          failure: null,
+        }),
+        recipients: NO_RECIPIENTS,
+        intentions: createForgetIntentions({
+          categories: unrecordedCategories,
+          ledger: boundForgetLedger({ ledger, timeoutMs: 1_000, clock }),
+          ids,
+          clock,
+          logger: silentLogger,
+        }),
+        retentionDue: NEVER_DUE,
+        storage: {
+          ...storage,
+          transact: (work) => {
+            if (fails !== "commit") return storage.transact(work);
+            fails = null;
+            return Promise.reject(new Error("the commit of A failed"));
+          },
+        },
         ids,
         clock,
         logger: silentLogger,
-      }),
-      retentionDue: NEVER_DUE,
-      storage: {
-        ...storage,
-        transact: (work) => {
-          if (fails !== "commit") return storage.transact(work);
-          fails = null;
-          return Promise.reject(new Error("the commit of A failed"));
-        },
-      },
-      ids,
-      clock,
-      logger: silentLogger,
-      concurrencyRetries: 3,
-      categories: NO_CATEGORIES,
-      batchSize: 10,
-      reconcileEveryMs: EVERY,
-      keepForMs,
-    });
+        concurrencyRetries: 3,
+        categories,
+        batchSize: 10,
+        reconcileEveryMs: EVERY,
+        keepForMs,
+      });
+    const reconciliation = reconciliationOf(NO_CATEGORIES);
     const heal = (): void => {
       fails = null;
     };
     const unname = (): void => {
       named = false;
     };
-    return { storage, ledger, ids, clock, reconciliation, heal, unname };
+    return { storage, ledger, ids, clock, reconciliation, reconciliationOf, heal, unname };
   };
 
   // A pass over such a copy that fails in nothing.
@@ -3438,6 +3489,51 @@ describe("a restriction applied by hand whose lift announced a former store hold
       expect(await afterLifts(restored)).toEqual(["r", "r0"]);
     });
   }
+
+  // R's event as the database holds it.
+  const committedR = ({ storage }: Pick<Awaited<ReturnType<typeof restoredBeside>>, "storage">) =>
+    storage.eventStore.readOne({ aggregateType: BOUNDA_AGGREGATE, aggregateId: "p", eventId: "r" });
+
+  it("keeps R uncommitted while the lift it called off waits for code that declares its category, and commits it after that lift once such code runs", async () => {
+    const restored = await restoredBeside([intention], {
+      restricted: profileRestricted,
+      former: [profileAnnounced],
+    });
+    const { storage, reconciliation } = restored;
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(await committedR(restored)).toBeNull();
+    expect(await reconciliation.status()).toMatchObject({ waiting: 1 });
+    expect(await restored.reconciliationOf(PROFILE).reconcile(NOW)).toBe(2);
+    expect(await committedR(restored)).toMatchObject({ payload: { callsOff: ["a"] } });
+    expect(await storage.scheduler.list()).toEqual([]);
+    expect(await afterLifts(restored)).toEqual(["r", "r0"]);
+  });
+
+  it("keeps R uncommitted beside a copy of the lift it called off carried a moment ago, the lift's own entry gone, and commits it after that lift once the copy comes of age", async () => {
+    const carriedAt = NOW.getTime() - FORGET_LEDGER_GRACE_MS / 2;
+    const copy: ForgetLedgerEntry = {
+      ...entryAgain(announced, { eventId: "a-2", forgottenAt: new Date(carriedAt).toISOString() }),
+      committed: false,
+    };
+    const restored = await restoredBeside([intention, copy], { former: [] });
+    const { storage, clock, reconciliation } = restored;
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(await committedR(restored)).toBeNull();
+    const due = new Date(carriedAt + FORGET_LEDGER_GRACE_MS);
+    expect(reconciliation.nextDueAt()).toEqual(due);
+    clock.set(due);
+    expect(await reconciliation.reconcile(due)).toBe(2);
+    expect(await committedR(restored)).toMatchObject({ payload: { callsOff: ["a"] } });
+    expect(await storage.scheduler.list()).toEqual([]);
+    expect(await afterLifts(restored)).toEqual(["r", "r0"]);
+  });
+
+  it("commits R beside a lift announced of another person that the pass leaves", async () => {
+    const other: ForgetLedgerEntry = { ...profileAnnounced, personId: "q", eventId: "a-q" };
+    const restored = await restoredBeside([intention], { former: [announced, other] });
+    expect(await restored.reconciliation.reconcile(NOW)).toBe(2);
+    expect(await committedR(restored)).toMatchObject({ payload: { callsOff: ["a"] } });
+  });
 
   it("tells as undone the record written since the latest restore counted, though the stream's copy read after it commits what it applied", async () => {
     for (const [covered, undone] of [

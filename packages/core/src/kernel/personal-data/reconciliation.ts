@@ -19,7 +19,11 @@ import {
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AccessOutcome } from "../../modules/audit.ts";
-import { BOUNDA_AGGREGATE, type PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
+import {
+  BOUNDA_AGGREGATE,
+  type PersonalDataForgottenReason,
+  PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+} from "../../modules/bounda-events.ts";
 import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/again.ts";
 import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
@@ -1027,9 +1031,18 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         standing.set(eventId, entry);
       }
     };
+    // The persons of the lifts announced it left, young or to apply later: a restriction committed
+    // before such a lift would not call it off.
+    const liftsLeft = new Set<string>();
+    const leftLift = (entry: ForgetLedgerEntry): void => {
+      if (entry.restriction?.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT) {
+        liftsLeft.add(entry.personId);
+      }
+    };
     const leaveFor = (entry: ForgetLedgerEntry, reason: Set<string>): void => {
       reason.add(appliedEntryOf(entry).eventId);
       stand(entry);
+      leftLift(entry);
     };
     const toCarry = (): ForgetLedgerEntry[] =>
       [...standing].flatMap(([eventId, entry]) =>
@@ -1137,6 +1150,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
               youngRedaction ||= entry.redaction !== undefined;
               leave(entry);
               stand(entry);
+              leftLift(entry);
               continue;
             }
             if (met) {
@@ -1249,9 +1263,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       }
     }
     // A pass in which anything failed may have left uncommitted a lift one of them called off, which
-    // would stand: it leaves them to the next, carried meanwhile.
+    // would stand: it leaves them to the next, carried meanwhile, as it leaves those of a person
+    // whose lift announced it left.
     for (const { entry, store } of asked) {
-      if (failure === null) {
+      if (failure === null && !liftsLeft.has(entry.personId)) {
         try {
           const kind = await appliedAgain(entry, store);
           // Committed since it was read, by another entry naming it: a record still tells the
