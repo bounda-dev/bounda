@@ -161,6 +161,10 @@ included; every other instance of the process carries on. A follow-up of a timed
 exception: the process has ended, so its failure is only dead-lettered, and retrying the letter runs
 the handler again.
 
+A step fails the same way when its event, or the instance's state, is one its
+[upcaster throws on](/guides/changing-events/#what-the-runtime-checks): only that instance fails,
+and retrying the letter once code whose upcaster reads it runs takes it up from there.
+
 Retrying the dead letter of the failure is what brings the instance back:
 
 1. the failed handler runs again;

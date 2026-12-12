@@ -4,6 +4,7 @@ import { ConcurrencyError, NotFoundError } from "../../contracts/errors.ts";
 import { type StoredEvent, streamId } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import { RUNTIME_SCHEMA_VERSION } from "../../modules/bounda-events.ts";
+import { keepingUnread, unreadOf } from "../aggregate/upcasting.ts";
 import { hidingRetained } from "../personal-data/event-store.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
@@ -76,16 +77,27 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
     const { events, opened = [] } = await (process.restricted === null
       ? hidingRetained(eventStore)
       : eventStore
-    ).load(stream);
+    ).load(keepingUnread(stream));
     const folded = foldProcess({
       initialState: process.initialState,
       deadlineFields: process.deadlineFields,
       renamedDeadlines: process.renamedDeadlines,
       events,
     });
+    // A state its upcast threw on is refused as one its schema refuses is: the instance is read,
+    // and only a step that hands its state on fails. Only the state it carries last counts.
+    const carrier = events.findLast(
+      (event) => (event.payload as { readonly state?: object }).state !== undefined,
+    );
+    const unread = carrier === undefined ? undefined : unreadOf(carrier);
     const instance: Viewed = {
       ...folded,
-      ...loadedState(process, folded.state, instanceId),
+      ...(unread === undefined
+        ? loadedState(process, folded.state, instanceId)
+        : {
+            state: folded.state,
+            refused: { error: unread.error, unread: { person: carrier?.person ?? null } },
+          }),
       persons: opened,
       [VIEW]: view,
     };

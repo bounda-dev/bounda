@@ -140,7 +140,7 @@ export interface DeadlineSubjectFunction {
     process: ProcessRuntime,
     instanceId: string,
     field: string,
-    instance: Pick<ProcessInstance, "state" | "persons">,
+    instance: Pick<ProcessInstance, "state" | "refused" | "persons">,
   ): FailureSubject;
 }
 

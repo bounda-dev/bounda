@@ -141,6 +141,10 @@ export const createProcessRunner: CreateProcessRunnerFunction = ({
     kind: "process",
     handles: (event) =>
       (processes.byEvent[qualifiedEventType(event.aggregateType, event.type)]?.length ?? 0) > 0,
+    readsToRoute: (event) =>
+      (processes.byEvent[qualifiedEventType(event.aggregateType, event.type)] ?? []).some(
+        (process) => process.readsToRoute(event),
+      ),
     process: (batch) =>
       deliverInOrder({ events: batch, byEvent: processes.byEvent, deliver: events.deliver }),
     handleDeadline: deadlines.handleDeadline,

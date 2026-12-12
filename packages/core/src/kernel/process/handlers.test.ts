@@ -110,11 +110,12 @@ describe("loadedState", () => {
   it("keeps a state its schema refuses as stored, with every issue by path and message", () => {
     const stored = { attempts: "two", method: 1 };
 
-    const { state, refused: error } = loadedState(
+    const { state, refused } = loadedState(
       { name: "order.orderPayment", stateSchema },
       stored,
       "o-1",
     );
+    const error = refused?.error as ValidationError | undefined;
 
     expect(state).toBe(stored);
     expect(error).toBeInstanceOf(ValidationError);

@@ -1,6 +1,5 @@
 import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
-import type { ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
 import type { ProcessStateEventType } from "../../modules/redaction.ts";
@@ -76,15 +75,20 @@ export interface ProcessInstance {
   readonly exists: boolean;
   readonly status: ProcessStatus;
   /**
-   * Parsed with the state schema, or, when it refuses the state, as stored: for the deadlines and
-   * the person it names, never for a handler. `{}` for a process that declares no state.
+   * Parsed with the state schema, or, when it is refused, as stored: for the deadlines and the
+   * person it names, never for a handler. `{}` for a process that declares no state.
    */
   readonly state: object;
   /**
-   * Why the state schema refuses the state as stored, which `carriedState` throws; `null` when it
-   * takes it.
+   * Why the state is refused, which `carriedState` throws: the `ValidationError` of a state its
+   * schema refuses, or what the upcast of a state threw, `unread` then, since `state` keeps a shape
+   * older than this code's, with whom the lifecycle event that carries it was stored naming;
+   * `null` when the state is read.
    */
-  readonly refused: ValidationError | null;
+  readonly refused: {
+    readonly error: unknown;
+    readonly unread?: { readonly person: string | null };
+  } | null;
   readonly version: number;
   /**
    * The events whose handler already ran; the starting event only if it has a handler of its own.
@@ -142,11 +146,11 @@ export interface CarriedStateFunction {
 }
 
 /**
- * The state a step hands to a handler or writes again. Throws the `ValidationError` of a state its
- * schema refused, so such a state fails the step rather than reaching a handler or a new event.
+ * The state a step hands to a handler or writes again. Throws why the state is refused, so such a
+ * state fails the step rather than reaching a handler or a new event.
  */
 export const carriedState: CarriedStateFunction = ({ state, refused }) => {
-  if (refused !== null) throw refused;
+  if (refused !== null) throw refused.error;
   return state;
 };
 
@@ -154,22 +158,40 @@ export interface InstancePersonOfFunction {
   (
     process: Pick<ProcessRuntime, "personal">,
     instanceId: string,
-    instance: Pick<ProcessInstance, "state">,
+    instance: Pick<ProcessInstance, "state" | "refused">,
   ): string | null;
 }
+
+export interface UnreadStatePersonFunction {
+  (
+    process: Pick<ProcessRuntime, "personal">,
+    instanceId: string,
+    stored: string | null,
+  ): string | null;
+}
+
+// The marks of now name fields of another shape than a state its upcast cannot read: whom it names
+// is whom its lifecycle event was stored naming. When that is nobody while the marks of now mark
+// personal data, it is the instance, as for a state that holds personal data and names no person,
+// so a text that may quote it is never kept in the clear.
+export const unreadStatePerson: UnreadStatePersonFunction = (process, instanceId, stored) =>
+  stored ?? (process.personal === null ? null : instanceId);
 
 /**
  * Whom the instance's state names, by its `person()` field or its id; `null` for a process whose
  * state marks nobody, or that has not learnt whom yet.
  */
-export const instancePersonOf: InstancePersonOfFunction = (process, instanceId, { state }) =>
-  process.personal === null
+export const instancePersonOf: InstancePersonOfFunction = (process, instanceId, instance) => {
+  const unread = instance.refused?.unread;
+  if (unread !== undefined) return unreadStatePerson(process, instanceId, unread.person);
+  return process.personal === null
     ? null
     : statePersonOf({
         marks: process.personal,
-        state: state as Readonly<Record<string, unknown>>,
+        state: instance.state as Readonly<Record<string, unknown>>,
         instanceId,
       });
+};
 
 export interface ProcessFailure {
   readonly eventId?: string;

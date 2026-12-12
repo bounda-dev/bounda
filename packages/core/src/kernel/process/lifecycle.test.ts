@@ -309,10 +309,12 @@ describe("carriedState", () => {
     expect(carriedState({ state, refused: null })).toBe(state);
   });
 
-  it("throws why the schema refused the state", () => {
+  it("throws why the state is refused", () => {
     const refused = new ValidationError("refused", []);
 
-    expect(() => carriedState({ state: { attempts: "two" }, refused })).toThrow(refused);
+    expect(() => carriedState({ state: { attempts: "two" }, refused: { error: refused } })).toThrow(
+      refused,
+    );
   });
 });
 
@@ -397,6 +399,7 @@ describe("deadlineContext", () => {
     ports: {},
     restricted: null,
     instanceOf: (event) => event.aggregateId,
+    readsToRoute: () => false,
   };
 
   it("puts a deadline under the event that set it at its moment, and under the instance when none did", () => {

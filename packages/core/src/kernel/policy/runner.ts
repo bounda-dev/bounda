@@ -5,6 +5,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { storedAggregateType } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { readOrThrow } from "../aggregate/upcasting.ts";
 import type { Subscriber } from "../dispatch/dispatcher.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { sealError } from "../personal-data/errors.ts";
@@ -117,6 +118,7 @@ export const createPolicySubscriber: CreatePolicySubscriberFunction = ({
       clock,
       pendingRetries,
       run: async (unit, attempt) => {
+        readOrThrow(event);
         if (policy.delayMs === null) {
           await executor.run({ policy, event, attempt, within: unit });
         } else {

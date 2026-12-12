@@ -171,6 +171,23 @@ A database written before the catalogue has it filled from its events when it mi
     reseal of keys.
 - **An event no Bounda wrote.** One this code cannot read whose kind the catalogue does not hold
   was written by something other than Bounda: reads reject with a `ConfigurationError` instead.
+- **An upcaster that throws.** An event its upcaster throws on, or the state of a process
+  instance its `state.upcast.ts` throws on, fails what takes it, as an error of its own would, and
+  nothing else:
+  - A command on its stream rejects with what the upcaster threw.
+  - A projection, and every other subscriber, that takes the event stops before it and tries it
+    again on its back-off; its lag and its last failure name it. One that does not take it reads
+    past it.
+  - A policy or a process that takes it retries it and dead-letters it as when its handler
+    throws, and carries on with its other events. An instance whose state cannot be read fails
+    its next step so, and parks what comes for it after; the other instances carry on. Its letter
+    is sealed under whom the state was stored naming, or under the instance when that was nobody
+    and the state's marks now mark personal data. Nothing else reads such a state: an export
+    that meets it rejects with what the upcaster threw.
+  - An event a process finds its instance by reading, through `correlate` or the id field, cannot
+    tell it which instance to fail: the processes stop before it, as a projection does, until
+    code whose upcaster reads it runs, and then take it in order.
+  - Retrying the dead letter once code whose upcaster reads it runs goes through.
 
 An event of a type its aggregate [retired](#retiring-an-event-type) is read as stored, in whatever
 schema version wrote it.

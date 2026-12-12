@@ -8,6 +8,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { isRetiredType } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { keepingUnread, unreadOf } from "../aggregate/upcasting.ts";
 import {
   letterCommandOf,
   type StoredCommand,
@@ -19,6 +20,7 @@ import {
   PROCESS_EVENTS,
   processAggregateType,
   processOfStream,
+  unreadStatePerson,
 } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { openAnswer } from "./answers.ts";
@@ -576,7 +578,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   // Whom the state of a process letter's instance names, as the marks of now name them, as it
   // stood when the step failed: the instance the letter recorded, or else the one the event routes
   // to, or the deadline's own. Read as a handler reads it, in its current shape, where the marks
-  // name its fields.
+  // name its fields; one its upcast cannot read names whom it was stored naming.
   const instanceStatePerson = async (letter: StoredDeadLetter): Promise<string | null> => {
     const process = processes.byName[letter.handler];
     if (process === undefined || process.personal === null) return null;
@@ -609,7 +611,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       }
     }
     if (instanceId === null) return null;
-    const { events } = await reading.load({ aggregateType, aggregateId: instanceId });
+    const { events } = await reading.load(
+      keepingUnread({ aggregateType, aggregateId: instanceId }),
+    );
     const failed = events.findIndex(
       (event) =>
         event.type === PROCESS_EVENTS.failed &&
@@ -617,6 +621,10 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         event.payload.letterId === letter.id,
     );
     const before = failed === -1 ? events : events.slice(0, failed);
+    const carrier = before.findLast((event) => lifecycleStateOf(event.payload) !== null);
+    if (carrier !== undefined && unreadOf(carrier) !== undefined) {
+      return unreadStatePerson(process, instanceId, carrier.person);
+    }
     const { state } = foldProcess({
       initialState: process.initialState,
       deadlineFields: process.deadlineFields,
@@ -630,8 +638,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     });
     if (named !== null || process.personal.person !== null) return named;
     // A value forgotten since reads `null`, but the state that held it sealed named the instance.
-    const last = before.findLast((event) => lifecycleStateOf(event.payload) !== null);
-    return last !== undefined && Object.keys(envelopesIn(last)).length > 0 ? instanceId : null;
+    return carrier !== undefined && Object.keys(envelopesIn(carrier)).length > 0
+      ? instanceId
+      : null;
   };
 
   // A policy or process letter that failed since these marks ran named nobody under them, and its

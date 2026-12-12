@@ -16,6 +16,7 @@ import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { ProcessCorrelation, ProcessEntry } from "../../modules/process.ts";
 import type { AggregateEntry, Registry } from "../../modules/registry.ts";
 import type { AggregateRuntime, AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
+import { readOrThrow } from "../aggregate/upcasting.ts";
 import type { PersonalMarks } from "../personal-data/marks.ts";
 import { restrictionBasisOf } from "../policy/build-policies.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
@@ -77,6 +78,10 @@ export interface ProcessRuntime extends ProcessLineage {
    * but a non-empty string or `null`.
    */
   instanceOf(event: StoredEvent): string | null;
+  /**
+   * Whether `instanceOf` reads the event, as `correlate` and the id field do.
+   */
+  readsToRoute(event: StoredEvent): boolean;
 }
 
 /**
@@ -455,12 +460,15 @@ const buildProcess = (
     renamedDeadlines: compileRenamedDeadlines(path, entry, deadlineFields),
     ports: aggregates.byName[aggregate]?.ports ?? {},
     restricted: restrictionBasisOf(path, entry.module.restricted),
+    readsToRoute: (event) =>
+      correlate[qualifiedEventType(event.aggregateType, event.type)] !== undefined,
     instanceOf: (event) => {
       const qualified = qualifiedEventType(event.aggregateType, event.type);
       const correlator = correlate[qualified];
       if (correlator === undefined) {
         return event.aggregateType === aggregate ? event.aggregateId : null;
       }
+      readOrThrow(event);
       const instanceId: unknown = correlator(event);
       if (instanceId === null || (typeof instanceId === "string" && instanceId !== "")) {
         return instanceId;

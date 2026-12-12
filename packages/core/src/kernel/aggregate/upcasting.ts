@@ -1,4 +1,4 @@
-import type { EventStore, ReadAllArgs } from "../../adapter/storage/event-store.ts";
+import type { EventStore, LoadArgs, ReadAllArgs } from "../../adapter/storage/event-store.ts";
 import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
@@ -13,6 +13,7 @@ import { fedEnvelopes, redactedFeeds, undeclaredIn } from "../personal-data/olde
 import { handedOutPayload } from "../personal-data/redaction-targets.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { metNewerCode } from "../shared/newer-code.ts";
 import { contextOf, readAs } from "./as-stored.ts";
 import type { AggregatesRuntime, ShapeRuntime } from "./runtime.ts";
 import {
@@ -55,21 +56,59 @@ export const upcastPayload: UpcastPayloadFunction = <Context>(
 export type UnreadableError = SchemaAheadError | ConfigurationError;
 
 /**
- * The first event a read could not read, and why.
+ * The first event a read met that newer code wrote, and why it cannot be read: an
+ * `UnreadableError`, or what an upcast threw that met newer code.
  */
 export interface UnreadableEvent {
   readonly event: StoredEvent;
-  readonly error: UnreadableError;
+  readonly error: unknown;
 }
 
 /**
- * What `readReadable` read: every event before the first one this code cannot read, and that one
- * when the read met it.
+ * What `readReadable` read: every event before the first one newer code wrote, and that one when
+ * the read met it. An event an upcast threw on is among the events, as `unreadOf` tells.
  */
 export interface ReadableEvents {
   readonly events: readonly StoredEvent[];
   readonly unreadable?: UnreadableEvent;
 }
+
+export interface Unread {
+  readonly error: unknown;
+}
+
+export interface UnreadOfFunction {
+  (event: StoredEvent): Unread | undefined;
+}
+
+// The events handed out as stored because an upcast threw on them, each a copy of its own, so a
+// mark never outlives the read that made it.
+const unreadEvents = new WeakMap<StoredEvent, Unread>();
+
+// An event `readReadable`, or a load `keepingUnread`, hands out as stored rather than rejecting:
+// whoever takes it fails on it the way it fails on anything else; anyone else passes by.
+export const unreadOf: UnreadOfFunction = (event) => unreadEvents.get(event);
+
+// Enumerable, so a store that spreads the arguments it passes down keeps it.
+const KEEP_UNREAD: unique symbol = Symbol("bounda.keepUnread");
+
+export interface KeepingUnreadFunction {
+  <Args extends LoadArgs>(args: Args): Args;
+}
+
+// A load whose reader fails on its own what an upcast threw on, as `unreadOf` tells, rather than
+// taking the stream as refused: only the loader of process instances, whose state fails the
+// instance alone. Every other load rejects, so nothing else reads a payload in a shape not its own.
+export const keepingUnread: KeepingUnreadFunction = (args) => ({ ...args, [KEEP_UNREAD]: true });
+
+export interface ReadOrThrowFunction {
+  (event: StoredEvent): void;
+}
+
+export const readOrThrow: ReadOrThrowFunction = (event) => {
+  const unread = unreadOf(event);
+  if (unread !== undefined) throw unread.error;
+};
 
 /**
  * An event store that refuses every event newer code wrote, as `withUpcasting` and
@@ -77,9 +116,10 @@ export interface ReadableEvents {
  */
 export interface GuardedEventStore extends EventStore {
   /**
-   * `readAll`, but an event this code cannot read ends the read instead of rejecting it, so a
-   * subscriber behind it still reaches it: for the dispatcher alone, since any other reader that
-   * pages would take the short read for the end of the stream.
+   * `readAll`, but an event newer code wrote ends the read instead of rejecting it, so a
+   * subscriber behind it still reaches it, and one an upcast throws on comes out as `unreadOf`
+   * tells: for the dispatcher and the readers that page as it does, since any other reader would
+   * take the short read for the end of the stream.
    */
   readReadable(args: ReadAllArgs): Promise<ReadableEvents>;
 }
@@ -101,7 +141,8 @@ export interface WithUpcastingFunction {
 
 type Reading =
   | { readonly event: StoredEvent }
-  | { readonly unreadable: StoredEvent; readonly known: number | null };
+  | { readonly unreadable: StoredEvent; readonly known: number | null }
+  | { readonly unread: StoredEvent; readonly error: unknown };
 
 interface GuardArgs extends WithUpcastingArgs {
   // Whether an event this code reads comes out in its current shape, or as stored.
@@ -209,21 +250,21 @@ const guarded = ({
     }
     if (known === null || from > known) return { unreadable: event, known };
     if (!current) return { event: rewritten(event, named) };
-    // The runtime's own events have no module, and only ever one version but for the process
-    // state some carry, which has a history of its own; what they copied of the app's types reads
-    // as those read.
-    const runtime = aggregates.byName[aggregateType]?.eventsByType[type];
-    if (runtime === undefined) {
-      const state = stateHistoryOf({ aggregates, aggregateType, type });
-      const handedOut = (held: StoredEvent): StoredEvent => {
-        const payload = handedOutPayload(held, { aggregates, processes });
-        return payload === held.payload ? held : { ...held, payload };
-      };
-      if (state === null || from === state.schemaVersion) {
-        return { event: rewritten(event, handedOut) };
-      }
-      return {
-        event: rewritten(
+    const upcast = (): StoredEvent => {
+      // The runtime's own events have no module, and only ever one version but for the process
+      // state some carry, which has a history of its own; what they copied of the app's types
+      // reads as those read.
+      const runtime = aggregates.byName[aggregateType]?.eventsByType[type];
+      if (runtime === undefined) {
+        const state = stateHistoryOf({ aggregates, aggregateType, type });
+        const handedOut = (held: StoredEvent): StoredEvent => {
+          const payload = handedOutPayload(held, { aggregates, processes });
+          return payload === held.payload ? held : { ...held, payload };
+        };
+        if (state === null || from === state.schemaVersion) {
+          return rewritten(event, handedOut);
+        }
+        return rewritten(
           event,
           (held) => {
             const out = handedOut(held);
@@ -238,12 +279,10 @@ const guarded = ({
             };
           },
           feedsOf(state, from),
-        ),
-      };
-    }
-    if (from === known) return { event: rewritten(event, named) };
-    return {
-      event: rewritten(
+        );
+      }
+      if (from === known) return rewritten(event, named);
+      return rewritten(
         event,
         (held) => ({
           ...named(held),
@@ -251,8 +290,19 @@ const guarded = ({
           metadata: { ...held.metadata, schemaVersion: runtime.schemaVersion },
         }),
         feedsOf(runtime, from),
-      ),
+      );
     };
+    try {
+      return { event: upcast() };
+    } catch (error) {
+      // A copy as stored, under its current name, marked with what the upcast threw, as is the
+      // copy that hides what a forgetting kept.
+      const unread = rewritten(event, (held) => ({ ...named(held) }));
+      for (const each of [unread, retainedHidden(unread)]) {
+        if (each !== null) unreadEvents.set(each, { error });
+      }
+      return { unread, error };
+    }
   };
   // Asked of the catalogue only once an event cannot be read, through the store that read it, so a
   // transaction sees the kinds it recorded itself.
@@ -279,21 +329,30 @@ const guarded = ({
       `Event ${id} (${aggregateType}.${type} of ${aggregateType}:${aggregateId}, position ${position}) was written with schema version ${metadata.schemaVersion}, which this code does not read, and the store's catalogue of event types does not hold its kind: no Bounda writer wrote it. Find what wrote it outside Bounda`,
     );
   };
-  const readable = async (event: StoredEvent): Promise<StoredEvent> => {
+  // `keepUnread`: an event an upcast threw on comes out marked, unless the upcast met newer code.
+  const readable = async (event: StoredEvent, keepUnread = false): Promise<StoredEvent> => {
     const read = reading(event);
     if ("event" in read) return read.event;
+    if ("unread" in read) {
+      if (keepUnread && !metNewerCode(read.error)) return read.unread;
+      throw read.error;
+    }
     throw await errorOf(read.unreadable, read.known);
   };
-  const everyReadable = async (events: readonly StoredEvent[]): Promise<StoredEvent[]> => {
+  const everyReadable = async (
+    events: readonly StoredEvent[],
+    keepUnread = false,
+  ): Promise<StoredEvent[]> => {
     const read: StoredEvent[] = [];
-    for (const event of events) read.push(await readable(event));
+    for (const event of events) read.push(await readable(event, keepUnread));
     return read;
   };
   return {
     append: (args) => eventStore.append(args),
     load: async (args) => {
       const loaded = await eventStore.load(args);
-      return { ...loaded, events: await everyReadable(loaded.events) };
+      const keepUnread = Reflect.get(args, KEEP_UNREAD) === true;
+      return { ...loaded, events: await everyReadable(loaded.events, keepUnread) };
     },
     readOne: async (args) => {
       const event = await eventStore.readOne(args);
@@ -321,10 +380,16 @@ const guarded = ({
       const events: StoredEvent[] = [];
       for (const event of await eventStore.readAll(args)) {
         const read = reading(event);
-        if ("unreadable" in read) {
-          return { events, unreadable: { event, error: await errorOf(event, read.known) } };
+        if ("event" in read) {
+          events.push(read.event);
+          continue;
         }
-        events.push(read.event);
+        if ("unread" in read && !metNewerCode(read.error)) {
+          events.push(read.unread);
+          continue;
+        }
+        const error = "unread" in read ? read.error : await errorOf(event, read.known);
+        return { events, unreadable: { event, error } };
       }
       return { events };
     },
@@ -339,8 +404,10 @@ const guarded = ({
  * after the app started, a schema version past the one this code reads or a kind it has no module
  * for, rejects every read that meets it with `SchemaAheadError`, or `ConfigurationError` when no
  * Bounda writer recorded its kind; a kind the catalogue held at the start, and a retired type in
- * any version, is read as stored, the latter under its current name. Writes pass through
- * untouched, since the pipeline stamps them with the current version.
+ * any version, is read as stored, the latter under its current name. An upcast that throws
+ * rejects the read with what it threw, but `readReadable`, and a load `keepingUnread`, hand the
+ * event out as stored, as `unreadOf` tells, unless what it threw met newer code.
+ * Writes pass through untouched, since the pipeline stamps them with the current version.
  */
 export const withUpcasting: WithUpcastingFunction = (args) => guarded({ ...args, current: true });
 

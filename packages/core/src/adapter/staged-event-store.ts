@@ -128,10 +128,12 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
     );
 
   return {
-    load: async ({ aggregateType, aggregateId, fromVersion = 1, toVersion = Infinity }) => {
+    load: async (args) => {
+      const { aggregateType, aggregateId, fromVersion = 1, toVersion = Infinity } = args;
+      // Spread, so whatever else the reader asks of the store below reaches it.
+      const { toVersion: _toVersion, ...asked } = args;
       const stored = await base.load({
-        aggregateType,
-        aggregateId,
+        ...asked,
         fromVersion,
         ...(toVersion === Infinity ? {} : { toVersion }),
       });
