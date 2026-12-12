@@ -1,0 +1,5 @@
+---
+"@bounda-dev/core": patch
+---
+
+`captureStoredSamples`, and so `bounda samples capture` and the Cloudflare `captureStoredSamples`, now leave out what today's marks make personal before the backfill has sealed it. A capture read only what the store held sealed, so a record written before its field was marked `personal()` put its value into the samples file in the clear until the backfill reached it (`{ mail: "ada@example.com" }`), and so did the person a `person()` field or the aggregate id names when the record named nobody yet. Each sample now comes out as the backfill leaves its record: a value the marks seal, in a field of that name or, in a record stored in an older shape, in the field its upcasters carry into a personal one, is `null`, and whom the marks name in the stored shape or the current one gets a stand-in, the same as in the rest of the file. This holds for events, process states and scheduled commands; the sample still keeps the name, version and shape it is stored in, and the capture still only reads.

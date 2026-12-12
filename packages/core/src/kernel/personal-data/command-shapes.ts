@@ -6,6 +6,26 @@ import type { EnvelopedField, Envelopes } from "./event-store.ts";
 import type { PersonalMarks } from "./marks.ts";
 import { fedBy, type OlderShape, olderShapeThrough } from "./older-shapes.ts";
 
+export interface OlderCommandShapeOfArgs {
+  readonly of: CommandOf;
+  readonly stored: StoredCommand;
+}
+
+export interface OlderCommandShapeOfFunction {
+  (args: OlderCommandShapeOfArgs): OlderShape | null;
+}
+
+// The upcasts of a command stored in an older shape than its command's; `null` for any other.
+export const olderCommandShapeOf: OlderCommandShapeOfFunction = ({ of, stored }) => {
+  const { type, aggregateId, timestamp, schemaVersion } = stored;
+  if (schemaVersion >= of.command.schemaVersion) return null;
+  return olderShapeThrough<CommandUpcastContext>(of.command.upcasts.slice(schemaVersion - 1), {
+    type,
+    aggregateId,
+    timestamp,
+  });
+};
+
 export interface CommandAsHeldArgs {
   // The command the stored one runs as now; `undefined` for one this code does not declare.
   readonly of: CommandOf | undefined;
@@ -96,10 +116,10 @@ export const commandAsHeld: CommandAsHeldFunction = ({
   person,
 }) => {
   if (of === undefined) return { payload, envelopes, shared: [], marks: null };
-  const { upcasts, schemaVersion: known, personal: marks } = of.command;
-  const { type, aggregateId, timestamp, schemaVersion } = stored;
-  if (schemaVersion === known) return { payload, envelopes, shared: [], marks };
-  if (schemaVersion < known) {
+  const { schemaVersion: known, personal: marks } = of.command;
+  const shape = olderCommandShapeOf({ of, stored });
+  if (stored.schemaVersion === known) return { payload, envelopes, shared: [], marks };
+  if (shape !== null) {
     let current: unknown;
     try {
       current = upcastCommand({ of, stored, payload });
@@ -109,11 +129,6 @@ export const commandAsHeld: CommandAsHeldFunction = ({
     if (!isRecord(payload) || !isRecord(current)) {
       return { payload: current, envelopes: {}, shared: [], marks };
     }
-    const shape = olderShapeThrough<CommandUpcastContext>(upcasts.slice(schemaVersion - 1), {
-      type,
-      aggregateId,
-      timestamp,
-    });
     return { payload: current, ...envelopesFed(shape, payload, current, envelopes, person), marks };
   }
   return { payload, envelopes, shared: [], marks: everyField(marks, payload, envelopes) };

@@ -7,7 +7,9 @@ import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp, type SeededEvent } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
-import { DEFAULT_SAMPLES_PER_VERSION } from "./capture.ts";
+import { type CapturedSamples, DEFAULT_SAMPLES_PER_VERSION } from "./capture.ts";
+import { checkStoredSamples } from "./check.ts";
+import { STORED_SAMPLES_FORMAT, STORED_SAMPLES_VERSION } from "./format.ts";
 
 const same = ({ state }: { readonly state: object }) => state;
 
@@ -106,6 +108,73 @@ const registry = stamped({
               }),
           },
           stateUpcasts: { upcasts: [(state: object) => state] },
+          handlers: {},
+        },
+      },
+    },
+    // Marked after members joined: `mail` was written in the clear, and the first versions of
+    // `NoteLeft`, of the welcome's state and of `MessageMember` called their fields otherwise.
+    member: {
+      state: { initialState: {} },
+      events: {
+        memberJoined: {
+          payload: ({ z, personal }: EventPayloadArgs) => z.object({ mail: personal(z.string()) }),
+          evolve: same,
+        },
+        noteLeft: {
+          payload: ({ z, personal, person, notPersonal }: EventPayloadArgs) =>
+            z.object({
+              note: notPersonal(z.string()),
+              contact: person(z.string()),
+              phone: personal(z.string()).optional(),
+            }),
+          evolve: same,
+        },
+      },
+      upcasts: {
+        noteLeft: {
+          upcasts: [
+            ({ who, tel, ...rest }: { readonly who?: string; readonly tel?: string }) => ({
+              ...rest,
+              contact: who,
+              ...(tel === undefined ? {} : { phone: tel }),
+            }),
+          ],
+        },
+      },
+      commands: {
+        messageMember: {
+          module: {
+            payload: ({ z, personal }: CommandPayloadArgs) =>
+              z.object({ text: personal(z.string()) }),
+            handler: () => [],
+          },
+          upcasts: {
+            upcasts: [({ body, ...rest }: { readonly body?: string }) => ({ ...rest, text: body })],
+          },
+        },
+      },
+      policies: {},
+      processes: {
+        welcome: {
+          module: {
+            config: ({ events }: { events: { member: Record<string, string> } }) => ({
+              startedBy: [events.member.NoteLeft],
+            }),
+            state: ({ z, personal, notPersonal }: ProcessStateArgs) =>
+              z.object({
+                note: notPersonal(z.string()).default(""),
+                phone: personal(z.string()).optional(),
+              }),
+          },
+          stateUpcasts: {
+            upcasts: [
+              ({ tel, ...rest }: { readonly tel?: string }) => ({
+                ...rest,
+                ...(tel === undefined ? {} : { phone: tel }),
+              }),
+            ],
+          },
           handlers: {},
         },
       },
@@ -550,5 +619,179 @@ describe("captureStoredSamples", () => {
       });
     }
     expect((await captured([], 1, adapter)).scheduledCommands).toHaveLength(2);
+  });
+});
+
+describe("captureStoredSamples, before the backfill seals a record under today's marks", () => {
+  const person = "cus_4fGh7JkL9mNp2QrS";
+  const mail = "ada@example.com";
+  const phone = "+34600111222";
+
+  const scheduledAsStored = async (
+    adapter: ReturnType<typeof memory>,
+    type: string,
+    aggregateId: string,
+    payload: object,
+  ) =>
+    (await adapter.createStorage()).scheduler.schedule({
+      dedupeKey: type,
+      command: { ...testCommand(aggregateId, payload), type },
+      executeAt: new Date("2099-01-01T00:00:00.000Z"),
+      scheduledAt: new Date("2026-02-01T00:00:00.000Z"),
+      schemaVersion: 1,
+      context: testContext,
+    });
+
+  const readable = (samples: CapturedSamples) =>
+    checkStoredSamples({
+      registry,
+      samples: { ...samples, format: STORED_SAMPLES_FORMAT, version: STORED_SAMPLES_VERSION },
+    });
+
+  const joined = (rest: Partial<SeededEvent> = {}): SeededEvent => ({
+    aggregateType: "member",
+    aggregateId: person,
+    type: "MemberJoined",
+    payload: { mail },
+    ...rest,
+  });
+
+  const welcome = (type: string, state: object, schemaVersion: number): SeededEvent => ({
+    aggregateType: "process:member.welcome",
+    aggregateId: person,
+    type,
+    payload: { state, eventId: "e-1" },
+    schemaVersion,
+  });
+
+  it("leaves out a value written before its field was marked personal, and stands in for whom it names", async () => {
+    const samples = await captured([
+      joined(),
+      {
+        aggregateType: "member",
+        aggregateId: "m-2",
+        type: "NoteLeft",
+        payload: { note: "hi", contact: person },
+        schemaVersion: 2,
+        marks: { person: "contact", fields: [] },
+        person,
+      },
+    ]);
+    expect(JSON.stringify(samples)).not.toContain(mail);
+    expect(JSON.stringify(samples)).not.toContain(person);
+    const [member, note] = samples.events;
+    expect(member).toMatchObject({
+      type: "MemberJoined",
+      schemaVersion: 1,
+      payload: { mail: null },
+    });
+    expect(member?.aggregateId).toMatch(/^cus_[0-9A-Za-z]{16}$/);
+    expect(note?.payload).toEqual({ note: "hi", contact: member?.aggregateId });
+    expect(readable(samples)).toEqual([]);
+  });
+
+  it("stands in for the person its current shape names in a field its stored one calls otherwise, and leaves out what it marks there", async () => {
+    const samples = await captured([
+      joined({ marks: { fields: ["mail"] }, person }),
+      {
+        aggregateType: "member",
+        aggregateId: "m-2",
+        type: "NoteLeft",
+        payload: { note: "hi", who: person, tel: phone },
+      },
+    ]);
+    expect(JSON.stringify(samples)).not.toContain(person);
+    expect(JSON.stringify(samples)).not.toContain(phone);
+    const [member, note] = samples.events;
+    expect(member?.aggregateId).toMatch(/^cus_[0-9A-Za-z]{16}$/);
+    expect(note).toMatchObject({
+      type: "NoteLeft",
+      schemaVersion: 1,
+      aggregateId: "m-2",
+      payload: { note: "hi", who: member?.aggregateId, tel: null },
+    });
+    expect(readable(samples)).toEqual([]);
+  });
+
+  it("leaves out what a process state holds in fields marked since, in its stored shape and in its current one", async () => {
+    const samples = await captured([
+      welcome("ProcessStarted", { note: "hi", tel: phone }, 1),
+      welcome("ProcessHandled", { note: "hey", phone }, 2),
+    ]);
+    expect(JSON.stringify(samples)).not.toContain(person);
+    expect(JSON.stringify(samples)).not.toContain(phone);
+    const [older, current] = samples.processStates;
+    expect(older).toMatchObject({ schemaVersion: 1, state: { note: "hi", tel: null } });
+    expect(current).toMatchObject({ schemaVersion: 2, state: { note: "hey", phone: null } });
+    expect(older?.aggregateId).toMatch(/^cus_[0-9A-Za-z]{16}$/);
+    expect(current?.aggregateId).toBe(older?.aggregateId);
+    expect(readable(samples)).toEqual([]);
+  });
+
+  it("leaves out what a scheduled command holds in fields marked since, in its stored shape and in its current one", async () => {
+    const adapter = memory();
+    await scheduledAsStored(adapter, "NoteCustomer", "c-2", { customerId: "c-2", note: mail });
+    await scheduledAsStored(adapter, "MessageMember", person, { body: phone });
+    const samples = await captured([], undefined, adapter);
+    expect(JSON.stringify(samples)).not.toContain(mail);
+    expect(JSON.stringify(samples)).not.toContain(phone);
+    expect(JSON.stringify(samples)).not.toContain(person);
+    const message = samples.scheduledCommands.find(({ type }) => type === "MessageMember");
+    const note = samples.scheduledCommands.find(({ type }) => type === "NoteCustomer");
+    expect(message).toMatchObject({ schemaVersion: 1, payload: { body: null } });
+    expect(note?.payload).toEqual({ customerId: note?.aggregateId, note: null });
+    expect(readable(samples)).toEqual([]);
+  });
+
+  it("captures the same file once the backfill has sealed what it captured", async () => {
+    const adapter = memory();
+    await scheduledAsStored(adapter, "NoteCustomer", person, { customerId: "c-2", note: mail });
+    const { app } = await createTestApp({
+      registry,
+      adapter,
+      events: [joined(), welcome("ProcessStarted", { note: "hi", phone }, 2)],
+    });
+    try {
+      const before = await app.captureStoredSamples();
+      await app.runUntilIdle();
+      const after = await app.captureStoredSamples();
+      expect(JSON.stringify(before)).not.toContain(person);
+      expect(after).toEqual(before);
+      expect(readable(before)).toEqual([]);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("stands in for whom an older shape names once the backfill has written it in its current one", async () => {
+    const { app } = await createTestApp({
+      registry,
+      events: [
+        joined({ marks: { fields: ["mail"] }, person }),
+        {
+          aggregateType: "member",
+          aggregateId: "m-2",
+          type: "NoteLeft",
+          payload: { note: "hi", who: person, tel: phone },
+        },
+      ],
+    });
+    try {
+      const before = await app.captureStoredSamples();
+      await app.runUntilIdle();
+      const after = await app.captureStoredSamples();
+      const standIn = before.events[0]?.aggregateId;
+      expect(before.events[1]?.payload).toEqual({ note: "hi", who: standIn, tel: null });
+      expect(after.events[0]?.aggregateId).toBe(standIn);
+      expect(after.events[1]).toMatchObject({
+        type: "NoteLeft",
+        schemaVersion: 2,
+        payload: { note: "hi", contact: standIn, phone: null },
+      });
+      expect(JSON.stringify(after)).not.toContain(person);
+      expect(JSON.stringify(after)).not.toContain(phone);
+    } finally {
+      await app.stop();
+    }
   });
 });
