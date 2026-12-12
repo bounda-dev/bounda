@@ -2581,13 +2581,13 @@ describe.each([
     const one = walker({ storage, code: throwingOn("c-3"), batchSize: 1 });
     one.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
     await one.backfill.sweep(one.clock.now());
-    expect(await rows(storage)).toMatchObject({ "m1:position": 1, "m1:rewrite": 1 });
+    expect(await rows(storage)).toMatchObject({ "m1:position": 1, "m1:rewrite": 2 });
 
-    // It stalls; another takes the walk, walks back past c-3, which it leaves, and stops.
+    // It stalls; another takes the walk, walks on past c-3, which it leaves, and stops.
     const two = walker({ storage, code: throwingOn("c-3"), batchSize: 1 });
     two.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS + BACKFILL_LEASE_MS);
-    for (let sweep = 0; sweep < 3; sweep += 1) await two.backfill.sweep(two.clock.now());
-    expect(await rows(storage)).toMatchObject({ "m1:position": 3, "m1:rewrite": 1 });
+    for (let sweep = 0; sweep < 2; sweep += 1) await two.backfill.sweep(two.clock.now());
+    expect(await rows(storage)).toMatchObject({ "m1:position": 3, "m1:rewrite": 3 });
 
     one.clock.advance(3 * BACKFILL_LEASE_MS);
     await storage.checkpointStore.set(
@@ -2595,13 +2595,86 @@ describe.each([
       one.clock.now().getTime() + BACKFILL_LEASE_MS,
     );
     await sweeps(one);
-    expect(await rows(storage)).toMatchObject({ "m1:position": 4, "m1:rewrite": 1 });
+    expect(await rows(storage)).toMatchObject({ "m1:position": 4, "m1:rewrite": 3 });
 
     // Once that instance stopped, the walk back meets c-3 again.
     one.clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
     await sweeps(one);
     expect(await rows(storage)).toMatchObject({ "m1:position": 4, "m1:rewrite": 3 });
     expect(await versions(storage)).toEqual([2, 2, 1, 2]);
+  });
+
+  it("walks back again once another instance walked over this one's walk back and gave the lease back as it found it", async () => {
+    const storage = await stored(...["c-1", "c-2", "c-3", "c-4"].map(added));
+    const first = walker({ storage, code: throwingOn("c-1", "c-3"), batchSize: 1 });
+    await sweeps(first);
+    await first.backfill.release();
+    const one = walker({ storage, code: throwingOn(), batchSize: 1 });
+    one.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    for (let sweep = 0; sweep < 2; sweep += 1) await one.backfill.sweep(one.clock.now());
+    expect(await rows(storage)).toMatchObject({ "m1:position": 2, "m1:rewrite": 3 });
+
+    // Another takes the lease the moment it lapses, walks to the head leaving c-3, and gives it
+    // back in the same millisecond: the lease reads as this instance last wrote it.
+    const two = walker({ storage, code: throwingOn("c-3"), batchSize: 1 });
+    two.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS + BACKFILL_LEASE_MS);
+    await sweeps(two);
+    await two.backfill.release();
+    expect(await rows(storage)).toMatchObject({ "m1:position": 4, "m1:rewrite": 3 });
+
+    one.clock.advance(BACKFILL_LEASE_MS);
+    await sweeps(one);
+    expect(await versions(storage)).toEqual([2, 2, 2, 2]);
+    expect(await one.backfill.status()).toEqual({ position: 4, caughtUp: true });
+  });
+
+  it("keeps what a stalled pass of another instance leaves past where this one took the walk back over", async () => {
+    const storage = await stored(...["c-1", "c-2", "c-3", "c-4", "c-5"].map(added));
+    const first = walker({ storage, code: throwingOn("c-1", "c-3"), batchSize: 1 });
+    await sweeps(first);
+    await first.backfill.release();
+    const { storage: paused, eventStore, pauseAt } = pausing(storage);
+    const stall = pauseAt("batch after 2");
+    const stalling = walker({ storage: paused, eventStore, code: throwingOn("c-3"), batchSize: 1 });
+    stalling.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    for (let sweep = 0; sweep < 2; sweep += 1) {
+      await stalling.backfill.sweep(stalling.clock.now());
+    }
+    const stalled = stalling.backfill.sweep(stalling.clock.now());
+    await stall.reached;
+
+    const walk = walker({ storage, code: throwingOn("c-3"), batchSize: 1 });
+    walk.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS + 2 * BACKFILL_LEASE_MS);
+    for (let sweep = 0; sweep < 2; sweep += 1) await walk.backfill.sweep(walk.clock.now());
+    expect(await rows(storage)).toMatchObject({ "m1:position": 4, "m1:rewrite": 3 });
+    stall.resume();
+    expect(await stalled).toBe(0);
+    await sweeps(walk);
+
+    expect(await versions(storage)).toEqual([2, 2, 1, 2, 2]);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 5, "m1:rewrite": 3 });
+    expect(await walk.backfill.status()).toEqual({ position: 5, caughtUp: false });
+  });
+
+  it("takes a walk back another instance stopped midway on from where that one stopped", async () => {
+    const storage = await stored(...["c-1", "c-2", "c-3", "c-4", "c-5", "c-6"].map(added));
+    await noted(storage);
+    const reached: number[] = [];
+    for (let handed = 0; handed < 3; handed += 1) {
+      const walk = walker({ storage, code: throwingOn(), batchSize: 1 });
+      walk.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+      for (let sweep = 0; sweep < 2; sweep += 1) await walk.backfill.sweep(walk.clock.now());
+      expect((await walk.backfill.status()).caughtUp).toBe(false);
+      reached.push((await walk.backfill.status()).position);
+      await walk.backfill.release();
+    }
+    expect(reached).toEqual([2, 4, 6]);
+
+    const last = walker({ storage, code: throwingOn(), batchSize: 1 });
+    last.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await last.backfill.sweep(last.clock.now());
+    expect(await versions(storage)).toEqual([2, 2, 2, 2, 2, 2]);
+    expect(await last.backfill.status()).toEqual({ position: 6, caughtUp: true });
   });
 
   it("notes what it left beside the note another instance removed as this one walked back", async () => {
@@ -2619,21 +2692,52 @@ describe.each([
     expect(await walk.backfill.status()).toEqual({ position: 2, caughtUp: false });
   });
 
-  it("walks back again to a note another instance wrote as this one walked back", async () => {
+  it("walks back again to a note another instance wrote before this one was back at the head", async () => {
     const storage = await stored(added("c-1"), added("c-2"));
     await noted(storage);
-    const meanwhile = writingMeanwhile(storage, "moved", (written) =>
-      written.checkpointStore.set(rewriteRow, 2),
-    );
-    const walk = walker({ ...meanwhile, code: throwingOn() });
+    const walk = walker({ storage, code: throwingOn(), batchSize: 2 });
     walk.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await walk.backfill.sweep(walk.clock.now());
+    expect(await rows(storage)).toMatchObject({ "m1:position": 2, "m1:rewrite": 3 });
+
+    await storage.checkpointStore.set(rewriteRow, 2);
     await walk.backfill.sweep(walk.clock.now());
     expect(await rows(storage)).toMatchObject({ "m1:position": 2, "m1:rewrite": 2 });
+    expect(await walk.backfill.status()).toEqual({ position: 2, caughtUp: false });
 
     walk.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
-    await walk.backfill.sweep(walk.clock.now());
+    await sweeps(walk);
     expect(await rows(storage)).not.toHaveProperty("m1:rewrite");
     expect(await walk.backfill.status()).toEqual({ position: 2, caughtUp: true });
+  });
+
+  it("goes back on its next pass to a note another instance wrote before it as this one walked back", async () => {
+    const storage = await stored(added("c-1"), added("c-2"), added("c-3"));
+    await noted(storage);
+    let raced = false;
+    const { checkpointStore } = storage;
+    const racing: Storage = {
+      ...storage,
+      checkpointStore: {
+        ...checkpointStore,
+        compareAndSet: async (row, expected, position) => {
+          const moved = await checkpointStore.compareAndSet(row, expected, position);
+          if (!raced && row.endsWith(":position") && position === 2) {
+            raced = true;
+            await checkpointStore.set(rewriteRow, 1);
+          }
+          return moved;
+        },
+      },
+    };
+    const walk = walker({ storage: racing, code: throwingOn(), batchSize: 1 });
+    walk.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    for (let sweep = 0; sweep < 3; sweep += 1) await walk.backfill.sweep(walk.clock.now());
+
+    expect(raced).toBe(true);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 1, "m1:rewrite": 2 });
+    await sweeps(walk);
+    expect(await walk.backfill.status()).toEqual({ position: 3, caughtUp: true });
   });
 
   it("notes an event it left before the one another instance noted as this one read the note", async () => {
