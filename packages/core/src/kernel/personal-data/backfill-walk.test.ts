@@ -2042,30 +2042,41 @@ describe("the backfill's walk past an event its upcasts throw on", () => {
     expect(await fixed.backfill.status()).toEqual({ position: 2, caughtUp: true });
   });
 
-  it("walks back to it on each pass while it may have noted something else past it, and once more after", async () => {
+  it("walks past it to the head while another event it noted is held back, and back to it once that one is released", async () => {
     const storage = await contacts();
+    await append(storage, pending("contact", "c-3", "ContactAdded", { mail: "c" }));
     const held = waitsRowOf({ eventId: "r-1", forgottenAt: START.toISOString() }, "e-1");
     await storage.checkpointStore.set(held, 2);
     const { eventStore, after } = watched(storage);
     const { logger, logs } = recording();
-    const { backfill, clock } = walker({ storage, code: upcasting(false), eventStore, logger });
+    const { backfill, clock } = walker({
+      storage,
+      code: upcasting(false),
+      eventStore,
+      logger,
+      batchSize: 1,
+    });
+    const sweeps = async (count: number) => {
+      for (let sweep = 0; sweep < count; sweep += 1) await backfill.sweep(clock.now());
+    };
     const pass = async () => {
       clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
-      await backfill.sweep(clock.now());
+      await sweeps(1);
     };
 
-    await backfill.sweep(clock.now());
+    await sweeps(4);
     await pass();
-    expect(after).toEqual([0, 0]);
-    expect(await versions(storage)).toEqual([1, 1]);
-    expect(await rows(storage)).toMatchObject({ "m1:rewrite": 1 });
+    expect(after).toEqual([0, 1, 2, 3, 3]);
+    expect(await versions(storage)).toEqual([1, 1, 2]);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 3, "m1:rewrite": 1 });
 
     await storage.checkpointStore.remove(held);
     await pass();
-    expect(await versions(storage)).toEqual([1, 2]);
+    await sweeps(3);
     await pass();
-    expect(after).toEqual([0, 0, 0, 2]);
-    expect(await backfill.status()).toEqual({ position: 2, caughtUp: false });
+    expect(after).toEqual([0, 1, 2, 3, 3, 0, 1, 2, 3, 3]);
+    expect(await versions(storage)).toEqual([1, 2, 2]);
+    expect(await backfill.status()).toEqual({ position: 3, caughtUp: false });
     expect(logs.filter(([level]) => level === "warn")).toHaveLength(1);
   });
 

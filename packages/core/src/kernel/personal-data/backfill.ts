@@ -305,11 +305,13 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   let holdEnd = Number.NEGATIVE_INFINITY;
   let caughtUp = false;
   let tally = NO_TALLY;
-  // The event the walk noted to come back to when this instance found its upcasts throw on it and
-  // noted nothing else past it, `0` otherwise: the walk comes back to it once code that may read it
-  // runs, on another instance or this one restarted, not on every pass. Any other note, or another
-  // instance holding the lease since, which may have noted some, clears it.
-  let unreadFrom = 0;
+  // Whether what the walk noted to come back to this instance noted since it last walked back, as
+  // events its upcasts throw on or a waiting redaction holds back (`heldNotes`): the walk comes back
+  // to the first only once code that may read it runs, on another instance or this one restarted,
+  // and to the second once released, not on every pass. Any other note, or another instance holding
+  // the lease since, which may have noted some, clears it.
+  let notedOwn = false;
+  const heldNotes = new Set<number>();
   const warnedUnread = new Set<string>();
 
   const reseal: ResealBatches = createResealBatches({
@@ -330,7 +332,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // read again until a reading reseals nothing, so a row skipped once is met the next time.
   const take = async (at: number): Promise<boolean> => {
     const taken = await lease.take(at);
-    if (!(taken && lease.continued())) unreadFrom = 0;
+    if (!(taken && lease.continued())) notedOwn = false;
     return taken;
   };
 
@@ -483,11 +485,10 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     }
   };
 
-  // Notes an event to walk again from, resolving to the one noted before, `0` for none.
-  const note = async (at: number): Promise<number> => {
+  // Notes an event to walk again from.
+  const note = async (at: number): Promise<void> => {
     const noted = await checkpointStore.get(rows.rewrite);
     await checkpointStore.set(rows.rewrite, noted === 0 ? at : Math.min(noted, at));
-    return noted;
   };
 
   const warnUnread = ({ event, error }: UnreadEvent): void => {
@@ -523,7 +524,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     const left = kept.find((event) => needsUpcastRewrite({ event, aggregates }));
     if (left !== undefined) {
       await note(left.position);
-      unreadFrom = 0;
+      if (rewrite) heldNotes.add(left.position);
+      else notedOwn = false;
     }
     const rewritten = rewrite ? events.filter((event) => !heldBack.has(event.position)) : [];
     const sealed = await traced({
@@ -550,11 +552,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     const asStored = unread.filter(({ error }) => !metNewerCode(error));
     for (const each of asStored) warnUnread(each);
     const first = asStored[0]?.event.position;
-    if (first !== undefined) {
-      const noted = await note(first);
-      if (noted === 0) unreadFrom = first;
-      else if (noted !== unreadFrom) unreadFrom = 0;
-    }
+    if (first !== undefined) await note(first);
     // An event another wrote again since this pass read it is read again from here next pass.
     if (sealed.left > 0) return "moved";
     const through =
@@ -669,17 +667,26 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   };
 
   // Once no instance on other marks runs, the walk goes back to the first event it left in an
-  // older shape, unless a waiting redaction still holds it back; rewriting it takes the stores back
-  // to not caught up, as any event resealed does.
+  // older shape, unless a waiting redaction still holds it back, or this instance noted all it left
+  // and released none of it since (`notedOwn`); rewriting it takes the stores back to not caught
+  // up, as any event resealed does.
   const rewind = async (
     position: number,
     heldBack: ReadonlySet<number>,
   ): Promise<number | "moved"> => {
     const from = await checkpointStore.get(rows.rewrite);
-    if (from === 0 || heldBack.has(from) || from === unreadFrom) return position;
+    if (from === 0) {
+      notedOwn = true;
+      heldNotes.clear();
+      return position;
+    }
+    if (heldBack.has(from)) return position;
+    if (notedOwn && [...heldNotes].every((at) => heldBack.has(at))) return position;
     const back = Math.min(position, from - 1);
     if (!(await checkpointStore.compareAndSet(rows.position, position, back))) return "moved";
     await checkpointStore.remove(rows.rewrite);
+    notedOwn = true;
+    heldNotes.clear();
     return back;
   };
 
@@ -778,7 +785,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     restored: async (first) => {
       caughtUp = false;
       settled = false;
-      unreadFrom = 0;
+      notedOwn = false;
       restUntil = Number.NEGATIVE_INFINITY;
       holdEnd = Number.NEGATIVE_INFINITY;
       pause.resume();
