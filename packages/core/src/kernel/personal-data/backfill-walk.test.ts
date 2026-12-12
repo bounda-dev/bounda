@@ -1942,3 +1942,173 @@ describe("the backfill's walk beside an instance on other marks", () => {
     ]);
   });
 });
+
+describe("the backfill's walk past an event its upcasts throw on", () => {
+  // `aggregates`, but the upcasts of `ContactAdded` throw on the contact c-1 unless they `read` it.
+  const upcasting = (read: boolean): AggregatesRuntime => {
+    const contact = aggregates.byName.contact as AggregatesRuntime["byName"][string];
+    return {
+      ...aggregates,
+      byName: {
+        ...aggregates.byName,
+        contact: {
+          ...contact,
+          eventsByType: {
+            ContactAdded: {
+              ...contact.eventsByType.ContactAdded,
+              upcasts: [
+                (payload: { mail?: string }, { aggregateId }: { aggregateId: string }) => {
+                  if (!read && aggregateId === "c-1") throw new Error("cannot read c-1");
+                  return { email: payload.mail };
+                },
+              ],
+            },
+          },
+        },
+      },
+    } as unknown as AggregatesRuntime;
+  };
+
+  // The store, telling where each read of the walk started.
+  const watched = (storage: Storage) => {
+    const read = readingAll(storage.eventStore);
+    const after: number[] = [];
+    const eventStore: GuardedEventStore = {
+      ...read,
+      readReadable: (args) => {
+        after.push(args.afterPosition);
+        return read.readReadable(args);
+      },
+    };
+    return { eventStore, after };
+  };
+
+  const versions = async (storage: Storage) =>
+    (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 })).map(
+      ({ metadata }) => metadata.schemaVersion,
+    );
+
+  const contacts = async () => {
+    const storage = await memory().createStorage();
+    await append(
+      storage,
+      pending("contact", "c-1", "ContactAdded", { mail: "a" }),
+      pending("contact", "c-2", "ContactAdded", { mail: "b" }),
+    );
+    return storage;
+  };
+
+  it("leaves it as stored and noted, warning once, and walks back to it once on each instance that walks after it, which code that reads it writes", async () => {
+    const storage = await contacts();
+    const { logger, logs } = recording();
+    const first = watched(storage);
+    const one = walker({ storage, code: upcasting(false), eventStore: first.eventStore, logger });
+    expect(await one.backfill.sweep(one.clock.now())).toBe(2);
+    expect(await versions(storage)).toEqual([1, 2]);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 2, "m1:rewrite": 1 });
+    expect(await one.backfill.status()).toEqual({ position: 2, caughtUp: false });
+    for (let pass = 0; pass < 2; pass += 1) {
+      one.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+      await one.backfill.sweep(one.clock.now());
+    }
+    expect(first.after).toEqual([0, 2, 2]);
+    expect(logs.filter(([level]) => level === "warn")).toEqual([
+      [
+        "warn",
+        "an event stored in an older shape stays as stored, its upcasts throwing; what only its current shape marks stays in the clear until code that reads it runs",
+        expect.objectContaining({ eventId: "contact-c-1-ContactAdded" }),
+      ],
+    ]);
+    expect(logs.filter(([level]) => level === "error")).toEqual([]);
+    await one.backfill.release();
+
+    // Another instance of the same code walks back to it once, and finds it as unreadable.
+    const second = watched(storage);
+    const two = walker({ storage, code: upcasting(false), eventStore: second.eventStore });
+    two.clock.advance(3 * BACKFILL_FOLLOW_INTERVAL_MS);
+    for (let pass = 0; pass < 2; pass += 1) {
+      await two.backfill.sweep(two.clock.now());
+      two.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    }
+    expect(second.after).toEqual([0, 2]);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 2, "m1:rewrite": 1 });
+    await two.backfill.release();
+
+    const fixed = walker({ storage, code: upcasting(true) });
+    fixed.clock.advance(6 * BACKFILL_FOLLOW_INTERVAL_MS);
+    await fixed.backfill.sweep(fixed.clock.now());
+    expect(await versions(storage)).toEqual([2, 2]);
+    expect(await rows(storage)).not.toHaveProperty("m1:rewrite");
+    expect(await fixed.backfill.status()).toEqual({ position: 2, caughtUp: true });
+  });
+
+  it("walks back to it on each pass while it may have noted something else past it, and once more after", async () => {
+    const storage = await contacts();
+    const held = waitsRowOf({ eventId: "r-1", forgottenAt: START.toISOString() }, "e-1");
+    await storage.checkpointStore.set(held, 2);
+    const { eventStore, after } = watched(storage);
+    const { logger, logs } = recording();
+    const { backfill, clock } = walker({ storage, code: upcasting(false), eventStore, logger });
+    const pass = async () => {
+      clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+      await backfill.sweep(clock.now());
+    };
+
+    await backfill.sweep(clock.now());
+    await pass();
+    expect(after).toEqual([0, 0]);
+    expect(await versions(storage)).toEqual([1, 1]);
+    expect(await rows(storage)).toMatchObject({ "m1:rewrite": 1 });
+
+    await storage.checkpointStore.remove(held);
+    await pass();
+    expect(await versions(storage)).toEqual([1, 2]);
+    await pass();
+    expect(after).toEqual([0, 0, 0, 2]);
+    expect(await backfill.status()).toEqual({ position: 2, caughtUp: false });
+    expect(logs.filter(([level]) => level === "warn")).toHaveLength(1);
+  });
+
+  it("walks back to it once another instance may have walked, it left another event while one on other marks ran, or the database went back to a copy", async () => {
+    const storage = await contacts();
+    const { eventStore, after } = watched(storage);
+    let lost = false;
+    const { backfill, clock } = walker({
+      storage,
+      code: upcasting(false),
+      eventStore,
+      leased: (lease) => ({ ...lease, take: async (at) => !lost && (await lease.take(at)) }),
+    });
+    const pass = async () => {
+      clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+      await backfill.sweep(clock.now());
+    };
+
+    await backfill.sweep(clock.now());
+    await pass();
+    lost = true;
+    await pass();
+    lost = false;
+    await pass();
+    await pass();
+    expect(after).toEqual([0, 2, 0, 2]);
+
+    // An instance on other marks writes an event in an older shape, which this walk leaves.
+    await storage.checkpointStore.set(
+      `${BACKFILL_PREFIX}m0:lease`,
+      clock.now().getTime() + BACKFILL_FOLLOW_INTERVAL_MS + BACKFILL_LEASE_MS,
+    );
+    await append(storage, pending("contact", "c-3", "ContactAdded", { mail: "c" }));
+    await pass();
+    expect(after).toEqual([0, 2, 0, 2, 2]);
+    clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
+    await pass();
+    await pass();
+    expect(after).toEqual([0, 2, 0, 2, 2, 0, 3]);
+    expect(await versions(storage)).toEqual([1, 2, 2]);
+
+    await backfill.restored(true);
+    await backfill.sweep(clock.now());
+    expect(after).toEqual([0, 2, 0, 2, 2, 0, 3, 0]);
+  });
+});

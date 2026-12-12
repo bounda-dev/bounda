@@ -565,7 +565,10 @@ everyone else whose data the step read, as the aggregates the commands it dispat
 letter names them in `readPersons` (see [someone else's data](#someone-elses-data)). A lifecycle
 event written before its state marked its fields is sealed in place by the
 [backfill](#marking-a-field-later), and so is a letter filed before: its text is sealed under the
-person the state of its instance named when the step failed too.
+person the state of its instance named when the step failed too. Where the event that instance is
+found by cannot be read, its upcasters or its `correlate` throwing, the letter names no state
+person, and the worker logs `the instance of a process letter could not be found; its state's
+person is not named`.
 
 A state's [upcasters](/guides/changing-events/#a-processs-state) run on it after it is decrypted,
 as an event's do, so one that reads a personal field must take `null` there too: the start
@@ -665,14 +668,21 @@ scheduler, it ends in a dead letter when it comes due. One with a field of its c
 the values of several persons feed stays as it was stored too, since no one person's key may seal
 that field, and the worker logs `a scheduled command stored in an older shape stays as stored, the
 values of several persons feeding a field of its current shape; it runs as stored`: its upcasters
-bring it up to date when it runs, as before. While an instance on other marks renews its
-lease, as one still running the previous code in a rolling deploy, which may not know the current
-version, events are left in their stored shape and sealed as their marks say, scheduled commands and
-dead letters in an older version are left as they are, and the walk goes back to the first it left
-once that instance has stopped; `caughtUp` waits for it. From then on an instance of the
-previous code refuses those events, as it refuses the events a newer deploy writes: roll forward.
-An event another instance wrote again while a walk read it, in its current shape or sealed, is
-never written over: the walk stops before it and reads it again on its next pass.
+bring it up to date when it runs, as before. An event whose upcasters throw stays as it was
+stored too, sealed as its marks say there, and the worker logs `an event stored in an older shape
+stays as stored, its upcasts throwing; what only its current shape marks stays in the clear until
+code that reads it runs` once for it on each instance: the walk seals the rest of the store and
+goes back to it once code that may read it runs, on another instance or this one restarted, which
+rewrites it as above, its person forgotten meanwhile or not; `caughtUp` waits for it. An upcaster
+that throws on what newer code wrote stops the walk before the event instead, as an event newer code
+wrote does. While an instance on other marks renews its lease, as one still running the previous
+code in a rolling deploy, which may not know the current version, events are left in their stored
+shape and sealed as their marks say, scheduled commands and dead letters in an older version are
+left as they are, and the walk goes back to the first it left once that instance has stopped;
+`caughtUp` waits for it. From then on an instance of the previous code refuses those events, as it
+refuses the events a newer deploy writes: roll forward. An event another instance wrote again while
+a walk read it, in its current shape or sealed, is never written over: the walk stops before it and
+reads it again on its next pass.
 
 An answer remembered under an [`idempotencyKey`](/guides/idempotent-commands/) is sealed under the
 marks of its day, which said whom it quotes and in which categories: one sealed under other marks

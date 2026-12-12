@@ -14,6 +14,7 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { createLease, LEASE_MS, type Lease } from "../shared/lease.ts";
+import { metNewerCode } from "../shared/newer-code.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
@@ -25,6 +26,7 @@ import {
   NOTHING_SEALED,
   type ResealBatches,
   type Sealed,
+  type UnreadEvent,
 } from "./reseal-batches.ts";
 import { needsUpcastRewrite } from "./resealing.ts";
 import { currentMarkSets } from "./stored-marks.ts";
@@ -303,6 +305,13 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   let holdEnd = Number.NEGATIVE_INFINITY;
   let caughtUp = false;
   let tally = NO_TALLY;
+  // The event the walk noted to come back to when this instance found its upcasts throw on it and
+  // noted nothing else past it, `0` otherwise: the walk comes back to it once code that may read it
+  // runs, on another instance or this one restarted, not on every pass. Any other note, or another
+  // instance holding the lease, which may have noted some, clears it.
+  let unreadFrom = 0;
+  // The events whose upcasts throw this instance warned of, once each.
+  const warnedUnread = new Set<string>();
 
   const reseal: ResealBatches = createResealBatches({
     storage,
@@ -320,6 +329,12 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // instance holds it. Resealing moves no row in the order, but a row removed meanwhile, a
   // command run or a letter purged, moves those after it back past the offset: the pages are
   // read again until a reading reseals nothing, so a row skipped once is met the next time.
+  const take = async (at: number): Promise<boolean> => {
+    const taken = await lease.take(at);
+    if (!taken) unreadFrom = 0;
+    return taken;
+  };
+
   const sealPages = async <Row>(
     list: (page: { readonly limit: number; readonly offset: number }) => Promise<readonly Row[]>,
     sealPage: (rows: readonly Row[]) => Promise<Sealed>,
@@ -328,7 +343,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     for (;;) {
       let reading = NOTHING_SEALED;
       for (let offset = 0; ; offset += batchSize) {
-        if (!(await lease.take(clock.now().getTime()))) return null;
+        if (!(await take(clock.now().getTime()))) return null;
         const page = await list({ limit: batchSize, offset });
         reading = addSealed(reading, await sealPage(page));
         if (page.length < batchSize) break;
@@ -469,10 +484,27 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     }
   };
 
+  // Notes an event to walk again from, resolving to the one noted before, `0` for none.
+  const note = async (at: number): Promise<number> => {
+    const noted = await checkpointStore.get(rows.rewrite);
+    await checkpointStore.set(rows.rewrite, noted === 0 ? at : Math.min(noted, at));
+    return noted;
+  };
+
+  const warnUnread = ({ event, error }: UnreadEvent): void => {
+    if (warnedUnread.has(event.id)) return;
+    warnedUnread.add(event.id);
+    logger.warn(
+      "an event stored in an older shape stays as stored, its upcasts throwing; what only its current shape marks stays in the clear until code that reads it runs",
+      { eventId: event.id, eventType: `${event.aggregateType}.${event.type}`, error },
+    );
+  };
+
   // Resolves to how many events it walked past, `moved` when another instance moved the position
-  // first. An event left in an older shape, since `rewrite` is off or a waiting redaction holds it
-  // back, is noted to walk again from. An event newer code wrote is never rewritten: the walk stops
-  // before it and rejects, so it never catches up past it.
+  // first. An event left in an older shape, since `rewrite` is off, a waiting redaction holds it
+  // back or its upcasts throw on it, is noted to walk again from, and sealed as stored. An event
+  // newer code wrote is never rewritten, nor one whose upcasts met what newer code wrote: the walk
+  // stops before it and rejects, so it never catches up past it.
   const walk = async (
     position: number,
     rewrite: boolean,
@@ -491,11 +523,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     const kept = rewrite ? events.filter((event) => heldBack.has(event.position)) : events;
     const left = kept.find((event) => needsUpcastRewrite({ event, aggregates }));
     if (left !== undefined) {
-      const noted = await checkpointStore.get(rows.rewrite);
-      await checkpointStore.set(
-        rows.rewrite,
-        noted === 0 ? left.position : Math.min(noted, left.position),
-      );
+      await note(left.position);
+      unreadFrom = 0;
     }
     const rewritten = rewrite ? events.filter((event) => !heldBack.has(event.position)) : [];
     const sealed = await traced({
@@ -506,16 +535,35 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         [ATTRIBUTES.afterPosition]: position,
         [ATTRIBUTES.eventCount]: events.length,
       },
-      run: async () =>
-        addSealed(
-          await reseal.events(rewritten, true, fresh.storedMarks),
-          await reseal.events(kept, false, fresh.storedMarks),
-        ),
+      run: async () => {
+        const current = await reseal.events(rewritten, true, fresh.storedMarks);
+        const asStored = current.unread
+          .filter(({ error }) => !metNewerCode(error))
+          .map(({ event }) => event);
+        return addSealed(
+          current,
+          await reseal.events([...kept, ...asStored], false, fresh.storedMarks),
+        );
+      },
     });
+    const unread = [...sealed.unread].sort((a, b) => a.event.position - b.event.position);
+    const newer = unread.find(({ error }) => metNewerCode(error));
+    const asStored = unread.filter(({ error }) => !metNewerCode(error));
+    for (const each of asStored) warnUnread(each);
+    const first = asStored[0]?.event.position;
+    if (first !== undefined) {
+      const noted = await note(first);
+      if (noted === 0) unreadFrom = first;
+      else if (noted !== unreadFrom) unreadFrom = 0;
+    }
     // An event another wrote again since this pass read it is read again from here next pass.
     if (sealed.left > 0) return "moved";
-    if (!(await checkpointStore.compareAndSet(rows.position, position, last))) return "moved";
-    warnOf(sealed, position, last);
+    const through =
+      newer === undefined
+        ? last
+        : (events.findLast((event) => event.position < newer.event.position)?.position ?? position);
+    if (!(await checkpointStore.compareAndSet(rows.position, position, through))) return "moved";
+    warnOf(sealed, position, through);
     tally = {
       ...tally,
       events: tally.events + sealed.resealed,
@@ -526,12 +574,13 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       logger.debug("personal data written before its marks sealed", {
         events: sealed.resealed,
         afterPosition: position,
-        throughPosition: last,
+        throughPosition: through,
       });
       // An event in the clear past the stores' pass was written with older marks, which may have
       // stored commands and letters in the clear too.
       await checkpointStore.remove(rows.stores);
     }
+    if (newer !== undefined) throw newer.error;
     if (unreadable !== undefined) throw unreadable.error;
     return events.length;
   };
@@ -628,7 +677,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     heldBack: ReadonlySet<number>,
   ): Promise<number | "moved"> => {
     const from = await checkpointStore.get(rows.rewrite);
-    if (from === 0 || heldBack.has(from)) return position;
+    if (from === 0 || heldBack.has(from) || from === unreadFrom) return position;
     const back = Math.min(position, from - 1);
     if (!(await checkpointStore.compareAndSet(rows.position, position, back))) return "moved";
     await checkpointStore.remove(rows.rewrite);
@@ -640,11 +689,11 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     const heldUntil = await checkpointStore.get(rows.heldUntil);
     if (heldUntil > at) {
       restUntilEndOf(at, heldUntil);
-      await lease.take(at);
+      await take(at);
       return 0;
     }
     holdEnd = Number.NEGATIVE_INFINITY;
-    if (!(await lease.take(at))) return 0;
+    if (!(await take(at))) return 0;
     // What a retired type's values are sealed as follows the set a walk last sealed every value
     // under alone, which may have changed since the start: marks that no longer settle it hold.
     const fresh = await withFreshMarks({ eventStore: storage.eventStore, aggregates });
@@ -730,6 +779,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     restored: async (first) => {
       caughtUp = false;
       settled = false;
+      unreadFrom = 0;
       restUntil = Number.NEGATIVE_INFINITY;
       holdEnd = Number.NEGATIVE_INFINITY;
       pause.resume();

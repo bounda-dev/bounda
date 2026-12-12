@@ -23,6 +23,7 @@ import {
   unreadStatePerson,
 } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { metNewerCode } from "../shared/newer-code.ts";
 import { openAnswer } from "./answers.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import {
@@ -42,6 +43,8 @@ import { lifecycleStateOf, statePersonOf } from "./process-state.ts";
 import {
   type ChosenKey,
   createResealKeys,
+  type OpenedReseal,
+  type OpenSealedFunction,
   planEventReseal,
   planPayloadReseal,
   planUpcastReseal,
@@ -50,6 +53,14 @@ import {
 } from "./resealing.ts";
 import { marksAgree, type StoredMarks, storedMarksOf } from "./stored-marks.ts";
 import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
+
+/**
+ * An event left as stored, unwritten, its upcasts throwing on what it holds, and what they threw.
+ */
+export interface UnreadEvent {
+  readonly event: StoredEvent;
+  readonly error: unknown;
+}
 
 /**
  * What resealing a batch did: how many records it resealed, how many of them under a key no store
@@ -63,6 +74,7 @@ export interface Sealed {
   readonly left: number;
   readonly discardedTypes: ReadonlySet<string>;
   readonly unsealableTypes: ReadonlySet<string>;
+  readonly unread: readonly UnreadEvent[];
 }
 
 export const NOTHING_SEALED: Sealed = {
@@ -72,6 +84,7 @@ export const NOTHING_SEALED: Sealed = {
   left: 0,
   discardedTypes: new Set(),
   unsealableTypes: new Set(),
+  unread: [],
 };
 
 export interface AddSealedFunction {
@@ -85,15 +98,17 @@ export const addSealed: AddSealedFunction = (a, b) => ({
   left: a.left + b.left,
   discardedTypes: new Set([...a.discardedTypes, ...b.discardedTypes]),
   unsealableTypes: new Set([...a.unsealableTypes, ...b.unsealableTypes]),
+  unread: [...a.unread, ...b.unread],
 });
 
 export interface ResealBatches {
   /**
    * Seals in place what the events, as the store holds them, keep in the clear of fields marked
    * now; with `rewrite`, first writes in its current shape, sealed, each event of a marked type
-   * stored in an older one. A retired type's are sealed as `marks`, the sets the store recorded as
-   * the caller read them last. An event written again since it was read, or of a retired type whose
-   * sets the store holds otherwise by the time its person's transaction opens, is left as it is now.
+   * stored in an older one, but one its upcasts throw on, left unwritten and counted unread. A
+   * retired type's are sealed as `marks`, the sets the store recorded as the caller read them last.
+   * An event written again since it was read, or of a retired type whose sets the store holds
+   * otherwise by the time its person's transaction opens, is left as it is now.
    */
   events(events: readonly StoredEvent[], rewrite: boolean, marks: StoredMarks): Promise<Sealed>;
   /**
@@ -262,6 +277,29 @@ const unsealable = (count: number, types: Iterable<string>): Sealed => ({
   unsealableTypes: new Set(types),
 });
 
+// A plan that writes its event in its current shape fails, but through `open`, on what its upcasts
+// throw on what the event holds, opened: that event is left as stored, the rest of the batch sealed.
+const openedOrUnread = async (
+  plan: ResealPlan<unknown> & { readonly schemaVersion?: number },
+  open: OpenSealedFunction,
+): Promise<OpenedReseal<unknown> | { readonly unread: unknown } | null> => {
+  if (plan.schemaVersion === undefined) return plan.opened(open);
+  const opening = { failed: false };
+  try {
+    return await plan.opened(async (sealed) => {
+      try {
+        return await open(sealed);
+      } catch (error) {
+        opening.failed = true;
+        throw error;
+      }
+    });
+  } catch (error) {
+    if (opening.failed) throw error;
+    return { unread: error };
+  }
+};
+
 export const createResealBatches: CreateResealBatchesFunction = ({
   storage,
   reading,
@@ -353,8 +391,15 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     }>[] = [];
     const nameless: StoredEvent[] = [];
     const bare: ResealedEvent[] = [];
+    const unread: UnreadEvent[] = [];
     for (const event of batch) {
-      const upcast = rewrite ? planUpcastReseal({ event, aggregates: marked }) : null;
+      let upcast: ReturnType<typeof planUpcastReseal> = null;
+      try {
+        upcast = rewrite ? planUpcastReseal({ event, aggregates: marked }) : null;
+      } catch (error) {
+        unread.push({ event, error });
+        continue;
+      }
       const plan = upcast ?? planEventReseal({ event, aggregates: marked, processes });
       if (plan === "unsealable") nameless.push(event);
       else if (plan !== null && "bare" in plan) {
@@ -382,8 +427,13 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       }
       const discardedTypes = new Set<string>();
       const resealed = [];
+      const unreadOfPerson: UnreadEvent[] = [];
       for (const { event, plan } of items) {
-        const opened = await plan.opened(keys.open);
+        const opened = await openedOrUnread(plan, keys.open);
+        if (opened !== null && "unread" in opened) {
+          unreadOfPerson.push({ event, error: opened.unread });
+          continue;
+        }
         if (opened === null) continue;
         if (opened.guessed !== undefined) {
           logger.warn(
@@ -435,6 +485,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         discarded: done.filter(({ discarded }) => discarded).length,
         left: left.size,
         discardedTypes,
+        unread: unreadOfPerson,
       };
     });
     return addSealed(
@@ -442,6 +493,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         ...sealed,
         resealed: sealed.resealed + bare.length - bareLeft.length,
         left: sealed.left + bareLeft.length,
+        unread: [...unread, ...sealed.unread],
       },
       unsealable(nameless.length, nameless.map(qualified)),
     );
@@ -591,14 +643,17 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       letter.instanceId === undefined &&
       processes.byName[processOfStream(letter.aggregateType) ?? ""] !== process
     ) {
-      const event = await reading.readOne({
-        aggregateType: letter.aggregateType,
-        aggregateId: letter.aggregateId,
-        eventId: letter.eventId,
-      });
       try {
+        const event = await reading.readOne({
+          aggregateType: letter.aggregateType,
+          aggregateId: letter.aggregateId,
+          eventId: letter.eventId,
+        });
         instanceId = event === null ? null : process.instanceOf(event);
       } catch (error) {
+        // An event newer code wrote waits for that code; one its upcasts throw on fails this
+        // letter's naming alone, as a `correlate` that throws does.
+        if (metNewerCode(error)) throw error;
         logger.warn(
           "the instance of a process letter could not be found; its state's person is not named",
           {
