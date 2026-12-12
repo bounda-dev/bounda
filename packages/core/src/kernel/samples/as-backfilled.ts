@@ -45,7 +45,10 @@ export const asBackfilled: AsBackfilledFunction = ({ held, marks, shape, personI
   const cleared = Object.keys(read).filter(
     (field) => read[field] !== null && read[field] !== undefined && sealing(field),
   );
-  const named = [personIn(read, marks), isRecord(current) ? personIn(current, marks) : null];
+  // Sealed values unopened where the upcasts cannot read them `null`: the person field is never
+  // sealed, so they still bring it to the current shape.
+  const naming = isRecord(current) ? current : shape?.shapesOf(held)?.at(-1);
+  const named = [personIn(read, marks), isRecord(naming) ? personIn(naming, marks) : null];
   return {
     held: { ...held, ...Object.fromEntries(cleared.map((field) => [field, null])) },
     persons: named.filter((person) => person !== null),

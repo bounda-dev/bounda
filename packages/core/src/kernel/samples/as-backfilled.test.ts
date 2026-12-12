@@ -64,7 +64,7 @@ describe("asBackfilled", () => {
   });
 
   it("keeps what feeds only unmarked fields, and leaves sealed values and nulls as they are", () => {
-    const sealed = testSealedValue("p-1");
+    const sealed = testSealedValue("p-1", "1");
     expect(
       asBackfilled({
         held: { note: "hi", who: "p-1", tel: sealed, extra: null },
@@ -87,6 +87,18 @@ describe("asBackfilled", () => {
         personIn,
       }),
     ).toEqual({ held: { contact: "p-1", tel: "+34600", phone: null }, persons: ["p-1"] });
+  });
+
+  it("names whom the current shape names where the upcasts read a sealed value but not its null", () => {
+    const sealed = testSealedValue("p-2", "1");
+    const sized = through(({ who, note, ...rest }) => ({
+      ...rest,
+      contact: who,
+      size: (note as { readonly length?: number }).length ?? 0,
+    }));
+    expect(
+      asBackfilled({ held: { who: "p-1", note: sealed }, marks, shape: sized, personIn }).persons,
+    ).toEqual(["p-1"]);
   });
 
   it("leaves a record its marks do not reach as it is, naming nobody", () => {
