@@ -19,6 +19,11 @@ export interface Lease {
    */
   heldElsewhereUntil(): number;
   /**
+   * Whether the last `take` found the lease as this instance last wrote it, so no other instance
+   * held it in between; `false` when that take failed.
+   */
+  continued(): boolean;
+  /**
    * Gives the lease back when this instance holds it, so another runs the job at once instead of
    * waiting for it to lapse. Never rejects.
    */
@@ -56,20 +61,24 @@ export const createLease: CreateLeaseFunction = ({ checkpoints, row, clock, logg
   let held: number | null = null;
   let written: readonly number[] = [];
   let elsewhereUntil = Number.NEGATIVE_INFINITY;
+  let continued = false;
 
   return {
     take: async (at) => {
       const stored = await checkpoints.get(row);
-      if (stored === held && stored - at > LEASE_MS / 2) return true;
-      const ours = stored === held || written.includes(stored);
+      continued = stored === held;
+      if (continued && stored - at > LEASE_MS / 2) return true;
+      const ours = continued || written.includes(stored);
       if (!ours && stored > at && stored <= at + LEASE_MS) {
         held = null;
         elsewhereUntil = stored;
+        continued = false;
         return false;
       }
       const until = at + LEASE_MS;
       if (!(await checkpoints.compareAndSet(row, stored, until))) {
         held = null;
+        continued = false;
         return false;
       }
       held = until;
@@ -78,6 +87,7 @@ export const createLease: CreateLeaseFunction = ({ checkpoints, row, clock, logg
       return true;
     },
     heldElsewhereUntil: () => elsewhereUntil,
+    continued: () => continued,
     // Lapsed now rather than removed, so a row that names a configuration stays while instances
     // may run it.
     release: async () => {

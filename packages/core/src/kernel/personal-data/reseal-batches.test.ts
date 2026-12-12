@@ -1752,7 +1752,7 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
     );
   });
 
-  it("names no state person of a process letter whose event its upcasts cannot read, warning, but waits at one whose upcasts met newer code", async () => {
+  it("names no state person of a process letter whose event its upcasts cannot read, warning, but waits at one whose upcasts met newer code or that the store fails to read", async () => {
     warnings.length = 0;
     const storage: Storage = await memory().createStorage();
     await appendAll(
@@ -1789,21 +1789,53 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       schemaVersion: 3,
       known: 2,
     });
-    await expect(
-      reseal(storage, testWrapping(), readingThrowing(ahead)).letters(
-        await storage.deadLetterStore.list(),
-        started,
-        NO_STORED_MARKS,
-        true,
-      ),
-    ).rejects.toBe(ahead);
+    for (const error of [ahead, new Error("store is down")]) {
+      await expect(
+        reseal(storage, testWrapping(), readingThrowing(error)).letters(
+          await storage.deadLetterStore.list(),
+          started,
+          NO_STORED_MARKS,
+          true,
+        ),
+      ).rejects.toBe(error);
+    }
     expect(await storage.deadLetterStore.get("l-1")).toMatchObject({ person: null });
+    expect(warnings).toEqual([]);
 
-    const sealed = await reseal(
-      storage,
-      testWrapping(),
-      readingThrowing(new Error(UNREAD)),
-    ).letters(await storage.deadLetterStore.list(), started, NO_STORED_MARKS, true);
+    const registered = upcasting.byName.customer as AggregatesRuntime["byName"][string];
+    const throwing = {
+      ...upcasting,
+      byName: {
+        ...upcasting.byName,
+        customer: {
+          ...registered,
+          lineage: new Map(),
+          eventsByType: {
+            ...registered.eventsByType,
+            CustomerRegistered: {
+              ...registered.eventsByType.CustomerRegistered,
+              schemaVersion: 2,
+              upcasts: [
+                () => {
+                  throw new Error(UNREAD);
+                },
+              ],
+            },
+          },
+        },
+      },
+    } as unknown as AggregatesRuntime;
+    const reading = withUpcasting({
+      eventStore: storage.eventStore,
+      aggregates: throwing,
+      stored: storedTypesOf([]),
+    });
+    const sealed = await reseal(storage, testWrapping(), reading).letters(
+      await storage.deadLetterStore.list(),
+      started,
+      NO_STORED_MARKS,
+      true,
+    );
     expect(sealed.resealed).toBe(1);
     const resealed = await storage.deadLetterStore.get("l-1");
     expect(resealed).toMatchObject({ person: "c-1" });

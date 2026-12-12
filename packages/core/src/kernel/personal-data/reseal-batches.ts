@@ -8,7 +8,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { isRetiredType } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { keepingUnread, unreadOf } from "../aggregate/upcasting.ts";
+import { keepingUnread, readOrThrow, unreadOf } from "../aggregate/upcasting.ts";
 import {
   letterCommandOf,
   type StoredCommand,
@@ -23,7 +23,6 @@ import {
   unreadStatePerson,
 } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import { metNewerCode } from "../shared/newer-code.ts";
 import { openAnswer } from "./answers.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import {
@@ -643,17 +642,19 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       letter.instanceId === undefined &&
       processes.byName[processOfStream(letter.aggregateType) ?? ""] !== process
     ) {
-      try {
-        const event = await reading.readOne({
+      const event = await reading.readOne(
+        keepingUnread({
           aggregateType: letter.aggregateType,
           aggregateId: letter.aggregateId,
           eventId: letter.eventId,
-        });
+        }),
+      );
+      try {
+        // An event its upcasts throw on fails this letter's naming alone, as a `correlate` that
+        // throws does; one newer code wrote rejects the read, and waits for that code.
+        if (event !== null) readOrThrow(event);
         instanceId = event === null ? null : process.instanceOf(event);
       } catch (error) {
-        // An event newer code wrote waits for that code; one its upcasts throw on fails this
-        // letter's naming alone, as a `correlate` that throws does.
-        if (metNewerCode(error)) throw error;
         logger.warn(
           "the instance of a process letter could not be found; its state's person is not named",
           {

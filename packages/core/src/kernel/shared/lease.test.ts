@@ -32,6 +32,24 @@ describe("createLease", () => {
     expect(writes).toEqual([start + LEASE_MS, start + LEASE_MS / 2 + LEASE_MS]);
   });
 
+  it("tells a take that found the lease as it last wrote it from one another instance may have held in between", async () => {
+    const { lease, checkpointStore } = await setUp();
+    expect(await lease.take(start)).toBe(true);
+    expect(lease.continued()).toBe(false);
+    expect(await lease.take(start + 1)).toBe(true);
+    expect(lease.continued()).toBe(true);
+    expect(await lease.take(start + 2 * LEASE_MS)).toBe(true);
+    expect(lease.continued()).toBe(true);
+    await checkpointStore.set("job:lease", start + 2 * LEASE_MS + 2);
+    expect(await lease.take(start + 2 * LEASE_MS + 1)).toBe(false);
+    expect(lease.continued()).toBe(false);
+    await checkpointStore.set("job:lease", start + 2 * LEASE_MS + 3);
+    expect(await lease.take(start + 4 * LEASE_MS)).toBe(true);
+    expect(lease.continued()).toBe(false);
+    expect(await lease.take(start + 4 * LEASE_MS + 1)).toBe(true);
+    expect(lease.continued()).toBe(true);
+  });
+
   it("takes a lease written more than a lease ahead, by a clock that runs ahead", async () => {
     const { lease, checkpointStore } = await setUp();
     await checkpointStore.set("job:lease", start + LEASE_MS + 1);

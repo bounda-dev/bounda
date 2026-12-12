@@ -2111,4 +2111,21 @@ describe("the backfill's walk past an event its upcasts throw on", () => {
     await backfill.sweep(clock.now());
     expect(after).toEqual([0, 2, 0, 2, 2, 0, 3, 0]);
   });
+
+  it("walks back to it once another instance took the lease while this one stalled, though it gave it back", async () => {
+    const storage = await contacts();
+    const first = watched(storage);
+    const one = walker({ storage, code: upcasting(false), eventStore: first.eventStore });
+    await one.backfill.sweep(one.clock.now());
+
+    const two = walker({ storage, code: upcasting(false) });
+    for (const { clock } of [one, two])
+      clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
+    await two.backfill.sweep(two.clock.now());
+    await two.backfill.release();
+
+    await one.backfill.sweep(one.clock.now());
+    expect(first.after).toEqual([0, 0]);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 2, "m1:rewrite": 1 });
+  });
 });

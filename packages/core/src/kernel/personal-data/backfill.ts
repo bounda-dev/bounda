@@ -308,9 +308,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // The event the walk noted to come back to when this instance found its upcasts throw on it and
   // noted nothing else past it, `0` otherwise: the walk comes back to it once code that may read it
   // runs, on another instance or this one restarted, not on every pass. Any other note, or another
-  // instance holding the lease, which may have noted some, clears it.
+  // instance holding the lease since, which may have noted some, clears it.
   let unreadFrom = 0;
-  // The events whose upcasts throw this instance warned of, once each.
   const warnedUnread = new Set<string>();
 
   const reseal: ResealBatches = createResealBatches({
@@ -331,7 +330,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // read again until a reading reseals nothing, so a row skipped once is met the next time.
   const take = async (at: number): Promise<boolean> => {
     const taken = await lease.take(at);
-    if (!taken) unreadFrom = 0;
+    if (!(taken && lease.continued())) unreadFrom = 0;
     return taken;
   };
 
