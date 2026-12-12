@@ -1,5 +1,90 @@
 # @bounda-dev/react-router
 
+## 0.6.0
+
+### Minor Changes
+
+- 6e7e0e2: `bounda generate` reads `formerly`, `merged` and `on` as literals declared alone in a top-level `const` statement of the module, `export const on = […]` or a `const` an export list names, in parentheses or after a type assertion such as `<const>` too, by a scanner that skips strings, comments, templates and regular expressions, ends a statement where TypeScript does, without semicolons too, and reads in time linear in the module's length, and refuses a declaration of one of them whose value is not such a literal, saying what it reads: a destructuring, a later declarator, a `let`, a `declare`d `const`, which exports nothing at run time, a local imported as a value, a re-export from another module, or an expression after `as` or `satisfies`; a type-only import or namespace of the name binds nothing, and nor does a destructuring that holds it as a key or in a default beside its declaration. What the module does with the literal after declaring it is not read, since the start holds the module to what the generator read, as below. `export * as helpers` exports `helpers` alone and is no longer read as hiding them. It takes an `<event>.upcast.ts` that exports `formerly` or `merged` without `upcasts`, next to an event or a retired one, lists a retired event's in the registry, and writes `UpcastsCheck` only for a module that exports `upcasts`. It holds `formerly` and `merged` to the rules the start holds them to, in the same words, and refuses one that is not written as an array of string literals, an upcast module that exports none of `upcasts`, `formerly` and `merged`, and an upcast module, a policy or a projection that re-exports with `export *`, which hides what it reads. A policy, a projection or a process handler named after a name in `merged` is refused, in the start's words, unless a policy or a projection exports `on`, and so is an `on` that names one: naming the type it was merged into instead would react to its every event, so the refusal says to fold the reaction into the one to that type when there is one, a process handler into the process's handler of it, or to make it tell the events apart by their payload and then name the type, which a process handler does by taking its name, never just to name it. A policy, a projection or a process handler named after a former name is typed with the event it became, and a process handler, a policy or a projection named after a former name of a retired event is refused, as is a second handler of one process for one event under another of its names. The handler of a policy or a projection that exports `on` is typed with each event `on` names, a union told apart by `type`, and the generated `<ReadModel>Forgetting` check goes by what each projection is handed: the events its `on` names, and for `bounda`, a projection handed `PersonalDataForgotten` by its `on` handles forgetting, while `personal-data-forgotten.ts` whose `on` leaves it out does not. `.bounda/types.ts` declares `ForgettingReadModel`, the read models one of whose projections is handed `PersonalDataForgotten` by the values of `on` the generator read, and `.bounda/register.d.ts` registers it as `forgettingReadModels`, so `defineConfig` asks for a forget ledger when the start does, for an `on` written without `as const` too. Two projections of one read model, or two policies of one aggregate differing only in the event their names end with, named after two names of one event and exporting no `on`, are refused, as two handlers of one process already are. **Breaking:** an `on` that is not written as a string literal or an array of them is refused, and so is one that names no event, an event more than once, or an event its aggregate, or the runtime for `bounda`, does not have, has retired, or had under that name before, saying the current one; a projection that exports `on` was typed by its file name, and a policy that exports `on` with every event of its aggregate, and both are now typed with what `on` names. `.bounda/registry.ts` records what the generator read of each `on`, `formerly` and `merged` beside the module, as `literals` on every aggregate and read model, `{}` where there is nothing to record, and the app refuses to start, with `ConfigurationError`, while a module exports anything else, saying `exports on = [...] but bounda generate read [...]: run bounda generate again if the module changed since it ran; otherwise declare on alone, as a literal of what the module exports, and change it nowhere`: a module changed since the generator ran, or that changes what it declares, no longer runs as nothing typed it. Once the start has compared them, the app builds its policies, projections and lineage, rebuilds included, from a frozen copy of what it compared, whatever the modules hold later. **Breaking:** every start, `boot()`, `createApp`, `createTestApp`, `rebuildReadModel`, the commands of the CLI, the React Router hosts and `createBoundaObject`, refuses a registry an older `bounda generate` wrote, without `literals` on every aggregate and read model, saying `.bounda/ was written by an older bounda generate: run bounda generate`; `checkGeneratedRegistry` from `@bounda-dev/core` is that check. A registry built by hand gives each aggregate and read model `literals: {}`, which the `Registry` type requires. The `bounda()` Vite plugin has Vite read the modules under `app/domain` and `app/read` and the registry as the last regeneration read and wrote them, and regenerates before Vite reloads a changed module, so `vite dev` never starts the app on an edit to `on`, `formerly` or `merged` the registry does not hold yet, even one saved while the generator runs; while a layout breaks a convention, the dev server keeps the modules and the registry of the last regeneration that succeeded; beside `node --watch`, the start such an edit refuses before `bounda generate --watch` catches up is followed by one that succeeds, with nothing to do.
+- 84d5258: The store keeps a catalogue of the kinds of event it holds, `bounda_event_types` (aggregate type, type and schema version), which every append records in its own transaction and a storage migration fills from the events already there. An app checks it at start and refuses, with a `ConfigurationError` naming each, a store holding an event newer code wrote: a schema version past the one its module reads, or an event of the runtime's own a newer Bounda wrote. An event newer code writes while the app runs is refused by every read with the new transient `SchemaAheadError` (`SCHEMA_AHEAD`), naming the event and the version this code reads, and never read in a shape it was not written in: a command on its stream fails with it, which `@bounda-dev/react-router` and `@bounda-dev/cloudflare` answer with 503; a policy, process, recipient notice or scheduled command tries again every `dispatcher.backoff.baseDelay`, spending none of its attempts, and is never dead-lettered, whatever its retry says; each subscriber stops right before the event on its own, its lag naming it; a rebuild pauses, to go on once that code runs; `app.exportPersonalData`, a redaction, a restriction and `bounda forgotten` refuse it. An event of a kind no module reads that the catalogue held at start is read as stored, as before; one no Bounda writer recorded fails with a `ConfigurationError`. `EventStore` gains `types()`, which an adapter of your own implements, as `InboxLedger` gains `release()`, which settles a claim as failed and takes back the attempt it counted; `EventStore.reseal` takes, for each event, `from`, what the caller read it as, writes the event only while it still holds that, and resolves to the positions it left, so the backfill of personal data written before its marks never writes back an event another instance wrote again while it read it, in a newer shape or sealed, and reads it again on its next pass; inspection lists the catalogue as the `eventTypes` store. `RUNTIME_SCHEMA_VERSION` and `SCHEDULED_COMMAND_FAILED_EVENT` are exported, and an event named `ScheduledCommandFailed` is refused by validation and by `bounda generate`, since the catalogue could not tell it from the runtime's. A `SchemaAheadError` thrown inside a Durable Object reaches the Worker as itself, with every field. Deploy a change to an event's schema by rolling forward: an instance running the older code waits for the newer one instead of misreading what it wrote.
+
+### Patch Changes
+
+- Updated dependencies [d8faacf]
+- Updated dependencies [7a44a09]
+- Updated dependencies [e75c592]
+- Updated dependencies [b10951d]
+- Updated dependencies [8317557]
+- Updated dependencies [909b802]
+- Updated dependencies [909b802]
+- Updated dependencies [43d07eb]
+- Updated dependencies [120f830]
+- Updated dependencies [8528602]
+- Updated dependencies [c6de8bb]
+- Updated dependencies [fe2864c]
+- Updated dependencies [db9e13f]
+- Updated dependencies [67c39f5]
+- Updated dependencies [6e7e0e2]
+- Updated dependencies [1db5e7b]
+- Updated dependencies [6e7e0e2]
+- Updated dependencies [8317557]
+- Updated dependencies [09986ae]
+- Updated dependencies [6d38595]
+- Updated dependencies [47d3caa]
+- Updated dependencies [4313cc8]
+- Updated dependencies [3a35f24]
+- Updated dependencies [56ce4a5]
+- Updated dependencies [5ef6475]
+- Updated dependencies [85215c4]
+- Updated dependencies [84d5258]
+- Updated dependencies [50d5538]
+- Updated dependencies [1db5e7b]
+- Updated dependencies [d9ef93a]
+- Updated dependencies [02e925f]
+- Updated dependencies [8317557]
+- Updated dependencies [6e7e0e2]
+- Updated dependencies [e3ca44d]
+- Updated dependencies [e52ab8c]
+- Updated dependencies [fe2864c]
+- Updated dependencies [156f1e9]
+- Updated dependencies [071adff]
+- Updated dependencies [bfac588]
+- Updated dependencies [4d60056]
+- Updated dependencies [857f1f1]
+- Updated dependencies [295ecdf]
+- Updated dependencies [30ac470]
+- Updated dependencies [2bb7316]
+- Updated dependencies [4d2eb44]
+- Updated dependencies [b58f525]
+- Updated dependencies [8317557]
+- Updated dependencies [02e925f]
+- Updated dependencies [02e925f]
+- Updated dependencies [3d6ccb1]
+- Updated dependencies [07c383b]
+- Updated dependencies [7767857]
+- Updated dependencies [8317557]
+- Updated dependencies [b71b8be]
+- Updated dependencies [8528602]
+- Updated dependencies [bad3231]
+- Updated dependencies [84d5258]
+- Updated dependencies [5f8f348]
+- Updated dependencies [b1fd97d]
+- Updated dependencies [55486d0]
+- Updated dependencies [55486d0]
+- Updated dependencies [fe2864c]
+- Updated dependencies [6e7e0e2]
+- Updated dependencies [6e7e0e2]
+- Updated dependencies [c17bc17]
+- Updated dependencies [5bb559d]
+- Updated dependencies [fe2864c]
+- Updated dependencies [c0d2b2f]
+- Updated dependencies [cc0678c]
+- Updated dependencies [773ed05]
+- Updated dependencies [c17bc17]
+- Updated dependencies [8317557]
+  - @bounda-dev/core@0.6.0
+  - @bounda-dev/cli@0.6.0
+  - @bounda-dev/cloudflare@0.6.0
+
 ## 0.5.0
 
 ### Minor Changes
