@@ -4,7 +4,7 @@ import { ConcurrencyError, NotFoundError } from "../../contracts/errors.ts";
 import { type StoredEvent, streamId } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import { RUNTIME_SCHEMA_VERSION } from "../../modules/bounda-events.ts";
-import { unreadOf } from "../aggregate/upcasting.ts";
+import { keepingUnread, unreadOf } from "../aggregate/upcasting.ts";
 import { hidingRetained } from "../personal-data/event-store.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
@@ -77,7 +77,7 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
     const { events, opened = [] } = await (process.restricted === null
       ? hidingRetained(eventStore)
       : eventStore
-    ).load(stream);
+    ).load(keepingUnread(stream));
     const folded = foldProcess({
       initialState: process.initialState,
       deadlineFields: process.deadlineFields,
@@ -94,7 +94,10 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
       ...folded,
       ...(unread === undefined
         ? loadedState(process, folded.state, instanceId)
-        : { state: folded.state, refused: { error: unread.error, unread: true } }),
+        : {
+            state: folded.state,
+            refused: { error: unread.error, unread: { person: carrier?.person ?? null } },
+          }),
       persons: opened,
       [VIEW]: view,
     };

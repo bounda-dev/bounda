@@ -1,4 +1,4 @@
-import type { EventStore, ReadAllArgs } from "../../adapter/storage/event-store.ts";
+import type { EventStore, LoadArgs, ReadAllArgs } from "../../adapter/storage/event-store.ts";
 import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
@@ -12,7 +12,6 @@ import {
 import { fedEnvelopes, redactedFeeds, undeclaredIn } from "../personal-data/older-shapes.ts";
 import { handedOutPayload } from "../personal-data/redaction-targets.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
-import { processOfStream } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { contextOf, readAs } from "./as-stored.ts";
@@ -86,9 +85,21 @@ export interface UnreadOfFunction {
 // mark never outlives the read that made it.
 const unreadEvents = new WeakMap<StoredEvent, Unread>();
 
-// An event `readReadable`, or `load` of a process instance's stream, hands out as stored rather than
-// rejecting: whoever takes it fails on it the way it fails on anything else; anyone else passes by.
+// An event `readReadable`, or a load `keepingUnread`, hands out as stored rather than rejecting:
+// whoever takes it fails on it the way it fails on anything else; anyone else passes by.
 export const unreadOf: UnreadOfFunction = (event) => unreadEvents.get(event);
+
+// Enumerable, so a store that spreads the arguments it passes down keeps it.
+const KEEP_UNREAD: unique symbol = Symbol("bounda.keepUnread");
+
+export interface KeepingUnreadFunction {
+  <Args extends LoadArgs>(args: Args): Args;
+}
+
+// A load whose reader fails on its own what an upcast threw on, as `unreadOf` tells, rather than
+// taking the stream as refused: only the loader of process instances, whose state fails the
+// instance alone. Every other load rejects, so nothing else reads a payload in a shape not its own.
+export const keepingUnread: KeepingUnreadFunction = (args) => ({ ...args, [KEEP_UNREAD]: true });
 
 export interface ReadOrThrowFunction {
   (event: StoredEvent): void;
@@ -338,12 +349,10 @@ const guarded = ({
   };
   return {
     append: (args) => eventStore.append(args),
-    // A process instance whose state its upcast cannot read fails on its own, as one whose state
-    // its schema refuses does, so its stream is loaded whatever the upcast threw.
     load: async (args) => {
       const loaded = await eventStore.load(args);
-      const instance = processOfStream(args.aggregateType) !== null;
-      return { ...loaded, events: await everyReadable(loaded.events, instance) };
+      const keepUnread = Reflect.get(args, KEEP_UNREAD) === true;
+      return { ...loaded, events: await everyReadable(loaded.events, keepUnread) };
     },
     readOne: async (args) => {
       const event = await eventStore.readOne(args);
@@ -396,8 +405,8 @@ const guarded = ({
  * for, rejects every read that meets it with `SchemaAheadError`, or `ConfigurationError` when no
  * Bounda writer recorded its kind; a kind the catalogue held at the start, and a retired type in
  * any version, is read as stored, the latter under its current name. An upcast that throws
- * rejects the read with what it threw, but `readReadable`, and `load` of a process instance's
- * stream, hand the event out as stored, as `unreadOf` tells, unless what it threw met newer code.
+ * rejects the read with what it threw, but `readReadable`, and a load `keepingUnread`, hand the
+ * event out as stored, as `unreadOf` tells, unless what it threw met newer code.
  * Writes pass through untouched, since the pipeline stamps them with the current version.
  */
 export const withUpcasting: WithUpcastingFunction = (args) => guarded({ ...args, current: true });

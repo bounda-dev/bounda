@@ -413,7 +413,11 @@ describe("subjectOf an event on a loaded instance", () => {
 describe("deadlineSubject", () => {
   it("stands a deadline in for the event on the process's own stream", () => {
     expect(
-      deadlineSubject(orderPayment, "o-1", "paymentDeadline", { state: {}, persons: [] }),
+      deadlineSubject(orderPayment, "o-1", "paymentDeadline", {
+        state: {},
+        refused: null,
+        persons: [],
+      }),
     ).toEqual({
       id: "deadline:paymentDeadline",
       type: "bounda.ProcessDeadline",
@@ -428,7 +432,11 @@ describe("deadlineSubject", () => {
 
   it("names the timeout's letter deadline:timeout, which bounda dead-letters list relies on", () => {
     expect(
-      deadlineSubject(orderPayment, "o-1", TIMEOUT_DEADLINE, { state: {}, persons: [] }).id,
+      deadlineSubject(orderPayment, "o-1", TIMEOUT_DEADLINE, {
+        state: {},
+        refused: null,
+        persons: [],
+      }).id,
     ).toBe("deadline:timeout");
   });
 });

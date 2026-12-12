@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createStagedEventStore } from "../../adapter/staged-event-store.ts";
 import type { EventStore, PendingEvent } from "../../adapter/storage/event-store.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
@@ -22,7 +23,13 @@ import { choosePorts, defaultPorts, orderAggregateEntry } from "../test-support.
 import { contextOf, storedTypeOf } from "./as-stored.ts";
 import { buildAggregates } from "./build-aggregates.ts";
 import { storedTypesOf } from "./stored-types.ts";
-import { upcastPayload, withReadGuard, withUpcasting } from "./upcasting.ts";
+import {
+  keepingUnread,
+  unreadOf,
+  upcastPayload,
+  withReadGuard,
+  withUpcasting,
+} from "./upcasting.ts";
 
 interface PlacedV1 {
   readonly total: number;
@@ -835,6 +842,45 @@ describe("the state a process's lifecycle event carries", () => {
         known: 1,
         schemaVersion: 2,
       });
+    }
+  });
+
+  it("rejects a state its upcast throws on with what it threw, to every load but one keepingUnread, which hands it out as stored and marked, through a unit's staged store too", async () => {
+    const unreadable = new Error("the upcast cannot read this state");
+    const throwing = buildAggregates({
+      registry: {
+        ...registry,
+        aggregates: {
+          order: {
+            ...registry.aggregates.order,
+            processes: {
+              payment: process([
+                () => {
+                  throw unreadable;
+                },
+                (state: StateV2): StateV3 => ({ ...state, currency: "EUR" }),
+              ]),
+            },
+          },
+        },
+      } as unknown as Registry,
+      ports: choosePorts(registry, config),
+    });
+    const raw = await appended([
+      lifecycle("ProcessStarted", 1, 1, { state: { amount: 5 }, eventId: "e-1" }),
+    ]);
+    const store = withUpcasting({
+      eventStore: raw,
+      aggregates: throwing,
+      stored: storedTypesOf([]),
+    });
+    const stream = { aggregateType: PAYMENT, aggregateId: "o-1" };
+
+    await expect(store.load(stream)).rejects.toBe(unreadable);
+    for (const reader of [store, createStagedEventStore(store)]) {
+      const [event] = (await reader.load(keepingUnread(stream))).events;
+      expect(event?.payload).toEqual({ state: { amount: 5 }, eventId: "e-1" });
+      expect(unreadOf(event as StoredEvent)).toEqual({ error: unreadable });
     }
   });
 

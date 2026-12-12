@@ -180,7 +180,10 @@ A database written before the catalogue has it filled from its events when it mi
     past it.
   - A policy or a process that takes it retries it and dead-letters it as when its handler
     throws, and carries on with its other events. An instance whose state cannot be read fails
-    its next step so, and parks what comes for it after; the other instances carry on.
+    its next step so, and parks what comes for it after; the other instances carry on. Its letter
+    is sealed under whom the state was stored naming, or under the instance when that was nobody
+    and the state's marks now mark personal data. Nothing else reads such a state: an export
+    that meets it rejects with what the upcaster threw.
   - An event a process finds its instance by reading, through `correlate` or the id field, cannot
     tell it which instance to fail: the processes stop before it, as a projection does, until
     code whose upcaster reads it runs, and then take it in order.
