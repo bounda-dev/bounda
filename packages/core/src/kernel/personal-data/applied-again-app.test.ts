@@ -76,6 +76,7 @@ const start = async (
   ledger: ForgetLedgerSource | null,
   logger: Logger = silentLogger,
   now: Date = START,
+  formerForgetLedgers: readonly ForgetLedgerSource[] = [],
 ) => {
   starts += 1;
   const app = await createApp({
@@ -83,7 +84,10 @@ const start = async (
     config: {
       storage,
       runtime: {
-        personalData: ledger === null ? {} : { forgetLedger: { store: ledger } },
+        personalData: {
+          ...(ledger === null ? {} : { forgetLedger: { store: ledger } }),
+          ...(formerForgetLedgers.length === 0 ? {} : { formerForgetLedgers }),
+        },
       },
     },
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
@@ -985,4 +989,90 @@ describe("applying a forget ledger's entries again by hand", () => {
       });
     }
   });
+});
+
+describe("a restriction applied by hand after a lift announced, on a copy restored from before both", () => {
+  const at = (hours: number): Date => new Date(START.getTime() + hours * 3_600_000);
+
+  // The copy is taken with the person restricted as a whole. On the database that goes on, a lift of
+  // that restriction is announced, the ledger moves to another store, and a restriction of a
+  // category on the same ground, whose commit never happened, is applied by hand, calling the lift
+  // off. The copy is restored then.
+  it.each([
+    ["alone, the database lost before the stream copied its commit", true, ["e-r"]],
+    ["before the stream's copy of its commit", false, ["e-r", "e-r"]],
+  ])(
+    "keeps the person restricted as a whole once the lift's time comes, its record read %s",
+    async (_, lost, inForceHolds) => {
+      const copy = memory();
+      const live = memory();
+      const former = memory();
+      const inForce = memory();
+      const taken = await start(copy, former, silentLogger, at(0));
+      await taken.register("c-1");
+      await taken.app.restrict("c-1", { ground: "legal-claims" });
+      await taken.app.runUntilIdle();
+      await taken.app.stop();
+      const announcing = await start(live, former, silentLogger, at(1));
+      await announcing.app.unrestrict("c-1", { ground: "legal-claims", notice: "7d" });
+      await announcing.app.runUntilIdle();
+      await announcing.app.stop();
+      // A store that does not take the stream's copy of the commit as it returns, which the outbox
+      // appends later, unless the database is lost first.
+      let refused = false;
+      const refusing = defineForgetLedger(async ({ tenant }) => {
+        const inner = await inForce.createForgetLedger({ tenant });
+        return {
+          ...inner,
+          append: async (entries) => {
+            const copied = entries.some(
+              ({ eventId, appliedAgain }) => eventId === "e-r" && appliedAgain === undefined,
+            );
+            if (copied && (lost || !refused)) {
+              refused = true;
+              throw new Error("the store did not answer");
+            }
+            await inner.append(entries);
+          },
+        };
+      });
+      const moved = await start(live, refusing, silentLogger, at(3), [former]);
+      const asked: ForgetLedgerEntry = {
+        ...forgetting("c-1", "e-r", at(2)),
+        restriction: {
+          type: PROCESSING_RESTRICTED_EVENT,
+          payload: {
+            personId: "c-1",
+            ground: "legal-claims",
+            categories: ["default"],
+            callsOff: [],
+            restrictions: [],
+          },
+        },
+        committed: false,
+      };
+      expect(await moved.app.applyAgain([asked])).toEqual([
+        { personId: "c-1", eventId: "e-r", kind: "restriction", outcome: "applied" },
+      ]);
+      expect(await moved.eventOf("e-r")).toMatchObject({
+        payload: { callsOff: [expect.any(String)] },
+      });
+      await moved.app.runUntilIdle();
+      await moved.app.stop();
+      expect(
+        (await (await ledgerOf(inForce)).read({ limit: 10 })).map(
+          ({ eventId, appliedAgain }) => appliedAgain?.eventId ?? eventId,
+        ),
+      ).toEqual(inForceHolds);
+
+      await (await start(copy, inForce, silentLogger, at(4), [former])).app.stop();
+      const due = await start(copy, inForce, silentLogger, at(1 + 7 * 24 + 1), [former]);
+      await due.app.runUntilIdle();
+      const { persons } = await copy.createStorage();
+      expect((await persons.restrictions("c-1")).map(({ category }) => category).sort()).toEqual([
+        "default",
+        null,
+      ]);
+    },
+  );
 });

@@ -30,7 +30,12 @@ import { buildPersonalCategories, type PersonalCategories } from "./categories.t
 import { boundForgetLedger } from "./forget-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
 import { createForgetIntentions } from "./intention.ts";
-import { type Landing, landedRowIn, landedRowOf } from "./landing.ts";
+import {
+  landingLedger as formerLanding,
+  type Landing,
+  landedRowIn,
+  landedRowOf,
+} from "./landing.ts";
 import {
   createForgetLedgerReconciliation,
   FORGET_LEDGER_ATTEMPTS,
@@ -44,6 +49,7 @@ import {
   NEVER_DUE,
 } from "./reconciliation.ts";
 import { withdrawalOf } from "./redaction-withdrawal.ts";
+import { type LiftRestrictionPayload, liftAnnounced, restrictAgain } from "./restriction.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 // Each error line as its message, marked when it carries no error.
@@ -3149,6 +3155,170 @@ describe("the reconciliation of changes of restrictions", () => {
     await expect(reconciliation.drain(NOW)).rejects.toEqual(new CategoryAheadError("marketing"));
     expect(await storage.eventStore.lastPosition()).toBe(0);
     expect(await storage.personalKeys.recordedCategories()).toEqual([]);
+  });
+});
+
+describe("a restriction applied by hand whose lift announced a former store holds", () => {
+  const ago = (hours: number): string => new Date(NOW.getTime() - hours * 3_600_000).toISOString();
+  const LIFTS_AT = new Date(NOW.getTime() + 86_400_000).toISOString();
+  const of = (eventId: string, forgottenAt: string) => ({
+    personId: "p",
+    eventId,
+    forgottenAt,
+    categories: null,
+    reason: "requested" as const,
+  });
+  // What the restored copy holds: a restriction of the person as a whole.
+  const r0 = {
+    ...of("r0", ago(4)),
+    restriction: written({
+      type: "ProcessingRestricted",
+      payload: {
+        personId: "p",
+        ground: "legal-claims",
+        categories: null,
+        callsOff: [],
+        restrictions: [{ ground: "legal-claims", categories: null, since: ago(4) }],
+      },
+    }),
+  };
+  // A: r0's lift announced after the copy was taken, which only a former store holds.
+  const announced: ForgetLedgerEntry = {
+    ...of("a", ago(3)),
+    restriction: written({
+      type: "ProcessingRestrictionLiftAnnounced",
+      payload: {
+        personId: "p",
+        grounds: ["legal-claims"],
+        categories: null,
+        liftsAt: LIFTS_AT,
+        lifts: [{ by: "r0", ground: "legal-claims", category: null }],
+        replaces: [],
+      },
+    }),
+  };
+  // R as asked, after A: its commit called A off.
+  const asked = {
+    type: "ProcessingRestricted",
+    payload: {
+      personId: "p",
+      ground: "legal-claims",
+      categories: ["default"],
+      callsOff: [],
+      restrictions: [
+        { ground: "legal-claims", categories: null, since: ago(4) },
+        { ground: "legal-claims", categories: ["default"], since: ago(2) },
+      ],
+    },
+  };
+  const intention: ForgetLedgerEntry = {
+    ...of("r", ago(2)),
+    restriction: written(asked),
+    committed: false,
+  };
+  // The record of R's application by hand.
+  const record: ForgetLedgerEntry = {
+    ...of("rec-r", ago(1)),
+    restriction: written(asked),
+    appliedAgain: { eventId: "r", forgottenAt: ago(2) },
+  };
+  // The stream's copy of R's commit.
+  const copied: ForgetLedgerEntry = {
+    ...of("r", ago(2)),
+    restriction: written({ ...asked, payload: { ...asked.payload, callsOff: ["a"] } }),
+  };
+
+  // A pass over a copy restored with r0 alone, `inForce` in the store in force and A in a former
+  // one, the latest restore counted at `covered`.
+  const reconciled = async (inForce: readonly ForgetLedgerEntry[], covered = 0) => {
+    const clock = createFixedClock(NOW);
+    const ids = createSequentialIdGenerator();
+    const storage = await memory().createStorage();
+    await restrictAgain({
+      storage,
+      ids,
+      clock,
+      concurrencyRetries: 3,
+      entry: r0,
+      portOf: (port) => port,
+    });
+    const ledger = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
+    for (const each of inForce) await ledger.append([each]);
+    const former = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
+    await former.append([announced]);
+    await storage.checkpointStore.set(RESTORE_COVERED, covered);
+    const reconciliation = createForgetLedgerReconciliation({
+      ledger,
+      formers: async () => ({
+        ledgers: [
+          {
+            ledger: former,
+            landing: formerLanding({
+              ledger: former,
+              checkpoints: () => storage.checkpointStore,
+              clock,
+            }).landing,
+          },
+        ],
+        failure: null,
+      }),
+      recipients: NO_RECIPIENTS,
+      intentions: withoutLedger({ ids, clock }),
+      retentionDue: NEVER_DUE,
+      storage,
+      ids,
+      clock,
+      logger: silentLogger,
+      concurrencyRetries: 3,
+      categories: NO_CATEGORIES,
+      batchSize: 10,
+      reconcileEveryMs: EVERY,
+      keepForMs: null,
+    });
+    await reconciliation.reconcile(NOW);
+    return { storage, ids, clock, reconciliation };
+  };
+
+  // The person's restrictions after that pass, and every lift it scheduled, at its time.
+  const standingAfterLifts = async (inForce: readonly ForgetLedgerEntry[]): Promise<string[]> => {
+    const { storage, ids, clock } = await reconciled(inForce);
+    clock.set(new Date(LIFTS_AT));
+    for (const lift of await storage.scheduler.list()) {
+      await liftAnnounced({
+        storage,
+        ids,
+        clock,
+        logger: silentLogger,
+        concurrencyRetries: 3,
+        intentions: { asked: async () => [] },
+        portOf: (port) => port,
+        personId: "p",
+        payload: lift.command.payload as LiftRestrictionPayload,
+        context: { correlationId: "lift", causationId: "a", depth: 0 },
+      });
+    }
+    return (await storage.persons.restrictions("p")).map(({ by }) => by).sort();
+  };
+
+  for (const [after, inForce] of [
+    ["the record of its application by hand", [record]],
+    ["that record, then the stream's copy of its commit", [record, copied]],
+    ["its intention", [intention]],
+    ["the stream's copy of its commit, then the record", [copied, record]],
+  ] as const) {
+    it(`keeps restricted what the lift it called off would lift, read after ${after}`, async () => {
+      expect(await standingAfterLifts(inForce)).toEqual(["r", "r0"]);
+    });
+  }
+
+  it("tells as undone the record written since the latest restore counted, though the stream's copy read after it commits what it applied", async () => {
+    for (const [covered, undone] of [
+      [ago(1.5), 1],
+      [ago(0.5), 0],
+    ] as const) {
+      const { reconciliation } = await reconciled([record, copied], Date.parse(covered));
+      expect(reconciliation.undone()).toBe(undone);
+    }
   });
 });
 

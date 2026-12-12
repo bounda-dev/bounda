@@ -31,20 +31,26 @@ export const appliedEntryOf: AppliedEntryOfFunction = (entry) => {
   };
 };
 
+export interface ReadCommittedFunction {
+  (entry: ForgetLedgerEntry): boolean;
+}
+
+// Whether the ledger read committed what the entry records, so the entry holds it as its commit
+// made it: the entry itself once the stream copied that commit, and one standing for it only when
+// it names it read so. Any other holds it as it was asked, however it committed since: one standing
+// for another commits as its record, with the payload as asked.
+export const readCommitted: ReadCommittedFunction = ({ appliedAgain, committed }) =>
+  appliedAgain === undefined ? committed !== false : appliedAgain.committed === true;
+
 export interface EntryAgainFunction {
   (entry: ForgetLedgerEntry, at: ForgetLedgerPosition): ForgetLedgerEntry;
 }
 
 // The entry under the id and time given, naming in `appliedAgain` the entry under which the
 // database holds what it records, as `appliedEntryOf` gives it, and whether the ledger read it
-// committed: one standing for another passes on only what it names of that one, since its own
-// commit is its record's, made with the payload as asked.
+// committed, as `readCommitted` says.
 export const entryAgain: EntryAgainFunction = (entry, { eventId, forgottenAt }) => {
   const { committed: _, reached: __, ...applied } = appliedEntryOf(entry);
-  const read =
-    entry.appliedAgain === undefined
-      ? entry.committed !== false
-      : entry.appliedAgain.committed === true;
   return {
     ...applied,
     eventId,
@@ -52,7 +58,7 @@ export const entryAgain: EntryAgainFunction = (entry, { eventId, forgottenAt }) 
     appliedAgain: {
       eventId: applied.eventId,
       forgottenAt: applied.forgottenAt,
-      ...(read ? { committed: true } : {}),
+      ...(readCommitted(entry) ? { committed: true } : {}),
     },
   };
 };

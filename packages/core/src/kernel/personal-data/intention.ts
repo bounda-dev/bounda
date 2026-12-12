@@ -24,7 +24,7 @@ import {
   PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
 } from "../../modules/bounda-events.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
-import { appliedEntryOf } from "./applied-record.ts";
+import { appliedEntryOf, readCommitted } from "./applied-record.ts";
 import type { ForgetScope } from "./forget.ts";
 import type { BoundedForgetLedger } from "./forget-ledger.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
@@ -145,14 +145,22 @@ const commitsBeforeLift = (entry: ForgetLedgerEntry): entry is ChangeBeforeLift 
   (entry.restriction?.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT &&
     entry.committed !== false);
 
-// When a lift commits the change among those it commits first. A restriction calls off the lifts
-// announced it finds standing: one read committed, by its own entry or by one standing for it that
-// `says` so, names those it called off, and commits before the lifts announced so it calls off no
-// other. One asked alone, or known by an entry that does not say, commits after them, as at the end
-// of a reconciliation's pass: its commit may have called off any of them.
-const turnOf = ({ committed, restriction }: ChangeBeforeLift, says: boolean): number => {
-  if (restriction.type !== PROCESSING_RESTRICTED_EVENT) return 1;
-  return says && committed !== false ? 0 : 2;
+export interface CommitsAfterLiftsFunction {
+  (read: ForgetLedgerEntry): boolean;
+}
+
+// Whether the entry, as read, records a restriction that commits again after the lifts announced
+// the database lacks. A restriction calls off the lifts announced it finds standing: one the ledger
+// read committed, as `readCommitted` says, names those it called off, and commits before them so
+// it calls off no other. One asked alone, or known by an entry standing for it that does not say,
+// commits after them: its commit may have called off any of them.
+export const commitsAfterLifts: CommitsAfterLiftsFunction = (read) =>
+  read.restriction?.type === PROCESSING_RESTRICTED_EVENT && !readCommitted(read);
+
+// When a lift commits the change the entry read records among those it commits first.
+const turnOf = (read: ForgetLedgerEntry): number => {
+  if (read.restriction?.type !== PROCESSING_RESTRICTED_EVENT) return 1;
+  return commitsAfterLifts(read) ? 2 : 0;
 };
 
 // What the ledger keeps a forgetting asked for: the categories of the keys in force it names by
@@ -277,10 +285,8 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
             if (!commitsBeforeLift(entry)) continue;
             // The entry itself over one standing for it: it says whether its commit was read, and
             // what that named, which one standing for it says only when it names it read committed.
-            const own = read.appliedAgain === undefined;
-            if (own || !asked.has(entry.eventId)) {
-              const says = own || read.appliedAgain?.committed === true;
-              asked.set(entry.eventId, { change: entry, turn: turnOf(entry, says) });
+            if (read.appliedAgain === undefined || !asked.has(entry.eventId)) {
+              asked.set(entry.eventId, { change: entry, turn: turnOf(read) });
             }
           }
           if (page.length < ASKED_PAGE) break;
