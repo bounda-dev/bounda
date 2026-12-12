@@ -1,5 +1,81 @@
 # @bounda-dev/sqlite
 
+## 0.6.0
+
+### Minor Changes
+
+- 84d5258: The store keeps a catalogue of the kinds of event it holds, `bounda_event_types` (aggregate type, type and schema version), which every append records in its own transaction and a storage migration fills from the events already there. An app checks it at start and refuses, with a `ConfigurationError` naming each, a store holding an event newer code wrote: a schema version past the one its module reads, or an event of the runtime's own a newer Bounda wrote. An event newer code writes while the app runs is refused by every read with the new transient `SchemaAheadError` (`SCHEMA_AHEAD`), naming the event and the version this code reads, and never read in a shape it was not written in: a command on its stream fails with it, which `@bounda-dev/react-router` and `@bounda-dev/cloudflare` answer with 503; a policy, process, recipient notice or scheduled command tries again every `dispatcher.backoff.baseDelay`, spending none of its attempts, and is never dead-lettered, whatever its retry says; each subscriber stops right before the event on its own, its lag naming it; a rebuild pauses, to go on once that code runs; `app.exportPersonalData`, a redaction, a restriction and `bounda forgotten` refuse it. An event of a kind no module reads that the catalogue held at start is read as stored, as before; one no Bounda writer recorded fails with a `ConfigurationError`. `EventStore` gains `types()`, which an adapter of your own implements, as `InboxLedger` gains `release()`, which settles a claim as failed and takes back the attempt it counted; `EventStore.reseal` takes, for each event, `from`, what the caller read it as, writes the event only while it still holds that, and resolves to the positions it left, so the backfill of personal data written before its marks never writes back an event another instance wrote again while it read it, in a newer shape or sealed, and reads it again on its next pass; inspection lists the catalogue as the `eventTypes` store. `RUNTIME_SCHEMA_VERSION` and `SCHEDULED_COMMAND_FAILED_EVENT` are exported, and an event named `ScheduledCommandFailed` is refused by validation and by `bounda generate`, since the catalogue could not tell it from the runtime's. A `SchemaAheadError` thrown inside a Durable Object reaches the Worker as itself, with every field. Deploy a change to an event's schema by rolling forward: an instance running the older code waits for the newer one instead of misreading what it wrote.
+- 6e7e0e2: A tenant's freezes and unfreezes hold across instances: in any interleaving of `freezeTenant` and `unfreezeTenant` on any number of instances, as `bounda freeze-tenant` beside an admin route or a call tried again on another node, and whatever stops or stalls between two of their steps, the database's fence is never raised while the forget ledger's is open. Before, a freeze whose drain rejected could lower the ledger's fence after another instance froze the database, and an unfreeze beside a freeze could end with the database frozen and the ledger open, both callers told they succeeded. Each now sets both fences by a compare-and-set, under a token of its own: a freeze raises the database's fence only over the one it read before it raised the ledger's, and a freeze or an unfreeze lowers the ledger's fence only from the one it read before it set the database's open, reading both again when another call changed one meanwhile. The tenant key record follows them: a freeze writes it frozen only while it stands as the freeze read it before the database's fence, and an unfreeze lifts it before it opens the database's fence and again after, going round again when a freeze froze the database in between, so an unfreeze beside a freeze no longer leaves the record frozen for the keeper to freeze the tenant again. A freeze that resolves leaves both frozen and the record frozen, and an unfreeze both open and the record lifted, unless a later call changed them; a call that stops between two steps leaves at most a freeze cut short, which the next one finishes, or the record behind the database's fence, which the next call, or the keeper of a freeze the record holds, settles. `unfreezeTenant` runs one at a time with `freezeTenant` on an instance, and the keeper of a freeze the tenant key record holds raises the ledger's fence before a database's it finds open.
+  
+  `TenantFenceStore.set` takes `{ expected }` (`TenantFenceSetOptions`): it sets the fence asked for only while the fence stands as expected, compared and set in one atomic step, and `TenantFence` carries the `token` the set that wrote it gave. Every adapter's database and forget ledger implement it, and `nextFence(current, asked, { expected })` says what such a set leaves; an adapter of your own adds it, and `tenantFenceContract` and `forgetLedgerContract` check it. The fence's tables, `<prefix>tenant_fence` and `<prefix>forget_ledger_fence`, take a nullable `token` column in the sixth version of the checkpoints' scope and the sixteenth of the forget ledger's (`tenantFenceTokenStatement`), and an open fence set under a token is a row too. A read model's fence follows the database's: each freeze, unfreeze or lowering sets it to the fence it gave the database, by the same compare-and-set, only while the database still holds that fence.
+
+### Patch Changes
+
+- Updated dependencies [d8faacf]
+- Updated dependencies [7a44a09]
+- Updated dependencies [e75c592]
+- Updated dependencies [b10951d]
+- Updated dependencies [8317557]
+- Updated dependencies [909b802]
+- Updated dependencies [fe2864c]
+- Updated dependencies [db9e13f]
+- Updated dependencies [67c39f5]
+- Updated dependencies [6e7e0e2]
+- Updated dependencies [6e7e0e2]
+- Updated dependencies [09986ae]
+- Updated dependencies [6d38595]
+- Updated dependencies [47d3caa]
+- Updated dependencies [4313cc8]
+- Updated dependencies [3a35f24]
+- Updated dependencies [56ce4a5]
+- Updated dependencies [5ef6475]
+- Updated dependencies [85215c4]
+- Updated dependencies [84d5258]
+- Updated dependencies [50d5538]
+- Updated dependencies [1db5e7b]
+- Updated dependencies [d9ef93a]
+- Updated dependencies [02e925f]
+- Updated dependencies [8317557]
+- Updated dependencies [6e7e0e2]
+- Updated dependencies [e3ca44d]
+- Updated dependencies [e52ab8c]
+- Updated dependencies [fe2864c]
+- Updated dependencies [156f1e9]
+- Updated dependencies [071adff]
+- Updated dependencies [bfac588]
+- Updated dependencies [4d60056]
+- Updated dependencies [857f1f1]
+- Updated dependencies [295ecdf]
+- Updated dependencies [30ac470]
+- Updated dependencies [2bb7316]
+- Updated dependencies [4d2eb44]
+- Updated dependencies [b58f525]
+- Updated dependencies [8317557]
+- Updated dependencies [02e925f]
+- Updated dependencies [02e925f]
+- Updated dependencies [3d6ccb1]
+- Updated dependencies [07c383b]
+- Updated dependencies [7767857]
+- Updated dependencies [8317557]
+- Updated dependencies [b71b8be]
+- Updated dependencies [8528602]
+- Updated dependencies [bad3231]
+- Updated dependencies [84d5258]
+- Updated dependencies [5f8f348]
+- Updated dependencies [b1fd97d]
+- Updated dependencies [55486d0]
+- Updated dependencies [fe2864c]
+- Updated dependencies [6e7e0e2]
+- Updated dependencies [6e7e0e2]
+- Updated dependencies [c17bc17]
+- Updated dependencies [5bb559d]
+- Updated dependencies [fe2864c]
+- Updated dependencies [c0d2b2f]
+- Updated dependencies [cc0678c]
+- Updated dependencies [773ed05]
+- Updated dependencies [8317557]
+  - @bounda-dev/core@0.6.0
+
 ## 0.5.0
 
 ### Patch Changes
