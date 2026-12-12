@@ -130,8 +130,26 @@ const registry = stamped({
             }),
           evolve: same,
         },
+        // Its first version called `mail` `email` and `city` `place`, which some records lack.
+        memberMoved: {
+          payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+            z.object({
+              mail: personal(z.string()),
+              city: notPersonal(z.string()),
+              memberId: notPersonal(z.string()).optional(),
+            }),
+          evolve: same,
+        },
       },
       upcasts: {
+        memberMoved: {
+          upcasts: [
+            ({ email, place, ...rest }: { readonly email?: string; readonly place?: string }) => {
+              if (typeof place !== "string") throw new Error("No place to lift");
+              return { ...rest, mail: email, city: place };
+            },
+          ],
+        },
         noteLeft: {
           upcasts: [
             ({ who, tel, ...rest }: { readonly who?: string; readonly tel?: string }) => ({
@@ -711,6 +729,29 @@ describe("captureStoredSamples, before the backfill seals a record under today's
       payload: { note: "hi", who: member?.aggregateId, tel: null },
     });
     expect(readable(samples)).toEqual([]);
+  });
+
+  it("leaves out every value but the ids of whom it names of one its upcasts throw on, where its type marks a field", async () => {
+    const other = "bo@example.com";
+    const moved = (payload: object): SeededEvent => ({
+      aggregateType: "member",
+      aggregateId: person,
+      type: "MemberMoved",
+      payload,
+    });
+    const samples = await captured([
+      moved({ email: mail, place: "Bilbao" }),
+      moved({ email: other, memberId: person }),
+    ]);
+    expect(JSON.stringify(samples)).not.toContain(mail);
+    expect(JSON.stringify(samples)).not.toContain(other);
+    expect(JSON.stringify(samples)).not.toContain(person);
+    const [read, unread] = samples.events;
+    expect(read?.payload).toEqual({ email: null, place: "Bilbao" });
+    expect(unread?.payload).toEqual({ email: null, memberId: read?.aggregateId });
+    expect(readable(samples)).toMatchObject([
+      { kind: "event", type: "MemberMoved", schemaVersion: 1, index: 1, reason: "upcast" },
+    ]);
   });
 
   it("leaves out what a process state holds in fields marked since, in its stored shape and in its current one", async () => {

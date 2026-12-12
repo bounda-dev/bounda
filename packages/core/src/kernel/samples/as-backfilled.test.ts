@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { testSealedValue } from "../../adapter/testing/fixtures.ts";
 import type { PersonalMarks } from "../personal-data/marks.ts";
 import { olderShapeThrough } from "../personal-data/older-shapes.ts";
+import { statePersonOf } from "../personal-data/process-state.ts";
 import { asBackfilled } from "./as-backfilled.ts";
 
 type Upcast = (payload: Record<string, unknown>) => unknown;
@@ -75,30 +76,67 @@ describe("asBackfilled", () => {
     ).toEqual({ held: { note: "hi", who: "p-1", tel: sealed, extra: null }, persons: ["p-1"] });
   });
 
-  it("reads only by name one its upcasts throw on, naming whom its stored shape names", () => {
+  it("reads as null every value of one its upcasts throw on but the ids of whom its stored shape names", () => {
     const throwing = through(() => {
       throw new Error("No contact to lift");
     });
+    const held = { contact: "p-1", owner: "p-1", tel: "+34600", phone: "+34611", seats: 3 };
+    expect(asBackfilled({ held, marks, shape: throwing, personIn })).toEqual({
+      held: { contact: "p-1", owner: "p-1", tel: null, phone: null, seats: null },
+      persons: ["p-1"],
+    });
     expect(
-      asBackfilled({
-        held: { contact: "p-1", tel: "+34600", phone: "+34611" },
-        marks,
-        shape: throwing,
-        personIn,
-      }),
-    ).toEqual({ held: { contact: "p-1", tel: "+34600", phone: null }, persons: ["p-1"] });
+      asBackfilled({ held: { tel: "+34600" }, marks, shape: throwing, personIn }).held,
+    ).toEqual({ tel: null });
   });
 
-  it("names whom the current shape names where the upcasts read a sealed value but not its null", () => {
+  it("names the instance of a state its upcasts throw on while any field holds a value", () => {
+    const throwing = through(() => {
+      throw new Error("No phone to lift");
+    });
+    const byInstance = (fields: Readonly<Record<string, unknown>>, of: PersonalMarks) =>
+      statePersonOf({ marks: of, state: fields, instanceId: "p-1" });
+    const instance = { ...marks, person: null };
+    expect(
+      asBackfilled({
+        held: { tel: "+34600" },
+        marks: instance,
+        shape: throwing,
+        personIn: byInstance,
+      }),
+    ).toEqual({ held: { tel: null }, persons: ["p-1"] });
+    expect(
+      asBackfilled({ held: { tel: null }, marks: instance, shape: throwing, personIn: byInstance })
+        .persons,
+    ).toEqual([]);
+  });
+
+  it("keeps as stored one its upcasts throw on where its marks mark no field", () => {
+    const throwing = through(() => {
+      throw new Error("No contact to lift");
+    });
+    const held = { contact: "p-1", tel: "+34600" };
+    expect(
+      asBackfilled({ held, marks: { ...marks, fields: [] }, shape: throwing, personIn }),
+    ).toEqual({ held, persons: ["p-1"] });
+  });
+
+  it("reads through sealed values unopened where the upcasts cannot read them null", () => {
     const sealed = testSealedValue("p-2", "1");
-    const sized = through(({ who, note, ...rest }) => ({
+    const sized = through(({ who, note, tel, ...rest }) => ({
       ...rest,
       contact: who,
+      phone: tel,
       size: (note as { readonly length?: number }).length ?? 0,
     }));
     expect(
-      asBackfilled({ held: { who: "p-1", note: sealed }, marks, shape: sized, personIn }).persons,
-    ).toEqual(["p-1"]);
+      asBackfilled({
+        held: { who: "p-1", note: sealed, tel: "+34600" },
+        marks,
+        shape: sized,
+        personIn,
+      }),
+    ).toEqual({ held: { who: "p-1", note: sealed, tel: null }, persons: ["p-1"] });
   });
 
   it("leaves a record its marks do not reach as it is, naming nobody", () => {

@@ -928,8 +928,12 @@ The file is meant to be committed, so capture removes what it can tell is person
   forgotten: a sealed one, and one still in the clear because it was written before its field was
   marked and the [backfill](/guides/personal-data/#marking-a-field-later) has not sealed it yet,
   whether in a field of that name or, in a record stored in an older shape, in one its upcasters
-  carry into a personal field, which the check then hands them as `null`. A field you mark leaves
-  the file from the next capture, without waiting for the backfill.
+  carry into a personal field, which the check then hands them as `null`. A record stored in an
+  older shape that its upcasters cannot bring to the current one, where its type marks a field,
+  comes out with every value `null` but the ids of the persons it names, since nothing tells which
+  of them a personal field takes; the check reports the upcaster that throws on it, unless it reads
+  those `null`s. A field you mark leaves the file from the next capture, without waiting for the
+  backfill.
 - Every value exactly equal to an id of a person the record names (the event's `person`; whom
   today's marks name by its `person` field or its aggregate id, in the shape it is stored in or the
   one its upcasters bring it to; for a scheduled command, also whoever its sealed fields belong to)
