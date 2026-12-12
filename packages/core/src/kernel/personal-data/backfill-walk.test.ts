@@ -1,5 +1,6 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { PendingEvent } from "../../adapter/storage/event-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { SchemaAheadError } from "../../contracts/errors.ts";
@@ -21,6 +22,7 @@ import {
   createBackfillLease,
   createPersonalDataBackfill,
   othersRunningIn,
+  type PersonalDataBackfillStatus,
 } from "./backfill.ts";
 import { seal } from "./crypto.ts";
 import { HOLD_MS } from "./hold.ts";
@@ -87,6 +89,31 @@ const aggregates = {
   categories: new Set(["default"]),
   retiredAggregates: [],
 } as unknown as AggregatesRuntime;
+
+// `aggregates`, but the upcasts of `ContactAdded` throw on the contacts `unread` names.
+const throwingOn = (...unread: readonly string[]): AggregatesRuntime => {
+  const contact = aggregates.byName.contact as AggregatesRuntime["byName"][string];
+  return {
+    ...aggregates,
+    byName: {
+      ...aggregates.byName,
+      contact: {
+        ...contact,
+        eventsByType: {
+          ContactAdded: {
+            ...contact.eventsByType.ContactAdded,
+            upcasts: [
+              (payload: { mail?: string }, { aggregateId }: { aggregateId: string }) => {
+                if (unread.includes(aggregateId)) throw new Error(`cannot read ${aggregateId}`);
+                return { email: payload.mail };
+              },
+            ],
+          },
+        },
+      },
+    },
+  } as unknown as AggregatesRuntime;
+};
 
 const processes: Pick<ProcessesRuntime, "byName" | "all"> = { byName: {}, all: [] };
 
@@ -1945,29 +1972,7 @@ describe("the backfill's walk beside an instance on other marks", () => {
 
 describe("the backfill's walk past an event its upcasts throw on", () => {
   // `aggregates`, but the upcasts of `ContactAdded` throw on the contact c-1 unless they `read` it.
-  const upcasting = (read: boolean): AggregatesRuntime => {
-    const contact = aggregates.byName.contact as AggregatesRuntime["byName"][string];
-    return {
-      ...aggregates,
-      byName: {
-        ...aggregates.byName,
-        contact: {
-          ...contact,
-          eventsByType: {
-            ContactAdded: {
-              ...contact.eventsByType.ContactAdded,
-              upcasts: [
-                (payload: { mail?: string }, { aggregateId }: { aggregateId: string }) => {
-                  if (!read && aggregateId === "c-1") throw new Error("cannot read c-1");
-                  return { email: payload.mail };
-                },
-              ],
-            },
-          },
-        },
-      },
-    } as unknown as AggregatesRuntime;
-  };
+  const upcasting = (read: boolean): AggregatesRuntime => (read ? throwingOn() : throwingOn("c-1"));
 
   // The store, telling where each read of the walk started.
   const watched = (storage: Storage) => {
@@ -2138,5 +2143,507 @@ describe("the backfill's walk past an event its upcasts throw on", () => {
     await one.backfill.sweep(one.clock.now());
     expect(first.after).toEqual([0, 0]);
     expect(await rows(storage)).toMatchObject({ "m1:position": 2, "m1:rewrite": 1 });
+  });
+});
+
+describe.each([
+  ["memory", () => memory()],
+  ["SQLite (node:sqlite)", () => createNodeSqliteAdapter().adapter],
+] as const)("the backfill's walk back to what it noted, on %s", (_name, adapterOf) => {
+  const added = (id: string): PendingEvent => pending("contact", id, "ContactAdded", { mail: id });
+
+  const stored = async (...events: readonly PendingEvent[]): Promise<Storage> => {
+    const storage = await adapterOf().createStorage();
+    await append(storage, ...events);
+    return storage;
+  };
+
+  const versions = async (storage: Storage) =>
+    (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 })).map(
+      ({ metadata }) => metadata.schemaVersion,
+    );
+
+  // Enough sweeps for a walk of a few batches to rest at the head.
+  const sweeps = async ({ backfill, clock }: ReturnType<typeof walker>): Promise<void> => {
+    for (let sweep = 0; sweep < 10; sweep += 1) await backfill.sweep(clock.now());
+  };
+
+  // The first walk: c-1 left and noted, and whatever else its upcasts throw on left.
+  const noted = async (storage: Storage, ...unread: readonly string[]): Promise<void> => {
+    const first = walker({ storage, code: throwingOn("c-1", ...unread) });
+    await first.backfill.sweep(first.clock.now());
+    expect(await rows(storage)).toMatchObject({ "m1:rewrite": 1 });
+    await first.backfill.release();
+  };
+
+  interface Seen {
+    readonly at: string;
+    readonly position: number;
+    readonly caughtUp: boolean;
+  }
+
+  const caughtUp = (seen: readonly Seen[]): readonly Seen[] => seen.filter((each) => each.caughtUp);
+
+  const named = (row: string): string => row.slice(row.lastIndexOf(":") + 1);
+
+  // An instance whose `status()` is read, into `seen`, after each write it makes and as each batch
+  // starts.
+  const probed = (storage: Storage, args: Omit<WalkerArgs, "storage" | "eventStore"> = {}) => {
+    const seen: Seen[] = [];
+    const reader: { status?: () => Promise<PersonalDataBackfillStatus> } = {};
+    const say = async (at: string): Promise<void> => {
+      if (reader.status !== undefined) seen.push({ at, ...(await reader.status()) });
+    };
+    const { checkpointStore } = storage;
+    const read = readingAll(storage.eventStore);
+    const walked = walker({
+      ...args,
+      storage: {
+        ...storage,
+        transact: async (work) => {
+          const result = await storage.transact(work);
+          await say("transaction");
+          return result;
+        },
+        checkpointStore: {
+          ...checkpointStore,
+          set: async (row, position) => {
+            await checkpointStore.set(row, position);
+            await say(`set ${named(row)}`);
+          },
+          compareAndSet: async (row, expected, position) => {
+            const moved = await checkpointStore.compareAndSet(row, expected, position);
+            await say(`compare and set ${named(row)}`);
+            return moved;
+          },
+          remove: async (row) => {
+            await checkpointStore.remove(row);
+            await say(`remove ${named(row)}`);
+          },
+        },
+      },
+      eventStore: {
+        ...read,
+        readReadable: async (batch) => {
+          await say(`batch after ${batch.afterPosition}`);
+          return read.readReadable(batch);
+        },
+      },
+    });
+    reader.status = walked.backfill.status;
+    return { ...walked, seen };
+  };
+
+  // The storage of an instance that stops for good after `writes` writes: every later one hangs.
+  const stoppingAfter = (storage: Storage, writes: number) => {
+    let made = 0;
+    const stopped = Promise.withResolvers<false>();
+    const write = <T>(run: () => Promise<T>): Promise<T> => {
+      if (made === writes) {
+        stopped.resolve(false);
+        return new Promise<T>(() => {});
+      }
+      made += 1;
+      return run();
+    };
+    const { checkpointStore } = storage;
+    const stopping: Storage = {
+      ...storage,
+      transact: (work) => write(() => storage.transact(work)),
+      checkpointStore: {
+        ...checkpointStore,
+        set: (row, position) => write(() => checkpointStore.set(row, position)),
+        compareAndSet: (row, expected, position) =>
+          write(() => checkpointStore.compareAndSet(row, expected, position)),
+        remove: (row) => write(() => checkpointStore.remove(row)),
+      },
+    };
+    return { storage: stopping, stopped: stopped.promise };
+  };
+
+  // The storage and store of an instance that waits at each step `pauseAt` names, as it reads the
+  // batch after a position or once it moved its own to one, until that pause is resumed.
+  const pausing = (storage: Storage) => {
+    const pauses = new Map<
+      string,
+      { readonly reached: PromiseWithResolvers<void>; readonly resumed: PromiseWithResolvers<void> }
+    >();
+    const wait = async (step: string): Promise<void> => {
+      const pause = pauses.get(step);
+      if (pause === undefined) return;
+      pauses.delete(step);
+      pause.reached.resolve();
+      await pause.resumed.promise;
+    };
+    const { checkpointStore } = storage;
+    const read = readingAll(storage.eventStore);
+    const pauseAt = (step: `batch after ${number}` | `moved to ${number}`) => {
+      const pause = {
+        reached: Promise.withResolvers<void>(),
+        resumed: Promise.withResolvers<void>(),
+      };
+      pauses.set(step, pause);
+      return { reached: pause.reached.promise, resume: () => pause.resumed.resolve() };
+    };
+    return {
+      storage: {
+        ...storage,
+        checkpointStore: {
+          ...checkpointStore,
+          compareAndSet: async (row, expected, position) => {
+            const moved = await checkpointStore.compareAndSet(row, expected, position);
+            if (moved && row.endsWith(":position")) await wait(`moved to ${position}`);
+            return moved;
+          },
+        },
+      } satisfies Storage,
+      eventStore: {
+        ...read,
+        readReadable: async (batch) => {
+          await wait(`batch after ${batch.afterPosition}`);
+          return read.readReadable(batch);
+        },
+      } satisfies GuardedEventStore,
+      pauseAt,
+    };
+  };
+
+  // The storage and store of an instance that, once it read a batch, runs `meanwhile`, as another
+  // instance writing the note, right after its next `step`: reading the note, or moving its
+  // position.
+  const writingMeanwhile = (
+    storage: Storage,
+    step: "read" | "moved",
+    meanwhile: (storage: Storage) => Promise<unknown>,
+  ) => {
+    let armed = false;
+    const run = async (): Promise<void> => {
+      if (!armed) return;
+      armed = false;
+      await meanwhile(storage);
+    };
+    const { checkpointStore } = storage;
+    const read = readingAll(storage.eventStore);
+    return {
+      storage: {
+        ...storage,
+        checkpointStore: {
+          ...checkpointStore,
+          get: async (row) => {
+            const position = await checkpointStore.get(row);
+            if (step === "read" && row.endsWith(":rewrite")) await run();
+            return position;
+          },
+          compareAndSet: async (row, expected, position) => {
+            const moved = await checkpointStore.compareAndSet(row, expected, position);
+            if (step === "moved" && row.endsWith(":position")) await run();
+            return moved;
+          },
+        },
+      } satisfies Storage,
+      eventStore: {
+        ...read,
+        readReadable: async (batch) => {
+          const readable = await read.readReadable(batch);
+          armed = true;
+          return readable;
+        },
+      } satisfies GuardedEventStore,
+    };
+  };
+
+  const rewriteRow = `${BACKFILL_PREFIX}m1:rewrite`;
+
+  const waits = waitsRowOf({ eventId: "r-1", forgottenAt: START.toISOString() }, "e-1");
+
+  it("is never caught up as an instance restarted walks back to an event its upcasts throw on", async () => {
+    const storage = await stored(added("c-1"), added("c-2"));
+    await noted(storage);
+
+    const restarted = probed(storage, { code: throwingOn("c-1") });
+    restarted.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await restarted.backfill.sweep(restarted.clock.now());
+
+    expect(restarted.seen).toContainEqual({
+      at: "batch after 0",
+      position: 0,
+      caughtUp: false,
+    });
+    expect(caughtUp(restarted.seen)).toEqual([]);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 2, "m1:rewrite": 1 });
+  });
+
+  it("is never caught up as it walks back to an event a waiting redaction held back, until it is back at the head", async () => {
+    const storage = await stored(added("c-1"), added("c-2"), added("c-3"));
+    await storage.checkpointStore.set(waits, 1);
+    const walk = probed(storage, { batchSize: 1 });
+    await sweeps(walk);
+    expect(await walk.backfill.status()).toEqual({ position: 3, caughtUp: false });
+    walk.seen.splice(0);
+
+    await storage.checkpointStore.remove(waits);
+    walk.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await sweeps(walk);
+
+    expect(walk.seen).toContainEqual({ at: "batch after 0", position: 0, caughtUp: false });
+    const head = walk.seen.findIndex(({ at }) => at === "batch after 3");
+    expect(head).toBeGreaterThan(0);
+    expect(caughtUp(walk.seen.slice(0, head + 1))).toEqual([]);
+    expect(await versions(storage)).toEqual([2, 2, 2]);
+    expect(await walk.backfill.status()).toEqual({ position: 3, caughtUp: true });
+  });
+
+  it("is never caught up as it walks back through events it noted in different batches, the first of which code now reads", async () => {
+    const storage = await stored(...["c-1", "c-2", "c-3", "c-4", "c-5"].map(added));
+    const before = walker({ storage, code: throwingOn("c-1", "c-3", "c-5"), batchSize: 1 });
+    await sweeps(before);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 5, "m1:rewrite": 1 });
+    await before.backfill.release();
+
+    const after = probed(storage, { code: throwingOn("c-3", "c-5"), batchSize: 1 });
+    after.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await sweeps(after);
+
+    expect(after.seen).toContainEqual({ at: "batch after 0", position: 0, caughtUp: false });
+    expect(caughtUp(after.seen)).toEqual([]);
+    expect(await versions(storage)).toEqual([2, 2, 1, 2, 1]);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 5, "m1:rewrite": 3 });
+  });
+
+  it("keeps the note past the event it names, which needs nothing any more, until it is back at the head", async () => {
+    // The event noted needs nothing now, as one a redaction wrote since.
+    const storage = await stored(pending("order", "o-1", "OrderShipped", {}), added("c-2"));
+    const earlier = START.getTime() - 1_000;
+    for (const [name, value] of [
+      ["started", earlier],
+      ["position", 2],
+      ["stores", earlier],
+      ["rewrite", 1],
+    ] as const) {
+      await storage.checkpointStore.set(`${BACKFILL_PREFIX}m1:${name}`, value);
+    }
+    const walk = probed(storage, { code: throwingOn("c-2"), batchSize: 1 });
+    await sweeps(walk);
+
+    expect(walk.seen).toContainEqual({ at: "batch after 1", position: 1, caughtUp: false });
+    expect(caughtUp(walk.seen)).toEqual([]);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 2, "m1:rewrite": 2 });
+  });
+
+  it.each([
+    [
+      "an event its upcasts throw on, with code that reads it",
+      { before: throwingOn("c-1"), after: throwingOn(), held: false, written: true },
+    ],
+    [
+      "an event its upcasts throw on, with code that does not",
+      { before: throwingOn("c-1"), after: throwingOn("c-1"), held: false, written: false },
+    ],
+    [
+      "an event a waiting redaction held back, once released",
+      { before: aggregates, after: aggregates, held: true, written: true },
+    ],
+  ])(
+    "is not caught up wherever an instance walking back to %s stops, and another wakes to walk back again",
+    async (_noted, { before, after, held, written }) => {
+      let stops = 0;
+      for (; ; stops += 1) {
+        const storage = await stored(added("c-1"), added("c-2"));
+        if (held) await storage.checkpointStore.set(waits, 1);
+        const first = walker({ storage, code: before, batchSize: 1 });
+        await sweeps(first);
+        expect(await first.backfill.status()).toEqual({ position: 2, caughtUp: false });
+        await first.backfill.release();
+        if (held) await storage.checkpointStore.remove(waits);
+
+        const { storage: stopping, stopped } = stoppingAfter(storage, stops);
+        const gone = walker({ storage: stopping, code: after, batchSize: 1 });
+        gone.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+        const walkedBack = sweeps(gone).then(() => true);
+        if (await Promise.race([walkedBack, stopped])) break;
+
+        const other = walker({ storage, code: after, batchSize: 1 });
+        other.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+        if ((await other.backfill.status()).caughtUp) {
+          expect(written).toBe(true);
+          expect(await versions(storage)).toEqual([2, 2]);
+          expect(await rows(storage)).not.toHaveProperty("m1:rewrite");
+        } else {
+          expect(await other.backfill.nextDueAt()).toEqual(other.clock.now());
+          await other.backfill.sweep(other.clock.now());
+          expect(await other.backfill.nextDueAt()).not.toBeNull();
+        }
+
+        other.clock.advance(BACKFILL_LEASE_MS);
+        await sweeps(other);
+        expect(await other.backfill.status()).toEqual({ position: 2, caughtUp: written });
+        expect(await versions(storage)).toEqual(written ? [2, 2] : [1, 2]);
+      }
+      // It stopped after each write a walk back makes, through the stores' pass at the head.
+      expect(stops).toBeGreaterThan(5);
+    },
+  );
+
+  it("is not caught up for another instance while one walks back, and keeps what that one noted meanwhile", async () => {
+    const storage = await stored(added("c-1"), added("c-2"));
+    await noted(storage);
+
+    const { storage: paused, eventStore, pauseAt } = pausing(storage);
+    const back = pauseAt("batch after 0");
+    const head = pauseAt("moved to 2");
+    const one = walker({ storage: paused, eventStore, code: throwingOn() });
+    one.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    const walking = one.backfill.sweep(one.clock.now());
+
+    // Code that cannot read c-3, which an instance writes once the walk back has read the head.
+    const two = walker({ storage, code: throwingOn("c-3") });
+    two.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await back.reached;
+    expect(await two.backfill.status()).toEqual({ position: 0, caughtUp: false });
+    expect(await two.backfill.nextDueAt()).toEqual(two.clock.now());
+    back.resume();
+
+    await head.reached;
+    await append(storage, added("c-3"));
+    two.clock.advance(BACKFILL_LEASE_MS);
+    await sweeps(two);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 3, "m1:rewrite": 3 });
+
+    head.resume();
+    expect(await walking).toBe(2);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 3, "m1:rewrite": 3 });
+    expect(await two.backfill.status()).toEqual({ position: 3, caughtUp: false });
+    expect(await versions(storage)).toEqual([2, 2, 1]);
+  });
+
+  it("gives the note way once back at the head on a later pass, when the store failed it the first time", async () => {
+    const storage = await stored(added("c-1"), added("c-2"));
+    await noted(storage);
+    let failed = false;
+    const failing = transacting(storage, (transaction) => ({
+      ...transaction,
+      checkpointStore: {
+        ...transaction.checkpointStore,
+        compareAndSet: (row, expected, position) => {
+          if (failed || !row.endsWith(":rewrite")) {
+            return transaction.checkpointStore.compareAndSet(row, expected, position);
+          }
+          failed = true;
+          return Promise.reject(new Error("store is down"));
+        },
+      },
+    }));
+    const walk = walker({ storage: failing, code: throwingOn() });
+    walk.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await walk.backfill.sweep(walk.clock.now());
+    expect(failed).toBe(true);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 2, "m1:rewrite": 1 });
+    expect(await walk.backfill.status()).toEqual({ position: 2, caughtUp: false });
+
+    walk.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await walk.backfill.sweep(walk.clock.now());
+    expect(await rows(storage)).not.toHaveProperty("m1:rewrite");
+    expect(await walk.backfill.status()).toEqual({ position: 2, caughtUp: true });
+  });
+
+  it("walks back again once another instance moved the position as this one walked back", async () => {
+    const storage = await stored(added("c-1"), added("c-2"), added("c-3"), added("c-4"));
+    await noted(storage, "c-3");
+    // Another instance walks c-2 and c-3 first, leaving c-3, which comes after the note.
+    let raced = false;
+    const { checkpointStore } = storage;
+    const racing: Storage = {
+      ...storage,
+      checkpointStore: {
+        ...checkpointStore,
+        compareAndSet: async (row, expected, position) => {
+          if (!raced && row.endsWith(":position") && expected === 1) {
+            raced = true;
+            await checkpointStore.set(row, 3);
+          }
+          return checkpointStore.compareAndSet(row, expected, position);
+        },
+      },
+    };
+    const walk = walker({ storage: racing, code: throwingOn("c-3"), batchSize: 1 });
+    walk.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await sweeps(walk);
+
+    expect(raced).toBe(true);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 4, "m1:rewrite": 3 });
+    expect(await versions(storage)).toEqual([2, 2, 1, 2]);
+    expect(await walk.backfill.status()).toEqual({ position: 4, caughtUp: false });
+  });
+
+  it("keeps the note once it takes the walk back from another instance that walked meanwhile, while an instance on other marks runs", async () => {
+    const storage = await stored(added("c-1"), added("c-2"), added("c-3"), added("c-4"));
+    await noted(storage, "c-3");
+    const one = walker({ storage, code: throwingOn("c-3"), batchSize: 1 });
+    one.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await one.backfill.sweep(one.clock.now());
+    expect(await rows(storage)).toMatchObject({ "m1:position": 1, "m1:rewrite": 1 });
+
+    // It stalls; another takes the walk, walks back past c-3, which it leaves, and stops.
+    const two = walker({ storage, code: throwingOn("c-3"), batchSize: 1 });
+    two.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS + BACKFILL_LEASE_MS);
+    for (let sweep = 0; sweep < 3; sweep += 1) await two.backfill.sweep(two.clock.now());
+    expect(await rows(storage)).toMatchObject({ "m1:position": 3, "m1:rewrite": 1 });
+
+    one.clock.advance(3 * BACKFILL_LEASE_MS);
+    await storage.checkpointStore.set(
+      `${BACKFILL_PREFIX}m0:lease`,
+      one.clock.now().getTime() + BACKFILL_LEASE_MS,
+    );
+    await sweeps(one);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 4, "m1:rewrite": 1 });
+
+    // Once that instance stopped, the walk back meets c-3 again.
+    one.clock.advance(BACKFILL_LEASE_MS + BACKFILL_FOLLOW_INTERVAL_MS);
+    await sweeps(one);
+    expect(await rows(storage)).toMatchObject({ "m1:position": 4, "m1:rewrite": 3 });
+    expect(await versions(storage)).toEqual([2, 2, 1, 2]);
+  });
+
+  it("notes what it left beside the note another instance removed as this one walked back", async () => {
+    const storage = await stored(added("c-1"), added("c-2"));
+    await noted(storage, "c-2");
+    // One that reads c-2 finds nothing left on a walk back of its own.
+    const meanwhile = writingMeanwhile(storage, "moved", (written) =>
+      written.checkpointStore.remove(rewriteRow),
+    );
+    const walk = walker({ ...meanwhile, code: throwingOn("c-2") });
+    walk.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await walk.backfill.sweep(walk.clock.now());
+
+    expect(await rows(storage)).toMatchObject({ "m1:position": 2, "m1:rewrite": 2 });
+    expect(await walk.backfill.status()).toEqual({ position: 2, caughtUp: false });
+  });
+
+  it("walks back again to a note another instance wrote as this one walked back", async () => {
+    const storage = await stored(added("c-1"), added("c-2"));
+    await noted(storage);
+    const meanwhile = writingMeanwhile(storage, "moved", (written) =>
+      written.checkpointStore.set(rewriteRow, 2),
+    );
+    const walk = walker({ ...meanwhile, code: throwingOn() });
+    walk.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await walk.backfill.sweep(walk.clock.now());
+    expect(await rows(storage)).toMatchObject({ "m1:position": 2, "m1:rewrite": 2 });
+
+    walk.clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await walk.backfill.sweep(walk.clock.now());
+    expect(await rows(storage)).not.toHaveProperty("m1:rewrite");
+    expect(await walk.backfill.status()).toEqual({ position: 2, caughtUp: true });
+  });
+
+  it("notes an event it left before the one another instance noted as this one read the note", async () => {
+    const storage = await stored(added("c-1"), added("c-2"), added("c-3"));
+    const meanwhile = writingMeanwhile(storage, "read", (written) =>
+      written.checkpointStore.set(rewriteRow, 3),
+    );
+    const walk = walker({ ...meanwhile, code: throwingOn("c-2") });
+    await walk.backfill.sweep(walk.clock.now());
+
+    expect(await rows(storage)).toMatchObject({ "m1:position": 3, "m1:rewrite": 2 });
   });
 });

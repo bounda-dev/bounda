@@ -37,10 +37,10 @@ import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
  * marks it seals for: `started`, when the first pass under them ran, in milliseconds; `position`,
  * the global position the walk has sealed through; `stores`, when it last went through the
  * scheduled commands and dead letters; `rewrite`, the position of the first event it left in an
- * older shape while an instance on other marks ran; `lease`, until when the instance walking
- * holds the walk, renewed through a hold too, since it tells instances on other marks that these
- * still run; `held-until` and `attempts`, the hold of a walk that failed. Marks that change
- * start them all again.
+ * older shape, which stays until a walk back to it reaches the head again; `lease`, until when the
+ * instance walking holds the walk, renewed through a hold too, since it tells instances on other
+ * marks that these still run; `held-until` and `attempts`, the hold of a walk that failed. Marks
+ * that change start them all again.
  */
 export const BACKFILL_PREFIX = "personal-data:backfill:";
 
@@ -95,7 +95,8 @@ export interface PersonalDataBackfill {
   /**
    * Where the walk stands, as the rows say: the global position it sealed through, and whether
    * it has reached the head of the stream and gone through the scheduled commands and dead
-   * letters since it last sealed something written with older marks.
+   * letters since it last sealed something written with older marks, with no event left in an
+   * older shape to walk back to.
    */
   status(): Promise<PersonalDataBackfillStatus>;
   /**
@@ -312,6 +313,10 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // the lease since, which may have noted some, clears it.
   let notedOwn = false;
   const heldNotes = new Set<number>();
+  // The walk back this instance is on, until it reaches the head again: the note it went back to,
+  // which stays until then, and the first event it left since, `0` for none, which then takes its
+  // place. `null` once another instance may have walked meanwhile, leaving events past the note.
+  let walkBack: { readonly noted: number; readonly left: number } | null = null;
   const warnedUnread = new Set<string>();
 
   const reseal: ResealBatches = createResealBatches({
@@ -332,7 +337,10 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // read again until a reading reseals nothing, so a row skipped once is met the next time.
   const take = async (at: number): Promise<boolean> => {
     const taken = await lease.take(at);
-    if (!(taken && lease.continued())) notedOwn = false;
+    if (!(taken && lease.continued())) {
+      notedOwn = false;
+      walkBack = null;
+    }
     return taken;
   };
 
@@ -485,10 +493,47 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     }
   };
 
-  // Notes an event to walk again from.
+  // Moves the note only while it still says `noted`, removing it for `0`: in a transaction, so one
+  // at a time with every other move of it.
+  const renote = (noted: number, next: number): Promise<boolean> =>
+    storage.transact(async ({ checkpointStore: within }) => {
+      if (!(await within.compareAndSet(rows.rewrite, noted, next))) return false;
+      if (next === 0) await within.remove(rows.rewrite);
+      return true;
+    });
+
+  // Notes an event to walk again from, keeping one noted before it.
   const note = async (at: number): Promise<void> => {
-    const noted = await checkpointStore.get(rows.rewrite);
-    await checkpointStore.set(rows.rewrite, noted === 0 ? at : Math.min(noted, at));
+    if (walkBack !== null) {
+      walkBack = { ...walkBack, left: walkBack.left === 0 ? at : Math.min(walkBack.left, at) };
+    }
+    for (;;) {
+      const noted = await checkpointStore.get(rows.rewrite);
+      if (await renote(noted, noted === 0 ? at : Math.min(noted, at))) return;
+    }
+  };
+
+  // Back at the head, the note gives way to the first event the walk back left, or goes. Unless it
+  // moved meanwhile, as another instance that lost the walk notes late: that one stays, the first
+  // this walk left is noted beside it, and the next pass walks back again.
+  const walkedBack = async (): Promise<void> => {
+    if (walkBack === null) return;
+    const { noted, left } = walkBack;
+    if (!(await renote(noted, left))) {
+      notedOwn = false;
+      if (left !== 0) await note(left);
+    }
+    walkBack = null;
+  };
+
+  // Another instance moved the position first: on a walk back, it may have walked past the note
+  // and left events it did not note, so this walk goes back again.
+  const moved = (): "moved" => {
+    if (walkBack !== null) {
+      walkBack = null;
+      notedOwn = false;
+    }
+    return "moved";
   };
 
   const warnUnread = ({ event, error }: UnreadEvent): void => {
@@ -559,7 +604,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       newer === undefined
         ? last
         : (events.findLast((event) => event.position < newer.event.position)?.position ?? position);
-    if (!(await checkpointStore.compareAndSet(rows.position, position, through))) return "moved";
+    if (!(await checkpointStore.compareAndSet(rows.position, position, through))) return moved();
     warnOf(sealed, position, through);
     tally = {
       ...tally,
@@ -669,7 +714,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // Once no instance on other marks runs, the walk goes back to the first event it left in an
   // older shape, unless a waiting redaction still holds it back, or this instance noted all it left
   // and released none of it since (`notedOwn`); rewriting it takes the stores back to not caught
-  // up, as any event resealed does.
+  // up, as any event resealed does. The note stays until the walk back reaches the head, so the
+  // walk is never caught up before then, whichever instance reads it, nor once one stopped midway.
   const rewind = async (
     position: number,
     heldBack: ReadonlySet<number>,
@@ -683,8 +729,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     if (heldBack.has(from)) return position;
     if (notedOwn && [...heldNotes].every((at) => heldBack.has(at))) return position;
     const back = Math.min(position, from - 1);
-    if (!(await checkpointStore.compareAndSet(rows.position, position, back))) return "moved";
-    await checkpointStore.remove(rows.rewrite);
+    if (!(await checkpointStore.compareAndSet(rows.position, position, back))) return moved();
+    walkBack = { noted: from, left: 0 };
     notedOwn = true;
     heldNotes.clear();
     return back;
@@ -731,6 +777,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     const walked = await walk(position, !others, heldBack, fresh);
     if (walked === "moved") return 0;
     if (walked >= batchSize) return walked;
+    await walkedBack();
     let stored = 0;
     if ((await checkpointStore.get(rows.stores)) === 0) {
       const sealed = await sealStores(at, started, others, fresh);
