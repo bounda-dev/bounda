@@ -530,11 +530,13 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * distinct shape for each event type, each process and each command type, per schema version
    * (a process's is its state's), oldest first, under the names they are stored by. Leaves out
    * events the runtime writes and retired types, and commands no command of the code names; a
-   * process's lifecycle events appear only as its state, never among `events`. A sealed value
-   * becomes `null`, as a forgotten read gives it, and each person id the record names (an event's
-   * person, a scheduled command's `persons`), wherever it appears, a stand-in of the same form;
-   * what was written in the clear is kept. Rejects with `ValidationError` a `perVersion` that is
-   * not a positive whole number.
+   * process's lifecycle events appear only as its state, never among `events`. A value today's
+   * marks make personal becomes `null`, as a forgotten read gives it, whether it is sealed or still
+   * in the clear for the backfill to seal, as does every other value of a record in an older shape
+   * its upcasters cannot read, where its type marks a field, and each person id the record names (an
+   * event's person, a scheduled command's `persons`, and whom today's marks name in it), wherever it
+   * appears, a stand-in of the same form; anything else is kept as written. Rejects with
+   * `ValidationError` a `perVersion` that is not a positive whole number.
    */
   captureStoredSamples(options?: CaptureStoredSamplesOptions): Promise<CapturedSamples>;
   /**

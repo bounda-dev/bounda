@@ -924,15 +924,25 @@ Retired types and the runtime's own events are left out, and so is metadata. The
 
 The file is meant to be committed, so capture removes what it can tell is personal, and no more:
 
-- Every sealed value becomes `null`, as it reads once its person is forgotten.
-- Every value exactly equal to an id of a person the record names (the event's `person`; for a
-  scheduled command, whom it names by its `person` field or its aggregate id, as an event does, and
-  whoever its sealed fields belong to) is replaced, wherever it stands as a whole value: in a
-  payload, in a state or as an aggregate id. A string id gets a stand-in of the same form, the same
-  one across the file: digits stay digits, letters keep their case, separators stay, a tag of one to
-  eight lowercase letters and `_` (`cus_`) stays when the rest is at least twelve letters and digits
-  with both cases, a cuid keeps its leading `c`, a UUID, ULID or hex id keeps its alphabet, a TypeID
-  its prefix and alphabet, and a UUID its version and variant. A number id becomes its ordinal.
+- Every value today's marks make personal becomes `null`, as it reads once its person is
+  forgotten: a sealed one, and one still in the clear because it was written before its field was
+  marked and the [backfill](/guides/personal-data/#marking-a-field-later) has not sealed it yet,
+  whether in a field of that name or, in a record stored in an older shape, in one its upcasters
+  carry into a personal field, which the check then hands them as `null`. A record stored in an
+  older shape that its upcasters cannot bring to the current one, where its type marks a field,
+  comes out with every value `null` but the ids of the persons it names, since nothing tells which
+  of them a personal field takes; the check reports the upcaster that throws on it, unless it reads
+  those `null`s. A field you mark leaves the file from the next capture, without waiting for the
+  backfill.
+- Every value exactly equal to an id of a person the record names (the event's `person`; whom
+  today's marks name by its `person` field or its aggregate id, in the shape it is stored in or the
+  one its upcasters bring it to; for a scheduled command, also whoever its sealed fields belong to)
+  is replaced, wherever it stands as a whole value: in a payload, in a state or as an aggregate id.
+  A string id gets a stand-in of the same form, the same one across the file: digits stay digits,
+  letters keep their case, separators stay, a tag of one to eight lowercase letters and `_` (`cus_`)
+  stays when the rest is at least twelve letters and digits with both cases, a cuid keeps its
+  leading `c`, a UUID, ULID or hex id keeps its alphabet, a TypeID its prefix and alphabet, and a
+  UUID its version and variant. A number id becomes its ordinal.
 - Everything else is kept as written: values in the clear, which you declared not personal, an id
   inside a longer string, and the id of a person the record does not name. If one is more than you
   want committed, [mark it personal](/guides/personal-data/#marking-a-field-later). Look over the

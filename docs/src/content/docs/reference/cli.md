@@ -1250,8 +1250,9 @@ tenant, in which case nothing is applied.
 ## `bounda samples capture`
 
 Writes redacted samples of what the store holds: events, process states and scheduled commands,
-up to a few of each distinct shape per type and schema version, with sealed values as `null` and
-the ids of the persons a record names replaced by stand-ins. Commit the file and check it with
+up to a few of each distinct shape per type and schema version, with what today's marks make
+personal as `null`, sealed or not yet sealed by the backfill, and the ids of the persons a record
+names replaced by stand-ins. Commit the file and check it with
 `checkStoredSamples` from `@bounda-dev/core/testing`, as
 [guarding what the store holds](/guides/changing-events/#guarding-what-the-store-holds) says:
 
