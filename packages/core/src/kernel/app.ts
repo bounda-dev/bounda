@@ -601,7 +601,9 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * Applies again each forget ledger entry, of every kind, in the order given, as the
    * reconciliation applies it, decided by the same checks in the transaction that applies it: a
    * forgetting, a change of restrictions, a redaction, or a disclosure, each under its own id and
-   * time. What `bounda forget-ledger apply` runs, for entries no app of the tenant reads, as those
+   * time. A restriction whose commit the entry does not say the ledger read is applied after the
+   * rest, as the reconciliation applies it: it calls off the lifts announced it finds standing on
+   * its ground, so give those in the same call, or in one before. What `bounda forget-ledger apply` runs, for entries no app of the tenant reads, as those
    * `bounda forget-ledger stranded` lists. It reconciles the forget ledger first, as a start does.
    * Each found due is applied only once
    * `runtime.personalData.forgetLedger` holds the record of its application, made now and naming
@@ -613,7 +615,7 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * `ForgetLedgerEntryAheadError` an entry that records what only newer code knows, before applying
    * any; with
    * `ForgetLedgerUnavailableError` once the ledger does not take a record, having applied those
-   * before it. Recorded in the access log as `forget` is, with what it did of each
+   * it applied before it. Recorded in the access log as `forget` is, with what it did of each
    * kind.
    */
   applyAgain(

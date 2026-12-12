@@ -1041,6 +1041,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     const stopped: {
       readonly store: ForgetLedger;
       readonly at: ForgetLedgerLanding | undefined;
+      readonly inForce: boolean;
     }[] = [];
     const noteStanding = async (
       store: ForgetLedger,
@@ -1063,8 +1064,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     const applicable = async (entry: ForgetLedgerEntry, store: ForgetLedger): Promise<boolean> =>
       !isWithdrawal(entry) && !(await withdrawn(store, entry)) && !(await heldNow(entry));
     // The restrictions that commit after the lifts announced, as `commitsAfterLifts` says, committed
-    // once every store is read: each calls off the lifts announced it finds standing, and one
-    // announced before it that a store holds further on would stand on a restored copy otherwise.
+    // once every store is read through and what it read is committed: each calls off the lifts
+    // announced it finds standing, and one announced before it that a store holds further on would
+    // stand on a restored copy otherwise.
     const asked: { readonly entry: ForgetLedgerEntry; readonly store: ForgetLedger }[] = [];
     // Why the pass fails, once every store is read: the first error.
     let failure: { readonly error: unknown } | null = null;
@@ -1216,7 +1218,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           after = { landed: last.landed, eventId: last.eventId };
         }
       } catch (error) {
-        stopped.push({ store, at: after });
+        stopped.push({ store, at: after, inForce });
         throw error;
       }
     };
@@ -1246,39 +1248,38 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         past = Math.max(past, reachedPast);
       }
     }
-    // Whatever store failed, the restrictions asked that were read are committed: a person is
-    // restricted on what was read rather than left for the read that failed.
+    // A pass in which anything failed may have left uncommitted a lift one of them called off, which
+    // would stand: it leaves them to the next, carried meanwhile.
     for (const { entry, store } of asked) {
-      if (met) {
-        leaveFor(entry, unapplied);
-        continue;
-      }
-      try {
-        const kind = await appliedAgain(entry, store);
-        // Committed since it was read, by another entry naming it: a record still tells the restore
-        // that lost it.
-        if (kind !== "restriction") {
-          toldLate(entry);
+      if (failure === null) {
+        try {
+          const kind = await appliedAgain(entry, store);
+          // Committed since it was read, by another entry naming it: a record still tells the
+          // restore that lost it.
+          if (kind === "restriction") {
+            tally.add(entry, kind);
+            applied(entry);
+          } else toldLate(entry);
           continue;
+        } catch (error) {
+          failure = { error };
         }
-        tally.add(entry, kind);
-        applied(entry);
-      } catch (error) {
-        failure ??= { error };
-        if (!metNewerCode(error)) break;
-        met = true;
-        leaveFor(entry, unapplied);
       }
+      leaveFor(entry, unapplied);
     }
     // Carried whatever failed, from what was read: the rounds that fail until code that applies an
-    // entry runs never read it again for long enough to carry it. Nothing is carried while a store
-    // cannot be read on where its read stopped, as a copy it holds past there may be young.
+    // entry runs, or until a store answers, never read it again for long enough to carry it. Nothing
+    // is carried while the ledger in force cannot be read on where its read stopped, as a copy
+    // carried there a moment ago may be young. A former store holds only copies carried while it
+    // was in force: one it hides costs a copy more at most.
     let standsKnown = true;
     if (stopped.length > 0 && due(toCarry(), at).length > 0) {
-      try {
-        for (const { store, at: from } of stopped) await noteStanding(store, from);
-      } catch {
-        standsKnown = false;
+      for (const { store, at: from, inForce } of stopped) {
+        try {
+          await noteStanding(store, from);
+        } catch {
+          if (inForce) standsKnown = false;
+        }
       }
     }
     try {

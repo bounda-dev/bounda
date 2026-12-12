@@ -1,0 +1,7 @@
+---
+"@bounda-dev/core": patch
+---
+
+A restriction the forget ledger knows only as it was asked, an intention whose commit it never read or an entry standing for it that does not name it read committed, used to be committed by the reconciliation even in a pass that failed. Now it waits: it is committed only by a pass that read every store through and committed what it read, and a pass in which anything failed leaves it to the next. Committed earlier, on a copy restored from before a lift announced that it had called off, it called off nothing when the lift was still unread, in a former store that did not answer or behind a commit that failed, and the lift then lifted the person's earlier restriction when due. While it waits, the instances that run treat the person as unrestricted by it, as the error each round logs and `status().forgetLedger.held` show; a former store that will not answer again is taken out of `formerForgetLedgers` for it to commit. A round that fails copies it under a later time like any entry it leaves, so a ledger that erases its entries on its own keeps it, and a former store that cannot be read no longer keeps the round from copying what it leaves.
+
+`applyAgain` and `bounda forget-ledger apply` apply such a restriction after the rest of the entries given, as the reconciliation does, and still answer in the order given. Across two calls nothing tells that order: give the lifts announced first, or in the same call.
