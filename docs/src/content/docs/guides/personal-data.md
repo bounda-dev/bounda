@@ -2556,7 +2556,10 @@ A restore of a copy taken before a restriction restricts the person again, and o
 lift the ledger read lifts again the restrictions that lift named and no other, each change with
 its id and time. No clock decides which: the reconciliation commits again every change the ledger
 read committed that the copy lacks, in the order the ledger read them, then the restrictions it
-holds asked. The person's restrictions and the lifts scheduled are then what the changes of
+holds only as they were asked: those whose commit it never read, and those it knows by the record
+of their application by hand, or by a copy carried of them, that does not say it read them
+committed. Each of those calls off the lifts announced it finds on its ground that do not name it,
+as its commit may have. The person's restrictions and the lifts scheduled are then what the changes of
 their stream say, in whatever order it holds them, so a copy beside a ledger that read every
 commit as it returned ends as the database was: the same restrictions, by the same changes since
 the same time, and the same lifts announced. One beside a ledger that read only some is

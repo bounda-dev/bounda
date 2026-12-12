@@ -19,11 +19,7 @@ import {
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AccessOutcome } from "../../modules/audit.ts";
-import {
-  BOUNDA_AGGREGATE,
-  type PersonalDataForgottenReason,
-  PROCESSING_RESTRICTED_EVENT,
-} from "../../modules/bounda-events.ts";
+import { BOUNDA_AGGREGATE, type PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
 import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/again.ts";
 import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
@@ -43,6 +39,7 @@ import {
 } from "./forget.ts";
 import { holdAfter } from "./hold.ts";
 import {
+  commitsAfterLifts,
   coveredBy,
   type EndsKeptFunction,
   type ForgetIntention,
@@ -398,13 +395,6 @@ export const forgetAgain: ForgetAgainFunction = async ({
 };
 
 export type AppliedEntryKind = "forgetting" | "restriction" | "redaction" | "disclosure";
-
-// Whether the entry, as `appliedEntryOf` gives it, records a restriction whose commit the ledger
-// never read.
-const asksRestriction = (read: ForgetLedgerEntry): boolean => {
-  const { committed, restriction } = appliedEntryOf(read);
-  return committed === false && restriction?.type === PROCESSING_RESTRICTED_EVENT;
-};
 
 export interface ApplyEntryAgainArgs {
   readonly storage: ForgetAgainArgs["storage"] & Pick<Storage, "recipients">;
@@ -1072,9 +1062,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // redaction's intention, nor what the database holds.
     const applicable = async (entry: ForgetLedgerEntry, store: ForgetLedger): Promise<boolean> =>
       !isWithdrawal(entry) && !(await withdrawn(store, entry)) && !(await heldNow(entry));
-    // The restrictions asked whose commit no ledger read, committed once every store is read: each
-    // calls off the lifts announced it finds standing, and one announced before it that a store
-    // holds committed further on would stand on a restored copy otherwise.
+    // The restrictions that commit after the lifts announced, as `commitsAfterLifts` says, committed
+    // once every store is read: each calls off the lifts announced it finds standing, and one
+    // announced before it that a store holds further on would stand on a restored copy otherwise.
     const asked: { readonly entry: ForgetLedgerEntry; readonly store: ForgetLedger }[] = [];
     // Why the pass fails, once every store is read: the first error.
     let failure: { readonly error: unknown } | null = null;
@@ -1171,7 +1161,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
               waits ??= new CategoryAheadError(unknown);
               continue;
             }
-            if (asksRestriction(entry) && !(await heldNow(entry))) {
+            if (commitsAfterLifts(entry) && !(await heldNow(entry))) {
               // The row stays where it landed, for a read after a pass that stopped before the end.
               leftAt ??= entry.landed;
               asked.push({ entry, store });
@@ -1265,7 +1255,12 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       }
       try {
         const kind = await appliedAgain(entry, store);
-        if (kind !== "restriction") continue;
+        // Committed since it was read, by another entry naming it: a record still tells the restore
+        // that lost it.
+        if (kind !== "restriction") {
+          toldLate(entry);
+          continue;
+        }
         tally.add(entry, kind);
         applied(entry);
       } catch (error) {
