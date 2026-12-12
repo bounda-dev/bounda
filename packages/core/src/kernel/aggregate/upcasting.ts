@@ -1,4 +1,9 @@
-import type { EventStore, LoadArgs, ReadAllArgs } from "../../adapter/storage/event-store.ts";
+import type {
+  EventStore,
+  LoadArgs,
+  ReadAllArgs,
+  ReadOneArgs,
+} from "../../adapter/storage/event-store.ts";
 import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
@@ -85,7 +90,7 @@ export interface UnreadOfFunction {
 // mark never outlives the read that made it.
 const unreadEvents = new WeakMap<StoredEvent, Unread>();
 
-// An event `readReadable`, or a load `keepingUnread`, hands out as stored rather than rejecting:
+// An event `readReadable`, or a read `keepingUnread`, hands out as stored rather than rejecting:
 // whoever takes it fails on it the way it fails on anything else; anyone else passes by.
 export const unreadOf: UnreadOfFunction = (event) => unreadEvents.get(event);
 
@@ -93,12 +98,13 @@ export const unreadOf: UnreadOfFunction = (event) => unreadEvents.get(event);
 const KEEP_UNREAD: unique symbol = Symbol("bounda.keepUnread");
 
 export interface KeepingUnreadFunction {
-  <Args extends LoadArgs>(args: Args): Args;
+  <Args extends LoadArgs | ReadOneArgs>(args: Args): Args;
 }
 
-// A load whose reader fails on its own what an upcast threw on, as `unreadOf` tells, rather than
-// taking the stream as refused: only the loader of process instances, whose state fails the
-// instance alone. Every other load rejects, so nothing else reads a payload in a shape not its own.
+// A load or a `readOne` whose reader fails on its own what an upcast threw on, as `unreadOf` tells,
+// rather than taking the read as refused: only the loader of process instances, whose state fails
+// the instance alone, and the backfill naming a letter's instance. Every other read rejects, so
+// nothing else reads a payload in a shape not its own.
 export const keepingUnread: KeepingUnreadFunction = (args) => ({ ...args, [KEEP_UNREAD]: true });
 
 export interface ReadOrThrowFunction {
@@ -356,7 +362,7 @@ const guarded = ({
     },
     readOne: async (args) => {
       const event = await eventStore.readOne(args);
-      return event === null ? null : readable(event);
+      return event === null ? null : readable(event, Reflect.get(args, KEEP_UNREAD) === true);
     },
     readAll: async (args) => everyReadable(await eventStore.readAll(args)),
     readByPerson: async (args) => everyReadable(await eventStore.readByPerson(args)),
@@ -405,7 +411,7 @@ const guarded = ({
  * for, rejects every read that meets it with `SchemaAheadError`, or `ConfigurationError` when no
  * Bounda writer recorded its kind; a kind the catalogue held at the start, and a retired type in
  * any version, is read as stored, the latter under its current name. An upcast that throws
- * rejects the read with what it threw, but `readReadable`, and a load `keepingUnread`, hand the
+ * rejects the read with what it threw, but `readReadable`, and a read `keepingUnread`, hand the
  * event out as stored, as `unreadOf` tells, unless what it threw met newer code.
  * Writes pass through untouched, since the pipeline stamps them with the current version.
  */

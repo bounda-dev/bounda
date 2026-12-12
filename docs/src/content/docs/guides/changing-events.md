@@ -187,6 +187,10 @@ A database written before the catalogue has it filled from its events when it mi
   - An event a process finds its instance by reading, through `correlate` or the id field, cannot
     tell it which instance to fail: the processes stop before it, as a projection does, until
     code whose upcaster reads it runs, and then take it in order.
+  - The [backfill of personal data](/guides/personal-data/#marking-a-field-later) leaves the
+    event, or the lifecycle event that carries the state, as stored, seals the fields its marks
+    name in that shape, carries on with the rest of the store, and writes it in its current shape
+    once code whose upcaster reads it runs.
   - Retrying the dead letter once code whose upcaster reads it runs goes through.
 
 An event of a type its aggregate [retired](#retiring-an-event-type) is read as stored, in whatever

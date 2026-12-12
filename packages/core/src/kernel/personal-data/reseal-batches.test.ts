@@ -4,9 +4,11 @@ import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { PendingEvent, RecordedPersonalMarks } from "../../adapter/storage/event-store.ts";
 import type { KeyedPerson, SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import { SchemaAheadError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
+import type { UpcastContext } from "../../modules/upcast.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { withUpcasting } from "../aggregate/upcasting.ts";
@@ -321,6 +323,7 @@ describe("resealing a batch of events", () => {
       left: 0,
       discardedTypes: new Set(["customer.CustomerRegistered"]),
       unsealableTypes: new Set(["order.OrderPlaced"]),
+      unread: [],
     });
     const [ada, bob, placed, nameless] = await all(storage);
     expect([ada?.person, bob?.person, placed?.person, nameless?.person]).toEqual([
@@ -347,6 +350,7 @@ describe("resealing a batch of events", () => {
       left: 0,
       discardedTypes: new Set(),
       unsealableTypes: new Set(["order.OrderPlaced"]),
+      unread: [],
     });
   });
 
@@ -491,6 +495,7 @@ describe("resealing a batch of events by category", () => {
       left: 0,
       discardedTypes: new Set(["customer.CustomerProfiled"]),
       unsealableTypes: new Set(),
+      unread: [],
     });
     const [profiled] = await all(storage);
     expect(await opened(fieldOf(profiled?.payload, "email"))).toBe("ada@example.com");
@@ -743,6 +748,7 @@ describe("resealing a retired type's events", () => {
       left: 0,
       discardedTypes: new Set(),
       unsealableTypes: new Set(["customer.CustomerImported"]),
+      unread: [],
     });
     const [imported] = await all(storage);
     expect(fieldOf(imported?.payload, "email")).toBe("ada@example.com");
@@ -923,6 +929,7 @@ describe("resealing scheduled commands", () => {
       left: 0,
       discardedTypes: new Set(),
       unsealableTypes: new Set(["ShipOrder"]),
+      unread: [],
     });
     const [a, b, c, d] = await storage.scheduler.list();
     const key = await storage.personalKeys.get("c-1", "default");
@@ -1026,6 +1033,7 @@ describe("resealing dead letters", () => {
       left: 0,
       discardedTypes: new Set(),
       unsealableTypes: new Set(["ShipOrder"]),
+      unread: [],
     });
     const policy = await storage.deadLetterStore.get("policy");
     expect(policy?.person).toBe("c-1");
@@ -1648,6 +1656,197 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       });
       expect(events[written - 1]?.metadata.schemaVersion).toBe(2);
     }
+  });
+
+  const UNREAD = "the upcasts cannot read it";
+  // `upcasting`, but the upcasts of `ContactAdded` throw on every contact but `c-2`.
+  const contact = upcasting.byName.contact as AggregatesRuntime["byName"][string];
+  const throwing = {
+    ...upcasting,
+    byName: {
+      ...upcasting.byName,
+      contact: {
+        ...contact,
+        eventsByType: {
+          ...contact.eventsByType,
+          ContactAdded: {
+            ...contact.eventsByType.ContactAdded,
+            upcasts: [
+              (payload: { mail?: string }, { aggregateId }: UpcastContext) => {
+                if (aggregateId !== "c-2") throw new Error(UNREAD);
+                return { email: payload.mail };
+              },
+            ],
+          },
+        },
+      },
+    },
+  } as unknown as AggregatesRuntime;
+
+  it("leaves unwritten, counting it unread, an event its upcasts throw on, before its person's transaction or in it, and writes the rest", async () => {
+    const storage: Storage = await memory().createStorage();
+    const key = await openedKey(
+      await storage.personalKeys.add("c-3", "default", await newStoredKey()),
+    );
+    const mail = await seal({ key, person: "c-3", category: "default", value: "cy@example.com" });
+    await appendAll(
+      storage,
+      event("contact", "c-1", 1, "ContactAdded", { mail: "ada@example.com" }),
+      event("contact", "c-2", 1, "ContactAdded", { mail: "bob@example.com" }),
+      { ...event("contact", "c-3", 1, "ContactAdded", { mail }), person: "c-3" },
+      // Of the same person as the one before, in the same transaction.
+      event("contact", "x-3", 1, "ContactNoted", { customerId: "c-3", text: "hi" }),
+    );
+    const read = await all(storage);
+    const sealed = await createResealBatches({
+      storage,
+      reading: storage.eventStore,
+      aggregates: throwing,
+      processes,
+      wrapping: testWrapping(),
+      atRest: null,
+      marks: "m1",
+      logger: silentLogger,
+      recordsActivity: false,
+    }).events(read, true, NO_STORED_MARKS);
+
+    expect(sealed).toMatchObject({ resealed: 2, left: 0 });
+    expect(
+      sealed.unread.map(({ event: unread, error }) => [unread.position, (error as Error).message]),
+    ).toEqual([
+      [1, UNREAD],
+      [3, UNREAD],
+    ]);
+    const events = await all(storage);
+    expect(events.map(({ metadata: { schemaVersion } }) => schemaVersion)).toEqual([1, 2, 1, 2]);
+    expect(events[0]).toEqual(read[0]);
+    expect(events[2]).toEqual(read[2]);
+    expect(events[3]?.person).toBe("c-3");
+  });
+
+  it("rejects the batch of an event whose values its person's transaction cannot open, rather than count it unread", async () => {
+    const base: Storage = await memory().createStorage();
+    const key = await openedKey(
+      await base.personalKeys.add("c-1", "default", await newStoredKey()),
+    );
+    const mail = await seal({ key, person: "c-1", category: "default", value: "ada@example.com" });
+    await appendAll(base, {
+      ...event("contact", "c-1", 1, "ContactAdded", { mail }),
+      person: "c-1",
+    });
+    const storage: Storage = {
+      ...base,
+      transact: (work) =>
+        base.transact((transaction) =>
+          work({
+            ...transaction,
+            personalKeys: {
+              ...transaction.personalKeys,
+              find: () => Promise.reject(new Error("store is down")),
+            },
+          }),
+        ),
+    };
+    await expect(reseal(storage).events(await all(base), true, NO_STORED_MARKS)).rejects.toThrow(
+      "store is down",
+    );
+  });
+
+  it("names no state person of a process letter whose event its upcasts cannot read, warning, but waits at one whose upcasts met newer code or that the store fails to read", async () => {
+    warnings.length = 0;
+    const storage: Storage = await memory().createStorage();
+    await appendAll(
+      storage,
+      event("customer", "c-1", 1, "CustomerRegistered", { email: "ada@example.com" }),
+    );
+    // Filed before letters recorded their instance, so its event tells which it is.
+    await storage.deadLetterStore.add({
+      id: "l-1",
+      kind: "process",
+      handler: "shop.delivery",
+      eventId: "customer-c-1-1",
+      eventType: "CustomerRegistered",
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      person: null,
+      errorType: "terminal",
+      errorName: "Error",
+      errorMessage: "agent +34 away",
+      attempts: 1,
+      firstFailedAt: "2026-01-02T00:00:00.000Z",
+      lastFailedAt: "2026-01-02T00:00:00.000Z",
+    });
+    const readingThrowing = (error: unknown): CreateResealBatchesArgs["reading"] => ({
+      ...storage.eventStore,
+      readOne: () => Promise.reject(error),
+    });
+    const ahead = new SchemaAheadError({
+      eventId: "customer-c-1-1",
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      type: "CustomerRegistered",
+      position: 1,
+      schemaVersion: 3,
+      known: 2,
+    });
+    for (const error of [ahead, new Error("store is down")]) {
+      await expect(
+        reseal(storage, testWrapping(), readingThrowing(error)).letters(
+          await storage.deadLetterStore.list(),
+          started,
+          NO_STORED_MARKS,
+          true,
+        ),
+      ).rejects.toBe(error);
+    }
+    expect(await storage.deadLetterStore.get("l-1")).toMatchObject({ person: null });
+    expect(warnings).toEqual([]);
+
+    const registered = upcasting.byName.customer as AggregatesRuntime["byName"][string];
+    const throwing = {
+      ...upcasting,
+      byName: {
+        ...upcasting.byName,
+        customer: {
+          ...registered,
+          lineage: new Map(),
+          eventsByType: {
+            ...registered.eventsByType,
+            CustomerRegistered: {
+              ...registered.eventsByType.CustomerRegistered,
+              schemaVersion: 2,
+              upcasts: [
+                () => {
+                  throw new Error(UNREAD);
+                },
+              ],
+            },
+          },
+        },
+      },
+    } as unknown as AggregatesRuntime;
+    const reading = withUpcasting({
+      eventStore: storage.eventStore,
+      aggregates: throwing,
+      stored: storedTypesOf([]),
+    });
+    const sealed = await reseal(storage, testWrapping(), reading).letters(
+      await storage.deadLetterStore.list(),
+      started,
+      NO_STORED_MARKS,
+      true,
+    );
+    expect(sealed.resealed).toBe(1);
+    const resealed = await storage.deadLetterStore.get("l-1");
+    expect(resealed).toMatchObject({ person: "c-1" });
+    expect(resealed).not.toHaveProperty("statePerson");
+    expect(resealed?.errorMessage).toMatchObject({ $personal: { person: "c-1" } });
+    expect(warnings).toEqual([
+      [
+        "the instance of a process letter could not be found; its state's person is not named",
+        expect.objectContaining({ letterId: "l-1", error: new Error(UNREAD) }),
+      ],
+    ]);
   });
 
   it("seals a process letter's text under the person its instance's state named when the step failed, too", async () => {
