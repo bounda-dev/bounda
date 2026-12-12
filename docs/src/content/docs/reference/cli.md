@@ -1190,12 +1190,15 @@ to standard error, so standard output is the list alone:
 `bounda forget-ledger apply --from <file>` boots the tenant's app and applies each line again, in
 the order given, as the reconciliation applies it: a forgetting, a change of restrictions, a
 redaction or a disclosure, under its own id and time, decided by the same checks in the
-transaction that applies it. The app first reconciles the ledger the configuration names, as it
+transaction that applies it. A restriction whose commit the ledger never read, `committed: false`,
+or whose line stands for it without naming it read committed, is applied after the rest, as the
+reconciliation applies it, and printed in its place. The app first reconciles the ledger the configuration names, as it
 does at its start, so what the reconciliation applies, and the restore that tells, is its own. Each
 one found due then is applied only once that ledger takes the record of its application: an entry made now, under an id of its own,
 that names the one applied in `appliedAgain`, whatever kind it is. One command takes every kind
 because their order matters: a restriction applied again calls off the lifts announced it finds on
-its ground that do not name it. It
+its ground that do not name it. Nothing tells that order across two files: apply the lifts
+announced before such a restriction, or both in one file. It
 refuses a file with a line of another tenant than `--tenant`, applying nothing, and one whose change
 of restrictions names what it calls off, lifts or replaces other than as a ledger keeps it, or with a
 line that holds a field this version of Bounda does not know, or a change of restrictions of a type

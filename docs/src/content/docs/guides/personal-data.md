@@ -2569,7 +2569,15 @@ read committed that the copy lacks, in the order the ledger read them, then the 
 holds only as they were asked: those whose commit it never read, and those it knows by the record
 of their application by hand, or by a copy carried of them, that does not say it read them
 committed. Each of those calls off the lifts announced it finds on its ground that do not name it,
-as its commit may have. The person's restrictions and the lifts scheduled are then what the changes of
+as its commit may have, so it commits them only in a pass that read every store through, failed in
+nothing and left none of the person's lifts announced to apply later: a lift announced before one
+of them may lie in a store that did not answer, be the change the pass could not commit, or wait,
+for code that knows what it records or, as a copy just made of it, until it is a minute old. Any
+other pass leaves them to the next, [copying](#keeping-the-ledger-short) them meanwhile as it
+copies any entry it leaves. While a store does not answer, or such a lift waits for newer code, the
+instances that run go on treating the person as unrestricted by them, as the error each round
+logs, `status().forgetLedger.held` and its `waiting` show; take a store that will not answer again
+out of the configuration ([moving the ledger](#moving-the-ledger)). The person's restrictions and the lifts scheduled are then what the changes of
 their stream say, in whatever order it holds them, so a copy beside a ledger that read every
 commit as it returned ends as the database was: the same restrictions, by the same changes since
 the same time, and the same lifts announced. One beside a ledger that read only some is
@@ -4156,9 +4164,14 @@ can apply it runs. `forgetLedgerCarryAge` from `@bounda-dev/core/adapter` gives 
 ledger that erases its entries on its own and wakes an app that sleeps by then. A round that fails
 on an entry only newer code can read, as code rolled back to an earlier release does, copies the
 same way that entry and every entry it reads after it that the database does not hold, without
-reading their events. A round that fails for any other reason reads on from where it
-stopped only to find the latest copy of each entry it left, and copies nothing when it cannot, so
-it never copies an entry again while its copy is young.
+reading their events, and any round, the restrictions the ledger knows only as they were asked
+that it leaves to the next ([restrictions and restores](#restrictions-and-restores)). A round that
+fails reads on from where it stopped only to find the latest copy of each entry it left, and copies
+nothing when it cannot read on the ledger in force, where copies are made, so it never copies an
+entry again while its copy is young: until it can, a ledger that erases its entries on its own
+lets go each one left once it is `keepFor` old, a restriction known only as it was asked included,
+which then never commits. A former ledger it cannot read on holds only copies made while it was in
+force, and costs one copy more at most.
 
 A ledger in a SQL database is pruned by an app of its tenant that runs. For a
 tenant whose app does not run, a stopped one, one that starts only now and then, or a forgotten one
@@ -4263,14 +4276,16 @@ where its reconciliation reads, or the store is among its `formerForgetLedgers` 
 the reconciliation reads that store; or in that ledger, from before there, unless such a record
 sits where it reads. A forgetting for inactivity is left to the retention, which decides it again on its
 own. `bounda forget-ledger apply` applies each line again, a forgetting, a change of restrictions,
-a redaction or a disclosure, in the order given, as the reconciliation would: decided by the same
+a redaction or a disclosure, in the order given, but for the restrictions the ledger would know
+only as they were asked, applied after the rest, as the reconciliation would: decided by the same
 checks in the transaction that applies it, under its own id and time, after the app reconciled
 the ledger the configuration names first, so the restore what the reconciliation applies tells is
 counted, and only once that ledger takes the record of its application: an entry of its own, made now, whose
 `appliedAgain` names the one applied. It applies no line of another tenant than the one it serves.
 One command takes every kind because the order matters: a
 restriction applied again calls off the lifts announced it finds on its ground that do not name it, and a store left
-behind holds them interleaved with the rest. An entry the database holds is `held`, so the list applies twice
+behind holds them interleaved with the rest. Nothing tells that order across two commands: apply
+the lifts announced before such a restriction, or both in one list. An entry the database holds is `held`, so the list applies twice
 safely; one the ledger the configuration names holds where its reconciliation reads is left to
 it, since what the reconciliation applies of an entry the database lost tells it a restore, a
 lift, or its announcement, whose application stopped after its record and before its commit
@@ -4309,7 +4324,13 @@ the ledger in force holds a copy of it. The app opens each
 former ledger when its reconciliation first reads it, at the start, and keeps it open until it
 stops: one that cannot be opened or read fails the reconciliation once the others are read, which
 is held and tried again as for a ledger in force that cannot be read, and fails the start, and so
-does freezing a tenant, which applies every entry the database lacks first.
+does freezing a tenant, which applies every entry the database lacks first. Until it answers, the
+reconciliation commits none of the restrictions the ledger knows only as they were asked
+([restrictions and restores](#restrictions-and-restores)): take a store that will not answer again
+out of `formerForgetLedgers`, and the next reconciliation commits them. What only that store held
+is lost with it: a copy restored from before those entries lacks them, and a restriction committed
+without them calls off none of the lifts announced there; named again once it answers, the store
+gives them back, and such a lift then stands beside the restriction that had called it off.
 Each is opened with the `keepFor` of the ledger in force, as every walk opens it, so a keeper left
 behind keeps its entries that long, and until the tenant is forgotten without one. A
 configuration may name former ledgers and no ledger in force: the reconciliation reads them alone,

@@ -1501,16 +1501,13 @@ const databaseAfter = async (
   const storage = readBy(database, ledger, async (entries) => {
     commits += 1;
     // A lift announced again puts off the one a copy holds, which the copy cannot know of one the
-    // ledger never read: its worker lifts when the earlier said. Nor can it know a restriction
-    // called a lift off as it committed, where a pass that read the restriction asked and failed
-    // commits it before the lift is read. Where the copy's first pass fails so, the ledger read
-    // every one.
-    const told = entries.some(({ restriction }) =>
-      restriction?.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT
-        ? failed !== null && restriction.payload.replaces.length > 0
-        : restriction?.type === PROCESSING_RESTRICTED_EVENT &&
-          (failed ?? 0) > 0 &&
-          restriction.payload.callsOff.length > 0,
+    // ledger never read: its worker lifts when the earlier said. Where the copy's first pass fails
+    // so, the ledger read every one.
+    const told = entries.some(
+      ({ restriction }) =>
+        restriction?.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT &&
+        failed !== null &&
+        restriction.payload.replaces.length > 0,
     );
     if (unread.includes(commits - 1) && !told) return;
     const slow = entries.filter(
@@ -1887,6 +1884,13 @@ const UNREAD_CALLED_OFF = restoring(
   ],
   { unread: [2] },
 );
+// The same, the ledger reading the lift's commit after the restriction's intention, and the copy's
+// first pass failing between them.
+const UNREAD_CALLED_OFF_FAILED = restoring(UNREAD_CALLED_OFF.steps, {
+  unread: [2],
+  late: true,
+  failed: 2,
+});
 // The ledger never read the first commit, of the restriction the lift announced names, and read
 // that of the restriction that called the lift off.
 const UNREAD_NAMED = restoring(
@@ -1984,6 +1988,10 @@ const KNOWN: readonly (readonly [name: string, sequence: Restore])[] = [
   ],
   ["a lift and a lift announced on a clock behind the restrictions they name", LIFTED_BEHIND],
   ["a restriction that called a lift off as it committed, its commit unread", UNREAD_CALLED_OFF],
+  [
+    "a restriction that called a lift off as it committed, its commit unread, read before the lift by a pass that failed between them",
+    UNREAD_CALLED_OFF_FAILED,
+  ],
   ["a lift called off, the commit of the restriction it names unread", UNREAD_NAMED],
   [
     "a restriction that called a lift off as it committed, read before the lift",
@@ -2238,7 +2246,7 @@ describe.each(ENGINES)("a database restored from a copy, on %s", (_name, engine)
     expect(await rowsOf(copy)).toEqual([]);
   });
 
-  it("is restricted on what a reconciliation read of the ledger before it failed, and holds what the database does once one reads it through", async () => {
+  it("is restricted on no restriction asked that a reconciliation read of the ledger before it failed, and holds what the database does once one reads it through", async () => {
     const { ledger, database, now } = await databaseAfter(engine, STOPPED_AHEAD);
     const { database: copy } = await databaseAfter(engine, STOPPED_AHEAD, 0);
     let reads = 0;
@@ -2253,7 +2261,7 @@ describe.each(ENGINES)("a database restored from a copy, on %s", (_name, engine)
     const reconciliation = reconciliationOf(failing, copy, now, { pageSize: 1 });
     await reconciliation.restored(true);
     expect(await reconciliation.reconcile(now)).toEqual({ failed: expect.any(Error) });
-    expect(await cellsOf(copy)).toEqual([{ ground: "legal-claims", category: null }]);
+    expect(await cellsOf(copy)).toEqual([]);
     expect(await reconciliation.reconcile(now)).toEqual(expect.any(Number));
     await reconciled(ledger, database, now);
     expect(await heldBy(copy)).toEqual(await heldBy(database));

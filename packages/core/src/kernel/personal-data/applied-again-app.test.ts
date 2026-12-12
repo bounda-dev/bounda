@@ -268,10 +268,11 @@ describe("applying a forget ledger's entries again by hand", () => {
       ),
     );
     expect(records.filter(({ committed }) => committed === false)).toHaveLength(1);
-    // Where the database stood when the restriction was applied, not where its entry was written.
+    // Where the database stood when the restriction was applied, after the rest as one known as it
+    // was asked is, not where its entry was written.
     const restricted = records.find(({ appliedAgain }) => appliedAgain?.eventId === "e-restrict");
     expect(restricted?.reached).not.toEqual({ position: 99, generation: 9 });
-    expect(restricted?.reached).toEqual({ generation: 1, position: 4 });
+    expect(restricted?.reached).toEqual({ generation: 1, position: 5 });
 
     // Run again, it applies nothing more.
     expect(await app.applyAgain(entries)).toEqual([
@@ -1075,4 +1076,101 @@ describe("a restriction applied by hand after a lift announced, on a copy restor
       ]);
     },
   );
+});
+
+describe("a restriction known as it was asked, applied by hand with the lift announced it called off, on a copy restored from before both", () => {
+  const at = (hours: number): Date => new Date(START.getTime() + hours * 3_600_000);
+  // The copy holds r0, the person restricted as a whole. On the database that went on, A announced
+  // r0's lift, which the ledger read, then R, a restriction of a category on the same ground, called
+  // A off. No store the copy's app names holds either.
+  const restored = async () => {
+    const copy = memory();
+    const live = memory();
+    const kept = memory();
+    const taken = await start(copy, kept, silentLogger, at(0));
+    await taken.register("c-1");
+    await taken.app.restrict("c-1", { ground: "legal-claims" });
+    await taken.app.runUntilIdle();
+    await taken.app.stop();
+    const announcing = await start(live, kept, silentLogger, at(1));
+    await announcing.app.unrestrict("c-1", { ground: "legal-claims", notice: "7d" });
+    await announcing.app.runUntilIdle();
+    await announcing.app.stop();
+    const held = await (await ledgerOf(kept)).read({ limit: 10 });
+    const announced = held.find(
+      ({ restriction }) => restriction?.type === PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+    );
+    const r0 = held.find(({ restriction }) => restriction?.type === PROCESSING_RESTRICTED_EVENT);
+    if (announced === undefined || r0 === undefined) throw new Error("the ledger holds r0 and A");
+    return { copy, announced, r0: r0.eventId };
+  };
+  const intention: ForgetLedgerEntry = {
+    ...forgetting("c-1", "r", at(2)),
+    restriction: {
+      type: PROCESSING_RESTRICTED_EVENT,
+      payload: {
+        personId: "c-1",
+        ground: "legal-claims",
+        categories: ["default"],
+        callsOff: [],
+        restrictions: [],
+      },
+    },
+    committed: false,
+  };
+  const { committed: _, ...asked } = intention;
+  const record: ForgetLedgerEntry = {
+    ...asked,
+    eventId: "rec-r",
+    forgottenAt: at(2.5).toISOString(),
+    appliedAgain: { eventId: "r", forgottenAt: at(2).toISOString() },
+  };
+
+  // The person's restrictions once A's time came, each listed by the change that made it.
+  const appliedThenDue = async (calls: (announced: ForgetLedgerEntry) => ForgetLedgerEntry[][]) => {
+    const { copy, announced, r0 } = await restored();
+    const ledger = memory();
+    const { app } = await start(copy, ledger, silentLogger, at(4));
+    const outcomes = [];
+    for (const call of calls(announced)) outcomes.push(...(await app.applyAgain(call)));
+    await app.stop();
+    const due = await start(copy, ledger, silentLogger, at(1 + 7 * 24 + 1));
+    await due.app.runUntilIdle();
+    const { persons } = await copy.createStorage();
+    const standing = (await persons.restrictions("c-1"))
+      .map(({ by }) => (by === r0 ? "r0" : by))
+      .sort();
+    return {
+      applied: outcomes.map(({ eventId, outcome }) => [
+        eventId === announced.eventId ? "a" : eventId,
+        outcome,
+      ]),
+      standing,
+    };
+  };
+
+  for (const [known, r] of [
+    ["its intention", intention],
+    ["the record of its application by hand", record],
+  ] as const) {
+    it(`applies R, known by ${known}, after A listed after it in the same call, answering in the order given`, async () => {
+      expect(await appliedThenDue((announced) => [[r, announced]])).toEqual({
+        applied: [
+          ["r", "applied"],
+          ["a", "applied"],
+        ],
+        standing: ["r", "r0"],
+      });
+    });
+
+    it(`keeps R, known by ${known}, applied in a call after the one that applied A`, async () => {
+      expect(await appliedThenDue((announced) => [[announced], [r]])).toEqual({
+        applied: [
+          ["a", "applied"],
+          ["r", "applied"],
+        ],
+        standing: ["r", "r0"],
+      });
+    });
+  }
 });

@@ -3,7 +3,7 @@ import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forg
 import { currentPort } from "../recipients/build.ts";
 import { appliedEntryOf, createApplicationRecords } from "./applied-record.ts";
 import { logForgotten } from "./forget.ts";
-import type { ForgetIntentions } from "./intention.ts";
+import { commitsAfterLifts, type ForgetIntentions } from "./intention.ts";
 import { heldEntry } from "./ledger-prune.ts";
 import { type ReadLedger, reconciledReadsOf } from "./reconciled-reads.ts";
 import {
@@ -101,11 +101,8 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   for (const { personId } of entries) checkPersonId(personId, "applyAgain");
   const { storage, intentions, redactions, ids, clock, logger } = applying;
   const records = createApplicationRecords({ intentions, ledger, ids, clock, logger });
+  // In the order given, whatever order they are applied in.
   const done: AppliedAgain[] = [];
-  const told = (entry: ForgetLedgerEntry, applied: AppliedAgain): void => {
-    done.push(applied);
-    each?.(entry, applied);
-  };
   // Whether the reconciliation reads it, or a record of its application, in the ledger.
   const reads =
     ledger === null
@@ -121,20 +118,30 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
     for (const former of await formersOpened) if (await withdrawn(former, entry)) return true;
     return false;
   };
-  for (const listed of entries) {
+  // The restrictions `commitsAfterLifts` names after the rest, as the reconciliation commits them:
+  // each calls off the lifts announced it finds standing on its ground, so one listed after it
+  // would stand.
+  const ordered = [...entries.entries()].sort(
+    ([, a], [, b]) => Number(commitsAfterLifts(a)) - Number(commitsAfterLifts(b)),
+  );
+  for (const [index, listed] of ordered) {
     const entry = appliedEntryOf(listed);
     const of = { personId: entry.personId, eventId: entry.eventId, kind: kindOf(entry) };
+    const told = (applied: AppliedAgain): void => {
+      done[index] = applied;
+      each?.(entry, applied);
+    };
     if (await heldEntry(storage, entry, currentPort(applying.recipients))) {
-      told(entry, { ...of, outcome: "held" });
+      told({ ...of, outcome: "held" });
       continue;
     }
     // Refused when it was asked: nothing applies it, the reconciliation no more than this.
     if (isWithdrawal(entry) || listedWithdrawn(entry) || (await withdrawnInStores(entry))) {
-      told(entry, { ...of, outcome: "inapplicable" });
+      told({ ...of, outcome: "inapplicable" });
       continue;
     }
     if (reads !== null && (await reads.reads(entry))) {
-      told(entry, { ...of, outcome: "reconciled" });
+      told({ ...of, outcome: "reconciled" });
       continue;
     }
     // Its record names it read committed only as the ledger read it, whatever the record rebuilds.
@@ -162,13 +169,10 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
     if (kind === "forgetting") forgotten(entry.personId);
     // Recorded first in the ledger in force, which every app that redacts keeps.
     if (left) {
-      told(entry, { ...of, outcome: "reconciled" });
+      told({ ...of, outcome: "reconciled" });
       continue;
     }
-    told(
-      entry,
-      kind === null ? { ...of, outcome: "inapplicable" } : { ...of, kind, outcome: "applied" },
-    );
+    told(kind === null ? { ...of, outcome: "inapplicable" } : { ...of, kind, outcome: "applied" });
   }
   return done;
 };
