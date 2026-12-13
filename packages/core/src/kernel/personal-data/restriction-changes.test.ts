@@ -500,7 +500,10 @@ const instanceOf = (
     // The worker's run of a lift come due, which it had claimed.
     lift: ({ command, context }: ScheduledCommand) => {
       const payload = command.payload as LiftRestrictionPayload;
-      return answering({ kind: "due", payload }, liftAnnounced({ ...base, payload, context }));
+      return answering(
+        { kind: "due", payload },
+        liftAnnounced({ ...base, categories, payload, context }),
+      );
     },
     // What runs once its next restriction wrote its intention, or its next lift read those asked,
     // before its transaction: what another instance commits between the two.

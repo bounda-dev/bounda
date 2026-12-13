@@ -6,7 +6,12 @@ import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { ClaimedCommand, ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { ResolvedConfig, ResolvedRetryConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { NotFoundError, ScheduledClaimLostError } from "../../contracts/errors.ts";
+import {
+  ForgetLedgerTimeoutError,
+  ForgetLedgerUnavailableError,
+  NotFoundError,
+  ScheduledClaimLostError,
+} from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -30,6 +35,7 @@ import type { SubscriberFailureRetention } from "../dispatch/failure-retention.t
 import type { AppStorage } from "../events/app-event-store.ts";
 import type { RecordAccess } from "../personal-data/access.ts";
 import type { PersonalDataBackfill } from "../personal-data/backfill.ts";
+import type { CategoryNames } from "../personal-data/categories.ts";
 import { openCommandPayload } from "../personal-data/commands.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
@@ -54,7 +60,13 @@ import type { RecipientCatchUp } from "../recipients/notices.ts";
 import { createMutex } from "../shared/mutex.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import type { Restored, RestoreWatch } from "../shared/restores.ts";
-import { classifyFailure, errorIdentity, errorLabel, retryDelayMs } from "../shared/retry.ts";
+import {
+  classifyFailure,
+  errorIdentity,
+  errorLabel,
+  retryDelayMs,
+  thrownValue,
+} from "../shared/retry.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { appendSystemEvent, type ScheduledCommandFailedPayload } from "../system-events.ts";
 import {
@@ -136,6 +148,8 @@ export interface CreateScheduledCommandWorkerArgs {
    * Where the restrictions asked are read, which the lift of an announced one commits first.
    */
   readonly intentions: Pick<ForgetIntentions, "asked">;
+  // The app's categories: a change the lift commits first that names another waits for newer code.
+  readonly categories: CategoryNames;
   // The key a port goes by now, of any it had: the recipients a lift tells are addressed by it.
   readonly portOf: (port: string) => string;
   /**
@@ -272,6 +286,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
   reseal,
   reconciliation,
   intentions,
+  categories,
   portOf,
   backfill,
   recipientCatchUp,
@@ -628,6 +643,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             clock,
             logger,
             concurrencyRetries: config.runtime.commands.concurrencyRetries,
+            categories,
             intentions,
             portOf,
             personId: entry.command.aggregateId,
@@ -697,7 +713,32 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     { scheduler }: Pick<UnitOfWork, "scheduler">,
   ): Promise<void> => scheduler.defer({ claim: entry, executeAt: new Date(entry.executeAt) });
 
-  const execute = async (entry: ClaimedCommand): Promise<void> => {
+  const deferUncounted = async (entry: ClaimedCommand): Promise<Date> => {
+    const executeAt = new Date(
+      clock.now().getTime() + config.runtime.dispatcher.backoff.baseDelayMs,
+    );
+    await storage.scheduler.defer({ claim: entry, executeAt });
+    return executeAt;
+  };
+
+  const waitUncounted = async (
+    entry: ClaimedCommand,
+    message: string,
+    error: unknown,
+    fields: Readonly<Record<string, unknown>> = {},
+  ): Promise<void> => {
+    const executeAt = await deferUncounted(entry);
+    logger.warn(message, {
+      command: nameOf(entry),
+      dedupeKey: entry.dedupeKey,
+      ...fields,
+      executeAt: executeAt.toISOString(),
+      error,
+    });
+  };
+
+  // Resolves to whether the entry is a lift whose read of the forget ledger ran out of time.
+  const execute = async (entry: ClaimedCommand): Promise<boolean> => {
     // Read once, so a give-up names the person the handler read, whatever a forget did since.
     let event: StoredEvent | undefined;
     try {
@@ -709,26 +750,34 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         else await unit.scheduler.complete(entry);
         await run(entry, unit, event);
       });
+      return false;
     } catch (error) {
       if (error instanceof ScheduledClaimLostError || error instanceof RenewFailed) throw error;
       if (isDeadline(entry) && processes.lostRace(deadlineOf(entry), error)) {
         await deferToItsTime(entry, storage);
-        return;
+        return false;
       }
       // It met what newer code wrote: that code runs it, so it waits without counting an attempt
       // and is never given up for it.
       if (metNewerCode(error)) {
-        const executeAt = new Date(
-          clock.now().getTime() + config.runtime.dispatcher.backoff.baseDelayMs,
-        );
-        await storage.scheduler.defer({ claim: entry, executeAt });
-        logger.warn("scheduled command waits for code that knows what newer code wrote", {
-          command: nameOf(entry),
-          dedupeKey: entry.dedupeKey,
-          executeAt: executeAt.toISOString(),
+        await waitUncounted(
+          entry,
+          "scheduled command waits for code that knows what newer code wrote",
           error,
-        });
-        return;
+        );
+        return false;
+      }
+      // A lift waits so for the forget ledger's stores: one that does not answer may hold a change
+      // of the person to commit first, as of any person, and a lift given up is redone only by hand.
+      const thrown = thrownValue(error);
+      if (isRestrictionLift(entry) && thrown instanceof ForgetLedgerUnavailableError) {
+        await waitUncounted(
+          entry,
+          "an announced restriction lift waits for the forget ledger to answer",
+          error,
+          { personId: entry.command.aggregateId },
+        );
+        return thrown.cause instanceof ForgetLedgerTimeoutError;
       }
       const attempts = entry.attempts + 1;
       const kind = classifyFailure(error);
@@ -748,7 +797,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
           retryAt: retryAt.toISOString(),
           error,
         });
-        return;
+        return false;
       }
       await giveUp(
         entry,
@@ -757,6 +806,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         kind === "terminal" ? "terminal" : "retriable_exhausted",
         event,
       );
+      return false;
     }
   };
 
@@ -873,11 +923,16 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         unreadable = { error };
         return (entry: ClaimedCommand) => runnersOf(entry).length === 0;
       });
+      // Once a lift's read of the forget ledger ran out of time, the other lifts of the pass, which
+      // read the same stores, wait with it unrun, each read taking that long. A read refused may
+      // be one person's alone, so each lift reads its own.
+      let unanswered = false;
       for (const entry of due) {
         try {
           const late = clock.now().getTime() - claimedAt.getTime() > startWithinMs;
           if (isRedactionScrub(entry)) await settleScrub(entry);
-          else if (!late && ready(entry)) await execute(entry);
+          else if (unanswered && isRestrictionLift(entry)) await deferUncounted(entry);
+          else if (!late && ready(entry)) unanswered = (await execute(entry)) || unanswered;
           else await deferToItsTime(entry, storage);
         } catch (error) {
           if (error instanceof ScheduledClaimLostError) {

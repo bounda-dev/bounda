@@ -250,6 +250,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
     redactionScrubs,
     ...(paused === undefined ? {} : { paused }),
     intentions,
+    categories: personalCategories,
     portOf: currentPort(recipients),
     recordAccess,
     reactive: [POLICIES_SUBSCRIBER, PROCESSES_SUBSCRIBER],

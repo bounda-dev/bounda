@@ -3401,6 +3401,7 @@ describe("a restriction applied by hand whose lift announced a former store hold
         clock,
         logger: silentLogger,
         concurrencyRetries: 3,
+        categories: NO_CATEGORIES,
         intentions: { asked: async () => [] },
         portOf: (port) => port,
         personId: "p",

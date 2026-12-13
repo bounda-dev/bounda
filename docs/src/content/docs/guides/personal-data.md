@@ -396,8 +396,9 @@ person as a whole, and a tenant's forget whatever `despiteLegalObligations` says
 [`SCHEMA_AHEAD`](/reference/errors/#codes) (`CategoryAheadError`, naming the category), forgetting
 nothing; a reaction's `forget` tries again every `dispatcher.backoff.baseDelay`; the
 [retention](#retention) holds the person to try again later and keeps what a forgetting kept in
-that category; and the forget ledger's reconciliation waits for the new code to forget again what
-it forgot in that category, all spending none of their attempts. A forget of other categories goes
+that category; the forget ledger's reconciliation waits for the new code to forget again what
+it forgot in that category, and a lift of a person's restrictions for it to commit first a change
+of them the ledger holds in that category, all spending none of their attempts. A forget of other categories goes
 ahead. Once the new code runs on every instance, the forget goes through: roll forward, never back.
 
 ### Retiring a category
@@ -2512,7 +2513,10 @@ restrictions its announcement named and no other, as whoever announced it. With
 `notice: "given"`, for a person told already, it lifts at once. Without `ground` it lifts every
 ground, and with `categories` only those categories of restrictions of categories; categories of a
 person restricted as a whole on a ground it lifts are refused with `ValidationError`, as is a
-notice missing or not positive.
+notice missing or not positive. Before it lifts or announces anything, and before the worker lifts
+what an announcement scheduled, it commits what the forget ledger's stores hold of the person that
+the database lacks, and waits while one of them does not answer
+([restrictions and restores](#restrictions-and-restores)).
 
 A lift appends `ProcessingRestrictionLifted`, with the grounds and categories lifted, in `lifts`
 each restriction it lifted and every restriction the person still has, and schedules a run of the worker that retries, in order, every
@@ -2549,15 +2553,25 @@ A lift and its announcement write nothing to the ledger before they commit: the 
 once committed. One whose commit never happened is not made again, after a stop or on a restored
 copy: in doubt the person stays restricted, and whoever asked, left without an answer, asks again.
 Before it lifts or announces anything, `unrestrict` commits what the ledger holds of the person
-that the database lacks: the restrictions, asked or read committed, and the lifts announced it
-read committed. So does the worker's lift of an announcement come due. They count from then: a
+that the database lacks, in the store in force and in every [former one](#moving-the-ledger), as
+the reconciliation reads them: the restrictions, asked or read committed, and the lifts announced
+it read committed. So does the worker's lift of an announcement come due. They count from then: a
 lift takes the restrictions with the rest, an announcement names them, and a lift come due finds
 the restriction of its ground that called it off or the announcement that put it off. A restored
-copy whose worker runs before its reconciliation read the ledger so lifts nothing by a lift that
-a restriction made since the copy called off, and no sooner than an announcement made since put
-it off to. A ledger that cannot be read fails `unrestrict` with
-`ForgetLedgerUnavailableError`, and the lift come due is retried as any scheduled command that
-fails is. A `restrict` whose restriction a lift committed so and took, or announced the lift of,
+copy whose worker runs before its reconciliation read the ledger, or while that reconciliation
+fails, so lifts nothing by a lift that a restriction made since the copy called off, and no sooner
+than an announcement made since put it off to. While any of those stores cannot be read, no
+lift of any person commits, since whether a store holds anything of a person is known only by
+reading it, and a lift announced there would otherwise stand over a restriction committed without
+it: `unrestrict` fails with `ForgetLedgerUnavailableError`, and the lift come due waits, spending
+none of its attempts and never given up for it, and is applied once every store answers, as the
+error each round logs and `status().forgetLedger.held` show. A store that will not answer again
+keeps it waiting until it is taken out of `formerForgetLedgers`
+([moving the ledger](#moving-the-ledger)). What the reconciliation leaves for newer code waits for it here too, committing nothing: an
+entry of the person recording what only that code knows fails `unrestrict` with
+`ForgetLedgerEntryAheadError`, and a change of their restrictions the database lacks that names a
+category the app neither declares nor retires with `CategoryAheadError`; the lift come due waits
+for either without spending an attempt. A `restrict` whose restriction a lift committed so and took, or announced the lift of,
 before it could commit it itself asks it again, under a new id: adding wins. When a freeze of the
 tenant refuses it then, it rejects with `TenantFrozenError` as any `restrict` during a freeze does,
 and the reconciliation commits what it asked again once the freeze ends.
@@ -4325,9 +4339,12 @@ former ledger when its reconciliation first reads it, at the start, and keeps it
 stops: one that cannot be opened or read fails the reconciliation once the others are read, which
 is held and tried again as for a ledger in force that cannot be read, and fails the start, and so
 does freezing a tenant, which applies every entry the database lacks first. Until it answers, the
-reconciliation commits none of the restrictions the ledger knows only as they were asked
-([restrictions and restores](#restrictions-and-restores)): take a store that will not answer again
-out of `formerForgetLedgers`, and the next reconciliation commits them. What only that store held
+reconciliation commits none of the restrictions the ledger knows only as they were asked, and,
+since whether it holds anything of a person is known only by reading it, no lift of any person
+commits: the lift come due waits, spending none of its attempts, and is applied once the store
+answers, and `unrestrict` rejects ([restrictions and restores](#restrictions-and-restores)). Take a
+store that will not answer again out of `formerForgetLedgers`, or the lifts come due wait for it:
+the next reconciliation commits those restrictions, and the lifts waiting are applied. What only that store held
 is lost with it: a copy restored from before those entries lacks them, and a restriction committed
 without them calls off none of the lifts announced there; named again once it answers, the store
 gives them back, and such a lift then stands beside the restriction that had called it off.
