@@ -81,7 +81,7 @@ const setUp = async (failing: "former" | "in force") => {
   stops.push(() => app.stop());
   await app.restrict("c-1", { ground: "accuracy-contested" });
   await app.unrestrict("c-1", { ground: "accuracy-contested", notice: "1h" });
-  await app.commands.archiveOrder({ orderId: "o-9" }, { delay: "1h" });
+  await app.commands.archiveOrder?.({ orderId: "o-9" }, { delay: "1h" });
   await app.runUntilIdle();
   const storage = await adapter.createStorage();
   const store = failing === "former" ? former : inForce;
