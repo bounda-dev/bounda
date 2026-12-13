@@ -358,6 +358,18 @@ const renamedOnly = registryOf(
   contactBefore,
 );
 
+// The order aggregate renamed `purchase`, its events as they were.
+const purchase = stamped({
+  aggregates: {
+    purchase: {
+      ...orderOf("marked"),
+      state: { initialState: {}, aggregateId: "orderId", formerly: ["order"] },
+    },
+    customer: contactBefore,
+  },
+  readModels: {},
+} as unknown as Registry);
+
 // `RemarkAdded`, renamed from `NoteAdded`, retired: its upcast module keeps only `formerly`.
 const retired = registryOf(
   {
@@ -831,6 +843,21 @@ describe.each([
         },
       ),
     ).toEqual({ ...answered, eventTypes: ["RemarkAdded"] });
+  });
+
+  it("walks nothing again, and rewrites nothing, once the aggregate is renamed", async () => {
+    const store = storeOf();
+    const first = await start(store, before);
+    await noteOn(first.app, "o-1");
+    await first.app.runUntilIdle();
+    const walked = await walksOf(first.adapter);
+    const stored = await storedOf(first.adapter);
+    await first.stop();
+
+    const { app, adapter } = await start(store, purchase);
+    await app.runUntilIdle();
+    expect(await walksOf(adapter)).toEqual(walked);
+    expect(await storedOf(adapter)).toEqual(stored);
   });
 
   it.each([

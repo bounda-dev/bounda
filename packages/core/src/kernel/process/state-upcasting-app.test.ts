@@ -588,6 +588,42 @@ describe.each([
     expect((await deployed.app.getLag()).maxLag).toBe(0);
   });
 
+  it("waits on a state newer code wrote, for an event this code delivers late, filing no letter, until the code that reads it runs the step", async () => {
+    const store = storeOf();
+    const older = { ...first, handlers: { ...first.handlers, orderPaid: record("paid") } };
+    const { app, adapter } = await deploy(store, older);
+    await send(app, "placeOrder");
+    // Paid before newer code wrote the state, and delivered by this code only after.
+    await (
+      app.commands as unknown as Record<string, (payload: { orderId: string }) => Promise<unknown>>
+    ).payOrder?.({ orderId: "o-1" });
+    await writtenAhead(adapter, 2);
+
+    await app.runUntilIdle();
+
+    expect(seen).toEqual([]);
+    expect(await app.deadLetters.list()).toEqual([]);
+    expect((await stored(adapter)).map(([type]) => type)).toEqual([
+      PROCESS_EVENTS.started,
+      PROCESS_EVENTS.handled,
+      PROCESS_EVENTS.handled,
+    ]);
+    expect((await app.getLag()).subscribers).toContainEqual(
+      expect.objectContaining({
+        failing: expect.objectContaining({ errorCode: "SCHEMA_AHEAD" }),
+      }),
+    );
+    await app.stop();
+
+    const deployed = await deploy(store, second());
+    await deployed.app.runUntilIdle();
+
+    expect(seen).toEqual([
+      { step: "paid", state: { total: 9, currency: "EUR", reminder: REMINDER_AT } },
+    ]);
+    expect(await deployed.app.deadLetters.list()).toEqual([]);
+  });
+
   it("refuses to start over a state newer code wrote, naming the process", async () => {
     const store = storeOf();
     const newer = await deploy(store, second());

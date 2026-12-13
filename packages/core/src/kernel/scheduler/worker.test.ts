@@ -2,17 +2,27 @@ import { describe, expect, it, vi } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { ClaimedCommand } from "../../adapter/storage/scheduler.ts";
-import { pendingEvent, testContext } from "../../adapter/testing/fixtures.ts";
+import { pendingEvent, testContext, testMetadata } from "../../adapter/testing/fixtures.ts";
+import { resolveConfig } from "../../config/schema.ts";
 import type { RuntimeConfig } from "../../config/types.ts";
 import { ConcurrencyError, ValidationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
-import { SCHEDULED_COMMAND_FAILED_EVENT } from "../../modules/bounda-events.ts";
+import {
+  BOUNDA_AGGREGATE,
+  PROCESSING_RESTRICTED_EVENT,
+  SCHEDULED_COMMAND_FAILED_EVENT,
+} from "../../modules/bounda-events.ts";
 import type { RejectFunction } from "../../modules/command.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { REDACTION_SCRUB_COMMAND } from "../personal-data/redaction.ts";
+import {
+  LIFT_RESTRICTION_COMMAND,
+  type LiftRestrictionPayload,
+  liftRestrictionKey,
+} from "../personal-data/restriction.ts";
 import { DELAYED_POLICY_COMMAND } from "../policy/delayed.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
 import { ATTRIBUTES, METRICS } from "../telemetry.ts";
@@ -1573,6 +1583,55 @@ describe("a scheduled command stored by other code", () => {
     expect(await harness.storage.deadLetterStore.list()).toMatchObject([
       { handler: "RefundOrder", aggregateType: "", errorCode: "NOT_FOUND", errorType: "terminal" },
     ]);
+  });
+
+  it("waits, spending no attempt and filing no letter, for a restriction's lift once the person's stream holds an event of newer Bounda code", async () => {
+    const adapter = memory();
+    const { app, clock } = await createTestApp({ registry: orderRegistry, adapter });
+    const storage = await adapter.createStorage();
+    await storage.eventStore.append({
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        {
+          ...pendingEvent({
+            aggregateType: BOUNDA_AGGREGATE,
+            aggregateId: "c-1",
+            version: 1,
+            type: PROCESSING_RESTRICTED_EVENT,
+            payload: {},
+            person: "c-1",
+          }),
+          metadata: { ...testMetadata, schemaVersion: 99, system: true },
+        },
+      ],
+    });
+    await storage.scheduler.schedule({
+      dedupeKey: liftRestrictionKey("c-1", "legal-claims", null),
+      command: {
+        type: LIFT_RESTRICTION_COMMAND,
+        aggregateId: "c-1",
+        payload: {
+          personId: "c-1",
+          ground: "legal-claims",
+          categories: null,
+          announcement: "a-1",
+        } satisfies LiftRestrictionPayload,
+      },
+      executeAt: clock.now(),
+      scheduledAt: clock.now(),
+      context: { correlationId: "c", causationId: "c", depth: 0 },
+    });
+    const at = clock.now().getTime();
+    expect(await app.runUntilIdle()).toMatchObject({ idle: true });
+    const [entry] = await storage.scheduler.list();
+    expect(entry).toMatchObject({ attempts: 0, command: { type: LIFT_RESTRICTION_COMMAND } });
+    expect(new Date(entry?.executeAt ?? 0).getTime()).toBe(
+      at + resolveConfig({ storage: adapter }).runtime.dispatcher.backoff.baseDelayMs,
+    );
+    expect(await storage.deadLetterStore.count()).toBe(0);
+    await app.stop();
   });
 });
 

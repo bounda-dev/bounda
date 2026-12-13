@@ -11,6 +11,7 @@ import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { PROCESS_EVENTS } from "../process/lifecycle.ts";
+import { renamedCommandRegistry } from "../test-support.ts";
 import { checkReachable, redactionSeals } from "./redaction.ts";
 import {
   checkRedactionTargets,
@@ -958,6 +959,25 @@ describe("handedOutPayload", () => {
       redaction: { events: [now] },
     });
     expect(handedOutEntry({ aggregates }, entry)).toBe(entry);
+  });
+
+  it("names the commands it cancelled and those whose letters it removed as they run now", () => {
+    const renamed = buildAggregates({ registry: renamedCommandRegistry, ports: {} });
+    const event = {
+      ...redacted([registered]),
+      payload: {
+        personId: "c-1",
+        events: [registered],
+        cancelledCommands: [{ commandId: "k-1", type: "SettleOrder" }],
+        removedDeadLetters: [{ id: "l-1", commandType: "SettleOrder" }],
+      },
+    };
+    expect(handedOutPayload(event, { aggregates: renamed })).toEqual({
+      personId: "c-1",
+      events: [registered],
+      cancelledCommands: [{ commandId: "k-1", type: "PayOrder" }],
+      removedDeadLetters: [{ id: "l-1", commandType: "PayOrder" }],
+    });
   });
 
   it("names any other event of the runtime's as the lineage does", () => {

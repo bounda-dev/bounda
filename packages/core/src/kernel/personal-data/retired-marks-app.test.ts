@@ -42,7 +42,7 @@ const START = new Date("2026-03-01T00:00:00.000Z");
 // its agent.
 // `earlier` knows nothing of notes, as an app before them. `back` takes `NoteTaken` back as
 // `NoteKept`, with it in its `formerly`, marking the note as `default` does, and `backRetired`
-// retires `NoteKept`; neither takes notes.
+// retires `NoteKept`; neither takes notes. `customerRetired` retires the whole customer aggregate.
 type Deploy =
   | "earlier"
   | "clear"
@@ -52,7 +52,8 @@ type Deploy =
   | "dropped"
   | "retired"
   | "back"
-  | "backRetired";
+  | "backRetired"
+  | "customerRetired";
 
 const personalData = {
   automatedDecisions: {},
@@ -164,36 +165,43 @@ const upcastsOf = (deploy: Deploy) => {
 // `ReminderSent` never had a module, and is retired in every deploy: only a store written past the
 // runtime holds one.
 const registryOf = (deploy: Deploy, invoices: Invoices = "declared"): Registry =>
-  stamped({
-    ...personalDataOf(invoices),
-    aggregates: {
-      customer: {
-        state: { initialState: {} },
-        events: {
-          customerRegistered: {
-            payload: ({ z, notPersonal }: EventPayloadArgs) =>
-              z.object({ name: notPersonal(z.string()) }),
-            evolve: same,
+  deploy === "customerRetired"
+    ? stamped({
+        ...personalDataOf(invoices),
+        retiredAggregates: { customer: { state: { retired: true }, literals: {} } },
+        aggregates: {},
+        readModels: {},
+      } as unknown as Registry)
+    : stamped({
+        ...personalDataOf(invoices),
+        aggregates: {
+          customer: {
+            state: { initialState: {} },
+            events: {
+              customerRegistered: {
+                payload: ({ z, notPersonal }: EventPayloadArgs) =>
+                  z.object({ name: notPersonal(z.string()) }),
+                evolve: same,
+              },
+              ...(NOTE_TAKERS.has(deploy) ? { noteTaken: noteTaken(deploy) } : {}),
+              ...(deploy === "back" ? { noteKept: noteTaken(deploy) } : {}),
+            },
+            retired: {
+              reminderSent: { retired: true },
+              ...(deploy === "retired" ? { noteTaken: { retired: true } } : {}),
+              ...(deploy === "backRetired" ? { noteKept: { retired: true } } : {}),
+            },
+            ...upcastsOf(deploy),
+            commands: {
+              registerCustomer,
+              ...(NOTE_TAKERS.has(deploy) ? { takeNote } : {}),
+            },
+            policies: {},
+            processes: {},
           },
-          ...(NOTE_TAKERS.has(deploy) ? { noteTaken: noteTaken(deploy) } : {}),
-          ...(deploy === "back" ? { noteKept: noteTaken(deploy) } : {}),
         },
-        retired: {
-          reminderSent: { retired: true },
-          ...(deploy === "retired" ? { noteTaken: { retired: true } } : {}),
-          ...(deploy === "backRetired" ? { noteKept: { retired: true } } : {}),
-        },
-        ...upcastsOf(deploy),
-        commands: {
-          registerCustomer,
-          ...(NOTE_TAKERS.has(deploy) ? { takeNote } : {}),
-        },
-        policies: {},
-        processes: {},
-      },
-    },
-    readModels: {},
-  } as unknown as Registry);
+        readModels: {},
+      } as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
 const directories: string[] = [];
@@ -375,6 +383,55 @@ describe.each(adapters)("the marks a start records, on %s", (_name, adapterOf) =
         restricted: [],
         redacted: [],
       },
+    ]);
+  });
+
+  it("seals a retired aggregate's notes an older instance wrote in the clear after a newer one marked them, as the newer one marked them, and exports and redacts them", async () => {
+    const adapter = adapterOf();
+    const first = await start(adapter, "clear");
+    await note(first.app, "c-1", "call after five");
+    await first.stop();
+    await (await start(adapter, "invoices")).stop();
+    const older = await start(adapter, "clear");
+    await note(older.app, "c-2", "prefers email");
+    await older.stop();
+
+    const { app } = await start(adapter, "customerRetired");
+    await app.runUntilIdle();
+
+    const sealed = await notes(adapter);
+    for (const [event, customer] of [
+      [sealed[0], "c-1"],
+      [sealed[1], "c-2"],
+    ] as const) {
+      const value = noteOf(event);
+      expect(event?.person).toBe(customer);
+      expect(isSealed(value) && categoryOf(value)).toBe("invoices");
+    }
+    expect(JSON.stringify(sealed)).not.toMatch(/call after five|prefers email/);
+    const written = {
+      type: "NoteTaken",
+      categories: { email: "default", note: "invoices" },
+      restricted: [],
+    };
+    expect(await exported(app, "c-2")).toEqual([
+      { ...written, data: { email: "c-2@example.com", note: "prefers email" }, redacted: [] },
+    ]);
+    const late = sealed[1];
+    if (late === undefined) throw new Error("no second note");
+    await app.redact("c-2", {
+      events: [
+        {
+          id: late.id,
+          aggregateType: late.aggregateType,
+          aggregateId: late.aggregateId,
+          type: late.type,
+          fields: ["note"],
+        },
+      ],
+    } as never);
+    expect(await exported(app, "c-2")).toEqual([
+      { ...written, data: { email: "c-2@example.com", note: null }, redacted: ["note"] },
     ]);
   });
 

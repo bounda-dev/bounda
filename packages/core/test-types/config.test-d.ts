@@ -76,6 +76,7 @@ import type {
   LandedForgetLedgerEntry,
   LedgerDisclosure,
   LedgerDisclosureOfFunction,
+  LedgerEntryAhead,
   LedgerReached,
   LedgerRedaction,
   LedgerRestriction,
@@ -90,6 +91,7 @@ import {
   checkPlacement,
   ledgerAppliedAgainOf,
   ledgerDisclosureOf,
+  ledgerEntryAheadOf,
   placementOf,
   runtimeText,
 } from "@bounda-dev/core/adapter";
@@ -730,6 +732,13 @@ describe("defineConfig", () => {
     expectTypeOf(ledgerAppliedAgainOf).toEqualTypeOf<
       (stored: unknown) => ForgetLedgerAppliedAgain | null
     >();
+    // What of an entry only newer code knows: the field, and the restriction's type for
+    // `restriction.type`.
+    expectTypeOf<LedgerEntryAhead>().toEqualTypeOf<{
+      readonly field: string;
+      readonly type: string | null;
+    }>();
+    expectTypeOf(ledgerEntryAheadOf).toEqualTypeOf<(entry: object) => LedgerEntryAhead | null>();
     expectTypeOf<LedgerReached>().toEqualTypeOf<{
       readonly position: number;
       readonly generation: number;

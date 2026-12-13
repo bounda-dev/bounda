@@ -22,6 +22,7 @@ import {
   deadLetterRetentionContract,
   deadLetterStoreContract,
   eventStoreContract,
+  idempotencyStoreContract,
   inboxLedgerContract,
   inspectionContract,
   latestSchemaContract,
@@ -31,6 +32,7 @@ import {
   personStoreContract,
   readModelRebuildContract,
   readModelTransactionContract,
+  recipientStoreContract,
   replaySqliteSchemas,
   restrictedReadsContract,
   restrictedSqlContract,
@@ -73,10 +75,12 @@ describe("sqlite adapter in memory", () => {
   inboxLedgerContract({ create: async () => (await openStorage()).inboxLedger });
   deadLetterStoreContract({ create: openStorage });
   schedulerContract({ create: async () => (await openStorage()).scheduler });
+  idempotencyStoreContract({ create: openStorage });
   snapshotStoreContract({ create: () => openStorage() });
   storageTransactionContract({ create: () => openStorage() });
   personalKeyStoreContract({ create: async () => openStorage() });
   personStoreContract({ create: async () => (await openStorage()).persons });
+  recipientStoreContract({ create: openStorage });
   tenancyContract({ create: () => openStorage() });
   tenantFenceContract({ create: async () => sqlite({ memory: true }) });
   tenantKeyStoreContract({ create: () => sqlite({ memory: true }).createTenantKeyStore() });
