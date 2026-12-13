@@ -4336,10 +4336,12 @@ former ledger when its reconciliation first reads it, at the start, and keeps it
 stops: one that cannot be opened or read fails the reconciliation once the others are read, which
 is held and tried again as for a ledger in force that cannot be read, and fails the start, and so
 does freezing a tenant, which applies every entry the database lacks first. Until it answers, the
-reconciliation commits none of the restrictions the ledger knows only as they were asked, and no
-lift of any person commits, `unrestrict` failing and the lifts come due retried
-([restrictions and restores](#restrictions-and-restores)): take a store that will not answer again
-out of `formerForgetLedgers`, and the next reconciliation commits them, and the lifts go on. What only that store held
+reconciliation commits none of the restrictions the ledger knows only as they were asked, and,
+since whether it holds anything of a person is known only by reading it, no lift of any person
+commits: the lift come due is retried and `unrestrict` rejects
+([restrictions and restores](#restrictions-and-restores)). Take a store that will not answer again
+out of `formerForgetLedgers`: the next reconciliation commits those restrictions, and the lifts go
+on. What only that store held
 is lost with it: a copy restored from before those entries lacks them, and a restriction committed
 without them calls off none of the lifts announced there; named again once it answers, the store
 gives them back, and such a lift then stands beside the restriction that had called it off.
