@@ -712,16 +712,21 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     { scheduler }: Pick<UnitOfWork, "scheduler">,
   ): Promise<void> => scheduler.defer({ claim: entry, executeAt: new Date(entry.executeAt) });
 
+  const deferUncounted = async (entry: ClaimedCommand): Promise<Date> => {
+    const executeAt = new Date(
+      clock.now().getTime() + config.runtime.dispatcher.backoff.baseDelayMs,
+    );
+    await storage.scheduler.defer({ claim: entry, executeAt });
+    return executeAt;
+  };
+
   const waitUncounted = async (
     entry: ClaimedCommand,
     message: string,
     error: unknown,
     fields: Readonly<Record<string, unknown>> = {},
   ): Promise<void> => {
-    const executeAt = new Date(
-      clock.now().getTime() + config.runtime.dispatcher.backoff.baseDelayMs,
-    );
-    await storage.scheduler.defer({ claim: entry, executeAt });
+    const executeAt = await deferUncounted(entry);
     logger.warn(message, {
       command: nameOf(entry),
       dedupeKey: entry.dedupeKey,
@@ -731,7 +736,8 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     });
   };
 
-  const execute = async (entry: ClaimedCommand): Promise<void> => {
+  // Resolves to whether the entry is a lift that found the forget ledger not answering.
+  const execute = async (entry: ClaimedCommand): Promise<boolean> => {
     // Read once, so a give-up names the person the handler read, whatever a forget did since.
     let event: StoredEvent | undefined;
     try {
@@ -743,11 +749,12 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         else await unit.scheduler.complete(entry);
         await run(entry, unit, event);
       });
+      return false;
     } catch (error) {
       if (error instanceof ScheduledClaimLostError || error instanceof RenewFailed) throw error;
       if (isDeadline(entry) && processes.lostRace(deadlineOf(entry), error)) {
         await deferToItsTime(entry, storage);
-        return;
+        return false;
       }
       // It met what newer code wrote: that code runs it, so it waits without counting an attempt
       // and is never given up for it.
@@ -757,7 +764,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
           "scheduled command waits for code that knows what newer code wrote",
           error,
         );
-        return;
+        return false;
       }
       // A lift waits so for the forget ledger's stores: one that does not answer may hold a change
       // of the person to commit first, as of any person, and a lift given up is redone only by hand.
@@ -768,7 +775,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
           error,
           { personId: entry.command.aggregateId },
         );
-        return;
+        return true;
       }
       const attempts = entry.attempts + 1;
       const kind = classifyFailure(error);
@@ -788,7 +795,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
           retryAt: retryAt.toISOString(),
           error,
         });
-        return;
+        return false;
       }
       await giveUp(
         entry,
@@ -797,6 +804,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         kind === "terminal" ? "terminal" : "retriable_exhausted",
         event,
       );
+      return false;
     }
   };
 
@@ -913,11 +921,15 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         unreadable = { error };
         return (entry: ClaimedCommand) => runnersOf(entry).length === 0;
       });
+      // Once a lift found the forget ledger not answering, the other lifts of the pass, which
+      // read the same stores, wait with it unrun: each read may take the ledger's whole timeout.
+      let unanswered = false;
       for (const entry of due) {
         try {
           const late = clock.now().getTime() - claimedAt.getTime() > startWithinMs;
           if (isRedactionScrub(entry)) await settleScrub(entry);
-          else if (!late && ready(entry)) await execute(entry);
+          else if (unanswered && isRestrictionLift(entry)) await deferUncounted(entry);
+          else if (!late && ready(entry)) unanswered = (await execute(entry)) || unanswered;
           else await deferToItsTime(entry, storage);
         } catch (error) {
           if (error instanceof ScheduledClaimLostError) {
