@@ -24,13 +24,22 @@ import { createRecordingLogger, unrecordedCategories } from "../test-support.ts"
 import { entryAgain } from "./applied-record.ts";
 import type { ForgetScope } from "./forget.ts";
 import { type BoundedForgetLedger, boundForgetLedger } from "./forget-ledger.ts";
-import { ASKED_PAGE, createForgetIntentions } from "./intention.ts";
+import {
+  ASKED_PAGE,
+  type CreateForgetIntentionsArgs,
+  createForgetIntentions,
+} from "./intention.ts";
 
 const NOW = new Date("2026-03-01T00:00:00.000Z");
 
 const WHOLE: ForgetScope = { kind: "whole" };
 
-const setUp = async ({ ledger }: { readonly ledger: BoundedForgetLedger | null }) => {
+interface SetUpArgs {
+  readonly ledger: BoundedForgetLedger | null;
+  readonly formers?: CreateForgetIntentionsArgs["formers"];
+}
+
+const setUp = async ({ ledger, formers }: SetUpArgs) => {
   const storage = await memory().createStorage();
   const { logger, entries: logs } = createRecordingLogger();
   const intentions = createForgetIntentions({
@@ -39,6 +48,7 @@ const setUp = async ({ ledger }: { readonly ledger: BoundedForgetLedger | null }
     ids: createSequentialIdGenerator(),
     clock: createFixedClock(NOW),
     logger,
+    ...(formers === undefined ? {} : { formers }),
   });
   return { storage, intentions, logs };
 };
@@ -806,5 +816,128 @@ describe("the changes of a person's restrictions the ledger holds for a lift to 
     });
     const frozen = new TenantFrozenError("acme", "2026-03-01T00:00:00.000Z");
     await expect((await failing(frozen)).intentions.asked("c-1")).rejects.toBe(frozen);
+  });
+});
+
+describe("the changes of a person's restrictions the former stores hold for a lift to commit first", () => {
+  const read = (entry: ForgetLedgerEntry): ForgetLedgerEntry => {
+    const { committed: _, ...committed } = entry;
+    return committed;
+  };
+  const announced = (eventId: string): ForgetLedgerEntry =>
+    read({
+      ...asked("c-1", eventId),
+      restriction: {
+        type: PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
+        payload: {
+          personId: "c-1",
+          grounds: ["legal-claims"],
+          categories: null,
+          lifts: [],
+          replaces: [],
+          liftsAt: "2026-03-08T00:00:00.000Z",
+        },
+      },
+    });
+  // The former stores given, each opened.
+  const opened =
+    (...stores: readonly (readonly ForgetLedgerEntry[])[]) =>
+    async () => ({
+      ledgers: stores.map((entries) => ({ ledger: holding(entries).ledger })),
+      failure: null,
+    });
+
+  it("are read after the ledger in force, each change once, those of the ledger in force first of each turn, with no ledger in force too", async () => {
+    const { ledger, reads } = holding([asked("c-1", "e-1"), announced("e-2")]);
+    const former = holding([announced("e-3"), read(asked("c-1", "e-4")), asked("c-1", "e-1")]);
+    const { intentions } = await setUp({
+      ledger,
+      formers: async () => ({ ledgers: [{ ledger: former.ledger }], failure: null }),
+    });
+    expect(await intentions.asked("c-1")).toEqual([
+      read(asked("c-1", "e-4")),
+      announced("e-2"),
+      announced("e-3"),
+      asked("c-1", "e-1"),
+    ]);
+    expect(reads).toStrictEqual([{ personId: "c-1", limit: ASKED_PAGE }]);
+    expect(former.reads).toStrictEqual([{ personId: "c-1", limit: ASKED_PAGE }]);
+    const alone = await setUp({ ledger: null, formers: opened([announced("e-3")]) });
+    expect(await alone.intentions.asked("c-1")).toEqual([announced("e-3")]);
+  });
+
+  it("hold a restriction read committed in one store, as its commit named it, over one asked in another, whichever is read first, a copy carried of it that names it so included", async () => {
+    const committed: ForgetLedgerEntry = {
+      ...read(asked("c-1", "e-1")),
+      restriction: {
+        type: PROCESSING_RESTRICTED_EVENT,
+        payload: {
+          personId: "c-1",
+          ground: "legal-claims",
+          categories: null,
+          callsOff: ["e-0"],
+          restrictions: [],
+        },
+      },
+    };
+    const carried = entryAgain(committed, {
+      eventId: "again-1",
+      forgottenAt: "2026-03-02T00:00:00.000Z",
+    });
+    for (const [inForce, former] of [
+      [[asked("c-1", "e-1")], [committed]],
+      [[committed], [asked("c-1", "e-1")]],
+      [[carried], [asked("c-1", "e-1")]],
+      [[asked("c-1", "e-1")], [carried]],
+    ] as const) {
+      const { intentions } = await setUp({
+        ledger: holding(inForce).ledger,
+        formers: opened(former),
+      });
+      expect(await intentions.asked("c-1")).toEqual([committed]);
+    }
+  });
+
+  it("reject with ForgetLedgerUnavailableError when a former store cannot be opened or read, and with ForgetLedgerEntryAheadError when one holds an entry of the person only newer code knows", async () => {
+    const down = new Error("down");
+    const unopened = await setUp({
+      ledger: holding([asked("c-1", "e-1")]).ledger,
+      formers: async () => ({ ledgers: [], failure: { error: down } }),
+    });
+    await expect(unopened.intentions.asked("c-1")).rejects.toEqual(
+      new ForgetLedgerUnavailableError(down),
+    );
+    const unread = await setUp({
+      ledger: null,
+      formers: async () => ({
+        ledgers: [
+          { ledger: holding([]).ledger },
+          {
+            ledger: recordingLedger(
+              async () => undefined,
+              async () => {
+                throw down;
+              },
+            ),
+          },
+        ],
+        failure: null,
+      }),
+    });
+    await expect(unread.intentions.asked("c-1")).rejects.toEqual(
+      new ForgetLedgerUnavailableError(down),
+    );
+    const type = {
+      ...asked("c-1", "e-2"),
+      restriction: { type: "ProcessingRestrictionExtended", payload: {} },
+    } as unknown as ForgetLedgerEntry;
+    const ahead = await setUp({ ledger: null, formers: opened([], [type]) });
+    await expect(ahead.intentions.asked("c-1")).rejects.toEqual(
+      new ForgetLedgerEntryAheadError({
+        eventId: "e-2",
+        field: "restriction.type",
+        type: "ProcessingRestrictionExtended",
+      }),
+    );
   });
 });

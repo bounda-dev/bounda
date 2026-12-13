@@ -336,8 +336,12 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * background, every dead letter the restriction caused, in order. Nothing to lift appends
    * nothing and resolves without events. Rejects with `ValidationError` an empty id, a missing or
    * non-positive notice, an unknown ground or category, or categories of a restriction of the
-   * person as a whole. Recorded in the access log as `forget` is, and so is the lift once its
-   * notice runs out.
+   * person as a whole. It first commits what the forget ledger's stores, in force and former, hold
+   * of the person that the database lacks, changing nothing while it cannot: it rejects with
+   * `ForgetLedgerUnavailableError` while one of them cannot be read, with
+   * `ForgetLedgerEntryAheadError` while one holds an entry of the person only newer code knows, and
+   * with `CategoryAheadError` while such a change names a category the app neither declares nor
+   * retires. Recorded in the access log as `forget` is, and so is the lift once its notice runs out.
    */
   unrestrict(personId: string, options: UnrestrictOptions): Promise<StoredDispatch>;
   /**
@@ -1107,15 +1111,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
     });
     const keepForMs = forgetLedger?.config.keepForMs ?? null;
-    const intentions = createForgetIntentions({
-      ledger: forgetLedger?.store ?? null,
-      categories: adapted.personalKeys,
-      ids,
-      clock,
-      logger,
-      // Read when an intention is written, by then the watch below exists.
-      reached: () => restores.reached(),
-    });
     // The tenant's keys, once the key hierarchy is open: what says this instance knows it forgotten.
     let tenantKeysOpened: Pick<TenantKeys, "forgotten"> | null = null;
     const tenantForgotten = (): boolean => tenantKeysOpened?.forgotten() != null;
@@ -1136,6 +1131,16 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       forgetLedger,
       keepForMs,
       clock,
+    });
+    const intentions = createForgetIntentions({
+      ledger: forgetLedger?.store ?? null,
+      categories: adapted.personalKeys,
+      ids,
+      clock,
+      logger,
+      // Read when an intention is written, by then the watch below exists.
+      reached: () => restores.reached(),
+      ...(formerLedgers === null ? {} : { formers: () => formerLedgers.opened() }),
     });
     const unreadLedgerCategoriesAtStart = unreadCategoriesAtStart({
       forgetLedger,
@@ -1769,6 +1774,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       reseal,
       reconciliation,
       intentions,
+      categories: personalCategories,
       portOf: currentPort(recipients),
       recordAccess,
       backfill,

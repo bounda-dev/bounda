@@ -30,6 +30,7 @@ import type { SubscriberFailureRetention } from "../dispatch/failure-retention.t
 import type { AppStorage } from "../events/app-event-store.ts";
 import type { RecordAccess } from "../personal-data/access.ts";
 import type { PersonalDataBackfill } from "../personal-data/backfill.ts";
+import type { CategoryNames } from "../personal-data/categories.ts";
 import { openCommandPayload } from "../personal-data/commands.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
@@ -136,6 +137,8 @@ export interface CreateScheduledCommandWorkerArgs {
    * Where the restrictions asked are read, which the lift of an announced one commits first.
    */
   readonly intentions: Pick<ForgetIntentions, "asked">;
+  // The app's categories: a change the lift commits first that names another waits for newer code.
+  readonly categories: CategoryNames;
   // The key a port goes by now, of any it had: the recipients a lift tells are addressed by it.
   readonly portOf: (port: string) => string;
   /**
@@ -272,6 +275,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
   reseal,
   reconciliation,
   intentions,
+  categories,
   portOf,
   backfill,
   recipientCatchUp,
@@ -628,6 +632,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             clock,
             logger,
             concurrencyRetries: config.runtime.commands.concurrencyRetries,
+            categories,
             intentions,
             portOf,
             personId: entry.command.aggregateId,

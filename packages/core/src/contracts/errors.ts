@@ -490,8 +490,10 @@ export class SchemaAheadError extends BoundaError {
  * found in the store when the app started: newer code declares it, and may keep what it holds, so
  * nothing is forgotten in part. It goes away once that code runs on every instance; roll forward,
  * never back. A forget, a tenant's forgetting and a reaction that forgets fail with it, and wait
- * as `SchemaAheadError` makes them; the retention leaves such keys alone. A host answers it with
- * 503, for the client to try again.
+ * as `SchemaAheadError` makes them; the retention leaves such keys alone. A lift of a person's
+ * restrictions, asked or come due, waits with it too while a change of them the forget ledger
+ * holds and the database lacks names such a category. A host answers it with 503, for the client
+ * to try again.
  */
 export class CategoryAheadError extends BoundaError {
   readonly category: string;

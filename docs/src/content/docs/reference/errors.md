@@ -117,10 +117,13 @@ dead letter with `errorType: "retriable_exhausted"`.
   every forget ledger shows each write it took to the next read; and by one without `readLanded`,
   which every forget ledger now gives, so none is read by time.
 - **`FORGET_LEDGER_UNAVAILABLE`** (`ForgetLedgerUnavailableError`, with `refusal`; a call's
-  answer). Thrown by `forget`, `restrict`, `unrestrict`, `redact`, a port call that discloses data
+  answer). Thrown by `forget`, `restrict`, `redact`, a port call that discloses data
   to a [recipient](/guides/personal-data/#recipients), `bounda forget` and a policy's or process's
   `forget` when the [forget ledger](/guides/personal-data/#what-the-runtime-does-with-it) did not
-  take its intention: nothing was changed, so trying again is safe, and `refusal` is `null`.
+  take its intention: nothing was changed, so trying again is safe, and `refusal` is `null`. Thrown
+  too by `unrestrict` when the ledger, or a [former store](/guides/personal-data/#moving-the-ledger),
+  could not be read for what it [commits first](/guides/personal-data/#restrictions-and-restores):
+  nothing was changed, and `refusal` is `null`.
   Thrown too by `applyAgain` and `forgetAgain` (`bounda forget-ledger apply`, `bounda forget
   --from`) when the ledger could not be reconciled first or did not take the record of an entry
   applied again by hand, with a message that says so: what was applied before is held, so applying
@@ -175,8 +178,10 @@ dead letter with `errorType: "retriable_exhausted"`.
   version ([across releases](/guides/personal-data/#redactions-across-releases)), `redaction` its
   id, `null` otherwise, which this code leaves for newer code to apply. Or a forget would take keys
   newer code gave in a personal-data category this code does not declare
-  ([changing a category](/guides/personal-data/#changing-a-category)): `CategoryAheadError`, with
-  `category`. Or a scheduled command, or its dead letter, is one newer code scheduled, in a schema
+  ([changing a category](/guides/personal-data/#changing-a-category)), or a lift would first commit
+  a change of restrictions the forget ledger holds that names such a category
+  ([restrictions and restores](/guides/personal-data/#restrictions-and-restores)):
+  `CategoryAheadError`, with `category`. Or a scheduled command, or its dead letter, is one newer code scheduled, in a schema
   version past the one this code reads, or under a name this code does not declare that the store
   records for one of its commands, or recorded after the app started: `CommandAheadError`, with
   `command`, `schemaVersion` and `known`, `null` when this code has no command of that name;

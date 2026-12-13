@@ -1,4 +1,5 @@
 import type {
+  ForgetLedger,
   ForgetLedgerEntry,
   ForgetLedgerPosition,
   LedgerDisclosure,
@@ -94,11 +95,12 @@ export interface ForgetIntentions {
   record(entry: ForgetLedgerEntry): Promise<void>;
   /**
    * What a lift commits, of what the database lacks, before it plans: the person's restrictions
-   * the ledger holds, asked or read committed, and the lifts announced it read committed, each
-   * once, in the order `turnOf` gives. None without a ledger. A ledger that cannot be read rejects
-   * with `ForgetLedgerUnavailableError`, and one whose fence refuses the read with its error. One
-   * that holds an entry of the person recording what only newer code knows rejects with
-   * `ForgetLedgerEntryAheadError`, since this code cannot tell what it keeps restricted.
+   * the ledger in force and the former stores hold, asked or read committed, and the lifts
+   * announced they read committed, each once, in the order `turnOf` gives. None without a store. A
+   * store that cannot be opened or read rejects with `ForgetLedgerUnavailableError`, and one whose
+   * fence refuses the read with its error. One that holds an entry of the person recording what
+   * only newer code knows rejects with `ForgetLedgerEntryAheadError`, since this code cannot tell
+   * what it keeps restricted.
    */
   asked(personId: string): Promise<readonly ChangeBeforeLift[]>;
   /**
@@ -163,6 +165,53 @@ const turnOf = (read: ForgetLedgerEntry): number => {
   return commitsAfterLifts(read) ? 2 : 0;
 };
 
+// A change a lift commits first, and the entry it was read from.
+interface Reading {
+  readonly change: ChangeBeforeLift;
+  readonly read: ForgetLedgerEntry;
+}
+
+// Which of two entries naming one change holds it: one read committed, which holds it as its commit
+// made it, wherever the other is; then the entry itself over one standing for it, since it says
+// whether its commit was read, and what that named, which one standing for it says only when it
+// names it read committed.
+const holdsOver = (read: ForgetLedgerEntry, known: ForgetLedgerEntry): boolean =>
+  readCommitted(read) === readCommitted(known)
+    ? read.appliedAgain === undefined && known.appliedAgain !== undefined
+    : readCommitted(read);
+
+// Reads into `asked` the changes of the person the store holds, and resolves the first entry of the
+// person recording what only newer code knows, `null` without one.
+const readPerson = async (
+  store: Pick<ForgetLedger, "read">,
+  personId: string,
+  asked: Map<string, Reading>,
+): Promise<ForgetLedgerEntryAheadError | null> => {
+  for (let after: ForgetLedgerPosition | undefined; ; ) {
+    const page = await store.read({
+      ...(after === undefined ? {} : { after }),
+      personId,
+      limit: ASKED_PAGE,
+    });
+    for (const read of page) {
+      after = { forgottenAt: read.forgottenAt, eventId: read.eventId };
+      // A copy carried of one, or the record of one applied by hand, stands for it.
+      const entry = appliedEntryOf(read);
+      if (entry.personId !== personId) continue;
+      const ahead = ledgerEntryAheadOf(read);
+      if (ahead !== null) {
+        return new ForgetLedgerEntryAheadError({ eventId: read.eventId, ...ahead });
+      }
+      if (!commitsBeforeLift(entry)) continue;
+      const known = asked.get(entry.eventId);
+      if (known === undefined || holdsOver(read, known.read)) {
+        asked.set(entry.eventId, { change: entry, read });
+      }
+    }
+    if (page.length < ASKED_PAGE) return null;
+  }
+};
+
 // What the ledger keeps a forgetting asked for: the categories of the keys in force it names by
 // fingerprint, so a retention's comes back as the categories it ended, and none for the keys an
 // earlier forgetting retained, which the retention ends again on its own.
@@ -197,6 +246,12 @@ export interface CreateForgetIntentionsArgs {
    * one that rejects leaves it out.
    */
   readonly reached?: () => Promise<LedgerReached>;
+  // The former stores as the reconciliation opens them, which `asked` reads after the ledger in
+  // force; none when omitted.
+  readonly formers?: () => Promise<{
+    readonly ledgers: readonly { readonly ledger: Pick<ForgetLedger, "read"> }[];
+    readonly failure: { readonly error: unknown } | null;
+  }>;
 }
 
 export interface CreateForgetIntentionsFunction {
@@ -215,6 +270,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
   clock,
   logger,
   reached,
+  formers,
 }) => {
   const append = async (entries: () => Promise<readonly ForgetLedgerEntry[]>): Promise<void> => {
     if (ledger === null) return;
@@ -262,41 +318,29 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
     },
     record,
     asked: async (personId) => {
-      if (ledger === null) return [];
-      const asked = new Map<string, { readonly change: ChangeBeforeLift; readonly turn: number }>();
+      const asked = new Map<string, Reading>();
       let newer: ForgetLedgerEntryAheadError | null = null;
+      // Every store the reconciliation reads: a lift announced in one left unread would stand over
+      // a restriction committed without it, which calls it off.
       try {
-        for (let after: ForgetLedgerPosition | undefined; newer === null; ) {
-          const page = await ledger.read({
-            ...(after === undefined ? {} : { after }),
-            personId,
-            limit: ASKED_PAGE,
-          });
-          for (const read of page) {
-            after = { forgottenAt: read.forgottenAt, eventId: read.eventId };
-            // A copy carried of one, or the record of one applied by hand, stands for it.
-            const entry = appliedEntryOf(read);
-            if (entry.personId !== personId) continue;
-            const ahead = ledgerEntryAheadOf(read);
-            if (ahead !== null) {
-              newer = new ForgetLedgerEntryAheadError({ eventId: read.eventId, ...ahead });
-              break;
-            }
-            if (!commitsBeforeLift(entry)) continue;
-            // The entry itself over one standing for it: it says whether its commit was read, and
-            // what that named, which one standing for it says only when it names it read committed.
-            if (read.appliedAgain === undefined || !asked.has(entry.eventId)) {
-              asked.set(entry.eventId, { change: entry, turn: turnOf(read) });
-            }
+        if (ledger !== null) newer = await readPerson(ledger, personId, asked);
+        if (newer === null && formers !== undefined) {
+          const opened = await formers();
+          if (opened.failure !== null) throw opened.failure.error;
+          for (const former of opened.ledgers) {
+            newer = await readPerson(former.ledger, personId, asked);
+            if (newer !== null) break;
           }
-          if (page.length < ASKED_PAGE) break;
         }
       } catch (error) {
         if (isFenceError(error)) throw error;
         throw new ForgetLedgerUnavailableError(error);
       }
       if (newer !== null) throw newer;
-      return [...asked.values()].sort((a, b) => a.turn - b.turn).map(({ change }) => change);
+      return [...asked.values()]
+        .map(({ change, read }) => ({ change, turn: turnOf(read) }))
+        .sort((a, b) => a.turn - b.turn)
+        .map(({ change }) => change);
     },
     disclose: (disclosures, at) =>
       append(async () =>

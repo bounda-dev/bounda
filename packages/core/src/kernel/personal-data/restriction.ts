@@ -4,7 +4,7 @@ import type { StoredRestriction } from "../../adapter/storage/person-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
 import { type LooseDurationInput, parseDuration } from "../../contracts/duration.ts";
-import { ValidationError } from "../../contracts/errors.ts";
+import { CategoryAheadError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -37,7 +37,8 @@ import {
   pendsObjection,
   type StoredCategoryName,
 } from "./categories.ts";
-import type { AskedRestriction, ForgetIntentions } from "./intention.ts";
+import type { AskedRestriction, ChangeBeforeLift, ForgetIntentions } from "./intention.ts";
+import { categoriesOfEntry } from "./named-categories.ts";
 import { type RestrictionCell, restrictionCells } from "./restriction-cells.ts";
 import {
   type AnnouncedLift,
@@ -141,7 +142,8 @@ interface RestrictionArgsBase {
   readonly personId: string;
   readonly actor?: string | undefined;
   /**
-   * The categories the app has, which `categories` must name.
+   * The categories the app has, which `categories` must name, as must a change a lift commits
+   * first.
    */
   readonly categories: CategoryNames;
   // The key a port goes by now, of any it had: the recipients told are addressed by it.
@@ -150,8 +152,8 @@ interface RestrictionArgsBase {
 
 interface Lifting {
   /**
-   * Where the person's restrictions and the lifts announced of them are read of the ledger, of
-   * which a lift commits those the database lacks before it plans.
+   * Where the person's restrictions and the lifts announced of them are read of the ledger's
+   * stores, of which a lift commits those the database lacks before it plans.
    */
   readonly intentions: Pick<ForgetIntentions, "asked">;
 }
@@ -179,9 +181,7 @@ export interface UnrestrictProcessingFunction {
   (args: UnrestrictProcessingArgs): Promise<StoredDispatch>;
 }
 
-export interface LiftAnnouncedArgs
-  extends Omit<RestrictionArgsBase, "categories" | "actor">,
-    Lifting {
+export interface LiftAnnouncedArgs extends Omit<RestrictionArgsBase, "actor">, Lifting {
   readonly payload: LiftRestrictionPayload;
   /**
    * The context the lift was scheduled with: whoever announced it lifts it.
@@ -571,6 +571,7 @@ const restrict = async ({
 
 interface LiftArgs extends ChangeArgs, Lifting {
   readonly logger: Logger;
+  readonly categories: CategoryNames;
   /**
    * What the lift, or its announcement, does to what its transaction reads, dated `at`; `null`
    * when it finds nothing to lift.
@@ -584,13 +585,15 @@ interface LiftArgs extends ChangeArgs, Lifting {
 // ledger holds that the database lacks, the restrictions asked or read committed and the lifts
 // announced read committed, which count from then: it lifts the restrictions with the rest, and
 // one come due on a restored copy finds the restriction that called it off or the announcement
-// that put it off, though no reconciliation read them yet.
+// that put it off, though no reconciliation read them yet. What the reconciliation leaves for newer
+// code it waits for too, committing none of them.
 const lift = async ({
   storage,
   ids,
   clock,
   concurrencyRetries,
   logger,
+  categories,
   intentions,
   portOf,
   personId,
@@ -598,8 +601,15 @@ const lift = async ({
   changing,
   plan,
 }: LiftArgs): Promise<Changed> => {
+  const due: ChangeBeforeLift[] = [];
   for (const entry of await intentions.asked(personId)) {
-    if (!(await restrictionDue(storage, entry))) continue;
+    if (await restrictionDue(storage, entry)) due.push(entry);
+  }
+  const ahead = due
+    .flatMap(categoriesOfEntry)
+    .find((category) => categories.of(category) === undefined);
+  if (ahead !== undefined) throw new CategoryAheadError(ahead);
+  for (const entry of due) {
     changing?.();
     const first = await restrictAgain({ storage, ids, clock, concurrencyRetries, entry, portOf });
     if (first !== null) {
@@ -797,6 +807,7 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
     clock,
     logger,
     concurrencyRetries,
+    categories: known,
     intentions,
     portOf,
     personId,
@@ -856,6 +867,7 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
   clock,
   logger,
   concurrencyRetries,
+  categories,
   intentions,
   portOf,
   personId,
@@ -869,6 +881,7 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
     clock,
     logger,
     concurrencyRetries,
+    categories,
     intentions,
     portOf,
     personId,
