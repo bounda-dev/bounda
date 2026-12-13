@@ -393,20 +393,22 @@ describe("marksFingerprint", () => {
     });
     const customer = aggregates.byName.customer as AggregatesRuntime["byName"][string];
     const [onboarding] = processes.all;
-    const renamed = marksFingerprint({
-      aggregates: { ...aggregates, byName: { client: { ...customer, name: "client" } } },
-      processes: {
-        all: [{ ...onboarding, name: "signup.welcome" }],
-        retired: [],
-      } as unknown as Pick<ProcessesRuntime, "all" | "retired">,
-    });
-    expect(renamed).toEqual(marksFingerprint({ aggregates, processes }));
-    expect(
-      marksFingerprint({
-        aggregates: { ...aggregates, byName: { client: { ...customer, identity: "client" } } },
-        processes,
-      }),
-    ).not.toEqual(renamed);
+    for (const fingerprint of [marksFingerprint, walkFingerprint]) {
+      const renamed = fingerprint({
+        aggregates: { ...aggregates, byName: { client: { ...customer, name: "client" } } },
+        processes: {
+          all: [{ ...onboarding, name: "signup.welcome" }],
+          retired: [],
+        } as unknown as Pick<ProcessesRuntime, "all" | "retired">,
+      });
+      expect(renamed).toEqual(fingerprint({ aggregates, processes }));
+      expect(
+        fingerprint({
+          aggregates: { ...aggregates, byName: { client: { ...customer, identity: "client" } } },
+          processes,
+        }),
+      ).not.toEqual(renamed);
+    }
   });
 
   it("names the state of a retired process, and the types and processes of a retired aggregate, by every set the store recorded for them, under their identity", () => {

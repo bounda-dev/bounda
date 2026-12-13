@@ -192,6 +192,7 @@ describe("withUpcasting", () => {
       [{ money: { amount: 10, currency: "EUR" } }, 3],
       [{ method: "card" }, 1],
     ]);
+    expect(loaded.events[0]?.person).toBe("c-1");
     expect(
       (await store.readAll({ afterPosition: 0, limit: 10 })).map((event) => event.payload),
     ).toEqual([{ money: { amount: 10, currency: "EUR" } }, { method: "card" }]);

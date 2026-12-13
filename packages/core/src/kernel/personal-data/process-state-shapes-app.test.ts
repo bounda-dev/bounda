@@ -20,6 +20,7 @@ import { createTestKeys } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { PROCESS_EVENTS } from "../process/lifecycle.ts";
+import { BACKFILL_PREFIX } from "./backfill.ts";
 import { isSealed } from "./crypto.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
@@ -346,6 +347,32 @@ describe.each([
     ]);
   });
 
+  it("is written by a step, before the walk reaches it, in its current shape and version, sealing the field it renamed", async () => {
+    const store = storeOf();
+    await writtenBefore(store);
+    // The first instance takes the walk's lease and never walks, so the second only steps.
+    const walking = await start(store, renamed());
+    const { app, adapter } = await start(store, renamed(), walking);
+
+    await send(app, "payOrder");
+
+    const [, placed, paid] = await statesOf(adapter);
+    expect(placed?.metadata.schemaVersion).toBe(1);
+    expect(paid).toMatchObject({ person: "c-1", metadata: { schemaVersion: 2 } });
+    const state = stateIn(paid as StoredEvent);
+    expect(state.contact).toMatchObject({ $personal: { person: "c-1" } });
+    expect(state).toMatchObject({ customerId: "c-1", phone: "+34 600" });
+    const held = { phone: "+34 600", note: "ring twice" };
+    expect(await stateData(app)).toEqual([
+      {
+        type: PROCESS_EVENTS.handled,
+        data: { contact: "ada@example.com", ...held },
+        redacted: [],
+      },
+      { type: PROCESS_EVENTS.handled, data: { contact: "ada@example.com" }, redacted: [] },
+    ]);
+  });
+
   it("is written by the walk in its current shape, keeping unopened the envelope of a key the schema no longer declares, and in the clear a field it declares unmarked", async () => {
     const store = storeOf();
     await writtenBefore(store);
@@ -526,6 +553,28 @@ describe.each([
         redacted: ["contact"],
       },
     ]);
+  });
+
+  it("is walked by no walk again, and rewritten by none, once its process is renamed", async () => {
+    const store = storeOf();
+    await writtenBefore(store, { ...sealedBefore, key: "payment" });
+    const walksOf = async (adapter: Adapter) =>
+      (await (await adapter.createStorage()).checkpointStore.list())
+        .map(({ subscriber }) => subscriber)
+        .filter((subscriber) => subscriber.startsWith(BACKFILL_PREFIX));
+    const before = store.open();
+    const walked = await walksOf(before);
+    const stored = await statesOf(before, FORMER);
+    expect(walked).not.toEqual([]);
+
+    const { app, adapter } = await start(store, {
+      ...sealedBefore,
+      key: "orderPayment",
+      formerly: ["payment"],
+    });
+    await app.runUntilIdle();
+    expect(await walksOf(adapter)).toEqual(walked);
+    expect(await statesOf(adapter, FORMER)).toEqual(stored);
   });
 
   it("is exported and redacted, once its process is retired, as stored in the version the walk wrote it in, by the marks starts recorded", async () => {

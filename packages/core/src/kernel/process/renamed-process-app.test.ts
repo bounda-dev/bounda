@@ -388,6 +388,33 @@ describe.each([
       );
     });
   });
+
+  it.each(
+    renames.filter(([, was, is]) => was.aggregate !== is.aggregate || was.process !== is.process),
+  )(
+    "handles an event of %s once while the code before runs beside the code after, delivered to both again, and refuses the code before a restart",
+    async (_rename, was, is) => {
+      const open = storeOf();
+      const old = await start(open, registryOf(was));
+      await send(old.app, "placeOrder");
+      const renamed = await start(open, registryOf(is));
+      await (old.app.commands as Record<string, (payload: object) => Promise<unknown>>).payOrder?.({
+        orderId: "o-1",
+      });
+      const drained = () => Promise.all([old.app.runUntilIdle(), renamed.app.runUntilIdle()]);
+      await drained();
+      await (await renamed.adapter.createStorage()).checkpointStore.set(PROCESSES_SUBSCRIBER, 0);
+      await drained();
+      expect(seen).toEqual(["paid:o-1"]);
+      expect(await storedTypes(renamed.adapter, "process:order.payment")).toEqual([
+        PROCESS_EVENTS.started,
+        PROCESS_EVENTS.handled,
+        PROCESS_EVENTS.handled,
+      ]);
+      await old.app.stop();
+      await expect(start(open, registryOf(was))).rejects.toThrow(ConfigurationError);
+    },
+  );
 });
 
 describe.each([

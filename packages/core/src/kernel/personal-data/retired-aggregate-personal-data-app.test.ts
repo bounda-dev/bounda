@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { RedactedFields } from "../../modules/redaction.ts";
@@ -67,60 +68,74 @@ const added = async (adapter: Adapter): Promise<void> => {
   await stops.pop()?.();
 };
 
-describe("an app whose code retired an aggregate that held personal data", () => {
-  const retired: Registry = stamped({
-    retiredAggregates: { contact: { state: { retired: true }, literals: {} } },
-    aggregates: { ...contactsAs("note") },
-    readModels: {},
-  });
+const adapters: readonly [string, () => Adapter][] = [
+  ["memory", () => memory()],
+  ["SQLite (node:sqlite)", () => createNodeSqliteAdapter().adapter],
+];
 
-  it("exports and redacts its events by the marks earlier code recorded", async () => {
-    const adapter = memory();
-    await added(adapter);
-    const app = await start(retired, adapter);
-    const [exported] = (await app.exportPersonalData("ana")).events;
-    expect(exported).toMatchObject({
-      aggregateType: "contact",
-      type: "EmailAdded",
-      data: { email: "ana@example.com" },
+describe.each(adapters)(
+  "an app whose code retired an aggregate that held personal data, on %s",
+  (_name, adapterOf) => {
+    const retired: Registry = stamped({
+      retiredAggregates: { contact: { state: { retired: true }, literals: {} } },
+      aggregates: { ...contactsAs("note") },
+      readModels: {},
     });
-    const target: RedactedFields = {
-      aggregateType: "contact",
-      aggregateId: "ana",
-      type: "EmailAdded",
-      id: exported?.id ?? "",
-      fields: ["email"],
-    };
-    await app.redact("ana", { events: [target] } as never);
-    const [redacted] = (await app.exportPersonalData("ana")).events;
-    expect(redacted).toMatchObject({ type: "EmailAdded", data: { email: null } });
-  });
-});
 
-describe("an app whose code renamed an aggregate that held personal data", () => {
-  const renamed: Registry = stamped({
-    aggregates: { ...contactsAs("person", { aggregateId: "contactId", formerly: ["contact"] }) },
-    readModels: {},
-  });
+    it("exports and redacts its events by the marks earlier code recorded", async () => {
+      const adapter = adapterOf();
+      await added(adapter);
+      const app = await start(retired, adapter);
+      const [exported] = (await app.exportPersonalData("ana")).events;
+      expect(exported).toMatchObject({
+        aggregateType: "contact",
+        type: "EmailAdded",
+        data: { email: "ana@example.com" },
+      });
+      const target: RedactedFields = {
+        aggregateType: "contact",
+        aggregateId: "ana",
+        type: "EmailAdded",
+        id: exported?.id ?? "",
+        fields: ["email"],
+      };
+      await app.redact("ana", { events: [target] } as never);
+      const [redacted] = (await app.exportPersonalData("ana")).events;
+      expect(redacted).toMatchObject({ type: "EmailAdded", data: { email: null } });
+    });
+  },
+);
 
-  it("redacts an event a target names by the aggregate's former name", async () => {
-    const adapter = memory();
-    await added(adapter);
-    const app = await start(renamed, adapter);
-    const [exported] = (await app.exportPersonalData("ana")).events;
-    expect(exported).toMatchObject({ aggregateType: "person", data: { email: "ana@example.com" } });
-    await app.redact("ana", {
-      events: [
-        {
-          aggregateType: "contact",
-          aggregateId: "ana",
-          type: "EmailAdded",
-          id: exported?.id ?? "",
-          fields: ["email"],
-        },
-      ],
-    } as never);
-    const [redacted] = (await app.exportPersonalData("ana")).events;
-    expect(redacted).toMatchObject({ aggregateType: "person", data: { email: null } });
-  });
-});
+describe.each(adapters)(
+  "an app whose code renamed an aggregate that held personal data, on %s",
+  (_name, adapterOf) => {
+    const renamed: Registry = stamped({
+      aggregates: { ...contactsAs("person", { aggregateId: "contactId", formerly: ["contact"] }) },
+      readModels: {},
+    });
+
+    it("redacts an event a target names by the aggregate's former name", async () => {
+      const adapter = adapterOf();
+      await added(adapter);
+      const app = await start(renamed, adapter);
+      const [exported] = (await app.exportPersonalData("ana")).events;
+      expect(exported).toMatchObject({
+        aggregateType: "person",
+        data: { email: "ana@example.com" },
+      });
+      await app.redact("ana", {
+        events: [
+          {
+            aggregateType: "contact",
+            aggregateId: "ana",
+            type: "EmailAdded",
+            id: exported?.id ?? "",
+            fields: ["email"],
+          },
+        ],
+      } as never);
+      const [redacted] = (await app.exportPersonalData("ana")).events;
+      expect(redacted).toMatchObject({ aggregateType: "person", data: { email: null } });
+    });
+  },
+);

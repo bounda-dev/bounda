@@ -862,8 +862,23 @@ describe("what does not compile", () => {
       ForgetsPersonalData<"plans", Registered, true, typeof statedButMarked>
     >;
     type Mapped = Expect<ForgetsPersonalData<"plans", Registered, true, typeof mapped>>;
+    type MappedUnforgotten = Expect<
+      // @ts-expect-error the read model needs projections/bounda/personal-data-forgotten.ts
+      ForgetsPersonalData<"plans", Registered, false, typeof mapped>
+    >;
+    // The message a read model without a view gets.
+    expectTypeOf<ForgetsPersonalData<"plans", Registered, false, typeof mapped>>().toEqualTypeOf<
+      ForgetsPersonalData<"plans", Registered, false>
+    >();
     type Unprojected = Expect<ForgetsPersonalData<"plans", never, false, typeof unmapped>>;
-    const checks: [Unmapped?, Stated?, StatedButMarked?, Mapped?, Unprojected?] = [];
+    const checks: [
+      Unmapped?,
+      Stated?,
+      StatedButMarked?,
+      Mapped?,
+      MappedUnforgotten?,
+      Unprojected?,
+    ] = [];
     void checks;
   });
 

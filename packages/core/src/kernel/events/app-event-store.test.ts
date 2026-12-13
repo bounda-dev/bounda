@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
+import { resolveConfig } from "../../config/schema.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { memory } from "../../memory/index.ts";
+import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { createPersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
-import { testMaster, testTenantKeys } from "../test-support.ts";
+import {
+  choosePorts,
+  defaultPorts,
+  orderAggregateEntry,
+  testMaster,
+  testTenantKeys,
+  testWrapping,
+} from "../test-support.ts";
 import { appStorage } from "./app-event-store.ts";
 
 const setUp = async () => {
@@ -73,5 +82,76 @@ describe("appStorage", () => {
     ).rejects.toThrow("disk full");
     expect(await storage.personalKeys.held("c-1", DEFAULT_PERSONAL_CATEGORY)).not.toBeNull();
     expect(unwrapped).toHaveLength(1);
+  });
+
+  it("hands a transaction's reads each event in its current shape and under its current name", async () => {
+    const order = orderAggregateEntry();
+    // `orderPlaced` was `OrderCreated`, whose version 1 took `sum` where it takes `total` now.
+    const registry = stamped({
+      aggregates: {
+        order: {
+          ...order,
+          upcasts: {
+            orderPlaced: {
+              formerly: ["OrderCreated"],
+              upcasts: [(payload: { readonly sum: number }) => ({ total: payload.sum })],
+            },
+          },
+        },
+      },
+      readModels: {},
+    } satisfies HandBuiltRegistry);
+    const config = resolveConfig({ storage: memory(), ports: defaultPorts(registry) });
+    const written = await memory().createStorage();
+    const held = [
+      ["o-1", "OrderPlaced"],
+      ["o-2", "OrderCreated"],
+    ] as const;
+    for (const [aggregateId, type] of held) {
+      await written.eventStore.append({
+        aggregateType: "order",
+        aggregateId,
+        expectedVersion: 0,
+        events: [
+          {
+            id: aggregateId,
+            aggregateType: "order",
+            aggregateId,
+            version: 1,
+            type,
+            payload: { sum: 10 },
+            timestamp: "2026-01-01T00:00:00.000Z",
+            metadata: {
+              correlationId: "c",
+              causationId: "c",
+              depth: 0,
+              schemaVersion: 1,
+              system: false,
+            },
+            person: null,
+          },
+        ],
+      });
+    }
+    const storage = appStorage({
+      stored: storedTypesOf(await written.eventStore.types()),
+      storage: written,
+      aggregates: buildAggregates({ registry, ports: choosePorts(registry, config) }),
+      processes: { byName: {} },
+      wrapping: testWrapping(),
+    });
+    const read = await storage.transact(async (transaction) =>
+      Promise.all(
+        held.map(async ([aggregateId]) =>
+          (await transaction.eventStore.load({ aggregateType: "order", aggregateId })).events.map(
+            ({ type, payload, metadata }) => [type, metadata.schemaVersion, payload],
+          ),
+        ),
+      ),
+    );
+    expect(read).toEqual([
+      [["OrderPlaced", 2, { total: 10 }]],
+      [["OrderPlaced", 2, { total: 10 }]],
+    ]);
   });
 });
