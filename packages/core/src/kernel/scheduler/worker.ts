@@ -7,6 +7,7 @@ import type { ClaimedCommand, ScheduledCommand } from "../../adapter/storage/sch
 import type { ResolvedConfig, ResolvedRetryConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import {
+  ForgetLedgerTimeoutError,
   ForgetLedgerUnavailableError,
   NotFoundError,
   ScheduledClaimLostError,
@@ -736,7 +737,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     });
   };
 
-  // Resolves to whether the entry is a lift that found the forget ledger not answering.
+  // Resolves to whether the entry is a lift whose read of the forget ledger ran out of time.
   const execute = async (entry: ClaimedCommand): Promise<boolean> => {
     // Read once, so a give-up names the person the handler read, whatever a forget did since.
     let event: StoredEvent | undefined;
@@ -768,14 +769,15 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       }
       // A lift waits so for the forget ledger's stores: one that does not answer may hold a change
       // of the person to commit first, as of any person, and a lift given up is redone only by hand.
-      if (isRestrictionLift(entry) && thrownValue(error) instanceof ForgetLedgerUnavailableError) {
+      const thrown = thrownValue(error);
+      if (isRestrictionLift(entry) && thrown instanceof ForgetLedgerUnavailableError) {
         await waitUncounted(
           entry,
           "an announced restriction lift waits for the forget ledger to answer",
           error,
           { personId: entry.command.aggregateId },
         );
-        return true;
+        return thrown.cause instanceof ForgetLedgerTimeoutError;
       }
       const attempts = entry.attempts + 1;
       const kind = classifyFailure(error);
@@ -921,8 +923,9 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         unreadable = { error };
         return (entry: ClaimedCommand) => runnersOf(entry).length === 0;
       });
-      // Once a lift found the forget ledger not answering, the other lifts of the pass, which
-      // read the same stores, wait with it unrun: each read may take the ledger's whole timeout.
+      // Once a lift's read of the forget ledger ran out of time, the other lifts of the pass, which
+      // read the same stores, wait with it unrun, each read taking that long. A read refused may
+      // be one person's alone, so each lift reads its own.
       let unanswered = false;
       for (const entry of due) {
         try {

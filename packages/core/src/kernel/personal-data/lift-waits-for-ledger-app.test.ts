@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { DEFAULT_FORGET_LEDGER_TIMEOUT_MS, DEFAULT_POLICIES } from "../../config/defaults.ts";
-import { createFixedClock } from "../../contracts/clock.ts";
+import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
 import { PROCESSING_RESTRICTION_LIFTED_EVENT } from "../../modules/bounda-events.ts";
@@ -22,18 +22,22 @@ afterEach(async () => {
   for (const stop of stops.splice(0)) await stop();
 });
 
-// A store of the forget ledger that answers nothing while it is down, at once or once `hang` ran.
-const flaky = () => {
+// A store of the forget ledger that, down, refuses every call, or holds each past the ledger's
+// timeout, which gives it up first; and that refuses the reads of the persons named in `refused`.
+const flaky = (clock: FixedClock) => {
   const store = memory();
-  let down = false;
-  let hang = (): void => undefined;
+  let state: "up" | "down" | "hanging" = "up";
+  const refused = new Set<string>();
   let reads = 0;
-  const failing = async <T>(work: () => Promise<T>): Promise<T> => {
-    if (down) {
-      hang();
-      throw new Error("the store is down");
-    }
-    return work();
+  const failing = <T>(work: () => Promise<T>): Promise<T> => {
+    if (state === "up") return work();
+    if (state === "down") return Promise.reject(new Error("the store is down"));
+    return new Promise<T>((_, reject) => {
+      setTimeout(() => {
+        clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS);
+        reject(new Error("the store is down"));
+      }, 0);
+    });
   };
   const source = defineForgetLedger(async ({ tenant }) => {
     const inner = await store.createForgetLedger({ tenant });
@@ -42,6 +46,9 @@ const flaky = () => {
       append: (entries, options) => failing(() => inner.append(entries, options)),
       read: (args) => {
         reads += 1;
+        if (args.personId !== undefined && refused.has(args.personId)) {
+          return Promise.reject(new Error(`an entry of ${args.personId} cannot be read`));
+        }
         return failing(() => inner.read(args));
       },
       readLanded: (args) => failing(() => inner.readLanded(args)),
@@ -49,12 +56,15 @@ const flaky = () => {
   });
   return {
     source,
-    goDown: (hanging = (): void => undefined) => {
-      down = true;
-      hang = hanging;
+    refused,
+    goDown: () => {
+      state = "down";
+    },
+    hang: () => {
+      state = "hanging";
     },
     comeBack: () => {
-      down = false;
+      state = "up";
     },
     reads: () => reads,
   };
@@ -64,10 +74,10 @@ const flaky = () => {
 // archived for the same time.
 const setUp = async (failing: "former" | "in force", persons: readonly string[] = ["c-1"]) => {
   const { adapter } = createNodeSqliteAdapter();
-  const inForce = flaky();
-  const former = flaky();
-  const keys = createEphemeralKeys();
   const clock = createFixedClock(START);
+  const inForce = flaky(clock);
+  const former = flaky(clock);
+  const keys = createEphemeralKeys();
   const { logger, entries } = createRecordingLogger("omit");
   const app = await createApp({
     registry: orderRegistry,
@@ -100,8 +110,8 @@ const setUp = async (failing: "former" | "in force", persons: readonly string[] 
     (await storage.scheduler.list()).filter(
       ({ command }) => command.type === LIFT_RESTRICTION_COMMAND,
     );
-  const restrictions = async () =>
-    (await storage.persons.restrictions("c-1")).map(({ ground }) => ground);
+  const restrictions = async (person = "c-1") =>
+    (await storage.persons.restrictions(person)).map(({ ground }) => ground);
   const lifted = async () =>
     (await storage.eventStore.load({ aggregateType: "bounda", aggregateId: "c-1" })).events.filter(
       ({ type }) => type === PROCESSING_RESTRICTION_LIFTED_EVENT,
@@ -174,11 +184,26 @@ describe("a lift come due while the forget ledger does not answer", () => {
     expect(await set.archived()).toEqual(["OrderArchived"]);
   });
 
-  // Each read of a store that does not answer may take the ledger's whole timeout.
+  it("lifts the other persons of a pass when the reads of one are refused", async () => {
+    const persons = ["c-1", "c-2", "c-3"];
+    const set = await setUp("former", persons);
+    set.store.refused.add("c-1");
+    await outlastRetries(set);
+
+    expect(
+      (await set.lifts()).map(({ command, attempts }) => [command.aggregateId, attempts]),
+    ).toEqual([["c-1", 0]]);
+    expect(await Promise.all(persons.map((person) => set.restrictions(person)))).toEqual([
+      ["accuracy-contested"],
+      [],
+      [],
+    ]);
+  });
+
   it("reads the stores once a pass for every lift waiting, so the rest of the pass runs though they hang", async () => {
     const persons = ["c-1", "c-2", "c-3", "c-4", "c-5"];
     const { app, clock, store, lifts, archived } = await setUp("former", persons);
-    store.goDown(() => clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS));
+    store.hang();
     clock.advance(HOUR);
     const reads = store.reads();
     await app.runUntilIdle({ maxPasses: 1 });
