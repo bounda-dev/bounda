@@ -1,6 +1,6 @@
 {
   "name": "@bounda-dev/postgresql",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "PostgreSQL storage adapter for Bounda",
   "license": "Apache-2.0",
   "repository": {
