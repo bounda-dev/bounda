@@ -896,6 +896,14 @@ describe("the changes of a person's restrictions the former stores hold for a li
       });
       expect(await intentions.asked("c-1")).toEqual([committed]);
     }
+    // In one store too, beside the entry itself as an intention whose commit another store read.
+    for (const entries of [
+      [asked("c-1", "e-1"), carried],
+      [carried, asked("c-1", "e-1")],
+    ]) {
+      const { intentions } = await setUp({ ledger: holding(entries).ledger });
+      expect(await intentions.asked("c-1")).toEqual([committed]);
+    }
   });
 
   it("reject with ForgetLedgerUnavailableError when a former store cannot be opened or read, and with ForgetLedgerEntryAheadError when one holds an entry of the person only newer code knows", async () => {
