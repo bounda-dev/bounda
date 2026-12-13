@@ -1,5 +1,13 @@
 # @bounda-dev/react-router
 
+## 0.6.1
+
+### Patch Changes
+
+- @bounda-dev/cli@0.6.1
+  - @bounda-dev/cloudflare@0.6.1
+  - @bounda-dev/core@0.6.1
+
 ## 0.6.0
 
 ### Minor Changes
