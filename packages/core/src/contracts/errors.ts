@@ -316,14 +316,15 @@ export class RestoreUnreconciledError extends BoundaError {
 
 const UNAVAILABLE_MESSAGES = {
   forgetting:
-    "The forget ledger did not take the intention, and nothing is forgotten, restricted, redacted or disclosed that it has not recorded: nothing was changed, try again",
+    "The forget ledger did not take the intention, or could not be read before a lift: nothing is forgotten, restricted, redacted or disclosed that it has not recorded, nor lifted before it is read, so nothing was changed; try again",
   "by hand":
     "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded: nothing more was applied, what was applied before is held, try again",
 } as const;
 
 /**
  * Thrown by `forget`, and by every other forgetting, restriction, redaction and disclosure, when the
- * forget ledger did not take its intention: nothing was changed, and calling again tries again.
+ * forget ledger did not take its intention, and by `unrestrict` when the ledger could not be read
+ * for what it commits first: nothing was changed, and calling again tries again.
  * Thrown too by `applyAgain` and `forgetAgain`, which apply nothing by hand the ledger could not be
  * reconciled first for, or does not record: what they applied before is held, so applying the same
  * list again is safe. Thrown too by `redact`, with `refusal` set, when its transaction refused the
@@ -501,7 +502,7 @@ export class CategoryAheadError extends BoundaError {
   constructor(category: string) {
     super(
       "SCHEMA_AHEAD",
-      `Personal data of the category "${category}" was given a key by newer code, and this code does not declare the category: forgetting it now could forget what that code keeps. Deploy that code on every instance; roll forward, never back`,
+      `This code neither declares nor retires the personal category "${category}", which newer code may declare: what would forget or record it waits for that code. Deploy that code on every instance; roll forward, never back`,
     );
     this.category = category;
   }

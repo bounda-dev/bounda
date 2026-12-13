@@ -79,14 +79,14 @@ describe("errors", () => {
     );
   });
 
-  it("say the forget ledger refused the intention, with why", () => {
+  it("say the forget ledger refused the intention, or a read before a lift, with why", () => {
     const cause = new Error("down");
     const error = new ForgetLedgerUnavailableError(cause);
     expect(error.code).toBe("FORGET_LEDGER_UNAVAILABLE");
     expect(error.name).toBe("ForgetLedgerUnavailableError");
     expect(error.cause).toBe(cause);
     expect(error.message).toBe(
-      "The forget ledger did not take the intention, and nothing is forgotten, restricted, redacted or disclosed that it has not recorded: nothing was changed, try again",
+      "The forget ledger did not take the intention, or could not be read before a lift: nothing is forgotten, restricted, redacted or disclosed that it has not recorded, nor lifted before it is read, so nothing was changed; try again",
     );
     expect(new ForgetLedgerUnavailableError(cause, "forgetting").message).toBe(error.message);
   });
@@ -210,14 +210,14 @@ describe("errors", () => {
     );
   });
 
-  it("name the category newer code gave a key in that this code does not declare", () => {
+  it("name the category this code neither declares nor retires", () => {
     const error = new CategoryAheadError("profile");
     expect(error).toBeInstanceOf(BoundaError);
     expect(error.code).toBe("SCHEMA_AHEAD");
     expect(error.name).toBe("CategoryAheadError");
     expect(error.category).toBe("profile");
     expect(error.message).toBe(
-      'Personal data of the category "profile" was given a key by newer code, and this code does not declare the category: forgetting it now could forget what that code keeps. Deploy that code on every instance; roll forward, never back',
+      'This code neither declares nor retires the personal category "profile", which newer code may declare: what would forget or record it waits for that code. Deploy that code on every instance; roll forward, never back',
     );
   });
 
