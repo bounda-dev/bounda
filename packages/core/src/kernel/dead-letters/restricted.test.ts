@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import { testDeadLetter } from "../../adapter/testing/fixtures.ts";
-import { DEFAULT_BACKOFF_BASE_DELAY_MS } from "../../config/defaults.ts";
+import { DEFAULT_BACKOFF_BASE_DELAY_MS, DEFAULT_POLICIES } from "../../config/defaults.ts";
 import {
   DeadLetterNotRetriableError,
   DeadLetterSettledError,
+  ForgetLedgerUnavailableError,
   PROCESSING_RESTRICTED,
   ProcessingRestrictedError,
 } from "../../contracts/errors.ts";
@@ -364,6 +365,64 @@ describe("the retry of a restricted person's dead letters", () => {
       level: "error",
       message: "an announced restriction lift could not run; lift it with unrestrict",
       fields: expect.objectContaining({ personId: "c-1", attempts: 1, errorName: "Error" }),
+    });
+  });
+
+  it("spends an attempt of an announced lift on each other failure, and gives it up after the last", async () => {
+    const { harness, entries, lift } = await setup();
+    await harness.storage.persons.restrict("c-1", {
+      ground: "accuracy-contested",
+      categories: null,
+      since: harness.clock.now(),
+      by: "r-8",
+    });
+    await lift("c-1", undefined, "1h");
+    harness.storage.persons.unrestrict = async () => {
+      throw new Error("down");
+    };
+    harness.clock.advance(3_600_000);
+    const attempts: number[] = [];
+    for (let round = 1; round < DEFAULT_POLICIES.retry.maxAttempts; round += 1) {
+      expect(await harness.worker.runOnce()).toBe(1);
+      const [entry] = await harness.storage.scheduler.list();
+      attempts.push(entry?.attempts ?? 0);
+      harness.clock.advance(DEFAULT_POLICIES.retry.maxDelayMs);
+    }
+    expect(await harness.worker.runOnce()).toBe(1);
+    expect(attempts).toEqual([1, 2]);
+    expect(await harness.storage.scheduler.list()).toEqual([]);
+    expect(entries).toContainEqual({
+      level: "error",
+      message: "an announced restriction lift could not run; lift it with unrestrict",
+      fields: expect.objectContaining({ personId: "c-1", attempts: 3, errorName: "Error" }),
+    });
+  });
+
+  it("spends the attempts of the retry of restricted letters on a forget ledger that does not answer, as on any failure", async () => {
+    const { harness, entries, lift } = await setup({
+      runtime: { policies: { retry: { strategy: "none" } } },
+    });
+    await harness.storage.persons.restrict("c-1", {
+      ground: "accuracy-contested",
+      categories: null,
+      since: harness.clock.now(),
+      by: "r-9",
+    });
+    await lift("c-1");
+    await harness.dispatcher.runUntilIdle();
+    harness.storage.deadLetterStore.listFailed = async () => {
+      throw new ForgetLedgerUnavailableError(new Error("down"));
+    };
+    expect(await harness.worker.runOnce()).toBe(1);
+    expect(await harness.storage.scheduler.list()).toEqual([]);
+    expect(entries).toContainEqual({
+      level: "error",
+      message: "restricted dead letters could not be retried; retry them by hand",
+      fields: expect.objectContaining({
+        personId: "c-1",
+        attempts: 1,
+        errorName: "ForgetLedgerUnavailableError",
+      }),
     });
   });
 

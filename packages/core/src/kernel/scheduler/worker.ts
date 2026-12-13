@@ -6,7 +6,11 @@ import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { ClaimedCommand, ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { ResolvedConfig, ResolvedRetryConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { NotFoundError, ScheduledClaimLostError } from "../../contracts/errors.ts";
+import {
+  ForgetLedgerUnavailableError,
+  NotFoundError,
+  ScheduledClaimLostError,
+} from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -55,7 +59,13 @@ import type { RecipientCatchUp } from "../recipients/notices.ts";
 import { createMutex } from "../shared/mutex.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import type { Restored, RestoreWatch } from "../shared/restores.ts";
-import { classifyFailure, errorIdentity, errorLabel, retryDelayMs } from "../shared/retry.ts";
+import {
+  classifyFailure,
+  errorIdentity,
+  errorLabel,
+  retryDelayMs,
+  thrownValue,
+} from "../shared/retry.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { appendSystemEvent, type ScheduledCommandFailedPayload } from "../system-events.ts";
 import {
@@ -702,6 +712,25 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     { scheduler }: Pick<UnitOfWork, "scheduler">,
   ): Promise<void> => scheduler.defer({ claim: entry, executeAt: new Date(entry.executeAt) });
 
+  const waitUncounted = async (
+    entry: ClaimedCommand,
+    message: string,
+    error: unknown,
+    fields: Readonly<Record<string, unknown>> = {},
+  ): Promise<void> => {
+    const executeAt = new Date(
+      clock.now().getTime() + config.runtime.dispatcher.backoff.baseDelayMs,
+    );
+    await storage.scheduler.defer({ claim: entry, executeAt });
+    logger.warn(message, {
+      command: nameOf(entry),
+      dedupeKey: entry.dedupeKey,
+      ...fields,
+      executeAt: executeAt.toISOString(),
+      error,
+    });
+  };
+
   const execute = async (entry: ClaimedCommand): Promise<void> => {
     // Read once, so a give-up names the person the handler read, whatever a forget did since.
     let event: StoredEvent | undefined;
@@ -723,16 +752,22 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       // It met what newer code wrote: that code runs it, so it waits without counting an attempt
       // and is never given up for it.
       if (metNewerCode(error)) {
-        const executeAt = new Date(
-          clock.now().getTime() + config.runtime.dispatcher.backoff.baseDelayMs,
-        );
-        await storage.scheduler.defer({ claim: entry, executeAt });
-        logger.warn("scheduled command waits for code that knows what newer code wrote", {
-          command: nameOf(entry),
-          dedupeKey: entry.dedupeKey,
-          executeAt: executeAt.toISOString(),
+        await waitUncounted(
+          entry,
+          "scheduled command waits for code that knows what newer code wrote",
           error,
-        });
+        );
+        return;
+      }
+      // A lift waits so for the forget ledger's stores: one that does not answer may hold a change
+      // of the person to commit first, as of any person, and a lift given up is redone only by hand.
+      if (isRestrictionLift(entry) && thrownValue(error) instanceof ForgetLedgerUnavailableError) {
+        await waitUncounted(
+          entry,
+          "an announced restriction lift waits for the forget ledger to answer",
+          error,
+          { personId: entry.command.aggregateId },
+        );
         return;
       }
       const attempts = entry.attempts + 1;
