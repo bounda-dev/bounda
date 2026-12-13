@@ -389,7 +389,9 @@ describe.each([
     });
   });
 
-  it.each(renames.slice(0, 2))(
+  it.each(
+    renames.filter(([, was, is]) => was.aggregate !== is.aggregate || was.process !== is.process),
+  )(
     "handles an event of %s once while the code before runs beside the code after, delivered to both again, and refuses the code before a restart",
     async (_rename, was, is) => {
       const open = storeOf();
