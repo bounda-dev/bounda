@@ -744,8 +744,8 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     let event: StoredEvent | undefined;
     try {
       if (delayedPolicies.isDelayedPolicy(entry)) event = await delayedPolicies.eventOf(entry);
-      // Settled before the run stages anything, so a run that schedules or cancels its own key
-      // does not make the claim look lost.
+      // Settled before the run stages anything, so a run that schedules or cancels its own key in
+      // the unit does not make the claim look lost; a lift, which commits on its own, leaves it.
       await settled(entry, async (unit) => {
         if (isDeadline(entry)) await deferToItsTime(entry, unit);
         else await unit.scheduler.complete(entry);

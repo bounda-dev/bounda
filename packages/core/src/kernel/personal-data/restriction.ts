@@ -194,6 +194,14 @@ export interface LiftAnnouncedArgs extends Omit<RestrictionArgsBase, "actor">, L
   readonly held?: string | undefined;
 }
 
+// The entry whose claim runs a lift. The changes the run commits leave it only while it still
+// carries the run's announcement: one another announcement scheduled under the key since is not
+// the run's to complete.
+export interface HeldLift {
+  readonly dedupeKey: string;
+  readonly announcement: string;
+}
+
 export interface LiftAnnouncedFunction {
   (args: LiftAnnouncedArgs): Promise<StoredDispatch>;
 }
@@ -326,13 +334,13 @@ const announcementsOf = (lifts: readonly AnnouncedLift[]): readonly string[] =>
 
 // Leaves the scheduler the lifts announced that stand once `event` is among the person's changes
 // and its rows are written: of the entries that stood before it, those that no longer do are
-// cancelled but `held`, and one is scheduled for each its announcement did not hold already.
+// cancelled, but `held`, and one is scheduled for each its announcement did not hold already.
 const rescheduleLifts = async (
   transaction: StorageTransaction,
   personId: string,
   { rows, events }: Standing,
   event: StoredEvent,
-  held?: string,
+  held?: HeldLift,
 ): Promise<void> => {
   const all = [...events, event];
   const keyOf = ({ ground, category }: AnnouncedLift): string =>
@@ -341,8 +349,16 @@ const rescheduleLifts = async (
   const after = scheduledLifts(
     liftsAnnounced(all, await transaction.persons.restrictions(personId)),
   );
+  const leaves = async (key: string): Promise<boolean> => {
+    if (held?.dedupeKey !== key) return false;
+    const entry = await transaction.scheduler.get(key);
+    return (
+      (entry?.command.payload as LiftRestrictionPayload | undefined)?.announcement ===
+      held.announcement
+    );
+  };
   for (const lift of before) {
-    if (keyOf(lift) !== held && !after.some((each) => keyOf(each) === keyOf(lift))) {
+    if (!after.some((each) => keyOf(each) === keyOf(lift)) && !(await leaves(keyOf(lift)))) {
       await transaction.scheduler.cancel(keyOf(lift));
     }
   }
@@ -399,6 +415,7 @@ interface ConfirmArgs {
   readonly asked: Pick<AskedRestriction, "personId" | "eventId" | "forgottenAt" | "restriction">;
   readonly standing: Standing;
   readonly context: CausationContext;
+  readonly held?: HeldLift | undefined;
 }
 
 // Commits a restriction as it was asked, under the id and time its intention gave it, whatever
@@ -413,6 +430,7 @@ const confirm = async ({
   asked: { personId, eventId, forgottenAt, restriction },
   standing,
   context,
+  held,
 }: ConfirmArgs): Promise<StoredEvent> => {
   const { ground, categories, callsOff } = restriction.payload;
   // On a copy, a lift announced may be held before the restriction whose row it names, and stands
@@ -466,7 +484,7 @@ const confirm = async ({
       by: event.id,
     });
   }
-  await rescheduleLifts(transaction, personId, standing, event);
+  await rescheduleLifts(transaction, personId, standing, event, held);
   return event;
 };
 
@@ -583,7 +601,7 @@ interface LiftArgs extends ChangeArgs, Lifting {
    * when it finds nothing to lift.
    */
   readonly plan: (standing: Standing, at: string) => Planned | null;
-  readonly held?: string | undefined;
+  readonly held?: HeldLift | undefined;
 }
 
 // A lift, and its announcement, writes no intention: it is planned in the transaction that commits
@@ -619,7 +637,15 @@ const lift = async ({
   if (ahead !== undefined) throw new CategoryAheadError(ahead);
   for (const entry of due) {
     changing?.();
-    const first = await restrictAgain({ storage, ids, clock, concurrencyRetries, entry, portOf });
+    const first = await restrictAgain({
+      storage,
+      ids,
+      clock,
+      concurrencyRetries,
+      entry,
+      portOf,
+      held,
+    });
     if (first !== null) {
       logger.info(
         entry.restriction.type === PROCESSING_RESTRICTED_EVENT
@@ -896,7 +922,7 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
     personId,
     context,
     changing: report?.changing,
-    held,
+    held: held === undefined ? undefined : { dedupeKey: held, announcement: payload.announcement },
     plan: ({ rows, events }) => {
       const [category = null] = payload.categories ?? [];
       const due = scheduledLifts(liftsAnnounced(events, rows)).find(
@@ -930,6 +956,8 @@ export interface RestrictAgainArgs {
   // entry's own actor over it: it commits the change that actor asked for, under its id and time.
   readonly actor?: string | undefined;
   readonly portOf: RestrictionArgsBase["portOf"];
+  // Set by a lift for the changes it commits before it plans.
+  readonly held?: HeldLift | undefined;
 }
 
 export interface RestrictAgainFunction {
@@ -1013,6 +1041,7 @@ export const restrictAgain: RestrictAgainFunction = ({
   entry,
   actor,
   portOf,
+  held,
 }) => {
   const { personId, eventId, forgottenAt } = entry;
   return transactRetrying({
@@ -1025,7 +1054,7 @@ export const restrictAgain: RestrictAgainFunction = ({
       const restriction = namedChange(entry, standing.rows);
       if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
         const asked = { personId, eventId, forgottenAt, restriction };
-        return confirm({ transaction, ids, clock, portOf, asked, standing, context });
+        return confirm({ transaction, ids, clock, portOf, asked, standing, context, held });
       }
       // Only the rows it names: one a restriction made since, though read before it, stays.
       const lifted =
@@ -1061,7 +1090,7 @@ export const restrictAgain: RestrictAgainFunction = ({
         await transaction.persons.unrestrict(personId, lifted);
         await scheduleRetry(transaction, personId, event);
       }
-      await rescheduleLifts(transaction, personId, standing, event);
+      await rescheduleLifts(transaction, personId, standing, event, held);
       return event;
     },
   });
