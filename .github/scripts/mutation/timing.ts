@@ -34,3 +34,21 @@ export const shardClock: ShardClockFunction = ({ started, ended, log }) => {
   if (at < started - 1000) at += DAY_MS;
   return { setupMinutes: minutes(at - started), mutateMinutes: minutes(ended - at) };
 };
+
+export interface CutShortArgs {
+  readonly started: number;
+  readonly ended: number;
+  readonly timeoutMinutes: number;
+}
+
+export interface CutShortFunction {
+  (args: CutShortArgs): boolean;
+}
+
+// The job starts a little before its first step stamps `started`, so a job its timeout cut can
+// measure a little less than the timeout.
+const CUT_MARGIN_MS = 60_000;
+
+// Whether a shard job that Stryker did not end ran into its timeout rather than failing.
+export const cutShort: CutShortFunction = ({ started, ended, timeoutMinutes }) =>
+  ended - started >= timeoutMinutes * 60_000 - CUT_MARGIN_MS;

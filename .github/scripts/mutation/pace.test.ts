@@ -6,6 +6,7 @@ const shard = (timing: Partial<ShardTiming> = {}): ShardTiming => ({
   setupMinutes: 3,
   mutateMinutes: 20,
   finished: true,
+  cut: false,
   ...timing,
 });
 
@@ -34,10 +35,21 @@ describe("measurePace", () => {
       previous: undefined,
       timings: [
         shard({ work: 10, mutateMinutes: 10 }),
-        shard({ work: 20, mutateMinutes: 50, finished: false }),
+        shard({ work: 20, mutateMinutes: 50, finished: false, cut: true }),
       ],
     });
     expect(pace?.factor).toBe(2.5);
+  });
+
+  it("leaves out of the factor a shard that failed before its timeout", () => {
+    const pace = measurePace({
+      previous: undefined,
+      timings: [
+        shard({ work: 10, mutateMinutes: 10 }),
+        shard({ work: 10, mutateMinutes: 35, finished: false }),
+      ],
+    });
+    expect(pace?.factor).toBe(1);
   });
 
   it("keeps the previous factor when the run had too little work to measure it", () => {

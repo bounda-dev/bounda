@@ -7,10 +7,11 @@
 //
 // The reports are the package's from earlier runs, the closest to this one first; those missing
 // are skipped. Beside each, `<report>.tree` names the tree the report holds whole, as <tree> names
-// this run's: the package's sources and all its results depend on; `<report>.pace.json`, the pace
-// the run that wrote it measured (mutation/pace.ts), which the closest report that has one gives
-// this plan and, as `plan/<package>/pace.json`, the report of this run to measure its own against. A report of this very tree
-// leaves nothing to test, so the plan takes no shard and the report stands as the run's own;
+// this run's: the package's sources and all its results depend on. Beside it too may be
+// `<report>.pace.json`, the pace the run that wrote it measured (mutation/pace.ts): the plan
+// predicts by the closest report's that has one, and copies it to `plan/<package>/pace.json`,
+// where the report of this run reads it to measure its own. A report of this very tree leaves
+// nothing to test, so the plan takes no shard and the report stands as the run's own;
 // under `incremental` only once no survivor in it awaits a test. Every shard reads the same plan,
 // made once, so no file is mutated twice or never. It prints what it planned, each shard with
 // the time its job should take.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shardClock } from "./timing.ts";
+import { cutShort, shardClock } from "./timing.ts";
 
 const at = (time: string): number => Date.parse(`2026-12-13T${time}Z`);
 
@@ -38,5 +38,14 @@ describe("shardClock", () => {
       setupMinutes: undefined,
       mutateMinutes: 0,
     });
+  });
+});
+
+describe("cutShort", () => {
+  it("tells a job its timeout cut from one that failed sooner", () => {
+    const started = at("16:00:00");
+    expect(cutShort({ started, ended: started + 59.5 * 60_000, timeoutMinutes: 60 })).toBe(true);
+    expect(cutShort({ started, ended: started + 61 * 60_000, timeoutMinutes: 60 })).toBe(true);
+    expect(cutShort({ started, ended: started + 35 * 60_000, timeoutMinutes: 60 })).toBe(false);
   });
 });

@@ -18,8 +18,11 @@ export interface ShardTiming {
   readonly setupMinutes: number | undefined;
   // From then until Stryker ended or the job was cut.
   readonly mutateMinutes: number;
-  // Whether Stryker ended: a shard its job's timeout cut took at least as long as it measured.
+  // Whether Stryker ended.
   readonly finished: boolean;
+  // Whether the job's timeout cut it: it took at least as long as it measured. A shard that
+  // neither finished nor was cut failed, and says nothing of the factor.
+  readonly cut: boolean;
 }
 
 export interface MeasurePaceArgs {
@@ -61,7 +64,7 @@ export const measurePace: MeasurePaceFunction = ({ previous, timings }) => {
       : finished.reduce((sum, { mutateMinutes }) => sum + mutateMinutes, 0) / work;
   // A cut shard only says the factor is at least what it got through.
   const floor = started
-    .filter((timing) => !timing.finished && timing.work >= LEAST_WORK_MINUTES)
+    .filter((timing) => timing.cut && timing.work >= LEAST_WORK_MINUTES)
     .reduce<number | undefined>(
       (most, { work: cut, mutateMinutes }) => Math.max(most ?? 0, mutateMinutes / cut),
       undefined,

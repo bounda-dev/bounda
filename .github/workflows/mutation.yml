@@ -112,12 +112,14 @@ jobs:
           if [ -z "$bases" ]; then bases="$BEFORE"; fi
           # Main's commits, the newest first, down to the oldest of those.
           commits=$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$GITHUB_SHA&per_page=100" --jq '.[].sha') || commits="$GITHUB_SHA"
-          left=$(wc -w <<<"$bases")
+          # The bases older than the commit at hand: a pull request's reports are newer than the
+          # main reports made at those, and only for their packages does the plan read them.
+          unseen="$bases"
           found=0
           for commit in $commits; do
-            if [ "$found" -ge "$MOST_MERGED" ] || [ "$left" -eq 0 ]; then break; fi
-            if grep -qx "$commit" <<<"$bases"; then
-              left=$((left - 1))
+            if [ "$found" -ge "$MOST_MERGED" ] || [ -z "$unseen" ]; then break; fi
+            if grep -qx "$commit" <<<"$unseen"; then
+              unseen=$(grep -vx "$commit" <<<"$unseen") || unseen=""
               continue
             fi
             head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" \
@@ -130,6 +132,7 @@ jobs:
               --jq '.workflow_runs | sort_by(.run_number) | last | .id // empty') || run=""
             if [ -n "$run" ] && gh run download "$run" --repo "$GITHUB_REPOSITORY" --name mutation-report --dir "mutation/merged/$((found + 1))"; then
               found=$((found + 1))
+              echo "$unseen" > "mutation/merged/$found/older-bases"
               echo "The reports of run $run, for $commit:"
               ls -l "mutation/merged/$found"
             else
@@ -168,7 +171,10 @@ jobs:
           : > include.jsonl
           for package in $(jq -r '.[]' <<<"$PACKAGES"); do
             reports=("mutation/pr/$package.json")
+            # A merged pull request's report only when it is newer than main's of the package.
+            own=$(cat "mutation/main/$package.commit" 2>/dev/null) || own=""
             for merged in $(find mutation/merged -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -t / -k 3 -n); do
+              if [ -n "$own" ] && [ -f "$merged/older-bases" ] && ! grep -qx "$own" "$merged/older-bases"; then continue; fi
               reports+=("$merged/$package.json")
             done
             reports+=("mutation/main/$package.json")
@@ -213,8 +219,9 @@ jobs:
 
   # One shard of a package: Stryker on the files the plan gave it, from the plan's seed. It holds
   # no threshold: its report counts the mutants the mask hid as killed, and only its own files
-  # are its to tell, so the report job holds the score. It starts alongside ci.yml's `check` rather than after it: mutation is
-  # the longest job, and waiting would add `check`'s whole run to every pull request's.
+  # are its to tell, so the report job holds the score. It starts alongside ci.yml's `check`
+  # rather than after it: mutation is the longest job, and waiting would add `check`'s whole run
+  # to every pull request's.
   run:
     name: Run (${{ matrix.package }}${{ matrix.shards > 1 && format(' {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: plan
@@ -280,6 +287,7 @@ jobs:
         shell: bash
         env:
           MUTATION_FINISHED: ${{ steps.stryker.outcome == 'success' }}
+          MUTATION_TIMEOUT_MINUTES: ${{ matrix.timeout }}
         run: node .github/scripts/mutation-timing.ts "$PACKAGE"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
