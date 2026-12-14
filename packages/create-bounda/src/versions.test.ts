@@ -22,6 +22,7 @@ const TOOLS = [
   "vite",
   "isbot",
   "@types/react",
+  "@types/react-dom",
   "wrangler",
   "@cloudflare/vitest-plugin",
   "@cloudflare/vite-plugin",
@@ -91,6 +92,7 @@ describe("versions", () => {
     expect(versions.vite).toBe(`^${await catalogVersion("vite")}`);
     expect(versions.isbot).toBe(`^${await catalogVersion("isbot")}`);
     expect(versions.typesReact).toBe(`^${await catalogVersion("@types/react")}`);
+    expect(versions.typesReactDom).toBe(`^${await catalogVersion("@types/react-dom")}`);
     expect(versions.wrangler).toBe(`^${await catalogVersion("wrangler")}`);
     expect(versions.cloudflareVitestPlugin).toBe(
       `^${await catalogVersion("@cloudflare/vitest-plugin")}`,
@@ -102,7 +104,6 @@ describe("versions", () => {
 
   it("keeps the catalog entries a single template version covers in step", async () => {
     expect(await catalogVersion("react-dom")).toBe(await catalogVersion("react"));
-    expect(await catalogVersion("@types/react-dom")).toBe(await catalogVersion("@types/react"));
     for (const name of ["@react-router/dev", "@react-router/node", "@react-router/serve"]) {
       expect(await catalogVersion(name)).toBe(await catalogVersion("react-router"));
     }

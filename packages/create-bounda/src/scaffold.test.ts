@@ -16,6 +16,7 @@ const versions = {
   vite: "^8",
   isbot: "^5",
   typesReact: "^19",
+  typesReactDom: "^19.1",
   wrangler: "^4",
   cloudflareVitestPlugin: "^1.2",
   cloudflareVitePlugin: "^1.63",
@@ -217,6 +218,7 @@ describe("scaffoldProject", () => {
     expect(manifest.devDependencies).toMatchObject({
       "@react-router/dev": "^8",
       "@types/react": "^19",
+      "@types/react-dom": "^19.1",
       vite: "^8",
     });
     expect(await readFile(join(target, ".gitignore"), "utf8")).toContain(".react-router/");
@@ -376,7 +378,7 @@ describe("scaffoldProject", () => {
       "@cloudflare/vitest-plugin": "^1.2",
       "@react-router/dev": "^8",
       "@types/react": "^19",
-      "@types/react-dom": "^19",
+      "@types/react-dom": "^19.1",
       typescript: "^7",
       vite: "^8",
       vitest: "^5",

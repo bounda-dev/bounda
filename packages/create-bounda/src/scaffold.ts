@@ -117,6 +117,7 @@ export const scaffoldProject: ScaffoldProjectFunction = async ({
     viteVersion: versions.vite,
     isbotVersion: versions.isbot,
     typesReactVersion: versions.typesReact,
+    typesReactDomVersion: versions.typesReactDom,
     wranglerVersion: versions.wrangler,
     cloudflareVitestPluginVersion: versions.cloudflareVitestPlugin,
     cloudflareVitePluginVersion: versions.cloudflareVitePlugin,
