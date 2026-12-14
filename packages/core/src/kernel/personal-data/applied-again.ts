@@ -55,8 +55,8 @@ export interface AppliedAgain {
 export interface ApplyAgainOptions {
   /**
    * Who applies them again, named in the metadata of each event appended and in its log line, as
-   * `as` names who acts: `applyAgain` lives on the app, not on a client. An event of a change of
-   * restrictions names instead who asked for it, when its entry names them.
+   * `as` names who acts: `applyAgain` lives on the app, not on a client. An event whose entry names
+   * who asked for it names them instead.
    */
   readonly actor?: string;
 }

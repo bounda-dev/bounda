@@ -65,7 +65,7 @@ const forgottenEvents = async (storage: Storage) =>
     (event) => event.type === "PersonalDataForgotten",
   );
 
-const withLedger = async (categories = personalCategories) => {
+const withLedger = async (categories = personalCategories, actor?: string) => {
   const accesses: unknown[] = [];
   const harness = await createKernelHarness({ registry: orderRegistry });
   const unit = createUnitOfWork({ storage: harness.storage });
@@ -77,7 +77,7 @@ const withLedger = async (categories = personalCategories) => {
     recipients: NO_RECIPIENTS,
     aggregates: harness.aggregates,
     pipeline: harness.pipeline,
-    context,
+    context: actor === undefined ? context : { ...context, actor },
     idempotencyKey: "key-1",
     within: unit,
     logger,
@@ -492,6 +492,15 @@ describe("createReactionCommands", () => {
         committed: false,
       },
     ]);
+  });
+
+  it("names in the forgetting's intention the actor its run reacts under, as its event does", async () => {
+    const { harness, unit, reaction, recorded } = await withLedger(personalCategories, "officer-1");
+    await reaction.forget("c-1");
+    await unit.commit();
+    const [forgotten] = await forgottenEvents(harness.storage);
+    expect(forgotten?.metadata.actor).toBe("officer-1");
+    expect(recorded.map(({ actor }) => actor)).toEqual(["officer-1"]);
   });
 
   it("forgets after an objection, ending what an earlier forgetting kept that it reaches, apart from a request", async () => {

@@ -194,6 +194,7 @@ export const redactIntended: RedactIntendedFunction = async ({
       redaction: {
         events: await asStored(storage.eventStore, { aggregates, processes }, targets),
       },
+      ...actedBy(context.actor),
     });
   }
   await unwrapAhead(redactions, personId);

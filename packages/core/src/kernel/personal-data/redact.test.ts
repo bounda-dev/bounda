@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
 import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
+import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { StoredPersonalKey } from "../../adapter/storage/personal-key-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
@@ -159,10 +160,11 @@ const register = async (storage: Storage, key: StoredPersonalKey) => {
   });
 };
 
-const redactEmail = (redactions: Redactions) =>
+const redactEmail = (redactions: Redactions, actor?: string) =>
   redactPersonalData({
     redactions,
     personId: "c-1",
+    actor,
     options: {
       events: [{ ...stream, id: "e-1", type: "CustomerRegistered", fields: ["email"] }],
     },
@@ -188,6 +190,30 @@ const letter: NewDeadLetter = {
 };
 
 describe("redact", () => {
+  it("keeps in the ledger who asked a redaction whose call died before its commit", async () => {
+    const storage: Storage = await memory().createStorage();
+    const keyOf = await keyed(storage, "c-1");
+    await register(storage, keyOf("c-1"));
+    const died: Storage = { ...storage, transact: () => Promise.reject(new Error("process died")) };
+    const redactions = redactionsOver(died, unwrapping(storage).wrapping);
+    const recorded: ForgetLedgerEntry[] = [];
+    const recording: Redactions = {
+      ...redactions,
+      intentions: {
+        ...redactions.intentions,
+        record: async (entry) => {
+          recorded.push(entry);
+        },
+      },
+    };
+
+    await expect(redactEmail(recording, "officer-1")).rejects.toThrow("process died");
+
+    expect(recorded).toEqual([
+      expect.objectContaining({ actor: "officer-1", redaction: expect.any(Object) }),
+    ]);
+  });
+
   it("unwraps ahead of its transaction a key a reseal superseded and has not destroyed, which a value it redacts is still sealed under", async () => {
     const storage: Storage = await memory().createStorage();
     const old = await newStoredKey();

@@ -343,6 +343,7 @@ export const forgetIntended: ForgetIntendedFunction = async ({
       scope,
       ends: endsKeptOf(categories, reason),
       keys: storage.personalKeys,
+      actor: context.actor,
     });
     const outcome = await throughFreeze<ForgetOutcome>({
       work: () =>

@@ -786,15 +786,16 @@ bounda forget --from forgotten.jsonl
 `bounda forgotten` reads the stream and prints, one line of JSON each, the `PersonalDataForgotten`
 of every person forgotten since `--since`: a date, compared with each event's time, which reads the
 whole stream, or a position of the stream to read after. Each line is
-`{"personId":…,"eventId":…,"forgottenAt":…,"reason":…,"fingerprints":[…],"categories":…}`, the
+`{"personId":…,"eventId":…,"forgottenAt":…,"reason":…,"fingerprints":[…],"actor":…,"categories":…}`, the
 entry a ledger would hold: `categories` `null` for a person forgotten as a whole and else the
-categories the forgetting asked for, and no `fingerprints` for a forgetting recorded before Bounda
-0.4.0; the count goes to standard error, so standard output is the list alone. Run it against the
+categories the forgetting asked for, no `fingerprints` for a forgetting recorded before Bounda
+0.4.0, and no `actor` for one asked by nobody named; the count goes to standard error, so standard output is the list alone. Run it against the
 database before it is restored, or regularly next to the backups.
 
 `bounda forget --from <file>` commits again each forgetting listed, of the categories it asked for
 or of the person as a whole, under its own id, time and reason, unless the database holds it, and
-only while the person holds a key in force the line covers and names, as a reconciliation would;
+only while the person holds a key in force the line covers and names, as a reconciliation would,
+naming the line's `actor` in `metadata.actor` over `--actor`;
 it reconciles the forget ledger first, as `bounda forget-ledger apply` does, and records each in
 the ledger first, as the record of its application, made now, which the reconciliation of a copy
 taken before then reads and commits again, and forgets no one the ledger does not record. A line may also be a bare person's id,
@@ -1234,7 +1235,7 @@ covers every copy taken before it.
 | Option | Applies to | Meaning |
 | --- | --- | --- |
 | `--from <file>` | `apply` | What `bounda forget-ledger stranded` printed |
-| `--actor <id>` | `apply` | Who acts, named in each event appended and its log line, but on a change of restrictions whose entry names who asked for it |
+| `--actor <id>` | `apply` | Who acts, named in each event appended and its log line, but on one whose entry names who asked for it |
 | `--tenant <name>` | both | The tenant, as [which tenant](#which-tenant) says |
 | `--root`, `--config`, `--registry`, `--error-text` | both | As for `bounda rebuild` |
 

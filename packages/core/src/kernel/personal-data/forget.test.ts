@@ -736,6 +736,38 @@ describe("forgetIntended", () => {
     expect(await base.personalKeys.get("c-1", "default")).toBeNull();
   });
 
+  it("keeps in the ledger who asked a forgetting whose call died before its commit, and nobody for one no actor asked", async () => {
+    const base = await memory().createStorage();
+    await base.personalKeys.add("c-1", "default", testPersonalKey("1"));
+    const died: Storage = { ...base, transact: () => Promise.reject(new Error("process died")) };
+    const { intentions, recorded, ids, clock } = recordingIntentions();
+    const forget = (actor?: string) =>
+      forgetIntended({
+        recipients: NO_RECIPIENTS,
+        storage: died,
+        intentions,
+        ids,
+        clock,
+        concurrencyRetries: 0,
+        categories: buildPersonalCategories({ module: undefined, retention: null }),
+        batchSize: 10,
+        personId: "c-1",
+        scope: { kind: "whole" },
+        reason: "requested",
+        context:
+          actor === undefined
+            ? { correlationId: "c", causationId: "c", depth: 0 }
+            : { ...testContext, actor },
+      });
+    await expect(forget("officer-1")).rejects.toThrow("process died");
+    await expect(forget()).rejects.toThrow("process died");
+    expect(recorded.map(({ eventId, actor }) => [eventId, actor])).toEqual([
+      ["id-1", "officer-1"],
+      ["id-2", undefined],
+    ]);
+    expect(recorded[1]).not.toHaveProperty("actor");
+  });
+
   it("refuses a forget by category or as a whole that would take a key of a category only newer code declares, and takes it by its key", async () => {
     const base = await memory().createStorage();
     await base.personalKeys.add("c-1", "default", testPersonalKey("1"));

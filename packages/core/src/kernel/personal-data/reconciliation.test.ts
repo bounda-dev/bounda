@@ -1733,6 +1733,27 @@ describe("what the reconciliation commits again", () => {
     expect(await reconciliation.reconcile(NOW)).toBe(0);
   });
 
+  it("names on a forgetting it commits the actor its entry names, as one whose call died before its commit or a restore lost, and nobody for an entry that names none", async () => {
+    const { reconciliation, storage } = await setUp({
+      entries: [
+        { ...intended("c-1", "f-1", at(0)), actor: "officer-1" },
+        { ...entry("c-2", "f-2", at(1)), actor: "officer-2" },
+        entry("c-3", "f-3", at(2)),
+      ],
+      persons: ["c-1", "c-2", "c-3"],
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(3);
+    expect(
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 })).map(
+        ({ id, metadata }) => [id, metadata.actor],
+      ),
+    ).toEqual([
+      ["f-1", "officer-1"],
+      ["f-2", "officer-2"],
+      ["f-3", undefined],
+    ]);
+  });
+
   it("names on a restriction it commits the actor its entry names, as one whose call died before its commit, and nobody for an entry that names none", async () => {
     const restricted = (personId: string, eventId: string): ForgetLedgerEntry => ({
       ...entry(personId, eventId, at(0)),

@@ -287,6 +287,7 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
           scope,
           ends: endsKeptOf(personalCategories, reason),
           keys: storage.personalKeys,
+          actor: context.actor,
         });
       });
       within.atCommit(async (transaction) => {
