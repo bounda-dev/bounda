@@ -188,6 +188,10 @@ export interface LiftAnnouncedArgs extends Omit<RestrictionArgsBase, "actor">, L
    */
   readonly context: CausationContext;
   readonly report?: ChangeReport<NonNullable<UnrestrictAccess["detail"]>>;
+  // The key of the scheduler's entry whose claim runs the lift. The lift leaves that entry for the
+  // run to complete under its claim: cancelled here, the run would find its claim lost though no
+  // other worker took it.
+  readonly held?: string | undefined;
 }
 
 export interface LiftAnnouncedFunction {
@@ -322,12 +326,13 @@ const announcementsOf = (lifts: readonly AnnouncedLift[]): readonly string[] =>
 
 // Leaves the scheduler the lifts announced that stand once `event` is among the person's changes
 // and its rows are written: of the entries that stood before it, those that no longer do are
-// cancelled, and one is scheduled for each its announcement did not hold already.
+// cancelled but `held`, and one is scheduled for each its announcement did not hold already.
 const rescheduleLifts = async (
   transaction: StorageTransaction,
   personId: string,
   { rows, events }: Standing,
   event: StoredEvent,
+  held?: string,
 ): Promise<void> => {
   const all = [...events, event];
   const keyOf = ({ ground, category }: AnnouncedLift): string =>
@@ -337,7 +342,7 @@ const rescheduleLifts = async (
     liftsAnnounced(all, await transaction.persons.restrictions(personId)),
   );
   for (const lift of before) {
-    if (!after.some((each) => keyOf(each) === keyOf(lift))) {
+    if (keyOf(lift) !== held && !after.some((each) => keyOf(each) === keyOf(lift))) {
       await transaction.scheduler.cancel(keyOf(lift));
     }
   }
@@ -578,6 +583,7 @@ interface LiftArgs extends ChangeArgs, Lifting {
    * when it finds nothing to lift.
    */
   readonly plan: (standing: Standing, at: string) => Planned | null;
+  readonly held?: string | undefined;
 }
 
 // A lift, and its announcement, writes no intention: it is planned in the transaction that commits
@@ -601,6 +607,7 @@ const lift = async ({
   context,
   changing,
   plan,
+  held,
 }: LiftArgs): Promise<Changed> => {
   const due: ChangeBeforeLift[] = [];
   for (const entry of await intentions.asked(personId)) {
@@ -647,7 +654,7 @@ const lift = async ({
         identity: { id, timestamp: at },
       });
       await planned.apply(transaction, event);
-      await rescheduleLifts(transaction, personId, standing, event);
+      await rescheduleLifts(transaction, personId, standing, event, held);
       return { event, version: event.version };
     },
   });
@@ -875,6 +882,7 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
   payload,
   context,
   report,
+  held,
 }) => {
   const changed = await lift({
     storage,
@@ -888,6 +896,7 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
     personId,
     context,
     changing: report?.changing,
+    held,
     plan: ({ rows, events }) => {
       const [category = null] = payload.categories ?? [];
       const due = scheduledLifts(liftsAnnounced(events, rows)).find(

@@ -649,6 +649,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             personId: entry.command.aggregateId,
             payload: entry.command.payload as LiftRestrictionPayload,
             context: entry.context,
+            held: entry.dedupeKey,
             report: {
               changing: () => undefined,
               changed: (detail) => {
