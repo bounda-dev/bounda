@@ -11,6 +11,9 @@ export interface Planned {
   readonly tree: string;
   // The files each shard mutates; none when an earlier report already holds the tree.
   readonly shards: readonly (readonly string[])[];
+  // The minutes of work predicted for each shard at a pace factor of one, which the run measures
+  // the package's pace against.
+  readonly work: readonly number[];
 }
 
 export interface PlanDirectoryFunction {
@@ -24,8 +27,8 @@ export interface ReadPlannedFunction {
 }
 
 export const readPlanned: ReadPlannedFunction = (name) => {
-  const { mode, tree, shards } = JSON.parse(
+  const { mode, tree, shards, work } = JSON.parse(
     readFileSync(join(planDirectory(name), "plan.json"), "utf8"),
-  ) as { readonly mode: string; readonly tree: string; readonly shards: Planned["shards"] };
-  return { mode: parseMode(mode), tree, shards };
+  ) as Omit<Planned, "mode"> & { readonly mode: string };
+  return { mode: parseMode(mode), tree, shards, work };
 };
