@@ -1234,7 +1234,7 @@ covers every copy taken before it.
 | Option | Applies to | Meaning |
 | --- | --- | --- |
 | `--from <file>` | `apply` | What `bounda forget-ledger stranded` printed |
-| `--actor <id>` | `apply` | Who acts, named in each event appended and its log line |
+| `--actor <id>` | `apply` | Who acts, named in each event appended and its log line, but on a change of restrictions whose entry names who asked for it |
 | `--tenant <name>` | both | The tenant, as [which tenant](#which-tenant) says |
 | `--root`, `--config`, `--registry`, `--error-text` | both | As for `bounda rebuild` |
 

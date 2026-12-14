@@ -124,6 +124,7 @@ describe("the forget ledger's outbox", () => {
           forgottenAt: "2026-01-01T00:00:00.000Z",
           reason: "requested",
           restriction: { type: "ProcessingRestricted", payload: events[1]?.payload },
+          actor: "user-1",
         },
         {
           personId: "c-1",

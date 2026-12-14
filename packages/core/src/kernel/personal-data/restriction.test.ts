@@ -106,10 +106,16 @@ const setup = async (
     logger,
     intentions,
     recorded,
-    restrict: (personId: string, options: RestrictOptions = { ground: "accuracy-contested" }) =>
-      restrictProcessing({ ...base(personId), options }),
-    unrestrict: (personId: string, options: UnrestrictOptions = { notice: "given" }) =>
-      unrestrictProcessing({ ...base(personId), options }),
+    restrict: (
+      personId: string,
+      options: RestrictOptions = { ground: "accuracy-contested" },
+      actor?: string,
+    ) => restrictProcessing({ ...base(personId), options, actor }),
+    unrestrict: (
+      personId: string,
+      options: UnrestrictOptions = { notice: "given" },
+      actor?: string,
+    ) => unrestrictProcessing({ ...base(personId), options, actor }),
   };
 };
 
@@ -462,6 +468,36 @@ describe("restrictProcessing", () => {
     ).toEqual([
       ["restriction asked committed before a lift", { personId: "c-1", eventId: lacked.eventId }],
       ["lift announced committed before a lift", { personId: "c-1", eventId: announced.eventId }],
+    ]);
+  });
+
+  it("keeps in the ledger who asked a restriction whose call died before its commit, and names them on the event a lift commits it with", async () => {
+    const storage = await memory().createStorage();
+    const recorded: ForgetLedgerEntry[] = [];
+    const died = await setup(
+      { ...storage, transact: () => Promise.reject(new Error("process died")) },
+      categories,
+      "died",
+      recorded,
+    );
+    await expect(died.restrict("c-1", { ground: "legal-claims" }, "officer-1")).rejects.toThrow(
+      "process died",
+    );
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        actor: "officer-1",
+        restriction: expect.objectContaining({ type: "ProcessingRestricted" }),
+      }),
+    ]);
+    const live = await setup(storage, categories, "id", recorded);
+    await live.unrestrict("c-1", { notice: "given" }, "officer-2");
+    expect((await events(storage)).map(({ type, metadata }) => [type, metadata.actor])).toEqual([
+      ["ProcessingRestricted", "officer-1"],
+      ["ProcessingRestrictionLifted", "officer-2"],
+    ]);
+    expect((await events(storage)).map(restrictionEntry).map(({ actor }) => actor)).toEqual([
+      "officer-1",
+      "officer-2",
     ]);
   });
 
@@ -1794,6 +1830,45 @@ describe("restrictAgain", () => {
         liftsAt: "2026-01-10T00:00:00.000Z",
       },
     });
+
+  it("names the actor its entry names, over who commits it again by hand, and that one for an entry that names none", async () => {
+    const storage = await memory().createStorage();
+    const byHand = (entry: Parameters<typeof restrictAgain>[0]["entry"]) =>
+      restrictAgain({
+        storage,
+        ids: createSequentialIdGenerator(),
+        clock: createFixedClock(),
+        concurrencyRetries: 1,
+        entry,
+        actor: "ops-ana",
+        portOf: (port) => port,
+      });
+    const asked = await byHand({
+      ...intention(restrictedEntry("e-1", T1)),
+      actor: "officer-1",
+    });
+    const lifted = await byHand({
+      ...liftedEntry(
+        "e-2",
+        T2,
+        ["legal-claims"],
+        [],
+        [{ by: "e-1", ground: "legal-claims", category: null }],
+      ),
+      actor: "officer-2",
+    });
+    const unnamed = await byHand(intention({ ...restrictedEntry("e-3", T3) }));
+    expect([asked, lifted, unnamed].map((event) => event?.metadata.actor)).toEqual([
+      "officer-1",
+      "officer-2",
+      "ops-ana",
+    ]);
+    expect(
+      await again(storage, { ...restrictedEntry("e-4", T3), actor: "officer-3" }),
+    ).toMatchObject({
+      metadata: { actor: "officer-3" },
+    });
+  });
 
   it("calls off, committed again, the lifts announced on its ground that stand, which its event names, and leaves those of another ground", async () => {
     const storage = await memory().createStorage();

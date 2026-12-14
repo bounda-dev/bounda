@@ -83,6 +83,7 @@ export type {
 } from "./forget-ledger.ts";
 export {
   createSqlForgetLedger,
+  forgetLedgerActorStatement,
   forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
   forgetLedgerCommittedStatement,

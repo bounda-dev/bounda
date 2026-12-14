@@ -23,6 +23,7 @@ const whole: Required<LandedForgetLedgerEntry> = {
       replaces: [],
     },
   },
+  actor: "officer-1",
   redaction: { events: [] },
   disclosure: {
     port: "customer.mailer",

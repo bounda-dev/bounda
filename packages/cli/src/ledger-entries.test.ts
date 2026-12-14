@@ -102,7 +102,7 @@ const lines = (...entries: readonly unknown[]): string =>
 const parsed = (text: string) => parseLedgerEntries(text).map(({ entry }) => entry);
 
 const NOT_AN_ENTRY =
-  'line 2 is not a forget ledger\'s entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true';
+  'line 2 is not a forget ledger\'s entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true';
 
 const NOT_ONE_KIND =
   'line 2 records at most one of a "restriction", a "redaction" and a "disclosure", each as a forget ledger keeps it';
@@ -111,9 +111,9 @@ describe("parseLedgerEntries", () => {
   it("reads every kind of entry as a forget ledger keeps it, skipping blank lines", () => {
     const entries = [
       { ...base, fingerprints: ["k-1"], categories: ["contact"], reason: "retention" },
-      { ...base, eventId: "e-2", restriction: restricted, committed: false },
+      { ...base, eventId: "e-2", restriction: restricted, actor: "ops-ana", committed: false },
       { ...base, eventId: "e-3", restriction: announced, reached: { position: 4, generation: 1 } },
-      { ...base, eventId: "e-4", restriction: lifted },
+      { ...base, eventId: "e-4", restriction: lifted, actor: "ops-bo" },
       { ...base, eventId: "e-5", redaction },
       {
         ...base,
@@ -253,6 +253,8 @@ describe("parseLedgerEntries", () => {
       { ...base, categories: ["contact", ""] },
       { ...base, fingerprints: "k-1" },
       { ...base, fingerprints: [1] },
+      { ...base, restriction: restricted, actor: "" },
+      { ...base, restriction: restricted, actor: 7 },
       { ...base, committed: true },
       { ...base, reached: { position: 1 } },
       { ...base, reached: { position: 1.5, generation: 0 } },

@@ -11,6 +11,7 @@ import {
   openedColumn,
 } from "../sql/event-types.ts";
 import {
+  forgetLedgerActorStatement,
   forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
   forgetLedgerCommittedStatement,
@@ -720,6 +721,13 @@ export const sqliteForgetLedgerScope: SqliteForgetLedgerScopeFunction = (table) 
       },
     },
     { version: 17, migrate: (tx) => tx.run(forgetLedgerPersonIndexStatement(table), []) },
+    {
+      version: 18,
+      migrate: async (tx) => {
+        if ((await columnsOf(tx, table)).has("actor")) return;
+        await tx.run(forgetLedgerActorStatement(table, sqliteDialect), []);
+      },
+    },
   ],
 });
 

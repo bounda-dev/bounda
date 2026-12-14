@@ -2549,6 +2549,14 @@ it reads that commit. One whose commit never happened, its process stopped in be
 committed by the next reconciliation the same way. A restriction that would add nothing and call
 off no announced lift writes nothing to the ledger.
 
+The ledger keeps who asked for each change of restrictions, as `as` named them, with the change:
+in the restriction's entry before it commits, and in the entry of every change once it reads its
+commit. A change committed later than its call names that actor in `metadata.actor`, as the call
+would have: a restriction a lift or the reconciliation commits after its process stopped, a change
+the reconciliation commits again after a restore, and one [applied again by
+hand](#keeping-the-ledger-short), over whoever applies it. An entry that names nobody, as one of a
+change asked by nobody named, is committed again by nobody, or by whoever applies it by hand.
+
 A lift and its announcement write nothing to the ledger before they commit: the ledger reads them
 once committed. One whose commit never happened is not made again, after a stop or on a restored
 copy: in doubt the person stays restricted, and whoever asked, left without an answer, asks again.
@@ -3880,7 +3888,8 @@ withdrawn consent again, never the person as a whole, nor the invoices a legal o
 and those kept again while their retention runs; a forgetting that only ended what an earlier one
 kept asks for nothing, since the retention ends it again on its own. Every change of a person's
 [restrictions](#restrictions-and-restores) and every [redaction](#correcting-a-persons-data) goes
-to it too, with the events and fields asked for, ids and names alone. Give it a store a restore of
+to it too, with the events and fields asked for, ids and names alone, and a change of restrictions
+with who asked for it, by the id [`as`](/concepts/ids-causation-and-correlation/#who-acts) gave them. Give it a store a restore of
 the database does not touch:
 
 ```ts
@@ -3961,7 +3970,7 @@ ledger that still sets `visibilityDelayMs` fails the start with `ConfigurationEr
 type refuses it. A ledger of your own receives the host's
 environment, the tenant (`default` for an app that names none), `keepForMs` and
 `reconcileEveryMs` when the app starts, and keeps its tenant's entries apart from every other's: it keeps every field of an entry, the
-reason and the fingerprints included, which the reconciliation decides by, and adds none of its own,
+reason, the fingerprints and who asked for a change of restrictions included, which the reconciliation decides by, and adds none of its own,
 since a field Bounda does not know reads as one a later version wrote, whose entry waits for it, and `committed: false`
 on an intention until the same entry is appended without it, in the same call or a later one,
 after which it reads committed whatever is appended again, with the `restriction` of the entry that

@@ -151,6 +151,8 @@ export const createAppliedAgain: CreateAppliedAgainFunction = ({
         if (actor !== undefined) checkActor(actor);
         by = actor;
         for (const { personId } of entries) checkPersonId(personId, "applyAgain");
+        // Named on the event it commits, as `as` names who acts.
+        for (const entry of entries) if (entry.actor !== undefined) checkActor(entry.actor);
         checkKnown(entries);
         // What it applies, it records first: a category this code would not know at its next start.
         checkAppliedCategories({ categories: personalCategories, entries });
