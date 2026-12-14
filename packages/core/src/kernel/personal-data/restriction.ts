@@ -533,6 +533,7 @@ const restrict = async ({
         forgottenAt: at,
         reason: "requested",
         restriction,
+        ...actedBy(context.actor),
       });
     }
     const changed = await throughFreeze<Changed | "again">({
@@ -916,7 +917,8 @@ export interface RestrictAgainArgs {
   readonly clock: Clock;
   readonly concurrencyRetries: number;
   readonly entry: ForgetLedgerEntry & { readonly restriction: LedgerRestriction };
-  // Who commits it again, by hand; `undefined` for the reconciliation.
+  // Who commits it again, by hand; `undefined` for the reconciliation. The event names the
+  // entry's own actor over it: it commits the change that actor asked for, under its id and time.
   readonly actor?: string | undefined;
   readonly portOf: RestrictionArgsBase["portOf"];
 }
@@ -1010,7 +1012,7 @@ export const restrictAgain: RestrictAgainFunction = ({
     work: async (transaction) => {
       const standing = await stateOf(transaction, personId);
       if (!commitsAgain(entry) || standing.events.some(({ id }) => id === eventId)) return null;
-      const context = startedBy(ids.next(), actor);
+      const context = startedBy(ids.next(), entry.actor ?? actor);
       const restriction = namedChange(entry, standing.rows);
       if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
         const asked = { personId, eventId, forgottenAt, restriction };

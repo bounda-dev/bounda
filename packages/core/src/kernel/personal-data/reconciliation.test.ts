@@ -1733,6 +1733,36 @@ describe("what the reconciliation commits again", () => {
     expect(await reconciliation.reconcile(NOW)).toBe(0);
   });
 
+  it("names on a restriction it commits the actor its entry names, as one whose call died before its commit, and nobody for an entry that names none", async () => {
+    const restricted = (personId: string, eventId: string): ForgetLedgerEntry => ({
+      ...entry(personId, eventId, at(0)),
+      restriction: {
+        type: "ProcessingRestricted",
+        payload: {
+          personId,
+          ground: "accuracy-contested",
+          categories: null,
+          callsOff: [],
+          restrictions: [{ ground: "accuracy-contested", categories: null, since: at(0) }],
+        },
+      },
+      committed: false,
+    });
+    const { reconciliation, storage } = await setUp({
+      entries: [{ ...restricted("c-1", "r-1"), actor: "officer-1" }, restricted("c-2", "r-2")],
+      persons: ["c-1", "c-2"],
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(2);
+    expect(
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 })).map(
+        ({ id, metadata }) => [id, metadata.actor],
+      ),
+    ).toEqual([
+      ["r-1", "officer-1"],
+      ["r-2", undefined],
+    ]);
+  });
+
   it("applies, with the rest of its page, a restriction asked or committed and a lift written before changes named what they call off or lift", async () => {
     // As they were written then, without the lists.
     const restricted: ForgetLedgerEntry = {

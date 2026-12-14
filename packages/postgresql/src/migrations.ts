@@ -7,6 +7,7 @@ import {
   fillNamedCategoriesStatements,
   fillOpenedEventTypesStatement,
   fillPersonalCategoriesStatement,
+  forgetLedgerActorStatement,
   forgetLedgerAppliedAgainStatement,
   forgetLedgerCategoriesStatement,
   forgetLedgerCommittedStatement,
@@ -753,6 +754,10 @@ export const postgresqlForgetLedgerScope: PostgresqlForgetLedgerScopeFunction = 
         tx.run(tenantFenceTokenStatement(forgetLedgerFenceTableFor(table), postgresqlDialect), []),
     },
     { version: 17, migrate: (tx) => tx.run(forgetLedgerPersonIndexStatement(table), []) },
+    {
+      version: 18,
+      migrate: (tx) => tx.run(forgetLedgerActorStatement(table, postgresqlDialect), []),
+    },
   ],
 });
 

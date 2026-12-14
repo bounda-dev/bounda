@@ -559,9 +559,10 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
     const restricting = { ...entry, restriction: entry.restriction };
     if (record) {
       if (!(await restrictionDue(storage, restricting))) return null;
-      // Where the database stands now, not where it stood when the entry was first written.
+      // Where the database stands now, not where it stood when the entry was first written, and
+      // whom its event is to name.
       const { reached: _, ...recorded } = entry;
-      await intentions.record(recorded);
+      await intentions.record({ ...recorded, ...actedBy(entry.actor ?? actor) });
     }
     const restricted = await restrictAgain({
       storage,

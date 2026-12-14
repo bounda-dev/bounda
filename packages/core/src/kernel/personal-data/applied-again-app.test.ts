@@ -273,6 +273,8 @@ describe("applying a forget ledger's entries again by hand", () => {
     const restricted = records.find(({ appliedAgain }) => appliedAgain?.eventId === "e-restrict");
     expect(restricted?.reached).not.toEqual({ position: 99, generation: 9 });
     expect(restricted?.reached).toEqual({ generation: 1, position: 5 });
+    // Naming who its event names: whoever applied it, for an entry that names nobody.
+    expect(restricted?.actor).toBe("ops-ana");
 
     // Run again, it applies nothing more.
     expect(await app.applyAgain(entries)).toEqual([
@@ -281,6 +283,26 @@ describe("applying a forget ledger's entries again by hand", () => {
       { personId: "c-3", eventId: "e-redact", kind: "redaction", outcome: "held" },
       { personId: "c-2", eventId: "disclosure-c-2", kind: "disclosure", outcome: "held" },
     ]);
+  });
+
+  it("names on a change of restrictions, and in its record, who asked for it as its entry names them, over whoever applies it", async () => {
+    const storage = memory();
+    const ledger = memory();
+    const { app, register, eventOf } = await start(storage, ledger);
+    await register("c-1");
+    const asked = {
+      ...restricting("c-1", "e-restrict"),
+      actor: "officer-1",
+      committed: false as const,
+    };
+    expect(await app.applyAgain([asked], { actor: "ops-ana" })).toEqual([
+      { personId: "c-1", eventId: "e-restrict", kind: "restriction", outcome: "applied" },
+    ]);
+    expect(await eventOf("e-restrict")).toMatchObject({ metadata: { actor: "officer-1" } });
+    const [record] = (await (await ledgerOf(ledger)).read({ limit: 20 })).filter(
+      ({ appliedAgain }) => appliedAgain?.eventId === "e-restrict",
+    );
+    expect(record?.actor).toBe("officer-1");
   });
 
   it("names in its record an entry the ledger read as an intention, whatever it records, as never read committed", async () => {
@@ -947,7 +969,7 @@ describe("applying a forget ledger's entries again by hand", () => {
     ]);
   });
 
-  it("rejects an entry without a person's id, or an actor as refuses, before applying any", async () => {
+  it("rejects an entry without a person's id, or an actor as refuses, given or named by an entry, before applying any", async () => {
     const { app, register, eventOf } = await start(memory(), memory());
     await register("c-1");
     const first = forgetting("c-1", "e-forget");
@@ -955,6 +977,9 @@ describe("applying a forget ledger's entries again by hand", () => {
       ValidationError,
     );
     await expect(app.applyAgain([first], { actor: "" })).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      app.applyAgain([first, { ...restricting("c-1", "e-restrict"), actor: "" }]),
+    ).rejects.toBeInstanceOf(ValidationError);
     expect(await eventOf("e-forget")).toBeUndefined();
   });
 

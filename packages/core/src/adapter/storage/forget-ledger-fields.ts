@@ -15,6 +15,7 @@ const FIELDS: { readonly [Field in keyof LandedForgetLedgerEntry]-?: true } = {
   reason: true,
   fingerprints: true,
   restriction: true,
+  actor: true,
   redaction: true,
   disclosure: true,
   committed: true,

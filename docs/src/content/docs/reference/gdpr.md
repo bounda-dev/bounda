@@ -78,7 +78,9 @@ else, in a port's own store, a log, a file, another service, is the app's to ans
   retention going on; the [host log](/guides/personal-data/#refused-requests) every
   request refused before it reaches the app, the event store records
   [who acted](/concepts/ids-causation-and-correlation/#who-acts) on every command, forgetting,
-  restriction and redaction, and the [test helpers](/guides/personal-data/#in-tests),
+  restriction and redaction, including a change of restrictions committed after its call or again
+  after a restore, which names who asked for it as the [forget
+  ledger](/guides/personal-data/#restrictions-and-restores) keeps them, and the [test helpers](/guides/personal-data/#in-tests),
   `expectForgotten`, `expectRedacted` and `expectRestricted`, prove in CI that a right was honoured
   everywhere the runtime keeps something. Left to the app: the policies, training and paperwork
   that make the rest of the accountability.

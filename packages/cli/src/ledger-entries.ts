@@ -204,6 +204,7 @@ const lineOf = (line: string, number: number): LedgerLine => {
   const reason = fieldOf(parsed, "reason");
   const categories = fieldOf(parsed, "categories");
   const fingerprints = fieldOf(parsed, "fingerprints");
+  const actor = fieldOf(parsed, "actor");
   const committed = fieldOf(parsed, "committed");
   const reached = fieldOf(parsed, "reached");
   const appliedAgain = fieldOf(parsed, "appliedAgain");
@@ -214,12 +215,13 @@ const lineOf = (line: string, number: number): LedgerLine => {
     !PERSONAL_DATA_FORGOTTEN_REASONS.includes(reason as ForgetLedgerEntry["reason"]) ||
     !isCategories(categories) ||
     (fingerprints !== undefined && !isNames(fingerprints)) ||
+    (actor !== undefined && !isName(actor)) ||
     (committed !== undefined && committed !== false) ||
     (reached !== undefined && !isReached(reached)) ||
     (appliedAgain !== undefined && !isAppliedAgain(appliedAgain))
   ) {
     throw new Error(
-      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true`,
+      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true`,
     );
   }
   const kinds = ["restriction", "redaction", "disclosure"].filter(
@@ -253,6 +255,7 @@ const lineOf = (line: string, number: number): LedgerLine => {
     categories,
     ...(fingerprints === undefined ? {} : { fingerprints }),
     ...(restriction === undefined ? {} : { restriction }),
+    ...(actor === undefined ? {} : { actor }),
     ...(redaction === undefined ? {} : { redaction }),
     ...(disclosure === undefined ? {} : { disclosure }),
     ...(committed === undefined ? {} : { committed: false as const }),

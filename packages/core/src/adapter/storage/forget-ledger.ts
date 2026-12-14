@@ -109,6 +109,12 @@ export interface ForgetLedgerEntry {
    */
   readonly restriction?: LedgerRestriction;
   /**
+   * Who asked for the change of restrictions the entry records, as `as` named them, which the
+   * event that commits it again names in its metadata: present on one asked or committed by an
+   * actor, absent on any other entry.
+   */
+  readonly actor?: string;
+  /**
    * Present on an entry that records a redaction rather than a forgetting, whose `eventId` and
    * `forgottenAt` are its `PersonalDataRedacted`'s, `reason` `requested` and `categories` `null`:
    * a value made unreadable has to stay so after a restore as a forgotten one does. One that names

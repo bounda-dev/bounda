@@ -467,6 +467,32 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await ledger.read({ limit: 10 })).toEqual(committed);
     });
 
+    it("keeps who asked for each change of restrictions, through its commit, and nobody for one asked by nobody named", async () => {
+      const restricted = (eventId: string, minute: number): ForgetLedgerEntry => ({
+        ...entry("c-1", eventId, minute),
+        restriction: {
+          type: "ProcessingRestricted",
+          payload: {
+            personId: "c-1",
+            ground: "legal-claims",
+            categories: null,
+            callsOff: [],
+            restrictions: [],
+          },
+        },
+      });
+      await ledger.append([{ ...restricted("e-1", 1), actor: "ops-ana", committed: false }]);
+      await ledger.append([{ ...restricted("e-1", 1), actor: "ops-ana" }]);
+      await ledger.append([{ ...restricted("e-2", 2), committed: false }]);
+      await ledger.append([restricted("e-2", 2)]);
+      await ledger.append([{ ...restricted("e-3", 3), actor: "ops-bo" }]);
+      expect(await ledger.read({ limit: 10 })).toEqual([
+        { ...restricted("e-1", 1), actor: "ops-ana" },
+        restricted("e-2", 2),
+        { ...restricted("e-3", 3), actor: "ops-bo" },
+      ]);
+    });
+
     it("keeps each entry's reason and the keys it names, none, or none recorded", async () => {
       const retained: ForgetLedgerEntry = {
         ...entry("c-1", "e-1", 1),

@@ -29,6 +29,7 @@ const COLUMNS = [
   "fingerprints",
   "categories",
   "restriction",
+  "actor",
   "redaction",
   "disclosure",
   "committed",
@@ -131,6 +132,7 @@ export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table
     "reached" TEXT,
     "landed" BIGINT NOT NULL DEFAULT 0,
     "applied_again" TEXT,
+    "actor" TEXT,
     PRIMARY KEY ("tenant", "event_id")
   )`,
       orderIndexStatement(table),
@@ -367,6 +369,18 @@ export const forgetLedgerRestrictionStatement: ForgetLedgerRestrictionStatementF
 ) =>
   `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"restriction" TEXT`;
 
+export interface ForgetLedgerActorStatementFunction {
+  (table: string, dialect: Pick<SqlDialect, "name">): string;
+}
+
+/**
+ * The eighteenth version: who asked for the change of restrictions an entry records, `NULL` for
+ * any other entry and for one written before, which reads as asked by nobody named. SQLite has no
+ * `IF NOT EXISTS` there, so its caller runs it only on a table without the column.
+ */
+export const forgetLedgerActorStatement: ForgetLedgerActorStatementFunction = (table, { name }) =>
+  `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"actor" TEXT`;
+
 export interface ForgetLedgerRedactionStatementFunction {
   (table: string, dialect: Pick<SqlDialect, "name">): string;
 }
@@ -493,6 +507,7 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
     ...entry,
     ...(Array.isArray(fingerprints) ? { fingerprints: fingerprints.map(String) } : {}),
     ...(restriction === null ? {} : { restriction }),
+    ...(row.actor === null || row.actor === undefined ? {} : { actor: String(row.actor) }),
     ...(redaction === null ? {} : { redaction }),
     ...(disclosure === null ? {} : { disclosure }),
     ...(Number(row.committed) === 0 ? { committed: false as const } : {}),
@@ -501,7 +516,7 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
   };
 };
 
-const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "redaction", "disclosure", "committed", "reached", "applied_again"`;
+const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "actor", "redaction", "disclosure", "committed", "reached", "applied_again"`;
 
 // Highest first, each value's earliest time first, as a ledger hands its marks out.
 const byMarkValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
@@ -582,6 +597,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                   fingerprints,
                   categories,
                   restriction,
+                  actor,
                   redaction,
                   disclosure,
                   committed,
@@ -598,6 +614,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                 fingerprints === undefined ? null : JSON.stringify(fingerprints),
                 categories === null ? null : JSON.stringify(categories),
                 restriction === undefined ? null : JSON.stringify(restriction),
+                actor ?? null,
                 redaction === undefined ? null : JSON.stringify(redaction),
                 disclosure === undefined ? null : JSON.stringify(disclosure),
                 committed === false ? 0 : 1,

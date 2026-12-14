@@ -16,6 +16,7 @@ import {
 } from "../../modules/bounda-events.ts";
 import { recordedOf } from "../aggregate/as-stored.ts";
 import type { Subscriber } from "../dispatch/delivery.ts";
+import { actedBy } from "../shared/causation.ts";
 
 export const FORGET_LEDGER_SUBSCRIBER: "forget-ledger" = "forget-ledger";
 
@@ -83,8 +84,8 @@ export interface RestrictionEntryFunction {
 }
 
 /**
- * The entry of a change of restrictions its event records: all the ledger holds of a lift or its
- * announcement, which write none before they commit.
+ * The entry of a change of restrictions its event records, with the actor its metadata names: all
+ * the ledger holds of a lift or its announcement, which write none before they commit.
  */
 export const restrictionEntry: RestrictionEntryFunction = (event) => ({
   personId: event.aggregateId,
@@ -93,6 +94,7 @@ export const restrictionEntry: RestrictionEntryFunction = (event) => ({
   forgottenAt: event.timestamp,
   reason: "requested",
   restriction: { type: event.type, payload: event.payload } as LedgerRestriction,
+  ...actedBy(event.metadata.actor),
 });
 
 export interface IsRedactionFunction {

@@ -712,6 +712,7 @@ describe("defineConfig", () => {
       readonly reason: PersonalDataForgottenReason;
       readonly fingerprints?: readonly string[];
       readonly restriction?: LedgerRestriction;
+      readonly actor?: string;
       readonly redaction?: LedgerRedaction;
       readonly disclosure?: LedgerDisclosure;
       readonly committed?: false;
