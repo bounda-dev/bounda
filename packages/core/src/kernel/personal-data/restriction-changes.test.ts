@@ -4,7 +4,7 @@ import type { Adapter, Storage } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { NamedRestriction } from "../../adapter/storage/person-store.ts";
-import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
+import type { ClaimedCommand, ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import { type Clock, createFixedClock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
 import { ScheduledClaimLostError, ValidationError } from "../../contracts/errors.ts";
@@ -497,12 +497,13 @@ const instanceOf = (
         },
         unrestrictProcessing({ ...base, categories, options }),
       ),
-    // The worker's run of a lift come due, which it had claimed.
-    lift: ({ command, context }: ScheduledCommand) => {
+    // The worker's run of a lift come due, which it had claimed, under the claim of the entry
+    // `held` names when the run completes it.
+    lift: ({ command, context }: ScheduledCommand, held?: string) => {
       const payload = command.payload as LiftRestrictionPayload;
       return answering(
         { kind: "due", payload },
-        liftAnnounced({ ...base, categories, payload, context }),
+        liftAnnounced({ ...base, categories, payload, context, held }),
       );
     },
     // What runs once its next restriction wrote its intention, or its next lift read those asked,
@@ -537,7 +538,7 @@ const work = async (
   });
   for (const entry of due) {
     if (entry.command.type !== LIFT_RESTRICTION_COMMAND) continue;
-    await worker.lift(entry);
+    await worker.lift(entry, entry.dedupeKey);
     await between?.();
     try {
       await storage.scheduler.complete(entry);
@@ -978,6 +979,102 @@ describe("a person's restrictions after changes two instances make at once", () 
       DRAWN,
     );
   }, 120_000);
+});
+
+describe("a lift come due, run under its entry's claim", () => {
+  const claimedOn = async () => {
+    const storage = await memory().createStorage();
+    const app = instanceOf(storage, "app");
+    await app.restrict({ ground: "legal-claims" });
+    await app.unrestrict({ notice: "7d" });
+    const worker = instanceOf(storage, "worker", 8 * DAY);
+    const claim = () =>
+      storage.scheduler.claimDue({ now: worker.clock.now(), limit: 50, leaseMs: MINUTE });
+    const [entry] = await claim();
+    return { storage, worker, claim, entry: entry as ClaimedCommand };
+  };
+
+  it("leaves its entry for the run to complete under its claim", async () => {
+    const { storage, worker, entry } = await claimedOn();
+    expect((await worker.lift(entry, entry.dedupeKey)).eventTypes).toEqual([
+      "ProcessingRestrictionLifted",
+    ]);
+    await storage.scheduler.complete(entry);
+    expect(await liftsOf(storage)).toEqual([]);
+    await holdsWhatItsStreamSays(storage);
+  });
+
+  it("lifts nothing more and completes its entry when run again, its run having stopped before it completed it", async () => {
+    const { storage, worker, claim, entry } = await claimedOn();
+    await worker.lift(entry, entry.dedupeKey);
+    worker.clock.advance(MINUTE + 1);
+    const [again] = (await claim()) as ClaimedCommand[];
+    expect(again?.dedupeKey).toBe(entry.dedupeKey);
+    expect((await worker.lift(again as ClaimedCommand, entry.dedupeKey)).eventIds).toEqual([]);
+    await storage.scheduler.complete(again as ClaimedCommand);
+    expect(await liftsOf(storage)).toEqual([]);
+    await holdsWhatItsStreamSays(storage);
+  });
+
+  it("leaves its entry for the run to complete when a restriction it commits first calls the lift off", async () => {
+    const storage = await memory().createStorage();
+    const ledger: LedgerEntry[] = [];
+    const app = instanceOf(storage, "app", 0, ledger);
+    const stopped = instanceOf(storage, "stopped", 1_000, ledger);
+    await app.restrict({ ground: "legal-claims" });
+    await app.unrestrict({ notice: "7d" });
+    stopped.dies();
+    await expect(stopped.restrict({ ground: "legal-claims" })).rejects.toThrow(DIED);
+    const worker = instanceOf(storage, "worker", 8 * DAY, ledger);
+    const [entry] = (await storage.scheduler.claimDue({
+      now: worker.clock.now(),
+      limit: 50,
+      leaseMs: MINUTE,
+    })) as ClaimedCommand[];
+    const claimed = entry as ClaimedCommand;
+    expect((await worker.lift(claimed, claimed.dedupeKey)).eventIds).toEqual([]);
+    expect((await eventsOf(storage)).at(-1)?.type).toBe("ProcessingRestricted");
+    await storage.scheduler.complete(claimed);
+    expect(await liftsOf(storage)).toEqual([]);
+    await holdsWhatItsStreamSays(storage);
+  });
+
+  it("cancels the entry another announcement scheduled under its key when a restriction it commits first calls that one off", async () => {
+    const storage = await memory().createStorage();
+    const ledger: LedgerEntry[] = [];
+    const app = instanceOf(storage, "app", 0, ledger);
+    await app.restrict({ ground: "legal-claims" });
+    await app.unrestrict({ notice: "7d" });
+    const worker = instanceOf(storage, "worker", 8 * DAY, ledger);
+    const [entry] = (await storage.scheduler.claimDue({
+      now: worker.clock.now(),
+      limit: 50,
+      leaseMs: MINUTE,
+    })) as ClaimedCommand[];
+    const claimed = entry as ClaimedCommand;
+    app.clock.advance(8 * DAY + MINUTE);
+    await app.restrict({ ground: "legal-claims" });
+    await app.unrestrict({ notice: "7d" });
+    const stopped = instanceOf(storage, "stopped", 8 * DAY + 2 * MINUTE, ledger);
+    stopped.dies();
+    await expect(stopped.restrict({ ground: "legal-claims" })).rejects.toThrow(DIED);
+    expect((await worker.lift(claimed, claimed.dedupeKey)).eventIds).toEqual([]);
+    await expect(storage.scheduler.complete(claimed)).rejects.toBeInstanceOf(
+      ScheduledClaimLostError,
+    );
+    expect(await liftsOf(storage)).toEqual([]);
+    await holdsWhatItsStreamSays(storage);
+  });
+
+  it("finds its claim lost once its lease lapsed and another worker took the entry", async () => {
+    const { storage, worker, claim, entry } = await claimedOn();
+    await worker.lift(entry, entry.dedupeKey);
+    worker.clock.advance(MINUTE + 1);
+    const [taken] = (await claim()) as ClaimedCommand[];
+    await expect(storage.scheduler.complete(entry)).rejects.toBeInstanceOf(ScheduledClaimLostError);
+    await storage.scheduler.complete(taken as ClaimedCommand);
+    expect(await liftsOf(storage)).toEqual([]);
+  });
 });
 
 describe("a lift come due and a restriction of its ground", () => {
