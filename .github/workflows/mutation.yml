@@ -213,8 +213,12 @@ jobs:
           path: plan
       - run: pnpm build
       - shell: bash
+        env:
+          # Stryker holds the report of `core`, a hundred megabytes, with every mutant it reuses, past
+          # the heap Node gives by default.
+          NODE_OPTIONS: --max-old-space-size=8192
         run: |
-          NODE_OPTIONS=--max-old-space-size=8192 node .github/scripts/mutation-shard.ts "$PACKAGE" "$SHARD"
+          node .github/scripts/mutation-shard.ts "$PACKAGE" "$SHARD"
           # Vitest adds a job summary on every run Stryker starts, one per mutant, past what GitHub
           # takes; the report job writes the one that matters.
           env -u GITHUB_STEP_SUMMARY pnpm --filter "./packages/$PACKAGE" exec stryker run reports/mutation/stryker.shard.json
