@@ -109,9 +109,9 @@ export interface ForgetLedgerEntry {
    */
   readonly restriction?: LedgerRestriction;
   /**
-   * Who asked for the change of restrictions the entry records, as `as` named them, which the
-   * event that commits it again names in its metadata: present on one asked or committed by an
-   * actor, absent on any other entry.
+   * Who asked for the forgetting, redaction or change of restrictions the entry records, as `as`
+   * named them, which the event that commits it again names in its metadata: present on one asked
+   * or committed by an actor, absent on any other entry.
    */
   readonly actor?: string;
   /**

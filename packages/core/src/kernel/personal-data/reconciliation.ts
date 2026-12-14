@@ -135,6 +135,11 @@ export interface ForgetAgainEntry {
    */
   readonly categories?: readonly string[] | null;
   /**
+   * Who asked for the forgetting, as `as` named them, which the event that commits it again names
+   * in its metadata over whoever applies it.
+   */
+  readonly actor?: string;
+  /**
    * Set on a ledger entry that records a change of restrictions rather than a forgetting: such an
    * entry is not forgotten again, and forgets nobody.
    */
@@ -355,9 +360,18 @@ export const forgetAgain: ForgetAgainFunction = async ({
       : asScope;
   const due = await dueKeys(storage);
   if (due === null) return null;
+  // Who asked for it, over who commits it again.
+  const by = entry.actor ?? actor;
   const complete = eventId !== undefined && forgottenAt !== undefined && reason !== undefined;
   if (complete && record) {
-    const recorded = { personId, categories: asked, eventId, forgottenAt, reason };
+    const recorded = {
+      personId,
+      categories: asked,
+      eventId,
+      forgottenAt,
+      reason,
+      ...actedBy(by),
+    };
     await intentions.record(fingerprints === undefined ? recorded : { ...recorded, fingerprints });
   }
   const correlationId = ids.next();
@@ -372,6 +386,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
           scope: scopeOf(due),
           ends: endsKeptOf(categories, reason),
           keys: storage.personalKeys,
+          actor: by,
         });
     const outcome = await transactRetrying({
       storage,
@@ -385,7 +400,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
           clock,
           personId,
           intention,
-          context: startedBy(correlationId, actor),
+          context: startedBy(correlationId, by),
           categories,
           recipients,
           scope: scopeOf(covered),
@@ -506,7 +521,8 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       personId,
       targets,
       identity: { id: eventId, timestamp: forgottenAt },
-      context: startedBy(ids.next(), actor),
+      // Who asked for it, over who commits it again.
+      context: startedBy(ids.next(), entry.actor ?? actor),
       strict: false,
       record,
     });

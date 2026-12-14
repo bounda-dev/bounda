@@ -109,6 +109,7 @@ export const readForgotten: ReadForgottenFunction = async ({ events, since }) =>
         categories: askedOf(event.payload),
         reason: forgottenReasonOf(reason),
         ...(isTextList(fingerprints) ? { fingerprints } : {}),
+        ...(event.metadata.actor === undefined ? {} : { actor: event.metadata.actor }),
       });
     }
     const last = page.at(-1);
@@ -146,16 +147,18 @@ const entryOf = (line: string, number: number): ForgetAgainEntry => {
   const reason = fieldOf(parsed, "reason");
   const fingerprints = fieldOf(parsed, "fingerprints");
   const categories = fieldOf(parsed, "categories");
+  const actor = fieldOf(parsed, "actor");
   if (
     typeof personId !== "string" ||
     (eventId !== undefined && typeof eventId !== "string") ||
     (forgottenAt !== undefined && typeof forgottenAt !== "string") ||
     (reason !== undefined && !isReason(reason)) ||
     (fingerprints !== undefined && !isTextList(fingerprints)) ||
-    (categories !== undefined && categories !== null && !isTextList(categories))
+    (categories !== undefined && categories !== null && !isTextList(categories)) ||
+    (actor !== undefined && typeof actor !== "string")
   ) {
     throw new Error(
-      `line ${number} needs a "personId" string; "eventId" and "forgottenAt" only as strings, "reason" only as "requested", "objection" or "retention", "fingerprints" only as a list of strings, and "categories" only as null or a list of names`,
+      `line ${number} needs a "personId" string; "eventId" and "forgottenAt" only as strings, "reason" only as "requested", "objection" or "retention", "fingerprints" only as a list of strings, "categories" only as null or a list of names, and "actor" only as a string`,
     );
   }
   return {
@@ -165,6 +168,7 @@ const entryOf = (line: string, number: number): ForgetAgainEntry => {
     ...(reason === undefined ? {} : { reason }),
     ...(fingerprints === undefined ? {} : { fingerprints }),
     ...(categories === undefined ? {} : { categories }),
+    ...(actor === undefined ? {} : { actor }),
   };
 };
 

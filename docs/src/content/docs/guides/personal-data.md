@@ -1598,7 +1598,7 @@ appends the correction names the person's consent, `app.commands.correctEmail(pa
 processRestricted: "consent" })`, before the restriction is lifted with `unrestrict`. A redaction
 is in the [forget ledger](#backups) before it commits, with the events and fields it was asked
 for and the [schema version](#redactions-across-releases) that names them, and a restore of a copy taken before it, or a commit that never happened, redacts them again
-at the next reconciliation, under its own id and time, reaching each field sealed for the person by
+at the next reconciliation, under its own id and time and naming in `metadata.actor` who asked for it, reaching each field sealed for the person by
 its envelope, one its type no longer marks included, and an event the copy holds in an older shape
 than the one the redaction named its fields in, as before the backfill rewrote it, as above. A redaction racing a
 forgetting is settled by whichever commits first, the other finding nothing left to open. Every
@@ -2549,9 +2549,9 @@ it reads that commit. One whose commit never happened, its process stopped in be
 committed by the next reconciliation the same way. A restriction that would add nothing and call
 off no announced lift writes nothing to the ledger.
 
-The ledger keeps who asked for each change of restrictions, as `as` named them, with the change:
-in the restriction's entry before it commits, and in the entry of every change once it reads its
-commit. A change committed later than its call names that actor in `metadata.actor`, as the call
+The ledger keeps who asked for each change of restrictions, as `as` named them, as it does for a
+[forgetting](#what-the-runtime-does-with-it) and a redaction: in the restriction's entry before it
+commits, and in the entry of every change once it reads its commit. A change committed later than its call names that actor in `metadata.actor`, as the call
 would have: a restriction a lift or the reconciliation commits after its process stopped, a change
 the reconciliation commits again after a restore, and one [applied again by
 hand](#keeping-the-ledger-short), over whoever applies it. An entry that names nobody, as one of a
@@ -3880,7 +3880,8 @@ is restored, to apply the erasures again. A forget ledger is how Bounda does the
 
 The ledger is a record of every forgetting kept outside the database: for each `PersonalDataForgotten`,
 the person's id, the event's id, its time, its reason, the categories it asked for, `null` for
-the person as a whole, and the fingerprints of the keys in force it covers, and nothing else. It is
+the person as a whole, the fingerprints of the keys in force it covers, and who asked for it, by the
+id [`as`](/concepts/ids-causation-and-correlation/#who-acts) gave them, and nothing else. It is
 a suppression list, the one thing about a forgotten person that has to outlive their data, so it
 holds no field of theirs; a fingerprint is a check value of a key, which opens nothing and names
 nothing once the key is gone. Forgetting someone again forgets what that forgetting asked for: a
@@ -3888,8 +3889,8 @@ withdrawn consent again, never the person as a whole, nor the invoices a legal o
 and those kept again while their retention runs; a forgetting that only ended what an earlier one
 kept asks for nothing, since the retention ends it again on its own. Every change of a person's
 [restrictions](#restrictions-and-restores) and every [redaction](#correcting-a-persons-data) goes
-to it too, with the events and fields asked for, ids and names alone, and a change of restrictions
-with who asked for it, by the id [`as`](/concepts/ids-causation-and-correlation/#who-acts) gave them. Give it a store a restore of
+to it too, with the events and fields asked for, ids and names alone, and who asked for it the
+same way. Give it a store a restore of
 the database does not touch:
 
 ```ts
@@ -3970,7 +3971,7 @@ ledger that still sets `visibilityDelayMs` fails the start with `ConfigurationEr
 type refuses it. A ledger of your own receives the host's
 environment, the tenant (`default` for an app that names none), `keepForMs` and
 `reconcileEveryMs` when the app starts, and keeps its tenant's entries apart from every other's: it keeps every field of an entry, the
-reason, the fingerprints and who asked for a change of restrictions included, which the reconciliation decides by, and adds none of its own,
+reason, the fingerprints and who asked for it included, which the reconciliation decides by, and adds none of its own,
 since a field Bounda does not know reads as one a later version wrote, whose entry waits for it, and `committed: false`
 on an intention until the same entry is appended without it, in the same call or a later one,
 after which it reads committed whatever is appended again, with the `restriction` of the entry that
@@ -4057,6 +4058,13 @@ error. The retention is the one exception, as it decides on the person's activit
 the retention made is committed again only while the retention would still forget the person,
 read on the database as it is then, so a person who came back, or whose processing was
 restricted, keeps their data.
+
+The intention keeps who asked for the forgetting, as a redaction's does, and the stream's copy
+keeps who its event names. A forgetting or redaction committed later than its call names that
+actor in `metadata.actor`, as the call would have: one the reconciliation commits after its process
+stopped, or again after a restore, and one [applied again by hand](#keeping-the-ledger-short) or by
+`bounda forget --from`, over whoever applies it. An entry that names nobody, as the retention's, is committed again by nobody,
+or by whoever applies it by hand.
 
 An intention names the key the person held when it was written, and a reconciliation commits it
 only while the person still holds that key: a key they hold that it does not name was given to

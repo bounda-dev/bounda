@@ -59,6 +59,7 @@ export const forgettingEntry: ForgettingEntryFunction = (event) => {
     eventId: event.id,
     forgottenAt: event.timestamp,
     reason: field("reason") === "retention" ? "retention" : "requested",
+    ...actedBy(event.metadata.actor),
   };
   return isTextList(fingerprints) ? { ...entry, fingerprints } : entry;
 };
@@ -120,6 +121,7 @@ export const redactionEntry: RedactionEntryFunction = (event) => ({
   reason: "requested",
   // As recorded, not as a read hands them out.
   redaction: { events: (recordedOf(event).payload as PersonalDataRedactedPayload).events },
+  ...actedBy(event.metadata.actor),
 });
 
 const entryOf = (event: StoredEvent): ForgetLedgerEntry => {

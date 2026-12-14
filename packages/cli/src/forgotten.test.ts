@@ -28,6 +28,12 @@ const event = (
   position,
 });
 
+// The event, as asked by an actor.
+const asked = (stored: StoredEvent): StoredEvent => ({
+  ...stored,
+  metadata: { ...stored.metadata, actor: "officer-1" },
+});
+
 const streamOf = (events: readonly StoredEvent[]) => {
   const reads: ReadEventsArgs[] = [];
   const stream: GlobalStream = {
@@ -65,10 +71,12 @@ describe("readForgotten", () => {
     events.push(
       event(1_004, "bounda", "c-1", "ProcessingRestricted"),
       event(1_005, "order", "o-x", "PersonalDataForgotten"),
-      event(1_006, "bounda", "c-1", "PersonalDataForgotten", "2026-11-02T00:00:00.000Z", {
-        reason: "retention",
-        fingerprints: ["k-1"],
-      }),
+      asked(
+        event(1_006, "bounda", "c-1", "PersonalDataForgotten", "2026-11-02T00:00:00.000Z", {
+          reason: "retention",
+          fingerprints: ["k-1"],
+        }),
+      ),
       event(1_007, "bounda", "c-2", "PersonalDataForgotten", "1970-01-01T00:00:00.001Z", {
         whole: false,
         categories: ["marketing"],
@@ -96,6 +104,7 @@ describe("readForgotten", () => {
         categories: null,
         reason: "retention",
         fingerprints: ["k-1"],
+        actor: "officer-1",
       },
       {
         personId: "c-2",
@@ -178,10 +187,10 @@ describe("parseForgetList", () => {
     ]);
   });
 
-  it("reads back what bounda forgotten prints: the reason and the keys a forgetting names", () => {
+  it("reads back what bounda forgotten prints: the reason, the keys and who asked a forgetting names", () => {
     expect(
       parseForgetList(
-        '{"personId":"c-1","eventId":"e-1","forgottenAt":"t","reason":"retention","fingerprints":["k-1"]}\n{"personId":"c-2","reason":"requested","fingerprints":[]}',
+        '{"personId":"c-1","eventId":"e-1","forgottenAt":"t","reason":"retention","fingerprints":["k-1"],"actor":"officer-1"}\n{"personId":"c-2","reason":"requested","fingerprints":[]}',
       ),
     ).toStrictEqual([
       {
@@ -190,6 +199,7 @@ describe("parseForgetList", () => {
         forgottenAt: "t",
         reason: "retention",
         fingerprints: ["k-1"],
+        actor: "officer-1",
       },
       { personId: "c-2", reason: "requested", fingerprints: [] },
     ]);
@@ -206,9 +216,10 @@ describe("parseForgetList", () => {
       '{"personId":"c-1","fingerprints":["k-1",2]}',
       '{"personId":"c-1","categories":"marketing"}',
       '{"personId":"c-1","categories":[1]}',
+      '{"personId":"c-1","actor":3}',
     ]) {
       expect(() => parseForgetList(`c-0\n${line}`)).toThrow(
-        'line 2 needs a "personId" string; "eventId" and "forgottenAt" only as strings, "reason" only as "requested", "objection" or "retention", "fingerprints" only as a list of strings, and "categories" only as null or a list of names',
+        'line 2 needs a "personId" string; "eventId" and "forgottenAt" only as strings, "reason" only as "requested", "objection" or "retention", "fingerprints" only as a list of strings, "categories" only as null or a list of names, and "actor" only as a string',
       );
     }
     expect(() => parseForgetList("{not json")).toThrow("line 1 is neither a person's id nor JSON");

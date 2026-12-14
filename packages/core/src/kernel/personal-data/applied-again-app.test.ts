@@ -274,7 +274,9 @@ describe("applying a forget ledger's entries again by hand", () => {
     expect(restricted?.reached).not.toEqual({ position: 99, generation: 9 });
     expect(restricted?.reached).toEqual({ generation: 1, position: 5 });
     // Naming who its event names: whoever applied it, for an entry that names nobody.
-    expect(restricted?.actor).toBe("ops-ana");
+    expect(records.map(({ actor }) => actor)).toEqual(
+      records.map(({ disclosure }) => (disclosure === undefined ? "ops-ana" : undefined)),
+    );
 
     // Run again, it applies nothing more.
     expect(await app.applyAgain(entries)).toEqual([
@@ -285,24 +287,65 @@ describe("applying a forget ledger's entries again by hand", () => {
     ]);
   });
 
-  it("names on a change of restrictions, and in its record, who asked for it as its entry names them, over whoever applies it", async () => {
+  it("names on what it commits, and in its record, who asked for it as its entry names them, over whoever applies it", async () => {
     const storage = memory();
     const ledger = memory();
     const { app, register, eventOf } = await start(storage, ledger);
-    await register("c-1");
-    const asked = {
-      ...restricting("c-1", "e-restrict"),
-      actor: "officer-1",
-      committed: false as const,
-    };
-    expect(await app.applyAgain([asked], { actor: "ops-ana" })).toEqual([
-      { personId: "c-1", eventId: "e-restrict", kind: "restriction", outcome: "applied" },
-    ]);
-    expect(await eventOf("e-restrict")).toMatchObject({ metadata: { actor: "officer-1" } });
-    const [record] = (await (await ledgerOf(ledger)).read({ limit: 20 })).filter(
-      ({ appliedAgain }) => appliedAgain?.eventId === "e-restrict",
+    await register("c-1", "c-2", "c-3");
+    const registered = (await app.events.read({ limit: 100 })).find(
+      (event) => event.aggregateId === "c-3",
     );
-    expect(record?.actor).toBe("officer-1");
+    if (registered === undefined) throw new Error("c-3 is registered");
+    const asked: readonly ForgetLedgerEntry[] = [
+      { ...forgetting("c-1", "e-forget"), actor: "officer-1", committed: false },
+      { ...restricting("c-2", "e-restrict"), actor: "officer-2", committed: false },
+      {
+        ...forgetting("c-3", "e-redact"),
+        redaction: {
+          events: [
+            {
+              id: registered.id,
+              aggregateType: "customer",
+              aggregateId: "c-3",
+              type: "CustomerRegistered",
+              fields: ["name"],
+            },
+          ],
+        },
+        actor: "officer-3",
+        committed: false,
+      },
+    ];
+    expect(
+      (await app.applyAgain(asked, { actor: "ops-ana" })).map(({ outcome }) => outcome),
+    ).toEqual(["applied", "applied", "applied"]);
+    const records = (await (await ledgerOf(ledger)).read({ limit: 20 })).filter(
+      ({ appliedAgain }) => appliedAgain !== undefined,
+    );
+    for (const [id, actor] of [
+      ["e-forget", "officer-1"],
+      ["e-restrict", "officer-2"],
+      ["e-redact", "officer-3"],
+    ] as const) {
+      expect(await eventOf(id)).toMatchObject({ metadata: { actor } });
+      expect(records.find(({ appliedAgain }) => appliedAgain?.eventId === id)?.actor).toBe(actor);
+    }
+  });
+
+  it("names on a forgetting forgetAgain commits who asked for it as its line names them, over whoever applies it", async () => {
+    const { app, register, eventOf } = await start(memory(), memory());
+    await register("c-1", "c-2");
+    expect(
+      await app.forgetAgain(
+        [{ ...forgetting("c-1", "e-1"), actor: "officer-1" }, forgetting("c-2", "e-2")],
+        { actor: "ops-ana" },
+      ),
+    ).toEqual(["c-1", "c-2"]);
+    expect((await eventOf("e-1"))?.metadata.actor).toBe("officer-1");
+    expect((await eventOf("e-2"))?.metadata.actor).toBe("ops-ana");
+    await expect(
+      app.forgetAgain([{ ...forgetting("c-1", "e-3"), actor: "" }]),
+    ).rejects.toBeInstanceOf(ValidationError);
   });
 
   it("names in its record an entry the ledger read as an intention, whatever it records, as never read committed", async () => {

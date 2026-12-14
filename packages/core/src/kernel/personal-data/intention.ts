@@ -24,6 +24,7 @@ import {
   PROCESSING_RESTRICTED_EVENT,
   PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
 } from "../../modules/bounda-events.ts";
+import { actedBy } from "../shared/causation.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import { appliedEntryOf, readCommitted } from "./applied-record.ts";
 import type { ForgetScope } from "./forget.ts";
@@ -79,6 +80,8 @@ export interface IntendArgs {
    * Where the keys the person holds now are read, outside any transaction.
    */
   readonly keys: Pick<PersonalKeyStore, "list" | "predecessors">;
+  // Who asked for it, whom the entry names for the event that commits it again.
+  readonly actor?: string | undefined;
 }
 
 export interface ForgetIntentions {
@@ -298,7 +301,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
   const record = (entry: ForgetLedgerEntry): Promise<void> =>
     append(async () => [{ ...entry, committed: false, ...(await stood()) }]);
   return {
-    intend: async ({ personId, reason, scope, ends, keys }) => {
+    intend: async ({ personId, reason, scope, ends, keys, actor }) => {
       const eventId = ids.next();
       const forgottenAt = clock.now().toISOString();
       if (ledger === null) return { eventId, forgottenAt, reason };
@@ -313,6 +316,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
         forgottenAt,
         reason,
         fingerprints,
+        ...actedBy(actor),
       });
       return { eventId, forgottenAt, reason, fingerprints };
     },

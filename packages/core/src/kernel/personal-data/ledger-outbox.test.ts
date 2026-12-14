@@ -132,6 +132,7 @@ describe("the forget ledger's outbox", () => {
           eventId: "f-1",
           forgottenAt: "2026-01-01T00:00:00.000Z",
           reason: "requested",
+          actor: "user-1",
         },
         {
           personId: "c-2",
@@ -139,6 +140,7 @@ describe("the forget ledger's outbox", () => {
           eventId: "f-2",
           forgottenAt: "2026-01-01T00:00:00.000Z",
           reason: "requested",
+          actor: "user-1",
         },
         {
           personId: "c-3",
@@ -146,6 +148,7 @@ describe("the forget ledger's outbox", () => {
           eventId: "f-3",
           forgottenAt: "2026-01-01T00:00:00.000Z",
           reason: "requested",
+          actor: "user-1",
         },
         {
           personId: "c-4",
@@ -154,6 +157,7 @@ describe("the forget ledger's outbox", () => {
           forgottenAt: "2026-01-01T00:00:00.000Z",
           reason: "requested",
           redaction: { events: [reached] },
+          actor: "user-1",
         },
       ],
     ]);
@@ -207,6 +211,7 @@ describe("the forget ledger's outbox", () => {
           eventId: "f-3",
           forgottenAt: "2026-01-01T00:01:00.001Z",
           reason: "requested",
+          actor: "user-1",
         },
       ],
     ]);
@@ -236,12 +241,20 @@ describe("a forgetting's entry", () => {
       eventId: "f-1",
       forgottenAt: "2026-01-01T00:00:00.000Z",
       reason: "retention",
+      actor: "user-1",
       fingerprints: ["k-1"],
     });
     expect(forgettingEntry(forgetting({ reason: "requested", fingerprints: [] }))).toMatchObject({
       reason: "requested",
       fingerprints: [],
     });
+  });
+
+  it("names nobody for an event whose metadata names no actor, as the retention's", () => {
+    const { actor: _, ...unnamed } = forgetting({ reason: "retention" }).metadata;
+    expect(
+      forgettingEntry({ ...forgetting({ reason: "retention" }), metadata: unnamed }),
+    ).not.toHaveProperty("actor");
   });
 
   it("reads as a request naming no keys what an earlier event did not record", () => {
@@ -286,6 +299,10 @@ describe("a redaction's entry", () => {
     expect(redactionEntry(handed).redaction).toEqual({
       events: [{ ...reached, schemaVersion: 1 }],
     });
+    // Who asked for it, as its metadata names them.
+    expect(redactionEntry(handed).actor).toBe("user-1");
+    const { actor: _, ...unnamed } = recorded.metadata;
+    expect(redactionEntry({ ...recorded, metadata: unnamed })).not.toHaveProperty("actor");
   });
 });
 

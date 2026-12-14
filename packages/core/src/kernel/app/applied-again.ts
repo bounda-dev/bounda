@@ -103,6 +103,8 @@ export const createAppliedAgain: CreateAppliedAgainFunction = ({
         if (actor !== undefined) checkActor(actor);
         by = actor;
         for (const { personId } of entries) checkPersonId(personId, "forgetAgain");
+        // Named on the event it commits, as `as` names who acts.
+        for (const entry of entries) if (entry.actor !== undefined) checkActor(entry.actor);
         checkKnown(entries);
         await reconcileFirst();
       });
