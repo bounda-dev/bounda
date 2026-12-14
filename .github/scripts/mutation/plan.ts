@@ -1,17 +1,25 @@
-import { changesBetween } from "./changes.ts";
+import { type Changes, changesBetween } from "./changes.ts";
 import type { SourceFile } from "./files.ts";
+import { DEFAULT_PACE, type Pace } from "./pace.ts";
 import type { FileResult, MutantResult, Report } from "./report.ts";
 import { neverRuns, type RunsAgainArgs, runsAgain } from "./rerun.ts";
 
 export interface PlanShardsArgs extends RunsAgainArgs {
   readonly files: readonly SourceFile[];
   readonly shards: number;
+  // The report of the code before the change, where it differs from `report`: what the change
+  // moved out of its files, a run of the change may already have left in its own report.
+  readonly base?: Report | undefined;
+  readonly pace?: Pace;
 }
 
 export interface Shard {
   readonly files: readonly string[];
   // The mutants it is predicted to run again.
   readonly mutants: number;
+  // The minutes its mutants are predicted to take at a pace factor of one, which the run measures
+  // its pace against.
+  readonly work: number;
   // The minutes its job is predicted to take.
   readonly minutes: number;
 }
@@ -31,9 +39,8 @@ export interface PlanFewestShardsFunction {
 }
 
 // Measured on GitHub's ubuntu-latest runners over fifteen `core` shards, full and incremental runs:
-// a job took SETUP_MINUTES (checkout, build, Stryker's initial test run) and then its mutants'
-// durations, each plus MUTANT_OVERHEAD_MS, spread over RUNNER_PARALLELISM.
-const SETUP_MINUTES = 2;
+// after its setup a job took its mutants' durations, each plus MUTANT_OVERHEAD_MS, spread over
+// RUNNER_PARALLELISM. Other packages differ, which the pace measured by each run makes up for.
 const MUTANT_OVERHEAD_MS = 210;
 const RUNNER_PARALLELISM = 2.45;
 
@@ -116,7 +123,7 @@ interface Cost {
   readonly mutants: number;
 }
 
-const minutesOf = (ms: number): number => SETUP_MINUTES + ms / 60_000 / RUNNER_PARALLELISM;
+const workOf = (ms: number): number => ms / 60_000 / RUNNER_PARALLELISM;
 
 interface Load {
   readonly files: string[];
@@ -124,15 +131,21 @@ interface Load {
   mutants: number;
 }
 
+const reachedBy =
+  (changes: Changes) =>
+  ({ location }: MutantResult): boolean =>
+    location === undefined || changes.reaches(location.start.line, location.end.line);
+
 // A file's cost is the time Stryker will take on the mutants it runs again (`runsAgain`).
 // Mutants differ in cost by orders of magnitude, as a file covered by whole-app tests runs them
 // for each mutant, so the files are weighed by time, not count. Sorted heaviest first.
 const costsOf = ({
   files,
   report,
+  base = report,
   testSource,
   mode,
-}: Omit<PlanShardsArgs, "shards">): readonly Cost[] => {
+}: Omit<PlanShardsArgs, "shards" | "pace">): readonly Cost[] => {
   const runs = runsAgain({ report, testSource, mode });
   const runTime = runTimeOf(report);
   const counted = files.filter(({ path }) => report?.files[path] !== undefined);
@@ -156,27 +169,35 @@ const costsOf = ({
   const msPerMutant =
     counts.run === 0 ? DEFAULT_MUTANT_MS + MUTANT_OVERHEAD_MS : counts.ms / counts.run;
 
-  // What a change took out of the report's files, those it leaves shorter and those it removes:
-  // the characters, and the time of the mutants it reaches in them.
+  // What the change took out of the files of the code before it, those it leaves shorter and
+  // those it removes: the characters, and the time of the mutants it reaches in them.
   const taken = { characters: 0, time: emptyMean() };
-  const current = new Set(files.map(({ path }) => path));
-  for (const [path, result] of Object.entries(report?.files ?? {})) {
-    if (current.has(path)) continue;
-    taken.characters += result.source.length;
+  const sources = new Map(files.map(({ path, source }) => [path, source]));
+  for (const [path, result] of Object.entries(base?.files ?? {})) {
+    const source = sources.get(path);
+    if (source === result.source) continue;
+    const changes = source === undefined ? undefined : changesBetween(result.source, source);
+    if (changes !== undefined && changes.removed === 0) continue;
+    taken.characters += changes?.removed ?? result.source.length;
+    const reached = changes === undefined ? () => true : reachedBy(changes);
     const timeOf = runTime(result);
     for (const mutant of result.mutants) {
-      if (!neverRuns(mutant)) add(taken.time, timeOf(mutant));
+      if (!neverRuns(mutant) && reached(mutant)) add(taken.time, timeOf(mutant));
     }
   }
 
   const heldCost = ({ path, source }: SourceFile, result: FileResult): Cost => {
     // Stryker reuses the mutants of a changed file whose code the change does not reach.
     const changes = result.source === source ? undefined : changesBetween(result.source, source);
-    const shorter = changes !== undefined && changes.removed > 0;
-    if (shorter) taken.characters += changes.removed;
-    const reached = ({ location }: MutantResult): boolean =>
+    const reached = changes === undefined ? () => false : reachedBy(changes);
+    // The mutants of the lines a change removed or edited stand for those of the lines that
+    // replace them, fewer when it left fewer characters.
+    const kept =
+      changes === undefined || changes.lost === 0 ? 1 : 1 - changes.removed / changes.lost;
+    const lost = ({ location }: MutantResult): boolean =>
       changes !== undefined &&
-      (location === undefined || changes.reaches(location.start.line, location.end.line));
+      location !== undefined &&
+      changes.loses(location.start.line, location.end.line);
     const timeOf = runTime(result);
     const whole = emptyMean();
     let ms = 0;
@@ -186,10 +207,10 @@ const costsOf = ({
       const time = timeOf(mutant);
       const within = reached(mutant);
       add(whole, time);
-      if (shorter && within) add(taken.time, time);
       if (runs(mutant, within)) {
-        ms += time;
-        mutants += 1;
+        const share = lost(mutant) ? kept : 1;
+        ms += time * share;
+        mutants += share;
       } else {
         ms += REUSED_MUTANT_MS;
       }
@@ -227,7 +248,7 @@ const costsOf = ({
 
 // The files go to the shards heaviest first, each to the lightest shard, so a pull request's work
 // spreads out instead of landing wherever a file happens to hash.
-const pack = (costs: readonly Cost[], shards: number): readonly Shard[] => {
+const pack = (costs: readonly Cost[], shards: number, pace: Pace): readonly Shard[] => {
   const plan = Array.from({ length: shards }, (): Load => ({ files: [], ms: 0, mutants: 0 }));
   for (const { path, ms, mutants } of costs) {
     const lightest = plan.reduce((best, shard) => (shard.ms < best.ms ? shard : best));
@@ -238,11 +259,13 @@ const pack = (costs: readonly Cost[], shards: number): readonly Shard[] => {
   return plan.map(({ files: paths, ms, mutants }) => ({
     files: paths.sort(),
     mutants,
-    minutes: minutesOf(ms),
+    work: workOf(ms),
+    minutes: pace.setupMinutes + workOf(ms) * pace.factor,
   }));
 };
 
-export const planShards: PlanShardsFunction = ({ shards, ...args }) => pack(costsOf(args), shards);
+export const planShards: PlanShardsFunction = ({ shards, pace = DEFAULT_PACE, ...args }) =>
+  pack(costsOf(args), shards, pace);
 
 // Every shard is a runner held, with its own setup, out of the few a repository runs at once: a
 // pull request takes as many as bring its shards under the target, so a small change leaves the
@@ -253,6 +276,7 @@ export const planShards: PlanShardsFunction = ({ shards, ...args }) => pack(cost
 export const planFewestShards: PlanFewestShardsFunction = ({
   maxShards,
   targetMinutes,
+  pace = DEFAULT_PACE,
   ...args
 }) => {
   const costs = costsOf(args);
@@ -260,7 +284,7 @@ export const planFewestShards: PlanFewestShardsFunction = ({
   const alone = ({ files }: Shard): boolean =>
     files.filter((path) => running.has(path)).length <= 1;
   for (let shards = 1; ; shards += 1) {
-    const plan = pack(costs, shards);
+    const plan = pack(costs, shards, pace);
     if (
       shards >= maxShards ||
       plan.every((shard) => shard.minutes <= targetMinutes || alone(shard))

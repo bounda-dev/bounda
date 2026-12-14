@@ -7,7 +7,9 @@
 //
 // The reports are the package's from earlier runs, the closest to this one first; those missing
 // are skipped. Beside each, `<report>.tree` names the tree the report holds whole, as <tree> names
-// this run's: the package's sources and all its results depend on. A report of this very tree
+// this run's: the package's sources and all its results depend on; `<report>.pace.json`, the pace
+// the run that wrote it measured (mutation/pace.ts), which the closest report that has one gives
+// this plan and, as `plan/<package>/pace.json`, the report of this run to measure its own against. A report of this very tree
 // leaves nothing to test, so the plan takes no shard and the report stands as the run's own;
 // under `incremental` only once no survivor in it awaits a test. Every shard reads the same plan,
 // made once, so no file is mutated twice or never. It prints what it planned, each shard with
@@ -17,6 +19,7 @@ import { join } from "node:path";
 import { mutateFiles } from "./mutation/files.ts";
 import { owesSurvivors } from "./mutation/mask.ts";
 import { parseMode } from "./mutation/mode.ts";
+import { DEFAULT_PACE, parsePace } from "./mutation/pace.ts";
 import { planFewestShards } from "./mutation/plan.ts";
 import { type Planned, planDirectory } from "./mutation/planned.ts";
 import type { Report } from "./mutation/report.ts";
@@ -53,8 +56,8 @@ const readReport = (path: string): Report => {
   parsed.set(path, report);
   return report;
 };
-const writePlan = (shards: Planned["shards"]): void => {
-  const planned: Planned = { mode, tree, shards };
+const writePlan = (shards: Planned["shards"], work: Planned["work"] = []): void => {
+  const planned: Planned = { mode, tree, shards, work };
   writeFileSync(join(output, "plan.json"), `${JSON.stringify(planned)}\n`);
 };
 const treeOf = (report: string): string | undefined =>
@@ -64,6 +67,13 @@ const say = (line: string): void => {
 };
 
 const found = reports.filter((path) => existsSync(path));
+const paced = found
+  .map((path) => path.replace(/\.json$/, ".pace.json"))
+  .find((path) => existsSync(path));
+const measured = paced === undefined ? undefined : parsePace(readFileSync(paced, "utf8"));
+if (measured !== undefined)
+  writeFileSync(join(output, "pace.json"), `${JSON.stringify(measured)}\n`);
+const pace = measured ?? DEFAULT_PACE;
 const whole =
   mode === "full"
     ? undefined
@@ -86,19 +96,31 @@ if (whole !== undefined) {
   // A lone report is the seed as it stands: copied, a hundred megabytes are not written anew.
   if (only !== undefined && found.length === 1) copyFileSync(only, join(output, "seed.json"));
   else if (seed !== undefined) writeFileSync(join(output, "seed.json"), JSON.stringify(seed));
+  // The code before the change is the furthest report's, main's: a run of the change may have
+  // tested already what it left of the files it moved code out of.
+  const furthest = found.at(-1);
+  const base = found.length > 1 && furthest !== undefined ? readReport(furthest) : seed;
   const plan = planFewestShards({
     files,
     report: seed,
+    base,
     testSource,
     mode,
     maxShards,
     targetMinutes,
+    pace,
   });
-  writePlan(plan.map((shard) => shard.files));
+  writePlan(
+    plan.map((shard) => shard.files),
+    plan.map((shard) => shard.work),
+  );
   say(
     found.length === 0
       ? `${name}: no earlier report, every mutant is tested`
       : `${name}: from ${found.join(", ")}`,
+  );
+  say(
+    `${name}: ${pace.setupMinutes} minutes of setup a shard, ${pace.factor} minutes a minute of work${measured === undefined ? " (no run has measured it yet)" : ""}`,
   );
   for (const [index, { files: paths, mutants, minutes }] of plan.entries()) {
     say(

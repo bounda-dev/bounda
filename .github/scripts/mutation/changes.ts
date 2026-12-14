@@ -7,6 +7,10 @@ export interface Changes {
   readonly added: number;
   // The characters the lines the source lost held beyond those of the lines new to it.
   readonly removed: number;
+  // Whether the change removed or edited every line from `start` to `end`.
+  readonly loses: (start: number, end: number) => boolean;
+  // The characters the lines the source lost held.
+  readonly lost: number;
 }
 
 export interface ChangesBetweenFunction {
@@ -89,7 +93,9 @@ export const changesBetween: ChangesBetweenFunction = (before, after) => {
     reaches: (start, end) =>
       upTo(lost, end + 1) - upTo(lost, start - 2) > 0 ||
       upTo(gaps, end) - upTo(gaps, start - 2) > 0,
+    loses: (start, end) => upTo(lost, end) - upTo(lost, start - 1) === end - start + 1,
     added: Math.max(0, lengthOf(newLines) - lengthOf(lostLines)),
     removed: Math.max(0, lengthOf(lostLines) - lengthOf(newLines)),
+    lost: lengthOf(lostLines),
   };
 };

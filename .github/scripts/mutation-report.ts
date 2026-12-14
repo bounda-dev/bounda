@@ -6,6 +6,8 @@
 //   the mutants the run masked given back their verdict: the next run's seed;
 // - `mutation/out/<package>.tree`, naming the plan's tree as the one the report holds whole, or
 //   no tree when a shard left no report, as its files keep the results the seed had;
+// - `mutation/out/<package>.pace.json`, the pace the plan used moved toward the one the shards'
+//   `timing.json` measured (mutation/pace.ts);
 // - `mutation/view/<package>.html` and `mutation/view/<package>.json`, the report without its
 //   tests, to open in a browser and to send to the Stryker dashboard.
 // It prints the summary as Markdown: the score, and the mutants this run found undetected.
@@ -24,6 +26,7 @@ import {
   unmaskVerdicts,
 } from "./mutation/mask.ts";
 import { mergeReports, type ShardReport } from "./mutation/merge.ts";
+import { measurePace, parsePace, type ShardTiming } from "./mutation/pace.ts";
 import { planDirectory, readPlanned } from "./mutation/planned.ts";
 import { type Report, scoreOf } from "./mutation/report.ts";
 import { reportHtml, viewOf } from "./mutation/view.ts";
@@ -40,13 +43,14 @@ const say = (line = ""): void => {
   process.stdout.write(`${line}\n`);
 };
 
-const { mode, tree, shards: plan } = readPlanned(name);
+const { mode, tree, shards: plan, work } = readPlanned(name);
 const planned = plan.length;
 const seedPath = join(planDirectory(name), "seed.json");
 const seed = existsSync(seedPath) ? readJson<Report>(seedPath) : undefined;
-const shards = Array.from({ length: planned }, (_, index) =>
+const shardDirectories = Array.from({ length: planned }, (_, index) =>
   join("shards", `mutation-${name}-${index + 1}-of-${planned}`),
-)
+);
+const shards = shardDirectories
   .filter((shard) => existsSync(join(shard, "mutation.json")))
   .map((shard): ShardReport => {
     const files = new Set(readJson<readonly string[]>(join(shard, "files.json")));
@@ -75,6 +79,20 @@ const output = join("mutation", "out");
 const view = join("mutation", "view");
 mkdirSync(output, { recursive: true });
 mkdirSync(view, { recursive: true });
+
+const pacePath = join(planDirectory(name), "pace.json");
+const pace = measurePace({
+  previous: existsSync(pacePath) ? parsePace(readFileSync(pacePath, "utf8")) : undefined,
+  timings: shardDirectories.flatMap((shard, index): ShardTiming[] => {
+    const timing = join(shard, "timing.json");
+    return existsSync(timing)
+      ? [{ ...readJson<Omit<ShardTiming, "work">>(timing), work: work[index] ?? 0 }]
+      : [];
+  }),
+});
+if (pace !== undefined) {
+  writeFileSync(join(output, `${name}.pace.json`), `${JSON.stringify(pace)}\n`);
+}
 // With no shard planned the seed already holds this tree's results, and is the run's report.
 const report =
   planned === 0 && seed !== undefined

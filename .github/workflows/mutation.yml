@@ -13,7 +13,9 @@ name: Mutation
 #
 # A run starts from the reports of earlier ones and leaves its own for the next: main's in a
 # cache every ref can read, a pull request's in a cache of its own, and, as an artifact, for the
-# push to main that merges it, which cannot read a pull request's caches.
+# push to main that merges it, which cannot read a pull request's caches. Beside each report goes
+# the pace its run measured (.github/scripts/mutation/pace.ts), from which the next plan predicts
+# how long a package's shards take.
 
 on:
   workflow_call:
@@ -66,59 +68,83 @@ jobs:
     outputs:
       include: ${{ steps.plan.outputs.include }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       # The key is never there: the newest cache under the prefix is restored.
       - name: Restore main's reports
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: mutation/main
           key: mutation-main-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: mutation-main-
       - name: Restore this ref's reports
         if: env.SCOPE == 'pr'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: mutation/pr
           key: mutation-pr-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: mutation-pr-
       # A push to main is a pull request merged, whose last run tested these very changes. Its
-      # reports usually name the tree main now has, and the plan then takes no shard. A pull
-      # request from a fork is left out: its run is not the repository's word. Best effort: with
-      # no report, the plan starts from main's own.
-      - name: Fetch the reports of the pull request this push merged
+      # reports usually name the tree main now has, and the plan then takes no shard. So are the
+      # other commits since main's reports were made, which the merge queue may push at once or
+      # whose runs may not have ended yet: their reports spare this run their work too, the
+      # newest first under mutation/merged/<n>/. A pull request from a fork is left out: its run
+      # is not the repository's word. Best effort: with no report, the plan starts from main's own.
+      - name: Fetch the reports of the pull requests merged since main's
         if: github.event_name == 'push'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          # The most pull requests whose reports a run reads: each is up to a hundred megabytes a
+          # package for the plan to hold.
+          MOST_MERGED: 2
         run: |
-          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
-            --jq "map(select(.merged_at != null and .head.repo.full_name == \"$GITHUB_REPOSITORY\")) | first | .head.sha // empty") || head=""
-          if [ -z "$head" ]; then
-            echo "No pull request of this repository merged as $GITHUB_SHA"
-            exit 0
-          fi
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head&status=completed" \
-            --jq '.workflow_runs | sort_by(.run_number) | last | .id // empty') || run=""
-          if [ -n "$run" ] && gh run download "$run" --repo "$GITHUB_REPOSITORY" --name mutation-report --dir mutation/merged; then
-            echo "The reports of run $run:"
-            ls -l mutation/merged
-          else
-            echo "The last run of $head left no mutation report"
-          fi
+          # The commit each package's report was made at; before main's reports said so, the
+          # commit before the push.
+          bases=$(cat mutation/main/*.commit 2>/dev/null | sort -u) || bases=""
+          if [ -z "$bases" ]; then bases="$BEFORE"; fi
+          # Main's commits, the newest first, down to the oldest of those.
+          commits=$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$GITHUB_SHA&per_page=100" --jq '.[].sha') || commits="$GITHUB_SHA"
+          left=$(wc -w <<<"$bases")
+          found=0
+          for commit in $commits; do
+            if [ "$found" -ge "$MOST_MERGED" ] || [ "$left" -eq 0 ]; then break; fi
+            if grep -qx "$commit" <<<"$bases"; then
+              left=$((left - 1))
+              continue
+            fi
+            head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" \
+              --jq "map(select(.merged_at != null and .head.repo.full_name == \"$GITHUB_REPOSITORY\")) | first | .head.sha // empty") || head=""
+            if [ -z "$head" ]; then
+              echo "No pull request of this repository merged as $commit"
+              continue
+            fi
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head&status=completed" \
+              --jq '.workflow_runs | sort_by(.run_number) | last | .id // empty') || run=""
+            if [ -n "$run" ] && gh run download "$run" --repo "$GITHUB_REPOSITORY" --name mutation-report --dir "mutation/merged/$((found + 1))"; then
+              found=$((found + 1))
+              echo "The reports of run $run, for $commit:"
+              ls -l "mutation/merged/$found"
+            else
+              echo "The last run of $head, merged as $commit, left no mutation report"
+            fi
+          done
       - id: plan
         shell: bash
         env:
+          # The run job's timeout-minutes, by what a package's run tests: on the path of a merge,
+          # or off it, where a shard cut short loses all it did and a longer one costs nobody a
+          # wait.
+          TIMEOUT_MINUTES: '{"regressions": 60, "incremental": 120, "full": 120}'
           # The most shards a package takes, one unless named here.
           MAX_SHARDS: '{"core": 8, "cli": 2, "postgresql": 3}'
           # The same for a run that tests every mutant: `full`, or any run of a package no
           # earlier report knows.
           MAX_SHARDS_FULL: '{"core": 12, "cli": 3, "postgresql": 4}'
-          # The run job's timeout-minutes.
-          MUTATION_TIMEOUT_MINUTES: 60
-          # The report of `core` is a hundred megabytes, and the plan may read three.
+          # The report of `core` is a hundred megabytes, and the plan may read four.
           NODE_OPTIONS: --max-old-space-size=8192
         run: |
           if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' <<<"$PACKAGES" > /dev/null; then
@@ -135,10 +161,17 @@ jobs:
               HEAD:.github/scripts HEAD:.github/actions HEAD:.github/workflows/mutation.yml \
               | sha256sum | cut -d ' ' -f 1
           }
+          : > include.jsonl
           for package in $(jq -r '.[]' <<<"$PACKAGES"); do
-            reports=("mutation/pr/$package.json" "mutation/merged/$package.json" "mutation/main/$package.json")
+            reports=("mutation/pr/$package.json")
+            for merged in $(find mutation/merged -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -t / -k 3 -n); do
+              reports+=("$merged/$package.json")
+            done
+            reports+=("mutation/main/$package.json")
             limits="$MODE"
-            if [ ! -f "${reports[0]}" ] && [ ! -f "${reports[1]}" ] && [ ! -f "${reports[2]}" ]; then limits=full; fi
+            known=false
+            for report in "${reports[@]}"; do if [ -f "$report" ]; then known=true; fi; done
+            if [ "$known" = false ]; then limits=full; fi
             # The minutes a shard should take. On the path of a merge a shard held is a runner
             # the repository's other jobs wait for, and a minute more is one every pull request
             # waits; off it, fewer and longer shards cost nobody a wait.
@@ -147,15 +180,17 @@ jobs:
               incremental) target=20; max="$MAX_SHARDS" ;;
               *) target=30; max="$MAX_SHARDS_FULL" ;;
             esac
+            timeout=$(jq -r --arg limits "$limits" '.[$limits]' <<<"$TIMEOUT_MINUTES")
             fingerprint=$(tree "$package")
             MUTATION_MAX_SHARDS=$(jq -r --arg package "$package" '.[$package] // 1' <<<"$max") \
               MUTATION_TARGET_MINUTES="$target" \
+              MUTATION_TIMEOUT_MINUTES="$timeout" \
               node .github/scripts/mutation-plan.ts "$package" "$MODE" "$fingerprint" "${reports[@]}" | tee -a plan.log
+            jq -c --arg package "$package" --argjson timeout "$timeout" \
+              '(.shards | length) as $shards | range($shards) | {package: $package, shard: (. + 1), shards: $shards, timeout: $timeout}' \
+              "plan/$package/plan.json" >> include.jsonl
           done
-          include=$(for package in $(jq -r '.[]' <<<"$PACKAGES"); do
-            jq -c --arg package "$package" \
-              '(.shards | length) as $shards | range($shards) | {package: $package, shard: (. + 1), shards: $shards}' "plan/$package/plan.json"
-          done | jq -sc .)
+          include=$(jq -sc . include.jsonl)
           echo "include=$include" >> "$GITHUB_OUTPUT"
           {
             echo "## Mutation plan: $MODE"
@@ -164,7 +199,7 @@ jobs:
             grep -v '^::' plan.log || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutation-plan
           path: plan/
@@ -174,16 +209,15 @@ jobs:
 
   # One shard of a package: Stryker on the files the plan gave it, from the plan's seed. It holds
   # no threshold: its report counts the mutants the mask hid as killed, and only its own files
-  # are its to tell, so the report job holds the score. The timeout fits a shard of a run that
-  # tests every mutant. It starts alongside ci.yml's `check` rather than after it: mutation is
+  # are its to tell, so the report job holds the score. It starts alongside ci.yml's `check` rather than after it: mutation is
   # the longest job, and waiting would add `check`'s whole run to every pull request's.
   run:
     name: Run (${{ matrix.package }}${{ matrix.shards > 1 && format(' {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: plan
     if: needs.plan.outputs.include != '[]'
     runs-on: ubuntu-latest
-    # The plan job's MUTATION_TIMEOUT_MINUTES follows it.
-    timeout-minutes: 60
+    # By the plan's TIMEOUT_MINUTES.
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
@@ -198,6 +232,9 @@ jobs:
       # As in ci.yml's test job.
       DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
+      # What the shard took is measured from here (mutation-timing.ts).
+      - shell: bash
+        run: echo "MUTATION_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       # As in ci.yml's test job.
       - name: Log in to Docker Hub
         if: env.DOCKERHUB_LOGIN == 'true'
@@ -205,23 +242,27 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mutation-plan
           path: plan
       - run: pnpm build
-      - shell: bash
+      - id: stryker
+        shell: bash
         env:
           # Stryker holds the report of `core`, a hundred megabytes, with every mutant it reuses, past
           # the heap Node gives by default.
           NODE_OPTIONS: --max-old-space-size=8192
+          # The shard's timing reads the times of day of Stryker's log as UTC.
+          TZ: UTC
         run: |
           node .github/scripts/mutation-shard.ts "$PACKAGE" "$SHARD"
           # Vitest adds a job summary on every run Stryker starts, one per mutant, past what GitHub
           # takes; the report job writes the one that matters.
-          env -u GITHUB_STEP_SUMMARY pnpm --filter "./packages/$PACKAGE" exec stryker run reports/mutation/stryker.shard.json
+          env -u GITHUB_STEP_SUMMARY pnpm --filter "./packages/$PACKAGE" exec stryker run reports/mutation/stryker.shard.json \
+            | tee "packages/$PACKAGE/reports/mutation/stryker.log"
           # Stryker writes no report when the files it mutates hold no mutant. An empty one tells
           # the report job the shard ran, so it records those files and the next plan weighs them
           # at nothing.
@@ -229,13 +270,20 @@ jobs:
           if [ ! -f "$report" ]; then
             echo '{"schemaVersion":"1.0","thresholds":{"high":80,"low":60},"files":{}}' > "$report"
           fi
+      # Also when the timeout cuts the shard, which took at least that long.
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        shell: bash
+        env:
+          MUTATION_FINISHED: ${{ steps.stryker.outcome == 'success' }}
+        run: node .github/scripts/mutation-timing.ts "$PACKAGE"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutation-${{ matrix.package }}-${{ matrix.shard }}-of-${{ matrix.shards }}
           path: |
             packages/${{ matrix.package }}/reports/mutation/mutation.json
             packages/${{ matrix.package }}/reports/mutation/files.json
+            packages/${{ matrix.package }}/reports/mutation/timing.json
           if-no-files-found: ignore
           overwrite: true
           retention-days: 1
@@ -255,12 +303,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mutation-plan
           path: plan
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: mutation-*-of-*
           path: shards
@@ -300,24 +348,31 @@ jobs:
       # The reports of the packages this run did not test stay as the newest cache has them.
       - name: Restore the reports this run adds its own to
         if: steps.shards.outputs.proceed == 'true'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: mutation/${{ env.SCOPE }}
           key: mutation-${{ env.SCOPE }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: mutation-${{ env.SCOPE }}-
+      # On main, each package's report names its commit, from which the next push fetches the
+      # reports of the pull requests merged since.
       - if: steps.shards.outputs.proceed == 'true'
         shell: bash
         run: |
           mkdir -p mutation/out "mutation/$SCOPE"
+          if [ "$SCOPE" = main ]; then
+            for package in $(jq -r '.[]' <<<"$PACKAGES"); do
+              if [ -f "mutation/out/$package.json" ]; then echo "$GITHUB_SHA" > "mutation/out/$package.commit"; fi
+            done
+          fi
           cp -R mutation/out/. "mutation/$SCOPE/"
       - if: steps.shards.outputs.proceed == 'true' && hashFiles('mutation/out/*') != ''
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: mutation/${{ env.SCOPE }}
           key: mutation-${{ env.SCOPE }}-${{ github.run_id }}-${{ github.run_attempt }}
       # What the push to main that merges this pull request starts from.
       - if: steps.shards.outputs.proceed == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutation-report
           path: mutation/out/
@@ -325,7 +380,7 @@ jobs:
           overwrite: true
           retention-days: 14
       - if: steps.shards.outputs.proceed == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutation-html
           path: mutation/view/*.html

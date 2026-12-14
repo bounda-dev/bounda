@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -102,9 +103,13 @@ interface Round {
   readonly summary: string;
   readonly code: number;
   readonly tree: string;
+  // The pace the report left for the next run, read raw.
+  readonly pace: string | undefined;
 }
 
 let root = "";
+// When the job of the round's shard started, in seconds since the epoch.
+let started = "";
 const rounds: Record<string, Round> = {};
 
 const at = (...path: readonly string[]): string => join(root, ...path);
@@ -126,6 +131,10 @@ const run = (file: string, args: readonly string[], cwd: string): Promise<Exit> 
           MUTATION_MAX_SHARDS: "1",
           MUTATION_TARGET_MINUTES: "8",
           MUTATION_TIMEOUT_MINUTES: "60",
+          MUTATION_STARTED: started,
+          MUTATION_FINISHED: "true",
+          // As the workflow has it: the shard's timing reads the times of day of Stryker's log.
+          TZ: "UTC",
         },
       },
       (error, stdout, stderr) => {
@@ -158,8 +167,15 @@ const round = async (mode: Mode, tree: string): Promise<Round> => {
   const { shards } = JSON.parse(readFileSync(at("plan/fixture/plan.json"), "utf8")) as Planned;
   let raw: Report | undefined;
   if (shards.length > 0) {
+    started = String(Math.floor(Date.now() / 1000));
     await succeed(join(scripts, "mutation-shard.ts"), ["fixture", "1"]);
-    await succeed(stryker, ["run", "reports/mutation/stryker.shard.json"], at("packages/fixture"));
+    const log = await succeed(
+      stryker,
+      ["run", "reports/mutation/stryker.shard.json"],
+      at("packages/fixture"),
+    );
+    write("packages/fixture/reports/mutation/stryker.log", log);
+    await succeed(join(scripts, "mutation-timing.ts"), ["fixture"]);
     cpSync(at("packages/fixture/reports/mutation"), at("shards/mutation-fixture-1-of-1"), {
       recursive: true,
     });
@@ -178,6 +194,9 @@ const round = async (mode: Mode, tree: string): Promise<Round> => {
     summary,
     code,
     tree: readFileSync(at("mutation/out/fixture.tree"), "utf8").trim(),
+    pace: existsSync(at("mutation/out/fixture.pace.json"))
+      ? readFileSync(at("mutation/out/fixture.pace.json"), "utf8")
+      : undefined,
   };
 };
 
@@ -292,6 +311,16 @@ describe("the mutation pipeline, on Stryker", () => {
     expect(summary).toContain("2 undetected mutants this run found");
     expect(code).toBe(0);
     expect(tree).toBe("tree-1");
+  });
+
+  it("measures the setup of a shard for the next run's plan", () => {
+    const { pace } = rounds.first ?? ({} as Round);
+    const { setupMinutes, factor } = JSON.parse(pace ?? "{}") as Record<string, number>;
+    expect(setupMinutes).toBeTypeOf("number");
+    // Too little work to measure what a minute of it takes.
+    expect(factor).toBe(1);
+    expect(rounds.again?.planned).not.toContain("no run has measured it yet");
+    expect(rounds.again?.pace).toBe(pace);
   });
 
   it("takes no shard for a tree a report already holds", () => {

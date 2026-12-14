@@ -169,8 +169,11 @@ describe("planShards", () => {
       })[0]?.mutants;
     expect(planned("one\ntwo\nthree\nfour\nfive")).toBe(0);
     // The line edited, the one after it, which Stryker's diff may reach into, and what spans both.
-    expect(planned("one\ntwo\n3\nfour\nfive")).toBe(14);
-    expect(planned("one\ntwo\nfour\nfive")).toBe(14);
+    expect(planned("one\ntwo\nTHREE\nfour\nfive")).toBe(14);
+    // Removed, the line takes its mutants along.
+    expect(planned("one\ntwo\nfour\nfive")).toBe(12);
+    // Edited to two thirds of its characters, newline included, it keeps two thirds of them.
+    expect(planned("one\ntwo\nthr\nfour\nfive")).toBeCloseTo(12 + 4 / 3);
   });
 
   it("counts the code a change adds at the report's mutants per character", () => {
@@ -436,7 +439,8 @@ describe("planShards", () => {
     };
     const same = [file("from.ts", whole), file("fast.ts", "fast")];
     const shorter = [file("from.ts", "keep\n"), file("fast.ts", "fast")];
-    const taken = pace([file("fast.ts", "fast")], [file("from.ts", "keep\n")]);
+    // The pace of the mutants of `from.ts`, its slow line edited.
+    const taken = pace([file("fast.ts", "fast")], [file("from.ts", `keep\n${"y".repeat(99)}\n`)]);
     const fresh = pace(same, [file("to.ts", "x".repeat(100))]);
     expect(taken).toBeGreaterThan(fresh);
     // As many characters as `from.ts` lost, then twice as many: half of them new.
@@ -446,6 +450,63 @@ describe("planShards", () => {
     expect(pace([file("fast.ts", "fast")], [file("to.ts", "x".repeat(whole.length))])).toBeCloseTo(
       taken,
     );
+  });
+
+  it("charges a file nothing for the code a change moved out of it", () => {
+    const report: Report = {
+      files: {
+        "from.ts": {
+          source: `keep\n${"x".repeat(99)}\n`,
+          mutants: mutants(10, {
+            location: { start: { line: 2, column: 1 }, end: { line: 2, column: 9 } },
+          }),
+        },
+      },
+      testFiles: kept,
+    };
+    const plan = planShards({
+      files: [file("from.ts", "keep\n")],
+      report,
+      testSource: keeping,
+      mode: "regressions",
+      shards: 1,
+    });
+    expect(plan[0]?.mutants).toBe(0);
+  });
+
+  it("estimates moved code at the pace it had in the base report", () => {
+    const slow = {
+      location: { start: { line: 2, column: 1 }, end: { line: 2, column: 9 } },
+      duration: 6000,
+    };
+    const fast = { "fast.ts": { source: "fast", mutants: mutants(90, { duration: 100 }) } };
+    const base: Report = {
+      files: {
+        "from.ts": { source: `keep\n${"x".repeat(99)}\n`, mutants: mutants(10, slow) },
+        ...fast,
+      },
+      testFiles: kept,
+    };
+    // A run of the change already tested `from.ts` as it left it, but not where its code went.
+    const report: Report = {
+      files: { "from.ts": { source: "keep\n", mutants: [] }, ...fast },
+      testFiles: kept,
+    };
+    const files = [
+      file("from.ts", "keep\n"),
+      file("fast.ts", "fast"),
+      file("to.ts", "x".repeat(100)),
+    ];
+    const minutes = (from: Report | undefined): number =>
+      planShards({
+        files,
+        report,
+        base: from,
+        testSource: keeping,
+        mode: "regressions",
+        shards: 1,
+      })[0]?.minutes ?? 0;
+    expect(minutes(base)).toBeGreaterThan(minutes(undefined));
   });
 
   it("weighs a file the report holds with no mutant at nothing", () => {
