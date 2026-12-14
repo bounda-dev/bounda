@@ -257,6 +257,16 @@ const cached = <Value>() => {
   };
 };
 
+export interface OpenSealedWithFunction {
+  (keys: Pick<PersonalKeys, "opened">): OpenSealedFunction;
+}
+
+// Opens a value under the key its envelope names, of any person, while they still hold it.
+export const openSealedWith: OpenSealedWithFunction = (keys) => async (sealed) => {
+  const key = await keys.opened(sealed.$personal.person, sealed.$personal.key);
+  return key === null ? null : { value: await unseal({ key, sealed }) };
+};
+
 // Each person's forgettings, keys and discarded key are read once per transaction, which a store
 // whose transactions run one at a time keeps from changing while it runs.
 export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }) => {
@@ -334,10 +344,7 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
   };
 
   return {
-    open: async (sealed) => {
-      const key = await keys.opened(sealed.$personal.person, sealed.$personal.key);
-      return key === null ? null : { value: await unseal({ key, sealed }) };
-    },
+    open: openSealedWith(keys),
     event: async (person, category, position) => {
       const last = await lastCovering(person, category);
       if (last === null || last.forgetting.position < position) return kept(person, category);

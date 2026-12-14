@@ -26,7 +26,7 @@ import { testWrapping } from "../test-support.ts";
 import { isSealed } from "./crypto.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
 import { WITHDRAWAL_ATTEMPTS, WITHDRAWAL_BACKOFF_MS } from "./redact.ts";
-import { redactionScrubKey, redactWithin } from "./redaction.ts";
+import { type RedactionScrubPayload, redactionScrubKey, redactWithin } from "./redaction.ts";
 import { refusalRowOf, withdrawalOf } from "./redaction-withdrawal.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
@@ -1178,12 +1178,18 @@ describe("redact, in detail", () => {
     ]);
   });
 
-  it("seals a value held in the clear, and keeps it for the read models only under a key the person holds", async () => {
+  it("seals a value held in the clear, and keeps it for the read models only under a key the person holds, beside one sealed as the event held it", async () => {
     const { app, register, appendRaw, target, scrubs } = await setUp();
-    await register("ana", "ana@old.example");
+    const registered = await register("ana", "ana@old.example");
     const clear = await appendRaw("ana", "ana", "ana@clear.example");
-    await app.redact("ana", { events: [target(clear, ["email"])] });
-    expect(await scrubs()).toHaveLength(1);
+    await app.redact("ana", { events: [target(registered, ["email"]), target(clear, ["email"])] });
+    const [kept, ...others] = (await scrubs()).map(
+      ({ command }) => (command.payload as RedactionScrubPayload).values,
+    );
+    expect(others).toEqual([]);
+    expect(kept).toEqual([(registered.payload as { email: unknown }).email, expect.anything()]);
+    expect(kept?.[1]).toMatchObject({ $personal: { person: "ana" } });
+    expect(kept?.[1]).not.toMatchObject({ $personal: { redacted: true } });
     await app.runUntilIdle();
     const exported = await app.exportPersonalData("ana");
     expect(exported.events.find(({ id }) => id === clear.id)).toMatchObject({
@@ -1421,6 +1427,36 @@ describe("redact, in detail", () => {
         .map(({ dedupeKey }) => dedupeKey)
         .filter((key) => key.startsWith("command:")),
     ).toEqual([current?.dedupeKey]);
+  });
+
+  it("keeps the letter of an event's handler whose payload holds an old value, which only a scheduled command's letter loses", async () => {
+    const { app, storage, register, target } = await setUp();
+    const registered = await register("ana", "ana@old.example");
+    await storage.deadLetterStore.add({
+      id: "policy-letter",
+      kind: "policy",
+      handler: "welcomeCustomer",
+      eventId: registered.id,
+      eventType: registered.type,
+      aggregateType: "customer",
+      aggregateId: "ana",
+      person: "ana",
+      persons: [{ person: "ana", fingerprint: null }],
+      payload: registered.payload,
+      errorType: "terminal",
+      errorName: "Error",
+      errorMessage: "refused",
+      attempts: 1,
+      firstFailedAt: "2026-01-01T00:00:00.000Z",
+      lastFailedAt: "2026-01-01T00:00:00.000Z",
+    });
+
+    await app.redact("ana", { events: [target(registered, ["email"])] });
+
+    expect(await storage.deadLetterStore.get("policy-letter")).toMatchObject({
+      payload: registered.payload,
+      errorMessage: "refused",
+    });
   });
 
   it("seals for good a letter's text that quotes an old value, its message or its stack, and keeps the rest of it", async () => {
