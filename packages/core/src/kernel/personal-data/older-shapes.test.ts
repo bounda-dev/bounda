@@ -1093,7 +1093,7 @@ describe("redactionSeals of an event stored in an older shape", () => {
       ),
       processes: { byName: {} },
       personId: "c-1",
-      redaction: null,
+      redaction: "r-1",
       targets: [
         {
           aggregateType: "customer",
@@ -1251,6 +1251,9 @@ describe("redactionSeals of an event stored in an older shape", () => {
   it("never seals a value held in the clear under the category of the field asked where the current shape leaves its own field unmarked", async () => {
     const reused: Upcast = ({ floor }) => ({ address: floor, floor: 2 });
     expect(await seals(reused, { floor: "3B" }, ["address"])).toBe(false);
+    // Asked for as well, and marked by a set the store recorded, it is still left where it stands.
+    const kept: Upcast = ({ floor }) => ({ address: floor, floor });
+    expect(await seals(kept, { floor: "3B" }, ["address", "floor"], [["floor"]])).toBe(false);
     expect(
       await seals(({ door }) => ({ address: door, floor: 2 }), { door: "3B" }, ["address"]),
     ).toBe(true);
@@ -1526,7 +1529,7 @@ describe("a redaction of events whose targets name other schema versions than th
       processes: { byName: {} },
       personId: "c-1",
       targets,
-      redaction: null,
+      redaction: "r-1",
     });
   };
 
@@ -2073,7 +2076,7 @@ describe("a redaction of events whose targets name other schema versions than th
         }),
       ],
     });
-    const counts = (redaction: string | null) =>
+    const counts = (redaction: string) =>
       redactionSeals({
         eventStore: storage.eventStore,
         keys: { find: async () => ({}) as never },
@@ -2084,7 +2087,7 @@ describe("a redaction of events whose targets name other schema versions than th
         redaction,
       });
 
-    expect(await counts(null)).toBe(true);
+    expect(await counts("r-2")).toBe(true);
     expect(await counts("r-1")).toBe(false);
   });
 
