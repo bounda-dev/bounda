@@ -67,6 +67,10 @@ jobs:
     timeout-minutes: 10
     outputs:
       include: ${{ steps.plan.outputs.include }}
+      # The most shards the run holds at once. A repository runs a few jobs at once, which every
+      # pull request shares; a run off the path of a merge, which GitHub's cron starts in the day,
+      # leaves them the rest and takes longer instead.
+      parallel: ${{ env.MODE == 'regressions' && 256 || 6 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -220,6 +224,7 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.parallel) }}
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.include) }}
     env:
