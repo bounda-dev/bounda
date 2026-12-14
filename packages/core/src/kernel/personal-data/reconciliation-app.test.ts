@@ -431,7 +431,7 @@ describe("the former stores an app reads", () => {
     expect(closed).toBe(1);
   });
 
-  it("are given up on after the ledger's timeout, which fails the start", async () => {
+  it("are given up on after the ledger's timeout, which fails the start", async ({ signal }) => {
     const hanging = defineForgetLedger(async ({ tenant }) => ({
       ...(await memory().createForgetLedger({ tenant })),
       readLanded: () => new Promise(() => undefined),
@@ -457,7 +457,7 @@ describe("the former stores an app reads", () => {
     });
     void starting.catch(() => undefined);
     // However slowly the start reaches each call, a second of then gives it up.
-    for (let waits = 0; waits < 1_000 && !settled; waits += 1) {
+    while (!settled && !signal.aborted) {
       await turns();
       clock.advance(1_000);
       await turns();
@@ -474,12 +474,18 @@ describe("the former stores an app reads", () => {
     ).toBe(true);
   });
 
-  it("named alone, by an app that declares no personal data, are waited for as long as a ledger's default timeout, fail its start as a ledger in force does, and are reconciled before anything is applied by hand", async () => {
+  it("named alone, by an app that declares no personal data, are waited for as long as a ledger's default timeout, fail its start as a ledger in force does, and are reconciled before anything is applied by hand", async ({
+    signal,
+  }) => {
     // Nothing marked, no category: the one kind of app that may name former stores alone.
     const plain = { aggregates: {}, readModels: {} } as Registry;
+    let reading = false;
     const hanging = defineForgetLedger(async ({ tenant }) => ({
       ...(await memory().createForgetLedger({ tenant })),
-      readLanded: () => new Promise(() => undefined),
+      readLanded: () => {
+        reading = true;
+        return new Promise(() => undefined);
+      },
     }));
     const clock = createFixedClock(START);
     let settled = false;
@@ -491,12 +497,12 @@ describe("the former stores an app reads", () => {
       settled = true;
     });
     void starting.catch(() => undefined);
-    await turns();
+    while (!reading && !signal.aborted) await turns();
     clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS - 1);
     await turns();
     expect(settled).toBe(false);
     // However slowly the start reaches the former store's call, its timeout gives it up.
-    for (let waits = 0; waits < 1_000 && !settled; waits += 1) {
+    while (!settled && !signal.aborted) {
       await turns();
       clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS / 10);
       await turns();
@@ -1417,7 +1423,9 @@ describe("the forget ledger", () => {
     expect(await app.getLag()).toMatchObject({ forgetLedger: { reconciled: true } });
   });
 
-  it("does not start until it has read the ledger, and fails when it cannot", async () => {
+  it("does not start until it has read the ledger, and fails when it cannot", async ({
+    signal,
+  }) => {
     const storage = memory();
     const ledgerAdapter = memory();
     const { app: first, register } = await start({ storage, forgetLedger: ledgerAdapter });
@@ -1455,6 +1463,7 @@ describe("the forget ledger", () => {
     const answered = new Promise<void>((resolve) => {
       answer = resolve;
     });
+    let reading = false;
     const slow = defineForgetLedger(async () => {
       const inner = await opened(ledgerAdapter);
       return {
@@ -1465,6 +1474,7 @@ describe("the forget ledger", () => {
         fence: inner.fence,
         read: (args) => inner.read(args),
         readLanded: async (args) => {
+          reading = true;
           await answered;
           return inner.readLanded(args);
         },
@@ -1486,12 +1496,13 @@ describe("the forget ledger", () => {
     });
     void starting.catch(() => undefined);
     // Waits past the default timeout, then gives the read up at its own.
+    while (!reading && !signal.aborted) await turns();
     for (let round = 0; round < 5; round += 1) {
       clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS);
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     expect(settled).toBe(false);
-    while (!settled) {
+    while (!settled && !signal.aborted) {
       clock.advance(DEFAULT_FORGET_LEDGER_TIMEOUT_MS);
       await new Promise((resolve) => setTimeout(resolve, 5));
     }

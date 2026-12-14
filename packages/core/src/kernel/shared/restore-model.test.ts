@@ -1402,7 +1402,7 @@ const createWorld = (
           ((await entriesProve(readFromCursor(await ledger.landed()))) || (await formerProves()))
             ? "the entries its reconciliation read before applying by hand"
             : null);
-        const applied = await waited(live.app.applyAgain(listed)).catch(() => null);
+        const applied = await live.app.applyAgain(listed).catch(() => null);
         const at = now;
         const appliedIds = new Set(
           (applied ?? []).flatMap(({ eventId, outcome }) =>
@@ -1476,23 +1476,6 @@ const createWorld = (
   };
 
   const describeAction = (action: Action): string => JSON.stringify(action);
-
-  // What the operator waits for, as long as it takes, the model's time going on meanwhile.
-  const waited = async <T>(work: Promise<T>): Promise<T> => {
-    let done = false;
-    const tracked = work.finally(() => {
-      done = true;
-    });
-    tracked.catch(() => undefined);
-    for (let waits = 0; waits < 100; waits += 1) {
-      for (let turns = 0; turns < 10 && !done; turns += 1) {
-        await new Promise((resolve) => setImmediate(resolve));
-      }
-      if (done) break;
-      elapse(1_000);
-    }
-    return tracked;
-  };
 
   const state = (): string => {
     const now = snapshotOf(db);
@@ -1616,7 +1599,7 @@ const createWorld = (
         const stands = standsWhereHandled();
         const provable = await ledgerProves(false);
         try {
-          const first = await waited(live.app.restored());
+          const first = await live.app.restored();
           // A declaration made again where handling the last restore left the database, and a
           // copy taken right then, are the same: it counts nothing, and only the operator knows a
           // copy, and says `again`.
