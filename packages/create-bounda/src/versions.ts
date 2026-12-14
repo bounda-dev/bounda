@@ -11,6 +11,7 @@ export interface Versions {
   readonly vite: string;
   readonly isbot: string;
   readonly typesReact: string;
+  readonly typesReactDom: string;
   readonly wrangler: string;
   readonly cloudflareVitestPlugin: string;
   readonly cloudflareVitePlugin: string;
@@ -58,6 +59,7 @@ export const versionsFrom: VersionsFromFunction = ({ manifest, catalog }) => {
     vite: versionOf("vite"),
     isbot: versionOf("isbot"),
     typesReact: versionOf("@types/react"),
+    typesReactDom: versionOf("@types/react-dom"),
     wrangler: versionOf("wrangler"),
     cloudflareVitestPlugin: versionOf("@cloudflare/vitest-plugin"),
     cloudflareVitePlugin: versionOf("@cloudflare/vite-plugin"),

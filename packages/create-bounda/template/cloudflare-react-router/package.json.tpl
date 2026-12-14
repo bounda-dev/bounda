@@ -30,7 +30,7 @@
     "@cloudflare/vitest-plugin": "{{cloudflareVitestPluginVersion}}",
     "@react-router/dev": "{{reactRouterVersion}}",
     "@types/react": "{{typesReactVersion}}",
-    "@types/react-dom": "{{typesReactVersion}}",
+    "@types/react-dom": "{{typesReactDomVersion}}",
     "typescript": "{{typescriptVersion}}",
     "vite": "{{viteVersion}}",
     "vitest": "{{vitestVersion}}",
