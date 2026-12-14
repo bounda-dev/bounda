@@ -120,12 +120,15 @@ export interface EnvelopesInFunction {
  */
 export const envelopesIn: EnvelopesInFunction = (event, person) => {
   const { envelopes: fed, shared } = fedIn(event);
-  const theirs = Object.entries(shared).flatMap(([field, all]) => {
-    if (fed[field]?.person === person) return [];
-    const own = all.find((enveloped) => enveloped.person === person);
-    return own === undefined ? [] : [[field, own] as const];
-  });
-  return theirs.length === 0 ? fed : { ...fed, ...Object.fromEntries(theirs) };
+  // Every field shared is one of the copy's fields.
+  return Object.fromEntries(
+    Object.entries(fed).map(([field, own]) => [
+      field,
+      own.person === person
+        ? own
+        : (shared[field]?.find((enveloped) => enveloped.person === person) ?? own),
+    ]),
+  );
 };
 
 export interface SharedInFunction {
@@ -255,9 +258,8 @@ export const withPersonalData: WithPersonalDataFunction = ({
   // was forgotten after the load: no key is created for what was decided on their old data, which
   // an append outside a transaction would leave behind.
   const checkReads = async (args: AppendArgs, person: string): Promise<void> => {
-    for (const { fingerprint, retained } of (args.persons ?? []).filter(
-      (held) => held.person === person,
-    )) {
+    if (args.persons === undefined) return;
+    for (const { fingerprint, retained } of args.persons.filter((held) => held.person === person)) {
       if (fingerprint === null) continue;
       const found = await keys.find(person, fingerprint);
       if (found === null || (found.retainedSince !== null && retained !== true)) {
@@ -350,20 +352,11 @@ export const withPersonalData: WithPersonalDataFunction = ({
     return unsealed;
   };
 
-  // Where sealed fields sit: at the top of a domain event's payload, in the state of a process's
-  // lifecycle event.
-  const sealedIn = (event: StoredEvent): "payload" | "state" | null => {
-    if (processOfStream(event.aggregateType) === null) {
-      return isRecord(event.payload) && holdsSealed(event.payload) ? "payload" : null;
-    }
-    const state = lifecycleStateOf(event.payload);
-    return state !== null && holdsSealed(state) ? "state" : null;
-  };
-
+  // `placed` puts the fields opened back where `holder` sat in the payload.
   const open = async (
     event: StoredEvent,
-    payload: Record<string, unknown>,
-    where: "payload" | "state",
+    holder: Readonly<Record<string, unknown>>,
+    placed: (open: Record<string, unknown>) => unknown,
     key: OpeningKey,
     opened: Map<string, KeyedPerson>,
   ): Promise<StoredEvent> => {
@@ -371,16 +364,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
     const kept: string[] = [];
     const redacted: string[] = [];
     const sealed: Record<string, EnvelopedField> = {};
-    const fields = await openFields(
-      where === "state" ? (lifecycleStateOf(payload) ?? {}) : payload,
-      key,
-      read,
-      kept,
-      redacted,
-      sealed,
-    );
-    const placed = (open: Record<string, unknown>): Record<string, unknown> =>
-      where === "state" ? { ...payload, state: open } : open;
+    const fields = await openFields(holder, key, read, kept, redacted, sealed);
     for (const [id, held] of read) opened.set(id, held);
     const result = { ...event, payload: placed(fields) };
     openings.set(result, [...read.values()]);
@@ -403,16 +387,23 @@ export const withPersonalData: WithPersonalDataFunction = ({
   };
 
   // Most events hold nothing sealed, and a batch is read once per subscriber per pass: such an
-  // event comes back as it is, with no promise and no copy.
+  // event comes back as it is, with no promise and no copy. Sealed fields sit at the top of a
+  // domain event's payload, in the state of a process's lifecycle event.
   const unsealed = (
     event: StoredEvent,
     key: OpeningKey,
     opened: Map<string, KeyedPerson>,
   ): StoredEvent | Promise<StoredEvent> => {
-    const where = sealedIn(event);
-    return where === null
-      ? event
-      : open(event, event.payload as Record<string, unknown>, where, key, opened);
+    const { payload } = event;
+    if (processOfStream(event.aggregateType) === null) {
+      return isRecord(payload) && holdsSealed(payload)
+        ? open(event, payload, (fields) => fields, key, opened)
+        : event;
+    }
+    const state = lifecycleStateOf(payload) ?? {};
+    return holdsSealed(state)
+      ? open(event, state, (fields) => ({ ...(payload as object), state: fields }), key, opened)
+      : event;
   };
 
   const settled = (events: readonly (StoredEvent | Promise<StoredEvent>)[]) =>
@@ -472,7 +463,8 @@ export const withPersonalData: WithPersonalDataFunction = ({
         ...appended,
         events: appended.events.map((event, index) => ({
           ...event,
-          payload: args.events[index]?.payload,
+          // The store hands back one event per event given, in order.
+          payload: (args.events[index] as PendingEvent).payload,
         })),
       };
     },

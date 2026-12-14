@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { TenancyStore } from "../../adapter/storage/tenancy-store.ts";
 import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
@@ -139,6 +139,21 @@ describe("openTenantKeys", () => {
     );
   });
 
+  it("writes no binding again for a database bound already, a forgotten tenant's or one that claims the record", async () => {
+    const at = world();
+    const keys = await open(at);
+    const bound: TenancyStore = {
+      ...at.tenancy,
+      bind: async () => {
+        throw new Error("the database is bound already");
+      },
+    };
+    expect((await open({ ...at, tenancy: bound }, { claims: true })).store).toBe(keys.store);
+    const forgetting = { at: "2026-01-02T00:00:00.000Z", eventId: "e-1" };
+    await keys.forget(forgetting);
+    expect((await open({ ...at, tenancy: bound })).forgotten()).toEqual(forgetting);
+  });
+
   it("lets a database in memory opened anew take over the record, never a forgotten one", async () => {
     const at = world();
     const before = await open(at);
@@ -181,6 +196,8 @@ describe("openTenantKeys", () => {
     const first = await keys.current();
     at.clock.advance(1_000);
     const second = await keys.rotate();
+    // A tenant with no database file writes no list of their keys.
+    expect(await at.store.get("acme")).not.toHaveProperty("files");
     expect((await keys.current()).kid).toBe(second);
     expect(await keys.kids()).toEqual({
       kid: second,
@@ -517,6 +534,79 @@ describe("openTenantKeys", () => {
     await expect(tampered.current()).rejects.toThrow("does not match its fingerprint");
     const later = await open(at, { master: await masterOf("SECOND", ["FIRST"]) });
     await expect(later.rewrapUnderMaster()).rejects.toThrow("does not match its fingerprint");
+  });
+
+  it("unwraps a version once while it keeps it, anew once closed, and keeps a later unwrap over one that fails", async () => {
+    const at = world();
+    await open(at);
+    const master = await masterOf("FIRST");
+    let unwraps = 0;
+    let timeOut: (() => void) | undefined;
+    const slow: CryptoKeyWrapper = {
+      ...master,
+      unwrap: (args) => {
+        unwraps += 1;
+        if (unwraps > 1) return master.unwrap(args);
+        return new Promise((_, reject) => {
+          timeOut = () => reject(new Error("the KMS timed out"));
+        });
+      },
+    };
+    const keys = await open(at, { master: slow });
+    const failing = keys.current();
+    await vi.waitFor(() => expect(unwraps).toBe(1));
+    keys.close();
+    const next = keys.current();
+    await vi.waitFor(() => expect(unwraps).toBe(2));
+    timeOut?.();
+    await expect(failing).rejects.toThrow("the KMS timed out");
+    const { kid } = await next;
+    expect((await keys.current()).kid).toBe(kid);
+    expect(await keys.keyOf(kid)).not.toBeNull();
+    expect(unwraps).toBe(2);
+  });
+
+  it("unwraps anew a version gone from the record it read, should a record restored from a backup hold it again", async () => {
+    const at = world();
+    await open(at);
+    const backup = await at.store.get("acme");
+    const restore = async () => {
+      const now = await at.store.get("acme");
+      if (backup === null || now === null) throw new Error("no record");
+      await at.store.put("acme", backup, now.revision);
+    };
+    const master = await masterOf("FIRST");
+    let unwraps = 0;
+    const counting: CryptoKeyWrapper = {
+      ...master,
+      unwrap: (args) => {
+        unwraps += 1;
+        return master.unwrap(args);
+      },
+    };
+    const here = await open(at, { master: counting });
+    const { kid } = await here.current();
+    expect(unwraps).toBe(1);
+    // Forgotten elsewhere.
+    await (await open(at)).forget({ at: "2026-01-02T00:00:00.000Z", eventId: "e-1" });
+    expect(await here.refresh()).not.toBeNull();
+    await restore();
+    await here.refresh();
+    expect((await here.current()).kid).toBe(kid);
+    expect(unwraps).toBe(2);
+    // Retired here.
+    await here.rotate();
+    await here.retire();
+    await restore();
+    await here.refresh();
+    expect((await here.current()).kid).toBe(kid);
+    expect(unwraps).toBe(3);
+    // Forgotten here.
+    await here.forget({ at: "2026-01-03T00:00:00.000Z", eventId: "e-2" });
+    await restore();
+    await here.refresh();
+    expect((await here.current()).kid).toBe(kid);
+    expect(unwraps).toBe(4);
   });
 
   it("unwraps again a version whose unwrap failed, and refuses a record without any version", async () => {
