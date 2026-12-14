@@ -93,6 +93,8 @@ export interface RetiredKeys {
   readonly files: number;
 }
 
+const NOTHING_RETIRED: RetiredKeys = { versions: [], files: 0 };
+
 export interface TenantKeys {
   readonly tenant: string;
   /**
@@ -310,7 +312,7 @@ const masterKids = (master: CryptoKeyWrapper): readonly string[] => [
 const recordFor = async (
   args: OpenTenantKeysArgs,
 ): Promise<{
-  readonly record: VersionedTenantKeyRecord;
+  readonly record: TenantKeyRecord;
   readonly binding: Tenancy | null;
   readonly fresh: Generated | null;
 }> => {
@@ -341,14 +343,15 @@ const recordFor = async (
       });
     }
     if (record !== null && !lost) {
-      if (binding === null && record.forgotten === null) {
+      // A forgotten tenant's record bound the database above.
+      if (binding === null) {
         throw runtimeText(
           new ConfigurationError(
             `The tenant key store holds the key of tenant ${tenant} for another database: give each database its own tenant, or point runtime.personalData.tenantKeys at this one's store`,
           ),
         );
       }
-      if (binding !== null && binding.store !== record.store) {
+      if (binding.store !== record.store) {
         throw runtimeText(
           new ConfigurationError(
             `The tenant key store holds the key of tenant ${tenant} for another database than this one: give each database its own tenant, or point runtime.personalData.tenantKeys at this one's store`,
@@ -375,7 +378,7 @@ const recordFor = async (
     };
     const expected = record?.revision ?? null;
     if (await store.put(tenant, created, expected)) {
-      return { record: { ...created, revision: (expected ?? 0) + 1 }, binding, fresh };
+      return { record: created, binding, fresh };
     }
   }
   throw runtimeText(
@@ -396,7 +399,8 @@ interface Kept {
 export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
   const { tenant, store, master, clock, ttlMs = UNWRAPPED_KEY_TTL_MS } = args;
   const opened = await recordFor(args);
-  let record: VersionedTenantKeyRecord = opened.record;
+  // As read or written last; its revision is read again before every write.
+  let record: TenantKeyRecord = opened.record;
   let readAt = clock.now().getTime();
   const kept = new Map<string, Kept>();
   if (opened.fresh !== null) {
@@ -409,6 +413,14 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
   // A wall clock set back makes a key look younger than it can be: it is taken as expired.
   const stale = (at: number, now: number): boolean => now - at >= ttlMs || at > now;
 
+  // Keeps no version `held` does not hold: none once forgotten, since a forgotten record holds
+  // none.
+  const hold = (held: TenantKeyRecord): void => {
+    record = held;
+    const live = new Set(held.keys.map(({ kid }) => kid));
+    for (const kid of [...kept.keys()]) if (!live.has(kid)) kept.delete(kid);
+  };
+
   const reread = async (): Promise<VersionedTenantKeyRecord> => {
     const read = await store.get(tenant);
     if (read === null) {
@@ -416,20 +428,15 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
         new ConfigurationError(`The tenant key store no longer holds a key for tenant ${tenant}`),
       );
     }
-    record = read;
+    hold(read);
     readAt = clock.now().getTime();
-    const live = new Set(read.keys.map(({ kid }) => kid));
-    for (const kid of [...kept.keys()]) if (!live.has(kid)) kept.delete(kid);
     return read;
   };
 
-  const fresh = async (): Promise<VersionedTenantKeyRecord> => {
+  const fresh = async (): Promise<TenantKeyRecord> => {
     const now = clock.now().getTime();
     const read = stale(readAt, now) ? await reread() : record;
-    if (read.forgotten !== null) {
-      kept.clear();
-      throw forgottenError(read.forgotten);
-    }
+    if (read.forgotten !== null) throw forgottenError(read.forgotten);
     return read;
   };
 
@@ -451,14 +458,14 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
     change: (
       current: VersionedTenantKeyRecord,
     ) => TenantKeyRecord | null | Promise<TenantKeyRecord | null>,
-  ): Promise<VersionedTenantKeyRecord> => {
+  ): Promise<TenantKeyRecord> => {
     for (let attempt = 0; attempt < PUT_ATTEMPTS; attempt += 1) {
       const current = await reread();
       const next = await change(current);
       if (next === null) return current;
       if (await store.put(tenant, next, current.revision)) {
-        record = { ...next, revision: current.revision + 1 };
-        return record;
+        hold(next);
+        return next;
       }
     }
     throw runtimeText(
@@ -468,13 +475,13 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
     );
   };
 
-  const live = (current: VersionedTenantKeyRecord): readonly StoredTenantKey[] => {
+  const live = (current: TenantKeyRecord): readonly StoredTenantKey[] => {
     if (current.forgotten !== null) throw forgottenError(current.forgotten);
     return current.keys;
   };
 
   // What a version put in force or retired needs: neither while the tenant is frozen.
-  const writable = (current: VersionedTenantKeyRecord): readonly StoredTenantKey[] => {
+  const writable = (current: TenantKeyRecord): readonly StoredTenantKey[] => {
     const keys = live(current);
     if (current.frozenAt !== undefined) throw new TenantFrozenError(tenant, current.frozenAt);
     return keys;
@@ -493,7 +500,7 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
   // The record's file keys, every one wrapped under `to`: a version's or, once forgotten, the
   // master key's.
   const filesUnder = async (
-    current: VersionedTenantKeyRecord,
+    current: TenantKeyRecord,
     to: { readonly kid: string; readonly key: CryptoKey } | "master",
   ): Promise<readonly StoredFileKey[]> => {
     const versions = new Map(current.keys.map((version) => [version.kid, version]));
@@ -550,11 +557,7 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
     },
     forgotten: () => record.forgotten,
     frozenAt: () => record.frozenAt ?? null,
-    refresh: async () => {
-      const read = await reread();
-      if (read.forgotten !== null) kept.clear();
-      return read.forgotten;
-    },
+    refresh: async () => (await reread()).forgotten,
     rotate: async () => {
       const at = clock.now();
       const generated = await generateTenantVersion(master, at);
@@ -580,28 +583,28 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
       return generated.stored.kid;
     },
     retire: async () => {
-      let retired: readonly string[] = [];
-      // Counted again on each attempt the update makes.
-      let droppedFiles = 0;
+      // Set again on each attempt the update makes.
+      let retired = NOTHING_RETIRED;
       await update(async (current) => {
         const keys = writable(current);
-        retired = keys.slice(1).map(({ kid }) => kid);
-        droppedFiles = 0;
-        if (retired.length === 0) return null;
+        retired = NOTHING_RETIRED;
+        const versions = keys.slice(1).map(({ kid }) => kid);
+        if (versions.length === 0) return null;
         const version = inForce(keys);
         const to = { kid: version.kid, key: await unwrapped(version) };
         const files = await filesUnder(current, to);
-        const inForceOf = new Map<string, StoredFileKey>();
-        for (const file of files)
-          if (!inForceOf.has(file.database)) inForceOf.set(file.database, file);
-        // A file not yet found under its new key still needs the earlier ones to open.
+        // Whether each database's file was found under its key in force, as the first of its keys
+        // says: a file not yet found under it still needs the earlier ones to open.
+        const applied = new Map<string, boolean>();
         const kept = files.filter((file) => {
-          const first = inForceOf.get(file.database);
-          return file === first || first?.appliedAt === undefined;
+          const first = applied.get(file.database);
+          if (first !== undefined) return !first;
+          applied.set(file.database, file.appliedAt !== undefined);
+          return true;
         });
         const at = clock.now().toISOString();
         const dropped = files.filter((file) => !kept.includes(file));
-        droppedFiles = dropped.length;
+        retired = { versions, files: dropped.length };
         return withFiles(
           {
             ...current,
@@ -622,8 +625,7 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
           kept,
         );
       });
-      for (const kid of retired) kept.delete(kid);
-      return { versions: retired, files: droppedFiles };
+      return retired;
     },
     forget: async (forgetting) => {
       const written = await update(async (current) => {
@@ -638,7 +640,6 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
           forgotten: files.length === 0 ? forgetting : { ...forgetting, files },
         };
       });
-      kept.clear();
       return written.forgotten ?? forgetting;
     },
     revision: async () => (await reread()).revision,
@@ -649,7 +650,7 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
       if (current.frozenAt !== undefined) return current.frozenAt;
       const next = { ...current, frozenAt: at };
       if (!(await store.put(tenant, next, revision))) return null;
-      record = { ...next, revision: revision + 1 };
+      record = next;
       return at;
     },
     unfreeze: async () => {
@@ -737,11 +738,11 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
       await reread();
       return count;
     },
-    underPreviousMaster: () =>
-      record.forgotten === null && record.keys.some(({ wrappedBy }) => wrappedBy !== master.kid),
+    // A forgotten record holds no version.
+    underPreviousMaster: () => record.keys.some(({ wrappedBy }) => wrappedBy !== master.kid),
     status: async () => {
       const current = await reread();
-      const keys = current.forgotten === null ? current.keys : [];
+      const { keys } = current;
       const [first, ...older] = keys;
       return {
         tenant,

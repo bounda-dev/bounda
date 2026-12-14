@@ -34,6 +34,7 @@ import {
   withoutRetained,
   withPersonalData,
 } from "./event-store.ts";
+import { fenceOf } from "./fences.ts";
 import { personOfEvent } from "./persons.ts";
 
 const registry: Registry = stamped({
@@ -139,6 +140,8 @@ describe("withPersonalData", () => {
     ).toHaveLength(24);
     const loaded = await store.load({ aggregateType: "customer", aggregateId: "c-1" });
     expect(loaded.events[0]?.payload).toEqual({ email: "ana@example.com", plan: "pro" });
+    // Read with no fence, as an app whose ports tell no recipients reads.
+    expect(openedUnder(loaded.events[0] as StoredEvent).map(fenceOf)).toEqual([undefined]);
     expect((await store.readAll({ afterPosition: 0, limit: 10 }))[0]?.payload).toEqual({
       email: "ana@example.com",
       plan: "pro",
@@ -315,6 +318,18 @@ describe("withPersonalData", () => {
       ),
     );
     expect(persons).toEqual(new Set(["c-1"]));
+    // A person the events were decided on is checked once per call too.
+    const fingerprint =
+      (await storage.personalKeys.get("c-1", DEFAULT_PERSONAL_CATEGORY))?.fingerprint ?? null;
+    calls.length = 0;
+    await store.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 3,
+      events: [registered(4, "ana@fourth.example"), registered(5, "ana@fifth.example")],
+      persons: [{ person: "c-1", fingerprint }],
+    });
+    expect(calls).toEqual(["find:c-1", "get:c-1"]);
   });
 
   it("fails as a conflict when the key it sealed under is removed before the store writes", async () => {
@@ -687,6 +702,13 @@ describe("withPersonalData", () => {
     expect(envelopesIn(withoutRetained(kept as StoredEvent))).toEqual(sealed);
     const [direct] = await sealing.readAll({ afterPosition: 0, limit: 1 });
     expect(envelopesIn(withoutRetained(direct as StoredEvent))).toEqual(sealed);
+    // Opened, as work that names no basis reads it, under the key in force alone.
+    const profile = await storage.personalKeys.get("c-1", "profile");
+    for (const event of [kept, direct]) {
+      expect(openedUnder(withoutRetained(event as StoredEvent))).toEqual([
+        { person: "c-1", fingerprint: profile?.fingerprint },
+      ]);
+    }
     // Forgotten, the fields read null, and their envelopes still say whose they were.
     await removeKeys(storage.personalKeys, "c-1");
     const [forgotten] = await sealing.readAll({ afterPosition: 0, limit: 1 });
@@ -844,7 +866,7 @@ describe("withPersonalData", () => {
     void store;
   });
 
-  it("leaves events without personal fields, and of aggregates it does not know, as they are", async () => {
+  it("leaves events without personal fields or with a payload that is no record, and of aggregates it does not know, as they are", async () => {
     const { storage, store, calls } = await setup();
     const plain = [
       pendingEvent({
@@ -853,6 +875,13 @@ describe("withPersonalData", () => {
         version: 1,
         type: "CustomerRenamed",
         payload: { name: "Ana" },
+      }),
+      pendingEvent({
+        aggregateType: "customer",
+        aggregateId: "c-1",
+        version: 2,
+        type: "CustomerRegistered",
+        payload: null,
       }),
     ];
     await store.append({
@@ -877,11 +906,15 @@ describe("withPersonalData", () => {
     });
     expect(calls).toEqual([]);
     const all = await store.readAll({ afterPosition: 0, limit: 10 });
-    expect(all.map((event) => event.payload)).toEqual([{ name: "Ana" }, "text"]);
+    expect(all.map((event) => [event.person, event.payload])).toEqual([
+      [null, { name: "Ana" }],
+      [null, null],
+      [null, "text"],
+    ]);
     expect(await storage.eventStore.readAll({ afterPosition: 0, limit: 10 })).toEqual(all);
-    expect(await store.lastPosition()).toBe(2);
+    expect(await store.lastPosition()).toBe(3);
     // Written as given: whoever reseals has sealed the payload already.
-    await store.reseal([{ position: 2, payload: { as: "given" }, person: "c-9" }]);
+    await store.reseal([{ position: 3, payload: { as: "given" }, person: "c-9" }]);
     expect(
       await storage.eventStore.readByPerson({ person: "c-9", afterPosition: 0, limit: 1 }),
     ).toMatchObject([{ payload: { as: "given" } }]);
@@ -899,6 +932,58 @@ describe("withPersonalData", () => {
     await store.recordLineage({ names: [lineage] });
     expect(await store.lineageNames()).toEqual([lineage]);
     expect(await storage.eventStore.lineageNames()).toEqual([lineage]);
+  });
+
+  it("hands out as the store gave it, with no copy, an event that holds nothing sealed", async () => {
+    const { storage, store, registered } = await setup();
+    const process = (version: number, type: string, payload: unknown) =>
+      pendingEvent({ aggregateType: "process:x", aggregateId: "p-1", version, type, payload });
+    await store.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        registered(1, "ana@example.com"),
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version: 2,
+          type: "CustomerRenamed",
+          payload: { name: "Ana" },
+        }),
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          version: 3,
+          type: "CustomerRenamed",
+          payload: null,
+        }),
+      ],
+    });
+    await store.append({
+      aggregateType: "process:x",
+      aggregateId: "p-1",
+      expectedVersion: 0,
+      events: [
+        process(1, "ProcessStarted", { state: { email: "a@b.c" } }),
+        process(2, "ProcessCompleted", { eventId: "e-1" }),
+      ],
+    });
+    const given = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
+    const reading = withPersonalData({
+      eventStore: { ...storage.eventStore, readAll: async () => given },
+      aggregates: buildAggregates({ registry, ports: {} }),
+      processes: { byName: {} },
+      keys: keysOver(storage.personalKeys),
+    });
+    const read = await reading.readAll({ afterPosition: 0, limit: 10 });
+    expect(read.map((event, index) => event === given[index])).toEqual([
+      false,
+      true,
+      true,
+      true,
+      true,
+    ]);
   });
 
   it("names the person on the event it seals, with every marked field absent too, and reads their events by person", async () => {
@@ -1135,6 +1220,8 @@ describe("withPersonalData", () => {
     await expect(append([{ person: "c-1", fingerprint }])).rejects.toBeInstanceOf(
       ForgottenSinceLoadError,
     );
+    // Refused before a key was created to seal under.
+    expect(await storage.personalKeys.get("c-1", DEFAULT_PERSONAL_CATEGORY)).toBeNull();
     await append(loaded.opened ?? []);
     const again = await storage.personalKeys.get("c-1", DEFAULT_PERSONAL_CATEGORY);
     expect(again?.fingerprint).not.toBe(fingerprint);
@@ -1163,8 +1250,15 @@ describe("withPersonalData on a process's lifecycle events", () => {
 
   const lifecycleSetup = async () => {
     const storage = await memory().createStorage();
+    const appended: AppendArgs[] = [];
     const store = withPersonalData({
-      eventStore: storage.eventStore,
+      eventStore: {
+        ...storage.eventStore,
+        append: (args) => {
+          appended.push(args);
+          return storage.eventStore.append(args);
+        },
+      },
       aggregates: buildAggregates({ registry, ports: {} }),
       processes,
       keys: keysOver(storage.personalKeys),
@@ -1183,7 +1277,7 @@ describe("withPersonalData on a process's lifecycle events", () => {
         events,
         ...args,
       });
-    return { storage, store, lifecycle, append };
+    return { storage, store, appended, lifecycle, append };
   };
 
   it("seals the state's personal fields under whom it names, and opens them on every read", async () => {
@@ -1236,6 +1330,17 @@ describe("withPersonalData on a process's lifecycle events", () => {
     ]);
     expect(await storage.personalKeys.get("c-1", DEFAULT_PERSONAL_CATEGORY)).toBeNull();
     expect(await store.readAll({ afterPosition: 0, limit: 10 })).toEqual(stored);
+  });
+
+  it("touches whom a lifecycle event's state names, and nobody for one that names nobody or carries no state", async () => {
+    const { appended, lifecycle, append } = await lifecycleSetup();
+    await append([
+      lifecycle(1, "ProcessStarted", { state: { customerId: null, email: null } }),
+      // Even one that carries a person.
+      { ...lifecycle(2, "ProcessHandled", { eventId: "e-1" }), person: "c-9" },
+    ]);
+    await append([lifecycle(3, "ProcessHandled", { state: { customerId: "c-1", email: null } })]);
+    expect(appended.map(({ touches }) => touches)).toEqual([[], ["c-1"]]);
   });
 
   it("refuses an envelope in a state, whatever its process marks", async () => {
