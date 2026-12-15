@@ -211,6 +211,8 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
         parked = await step(unit, process, event, instanceId, attempt);
       },
       giveUp: async (unit, error, attempts, errorType) => {
+        // A give-up commits no park, whatever a run that rolled back staged.
+        parked = false;
         letter = await failFor(unit, process, event, instanceId, (instance) =>
           failures.letterOf(
             process,
