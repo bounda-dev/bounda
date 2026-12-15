@@ -9,7 +9,7 @@ export interface GuardClientArgs {
    * Called when a call rejects with `TenantForgottenError`, which another instance's forgetting
    * makes a key operation throw.
    */
-  readonly onForgotten: () => void;
+  readonly onForgotten: (error: TenantForgottenError) => void;
 }
 
 export interface GuardClientFunction {
@@ -31,7 +31,7 @@ export const guardClient: GuardClientFunction = ({ ensureLive, onForgotten }) =>
             try {
               return await (member as (...given: unknown[]) => unknown).apply(target, args);
             } catch (error) {
-              if (error instanceof TenantForgottenError) onForgotten();
+              if (error instanceof TenantForgottenError) onForgotten(error);
               throw error;
             }
           };

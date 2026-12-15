@@ -1327,10 +1327,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       pendingRetries,
       logger,
     });
-    const forgottenError = (): TenantForgottenError =>
+    const forgottenError = (at?: string): TenantForgottenError =>
       new TenantForgottenError(
         tenantId,
-        hierarchy?.tenantKeys.forgotten()?.at ?? clock.now().toISOString(),
+        hierarchy?.tenantKeys.forgotten()?.at ?? at ?? clock.now().toISOString(),
       );
     const keyCopies = createKeyCopies({
       project,

@@ -834,7 +834,7 @@ describe("forgetTenant", () => {
     await expect(other.app.exportTenant("default")).rejects.toThrow(TenantForgottenError);
   });
 
-  it("refuses every call while it settles a forgetting it ran into, before it has read the forgetting", async () => {
+  it("refuses every call while it settles a forgetting it ran into, before it has read the forgetting, naming when it was made", async () => {
     const adapter = memory();
     const ledger = memory();
     const tenantKeys = createMemoryTenantKeyStore();
@@ -849,7 +849,8 @@ describe("forgetTenant", () => {
         return tenantKeys.get(tenant);
       },
     };
-    const start = async (store: TenantKeyStore): Promise<BoundaApp> => {
+    const otherClock = createFixedClock();
+    const start = async (store: TenantKeyStore, clock = createFixedClock()): Promise<BoundaApp> => {
       const app = await createApp({
         registry,
         config: {
@@ -863,24 +864,70 @@ describe("forgetTenant", () => {
           },
         },
         env,
-        clock: createFixedClock(),
+        clock,
       });
       stops.push(() => app.stop());
       return app;
     };
     const one = await start(tenantKeys);
-    const other = await start(held);
+    const other = await start(held, otherClock);
     stops.push(async () => release());
     await register(other, "c-1");
-    await one.forgetTenant("default", { despiteLegalObligations: true });
+    const { forgottenAt } = await one.forgetTenant("default", { despiteLegalObligations: true });
     read = new Promise((resolve) => {
       release = resolve;
     });
+    otherClock.set(new Date(otherClock.now().getTime() + 1_000));
+    const forgotten = { code: "TENANT_FORGOTTEN", forgottenAt };
     // Within TENANT_CHECK_INTERVAL_MS: the write runs into the fence, and the instance sets out to
     // settle the forgetting, reading the record it is held on.
-    await expect(register(other, "c-2")).rejects.toThrow(TenantForgottenError);
-    await expect(register(other, "c-3")).rejects.toThrow(TenantForgottenError);
-    await expect(other.exportPersonalData("c-1")).rejects.toThrow(TenantForgottenError);
+    await expect(register(other, "c-2")).rejects.toMatchObject(forgotten);
+    await expect(register(other, "c-3")).rejects.toMatchObject(forgotten);
+    await expect(other.exportPersonalData("c-1")).rejects.toMatchObject(forgotten);
+  });
+
+  it("names when the tenant was forgotten once another instance's forgetting is seen, though its key record cannot be read", async () => {
+    const adapter = memory();
+    const ledger = memory();
+    const tenantKeys = createMemoryTenantKeyStore();
+    const env = { BOUNDA_MASTER_KEY: randomKey() };
+    let unreadable = false;
+    const failing: TenantKeyStore = {
+      ...tenantKeys,
+      get: async (tenant) => {
+        if (unreadable) throw new Error("key store unreachable");
+        return tenantKeys.get(tenant);
+      },
+    };
+    const otherClock = createFixedClock();
+    const start = async (store: TenantKeyStore, clock = createFixedClock()): Promise<BoundaApp> => {
+      const app = await createApp({
+        registry,
+        config: {
+          storage: adapter,
+          runtime: {
+            personalData: {
+              keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
+              tenantKeys: defineTenantKeyStore(() => store),
+              forgetLedger: { store: ledger },
+            },
+          },
+        },
+        env,
+        clock,
+      });
+      stops.push(() => app.stop());
+      return app;
+    };
+    const one = await start(tenantKeys);
+    const other = await start(failing, otherClock);
+    await register(other, "c-1");
+    const { forgottenAt } = await one.forgetTenant("default", { despiteLegalObligations: true });
+    unreadable = true;
+    otherClock.advance(TENANT_CHECK_INTERVAL_MS);
+    const forgotten = { code: "TENANT_FORGOTTEN", forgottenAt };
+    await expect(other.exportPersonalData("c-1")).rejects.toMatchObject(forgotten);
+    await expect(register(other, "c-2")).rejects.toMatchObject(forgotten);
   });
 
   it("is seen by another instance's pass before it runs anything, though nothing it runs writes", async () => {

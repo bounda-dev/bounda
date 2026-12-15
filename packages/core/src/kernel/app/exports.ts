@@ -165,7 +165,7 @@ export const createExports: CreateExportsFunction = ({
         streamed,
         record,
         onError: (error) => {
-          if (error instanceof TenantForgottenError) onTenantForgotten();
+          if (error instanceof TenantForgottenError) onTenantForgotten(error);
         },
       });
     };
@@ -259,7 +259,7 @@ export const createExports: CreateExportsFunction = ({
         streamed,
         record,
         onError: (error) => {
-          if (error instanceof TenantForgottenError) onTenantForgotten();
+          if (error instanceof TenantForgottenError) onTenantForgotten(error);
         },
       });
     };
