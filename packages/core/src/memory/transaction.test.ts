@@ -495,7 +495,11 @@ const inTransactions = <Store extends object>(
     Object.keys(of(storage)).map((method) => [
       method,
       (...args: unknown[]) =>
-        storage.transact((tx) => Reflect.apply(Reflect.get(of(tx), method), undefined, args)),
+        storage.transact(async (tx): Promise<unknown> => {
+          const call: unknown = Reflect.get(of(tx), method);
+          if (typeof call !== "function") throw new TypeError(`${method} is no method`);
+          return Reflect.apply(call, undefined, args);
+        }),
     ]),
   ) as Store;
 
