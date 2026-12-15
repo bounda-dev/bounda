@@ -180,7 +180,13 @@ interface Passed {
 
 interface Behind {
   readonly name: string;
-  readonly reason: "redacted" | "sealed";
+  readonly reason: "restored" | "redacted" | "sealed";
+}
+
+interface Found {
+  readonly behind: Behind | null;
+  // Those not to pass yet.
+  readonly filling: ReadonlySet<string>;
 }
 
 interface Due {
@@ -220,26 +226,38 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
     return unpassed.length === 0 ? null : { count, readAt, readModels: unpassed };
   };
 
-  const passedAll = ({ count, readAt, readModels: done }: Due): void => {
-    for (const { name } of done) pass(name, count, readAt);
+  const passedAll = ({ count, readAt, readModels: done }: Due, filling: Found["filling"]): void => {
+    for (const { name } of done) if (!filling.has(name)) pass(name, count, readAt);
   };
 
-  // A table the projection has yet to start holds nothing.
-  const firstBehind = async (among: readonly ReadModelRuntime[]): Promise<Behind | null> => {
+  // A table the projection has yet to start holds nothing, but may be filling from what it read
+  // before the last settling: one that projects what was settled is not passed.
+  const firstBehind = async ({ count, readModels: among }: Due): Promise<Found> => {
     const settled = await settledTypes(checkpointStore, aggregates);
+    const filling = new Set<string>();
     for (const readModel of among) {
-      if (leftBehind({ readModel, settled, from: FILLED_FROM_START }) === null) continue;
       const { name } = readModel;
+      const projects = leftBehind({ readModel, settled, from: FILLED_FROM_START }) !== null;
       const checkpoints = readModel.storage.checkpointStore;
-      if ((await checkpoints.get(projectionSubscriberName(name))) === 0) continue;
+      if ((await checkpoints.get(projectionSubscriberName(name))) === 0) {
+        if (projects) filling.add(name);
+        continue;
+      }
       const from = {
         position: await checkpoints.get(redactedFromMark(name)),
         settled: await checkpoints.get(settledFromMark(name)),
       };
+      // Counted past the stream: the stream went back to a copy without it, and the settlings
+      // counted again from there would not reach it, so it counts as filled before any.
+      if (from.settled > count && from.settled > (await settledCount(checkpointStore))) {
+        await checkpoints.compareAndSet(settledFromMark(name), from.settled, 0);
+        return { behind: { name, reason: "restored" }, filling };
+      }
+      if (!projects) continue;
       const reason = leftBehind({ readModel, settled, from });
-      if (reason !== null) return { name, reason };
+      if (reason !== null) return { behind: { name, reason }, filling };
     }
-    return null;
+    return { behind: null, filling };
   };
 
   // `false` when another instance's rebuild took over, which this one carries on from where it
@@ -263,20 +281,21 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
         false,
       );
       if (pending === null) return;
-      let behind = await firstBehind(pending.readModels);
-      if (behind !== null && !slicing && (await slice(behind.name))) {
-        behind = await firstBehind(pending.readModels);
+      let found = await firstBehind(pending);
+      if (found.behind !== null && !slicing && (await slice(found.behind.name))) {
+        found = await firstBehind(pending);
       }
+      const { behind, filling } = found;
       if (behind !== null) throw new ReadModelRestoringError(behind.name, behind.reason);
-      passedAll(pending);
+      passedAll(pending, filling);
     },
     step: async () => {
       if (slicing) return;
       const pending = await due(readModels, true);
       if (pending === null) return;
-      const behind = await firstBehind(pending.readModels);
+      const { behind, filling } = await firstBehind(pending);
       if (behind === null) {
-        passedAll(pending);
+        passedAll(pending, filling);
         return;
       }
       // Each read of them finds them so until the rebuild is done.

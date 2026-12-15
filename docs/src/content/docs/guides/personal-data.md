@@ -642,10 +642,11 @@ read model is refused with [`READ_MODEL_RESTORING`](/reference/errors/#codes), s
 the instance whose worker sealed them at once, on any other that runs the worker from its next
 pass, and on one that runs none from its next read. A read runs a slice of the rebuild, as many
 events as the worker's, and the worker rebuilds it a few batches a pass; a rebuild under way that
-started before the values were sealed starts again from a fresh table. No other read model needs
-one: sealing changes how an event is stored, never what it reads as. A snapshot folded from fields
-in the clear is dropped with the batch that seals its stream, since it names nobody a `forget` would
-remove it for, and the next command folds the stream again.
+started before the values were sealed starts again from a fresh table, so a read model is served
+again once the backfill has sealed the last such value and the rebuild after it is done. No other
+read model needs one: sealing changes how an event is stored, never what it reads as. A snapshot
+folded from fields in the clear is dropped with the batch that seals its stream, since it names
+nobody a `forget` would remove it for, and the next command folds the stream again.
 
 What it cannot seal stays as it was, and the worker says so: a value in the clear in an event whose
 `person` field is empty, `personal data written before its marks names no person and stays in the

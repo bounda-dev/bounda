@@ -838,6 +838,34 @@ describe("rebuildReadModel", () => {
     await app.stop();
   });
 
+  it("starts again from a fresh shadow when the stream went back to a copy that counted fewer settlings than when the one it resumes started", async () => {
+    mode = "halved";
+    const { app, storage, entries, rows } = await setUp();
+    await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+    await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+    await app.runUntilIdle();
+    await recordSealedForGood({
+      checkpoints: storage.checkpointStore,
+      types: ["order.OrderPlaced"],
+    });
+    await app.rebuildReadModel("orderSummary", { maxEvents: 1 });
+    await storage.checkpointStore.remove("read-models:sealed-for-good:order.OrderPlaced");
+    await storage.checkpointStore.set("read-models:scrubs-settled", 0);
+
+    mode = "ok";
+    expect(await app.rebuildReadModel("orderSummary")).toMatchObject({ done: true });
+    expect(await rows()).toEqual([
+      { orderId: "o-1", total: 10 },
+      { orderId: "o-2", total: 20 },
+    ]);
+    expect(entries).toContainEqual({
+      level: "info",
+      message: "read model rebuild started again from a fresh shadow",
+      fields: { readModel: "orderSummary" },
+    });
+    await app.stop();
+  });
+
   it("starts again within the slice it was given, with what the app checked at its start", async () => {
     const { app, storage } = await pausedBeforeSettled();
     // As newer code that declares a category records it, which a start of this code refuses.

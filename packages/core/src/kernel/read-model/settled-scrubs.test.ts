@@ -10,6 +10,7 @@ import {
   createSettledScrubs,
   recordSealedForGood,
   recordSettled,
+  settledCount,
   settledTypes,
 } from "./settled-scrubs.ts";
 
@@ -88,16 +89,15 @@ interface GateArgs {
   readonly served?: () => number | null;
 }
 
-// A rebuild that takes the table's place at once, the stream standing at 1000 with as many
-// settlings counted.
+// A rebuild that takes the table's place at once, the stream standing at 1000.
 const done =
-  (readModels: readonly ReadModelRuntime[], rebuilt: string[]): Rebuild =>
+  (readModels: readonly ReadModelRuntime[], rebuilt: string[], stream: CheckpointStore): Rebuild =>
   async (name) => {
     rebuilt.push(name);
     const store = readModels.find((readModel) => readModel.name === name)?.storage
       .checkpointStore as CheckpointStore;
     await store.set(`read-model:redacted-from:${name}`, 1_000);
-    await store.set(`read-model:settled-from:${name}`, 1_000);
+    await store.set(`read-model:settled-from:${name}`, await settledCount(stream));
     return { events: 0, position: 1_000, done: true };
   };
 
@@ -122,7 +122,7 @@ const gate = ({ stream, readModels, aggregates = NO_AGGREGATES, rebuild, served 
     readModels,
     aggregates,
     serving: { servedSince: served ?? (() => null) },
-    rebuild: rebuild ?? done(readModels, rebuilt),
+    rebuild: rebuild ?? done(readModels, rebuilt, stream),
     maxEvents: 10,
     clock,
   });
@@ -291,7 +291,7 @@ describe("createSettledScrubs", () => {
       rebuild: async (name, options) => {
         calls.push(options);
         const next = results.shift();
-        return next === undefined ? done([lengths], rebuilt)(name, options) : next();
+        return next === undefined ? done([lengths], rebuilt, stream)(name, options) : next();
       },
     });
     for (let read = 0; read < 2; read += 1) {
@@ -320,7 +320,7 @@ describe("createSettledScrubs", () => {
       rebuild: async (name, options) => {
         calls.push(options);
         const next = results.shift();
-        return next === undefined ? done([lengths], rebuilt)(name, options) : next();
+        return next === undefined ? done([lengths], rebuilt, stream)(name, options) : next();
       },
     });
     for (let step = 0; step < 3; step += 1) await settled.step();
@@ -348,7 +348,7 @@ describe("createSettledScrubs", () => {
       rebuild: async (name, options) => {
         calls.push(options);
         await held;
-        return done([lengths], rebuilt)(name, options);
+        return done([lengths], rebuilt, stream)(name, options);
       },
     });
     // A step that started as the read did finds the read's slice under way once it would slice.
@@ -377,7 +377,7 @@ describe("createSettledScrubs", () => {
       rebuild: async (name, options) => {
         sliced.push(options);
         await paused;
-        return done([lengths], rebuilt)(name, options);
+        return done([lengths], rebuilt, stream)(name, options);
       },
     });
     const stepping = next.settled.step();
@@ -414,7 +414,7 @@ describe("createSettledScrubs", () => {
       readModels: [lengths],
       rebuild: async (name, options) => {
         if (failing) throw new Error("projection failed");
-        return done([lengths], rebuilt)(name, options);
+        return done([lengths], rebuilt, stream)(name, options);
       },
     });
     await expect(settled.pass(["lengths"])).rejects.toThrow("projection failed");
@@ -439,7 +439,7 @@ describe("createSettledScrubs", () => {
       served: () => START.getTime(),
       rebuild: async (name, options) => {
         const next = results.shift();
-        return next === undefined ? done([lengths], rebuilt)(name, options) : next();
+        return next === undefined ? done([lengths], rebuilt, stream)(name, options) : next();
       },
     });
     await settled.pass(["lengths"]);
@@ -494,5 +494,40 @@ describe("createSettledScrubs", () => {
     settled.restored();
     await settled.pass(["lengths"]);
     expect(rebuilt).toEqual(["lengths", "lengths"]);
+  });
+
+  it("passes no table yet to fill that projects what was settled, which may be filling from what it read before", async () => {
+    const stream = await checkpoints();
+    const lengths = readModel("lengths", stream, ["customer.AddressSet"]);
+    const { settled, rebuilt } = gate({ stream, readModels: [lengths] });
+    await recordSealedForGood({ checkpoints: stream, types: ["customer.AddressSet"] });
+    await settled.pass(["lengths"]);
+    expect(rebuilt).toEqual([]);
+
+    // Its first batch, read before the seal, commits.
+    await set(stream, { "projection:lengths": 5, "read-model:settled-from:lengths": 0 });
+    await settled.pass(["lengths"]);
+    expect(rebuilt).toEqual(["lengths"]);
+  });
+
+  it("rebuilds a table that counted more settlings than the stream, as once the stream went back to a copy, whatever is settled after", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:lengths": 5, "read-model:settled-from:lengths": 2 });
+    const lengths = readModel("lengths", stream, ["customer.AddressSet"]);
+    const { settled } = gate({
+      stream,
+      readModels: [lengths],
+      rebuild: async () => ({ events: 1, position: 1, done: false }),
+    });
+    await expect(settled.pass(["lengths"])).rejects.toThrow(
+      new ReadModelRestoringError("lengths", "restored"),
+    );
+
+    // The settlings counted again from the copy reach the count the table held.
+    await recordSealedForGood({ checkpoints: stream, types: ["customer.AddressSet"] });
+    await recordSealedForGood({ checkpoints: stream, types: ["customer.AddressSet"] });
+    await expect(settled.pass(["lengths"])).rejects.toThrow(
+      new ReadModelRestoringError("lengths", "sealed"),
+    );
   });
 });

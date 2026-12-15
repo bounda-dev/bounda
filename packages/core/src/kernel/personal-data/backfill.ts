@@ -169,8 +169,8 @@ export interface CreatePersonalDataBackfillArgs {
   // one this code has yet to read is not written past. Without it, the walk leaves only the events
   // `heldBackPositions` names.
   readonly settle?: (after: number) => Promise<boolean>;
-  // Told once a batch sealed values for good, which the read models that projected them in the
-  // clear are rebuilt for: this instance's reads of them wait for it at once.
+  // Told once a transaction sealed values for good, which the read models that projected them in
+  // the clear are rebuilt for: this instance's reads of them wait for it at once.
   readonly sealedForGood?: () => void;
 }
 
@@ -338,6 +338,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     marks: answerMarks,
     logger,
     recordsActivity,
+    ...(sealedForGood === undefined ? {} : { sealedForGood }),
   });
 
   // Pages by offset, renewing the lease before each page and stopping, `null`, once another
@@ -601,7 +602,6 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         );
       },
     });
-    if (sealed.discarded > 0) sealedForGood?.();
     const unread = [...sealed.unread].sort((a, b) => a.event.position - b.event.position);
     const newer = unread.find(({ error }) => metNewerCode(error));
     const asStored = unread.filter(({ error }) => !metNewerCode(error));

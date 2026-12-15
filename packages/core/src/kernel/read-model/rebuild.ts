@@ -411,8 +411,9 @@ const checkedTypes = async (
   return stored;
 };
 
-// A shadow that started before a redaction of a type it projects whose scrub was settled, or before
-// the backfill sealed for good what an event of such a type held.
+// A shadow that started before a redaction of a type it projects whose scrub was settled, before
+// the backfill sealed for good what an event of such a type held, or before the stream went back to
+// a copy that counted fewer settlings, from which those counted again would not reach it.
 class StaleShadow extends Error {}
 
 export interface RebuildReadModelWithFunction {
@@ -545,6 +546,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       const stale = async (): Promise<void> => {
         const settled = await settledTypes(storage.checkpointStore, aggregates);
         if (leftBehind({ readModel, settled, from }) !== null) throw new StaleShadow();
+        if (from.settled > (await settledCount(storage.checkpointStore))) throw new StaleShadow();
       };
       await stale();
       for (;;) {
