@@ -87,34 +87,42 @@ describe("memory adapter", () => {
     const store = createMemoryEventStore({ onAppend: (position) => positions.push(position) });
     const order = { aggregateType: "order", aggregateId: "1" };
     // Without checks, a store checks nobody an append names.
-    const results = await store.appendAll([
-      {
-        ...order,
-        expectedVersion: 0,
-        events: [pendingEvent({ aggregateId: "1", version: 1 })],
-        persons: [{ person: "c-1", fingerprint: "a key nobody holds" }],
-        touches: ["c-1"],
-      },
-      { ...order, expectedVersion: 1, events: [] },
-      {
-        ...order,
-        expectedVersion: 1,
-        events: [pendingEvent({ aggregateId: "1", version: 2, type: "OrderPaid" })],
-      },
-    ]);
+    const results = await store.commit({
+      batches: [
+        {
+          ...order,
+          expectedVersion: 0,
+          events: [pendingEvent({ aggregateId: "1", version: 1 })],
+          persons: [{ person: "c-1", fingerprint: "a key nobody holds" }],
+          touches: ["c-1"],
+        },
+        { ...order, expectedVersion: 1, events: [] },
+        {
+          ...order,
+          expectedVersion: 1,
+          events: [pendingEvent({ aggregateId: "1", version: 2, type: "OrderPaid" })],
+        },
+      ],
+    });
     expect(results.map((result) => result.version)).toEqual([1, 1, 2]);
     expect((await store.load(order)).events.map((event) => event.position)).toEqual([1, 2]);
     expect(positions).toEqual([2]);
 
     await expect(
-      store.appendAll([
-        {
-          ...order,
-          expectedVersion: 2,
-          events: [pendingEvent({ aggregateId: "1", version: 3, type: "OrderArchived" })],
-        },
-        { ...order, expectedVersion: 2, events: [pendingEvent({ aggregateId: "1", version: 3 })] },
-      ]),
+      store.commit({
+        batches: [
+          {
+            ...order,
+            expectedVersion: 2,
+            events: [pendingEvent({ aggregateId: "1", version: 3, type: "OrderArchived" })],
+          },
+          {
+            ...order,
+            expectedVersion: 2,
+            events: [pendingEvent({ aggregateId: "1", version: 3 })],
+          },
+        ],
+      }),
     ).rejects.toMatchObject({ streamId: "order:1", expectedVersion: 2, actualVersion: 3 });
     expect((await store.load(order)).version).toBe(2);
     expect(positions).toEqual([2]);
@@ -124,24 +132,78 @@ describe("memory adapter", () => {
     const positions: number[] = [];
     const store = createMemoryEventStore({ onAppend: (position) => positions.push(position) });
     await expect(
-      store.appendAll([
+      store.commit({
+        batches: [
+          {
+            aggregateType: "order",
+            aggregateId: "1",
+            expectedVersion: 0,
+            events: [pendingEvent({ aggregateId: "1", version: 1 })],
+          },
+          {
+            aggregateType: "order",
+            aggregateId: "2",
+            expectedVersion: 0,
+            events: [pendingEvent({ aggregateId: "2", version: 1, payload: { total: 1n } })],
+          },
+        ],
+      }),
+    ).rejects.toThrow(TypeError);
+    expect(await store.lastPosition()).toBe(0);
+    expect((await store.load({ aggregateType: "order", aggregateId: "1" })).version).toBe(0);
+    expect(positions).toEqual([]);
+  });
+
+  it("commits nothing and notifies nobody when JSON refuses a payload it reseals after its batches", async () => {
+    const positions: number[] = [];
+    const store = createMemoryEventStore({ onAppend: (position) => positions.push(position) });
+    const placed = (aggregateId: string) => ({
+      aggregateType: "order",
+      aggregateId,
+      expectedVersion: 0,
+      events: [pendingEvent({ aggregateId, version: 1 })],
+    });
+    await store.append(placed("1"));
+    await expect(
+      store.commit({
+        batches: [placed("2")],
+        reseals: [
+          { position: 2, payload: { total: 2 }, person: null },
+          { position: 1, payload: { total: 1n }, person: null },
+        ],
+        lineages: [
+          { names: [{ kind: "k", scope: "s", name: "n", identity: "n", role: "current" }] },
+        ],
+      }),
+    ).rejects.toThrow(TypeError);
+    expect(store.rows()).toHaveLength(1);
+    expect(store.lineageRows()).toEqual([]);
+    expect(positions).toEqual([1]);
+    await store.append(placed("3"));
+    expect(store.rows()).toMatchObject([
+      { aggregateId: "1", position: 1 },
+      { aggregateId: "3", position: 2 },
+    ]);
+    expect((await store.load({ aggregateType: "order", aggregateId: "2" })).version).toBe(0);
+  });
+
+  it("notifies of a commit once what it reseals after its batches is written too", async () => {
+    const payloads: unknown[] = [];
+    const store = createMemoryEventStore({
+      onAppend: () => payloads.push(store.rows().map((row) => Reflect.get(row, "payload"))),
+    });
+    await store.commit({
+      batches: [
         {
           aggregateType: "order",
           aggregateId: "1",
           expectedVersion: 0,
           events: [pendingEvent({ aggregateId: "1", version: 1 })],
         },
-        {
-          aggregateType: "order",
-          aggregateId: "2",
-          expectedVersion: 0,
-          events: [pendingEvent({ aggregateId: "2", version: 1, payload: { total: 1n } })],
-        },
-      ]),
-    ).rejects.toThrow(TypeError);
-    expect(await store.lastPosition()).toBe(0);
-    expect((await store.load({ aggregateType: "order", aggregateId: "1" })).version).toBe(0);
-    expect(positions).toEqual([]);
+      ],
+      reseals: [{ position: 1, payload: { total: 9 }, person: null }],
+    });
+    expect(payloads).toEqual([['{"total":9}']]);
   });
 
   it("says which payload has no JSON", async () => {
