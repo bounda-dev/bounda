@@ -2111,6 +2111,42 @@ describe("an event handled while a deadline writes to its instance", () => {
     });
   };
 
+  // Fails the instance on its deadline while the handler runs; from then on, every read of the
+  // instance is stale by the time it commits. Resolves to what puts the store back.
+  const failThenMoveOnEveryRead = (context: Context): (() => void) => {
+    const { eventStore } = context.harness.storage;
+    const load = eventStore.load;
+    let moving = false;
+    eventStore.load = async (args) => {
+      const loaded = await load(args);
+      if (moving && args.aggregateType === stream.aggregateType) {
+        const [started] = loaded.events;
+        if (started === undefined) throw new Error("not started");
+        await eventStore.append({
+          ...stream,
+          expectedVersion: loaded.events.length,
+          events: [
+            {
+              ...started,
+              id: `touch-${loaded.events.length}`,
+              version: loaded.events.length + 1,
+              type: "ProcessTouched",
+              payload: {},
+            },
+          ],
+        });
+      }
+      return loaded;
+    };
+    whileHandling = async () => {
+      await failDeadline(context)();
+      moving = true;
+    };
+    return () => {
+      eventStore.load = load;
+    };
+  };
+
   it("runs again on the instance as it now is, without spending an attempt", async () => {
     const context = await setUp();
     const { harness, settle, types } = context;
@@ -2171,45 +2207,38 @@ describe("an event handled while a deadline writes to its instance", () => {
     await harness.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId: "o-1", total: 10 } });
     await settle();
     harness.clock.advance(DAY);
-    // Once the deadline failed the instance, every read of it is stale by the time it commits.
-    const load = harness.storage.eventStore.load;
-    let moving = false;
-    harness.storage.eventStore.load = async (args) => {
-      const loaded = await load(args);
-      if (moving && args.aggregateType === stream.aggregateType) {
-        const [started] = loaded.events;
-        if (started === undefined) throw new Error("not started");
-        await harness.storage.eventStore.append({
-          ...stream,
-          expectedVersion: loaded.events.length,
-          events: [
-            {
-              ...started,
-              id: `touch-${loaded.events.length}`,
-              version: loaded.events.length + 1,
-              type: "ProcessTouched",
-              payload: {},
-            },
-          ],
-        });
-      }
-      return loaded;
-    };
-    whileHandling = async () => {
-      await failDeadline(context)();
-      moving = true;
-    };
+    const restore = failThenMoveOnEveryRead(context);
 
     await context.pay();
     await harness.dispatcher.runUntilIdle();
-    moving = false;
-    harness.storage.eventStore.load = load;
+    restore();
 
     const paid = await firstPayment(context);
     expect(await types()).not.toContain(PROCESS_EVENTS.eventParked);
     expect(
       await harness.storage.inboxLedger.get({ handler: "order.tally", eventId: paid.id }),
     ).toMatchObject({ status: "failed", attempts: 1 });
+    expect(logs.filter((entry) => entry.message.includes("parked"))).toEqual([]);
+  });
+
+  it("says nothing of a park when the races allowed run out and the event is given up", async () => {
+    const context = await setUp({ concurrencyRetries: 1 });
+    const { harness, settle, types, logs } = context;
+    await harness.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId: "o-1", total: 10 } });
+    await settle();
+    harness.clock.advance(DAY);
+    const restore = failThenMoveOnEveryRead(context);
+
+    await context.pay();
+    await harness.dispatcher.runUntilIdle();
+    restore();
+
+    const paid = await firstPayment(context);
+    expect(await types()).not.toContain(PROCESS_EVENTS.eventParked);
+    expect(await harness.storage.deadLetterStore.list()).toContainEqual(
+      expect.objectContaining({ eventId: paid.id, errorType: "retriable_exhausted" }),
+    );
+    expect(logs).toContainEqual(expect.objectContaining({ message: "process dead-lettered" }));
     expect(logs.filter((entry) => entry.message.includes("parked"))).toEqual([]);
   });
 
