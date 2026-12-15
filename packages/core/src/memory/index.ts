@@ -9,8 +9,13 @@ import type {
 } from "../adapter/adapter.ts";
 import { type DataLocationOptions, placementOf } from "../adapter/adapter-definition.ts";
 import { rebuildFencing } from "../adapter/rebuild-fencing.ts";
+import { sqliteDialect } from "../adapter/sql/dialect.ts";
 import { DEFAULT_TABLE_PREFIX, tableNameFor } from "../adapter/sql/identifiers.ts";
-import { rebuildTablesFor } from "../adapter/sql/read-model-schema.ts";
+import {
+  columnsOf,
+  evolveTableStatements,
+  rebuildTablesFor,
+} from "../adapter/sql/read-model-schema.ts";
 import type { CheckpointStore } from "../adapter/storage/checkpoint-store.ts";
 import type { ResealedEvent } from "../adapter/storage/event-store.ts";
 import { type InspectedTable, opaqueColumnsOf } from "../adapter/storage/inspection.ts";
@@ -24,6 +29,7 @@ import {
 } from "../adapter/storage/restricted-persons.ts";
 import type { Table } from "../adapter/storage/table.ts";
 import { RebuildSupersededError } from "../contracts/errors.ts";
+import type { Logger } from "../contracts/logger.ts";
 import { createEphemeralKeys } from "../kernel/personal-data/ephemeral-keys.ts";
 import type { FieldsRecord } from "../modules/view.ts";
 import { createMemoryCheckpointStore } from "./checkpoint-store.ts";
@@ -180,9 +186,23 @@ export const memory: MemoryFunction = (options = {}) => {
     };
   };
 
-  const live = (name: string, fields: FieldsRecord): LiveTable => {
+  // Brings a live table to `fields` as the SQLite adapter does, refusing what needs a rebuild.
+  const live = (name: string, fields: FieldsRecord, logger: Logger): LiveTable => {
     const existing = tables.get(name);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      const table = tableNameFor({ prefix: DEFAULT_TABLE_PREFIX, readModel: name });
+      const changes = evolveTableStatements({
+        readModel: name,
+        table,
+        columns: columnsOf({ readModel: name, fields, dialect: sqliteDialect }),
+        existing: existing.current.columns,
+      });
+      if (changes.length > 0) {
+        existing.current = createMemoryTable({ name, fields, from: existing.current });
+        logger.info("read model table evolved", { readModel: name, table, added: changes.length });
+      }
+      return existing;
+    }
     const created: LiveTable = { current: createMemoryTable({ name, fields }) };
     tables.set(name, created);
     return created;
@@ -394,8 +414,9 @@ export const memory: MemoryFunction = (options = {}) => {
     createReadModel: async <Row extends object>({
       name,
       fields,
+      logger,
     }: CreateReadModelArgs): Promise<ReadModelStorage<Row>> => {
-      const target = live(name, fields);
+      const target = live(name, fields, logger);
       const table = through<Row>(target);
       const client = createMemoryReadClient({ name, table });
       const guarded = fence.guard(table, FENCED_WRITES.table);

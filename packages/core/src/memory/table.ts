@@ -15,6 +15,9 @@ import type { FieldsRecord } from "../modules/view.ts";
 export interface CreateMemoryTableArgs {
   readonly name: string;
   readonly fields: FieldsRecord;
+  // The table whose rows it takes over, as `ALTER TABLE` keeps them: a column keeps whether it
+  // allows null, a new one allows it.
+  readonly from?: Pick<MemoryTable<object>, "columns" | "rows">;
 }
 
 export interface MemoryTable<Row> extends Table<Row> {
@@ -28,6 +31,7 @@ export interface MemoryTable<Row> extends Table<Row> {
    * The field of its primary key.
    */
   readonly key: string;
+  readonly columns: readonly ColumnDefinition[];
   /**
    * The table, its reads leaving out the rows `keep` refuses before a page is cut or counted, as a
    * condition in SQL would; its writes are the table's.
@@ -66,8 +70,12 @@ const RANGES: Readonly<Record<RangeOperator, (order: number) => boolean>> = {
 export const createMemoryTable: CreateMemoryTableFunction = <Row extends object>({
   name,
   fields,
+  from,
 }: CreateMemoryTableArgs): MemoryTable<Row> => {
-  const columns = columnsOf({ readModel: name, fields, dialect: sqliteDialect });
+  const kept = new Map(from?.columns.map((column) => [column.name, column]));
+  const columns = columnsOf({ readModel: name, fields, dialect: sqliteDialect }).map((column) =>
+    from === undefined ? column : { ...column, nullable: kept.get(column.name)?.nullable ?? true },
+  );
   const primaryKey = columns.find((column) => column.primaryKey) as ColumnDefinition;
   const rows = new Map<unknown, Stored>();
 
@@ -137,6 +145,16 @@ export const createMemoryTable: CreateMemoryTableFunction = <Row extends object>
     checkUnique(key, stored, rows);
     rows.set(key, stored);
   };
+  for (const stored of from?.rows() ?? []) {
+    write(
+      Object.fromEntries(
+        columns.map((column) => {
+          const old = kept.get(column.name);
+          return [column.field, old === undefined ? null : stored[old.field]];
+        }),
+      ),
+    );
+  }
 
   const select = (
     args: FindManyArgs<Row> = {},
@@ -219,6 +237,7 @@ export const createMemoryTable: CreateMemoryTableFunction = <Row extends object>
         .slice(0, limit)
         .map(decode),
     key: primaryKey.field,
+    columns,
     snapshot: () => {
       const saved = new Map(rows);
       return () => {
