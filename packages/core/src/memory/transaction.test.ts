@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { StorageTransaction } from "../adapter/adapter.ts";
+import type { Storage, StorageTransaction } from "../adapter/adapter.ts";
 import { ForgottenSinceLoadError } from "../adapter/storage/append-checks.ts";
 import {
   pendingEvent,
+  testAnswer,
   testCommand,
   testContext,
   testDeadLetter,
   testKeyedPerson,
   testPersonalKey,
 } from "../adapter/testing/fixtures.ts";
+import { personStoreContract } from "../adapter/testing/person-store.contract.ts";
+import { personalKeyStoreContract } from "../adapter/testing/personal-key-store.contract.ts";
 import { ScheduledClaimLostError } from "../contracts/errors.ts";
 import { createMemoryCheckpointStore } from "./checkpoint-store.ts";
 import { memory } from "./index.ts";
@@ -78,6 +81,53 @@ describe("createMemoryStorageTransaction", () => {
     expect(await stores.eventStore.lastPosition()).toBe(0);
   });
 
+  it("leaves out of the check the keys it removed or retained and the persons it restricted after its appends", async () => {
+    const stores = await storage();
+    await stores.personalKeys.add("c-1", "default", testPersonalKey("one"));
+    await stores.personalKeys.add("c-2", "default", testPersonalKey("two"));
+    await stores.personalKeys.add("c-3", "default", testPersonalKey("three"));
+    await stores.transact(async (tx) => {
+      await tx.eventStore.append({
+        aggregateType: "order",
+        aggregateId: "1",
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId: "1", version: 1 })],
+        persons: [testKeyedPerson("c-3", "three")],
+        seals: [testKeyedPerson("c-1", "one"), testKeyedPerson("c-2", "two")],
+      });
+      await tx.personalKeys.remove("c-1", "f-one");
+      await tx.persons.restrict("c-2", {
+        ground: "accuracy-contested",
+        categories: null,
+        since: at(2),
+        by: "r-1",
+      });
+      await tx.personalKeys.retain("c-3", "f-three", {
+        since: at(2).toISOString(),
+        lastActiveAt: at(1).toISOString(),
+      });
+    });
+    expect(await stores.eventStore.lastPosition()).toBe(1);
+  });
+
+  it("checks at commit a key it sealed under that someone removed since", async () => {
+    const stores = await storage();
+    await stores.personalKeys.add("c-1", "default", testPersonalKey("one"));
+    await expect(
+      stores.transact(async (tx) => {
+        await tx.eventStore.append({
+          aggregateType: "order",
+          aggregateId: "1",
+          expectedVersion: 0,
+          events: [pendingEvent({ aggregateId: "1", version: 1 })],
+          seals: [testKeyedPerson("c-1", "one")],
+        });
+        await stores.personalKeys.remove("c-1", "f-one");
+      }),
+    ).rejects.toBeInstanceOf(ForgottenSinceLoadError);
+    expect(await stores.eventStore.lastPosition()).toBe(0);
+  });
+
   it("puts back the keys it retained or touched when it fails", async () => {
     const stores = await storage();
     const day = (n: number) => at(n).toISOString();
@@ -93,6 +143,61 @@ describe("createMemoryStorageTransaction", () => {
       }),
     ).rejects.toBeInstanceOf(ScheduledClaimLostError);
     expect(await stores.personalKeys.list("c-1")).toEqual(before);
+  });
+
+  it("keeps a later touch someone made while its own was writing the keys", async () => {
+    const stores = await storage();
+    const day = (n: number) => at(n).toISOString();
+    await stores.personalKeys.add("c-1", "default", testPersonalKey("one"));
+    const live = stores.personalKeys.touch;
+    stores.personalKeys.touch = async (person, lastActiveAt) => {
+      const touched = live(person, lastActiveAt);
+      if (lastActiveAt === day(2)) queueMicrotask(() => void live(person, day(9)));
+      return touched;
+    };
+    await expect(
+      stores.transact(async (tx) => {
+        await tx.personalKeys.touch("c-1", day(2));
+        await refused(tx);
+      }),
+    ).rejects.toBeInstanceOf(ScheduledClaimLostError);
+    expect(await stores.personalKeys.list("c-1")).toMatchObject([{ lastActiveAt: day(9) }]);
+  });
+
+  it("puts back a record it erased into another key, and the record it left, when it fails", async () => {
+    const stores = await storage();
+    const now = at(0);
+    const record = { key: "k", answer: testAnswer("1"), expiresAt: at(60).toISOString() };
+    await stores.idempotencyStore.put({ ...record, persons: [], now });
+    await expect(
+      stores.transact(async (tx) => {
+        await tx.idempotencyStore.erase({ key: "k", filed: "filed", now });
+        await refused(tx);
+      }),
+    ).rejects.toBeInstanceOf(ScheduledClaimLostError);
+    expect(await stores.idempotencyStore.list({ now })).toEqual([{ ...record, persons: [] }]);
+  });
+
+  it("keeps an erase someone made while its forget was erasing the records", async () => {
+    const stores = await storage();
+    const now = at(0);
+    const persons = [testKeyedPerson("c-1", "one")];
+    await stores.personalKeys.add("c-1", "default", testPersonalKey("one"));
+    const record = { key: "k", answer: testAnswer("1"), expiresAt: at(60).toISOString() };
+    await stores.idempotencyStore.put({ ...record, persons, now });
+    const live = stores.idempotencyStore.forget;
+    stores.idempotencyStore.forget = async (person, keep) => {
+      const forgotten = live(person, keep);
+      queueMicrotask(() => void stores.idempotencyStore.erase({ key: "k", now }));
+      return forgotten;
+    };
+    await expect(
+      stores.transact(async (tx) => {
+        await tx.idempotencyStore.forget("c-1");
+        await refused(tx);
+      }),
+    ).rejects.toBeInstanceOf(ScheduledClaimLostError);
+    expect(await stores.idempotencyStore.list({ now })).toMatchObject([{ key: "k", answer: null }]);
   });
 
   it("puts back every entry it changed, newest first, when a later write fails", async () => {
@@ -244,6 +349,28 @@ describe("createMemoryStorageTransaction", () => {
     });
   });
 
+  it("leaves a person's row someone created after a write of its own that left none", async () => {
+    const stores = await storage();
+    const day = (n: number) => at(n).toISOString();
+    await expect(
+      stores.transact(async (tx) => {
+        expect(
+          await tx.persons.unrestrict("c-1", [
+            { ground: "legal-claims", category: null, by: "r-1" },
+          ]),
+        ).toEqual([]);
+        await stores.persons.record({
+          person: "c-1",
+          position: 1,
+          lastActiveAt: day(1),
+          forgottenAt: null,
+        });
+        await refused(tx);
+      }),
+    ).rejects.toBeInstanceOf(ScheduledClaimLostError);
+    expect(await stores.persons.get("c-1")).toMatchObject({ position: 1, lastActiveAt: day(1) });
+  });
+
   it("leaves an entry alone that someone changed after its write", async () => {
     const stores = await storage();
     const live = stores.scheduler.schedule;
@@ -356,6 +483,31 @@ describe("createMemoryStorageTransaction", () => {
     const outcomes = await Promise.allSettled([failing(1), failing(2)]);
     expect(outcomes.map((outcome) => outcome.status)).toEqual(["rejected", "rejected"]);
     expect(await stores.scheduler.list()).toEqual([]);
+  });
+});
+
+// Each call in a transaction of its own, through the store the transaction hands out.
+const inTransactions = <Store extends object>(
+  storage: Storage,
+  of: (stores: Storage | StorageTransaction) => Store,
+): Store =>
+  Object.fromEntries(
+    Object.keys(of(storage)).map((method) => [
+      method,
+      (...args: unknown[]) =>
+        storage.transact((tx) => Reflect.apply(Reflect.get(of(tx), method), undefined, args)),
+    ]),
+  ) as Store;
+
+describe("the stores a memory transaction hands out", () => {
+  personalKeyStoreContract({
+    create: async () => {
+      const storage = await memory().createStorage();
+      return { ...storage, personalKeys: inTransactions(storage, (tx) => tx.personalKeys) };
+    },
+  });
+  personStoreContract({
+    create: async () => inTransactions(await memory().createStorage(), (tx) => tx.persons),
   });
 });
 
