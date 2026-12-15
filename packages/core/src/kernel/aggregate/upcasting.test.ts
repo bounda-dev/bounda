@@ -15,6 +15,7 @@ import {
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { UpcastContext, Upcasts } from "../../modules/upcast.ts";
+import { fieldBuilder } from "../../modules/view.ts";
 import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
@@ -1309,7 +1310,7 @@ describe("an app over events stored with an older shape", () => {
     const table = (
       await adapter.createReadModel<{ orderId: string; amount: number }>({
         name: "totals",
-        fields: {},
+        fields: { orderId: fieldBuilder.string().primaryKey(), amount: fieldBuilder.number() },
         logger: silentLogger,
       })
     ).table;

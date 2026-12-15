@@ -673,6 +673,55 @@ describe("memory adapter", () => {
     ]);
   });
 
+  it("changes a live table's columns only once the transactions under way on it have ended", async () => {
+    const adapter = memory();
+    const logs: unknown[] = [];
+    const open = (fields: FieldsRecord) =>
+      adapter.createReadModel<{ id: string; name?: string }>({
+        name: "people",
+        fields,
+        logger: { ...silentLogger, info: (message, data) => logs.push([message, data]) },
+      });
+    const plain = { id: f.string().primaryKey() };
+    const model = await open(plain);
+    let written = (): void => {};
+    let fail = (): void => {};
+    const wrote = new Promise<void>((resolve) => {
+      written = resolve;
+    });
+    const failing = model.transact({
+      subscriber: "projection:people",
+      wait: true,
+      work: async ({ table }) => {
+        await table.insert({ id: "1" });
+        written();
+        await new Promise<void>((resolve) => {
+          fail = resolve;
+        });
+        throw new Error("projection failed");
+      },
+    });
+    await wrote;
+    await open(plain);
+    const named = { ...plain, name: f.string().optional() };
+    let opened = 0;
+    const opening = [open(named), open(named)].map((next) =>
+      next.then((evolved) => {
+        opened += 1;
+        return evolved;
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(opened).toBe(0);
+    fail();
+    await expect(failing).rejects.toThrow("projection failed");
+    const [evolved] = await Promise.all(opening);
+    expect(await evolved?.table.count()).toBe(0);
+    expect(logs).toEqual([
+      ["read model table evolved", { readModel: "people", table: "bounda_rm_people", added: 1 }],
+    ]);
+  });
+
   it("refuses SQL through its read client and points at table instead", async () => {
     const model = await memory().createReadModel({
       name: "order-summary",

@@ -15,7 +15,7 @@ import { orderAggregateEntry } from "../kernel/test-support.ts";
 import { memory } from "../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../memory/tenant-key-store.ts";
 import type { Registry } from "../modules/registry.ts";
-import type { FieldsArgs } from "../modules/view.ts";
+import { type FieldsArgs, fieldBuilder } from "../modules/view.ts";
 import { createTestApp } from "./index.ts";
 import { stamped } from "./stamped.ts";
 
@@ -78,7 +78,11 @@ const appWith = (seen: Seen[]): Registry => {
 
 const rowsOf = async (adapter: ReturnType<typeof memory>): Promise<readonly OrderRow[]> =>
   (
-    await adapter.createReadModel<OrderRow>({ name: "orders", fields: {}, logger: silentLogger })
+    await adapter.createReadModel<OrderRow>({
+      name: "orders",
+      fields: { orderId: fieldBuilder.string().primaryKey(), total: fieldBuilder.number() },
+      logger: silentLogger,
+    })
   ).table.findMany({ orderBy: { field: "orderId", direction: "asc" } });
 
 describe("createTestApp events", () => {

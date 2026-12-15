@@ -8,7 +8,7 @@ import type { StoredEvent } from "../contracts/event.ts";
 import { silentLogger } from "../contracts/logger.ts";
 import { memory } from "../memory/index.ts";
 import type { Registry } from "../modules/registry.ts";
-import type { FieldsArgs } from "../modules/view.ts";
+import { type FieldsArgs, fieldBuilder } from "../modules/view.ts";
 import { createTestApp } from "../testing/index.ts";
 import { stamped } from "../testing/stamped.ts";
 import type { SubscriberLag } from "./dispatch/dispatcher.ts";
@@ -133,7 +133,11 @@ const config = {
 
 const rowsOf = async (adapter: ReturnType<typeof memory>): Promise<readonly OrderRow[]> =>
   (
-    await adapter.createReadModel<OrderRow>({ name: "orders", fields: {}, logger: silentLogger })
+    await adapter.createReadModel<OrderRow>({
+      name: "orders",
+      fields: { orderId: fieldBuilder.string().primaryKey(), status: fieldBuilder.string() },
+      logger: silentLogger,
+    })
   ).table.findMany({ orderBy: { field: "orderId", direction: "asc" } });
 
 // An app running this code, and an event newer code wrote after it started.

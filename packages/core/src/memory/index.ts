@@ -74,7 +74,16 @@ export interface MemoryFunction {
 
 interface LiveTable {
   current: MemoryTable<Record<string, unknown>>;
+  // Transactions under way on `current`, which a change of its columns waits for, as SQL's does.
+  writing: number;
+  idle: (() => void)[];
 }
+
+const liveTable = (current: MemoryTable<Record<string, unknown>>): LiveTable => ({
+  current,
+  writing: 0,
+  idle: [],
+});
 
 const readModelTable = (
   name: string,
@@ -186,26 +195,48 @@ export const memory: MemoryFunction = (options = {}) => {
     };
   };
 
+  const writing = async <T>(target: LiveTable, work: () => Promise<T>): Promise<T> => {
+    target.writing += 1;
+    try {
+      return await work();
+    } finally {
+      target.writing -= 1;
+      if (target.writing === 0) {
+        const idle = target.idle;
+        target.idle = [];
+        for (const resume of idle) resume();
+      }
+    }
+  };
+
   // Brings a live table to `fields` as the SQLite adapter does, refusing what needs a rebuild.
-  const live = (name: string, fields: FieldsRecord, logger: Logger): LiveTable => {
+  const live = async (name: string, fields: FieldsRecord, logger: Logger): Promise<LiveTable> => {
     const existing = tables.get(name);
-    if (existing !== undefined) {
-      const table = tableNameFor({ prefix: DEFAULT_TABLE_PREFIX, readModel: name });
-      const changes = evolveTableStatements({
+    if (existing === undefined) {
+      const created = liveTable(createMemoryTable({ name, fields }));
+      tables.set(name, created);
+      return created;
+    }
+    const table = tableNameFor({ prefix: DEFAULT_TABLE_PREFIX, readModel: name });
+    const columns = columnsOf({ readModel: name, fields, dialect: sqliteDialect });
+    const changes = (): readonly string[] =>
+      evolveTableStatements({
         readModel: name,
         table,
-        columns: columnsOf({ readModel: name, fields, dialect: sqliteDialect }),
+        columns,
         existing: existing.current.columns,
       });
-      if (changes.length > 0) {
-        existing.current = createMemoryTable({ name, fields, from: existing.current });
-        logger.info("read model table evolved", { readModel: name, table, added: changes.length });
-      }
-      return existing;
+    if (changes().length === 0) return existing;
+    while (existing.writing > 0) {
+      await new Promise<void>((resume) => existing.idle.push(resume));
     }
-    const created: LiveTable = { current: createMemoryTable({ name, fields }) };
-    tables.set(name, created);
-    return created;
+    // Read again: the table may have changed while the transactions ran.
+    const added = changes().length;
+    if (added > 0) {
+      existing.current = createMemoryTable({ name, fields, from: existing.current });
+      logger.info("read model table evolved", { readModel: name, table, added });
+    }
+    return existing;
   };
 
   return {
@@ -416,7 +447,7 @@ export const memory: MemoryFunction = (options = {}) => {
       fields,
       logger,
     }: CreateReadModelArgs): Promise<ReadModelStorage<Row>> => {
-      const target = live(name, fields, logger);
+      const target = await live(name, fields, logger);
       const table = through<Row>(target);
       const client = createMemoryReadClient({ name, table });
       const guarded = fence.guard(table, FENCED_WRITES.table);
@@ -434,15 +465,17 @@ export const memory: MemoryFunction = (options = {}) => {
               acquired: true,
               value: await fence.write(
                 () =>
-                  inTransaction(target.current, (store) =>
-                    work({
-                      table,
-                      client,
-                      checkpointStore: store,
-                      restrictedPersons: restrictedPersons.store,
-                      unsettled: (args) =>
-                        target.current.unsettled(args) as Promise<readonly Row[]>,
-                    }),
+                  writing(target, () =>
+                    inTransaction(target.current, (store) =>
+                      work({
+                        table,
+                        client,
+                        checkpointStore: store,
+                        restrictedPersons: restrictedPersons.store,
+                        unsettled: (args) =>
+                          target.current.unsettled(args) as Promise<readonly Row[]>,
+                      }),
+                    ),
                   ),
                 forgotten ? "forgotten" : undefined,
               ),
@@ -515,7 +548,7 @@ export const memory: MemoryFunction = (options = {}) => {
             fenced(async () => {
               shadows.delete(name);
               const target = tables.get(name);
-              if (target === undefined) tables.set(name, { current: shadow });
+              if (target === undefined) tables.set(name, liveTable(shadow));
               else target.current = shadow;
               await checkpoints.set(subscriber, position);
               for (const [mark, value] of Object.entries(marks)) {
