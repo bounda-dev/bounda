@@ -277,6 +277,7 @@ describe("createProjectionSubscriber", () => {
         sealing: { keys: eachPerson(() => []), indexer: null, redactions: async () => [] },
         marked: false,
         stream: { lastPosition: async () => 0 },
+        settled: async () => 0,
         logger: silentLogger,
         errorText: "omit",
         budget,
@@ -286,11 +287,12 @@ describe("createProjectionSubscriber", () => {
     }
   });
 
-  it("records, with the batch that starts the table, where the stream stood before it was read, and with no other", async () => {
+  it("records, with the batch that starts the table, where the stream stood and the settlings it counted before it was read, and with no other", async () => {
     const viewFields = { customerId: f.string().primaryKey() };
     const { layout, storage } = await setUp(viewFields);
     const steps: string[] = [];
     let head = 7;
+    let settlings = 2;
     const subscriber = createProjectionSubscriber({
       tracer,
       readModel: {
@@ -313,6 +315,10 @@ describe("createProjectionSubscriber", () => {
           return head;
         },
       },
+      settled: async () => {
+        steps.push("settled");
+        return settlings;
+      },
       logger: silentLogger,
       errorText: "omit",
       budget,
@@ -331,16 +337,20 @@ describe("createProjectionSubscriber", () => {
         batchSize: 10,
         wait: true,
       });
-    const from = () => storage.checkpointStore.get("read-model:redacted-from:customers");
+    const from = async () => [
+      await storage.checkpointStore.get("read-model:redacted-from:customers"),
+      await storage.checkpointStore.get("read-model:settled-from:customers"),
+    ];
 
     expect(await deliver([registered(1), registered(2)])).toEqual({ outcome: "advanced" });
-    expect(steps).toEqual(["head", "read after 0"]);
-    expect(await from()).toBe(7);
+    expect(steps).toEqual(["head", "settled", "read after 0"]);
+    expect(await from()).toEqual([7, 2]);
 
     head = 9;
+    settlings = 3;
     expect(await deliver([registered(3)])).toEqual({ outcome: "advanced" });
-    expect(steps).toEqual(["head", "read after 0", "read after 2"]);
-    expect(await from()).toBe(7);
+    expect(steps).toEqual(["head", "settled", "read after 0", "read after 2"]);
+    expect(await from()).toEqual([7, 2]);
   });
 });
 

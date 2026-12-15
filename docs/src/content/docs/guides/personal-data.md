@@ -631,13 +631,22 @@ scheduled command gets the same by when it was scheduled, which its entry keeps,
 when it failed: one written before a forgetting of its person is sealed under a key no store keeps,
 one written after under their key, and one that nothing says the time of, a command scheduled by a
 version that did not record it, is taken as written before. The text of an error never gets a new
-key, as when a handler fails. The worker logs `personal data of
-persons forgotten before it was marked is sealed for good; rebuild the read models that project it`
-with the event types: a read model that showed those fields keeps what it projected before the
-forgetting reached them, and a [rebuild](/guides/deployment/#rebuilding-a-read-model) replays the events with
-them forgotten. No other read model needs one: sealing changes how an event is stored, never what it
-reads as. A snapshot folded from fields in the clear is dropped with the batch that seals its stream,
-since it names nobody a `forget` would remove it for, and the next command folds the stream again.
+key, as when a handler fails. The worker logs `personal data of persons forgotten before it was
+marked is sealed for good; the read models that project it are rebuilt` with the event types, and
+[rebuilds](/guides/deployment/#rebuilding-a-read-model) each read model that projects one of them,
+unless its view states it holds no personal data: its rows may keep what it projected before the
+forgetting reached those fields, in the clear or derived from them, and the rebuild replays the
+events with them forgotten. The event types are recorded in the transaction that seals the values,
+so a crash in between leaves no read model out. Until the rebuild is done, a query or export of the
+read model is refused with [`READ_MODEL_RESTORING`](/reference/errors/#codes), serving nothing: on
+the instance whose worker sealed them at once, on any other that runs the worker from its next
+pass, and on one that runs none from its next read. A read runs a slice of the rebuild, as many
+events as the worker's, and the worker rebuilds it a few batches a pass; a rebuild under way that
+started before the values were sealed starts again from a fresh table, so a read model is served
+again once the backfill has sealed the last such value and the rebuild after it is done. No other
+read model needs one: sealing changes how an event is stored, never what it reads as. A snapshot
+folded from fields in the clear is dropped with the batch that seals its stream, since it names
+nobody a `forget` would remove it for, and the next command folds the stream again.
 
 What it cannot seal stays as it was, and the worker says so: a value in the clear in an event whose
 `person` field is empty, `personal data written before its marks names no person and stays in the

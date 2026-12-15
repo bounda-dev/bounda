@@ -18,7 +18,7 @@ import { type HandBuiltRegistry, stamped } from "../testing/stamped.ts";
 import { createApp } from "./app.ts";
 import { DEFAULT_TENANT } from "./personal-data/tenant-keys.ts";
 import { PROCESS_EVENTS } from "./process/lifecycle.ts";
-import { redactedFromMark } from "./projection/runner.ts";
+import { redactedFromMark, settledFromMark } from "./projection/runner.ts";
 import { readYourWrites } from "./read-your-writes.ts";
 import { unreadableParts } from "./status.ts";
 import {
@@ -1035,10 +1035,11 @@ describe("policies and processes follow the stream from when they are deployed",
     expect(lag.maxLag).toBe(0);
     const { checkpointStore } = await storage.createStorage();
     // The generation the restore watch moved after the pass that projected the order, and where
-    // the stream stood when the read model's table started to fill.
+    // the stream stood and the settlings it counted when the read model's table started to fill.
     expect((await checkpointStore.list()).map((checkpoint) => checkpoint.subscriber)).toEqual([
       "runtime:generation",
       redactedFromMark("orderSummary"),
+      settledFromMark("orderSummary"),
       "projection:orderSummary",
     ]);
     await app.stop();

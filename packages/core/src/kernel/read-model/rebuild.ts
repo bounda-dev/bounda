@@ -53,6 +53,7 @@ import {
   projectBatch,
   projectionSubscriberName,
   redactedFromMark,
+  settledFromMark,
   withKeys,
 } from "../projection/runner.ts";
 import { pendingCategories } from "../recipients/pending.ts";
@@ -73,7 +74,7 @@ import { digest, fingerprintReadModel } from "./fingerprint.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
 import { openReadModelSealing } from "./sealing.ts";
-import { leftBehind, settledTypes } from "./settled-scrubs.ts";
+import { leftBehind, settledCount, settledTypes } from "./settled-scrubs.ts";
 import { eventMark, streamMarkOf } from "./stream-marks.ts";
 
 export interface RebuildReadModelArgs {
@@ -173,6 +174,11 @@ export interface RebuildMarkFunction {
 // a redaction committed after then may find in the shadow what it derived from an old value.
 export const startedMark: RebuildMarkFunction = (name) => `read-model:rebuild-started:${name}`;
 
+// How many settlings the stream's checkpoints counted then: a value the backfill sealed for good
+// after then may be in the shadow as it was.
+export const startedSettledMark: RebuildMarkFunction = (name) =>
+  `read-model:rebuild-settled:${name}`;
+
 // Where the stream stood when the last rebuild of the read model to take the live table's place
 // started, which a reseal waits to pass.
 export const rebuiltMark: RebuildMarkFunction = (name) => `read-model:rebuilt:${name}`;
@@ -233,8 +239,10 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
         if (row.startsWith(progressPrefix(name))) await checkpointStore.remove(row);
       }
       await checkpointStore.remove(startedMark(name));
+      await checkpointStore.remove(startedSettledMark(name));
       await checkpointStore.remove(rebuiltMark(name));
       await checkpointStore.remove(redactedFromMark(name));
+      await checkpointStore.remove(settledFromMark(name));
       await checkpointStore.remove(streamMarkOf(subscriber));
       await checkpointStore.set(subscriber, 0);
     },
@@ -403,7 +411,9 @@ const checkedTypes = async (
   return stored;
 };
 
-// A shadow that started before a redaction of a type it projects whose scrub was settled.
+// A shadow that started before a redaction of a type it projects whose scrub was settled, before
+// the backfill sealed for good what an event of such a type held, or before the stream went back to
+// a copy that counted fewer settlings, from which those counted again would not reach it.
 class StaleShadow extends Error {}
 
 export interface RebuildReadModelWithFunction {
@@ -512,13 +522,21 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     let events = 0;
     try {
       // Kept from the start, before anything is read, so a redaction that commits while this one
-      // projects what it read before waits for it; and where the stream stood, since everything a
-      // redaction made unreadable before then reads so to this rebuild.
+      // projects what it read before waits for it; and where the stream stood, and the settlings
+      // counted, since everything a redaction or the backfill made unreadable before then reads so
+      // to this rebuild.
       await rebuild.checkpointStore.set(progress, position);
       if (!rebuild.resumed) {
         await rebuild.checkpointStore.set(startedMark(name), await eventStore.lastPosition());
+        await rebuild.checkpointStore.set(
+          startedSettledMark(name),
+          await settledCount(storage.checkpointStore),
+        );
       }
-      const startedAt = await rebuild.checkpointStore.get(startedMark(name));
+      const from = {
+        position: await rebuild.checkpointStore.get(startedMark(name)),
+        settled: await rebuild.checkpointStore.get(startedSettledMark(name)),
+      };
       for (const { subscriber } of await rebuild.checkpointStore.list()) {
         if (subscriber.startsWith(progressPrefix(name)) && subscriber !== progress) {
           await rebuild.checkpointStore.remove(subscriber);
@@ -527,7 +545,8 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       const readModel = compileProjections({ name, entry, aggregates: registry.aggregates });
       const stale = async (): Promise<void> => {
         const settled = await settledTypes(storage.checkpointStore, aggregates);
-        if (leftBehind({ readModel, settled, from: startedAt })) throw new StaleShadow();
+        if (leftBehind({ readModel, settled, from }) !== null) throw new StaleShadow();
+        if (from.settled > (await settledCount(storage.checkpointStore))) throw new StaleShadow();
       };
       await stale();
       for (;;) {
@@ -561,7 +580,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
                   clock: systemClock,
                   maxMs: config.runtime.dispatcher.projectionBatchTimeMs,
                 },
-                rebuilding: { startedAt },
+                rebuilding: { startedAt: from.position },
               });
               await transaction.checkpointStore.set(
                 progress,
@@ -592,7 +611,8 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         subscriber,
         position,
         marks: {
-          [redactedFromMark(name)]: startedAt,
+          [redactedFromMark(name)]: from.position,
+          [settledFromMark(name)]: from.settled,
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
           [settledMark(name)]: layoutDigest({ layout, epoch: indexer?.epoch ?? null }),
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),
@@ -603,6 +623,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         await rebuild.checkpointStore.get(startedMark(name)),
       );
       await rebuild.checkpointStore.remove(startedMark(name));
+      await rebuild.checkpointStore.remove(startedSettledMark(name));
     } catch (error) {
       const cause = error instanceof PartialBatchError ? error.cause : error;
       // An event newer code wrote waits for that code, so the shadow is kept for the next rebuild.

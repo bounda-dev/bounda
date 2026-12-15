@@ -6,7 +6,13 @@ import { memory } from "../../memory/index.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
-import { createSettledScrubs, recordSettled, settledTypes } from "./settled-scrubs.ts";
+import {
+  createSettledScrubs,
+  recordSealedForGood,
+  recordSettled,
+  settledCount,
+  settledTypes,
+} from "./settled-scrubs.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
 
@@ -39,6 +45,24 @@ describe("recordSettled", () => {
   });
 });
 
+describe("recordSealedForGood", () => {
+  it("keeps per type the settlings counted with the last seal, counting it as one", async () => {
+    const stream = await checkpoints();
+    await recordSealedForGood({
+      checkpoints: stream,
+      types: ["customer.AddressSet", "loyalty.PointsSet"],
+    });
+    await recordSettled({ checkpoints: stream, position: 5, types: ["customer.AddressSet"] });
+    await recordSealedForGood({ checkpoints: stream, types: ["customer.AddressSet"] });
+    expect(await rows(stream)).toEqual({
+      "read-models:scrub-settled:customer.AddressSet": 5,
+      "read-models:sealed-for-good:customer.AddressSet": 3,
+      "read-models:sealed-for-good:loyalty.PointsSet": 1,
+      "read-models:scrubs-settled": 3,
+    });
+  });
+});
+
 const readModel = (
   name: string,
   store: CheckpointStore,
@@ -67,12 +91,13 @@ interface GateArgs {
 
 // A rebuild that takes the table's place at once, the stream standing at 1000.
 const done =
-  (readModels: readonly ReadModelRuntime[], rebuilt: string[]): Rebuild =>
+  (readModels: readonly ReadModelRuntime[], rebuilt: string[], stream: CheckpointStore): Rebuild =>
   async (name) => {
     rebuilt.push(name);
     const store = readModels.find((readModel) => readModel.name === name)?.storage
       .checkpointStore as CheckpointStore;
     await store.set(`read-model:redacted-from:${name}`, 1_000);
+    await store.set(`read-model:settled-from:${name}`, await settledCount(stream));
     return { events: 0, position: 1_000, done: true };
   };
 
@@ -97,7 +122,7 @@ const gate = ({ stream, readModels, aggregates = NO_AGGREGATES, rebuild, served 
     readModels,
     aggregates,
     serving: { servedSince: served ?? (() => null) },
-    rebuild: rebuild ?? done(readModels, rebuilt),
+    rebuild: rebuild ?? done(readModels, rebuilt, stream),
     maxEvents: 10,
     clock,
   });
@@ -117,13 +142,15 @@ const leftBehind = async () => {
 };
 
 describe("settledTypes", () => {
-  it("reads, among the stream's checkpoints, only those of the scrubs settled", async () => {
+  it("reads, among the stream's checkpoints, only those of the scrubs settled and the seals", async () => {
     const stream = await checkpoints();
     await set(stream, { "projection:lengths": 5, "runtime:generation": 2 });
     await settle(stream, 7, ["customer.AddressSet"]);
-    expect(await settledTypes(stream, NO_AGGREGATES)).toEqual(
-      new Map([["customer.AddressSet", 7]]),
-    );
+    await recordSealedForGood({ checkpoints: stream, types: ["customer.NameSet"] });
+    expect(await settledTypes(stream, NO_AGGREGATES)).toEqual({
+      scrubbed: new Map([["customer.AddressSet", 7]]),
+      sealed: new Map([["customer.NameSet", 2]]),
+    });
   });
 });
 
@@ -180,6 +207,18 @@ describe("createSettledScrubs", () => {
     // A table the projection has yet to start holds nothing.
     expect(await passOn({})).toEqual([]);
     expect(await passOn({ "projection:lengths": 9 }, ["customer.NameSet"])).toEqual([]);
+
+    // A seal of a type it projects, counted as the second settling, which no position orders.
+    await recordSealedForGood({ checkpoints: stream, types: ["customer.NameSet"] });
+    const filled = { "projection:lengths": 9, "read-model:redacted-from:lengths": 7 };
+    expect(
+      await passOn({ ...filled, "read-model:settled-from:lengths": 1 }, ["customer.NameSet"]),
+    ).toEqual(["lengths"]);
+    expect(await passOn(filled, ["customer.NameSet"])).toEqual(["lengths"]);
+    expect(
+      await passOn({ ...filled, "read-model:settled-from:lengths": 2 }, ["customer.NameSet"]),
+    ).toEqual([]);
+    expect(await passOn(filled)).toEqual([]);
   });
 
   it("reads the types a scrub named before a rename under their current names", async () => {
@@ -217,7 +256,6 @@ describe("createSettledScrubs", () => {
     expect(reads()).toBe(1);
     clock.advance(1_000);
     await settled.pass(["lengths"]);
-    await settled.step();
     expect(reads()).toBe(1);
 
     since = clock.now().getTime();
@@ -253,7 +291,7 @@ describe("createSettledScrubs", () => {
       rebuild: async (name, options) => {
         calls.push(options);
         const next = results.shift();
-        return next === undefined ? done([lengths], rebuilt)(name, options) : next();
+        return next === undefined ? done([lengths], rebuilt, stream)(name, options) : next();
       },
     });
     for (let read = 0; read < 2; read += 1) {
@@ -282,7 +320,7 @@ describe("createSettledScrubs", () => {
       rebuild: async (name, options) => {
         calls.push(options);
         const next = results.shift();
-        return next === undefined ? done([lengths], rebuilt)(name, options) : next();
+        return next === undefined ? done([lengths], rebuilt, stream)(name, options) : next();
       },
     });
     for (let step = 0; step < 3; step += 1) await settled.step();
@@ -310,7 +348,7 @@ describe("createSettledScrubs", () => {
       rebuild: async (name, options) => {
         calls.push(options);
         await held;
-        return done([lengths], rebuilt)(name, options);
+        return done([lengths], rebuilt, stream)(name, options);
       },
     });
     // A step that started as the read did finds the read's slice under way once it would slice.
@@ -339,7 +377,7 @@ describe("createSettledScrubs", () => {
       rebuild: async (name, options) => {
         sliced.push(options);
         await paused;
-        return done([lengths], rebuilt)(name, options);
+        return done([lengths], rebuilt, stream)(name, options);
       },
     });
     const stepping = next.settled.step();
@@ -376,12 +414,66 @@ describe("createSettledScrubs", () => {
       readModels: [lengths],
       rebuild: async (name, options) => {
         if (failing) throw new Error("projection failed");
-        return done([lengths], rebuilt)(name, options);
+        return done([lengths], rebuilt, stream)(name, options);
       },
     });
     await expect(settled.pass(["lengths"])).rejects.toThrow("projection failed");
     await expect(settled.step()).rejects.toThrow("projection failed");
     failing = false;
+    await settled.pass(["lengths"]);
+    expect(rebuilt).toEqual(["lengths"]);
+  });
+
+  it("finds on a step a read model a seal left behind while this instance served it, and refuses its reads until it is rebuilt", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:lengths": 5 });
+    const lengths = readModel("lengths", stream, ["customer.AddressSet"]);
+    const results: (() => RebuildReadModelResult)[] = [
+      () => ({ events: 10, position: 3, done: false }),
+      () => ({ events: 10, position: 6, done: false }),
+    ];
+    const rebuilt: string[] = [];
+    const { settled, reads } = gate({
+      stream,
+      readModels: [lengths],
+      served: () => START.getTime(),
+      rebuild: async (name, options) => {
+        const next = results.shift();
+        return next === undefined ? done([lengths], rebuilt, stream)(name, options) : next();
+      },
+    });
+    await settled.pass(["lengths"]);
+    await recordSealedForGood({ checkpoints: stream, types: ["customer.AddressSet"] });
+    // A read waits for nothing this instance served through.
+    await settled.pass(["lengths"]);
+    expect(reads()).toBe(1);
+
+    await settled.step();
+    expect(reads()).toBe(2);
+    await expect(settled.pass(["lengths"])).rejects.toMatchObject({
+      code: "READ_MODEL_RESTORING",
+      readModel: "lengths",
+      message: expect.stringContaining("the backfill sealed for good"),
+    });
+    await settled.pass(["lengths"]);
+    expect(rebuilt).toEqual(["lengths"]);
+    await settled.step();
+    await settled.pass(["lengths"]);
+    expect(rebuilt).toEqual(["lengths"]);
+  });
+
+  it("refuses at once, once told this instance sealed values for good, the reads of a read model left behind", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:lengths": 5 });
+    const lengths = readModel("lengths", stream, ["customer.AddressSet"]);
+    const { settled, rebuilt } = gate({
+      stream,
+      readModels: [lengths],
+      served: () => START.getTime(),
+    });
+    await settled.pass(["lengths"]);
+    await recordSealedForGood({ checkpoints: stream, types: ["customer.AddressSet"] });
+    settled.sealed();
     await settled.pass(["lengths"]);
     expect(rebuilt).toEqual(["lengths"]);
   });
@@ -402,5 +494,40 @@ describe("createSettledScrubs", () => {
     settled.restored();
     await settled.pass(["lengths"]);
     expect(rebuilt).toEqual(["lengths", "lengths"]);
+  });
+
+  it("passes no table yet to fill that projects what was settled, which may be filling from what it read before", async () => {
+    const stream = await checkpoints();
+    const lengths = readModel("lengths", stream, ["customer.AddressSet"]);
+    const { settled, rebuilt } = gate({ stream, readModels: [lengths] });
+    await recordSealedForGood({ checkpoints: stream, types: ["customer.AddressSet"] });
+    await settled.pass(["lengths"]);
+    expect(rebuilt).toEqual([]);
+
+    // Its first batch, read before the seal, commits.
+    await set(stream, { "projection:lengths": 5, "read-model:settled-from:lengths": 0 });
+    await settled.pass(["lengths"]);
+    expect(rebuilt).toEqual(["lengths"]);
+  });
+
+  it("rebuilds a table that counted more settlings than the stream, as once the stream went back to a copy, whatever is settled after", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:lengths": 5, "read-model:settled-from:lengths": 2 });
+    const lengths = readModel("lengths", stream, ["customer.AddressSet"]);
+    const { settled } = gate({
+      stream,
+      readModels: [lengths],
+      rebuild: async () => ({ events: 1, position: 1, done: false }),
+    });
+    await expect(settled.pass(["lengths"])).rejects.toThrow(
+      new ReadModelRestoringError("lengths", "restored"),
+    );
+
+    // The settlings counted again from the copy reach the count the table held.
+    await recordSealedForGood({ checkpoints: stream, types: ["customer.AddressSet"] });
+    await recordSealedForGood({ checkpoints: stream, types: ["customer.AddressSet"] });
+    await expect(settled.pass(["lengths"])).rejects.toThrow(
+      new ReadModelRestoringError("lengths", "sealed"),
+    );
   });
 });

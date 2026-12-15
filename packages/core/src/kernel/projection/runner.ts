@@ -327,6 +327,8 @@ export interface CreateProjectionSubscriberArgs {
    */
   readonly marked: boolean;
   readonly stream: Pick<EventStore, "lastPosition">;
+  // How many settlings the stream's checkpoints count, as `settledCount` reads them.
+  readonly settled: () => Promise<number>;
 }
 
 export interface CreateProjectionSubscriberFunction {
@@ -346,6 +348,19 @@ export const projectionSubscriberName: ProjectionSubscriberNameFunction = (readM
 export const redactedFromMark: ProjectionSubscriberNameFunction = (readModel) =>
   `read-model:redacted-from:${readModel}`;
 
+// How many settlings the stream's checkpoints counted then: every value the backfill sealed for
+// good by then reads as sealed in it. A table without it counts as filled before any.
+export const settledFromMark: ProjectionSubscriberNameFunction = (readModel) =>
+  `read-model:settled-from:${readModel}`;
+
+// When a table started to fill.
+export interface FilledFrom {
+  // As `redactedFromMark` keeps it.
+  readonly position: number;
+  // As `settledFromMark` keeps it.
+  readonly settled: number;
+}
+
 /**
  * The batch and the checkpoint past it commit in one transaction of the read model's database, so
  * every event is applied exactly once, provided the projection writes nowhere but its read model.
@@ -360,6 +375,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
   budget,
   marked,
   stream,
+  settled,
 }) => {
   const name = projectionSubscriberName(readModel.name);
   const { storage, layout } = readModel;
@@ -367,8 +383,8 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
   const reactsTo = (qualified: string): boolean =>
     (readModel.projectionsByEvent[qualified]?.length ?? 0) > 0 ||
     (forgets && (qualified === FORGOTTEN || qualified === REDACTED));
-  // `startedAt`: where the stream stood before the batch was read, when it is read from the start.
-  const delivering = (startedAt: () => number | null): CheckpointedSubscriber =>
+  // `startedAt`: when the batch was read, if it is read from the start.
+  const delivering = (startedAt: () => FilledFrom | null): CheckpointedSubscriber =>
     createCheckpointedSubscriber<ProjectionClaim>({
       name,
       kind: "projection",
@@ -403,7 +419,9 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
         // The checkpoint stands at the start: the batch is the first the table holds.
         const filledFrom = startedAt();
         if (filledFrom !== null) {
-          await transaction.checkpointStore.set(redactedFromMark(readModel.name), filledFrom);
+          const { checkpointStore } = transaction;
+          await checkpointStore.set(redactedFromMark(readModel.name), filledFrom.position);
+          await checkpointStore.set(settledFromMark(readModel.name), filledFrom.settled);
         }
         return projectBatch({
           readModel,
@@ -438,11 +456,13 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
     ...delivering(() => null),
     reactsTo,
     deliver: (args) => {
-      let startedAt: number | null = null;
+      let startedAt: FilledFrom | null = null;
       return delivering(() => startedAt).deliver({
         ...args,
         read: async (afterPosition) => {
-          if (afterPosition === 0) startedAt = await stream.lastPosition();
+          if (afterPosition === 0) {
+            startedAt = { position: await stream.lastPosition(), settled: await settled() };
+          }
           return args.read(afterPosition);
         },
       });

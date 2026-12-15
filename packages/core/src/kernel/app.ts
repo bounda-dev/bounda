@@ -1623,6 +1623,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       backfillLease,
       marks,
       reconciliation,
+      settledScrubs,
       aggregates,
       processes: processDefinitions,
       storage,

@@ -368,7 +368,7 @@ describe.each(adapters)("the backfill of personal data on %s", (_name, adapterOf
     expect(await emails("c-2")).toEqual([{ email: null }, { email: "grace@again.example" }]);
     expect(logs).toContainEqual([
       "warn",
-      "personal data of persons forgotten before it was marked is sealed for good; rebuild the read models that project it",
+      "personal data of persons forgotten before it was marked is sealed for good; the read models that project it are rebuilt",
       expect.objectContaining({ events: 2, eventTypes: ["customer.CustomerRegistered"] }),
     ]);
   });
