@@ -14,7 +14,7 @@ const origins = new WeakMap<object, string>();
 const EMPTY_ITERATOR = (): Iterator<never> => ({ next: () => ({ done: true, value: undefined }) });
 
 // The reads and calls of probes one run may make, far past what any upcast makes of a value.
-const PROBE_BUDGET = 10_000;
+export const PROBE_BUDGET = 10_000;
 
 // What the run under way has left of `PROBE_BUDGET`; `null` outside a run, where nothing counts.
 let left: number | null = null;
@@ -197,13 +197,16 @@ export const EVERY_UNION_UP_TO = 8;
 const fewestFirst = (a: readonly string[], b: readonly string[]): number =>
   a.length - b.length || codePointOrder(a.join("\0"), b.join("\0"));
 
+// The fields of `units`, each once, in code-point order.
+const unionOf = (units: readonly Iterable<string>[]): readonly string[] =>
+  [...new Set(units.flatMap((unit) => [...unit]))].sort(codePointOrder);
+
 // Every union of some of `units`.
 const unionsOf = (units: readonly (readonly string[])[]): readonly (readonly string[])[] =>
-  Array.from({ length: 2 ** units.length - 1 }, (_, index) =>
-    [...new Set(units.flatMap((unit, at) => (((index + 1) >> at) & 1 ? unit : [])))].sort(
-      codePointOrder,
-    ),
-  );
+  units.flatMap((unit, at) => [
+    unit,
+    ...unionsOf(units.slice(at + 1)).map((union) => unionOf([unit, union])),
+  ]);
 
 // The sets of the candidates a probe nulls, fewest first, as forgetting the person or some of
 // their categories, or redacting some fields, leaves them: every one, or, past
@@ -261,19 +264,11 @@ const nullReadsIn = (
     const context = probeContext(stored);
     for (let from = 1; from <= upcasts.length; from += 1) {
       const candidates = candidatesAt(from, context);
-      const threw = HELD.map(
-        (held): Nulling =>
-          (nulled) =>
-            probeUpcasts({
-              upcasts,
-              from,
-              context,
-              fields: candidates,
-              nulled: new Set(nulled),
-              held,
-            }).threw,
-      ).find((nulling) => nulling([]) === undefined);
-      if (threw === undefined) continue;
+      const run = (held: (field: string) => unknown, nulled: ReadonlySet<string>) =>
+        probeUpcasts({ upcasts, from, context, fields: candidates, nulled, held }).threw;
+      const held = HELD.find((held) => run(held, new Set()) === undefined);
+      if (held === undefined) continue;
+      const threw: Nulling = (nulled) => run(held, new Set(nulled));
       for (const { fields, step } of throwsOf(candidates, categories, threw)) {
         const key = JSON.stringify([fields, step]);
         if (!found.has(key)) found.set(key, { stored, from, fields, step });
@@ -283,44 +278,46 @@ const nullReadsIn = (
   return [...found.values()];
 };
 
-// The values a shape holds, those of the records and arrays in it too, however deep, each record
-// once, so a shape that holds itself ends.
-const leavesOf = (value: unknown, seen = new Set<object>()): readonly unknown[] => {
-  if (value === null || typeof value !== "object") return [value];
-  if (seen.has(value)) return [];
+// Adds to `origins` the field of the probed payload each value `value` holds came from, those of
+// the records and arrays in it too, however deep, each value once, so a shape that holds itself
+// ends.
+const addOrigins = (value: unknown, origins: Set<string>, seen: Set<unknown>): void => {
+  if (seen.has(value)) return;
   seen.add(value);
-  return Object.values(value).flatMap((each) => leavesOf(each, seen));
+  const origin = probedFrom(value);
+  if (origin !== null) origins.add(origin);
+  else if (isRecord(value) || Array.isArray(value)) {
+    for (const each of Object.values(value)) addOrigins(each, origins, seen);
+  }
 };
 
 // The fields of a state stored in version `from` that may hold a personal value: those `marked`,
-// and those the probe tells the upcasts carry into one its `state` marks `now`, as a renamed
-// field no set the store recorded may name.
+// and those the probe tells the upcasts carry into one its state marks `now`, as a renamed field no
+// set the store recorded may name.
 const stateCandidatesAt = (
   upcasts: readonly Upcast<never, unknown>[],
-  now: readonly string[],
+  now: PersonalMarks | null,
   marked: readonly string[],
   from: number,
   context: UpcastContext,
 ): readonly string[] => {
-  const { shape } = probeUpcasts({ upcasts, from, context, fields: now, nulled: new Set() });
-  const carried = isRecord(shape)
-    ? now.flatMap((field) =>
-        leavesOf(shape[field]).flatMap((leaf) => {
-          const origin = probedFrom(leaf);
-          return origin === null ? [] : [origin];
-        }),
-      )
-    : [];
-  return [...new Set([...marked, ...carried])].sort(codePointOrder);
+  const origins = new Set(marked);
+  if (now !== null) {
+    const { fields } = now;
+    const { shape } = probeUpcasts({ upcasts, from, context, fields, nulled: new Set() });
+    const seen = new Set<unknown>();
+    if (isRecord(shape)) for (const field of fields) addOrigins(shape[field], origins, seen);
+  }
+  return unionOf([origins]);
 };
 
 interface Marked {
   readonly fields: readonly string[];
-  // The fields of each category, by its name.
+  // The fields of each category.
   readonly categories: readonly (readonly string[])[];
 }
 
-// What `sets` mark, each list in code-point order.
+// What `sets` mark, each list of fields in code-point order.
 const markedBy = (sets: readonly (PersonalMarks | null)[]): Marked => {
   const byCategory = new Map<string, Set<string>>();
   for (const set of sets) {
@@ -330,13 +327,8 @@ const markedBy = (sets: readonly (PersonalMarks | null)[]): Marked => {
       byCategory.set(category, (byCategory.get(category) ?? new Set()).add(field));
     }
   }
-  const sorted = (fields: Iterable<string>) => [...new Set(fields)].sort(codePointOrder);
-  return {
-    fields: sorted([...byCategory.values()].flatMap((fields) => [...fields])),
-    categories: [...byCategory]
-      .sort(([a], [b]) => codePointOrder(a, b))
-      .map(([, fields]) => sorted(fields)),
-  };
+  const categories = [...byCategory.values()].map((fields) => unionOf([fields]));
+  return { fields: unionOf(categories), categories };
 };
 
 // By the runtime of what was probed, which a start builds once, and what was marked of it.
@@ -379,7 +371,7 @@ const STATE_NAMES = [...PROCESS_STATE_EVENTS].sort(codePointOrder);
 const stateNullReads = (state: ShapeRuntime, marked: Marked): readonly NullRead[] =>
   memoized(state, JSON.stringify(marked), () =>
     nullReadsIn(state.upcasts, STATE_NAMES, marked.categories, (from, context) =>
-      stateCandidatesAt(state.upcasts, state.personal?.fields ?? [], marked.fields, from, context),
+      stateCandidatesAt(state.upcasts, state.personal, marked.fields, from, context),
     ),
   );
 
@@ -412,7 +404,6 @@ export const checkNullReads: CheckNullReadsFunction = ({ aggregates }) => {
   const sorted = [...everyAggregate(aggregates)].sort((a, b) => codePointOrder(a.name, b.name));
   const ofEvents = sorted.flatMap((aggregate) =>
     Object.values(aggregate.eventsByType)
-      .filter((event) => event.upcasts.length > 0)
       .sort((a, b) => codePointOrder(a.type, b.type))
       .flatMap((event) => {
         const marked = markedBy([
@@ -427,7 +418,6 @@ export const checkNullReads: CheckNullReadsFunction = ({ aggregates }) => {
   );
   const ofStates = sorted.flatMap((aggregate) =>
     [...everyProcessState(aggregate)]
-      .filter(([, state]) => state.upcasts.length > 0)
       .sort(([a], [b]) => codePointOrder(a, b))
       .flatMap(([key, state]) => {
         const process = `${aggregate.name}.${key}`;
