@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Adapter, CreateReadModelRebuildArgs } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import type { Checkpoint } from "../../adapter/storage/checkpoint-store.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
 import {
-  ConfigurationError,
   RebuildSupersededError,
   TenantForgottenError,
   ValidationError,
@@ -16,6 +16,7 @@ import { silentLogger } from "../../contracts/logger.ts";
 import { createMemoryCheckpointStore } from "../../memory/checkpoint-store.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
+import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { type FieldsArgs, fieldBuilder as f } from "../../modules/view.ts";
 import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
@@ -32,6 +33,7 @@ import {
   pendingRebuilds,
   rebuildProgressOf,
   rebuildReadModel,
+  rebuildsPassed,
   rebuiltMark,
   resetReadModel,
   startedMark,
@@ -87,6 +89,20 @@ const registry = stamped({
     },
   },
 } satisfies HandBuiltRegistry);
+
+// Its event's payload marks a field personal, which no read model projects.
+const customerAggregate = {
+  state: { initialState: {} },
+  events: {
+    customerRegistered: {
+      payload: ({ z, personal }: EventPayloadArgs) => z.object({ email: personal(z.email()) }),
+      evolve: () => ({}),
+    },
+  },
+  commands: {},
+  policies: {},
+  processes: {},
+};
 
 const SUBSCRIBER = "projection:orderSummary";
 
@@ -157,6 +173,27 @@ describe("pendingRebuilds", () => {
     await checkpoints.set("rebuild:orderSummary:0000000000000002", 3);
     await checkpoints.set("rebuild:customers:0000000000000003", 1);
     expect([...(await pendingRebuilds(checkpoints))].sort()).toEqual(["customers", "orderSummary"]);
+  });
+});
+
+describe("rebuildsPassed", () => {
+  it("holds once every rebuild of the read model under way projected the position, whatever other checkpoints hold", () => {
+    const passed = (checkpoints: readonly Checkpoint[]): boolean =>
+      rebuildsPassed({ checkpoints, name: "orders", position: 5 });
+    expect(
+      passed([
+        { subscriber: "rebuild:orders:0000000000000001", position: 5 },
+        { subscriber: "rebuild:orders:0000000000000002", position: 6 },
+        { subscriber: "rebuild:ordersArchive:0000000000000003", position: 1 },
+        { subscriber: "projection:orders", position: 1 },
+      ]),
+    ).toBe(true);
+    expect(
+      passed([
+        { subscriber: "rebuild:orders:0000000000000001", position: 5 },
+        { subscriber: "rebuild:orders:0000000000000002", position: 4 },
+      ]),
+    ).toBe(false);
   });
 });
 
@@ -319,7 +356,7 @@ describe("rebuildReadModel", () => {
     await app.stop();
   });
 
-  it("opens a file encrypted under the tenant's keys through them, and closes the store if it fails", async () => {
+  it("opens a file encrypted under the tenant's keys through them, with its logger, and closes the store if it fails", async () => {
     mode = "ok";
     const env = {
       MASTER: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
@@ -338,7 +375,13 @@ describe("rebuildReadModel", () => {
     };
     const encrypted = (opened: Adapter): Adapter => ({
       ...memory(),
-      encryptedFile: { database: "app.db", open: async () => opened },
+      encryptedFile: {
+        database: "app.db",
+        open: async ({ logger }) => {
+          logger.info("file opened");
+          return opened;
+        },
+      },
     });
     const base = memory();
     const config = {
@@ -350,6 +393,7 @@ describe("rebuildReadModel", () => {
     await writer.commands.placeOrder({ orderId: "o-1", total: 7 });
     await writer.stop();
     closed = 0;
+    const { logger, entries } = createRecordingLogger();
     expect(
       await rebuildReadModel({
         registry,
@@ -357,10 +401,11 @@ describe("rebuildReadModel", () => {
         env,
         tenant: "acme",
         name: "orderSummary",
-        logger: createRecordingLogger().logger,
+        logger,
       }),
     ).toEqual({ events: 1, position: 1, done: true });
     expect(closed).toBe(1);
+    expect(entries.map(({ message }) => message)).toContain("file opened");
 
     const broken: Adapter = {
       ...memory(),
@@ -378,6 +423,21 @@ describe("rebuildReadModel", () => {
       }),
     ).rejects.toThrow("the disk is gone");
     expect(closed).toBe(2);
+    // With no file to open, or a store with nothing to close, the storage's error is the one.
+    const { close: _, ...lasting } = store;
+    for (const failing of [
+      { ...config, storage: broken },
+      {
+        ...config,
+        storage: encrypted(broken),
+        runtime: { personalData: { ...keys, tenantKeys: defineTenantKeyStore(() => lasting) } },
+      },
+    ]) {
+      await expect(
+        rebuildReadModel({ registry, config: failing, env, tenant: "acme", name: "orderSummary" }),
+      ).rejects.toThrow("the disk is gone");
+    }
+    expect(closed).toBe(2);
   });
 
   it("refuses to rebuild a read model of a forgotten tenant", async () => {
@@ -392,7 +452,37 @@ describe("rebuildReadModel", () => {
     ).rejects.toThrow(TenantForgottenError);
   });
 
-  it("needs no key for a project that marks nothing personal, and asks for them once a read model does", async () => {
+  it("refuses to rebuild a read model of a forgotten tenant on a database the forgetting never reached", async () => {
+    mode = "ok";
+    const env = {
+      MASTER: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
+    };
+    const records = createMemoryTenantKeyStore();
+    const config = {
+      storage: memory(),
+      ports: { order: { notifier: "memory" } },
+      runtime: {
+        personalData: {
+          keyWrapper: masterKey({ from: "MASTER" }),
+          tenantKeys: defineTenantKeyStore(() => records),
+        },
+      },
+    };
+    const writer = await createApp({ registry, config, env });
+    await writer.commands.placeOrder({ orderId: "o-1", total: 7 });
+    await writer.forgetTenant("default");
+    await writer.stop();
+    await expect(
+      rebuildReadModel({
+        registry,
+        config: { ...config, storage: memory() },
+        env,
+        name: "orderSummary",
+      }),
+    ).rejects.toThrow(TenantForgottenError);
+  });
+
+  it("needs no key for a project that marks nothing personal, and asks for them once a read model or an event does", async () => {
     mode = "ok";
     const file = join(mkdtempSync(join(tmpdir(), "bounda-rebuild-keys-")), "app.db");
     const config = {
@@ -419,16 +509,93 @@ describe("rebuildReadModel", () => {
           ...registry.readModels.orderSummary,
           view: {
             fields: ({ f }: FieldsArgs) => ({
-              orderId: f.string().primaryKey().notPersonal(),
+              orderId: f.string().primaryKey().person(),
               total: f.number().personal(),
             }),
           },
         },
       },
     } as unknown as Registry;
-    await expect(
-      rebuildReadModel({ registry: sealing, config, name: "orderSummary", logger: silentLogger }),
-    ).rejects.toThrow(ConfigurationError);
+    // As when only an event's payload marks a field personal.
+    const marking = stamped({
+      ...registry,
+      aggregates: { ...registry.aggregates, customer: customerAggregate },
+    } as unknown as HandBuiltRegistry);
+    for (const asking of [sealing, marking]) {
+      await expect(
+        rebuildReadModel({ registry: asking, config, name: "orderSummary", logger: silentLogger }),
+      ).rejects.toThrow(
+        "The registry marks personal fields, or an earlier deploy did for events the store holds, so runtime.personalData.keyWrapper must wrap their keys",
+      );
+    }
+  });
+
+  it("seals the rows it wrote in the clear once a later deploy marks their field personal again", async () => {
+    mode = "ok";
+    const labelled = (personal: boolean) =>
+      stamped({
+        ...writeSide,
+        readModels: {
+          orderSummary: {
+            view: {
+              fields: ({ f }: FieldsArgs) => ({
+                orderId: f.string().primaryKey().person(),
+                label: personal ? f.string().personal() : f.string().notPersonal(),
+              }),
+            },
+            projections: {
+              order: {
+                orderPlaced: {
+                  project: async ({
+                    event,
+                    table,
+                  }: {
+                    event: { aggregateId: string; payload: { total: number } };
+                    table: Table<{ orderId: string; label: string }>;
+                  }) => {
+                    await table.upsert({
+                      orderId: event.aggregateId,
+                      label: `total ${event.payload.total}`,
+                    });
+                  },
+                },
+              },
+            },
+            queries: {},
+          },
+        },
+      } satisfies HandBuiltRegistry);
+    const { adapter, db } = createNodeSqliteAdapter();
+    const env = {
+      MASTER: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
+    };
+    const records = createMemoryTenantKeyStore();
+    const config = {
+      storage: adapter,
+      ports: { order: { notifier: "memory" } },
+      runtime: {
+        personalData: {
+          keyWrapper: masterKey({ from: "MASTER" }),
+          tenantKeys: defineTenantKeyStore(() => records),
+          forgetLedger: { store: memory() },
+        },
+      },
+    };
+    const labels = (): unknown[] =>
+      db
+        .prepare("SELECT label FROM bounda_rm_order_summary")
+        .all()
+        .map(({ label }) => label);
+    const sealed = await createApp({ registry: labelled(true), config, env });
+    await sealed.commands.placeOrder({ orderId: "o-1", total: 10 });
+    await sealed.runUntilIdle();
+    await sealed.stop();
+    await rebuildReadModel({ registry: labelled(false), config, env, name: "orderSummary" });
+    expect(labels()).toEqual(["total 10"]);
+
+    const again = await createApp({ registry: labelled(true), config, env });
+    expect(labels()).not.toContain("total 10");
+    await again.stop();
   });
 
   it("ends the rebuild and closes the storage when a step before the first batch fails", async () => {
@@ -800,7 +967,7 @@ describe("rebuildReadModel", () => {
     }
   });
 
-  it("empties a read model and projects it again from the start, once every rebuild of it is fenced off", async () => {
+  it("empties a read model and projects it again from the start, once every rebuild of it is fenced off and the batch under way is done", async () => {
     mode = "ok";
     const main = memory();
     const reporting = memory();
@@ -836,15 +1003,27 @@ describe("rebuildReadModel", () => {
       });
     });
     await holding;
+    let asked = (): void => undefined;
+    const waiting = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
     const reset = resetReadModel({
       readModel: {
         name: "orderSummary",
-        storage,
+        storage: {
+          ...storage,
+          transact: (args) => {
+            asked();
+            return storage.transact(args);
+          },
+        },
         layout: sealedLayoutOf({ readModel: "orderSummary", fields }),
       },
       adapter: reporting,
       logger: silentLogger,
     });
+    // The batch ends only once the reset asked for its lock.
+    await waiting;
     release();
     await reset;
     expect(await storage.table.findMany()).toEqual([]);
@@ -918,6 +1097,54 @@ describe("rebuildReadModel", () => {
     await app.stop();
   });
 
+  it("holds back a redaction from its start, before its first batch is projected", async () => {
+    mode = "ok";
+    const { app, storage } = await setUp();
+    await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+    await app.runUntilIdle();
+    let held: boolean | undefined;
+    holdProjection = async () => {
+      holdProjection = undefined;
+      held = !rebuildsPassed({
+        checkpoints: await storage.checkpointStore.list(),
+        name: "orderSummary",
+        position: 1,
+      });
+    };
+    await app.rebuildReadModel("orderSummary");
+    expect(held).toBe(true);
+    await app.stop();
+  });
+
+  it("closes the storage it opens for an app's rebuild", async () => {
+    mode = "ok";
+    const base = memory();
+    let open = 0;
+    const adapter: Adapter = {
+      ...base,
+      createStorage: async () => {
+        const storage = await base.createStorage();
+        open += 1;
+        return {
+          ...storage,
+          close: async () => {
+            open -= 1;
+            await storage.close();
+          },
+        };
+      },
+    };
+    const app = await createApp({
+      registry,
+      config: { storage: adapter, ports: { order: { notifier: "memory" } } },
+    });
+    await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+    const before = open;
+    expect(await app.rebuildReadModel("orderSummary")).toMatchObject({ done: true });
+    expect(open).toBe(before);
+    await app.stop();
+  });
+
   it("forgets its progress when a projection throws, so the next rebuild starts over", async () => {
     mode = "ok";
     const { app } = await setUp();
@@ -954,6 +1181,13 @@ describe("rebuildReadModel", () => {
     await expect(
       rebuildReadModel({ registry, config: { storage: memory() }, name: "nope" }),
     ).rejects.toThrow('Unknown read model "nope". The registry has: orderSummary');
+    const two = {
+      ...registry,
+      readModels: { ...registry.readModels, orderTotals: registry.readModels.orderSummary },
+    } satisfies HandBuiltRegistry;
+    await expect(
+      rebuildReadModel({ registry: two, config: { storage: memory() }, name: "nope" }),
+    ).rejects.toThrow('Unknown read model "nope". The registry has: orderSummary, orderTotals');
     await expect(
       rebuildReadModel({ registry: writeSide, config: { storage: memory() }, name: "nope" }),
     ).rejects.toThrow('Unknown read model "nope". The registry has: none');
