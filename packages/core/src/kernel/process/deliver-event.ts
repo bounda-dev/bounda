@@ -99,7 +99,8 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     return (await unit.deadLetterStore.get(letterId))?.status === "discarded" ? letterId : null;
   };
 
-  // The instance with its start staged in `entries` when `event` starts it; as it is otherwise.
+  // The instance with its start staged in `entries` when `event` starts it, its timeout and
+  // correlation set as the step reads them; as it is otherwise.
   const started = (
     process: ProcessRuntime,
     event: StoredEvent,
@@ -109,7 +110,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     if (instance.exists || !startsOn(process, event)) return instance;
     const timeoutAt = new Date(Date.parse(event.timestamp) + process.lifetimeMs).toISOString();
     entries.push(lifecycleEntries.started(event, process.initialState, timeoutAt));
-    return { ...instance, exists: true, timeoutAt, correlationId: event.metadata.correlationId };
+    return { ...instance, timeoutAt, correlationId: event.metadata.correlationId };
   };
 
   // Stages what `event` does to its instance; resolves to whether it was parked.

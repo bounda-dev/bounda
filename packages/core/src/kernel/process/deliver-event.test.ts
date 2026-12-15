@@ -51,7 +51,7 @@ const registry: Registry = {
 };
 
 // The delivery as the process runner builds it, over the harness's stores, so a test reads what
-// each event comes to and how many transactions it opened.
+// each event comes to, how many transactions it opened and how many times it read an instance.
 const setUp = async () => {
   const harness = await createReactiveHarness({ registry });
   const { storage, config, aggregates, ids, clock, logger } = harness;
@@ -129,10 +129,20 @@ const setUp = async () => {
       ],
     });
   };
+  const load = storage.eventStore.load.bind(storage.eventStore);
+  let reads = 0;
+  storage.eventStore.load = (args) => {
+    if (args.aggregateType === instance.aggregateType) reads += 1;
+    return load(args);
+  };
   const deliver = async (process: ProcessRuntime, event: StoredEvent) => {
-    const before = transactions;
+    const before = { transactions, reads };
     const outcome = await delivery.deliver(process, event);
-    return { outcome, transactions: transactions - before };
+    return {
+      outcome,
+      transactions: transactions - before.transactions,
+      reads: reads - before.reads,
+    };
   };
   return { harness, checkout, place, types, append, deliver };
 };
@@ -147,7 +157,7 @@ const paid = (placed: StoredEvent, orderId: string): StoredEvent => ({
 });
 
 describe("delivering an event to a process", () => {
-  it("lets it through, opening no transaction, when its instance has ended or never started", async () => {
+  it("lets it through on one read of its instance, opening no transaction, when that has ended or never started", async () => {
     const { harness, checkout, place, types, append, deliver } = await setUp();
     const placed = await place("completed");
     await harness.pipeline.dispatch({ type: "ArchiveOrder", payload: { orderId: "completed" } });
@@ -174,6 +184,7 @@ describe("delivering an event to a process", () => {
       expect(await deliver(checkout, paid(placed, orderId))).toEqual({
         outcome: "done",
         transactions: 0,
+        reads: 1,
       });
     }
     expect({
@@ -196,13 +207,14 @@ describe("delivering an event to a process", () => {
     expect(await deliver({ ...checkout, instanceOf: () => null }, placed)).toEqual({
       outcome: "done",
       transactions: 0,
+      reads: 0,
     });
   });
 
   it("is done with an event once the step it takes without a claim commits", async () => {
     const { checkout, place, types, deliver } = await setUp();
     const placed = await place("o-1");
-    expect(await deliver(checkout, placed)).toEqual({ outcome: "done", transactions: 1 });
+    expect(await deliver(checkout, placed)).toMatchObject({ outcome: "done", transactions: 1 });
     expect(await types("o-1")).toEqual([PROCESS_EVENTS.started]);
   });
 });
@@ -238,6 +250,7 @@ describe("delivering an event whose instance cannot be told", () => {
     expect(await deliver(unroutable(checkout), placed)).toEqual({
       outcome: "hold",
       transactions: 0,
+      reads: 0,
     });
     expect(await harness.storage.deadLetterStore.list()).toEqual([]);
   });
