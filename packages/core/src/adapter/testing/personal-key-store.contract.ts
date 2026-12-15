@@ -101,6 +101,14 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
       expect(await store.recordedCategories()).toEqual(["contact", "marketing", "profile"]);
     });
 
+    it("lists the categories its keys are in, each once, in order", async () => {
+      await store.add("c-1", "profile", stored("1"));
+      await store.add("c-2", "contact", stored("2"));
+      await store.add("c-2", "profile", stored("3"));
+      await store.add("c-3", "billing", stored("4"));
+      expect(await store.categories()).toEqual(["billing", "contact", "profile"]);
+    });
+
     it("forgets a key for good, and takes a new one for the same person afterwards", async () => {
       await store.add("c-1", D, stored("first"));
       expect(await store.remove("c-1", "f-first")).toBe(true);
@@ -474,8 +482,54 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
       expect(await store.nextDueHoldEnd({ category: "profile", after: before })).toEqual(end);
       expect(await store.nextDueHoldEnd({ category: "profile", after: end })).toBeNull();
       expect(await store.nextDueHoldEnd({ category: "invoices", after: before })).toBeNull();
+      // Touched with the activity it records, it keeps the hold.
+      await store.touch("c-1", "2026-01-01T00:00:00.000Z");
+      expect(await store.nextDueHoldEnd({ category: "profile", after: before })).toEqual(end);
+      await store.holdDue("c-9", "f-9", "2026-01-01T00:00:00.000Z", hold);
       await store.touch("c-1", "2026-01-05T00:00:00.000Z");
       expect(await store.nextDueHoldEnd({ category: "profile", after: before })).toBeNull();
+    });
+
+    it("lists the keys last active at once, and those kept at once, by person, then fingerprint, after those before", async () => {
+      const active = "2026-01-01T00:00:00.000Z";
+      const since = "2026-02-01T00:00:00.000Z";
+      // Added, and fingerprinted, out of the persons' order.
+      await store.add("c-3", "profile", stored("a3"));
+      await store.add("c-1", "profile", stored("z1b"));
+      await store.retain("c-1", "f-z1b", { since, lastActiveAt: active });
+      await store.add("c-1", "profile", stored("z1a"));
+      await store.add("c-2", "profile", stored("m2"));
+      for (const person of ["c-3", "c-1", "c-2"]) await store.touch(person, active);
+      for (const [person, name] of [
+        ["c-5", "b5"],
+        ["c-4", "y4"],
+      ] as const) {
+        await store.add(person, "billing", stored(name));
+        await store.retain(person, `f-${name}`, { since, lastActiveAt: active });
+      }
+      // Later, though the first of the persons.
+      await store.add("c-0", "profile", stored("q0"));
+      await store.touch("c-0", "2026-01-02T00:00:00.000Z");
+      await store.add("c-0", "billing", stored("r0"));
+      await store.retain("c-0", "f-r0", {
+        since: "2026-02-02T00:00:00.000Z",
+        lastActiveAt: "2026-01-02T00:00:00.000Z",
+      });
+      expect(
+        (await store.listDue({ category: "profile", limit: 10 })).map(({ person, fingerprint }) => [
+          person,
+          fingerprint,
+        ]),
+      ).toEqual([
+        ["c-1", "f-z1a"],
+        ["c-1", "f-z1b"],
+        ["c-2", "f-m2"],
+        ["c-3", "f-a3"],
+        ["c-0", "f-q0"],
+      ]);
+      expect(
+        (await store.listRetained({ except: [], limit: 10 })).map(({ person }) => person),
+      ).toEqual(["c-1", "c-4", "c-5", "c-0"]);
     });
 
     it("lists the keys a forgetting kept outside the categories given, kept longest first, leaving out the restricted", async () => {
@@ -604,6 +658,7 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
         lastActiveAt: kept.lastActiveAt,
         successor: "f-kept-new",
       });
+      expect(await store.find("c-1", "f-none")).toBeNull();
       expect(await store.find("c-1", "f-kept-new")).toEqual({
         category: "invoices",
         key: wrapped("kept-new", "k-new"),

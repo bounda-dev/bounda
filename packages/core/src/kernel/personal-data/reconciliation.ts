@@ -792,6 +792,13 @@ export interface CreateForgetLedgerReconciliationArgs {
   readonly redactions?: Redactions | undefined;
 }
 
+// What no row reads as, and what a store that cannot say counts as: a hold that ended long ago,
+// after no failure.
+const NO_HOLD: Hold = { until: new Date(0).toISOString(), attempts: 0 };
+
+// The earlier of two ISO times, which sort as text.
+const earliest = (a: string, b: string): string => [a, b].sort()[0] ?? a;
+
 export interface CreateForgetLedgerReconciliationFunction {
   (args: CreateForgetLedgerReconciliationArgs): ForgetLedgerSettling;
 }
@@ -864,6 +871,19 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   let left: Pick<ForgetLedgerReconciliationStatus, "waiting" | "blocked"> = {
     waiting: null,
     blocked: null,
+  };
+
+  const pageOf = (
+    store: ForgetLedger,
+    after: ForgetLedgerLanding | undefined,
+  ): Promise<readonly LandedForgetLedgerEntry[]> =>
+    store.readLanded({ ...(after === undefined ? {} : { after }), limit: pageSize });
+
+  // Where the read goes on from after the page: past it when it came full, `null` once one comes
+  // short, as a store gives at most a page.
+  const nextAfter = (page: readonly LandedForgetLedgerEntry[]): ForgetLedgerLanding | null => {
+    const last = page[pageSize - 1];
+    return last === undefined ? null : { landed: last.landed, eventId: last.eventId };
   };
 
   const advance = async (row: string, to: number): Promise<void> => {
@@ -1062,31 +1082,29 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       leftLift(entry);
     };
     const toCarry = (): ForgetLedgerEntry[] =>
-      [...standing].flatMap(([eventId, entry]) =>
-        waiting.has(eventId) || blocked.has(eventId) || unapplied.has(eventId) ? [entry] : [],
-      );
+      [...standing]
+        .filter(
+          ([eventId]) => waiting.has(eventId) || blocked.has(eventId) || unapplied.has(eventId),
+        )
+        .map(([, entry]) => entry);
     // Each store whose read stopped on a failure, from the page it failed on: read on from there
     // before the carry, applying nothing, for the latest entry standing for each one left, so a copy
     // carried a moment ago past it keeps every round that fails there from carrying another.
-    const stopped: {
-      readonly store: ForgetLedger;
-      readonly at: ForgetLedgerLanding | undefined;
-      readonly inForce: boolean;
-    }[] = [];
+    const stopped = new Map<
+      ForgetLedger,
+      { readonly at: ForgetLedgerLanding | undefined; readonly inForce: boolean }
+    >();
     const noteStanding = async (
       store: ForgetLedger,
       at: ForgetLedgerLanding | undefined,
     ): Promise<void> => {
       let after = at;
       for (;;) {
-        const page = await store.readLanded({
-          ...(after === undefined ? {} : { after }),
-          limit: pageSize,
-        });
-        for (const entry of page) if (standing.has(appliedEntryOf(entry).eventId)) stand(entry);
-        const last = page.at(-1);
-        if (last === undefined || page.length < pageSize) return;
-        after = { landed: last.landed, eventId: last.eventId };
+        const page = await pageOf(store, after);
+        for (const entry of page) stand(entry);
+        const next = nextAfter(page);
+        if (next === null) return;
+        after = next;
       }
     };
     // Whether applying the entry again could commit anything: neither a withdrawal, nor a refused
@@ -1118,12 +1136,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       // Committed again once in a run: the database holds it for every later entry naming it.
       told.set(appliedEntryOf(entry).eventId, tells(entry));
     };
-    const toldLate = (entry: ForgetLedgerEntry): boolean => {
+    const toldLate = (entry: ForgetLedgerEntry): void => {
       const { eventId } = appliedEntryOf(entry);
-      if (told.get(eventId) !== false || !tells(entry)) return false;
+      if (told.get(eventId) !== false || !tells(entry)) return;
       told.set(eventId, true);
       undone += 1;
-      return true;
     };
 
     const read = async ({ ledger: store, row: own, inForce }: PassStore): Promise<void> => {
@@ -1142,14 +1159,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       let leftAt: number | null = null;
       const leave = (entry: LandedForgetLedgerEntry): void => {
         leftAt ??= entry.landed;
-        if (inForce && (kept === null || entry.forgottenAt < kept)) kept = entry.forgottenAt;
+        if (inForce) kept = earliest(entry.forgottenAt, kept ?? entry.forgottenAt);
       };
       try {
         for (;;) {
-          const page = await store.readLanded({
-            ...(after === undefined ? {} : { after }),
-            limit: pageSize,
-          });
+          const page = await pageOf(store, after);
           // Kept once the page is read through: a page that fails is read again, and tells it then.
           let pageWentBack = false;
           let pageReachedPast = 0;
@@ -1225,10 +1239,13 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             }
             if (kind !== null) tally.add(entry, kind);
             if (kind !== null && kind !== "disclosure") applied(entry);
-            else if (toldLate(entry)) continue;
-            else if (await lost(entry, covered)) {
-              pageWentBack = true;
-              pageReachedPast = Math.max(pageReachedPast, entry.reached?.generation ?? 0);
+            else {
+              // An entry told late was committed again in this run: `lost` finds it held.
+              toldLate(entry);
+              if (await lost(entry, covered)) {
+                pageWentBack = true;
+                pageReachedPast = Math.max(pageReachedPast, entry.reached?.generation ?? 0);
+              }
             }
           }
           const last = page.at(-1);
@@ -1245,11 +1262,12 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             wentBack = true;
             reachedPast = Math.max(reachedPast, pageReachedPast);
           }
-          if (last === undefined || page.length < pageSize) return;
-          after = { landed: last.landed, eventId: last.eventId };
+          const next = nextAfter(page);
+          if (next === null) return;
+          after = next;
         }
       } catch (error) {
-        stopped.push({ store, at: after, inForce });
+        stopped.set(store, { at: after, inForce });
         throw error;
       }
     };
@@ -1305,8 +1323,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // carried there a moment ago may be young. A former store holds only copies carried while it
     // was in force: one it hides costs a copy more at most.
     let standsKnown = true;
-    if (stopped.length > 0 && due(toCarry(), at).length > 0) {
-      for (const { store, at: from, inForce } of stopped) {
+    if (due(toCarry(), at).length > 0) {
+      for (const [store, { at: from, inForce }] of stopped) {
         try {
           await noteStanding(store, from);
         } catch {
@@ -1369,8 +1387,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // first, so a hold half written counts one failure more than there was, and one half cleared
   // leaves only its end, which the next failure outlasts or waits for.
   const hold = async (at: number, failed: boolean): Promise<void> => {
-    const held = await storedHold().catch(() => local);
-    if (held !== null && !isReleasedBy(held, new Date(at))) {
+    const held = await storedHold().catch(() => local ?? NO_HOLD);
+    if (!isReleasedBy(held, new Date(at))) {
       local = held;
       dueAt = Date.parse(held.until);
       return;
@@ -1445,7 +1463,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   const prune = async (at: number): Promise<void> => {
     if (keepForMs === null) return;
     const cutoff = new Date(at - keepForMs).toISOString();
-    const before = keptFrom !== null && keptFrom < cutoff ? keptFrom : cutoff;
+    const before = earliest(cutoff, keptFrom ?? cutoff);
     if (ledger?.prune !== undefined) {
       try {
         const entries = await ledger.prune({ before });
@@ -1498,7 +1516,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     const taken = await checkpointStore
       .compareAndSet(FORGET_LEDGER_LAST_RUN, last, at)
       .catch(() => true);
-    if (!taken) periodicAt = at + reconcileEveryMs;
+    // A run taken sets it again once it succeeds; one that fails is retried by its hold.
+    periodicAt = at + reconcileEveryMs;
     return taken;
   };
 
@@ -1518,10 +1537,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         // A retry after a failure: another instance's may hold it longer.
         if (local !== null) {
           // A store that cannot say lets this instance's own hold, which has ended, decide.
-          const until = await storedHold().then(
-            (held) => Date.parse(held.until),
-            () => at,
-          );
+          const held = await storedHold().catch(() => NO_HOLD);
+          const until = Date.parse(held.until);
           if (until > at) {
             dueAt = until;
             return 0;

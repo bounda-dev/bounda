@@ -30,7 +30,7 @@ import { entryAgain } from "./applied-record.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
-import { createForgetIntentions } from "./intention.ts";
+import { createForgetIntentions, type ForgetIntentions } from "./intention.ts";
 import {
   landingLedger as formerLanding,
   type Landing,
@@ -38,6 +38,8 @@ import {
   landedRowOf,
 } from "./landing.ts";
 import {
+  applyEntryAgain,
+  coverageOf,
   createForgetLedgerReconciliation,
   FORGET_LEDGER_ATTEMPTS,
   FORGET_LEDGER_CURSOR,
@@ -113,6 +115,8 @@ const setUp = async ({
   recordAccess,
   readsBeforeFailing = Number.POSITIVE_INFINITY,
   categories = NO_CATEGORIES,
+  intentions = withoutLedger({ ids: createSequentialIdGenerator(), clock: createFixedClock(NOW) }),
+  wrap = (storage) => storage,
 }: {
   readonly entries: readonly ForgetLedgerEntry[];
   readonly persons?: readonly string[];
@@ -122,6 +126,9 @@ const setUp = async ({
   readonly recordAccess?: RecordAccess;
   readonly readsBeforeFailing?: number;
   readonly categories?: PersonalCategories;
+  readonly intentions?: ForgetIntentions;
+  // What the reconciliation is given in place of the store.
+  readonly wrap?: (storage: Storage) => Storage;
 }) => {
   const storage = await memory().createStorage();
   await keyed(storage, persons);
@@ -136,10 +143,10 @@ const setUp = async ({
   };
   const reconciliation = createForgetLedgerReconciliation({
     recipients: NO_RECIPIENTS,
-    intentions: withoutLedger({ ids: createSequentialIdGenerator(), clock: createFixedClock(NOW) }),
+    intentions,
     retentionDue: NEVER_DUE,
     ledger,
-    storage,
+    storage: wrap(storage),
     ids: createSequentialIdGenerator(),
     clock: createFixedClock(NOW),
     logger,
@@ -254,6 +261,50 @@ describe("the forget ledger's reconciliation", () => {
     await storage.checkpointStore.set(FORGET_LEDGER_CURSOR, later);
     await reconciliation.reconcile(NOW);
     expect(await storage.checkpointStore.get(FORGET_LEDGER_CURSOR)).toBe(later);
+  });
+
+  it("reads where the database stands once, while no entry it reads says where it was written", async () => {
+    let stands = 0;
+    const { reconciliation } = await setUp({
+      entries: [entry("c-1", "e-1", at(1)), entry("c-2", "e-2", at(2)), entry("c-3", "e-3", at(3))],
+      wrap: (storage) => ({
+        ...storage,
+        eventStore: {
+          ...storage.eventStore,
+          lastPosition: () => {
+            stands += 1;
+            return storage.eventStore.lastPosition();
+          },
+        },
+      }),
+    });
+    await reconciliation.reconcile(NOW);
+    await reconciliation.reconcile(NOW);
+    expect(stands).toBe(1);
+  });
+
+  it("commits a restriction asked though it leaves another entry of the person's for being young, when that is no lift announced", async () => {
+    const asked: ForgetLedgerEntry = {
+      ...intended("c-1", "r-1", at(1)),
+      restriction: {
+        type: "ProcessingRestricted",
+        payload: {
+          personId: "c-1",
+          ground: "legal-claims",
+          categories: null,
+          callsOff: [],
+          restrictions: [],
+        },
+      },
+    };
+    const { reconciliation, storage } = await setUp({
+      entries: [asked, intended("c-1", "e-2", NOW.toISOString())],
+      persons: ["c-1"],
+    });
+    await reconciliation.reconcile(NOW);
+    expect((await storage.persons.restrictions("c-1")).map(({ ground }) => ground)).toEqual([
+      "legal-claims",
+    ]);
   });
 
   it("is not reconciled before its first reconciliation, nor due again until the period ends", async () => {
@@ -711,7 +762,16 @@ const landingLedger = async () => {
 const reconcilingOn = async (
   ledger: ForgetLedger,
   persons: readonly string[],
-  { landing, logger = silentLogger }: { readonly landing?: Landing; readonly logger?: Logger } = {},
+  {
+    landing,
+    logger = silentLogger,
+    wrap = (storage) => storage,
+  }: {
+    readonly landing?: Landing;
+    readonly logger?: Logger;
+    // What the reconciliation is given in place of the store.
+    readonly wrap?: (storage: Storage) => Storage;
+  } = {},
 ) => {
   const storage = await memory().createStorage();
   await keyed(storage, persons);
@@ -724,7 +784,7 @@ const reconcilingOn = async (
       intentions: withoutLedger({ ids: createSequentialIdGenerator(), clock }),
       retentionDue: NEVER_DUE,
       ledger,
-      storage,
+      storage: wrap(storage),
       ids: createSequentialIdGenerator(),
       clock,
       logger,
@@ -829,6 +889,45 @@ describe("the forget ledger's reconciliation, by landing", () => {
     expect(await storage.personalKeys.get("c-2", "default")).toBeNull();
     expect(await storage.personalKeys.get("c-3", "default")).toBeNull();
     expect(await storage.checkpointStore.get(row)).toBe(landed[3]?.landed);
+  });
+
+  it("writes no row a pass leaves where it stands", async () => {
+    const { ledger, append } = await landingLedger();
+    let moves = 0;
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], {
+      wrap: (storage) => ({
+        ...storage,
+        checkpointStore: {
+          ...storage.checkpointStore,
+          compareAndSet: (name, expected, value) => {
+            moves += 1;
+            return storage.checkpointStore.compareAndSet(name, expected, value);
+          },
+        },
+      }),
+    });
+    await append([entry("c-1", "e-1", at(1))]);
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    const moved = moves;
+    expect(moved).toBeGreaterThan(0);
+    // The same entry again, at the same time: every row stands where it would move it.
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(moves).toBe(moved);
+  });
+
+  it("keeps the cursor where an entry only newer code knows landed, and waits for it on every read after", async () => {
+    const { ledger, append } = await landingLedger();
+    const { reconciliation, storage } = await reconcilingOn(ledger, ["c-1", "c-3"]);
+    const newer = { ...entry("c-2", "e-2", at(1)), consent: { purpose: "marketing" } };
+    await append([entry("c-1", "e-1", at(0))]);
+    await append([newer]);
+    await append([entry("c-3", "e-3", at(2))]);
+    const landed = (await ledger.readLanded?.({ limit: 10 })) ?? [];
+    expect(await reconciliation.reconcile(NOW)).toBe(2);
+    const row = (await landedRowIn(ledger)) ?? "";
+    expect(await storage.checkpointStore.get(row)).toBe(landed[1]?.landed);
+    await reconciliation.reconcile(NOW);
+    expect(await reconciliation.status()).toMatchObject({ waiting: 1 });
   });
 
   it("settles once it read the ledger through and left no redaction for being young, though it left a forgetting", async () => {
@@ -1534,12 +1633,24 @@ describe("what the reconciliation commits again", () => {
       ...silentLogger,
       info: (message, fields) => told.push([message, fields]),
     };
+    // Where the reconciliation would write: it records nothing it applies from the ledger.
+    const written = createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
+    const clock = createFixedClock(NOW);
+    const ids = createSequentialIdGenerator({ prefix: "w" });
     const { reconciliation, storage } = await setUp({
       entries: [{ ...entry("c-1", "d-1", at(0)), committed: false, disclosure }],
       persons: ["c-1"],
       logger,
+      intentions: createForgetIntentions({
+        categories: unrecordedCategories,
+        ledger: boundForgetLedger({ ledger: written, timeoutMs: 1_000, clock }),
+        ids,
+        clock,
+        logger: silentLogger,
+      }),
     });
     expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(await written.read({ limit: 10 })).toEqual([]);
     expect(reconciliation.undone()).toBe(0);
     expect(await storage.recipients.disclosures("c-1")).toEqual([
       expect.objectContaining({ person: "c-1", ...disclosure }),
@@ -1840,6 +1951,50 @@ describe("what the reconciliation commits again", () => {
       expect(await storage.personalKeys.get("c-0", "default")).toBeNull();
       expect(await storage.personalKeys.get("c-2", "default")).toBeNull();
     }
+  });
+});
+
+describe("coverageOf", () => {
+  it("covers the person as a whole, or the categories asked the app has, and nothing when it has none of them", () => {
+    expect(coverageOf({}, NO_CATEGORIES)?.scope).toEqual({ kind: "whole" });
+    expect(coverageOf({ categories: ["default", "gone"] }, NO_CATEGORIES)?.scope).toEqual({
+      kind: "categories",
+      categories: ["default"],
+    });
+    expect(coverageOf({ categories: ["gone"] }, NO_CATEGORIES)).toBeNull();
+    expect(coverageOf({ categories: [] }, NO_CATEGORIES)).toBeNull();
+  });
+});
+
+describe("applyEntryAgain", () => {
+  it("refuses, applying nothing, an entry of any kind that records a field only newer code knows", async () => {
+    const storage = await memory().createStorage();
+    const ids = createSequentialIdGenerator();
+    const clock = createFixedClock(NOW);
+    const newer = {
+      ...entry("c-1", "x-1", at(1)),
+      redaction: { events: [] },
+      consent: { purpose: "marketing" },
+    };
+    const refused = applyEntryAgain({
+      recipients: NO_RECIPIENTS,
+      storage,
+      intentions: withoutLedger({ ids, clock }),
+      ids,
+      clock,
+      logger: silentLogger,
+      concurrencyRetries: 3,
+      categories: NO_CATEGORIES,
+      batchSize: 10,
+      retentionDue: NEVER_DUE,
+      redactions: undefined,
+      ledger: null,
+      entry: newer,
+      record: false,
+    });
+    await expect(refused).rejects.toEqual(
+      new ForgetLedgerEntryAheadError({ eventId: "x-1", field: "consent", type: null }),
+    );
   });
 });
 
