@@ -8,7 +8,7 @@ import {
 import { createStagedEventStore, type StagedBatch } from "../adapter/staged-event-store.ts";
 import type { CheckpointStore } from "../adapter/storage/checkpoint-store.ts";
 import type { DeadLetterStore } from "../adapter/storage/dead-letter-store.ts";
-import type { IdempotencyRecord, IdempotencyStore } from "../adapter/storage/idempotency-store.ts";
+import type { IdempotencyStore } from "../adapter/storage/idempotency-store.ts";
 import type { ClaimKey, InboxLedger } from "../adapter/storage/inbox-ledger.ts";
 import type { PersonActivity, PersonStore } from "../adapter/storage/person-store.ts";
 import {
@@ -106,6 +106,26 @@ const trackedBy =
     return written;
   };
 
+// Several entries at once, each put back as `trackedBy` puts one back without a merge.
+const trackedAllBy =
+  (undos: Undos) =>
+  <Result>(
+    store: StoreEntries<string>,
+    keys: readonly string[],
+    write: () => Promise<Result>,
+  ): Promise<Result> => {
+    const before = keys.map((key) => store.read(key));
+    const written = write();
+    keys.forEach((key, index) => {
+      const after = store.read(key);
+      undos.push(() => store.putBack(key, before[index], after));
+    });
+    return written;
+  };
+
+// Tracking an entry the write leaves as it was puts nothing back.
+const everyKey = (store: StoreEntries<string>): string[] => store.list().map(([key]) => key);
+
 // The events check at commit what a store checks as they are appended. A key the transaction itself
 // removed, or a person it restricted, came after its appends, as a forget staged to run at commit
 // does, or was seen by the kernel before them, so it is left out of the check; a key it gave
@@ -124,8 +144,8 @@ const ownChangesLeftOut = (
     ),
   }));
 
-const isRow = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null;
+// An entry is a person's row, or `undefined` when there is none.
+const isRow = (value: unknown): value is Readonly<Record<string, unknown>> => value !== undefined;
 
 // A person's row is written field by field, by writers that may run beside a transaction that
 // later fails, such as a restriction beside a forget: each field the write changed goes back
@@ -138,7 +158,7 @@ const personFields: Merge = (before, after, now) => {
     : { ...blankPerson(String(now.person)) };
   const merged: Record<string, unknown> = { ...now };
   for (const [field, value] of Object.entries(after)) {
-    if (now[field] === value && was[field] !== value) merged[field] = was[field];
+    if (now[field] === value) merged[field] = was[field];
   }
   return merged;
 };
@@ -158,23 +178,11 @@ const trackedPersonalKeys = (
   unrecord: (category: string) => void,
 ): PersonalKeyStore => {
   const tracked = trackedBy(undos);
+  const trackedAll = trackedAllBy(undos);
   const id = (person: string, fingerprint: string): string =>
     keyedPersonId({ person, fingerprint });
   const supersededId = (person: string, fingerprint: string): string =>
     `${SUPERSEDED_ENTRY}${id(person, fingerprint)}`;
-  // Several entries at once, each put back as `tracked` puts one back.
-  const trackedAll = async <Result>(
-    ids: readonly string[],
-    write: () => Promise<Result>,
-  ): Promise<Result> => {
-    const before = ids.map((at) => entries.read(at));
-    const written = write();
-    ids.forEach((at, index) => {
-      const after = entries.read(at);
-      undos.push(() => entries.putBack(at, before[index], after));
-    });
-    return written;
-  };
   const supersededIds = async (person: string, fingerprint: string): Promise<string[]> =>
     (await personalKeys.predecessors(person, [fingerprint])).map((old) =>
       supersededId(person, old),
@@ -195,12 +203,14 @@ const trackedPersonalKeys = (
     remove: async (person, fingerprint) => {
       removed.add(id(person, fingerprint));
       return trackedAll(
+        entries,
         [id(person, fingerprint), ...(await supersededIds(person, fingerprint))],
         () => personalKeys.remove(person, fingerprint),
       );
     },
     supersede: async (person, from, to) =>
       trackedAll(
+        entries,
         [
           id(person, from.fingerprint),
           id(person, to.fingerprint),
@@ -212,29 +222,19 @@ const trackedPersonalKeys = (
     predecessors: (person, fingerprints) => personalKeys.predecessors(person, fingerprints),
     countSuperseded: () => personalKeys.countSuperseded(),
     destroySuperseded: async () =>
-      trackedAll(
-        entries
-          .list()
-          .map(([at]) => at)
-          .filter((at) => at.startsWith(SUPERSEDED_ENTRY)),
-        () => personalKeys.destroySuperseded(),
-      ),
+      trackedAll(entries, everyKey(entries), () => personalKeys.destroySuperseded()),
     retain: async (person, fingerprint, args) => {
       removed.add(id(person, fingerprint));
       return tracked(entries, id(person, fingerprint), () =>
         personalKeys.retain(person, fingerprint, args),
       );
     },
-    // Several entries at once, each put back as `tracked` puts one back.
-    touch: async (person, lastActiveAt) => {
-      const ids = (await personalKeys.list(person)).map(({ key }) => id(person, key.fingerprint));
-      const before = ids.map((at) => entries.read(at));
-      await personalKeys.touch(person, lastActiveAt);
-      ids.forEach((at, index) => {
-        const after = entries.read(at);
-        undos.push(() => entries.putBack(at, before[index], after));
-      });
-    },
+    touch: async (person, lastActiveAt) =>
+      trackedAll(
+        entries,
+        (await personalKeys.list(person)).map(({ key }) => id(person, key.fingerprint)),
+        () => personalKeys.touch(person, lastActiveAt),
+      ),
     listDue: (args) => personalKeys.listDue(args),
     holdDue: (person, fingerprint, lastActiveAt, hold) =>
       tracked(entries, id(person, fingerprint), () =>
@@ -344,16 +344,13 @@ const trackedForgets = (
 };
 
 // Written at once, as the keys are, and put back as a whole when the transaction fails: no other
-// transaction writes them meanwhile, since transactions run one at a time.
+// transaction writes them meanwhile, since transactions run one at a time. Each write keeps the
+// rows as they were before it, and the oldest it kept is put back last.
 const trackedRecipients = (kept: KeptRecipientStore, undos: Undos): RecipientStore => {
-  let restore: (() => void) | undefined;
   const through =
     <Args extends unknown[], Result>(call: (...args: Args) => Promise<Result>) =>
     (...args: Args): Promise<Result> => {
-      if (restore === undefined) {
-        restore = kept.snapshot();
-        undos.push(restore);
-      }
+      undos.push(kept.snapshot());
       return call(...args);
     };
   const { store } = kept;
@@ -411,6 +408,7 @@ const createUndoLog = ({
 }: CreateUndoLogArgs): UndoLog => {
   const undos: Undos = [];
   const tracked = trackedBy(undos);
+  const trackedAll = trackedAllBy(undos);
   return {
     target: {
       inboxLedger: {
@@ -449,17 +447,10 @@ const createUndoLog = ({
           ),
         reseal: (args) =>
           tracked(entries.idempotencyStore, args.key, () => idempotencyStore.reseal(args)),
-        forget: async (person, keep) => {
-          const named = entries.idempotencyStore
-            .list()
-            .filter(([, record]) => namesPerson(record as IdempotencyRecord, person, keep))
-            .map(([key]) => [key, entries.idempotencyStore.read(key)] as const);
-          await idempotencyStore.forget(person, keep);
-          for (const [key, before] of named) {
-            const after = entries.idempotencyStore.read(key);
-            undos.push(() => entries.idempotencyStore.putBack(key, before, after));
-          }
-        },
+        forget: (person, keep) =>
+          trackedAll(entries.idempotencyStore, everyKey(entries.idempotencyStore), () =>
+            idempotencyStore.forget(person, keep),
+          ),
       },
     },
     undo: () => undoAll(undos),
@@ -493,25 +484,24 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
   writers,
   ...live
 }) => {
-  const commits = createMemoryLocks();
   return async (work) => {
-    const reserved: number[] = [];
+    const atOnce: Undos = [];
     const staged = createStagedEventStore(eventStore, {
       nextPosition: () => {
         const position = eventStore.reserve();
-        reserved.push(position);
+        atOnce.push(() => eventStore.release([position]));
         return position;
       },
     });
     const deferred = deferWrites(live);
     const { stores, flush } = deferred;
-    const atOnce: Undos = [];
     const removed = new Set<string>();
     const restricted = new Set<string>();
     const recorded: PersonActivity[] = [];
     // One at a time, as a database's single writer or its append lock run them: a disclosure
     // checked against a person's stream and the event that reads the disclosures to tell never
-    // pass each other.
+    // pass each other, and a transaction committed from inside this one's commit, as from a store
+    // write, waits forever.
     const release = (await writers.acquire("writer", true)) as () => void;
     // Written at once, under the writer this holds, and put back if the transaction fails.
     const checkpoints = createCheckpointJournal(checkpointStore);
@@ -533,8 +523,6 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
         snapshotStore,
         subscriberFailures: trackedSubscriberFailures(subscriberFailures, atOnce),
       });
-      // A transaction committed from inside this commit, as from a store write, waits forever.
-      const release = await commits.acquire("commit", true);
       const log = createUndoLog(live);
       try {
         await flush(log.target);
@@ -547,17 +535,13 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
       } catch (error) {
         log.undo();
         throw error;
-      } finally {
-        release?.();
       }
-      reserved.length = 0;
       atOnce.length = 0;
       return result;
     } catch (error) {
       await checkpoints.undo();
       throw error;
     } finally {
-      eventStore.release(reserved);
       undoAll(atOnce);
       release();
     }
@@ -606,12 +590,6 @@ export interface CheckpointJournal {
   undo(): Promise<void>;
 }
 
-interface CheckpointChange {
-  readonly subscriber: string;
-  readonly before: number;
-  readonly after: number;
-}
-
 export interface CreateCheckpointJournalFunction {
   (base: CheckpointStore): CheckpointJournal;
 }
@@ -621,9 +599,10 @@ export interface CreateCheckpointJournalFunction {
  * change so that a rolled back transaction can undo it.
  */
 export const createCheckpointJournal: CreateCheckpointJournalFunction = (base) => {
-  const changes: CheckpointChange[] = [];
+  const undos: (() => Promise<unknown>)[] = [];
   const changed = async (subscriber: string, before: number): Promise<void> => {
-    changes.push({ subscriber, before, after: await base.get(subscriber) });
+    const after = await base.get(subscriber);
+    undos.push(() => base.compareAndSet(subscriber, after, before));
   };
   return {
     store: {
@@ -646,9 +625,7 @@ export const createCheckpointJournal: CreateCheckpointJournalFunction = (base) =
       },
     },
     undo: async () => {
-      for (const { subscriber, before, after } of changes.splice(0).reverse()) {
-        await base.compareAndSet(subscriber, after, before);
-      }
+      for (const undo of undos.splice(0).reverse()) await undo();
     },
   };
 };
