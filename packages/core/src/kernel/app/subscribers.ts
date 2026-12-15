@@ -17,6 +17,7 @@ import {
   createProjectionSubscriber,
 } from "../projection/runner.ts";
 import type { ReadModelRuntime, ReadModelsRuntime } from "../read-model/build-read-models.ts";
+import { settledCount } from "../read-model/settled-scrubs.ts";
 import { createSnapshotSubscriber, takesSnapshots } from "../snapshot/subscriber.ts";
 import type { TracerFunction } from "../telemetry.ts";
 
@@ -76,6 +77,7 @@ export const subscribersOf: SubscribersOfFunction = ({
         budget: { clock, maxMs: config.runtime.dispatcher.projectionBatchTimeMs },
         marked: ownDatabase(readModel.name),
         stream: storage.eventStore,
+        settled: () => settledCount(storage.checkpointStore),
       }),
     ),
     ...hosts.map((readModel) =>

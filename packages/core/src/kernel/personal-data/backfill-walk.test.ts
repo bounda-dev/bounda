@@ -165,6 +165,7 @@ interface WalkerArgs {
   readonly settle?: (after: number) => Promise<boolean>;
   // What the walk takes of the lease of its marks, the lease itself unless a test says otherwise.
   readonly leased?: (lease: Lease) => Lease;
+  readonly sealedForGood?: () => void;
 }
 
 const walker = ({
@@ -176,6 +177,7 @@ const walker = ({
   code = aggregates,
   settle,
   leased = (lease) => lease,
+  sealedForGood,
 }: WalkerArgs) => {
   const clock = createFixedClock(START);
   const backfill = createPersonalDataBackfill({
@@ -195,6 +197,7 @@ const walker = ({
     logger,
     errorText: "omit",
     ...(settle === undefined ? {} : { settle }),
+    ...(sealedForGood === undefined ? {} : { sealedForGood }),
   });
   return { backfill, clock };
 };
@@ -303,14 +306,34 @@ describe("the backfill's walk", () => {
       context: { correlationId: "c", causationId: "c", depth: 0 },
     });
     const { logs, logger } = recording();
-    const { backfill } = walker({ storage, batchSize: 2, logger });
+    let told = 0;
+    const { backfill } = walker({
+      storage,
+      batchSize: 2,
+      logger,
+      sealedForGood: () => {
+        told += 1;
+      },
+    });
     expect(await backfill.status()).toEqual({ position: 0, caughtUp: false });
     expect(await backfill.nextDueAt()).toEqual(START);
 
     expect(await backfill.sweep(START)).toBe(2);
     expect(await backfill.status()).toEqual({ position: 2, caughtUp: false });
+    // With the values, for the read models that projected them in the clear.
+    expect(told).toBe(1);
+    const settled = Object.fromEntries(
+      (await storage.checkpointStore.list())
+        .filter(({ subscriber }) => subscriber.startsWith("read-models:"))
+        .map(({ subscriber, position }) => [subscriber, position]),
+    );
+    expect(settled).toEqual({
+      "read-models:scrubs-settled": 1,
+      "read-models:sealed-for-good:customer.CustomerRegistered": 1,
+    });
     expect(await backfill.sweep(START)).toBe(2);
     expect(await backfill.sweep(START)).toBe(0);
+    expect(told).toBe(1);
     expect(await backfill.status()).toEqual({ position: 4, caughtUp: true });
     expect(await backfill.nextDueAt()).toBeNull();
     expect(await rows(storage)).toEqual({
@@ -322,7 +345,7 @@ describe("the backfill's walk", () => {
     expect(logs.filter(([level]) => level !== "debug")).toEqual([
       [
         "warn",
-        "personal data of persons forgotten before it was marked is sealed for good; rebuild the read models that project it",
+        "personal data of persons forgotten before it was marked is sealed for good; the read models that project it are rebuilt",
         {
           events: 1,
           eventTypes: ["customer.CustomerRegistered"],

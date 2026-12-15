@@ -426,17 +426,21 @@ is the same, and the older rebuild stops at its next step with `RebuildSupersede
 whose process died needs no clean-up either: the next one simply takes over.
 
 The worker rebuilds a read model of its own accord after a
-[redaction](/guides/personal-data/#correcting-a-persons-data) reaches an event type it projects, a
-few batches of `dispatcher.batchSize` events a pass, as `rebuildReadModel` does. A rebuild under
+[redaction](/guides/personal-data/#correcting-a-persons-data) reaches an event type it projects, or
+after the backfill [seals for good](/guides/personal-data/#marking-a-field-later) what such an
+event held of a person forgotten before the field was marked, a few batches of
+`dispatcher.batchSize` events a pass, as `rebuildReadModel` does. A rebuild under
 way goes on whenever it started: one that started before the redaction, and may have copied the old
 value, hides the person's values in its table as the live read model does, and another rebuild
 follows it; one that started before a redaction of a type the read model projects, whose old
-values the worker removes meanwhile, starts again from a fresh table. A rebuild run by hand meanwhile is taken over by the worker's next slice, which goes on
+values the worker removes meanwhile, or before such a seal, starts again from a fresh table. A rebuild run by hand meanwhile is taken over by the worker's next slice, which goes on
 from where it got: wait for the worker's `read model rebuilt` log line instead. The read
 model's database keeps where the stream stood when its last rebuild started, under
 `read-model:rebuilt:<read model>`, and while one runs, under `read-model:rebuild-started:<read
-model>`; and where it stood when the table in place started to fill, by a rebuild or by the
-projection from the start, under `read-model:redacted-from:<read model>`.
+model>`, with how many scrubs and seals the stream had counted then under
+`read-model:rebuild-settled:<read model>`; and both when the table in place started to fill, by a
+rebuild or by the projection from the start, under `read-model:redacted-from:<read model>` and
+`read-model:settled-from:<read model>`.
 
 Two things the rebuild cannot do for you. A projection that writes through `client` with SQL
 naming the table by hand keeps writing to the live table, not to the fresh one — write projections

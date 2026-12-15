@@ -76,7 +76,8 @@ describe("the scrubs of an app's redactions", () => {
     expect(entries).toEqual([
       {
         level: "error",
-        message: "a read model a redaction's scrub left behind could not be rebuilt",
+        message:
+          "a read model a redaction's scrub or the backfill left behind could not be rebuilt",
         fields: expect.objectContaining({ errorMessage: failure.message }),
       },
     ]);

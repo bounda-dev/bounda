@@ -652,24 +652,30 @@ export class RebuildSupersededError extends BoundaError {
   }
 }
 
+const RESTORING_MESSAGES = {
+  restored: (readModel: string) =>
+    `Read model "${readModel}" was restored from another moment than the stream, and serves once it is projected back to where it stood`,
+  redacted: (readModel: string) =>
+    `Read model "${readModel}" is rebuilt for a redaction whose scrub settled while this code was not serving it, and serves once the rebuild is done`,
+  sealed: (readModel: string) =>
+    `Read model "${readModel}" is rebuilt for personal data the backfill sealed for good, and serves once the rebuild is done`,
+};
+
 /**
  * Thrown by a query or export of a read model whose database of its own was restored from another
  * moment than the stream: it stands behind where it was, or held what a copy of the stream it no
  * longer matches wrote, and is projected again until it is back. Or, with `reason` `"redacted"`,
  * of one rebuilt for a redaction whose scrub settled while its code was not serving it, which may
- * hold what the redaction took away until the rebuild is done. Nothing was read from it.
- * Transient: the same query succeeds once the read model has caught up or been rebuilt.
+ * hold what the redaction took away until the rebuild is done; with `"sealed"`, of one rebuilt
+ * since the personal data backfill sealed for good what a person forgotten before the field was
+ * marked had in an event it projects, which it may hold in the clear until then. Nothing was read
+ * from it. Transient: the same query succeeds once the read model has caught up or been rebuilt.
  */
 export class ReadModelRestoringError extends BoundaError {
   readonly readModel: string;
 
-  constructor(readModel: string, reason: "restored" | "redacted" = "restored") {
-    super(
-      "READ_MODEL_RESTORING",
-      reason === "restored"
-        ? `Read model "${readModel}" was restored from another moment than the stream, and serves once it is projected back to where it stood`
-        : `Read model "${readModel}" is rebuilt for a redaction whose scrub settled while this code was not serving it, and serves once the rebuild is done`,
-    );
+  constructor(readModel: string, reason: "restored" | "redacted" | "sealed" = "restored") {
+    super("READ_MODEL_RESTORING", RESTORING_MESSAGES[reason](readModel));
     this.readModel = readModel;
   }
 }

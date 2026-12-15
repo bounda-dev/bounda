@@ -168,9 +168,12 @@ export const createRedactions: CreateRedactionsFunction = ({
       serve: async () => {
         await serving.renew();
         await settledScrubs.step().catch((error: unknown) => {
-          logger.error("a read model a redaction's scrub left behind could not be rebuilt", {
-            error,
-          });
+          logger.error(
+            "a read model a redaction's scrub or the backfill left behind could not be rebuilt",
+            {
+              error,
+            },
+          );
         });
       },
     },

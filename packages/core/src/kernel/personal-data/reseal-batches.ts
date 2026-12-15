@@ -22,6 +22,7 @@ import {
   processOfStream,
   unreadStatePerson,
 } from "../process/lifecycle.ts";
+import { recordSealedForGood } from "../read-model/settled-scrubs.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { openAnswer } from "./answers.ts";
 import type { AtRestSealer } from "./at-rest.ts";
@@ -472,6 +473,14 @@ export const createResealBatches: CreateResealBatchesFunction = ({
             forgottenAt: null,
           });
         }
+      }
+      // With the values, so a read model that projected them in the clear is never left serving
+      // them for a crash in between.
+      if (discardedTypes.size > 0) {
+        await recordSealedForGood({
+          checkpoints: transaction.checkpointStore,
+          types: [...discardedTypes],
+        });
       }
       // A snapshot folded from what was in the clear names nobody a forget would remove it for.
       for (const { aggregateType, aggregateId } of streams.values()) {

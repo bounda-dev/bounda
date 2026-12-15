@@ -169,6 +169,9 @@ export interface CreatePersonalDataBackfillArgs {
   // one this code has yet to read is not written past. Without it, the walk leaves only the events
   // `heldBackPositions` names.
   readonly settle?: (after: number) => Promise<boolean>;
+  // Told once a batch sealed values for good, which the read models that projected them in the
+  // clear are rebuilt for: this instance's reads of them wait for it at once.
+  readonly sealedForGood?: () => void;
 }
 
 export interface CreatePersonalDataBackfillFunction {
@@ -290,6 +293,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   errorText,
   tracer,
   settle,
+  sealedForGood,
 }) => {
   const { checkpointStore } = storage;
   const rows = rowsOf(marks);
@@ -484,7 +488,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     }
     if (sealed.discarded > 0) {
       logger.warn(
-        "personal data of persons forgotten before it was marked is sealed for good; rebuild the read models that project it",
+        "personal data of persons forgotten before it was marked is sealed for good; the read models that project it are rebuilt",
         {
           events: sealed.discarded,
           eventTypes: [...sealed.discardedTypes],
@@ -597,6 +601,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         );
       },
     });
+    if (sealed.discarded > 0) sealedForGood?.();
     const unread = [...sealed.unread].sort((a, b) => a.event.position - b.event.position);
     const newer = unread.find(({ error }) => metNewerCode(error));
     const asStored = unread.filter(({ error }) => !metNewerCode(error));

@@ -15,6 +15,7 @@ import {
 import type { ForgetLedgerSettling } from "../personal-data/reconciliation.ts";
 import type { PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
+import type { SettledScrubs } from "../read-model/settled-scrubs.ts";
 import type { TracerFunction } from "../telemetry.ts";
 
 export interface TakeBackfillLeaseArgs {
@@ -66,6 +67,7 @@ export interface CreateBackfillArgs {
   readonly backfillLease: CreatePersonalDataBackfillArgs["lease"] | null;
   readonly marks: string | null;
   readonly reconciliation: Pick<ForgetLedgerSettling, "settle"> | undefined;
+  readonly settledScrubs: Pick<SettledScrubs, "sealed">;
   readonly aggregates: AggregatesRuntime;
   readonly processes: ProcessesRuntime;
   readonly storage: AppStorage;
@@ -88,6 +90,7 @@ export const createBackfill: CreateBackfillFunction = ({
   backfillLease,
   marks,
   reconciliation,
+  settledScrubs,
   aggregates,
   processes: processDefinitions,
   storage,
@@ -118,6 +121,7 @@ export const createBackfill: CreateBackfillFunction = ({
         clock,
         logger,
         errorText,
+        sealedForGood: () => settledScrubs.sealed(),
         ...(reconciliation === undefined
           ? {}
           : {
