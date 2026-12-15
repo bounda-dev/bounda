@@ -731,6 +731,74 @@ describe.each(stores)("%s", (_, store) => {
   });
 });
 
+// A deployment on a file, and putting back under its running instances a copy of it taken now, as
+// `bounda restore` does: the memory store has no copy to take.
+const restorable = () => {
+  const directory = mkdtempSync(join(tmpdir(), "bounda-scrub-restored-"));
+  directories.push(directory);
+  const sqlite = createNodeSqliteAdapter(join(directory, "store.db"));
+  databases.push(sqlite.db);
+  const data: Deployment = {
+    adapter: sqlite.adapter,
+    ledger: memory(),
+    keys: createTestKeys(),
+    reporting: sqlite.adapter,
+    apart: [],
+  };
+  const copy = (): (() => Promise<void>) => {
+    const path = join(directory, "copy.db");
+    sqlite.db.exec(`VACUUM INTO '${path}'`);
+    return async () => {
+      await sqlite.adapter.restore?.({ copy: path });
+    };
+  };
+  return { data, adapter: sqlite.adapter, copy };
+};
+
+describe("a database restored under code that serves read models", () => {
+  it("has the code's row renewed at once, so a redaction's scrub settled meanwhile waits for the code", async () => {
+    const { data, adapter, copy } = restorable();
+    const older = await start(data, before);
+    const newer = await start(data, measured, older);
+    await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+    await newer.app.runUntilIdle();
+    const restore = copy();
+    for (const { clock } of [older, newer]) clock.advance((3 * LEASE_MS) / 5);
+    await newer.app.runUntilIdle();
+    // The copy's row has lapsed, while the row this instance renewed since reaches more than half a
+    // lease ahead, so nothing but the restore has it renewed.
+    for (const { clock } of [older, newer]) clock.advance((9 * LEASE_MS) / 20);
+    await restore();
+    await newer.app.runUntilIdle();
+    expect(await newer.app.status()).toMatchObject({ restoresFound: 1 });
+    await redactLast(older.app, adapter, "customer", "AddressSet");
+
+    await older.app.runUntilIdle({ maxPasses: 5 });
+    expect(await scrubsOf(adapter)).toHaveLength(1);
+  });
+
+  it("rebuilds again a read model the copy holds left behind by a scrub settled without the code", async () => {
+    const { data, adapter, copy } = restorable();
+    const older = await start(data, before);
+    const newer = await start(data, measured, older);
+    await send(newer.app, "setAddress", { customerId: "c-1", value: "Bilbao" });
+    await newer.app.catchUpReadModels();
+    await newer.app.stop();
+    await redactLast(older.app, adapter, "customer", "AddressSet");
+    older.clock.advance(LEASE_MS);
+    await older.app.runUntilIdle();
+    expect(await scrubsOf(adapter)).toEqual([]);
+    const restore = copy();
+    const back = await start(data, measured);
+    expect(await ask(back.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+
+    await restore();
+    expect(await lengthsOf(adapter, "addressLengths")).toEqual([{ customerId: "c-1", length: 6 }]);
+    await back.app.runUntilIdle();
+    expect(await ask(back.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
+  });
+});
+
 describe("scrubWaits", () => {
   const aggregates = buildAggregates({ registry: before, ports: {} });
   const waits = (

@@ -538,7 +538,32 @@ describe("createApp", () => {
         registry: { aggregates: {}, readModels: {} },
         config: { storage: { kind: "bounda-adapter", name: "sqlite", options: {} } },
       }),
-    ).rejects.toThrow(/without factories/);
+    ).rejects.toThrow(
+      new ConfigurationError(
+        `storage "sqlite" is a definition without factories. Import the adapter package's factory.`,
+      ),
+    );
+  });
+
+  it("logs that it was created, with its role, aggregates and read models", async () => {
+    const { logger, entries } = createRecordingLogger();
+    const app = await createApp({
+      registry,
+      config: {
+        storage: memory(),
+        ports: { order: { notifier: "memory" } },
+        runtime: { role: "web" },
+      },
+      logger,
+    });
+    expect(entries.filter(({ message }) => message === "bounda app created")).toEqual([
+      {
+        level: "info",
+        message: "bounda app created",
+        fields: { role: "web", aggregates: ["order"], readModels: ["orderSummary"] },
+      },
+    ]);
+    await app.stop();
   });
 
   it("refuses a registry an older bounda generate wrote, and starts it once stamped", async () => {

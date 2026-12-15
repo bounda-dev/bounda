@@ -1,4 +1,4 @@
-import { isAdapter, type Storage } from "../adapter/adapter.ts";
+import { type Adapter, isAdapter, type Storage } from "../adapter/adapter.ts";
 import type { CheckpointStore } from "../adapter/storage/checkpoint-store.ts";
 import type { ForgetLedgerEntry } from "../adapter/storage/forget-ledger.ts";
 import { checkConfigNames } from "../config/names.ts";
@@ -900,6 +900,16 @@ export interface AssembleAppArgs<R extends Registry> {
   readonly testForgetLedger?: ForgetLedgerSource | undefined;
 }
 
+// A definition without factories opens nothing, as a Cloudflare one outside its object.
+const adapterOf = (config: ResolvedConfig): Adapter => {
+  if (!isAdapter(config.storage)) {
+    throw new ConfigurationError(
+      `storage "${config.storage.name}" is a definition without factories. Import the adapter package's factory.`,
+    );
+  }
+  return config.storage;
+};
+
 export interface AssembleAppFunction {
   <R extends Registry>(args: AssembleAppArgs<R>): Promise<BoundaApp<R>>;
 }
@@ -942,13 +952,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
   const logger = fenceAwareLogger(guardedLogger(rawLogger, errorText), (error) =>
     fenceRefused(error),
   );
-  if (!isAdapter(unkeyed.storage)) {
-    throw new ConfigurationError(
-      `storage "${unkeyed.storage.name}" is a definition without factories. Import the adapter package's factory.`,
-    );
-  }
   const keySources = keySourcesOf({
-    storage: unkeyed.storage,
+    storage: adapterOf(unkeyed),
     personalData: unkeyed.runtime.personalData,
   });
   // Built first: a master key missing from the environment fails the start before anything opens.
@@ -992,10 +997,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // Until the key hierarchy takes it over.
     let filesStore = files.store;
     opened.push(async () => {
-      await filesStore?.close?.();
+      if (filesStore?.close !== undefined) await filesStore.close();
     });
     const keyedConfig = files.config;
-    const resolved = files.store === null ? unkeyed : resolveConfig(keyedConfig);
+    const resolved = resolveConfig(keyedConfig);
+    // The storage's own, or the one that opens its file under the tenant's keys.
+    const adapter = adapterOf(resolved);
     const registered = buildAggregates({ registry, ports: ports.byAggregate, config: resolved });
     checkReadModelPersons({ registry, aggregates: registered });
     checkClassification(registry);
@@ -1004,12 +1011,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       aggregates: registered,
       config: resolved,
     });
-    if (!isAdapter(resolved.storage)) {
-      throw new ConfigurationError(
-        `storage "${resolved.storage.name}" is a definition without factories. Import the adapter package's factory.`,
-      );
-    }
-    const fallback = testForgetLedger ?? resolved.storage.ephemeralForgetLedger;
+    const fallback = testForgetLedger ?? adapter.ephemeralForgetLedger;
     const declared = declaresPersonalData({
       marks:
         marksPersonalData({ aggregates: registered, processes: builtProcesses }) ||
@@ -1019,7 +1021,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     });
     // Refused before the storage opens when the registry declares personal data.
     withForgetLedgerInForce({ config: resolved, declared, fallback });
-    const raw = await resolved.storage.createStorage();
+    const raw = await adapter.createStorage();
     opened.unshift(() => raw.close());
     // Before anything is read or written: every stream, snapshot and catalogue entry is kept under
     // the identity of its aggregate's or process's lineage, and the marks and the walk key each
@@ -1083,37 +1085,32 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       declared: declared ?? (aggregates.storedMarks.personalData ? RECORDED_PERSONAL_DATA : null),
       fallback,
     });
-    if (!isAdapter(config.storage)) {
-      throw new ConfigurationError(
-        `storage "${config.storage.name}" is a definition without factories. Import the adapter package's factory.`,
-      );
-    }
+    const readModelAdapter = (name: string) => adapterForReadModel({ name, config });
     // The app, its clients, and every adapter it opened stand for the witness while it runs.
     const watched = (app: BoundaApp<R>): BoundaApp<R> =>
       watching === undefined
         ? app
-        : watchedApp(
-            app,
-            watching,
-            [config.storage, ...Object.values(config.readModels)].filter(isAdapter),
-          );
+        : watchedApp(app, watching, [
+            adapter,
+            ...Object.keys(config.readModels).map(readModelAdapter),
+          ]);
+    // The tenant's keys, once the key hierarchy is open: what says this instance knows it forgotten.
+    let tenantKeysOpened: Pick<TenantKeys, "forgotten"> | null = null;
+    const tenantForgotten = (): boolean => tenantKeysOpened?.forgotten() != null;
     const forgetLedger = await openLedgerInForce({
       config,
-      storage: config.storage,
+      storage: adapter,
       env,
       tenant: tenantId,
       // Read when a write lands, by then the checkpoints below exist.
       watchedCheckpoints: () => watchedCheckpoints(),
-      tenantForgotten: () => tenantForgotten(),
+      tenantForgotten,
       watching,
       closing,
       recordAccess,
       clock,
     });
     const keepForMs = forgetLedger?.config.keepForMs ?? null;
-    // The tenant's keys, once the key hierarchy is open: what says this instance knows it forgotten.
-    let tenantKeysOpened: Pick<TenantKeys, "forgotten"> | null = null;
-    const tenantForgotten = (): boolean => tenantKeysOpened?.forgotten() != null;
     const ledgerStore = forgetLedger?.store;
     // Once this instance knows the tenant forgotten, the watch writes as what settles it does.
     const forgottenCheckpoints = adapted.forgotten().checkpointStore;
@@ -1121,7 +1118,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       tenantForgotten() ? forgottenCheckpoints : adapted.checkpointStore;
     const formerLedgers = formerLedgersOf({
       config,
-      storage: config.storage,
+      storage: adapter,
       env,
       tenant: tenantId,
       watchedCheckpoints,
@@ -1198,10 +1195,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // The hierarchy owns the store from here, closing it when it fails.
     filesStore = null;
     const hierarchy = await openKeyHierarchy({
-      storage: config.storage,
+      storage: adapter,
       master,
       tenantKeys: keySources.tenantKeys,
-      ephemeral: keySources.ephemeral ?? false,
+      ephemeral: keySources.ephemeral,
       opened: adapted,
       store: files.store,
       claims: files.claims,
@@ -1220,12 +1217,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
-    // The fence each database of the tenant holds, the read models' once they are built.
-    const fencedDatabases: Pick<Storage, "fence">[] = [adapted];
+    // The fence each read model's database holds, once they are built.
+    const readModelFences: Pick<Storage, "fence">[] = [];
     const freezeKeeper = createFreezeKeeper({
       tenant: tenantId,
       storage: adapted,
-      readModels: () => fencedDatabases.slice(1),
+      readModels: () => readModelFences,
       ledger: forgetLedger?.store ?? null,
       record: async () => {
         if (hierarchy === null) return null;
@@ -1269,7 +1266,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     });
     const readModels = await buildReadModels({ registry, config, logger });
     opened.unshift(() => readModels.close());
-    fencedDatabases.push(...Object.values(readModels.byName).map(({ storage: own }) => own));
+    readModelFences.push(...Object.values(readModels.byName).map(({ storage: own }) => own));
     await freezeKeeper.keep();
     logClearFields({ readModels: readModels.byName, config, encrypted: files.encrypted, logger });
     const fileEncryptions = createFileEncryptions({ config, clock, logger });
@@ -1299,9 +1296,14 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
     });
     const recipients = buildRecipients({ registry, categories: personalCategories, ports });
+    const personalReadModels = new Set(
+      Object.entries(readModels.byName)
+        .filter(([, { layout }]) => layout.personal.length > 0)
+        .map(([name]) => name),
+    );
     const transfers = storeTransfers({
       config,
-      personal: (name) => (readModels.byName[name]?.layout.personal.length ?? 0) > 0,
+      personal: (name) => personalReadModels.has(name),
     });
     const returns = buildPortReturns({ registry, categories: personalCategories });
     const returningPorts = portsByCategory(returns);
@@ -1358,7 +1360,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       opened: adapted,
       writtenForgotten,
       writtenForgottenRaw,
-      fencedDatabases,
+      fencedDatabases: [adapted, ...readModelFences],
       readModels,
       aggregates,
       processes: processDefinitions,
@@ -1382,39 +1384,41 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       errorText,
       tracer: appTracer,
     });
-    const forgottenAtStart = hierarchy?.tenantKeys.forgotten() ?? null;
-    if (hierarchy !== null && forgottenAtStart !== null) {
-      await tenantForgetting.settle(forgottenAtStart);
-      logger.warn("tenant forgotten: the app serves nothing but the notices to its recipients", {
-        tenant: tenantId,
-        forgottenAt: forgottenAtStart.at,
-      });
-      return watched(
-        forgottenApp<R>({
-          config,
-          role: config.runtime.role,
-          runner: tenantForgetting.runnerOf(
-            hierarchy,
-            await forgettingRecord.takeOver(hierarchy, clock.now()),
-          ),
-          forgotten: forgottenError,
-          forgetting: forgottenAtStart,
+    if (hierarchy !== null) {
+      const forgottenAtStart = hierarchy.tenantKeys.forgotten();
+      if (forgottenAtStart !== null) {
+        await tenantForgetting.settle(forgottenAtStart);
+        logger.warn("tenant forgotten: the app serves nothing but the notices to its recipients", {
           tenant: tenantId,
-          removeKeyCopies: keyCopies.removeKeyCopies,
-          copiesOfForgetting: () => keyCopies.copiesRemoved(false),
-          recordAccess,
-          recordRejection,
-          close: async () => {
-            await copies?.retry();
-            await restores.flush();
-            try {
-              for (const close of opened) await close();
-            } finally {
-              await ports.dispose();
-            }
-          },
-        }),
-      );
+          forgottenAt: forgottenAtStart.at,
+        });
+        return watched(
+          forgottenApp<R>({
+            config,
+            role: config.runtime.role,
+            runner: tenantForgetting.runnerOf(
+              hierarchy,
+              await forgettingRecord.takeOver(hierarchy, clock.now()),
+            ),
+            forgotten: forgottenError,
+            forgetting: forgottenAtStart,
+            tenant: tenantId,
+            removeKeyCopies: keyCopies.removeKeyCopies,
+            copiesOfForgetting: () => keyCopies.copiesRemoved(false),
+            recordAccess,
+            recordRejection,
+            close: async () => {
+              await copies?.retry();
+              await restores.flush();
+              try {
+                for (const close of opened) await close();
+              } finally {
+                await ports.dispose();
+              }
+            },
+          }),
+        );
+      }
     }
     const sealing = await openReadModelSealing({
       layouts: Object.values(readModels.byName).map(({ layout }) => layout),
@@ -1439,10 +1443,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
-    const disclosures =
-      recipients.all.length === 0
-        ? undefined
-        : createDisclosures({ recipients, storage, intentions, recordAccess, clock });
+    const disclosures = createDisclosures({ recipients, storage, intentions, recordAccess, clock });
     const { marks, earlierAnswers, pipeline } = createCommands({
       aggregates,
       processes: processDefinitions,
@@ -1524,8 +1525,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         following: following.map((subscriber) => subscriber.name),
       }),
     );
-    const readModelAdapter = (name: string) => adapterForReadModel({ name, config });
-    const ownDatabase = (name: string): boolean => readModelAdapter(name) !== config.storage;
+    const ownDatabase = (name: string): boolean => readModelAdapter(name) !== adapter;
     const scrubbed = scrubbedReadModels({ registry, readModels });
     const serving = createServing({ storage: written, digest: servingDigest(scrubbed), clock });
     const rebuild = (
@@ -1645,7 +1645,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         readModels: Object.values(readModels.byName),
         hosts,
         adapterOf: readModelAdapter,
-        storage: config.storage,
+        storage: adapter,
         logger,
       }),
       events: writtenRaw.eventStore,
@@ -1887,7 +1887,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     });
     // Once every check passed, since code from before a rename, a retirement or a merge refuses to
     // start from then on; a forgotten tenant's start writes nothing.
-    if (lineage.changes.length > 0 && fenceAtStart !== "forgotten" && !tenantForgotten()) {
+    if (lineage.changes.length > 0 && !tenantForgotten()) {
       await thaw.unlessFrozen(() =>
         recordLineages({
           eventStore: raw.eventStore,

@@ -1854,6 +1854,53 @@ describe("recipients of personal data", () => {
     expect(await notified("PersonalDataForgotten")).toEqual([]);
   });
 
+  it("reads the head of the stream before a load that opens personal data only in an app where a port of an aggregate or a read model tells a recipient", async () => {
+    // The heads of the stream read while a command loads c-1's state.
+    const headsRead = async (registry: Registry): Promise<number> => {
+      const adapter = memory();
+      let heads = 0;
+      const counting = (storage: Storage): Storage => ({
+        ...storage,
+        eventStore: {
+          ...storage.eventStore,
+          lastPosition: () => {
+            heads += 1;
+            return storage.eventStore.lastPosition();
+          },
+        },
+      });
+      const { app } = await createTestApp({
+        registry,
+        adapter: { ...adapter, createStorage: async () => counting(await adapter.createStorage()) },
+        ports: {
+          customer: { mailer: sender([]), crm: sender([]) },
+          customers: { audience: sender([]) },
+        } as never,
+      });
+      const commands = app.commands as unknown as Record<string, (payload: unknown) => unknown>;
+      await commands.registerCustomer?.({
+        customerId: "c-1",
+        email: "c-1@example.com",
+        address: "1 Main St",
+      });
+      await app.runUntilIdle();
+      heads = 0;
+      await commands.syncCustomer?.({ customerId: "c-1" });
+      const read = heads;
+      await app.stop();
+      return read;
+    };
+    const { customers } = registryWith({ told: [] }).readModels;
+    const { recipients: _, ...unshared } = customers as typeof customers & { recipients: object };
+    const withoutReadModelRecipients = (registry: Registry): Registry =>
+      ({ ...registry, readModels: { customers: unshared } }) as Registry;
+    const aggregateOnly = withoutReadModelRecipients(registryWith({ told: [] }));
+    const none = withoutReadModelRecipients(registryWith({ told: [], mailer: null, crm: null }));
+    expect(await headsRead(registryWith({ told: [] }))).toBeGreaterThan(0);
+    expect(await headsRead(aggregateOnly)).toBeGreaterThan(0);
+    expect(await headsRead(none)).toBe(0);
+  });
+
   it("presumes no recipient holds what existed when the database went back, the ledger holding what was disclosed", async () => {
     const { app, register, notified } = await start();
     await register("c-1");
