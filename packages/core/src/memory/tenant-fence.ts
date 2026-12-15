@@ -9,7 +9,7 @@ import {
 export const FENCED_WRITES = {
   eventStore: [
     "append",
-    "appendAll",
+    "commit",
     "reseal",
     "recordMarks",
     "recordSealed",

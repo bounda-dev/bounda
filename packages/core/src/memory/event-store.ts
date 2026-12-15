@@ -13,13 +13,17 @@ import type {
   EventStore,
   LineageName,
   RecordedPersonalMarks,
+  RecordLineageArgs,
+  RecordMarksArgs,
+  RecordSealedArgs,
+  ResealedEvent,
   StoredEventType,
   StoredEventTypeMarks,
 } from "../adapter/storage/event-store.ts";
 import { ConcurrencyError } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import { streamId } from "../contracts/event.ts";
-import { toJson } from "./json-copy.ts";
+import { jsonCopy, toJson } from "./json-copy.ts";
 
 /**
  * How an append reads the keys and restrictions of the persons it names, at once.
@@ -41,11 +45,28 @@ export interface PositionedAppendArgs extends AppendArgs {
   readonly positions?: readonly number[];
 }
 
+/**
+ * What a transaction writes at its commit: its batches, then what it reseals, the marks it
+ * records, what it records sealed and the names of its lineages, each as the method named alike
+ * writes it.
+ */
+export interface MemoryCommitArgs {
+  readonly batches: readonly PositionedAppendArgs[];
+  readonly reseals?: readonly ResealedEvent[];
+  readonly markings?: readonly RecordMarksArgs[];
+  readonly sealings?: readonly RecordSealedArgs[];
+  readonly lineages?: readonly RecordLineageArgs[];
+}
+
 export interface MemoryEventStore extends EventStore {
-  appendAll(batches: readonly PositionedAppendArgs[]): Promise<readonly AppendResult[]>;
+  /**
+   * Writes all of it, or nothing when any of it is refused, and readers see none of it before
+   * all of it, as a database commits a transaction.
+   */
+  commit(args: MemoryCommitArgs): Promise<readonly AppendResult[]>;
   /**
    * Takes the next position for an event a transaction stages. Readers stop short of it until
-   * the transaction writes it with `appendAll` or gives it back with `release`, so an event
+   * the transaction writes it with `commit` or gives it back with `release`, so an event
    * written meanwhile at a later position never overtakes it.
    */
   reserve(): number;
@@ -152,10 +173,11 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
     return reserved;
   };
 
-  // Atomic because nothing yields between the checks and the writes.
-  const appendAll = async (
+  // Each `prepare` checks and copies what it is given and answers the write, which nothing
+  // refuses: a commit refused is refused before it writes anything.
+  const prepareAppends = (
     batches: readonly PositionedAppendArgs[],
-  ): Promise<readonly AppendResult[]> => {
+  ): (() => readonly AppendResult[]) => {
     const versions = new Map<string, number>();
     for (const batch of batches) {
       checkAppendedEvents(batch);
@@ -178,36 +200,147 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
         kept: events.map((event) => keep({ ...event, position: 0 })),
       }),
     );
-    const results = prepared.map(({ key, expectedVersion, events, positions, kept }) => {
-      const written = kept.map((event, index) => ({
-        ...event,
-        position: positions?.[index] || reserve(),
-      }));
-      const held = (streams.get(key) ?? []).some(ownedByApp);
-      streams.set(key, [...(streams.get(key) ?? []), ...written]);
-      for (const kind of kindsOfEvents(events, held)) {
-        record(kind.aggregateType, kind.type, kind.schemaVersion, kind.opened);
-      }
-      for (const event of written) {
-        log.set(event.position, event);
-        if (event.person !== null) {
-          persons.set(event.person, [...(persons.get(event.person) ?? []), event.position]);
-        }
-      }
-      return {
-        version: expectedVersion + written.length,
-        events: events.map((event, index) => ({
+    return () =>
+      prepared.map(({ key, expectedVersion, events, positions, kept }) => {
+        const written = kept.map((event, index) => ({
           ...event,
-          position: written[index]?.position ?? 0,
-        })),
-      };
-    });
+          position: positions?.[index] || reserve(),
+        }));
+        const held = (streams.get(key) ?? []).some(ownedByApp);
+        streams.set(key, [...(streams.get(key) ?? []), ...written]);
+        for (const kind of kindsOfEvents(events, held)) {
+          record(kind.aggregateType, kind.type, kind.schemaVersion, kind.opened);
+        }
+        for (const event of written) {
+          log.set(event.position, event);
+          if (event.person !== null) {
+            persons.set(event.person, [...(persons.get(event.person) ?? []), event.position]);
+          }
+        }
+        return {
+          version: expectedVersion + written.length,
+          events: events.map((event, index) => ({
+            ...event,
+            position: written[index]?.position ?? 0,
+          })),
+        };
+      });
+  };
+
+  const prepareReseals = (events: readonly ResealedEvent[]): (() => readonly number[]) => {
+    // What is written checks a JSON copy of `from`, which nothing makes it refuse.
+    const kept = events.map(({ from, ...resealed }) => ({
+      resealed: from === undefined ? resealed : { ...resealed, from: jsonCopy(from) },
+      payload: toJson(resealed.payload),
+    }));
+    return () => {
+      const left: number[] = [];
+      for (const { resealed, payload } of kept) {
+        const { position, person, schemaVersion } = resealed;
+        const event = log.get(position);
+        if (event === undefined || !holdsResealedFrom(restore(event), resealed)) {
+          left.push(position);
+          continue;
+        }
+        const metadata =
+          schemaVersion === undefined
+            ? event.metadata
+            : toJson({ ...(JSON.parse(event.metadata) as object), schemaVersion });
+        if (schemaVersion !== undefined) {
+          const opened =
+            event.version === 1 ||
+            (ownedByApp(event) &&
+              !(streams.get(streamId(event)) ?? []).some(
+                (earlier) => earlier.version < event.version && ownedByApp(earlier),
+              ));
+          record(event.aggregateType, event.type, schemaVersion, opened);
+        }
+        const written: Kept = { ...event, payload, person, metadata };
+        log.set(position, written);
+        const key = streamId(event);
+        streams.set(
+          key,
+          (streams.get(key) ?? []).map((held) => (held.position === position ? written : held)),
+        );
+        if (event.person !== null) {
+          persons.set(
+            event.person,
+            (persons.get(event.person) ?? []).filter((at) => at !== position),
+          );
+        }
+        if (person !== null) persons.set(person, [...(persons.get(person) ?? []), position]);
+      }
+      return left;
+    };
+  };
+
+  const prepareMarks = ({ marks: sets, at }: RecordMarksArgs): (() => void) => {
+    const kept = sets.map((set) => ({
+      ...set,
+      marks: set.marks === null ? null : toJson(set.marks),
+      begins: set.begins === true,
+      firstSeenAt: at,
+      sealedThrough: null,
+    }));
+    const sorted = [...kept].sort(
+      (a, b) =>
+        codePointOrder(a.aggregateType, b.aggregateType) ||
+        codePointOrder(a.type, b.type) ||
+        codePointOrder(a.fingerprint, b.fingerprint),
+    );
+    return () => {
+      for (const set of sorted) {
+        const key = JSON.stringify([set.aggregateType, set.type, set.fingerprint]);
+        const held = marks.get(key);
+        if (held === undefined) {
+          marks.set(key, set);
+          continue;
+        }
+        const widened = widenedHolds(parsedMarks(held.marks), parsedMarks(set.marks));
+        marks.set(key, {
+          ...held,
+          begins: held.begins || set.begins,
+          ...(widened === null ? {} : { marks: toJson(widened) }),
+        });
+      }
+    };
+  };
+
+  const recordSealed = (args: RecordSealedArgs): void => {
+    const sealed = withSealed(
+      [...marks.entries()].map(([key, set]) => ({ ...set, key })),
+      args,
+    );
+    for (const { key, ...set } of sealed) marks.set(key, set);
+  };
+
+  const recordLineage = ({ names }: RecordLineageArgs): void => {
+    for (const { kind, scope, name, identity, role } of names) {
+      lineage.set(JSON.stringify([kind, scope, name]), { kind, scope, name, identity, role });
+    }
+  };
+
+  const commit = async ({
+    batches,
+    reseals = [],
+    markings = [],
+    sealings = [],
+    lineages = [],
+  }: MemoryCommitArgs): Promise<readonly AppendResult[]> => {
+    const append = prepareAppends(batches);
+    const reseal = prepareReseals(reseals);
+    const markAll = markings.map(prepareMarks);
+    const results = append();
+    reseal();
+    for (const mark of markAll) mark();
+    for (const sealed of sealings) recordSealed(sealed);
+    for (const names of lineages) recordLineage(names);
     advance();
     return results;
   };
 
   return {
-    appendAll,
+    commit,
     rows: () => [...log.values()].sort((a, b) => a.position - b.position),
     kindRows: () =>
       [...kinds.values()].map(({ aggregateType, type, schemaVersion, opened }) => ({
@@ -233,7 +366,7 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
         }),
       ),
     lineageRows: () => [...lineage.values()].map((name) => ({ ...name })),
-    append: async (args) => (await appendAll([args]))[0] as AppendResult,
+    append: async (args) => (await commit({ batches: [args] }))[0] as AppendResult,
     reserve,
     release: (positions) => {
       for (const position of [...positions].sort((a, b) => b - a)) {
@@ -294,37 +427,11 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
       return loaded;
     },
     lastPosition: async () => watermark,
+    reseal: async (events) => prepareReseals(events)(),
+    recordMarks: async (args) => prepareMarks(args)(),
+    recordSealed: async (args) => recordSealed(args),
+    recordLineage: async (args) => recordLineage(args),
     types: async () => [...kinds.values()],
-    // Atomic because nothing yields between the copies and the writes.
-    recordMarks: async ({ marks: sets, at }) => {
-      const kept = sets.map((set) => ({
-        ...set,
-        marks: set.marks === null ? null : toJson(set.marks),
-        begins: set.begins === true,
-        firstSeenAt: at,
-        sealedThrough: null,
-      }));
-      const sorted = [...kept].sort(
-        (a, b) =>
-          codePointOrder(a.aggregateType, b.aggregateType) ||
-          codePointOrder(a.type, b.type) ||
-          codePointOrder(a.fingerprint, b.fingerprint),
-      );
-      for (const set of sorted) {
-        const key = JSON.stringify([set.aggregateType, set.type, set.fingerprint]);
-        const held = marks.get(key);
-        if (held === undefined) {
-          marks.set(key, set);
-          continue;
-        }
-        const widened = widenedHolds(parsedMarks(held.marks), parsedMarks(set.marks));
-        marks.set(key, {
-          ...held,
-          begins: held.begins || set.begins,
-          ...(widened === null ? {} : { marks: toJson(widened) }),
-        });
-      }
-    },
     marksOf: async (of) =>
       [...marks.values()]
         .filter(
@@ -332,59 +439,6 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
             of === undefined || (set.aggregateType === of.aggregateType && set.type === of.type),
         )
         .map((set) => ({ ...set, marks: set.marks === null ? null : JSON.parse(set.marks) })),
-    recordSealed: async (args) => {
-      const sealed = withSealed(
-        [...marks.entries()].map(([key, set]) => ({ ...set, key })),
-        args,
-      );
-      for (const { key, ...set } of sealed) marks.set(key, set);
-    },
     lineageNames: async () => [...lineage.values()].map((name) => ({ ...name })),
-    // Atomic because nothing yields between the writes.
-    recordLineage: async ({ names }) => {
-      for (const { kind, scope, name, identity, role } of names) {
-        lineage.set(JSON.stringify([kind, scope, name]), { kind, scope, name, identity, role });
-      }
-    },
-    reseal: async (events) => {
-      const kept = events.map((resealed) => ({ resealed, payload: toJson(resealed.payload) }));
-      const left: number[] = [];
-      for (const { resealed, payload } of kept) {
-        const { position, person, schemaVersion } = resealed;
-        const event = log.get(position);
-        if (event === undefined || !holdsResealedFrom(restore(event), resealed)) {
-          left.push(position);
-          continue;
-        }
-        const metadata =
-          schemaVersion === undefined
-            ? event.metadata
-            : toJson({ ...(JSON.parse(event.metadata) as object), schemaVersion });
-        if (schemaVersion !== undefined) {
-          const opened =
-            event.version === 1 ||
-            (ownedByApp(event) &&
-              !(streams.get(streamId(event)) ?? []).some(
-                (earlier) => earlier.version < event.version && ownedByApp(earlier),
-              ));
-          record(event.aggregateType, event.type, schemaVersion, opened);
-        }
-        const written: Kept = { ...event, payload, person, metadata };
-        log.set(position, written);
-        const key = streamId(event);
-        streams.set(
-          key,
-          (streams.get(key) ?? []).map((held) => (held.position === position ? written : held)),
-        );
-        if (event.person !== null) {
-          persons.set(
-            event.person,
-            (persons.get(event.person) ?? []).filter((at) => at !== position),
-          );
-        }
-        if (person !== null) persons.set(person, [...(persons.get(person) ?? []), position]);
-      }
-      return left;
-    },
   };
 };

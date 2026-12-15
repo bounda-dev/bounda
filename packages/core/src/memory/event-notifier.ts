@@ -17,8 +17,18 @@ export const createMemoryEventNotifier: CreateMemoryEventNotifierFunction = () =
         listeners.delete(listener);
       };
     },
+    // Called once the events are written: a listener that throws fails nothing written, and its
+    // error is reported as any uncaught one is.
     notify: (position) => {
-      for (const listener of listeners) listener(position);
+      for (const listener of listeners) {
+        try {
+          listener(position);
+        } catch (error) {
+          queueMicrotask(() => {
+            throw error;
+          });
+        }
+      }
     },
   };
 };

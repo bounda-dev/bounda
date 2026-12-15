@@ -185,6 +185,41 @@ export const storageTransactionContract: StorageTransactionContractFunction = ({
       expect(await storage.personalKeys.get("c-9", D)).toBeNull();
     });
 
+    it("writes nothing when a reseal after its appends has no JSON, and appends past it as if it never ran", async () => {
+      const order = (aggregateId: string) => ({
+        aggregateType: "order",
+        aggregateId,
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId, version: 1 })],
+      });
+      await storage.eventStore.append(order("1"));
+      await expect(
+        storage.transact(async (tx) => {
+          await tx.eventStore.append(order("2"));
+          await tx.eventStore.reseal([{ position: 1, payload: { total: 1n }, person: null }]);
+        }),
+      ).rejects.toThrow();
+      const read = async () =>
+        (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 })).map(
+          ({ aggregateId, payload }) => ({ aggregateId, payload }),
+        );
+      const first = { aggregateId: "1", payload: { total: 1 } };
+      expect(await read()).toEqual([first]);
+      expect(await storage.eventStore.load({ aggregateType: "order", aggregateId: "2" })).toEqual({
+        events: [],
+        version: 0,
+      });
+
+      await storage.eventStore.append({
+        ...order("3"),
+        events: [pendingEvent({ aggregateId: "3", version: 1, payload: { total: 3 } })],
+      });
+      expect(await read()).toEqual([first, { aggregateId: "3", payload: { total: 3 } }]);
+      expect(
+        (await storage.eventStore.load({ aggregateType: "order", aggregateId: "2" })).version,
+      ).toBe(0);
+    });
+
     it("writes nothing when the scheduler entry it settles was claimed again", async () => {
       await storage.scheduler.schedule({
         dedupeKey: "command:c1",
