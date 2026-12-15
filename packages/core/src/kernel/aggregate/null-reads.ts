@@ -266,7 +266,7 @@ const nullReadsIn = (
       const candidates = candidatesAt(from, context);
       const run = (held: (field: string) => unknown, nulled: ReadonlySet<string>) =>
         probeUpcasts({ upcasts, from, context, fields: candidates, nulled, held }).threw;
-      const held = HELD.find((held) => run(held, new Set()) === undefined);
+      const held = HELD.find((each) => run(each, new Set()) === undefined);
       if (held === undefined) continue;
       const threw: Nulling = (nulled) => run(held, new Set(nulled));
       for (const { fields, step } of throwsOf(candidates, categories, threw)) {
