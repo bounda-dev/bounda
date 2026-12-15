@@ -418,6 +418,28 @@ describe("a restore the passes find under the running app", () => {
     });
   });
 
+  it("counts the failures of a read model that kept failing from the first again", async () => {
+    state.directoryDown = false;
+    state.ledgerDown = false;
+    const { adapter, db } = createNodeSqliteAdapter();
+    const { app } = await start({ adapter, registry: withDirectory });
+    await register(app, "c-1");
+    await app.runUntilIdle();
+    const copy = copyOf(db);
+    state.directoryDown = true;
+    await app.forget("c-1");
+    await app.runUntilIdle({ maxPasses: 3 });
+    const failing = async () =>
+      (await app.getLag()).subscribers.find(
+        ({ subscriber }) => subscriber === "projection:directory",
+      )?.failing;
+    expect(await failing()).toMatchObject({ eventType: "PersonalDataForgotten", attempts: 2 });
+
+    restore(db, copy);
+    await app.runUntilIdle({ maxPasses: 1 });
+    expect(await failing()).toMatchObject({ eventType: "PersonalDataForgotten", attempts: 1 });
+  });
+
   it("is not settled by a pass while a read model has not delivered what reconciling it committed", async () => {
     const { app } = await restoredUnder();
     state.directoryDown = true;

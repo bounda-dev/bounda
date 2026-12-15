@@ -159,6 +159,34 @@ const registry = stamped({
 
 const snapshotted = { runtime: { overrides: { customer: { snapshot: { every: 1 } } } } };
 
+// An app that declares no personal data, so it keeps no forget ledger and nothing of its work
+// writes on its own, with a port whose implementation says when it is closed in `closed`.
+const keylessWith = (closed: string[] = []): Registry =>
+  stamped({
+    aggregates: {
+      counter: {
+        events: {
+          counted: {
+            payload: ({ z, notPersonal }: EventPayloadArgs) =>
+              z.object({ by: notPersonal(z.number()) }),
+            evolve: ({ state }: { state: object }) => state,
+          },
+        },
+        commands: {},
+        policies: {},
+        processes: {},
+        ports: {
+          notifier: {
+            smtp: {
+              create: () => ({ [Symbol.asyncDispose]: async () => void closed.push("notifier") }),
+            },
+          },
+        },
+      },
+    },
+    readModels: {},
+  } as unknown as Registry);
+
 interface Commands {
   readonly registerCustomer: (payload: {
     readonly customerId: string;
@@ -806,6 +834,70 @@ describe("forgetTenant", () => {
     await expect(other.app.exportTenant("default")).rejects.toThrow(TenantForgottenError);
   });
 
+  it("refuses every call while it settles a forgetting it ran into, before it has read the forgetting", async () => {
+    const adapter = memory();
+    const ledger = memory();
+    const tenantKeys = createMemoryTenantKeyStore();
+    const env = { BOUNDA_MASTER_KEY: randomKey() };
+    let read: Promise<void> = Promise.resolve();
+    let release = (): void => undefined;
+    // The other instance's reads of the tenant's key record, held once the forgetting is made.
+    const held: TenantKeyStore = {
+      ...tenantKeys,
+      get: async (tenant) => {
+        await read;
+        return tenantKeys.get(tenant);
+      },
+    };
+    const start = async (store: TenantKeyStore): Promise<BoundaApp> => {
+      const app = await createApp({
+        registry,
+        config: {
+          storage: adapter,
+          runtime: {
+            personalData: {
+              keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
+              tenantKeys: defineTenantKeyStore(() => store),
+              forgetLedger: { store: ledger },
+            },
+          },
+        },
+        env,
+        clock: createFixedClock(),
+      });
+      stops.push(() => app.stop());
+      return app;
+    };
+    const one = await start(tenantKeys);
+    const other = await start(held);
+    stops.push(async () => release());
+    await register(other, "c-1");
+    await one.forgetTenant("default", { despiteLegalObligations: true });
+    read = new Promise((resolve) => {
+      release = resolve;
+    });
+    // Within TENANT_CHECK_INTERVAL_MS: the write runs into the fence, and the instance sets out to
+    // settle the forgetting, reading the record it is held on.
+    await expect(register(other, "c-2")).rejects.toThrow(TenantForgottenError);
+    await expect(register(other, "c-3")).rejects.toThrow(TenantForgottenError);
+    await expect(other.exportPersonalData("c-1")).rejects.toThrow(TenantForgottenError);
+  });
+
+  it("is seen by another instance's pass before it runs anything, though nothing it runs writes", async () => {
+    const adapter = memory();
+    const one = await createTestApp({ registry: keylessWith(), adapter });
+    const other = await createTestApp({ registry: keylessWith(), adapter });
+    stops.push(
+      () => one.app.stop(),
+      () => other.app.stop(),
+    );
+    const { forgottenAt } = await one.app.forgetTenant("default");
+    await expect(other.app.runUntilIdle()).rejects.toMatchObject({
+      code: "TENANT_FORGOTTEN",
+      forgottenAt,
+    });
+  });
+
   it("checks again at once on an instance whose clock was set back since it last checked", async () => {
     const adapter = memory();
     const one = await createTestApp({ registry, adapter });
@@ -988,6 +1080,18 @@ describe("forgetTenant", () => {
     copyFileSync(copy, file);
     const restored = await start(createNodeSqliteAdapter(file).adapter, await naming());
     await expect(restored.exportPersonalData("c-1")).rejects.toThrow(TenantForgottenError);
+  });
+
+  it("starts forgotten in an app that declares no personal data and keeps no forget ledger, and its stop closes its ports", async () => {
+    const closed: string[] = [];
+    const adapter = memory();
+    const before = await createApp({ registry: keylessWith(closed), config: { storage: adapter } });
+    await before.forgetTenant("default");
+    await before.stop();
+    const after = await createApp({ registry: keylessWith(closed), config: { storage: adapter } });
+    await expect(after.events.read()).rejects.toThrow(TenantForgottenError);
+    await after.stop();
+    expect(closed).toEqual(["notifier", "notifier"]);
   });
 
   it("forgets as a whole a tenant whose app had keys rotated, and the persons' forgettings before", async () => {
