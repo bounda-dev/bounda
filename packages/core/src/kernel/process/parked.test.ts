@@ -654,37 +654,6 @@ describe("events of a failed process", () => {
     expect(logs.filter((entry) => entry.message.includes("parked"))).toHaveLength(1);
   });
 
-  it("let an event that changes nothing through while its instance moves", async () => {
-    const context = await setUp({ concurrencyRetries: 0 });
-    const { harness, types } = context;
-    await failOnFirstPayment(context);
-    const paid = await firstPayment(context);
-    const load = harness.storage.eventStore.load;
-    harness.storage.eventStore.load = async (args) => {
-      const loaded = await load(args);
-      if (args.aggregateType === stream.aggregateType) {
-        await harness.storage.eventStore.append({
-          ...stream,
-          expectedVersion: loaded.events.length,
-          events: [
-            {
-              ...paid,
-              ...stream,
-              id: `touch-${loaded.events.length}`,
-              version: loaded.events.length + 1,
-              type: "ProcessTouched",
-              payload: {},
-            },
-          ],
-        });
-      }
-      return loaded;
-    };
-    expect(await harness.processes.process([paid], tracer().startSpan("batch"))).toBe(1);
-    harness.storage.eventStore.load = load;
-    expect((await types()).filter((type) => type === PROCESS_EVENTS.eventParked)).toEqual([]);
-  });
-
   it("refuse to resume on a parked event that is gone", async () => {
     const context = await setUp();
     const { harness, deadLetters } = context;

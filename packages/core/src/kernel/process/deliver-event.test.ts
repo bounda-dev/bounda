@@ -211,6 +211,18 @@ describe("delivering an event to a process", () => {
     });
   });
 
+  it("opens no transaction for an event its failed instance does nothing with", async () => {
+    const { harness, checkout, place, types, append, deliver } = await setUp();
+    const placed = await place("o-1");
+    await harness.dispatcher.runUntilIdle();
+    await append("o-1", PROCESS_EVENTS.failed, { eventId: "paid-o-1", letterId: "gone" });
+    expect(await deliver(checkout, paid(placed, "o-1"))).toMatchObject({
+      outcome: "done",
+      transactions: 0,
+    });
+    expect(await types("o-1")).toEqual([PROCESS_EVENTS.started, PROCESS_EVENTS.failed]);
+  });
+
   it("is done with an event once the step it takes without a claim commits", async () => {
     const { checkout, place, types, deliver } = await setUp();
     const placed = await place("o-1");
