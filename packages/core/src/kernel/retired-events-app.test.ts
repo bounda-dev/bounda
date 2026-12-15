@@ -11,7 +11,7 @@ import { silentLogger } from "../contracts/logger.ts";
 import { memory } from "../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
-import type { FieldsArgs } from "../modules/view.ts";
+import { type FieldsArgs, fieldBuilder } from "../modules/view.ts";
 import { stamped } from "../testing/stamped.ts";
 import { type BoundaApp, createApp } from "./app.ts";
 import { PROCESS_EVENTS } from "./process/lifecycle.ts";
@@ -280,7 +280,11 @@ const written = async ({ paid = false } = {}) => {
 
 const rowsOf = async (adapter: Adapter): Promise<readonly OrderRow[]> =>
   (
-    await adapter.createReadModel<OrderRow>({ name: "orders", fields: {}, logger: silentLogger })
+    await adapter.createReadModel<OrderRow>({
+      name: "orders",
+      fields: { orderId: fieldBuilder.string().primaryKey(), status: fieldBuilder.string() },
+      logger: silentLogger,
+    })
   ).table.findMany({ orderBy: { field: "orderId", direction: "asc" } });
 
 const fulfilmentOf = async (adapter: Adapter, orderId: string): Promise<readonly string[]> =>

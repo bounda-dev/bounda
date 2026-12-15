@@ -355,6 +355,41 @@ export const readModelRebuildContract: ReadModelRebuildContractFunction = ({
       await model.close();
     });
 
+    it("refuses to open a live table its fields no longer match, before the rebuild and after it", async () => {
+      const needsRebuild = {
+        code: "INVALID_CONFIGURATION",
+        message: expect.stringMatching(/needs a rebuild: run `bounda rebuild orderSummary`$/),
+      };
+      const before = await openLive<ContractRow>();
+      await before.table.insert(live("1"));
+      await before.close();
+      await expect(openLive(rebuiltFields)).rejects.toMatchObject(needsRebuild);
+
+      const rebuild = await open<RebuiltRow>(rebuiltFields);
+      await project(rebuild, [rebuilt("1")], 1);
+      await rebuild.commit({ subscriber: SUBSCRIBER, position: 1 });
+      await expect(openLive(contractFields)).rejects.toMatchObject(needsRebuild);
+      const after = await openLive<RebuiltRow>(rebuiltFields);
+      expect(await after.table.findMany(byId)).toEqual([rebuilt("1")]);
+      await after.close();
+    });
+
+    it("opens a live table with a new field or a field made required without a rebuild, keeping its rows", async () => {
+      const before = await openLive<ContractRow>();
+      await before.table.insert(live("1"));
+      await before.close();
+      const after = await openLive<ContractRow & { readonly note?: string }>({
+        ...contractFields,
+        paidAt: f.date(),
+        note: f.string(),
+      });
+      expect(await after.table.findMany(byId)).toEqual([live("1")]);
+      const paid = { ...live("2"), paidAt: new Date("2026-01-02T03:04:05.000Z"), note: "gift" };
+      await after.table.upsert(paid);
+      expect(await after.table.findOne({ orderId: "2" })).toEqual(paid);
+      await after.close();
+    });
+
     it("creates the live table when the read model never had one, and can rebuild again", async () => {
       const first = await open<RebuiltRow>(rebuiltFields);
       await project(first, [rebuilt("1")], 1);

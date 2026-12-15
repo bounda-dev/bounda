@@ -37,7 +37,7 @@ import {
 } from "../adapter/testing/index.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
 import { silentLogger } from "../contracts/logger.ts";
-import { fieldBuilder as f } from "../modules/view.ts";
+import { type FieldsRecord, fieldBuilder as f } from "../modules/view.ts";
 import { createMemoryEventStore } from "./event-store.ts";
 import { memory } from "./index.ts";
 
@@ -644,6 +644,82 @@ describe("memory adapter", () => {
     });
     await first.table.insert({ orderId: "1", customerId: "c", status: "placed", total: 1 });
     expect(await second.table.count()).toBe(1);
+  });
+
+  it("evolves a live table once, and leaves it as it was when a field made unique has duplicates", async () => {
+    const adapter = memory();
+    const logs: unknown[] = [];
+    const open = (fields: FieldsRecord) =>
+      adapter.createReadModel<{ id: string; email: string }>({
+        name: "people",
+        fields,
+        logger: { ...silentLogger, info: (message, data) => logs.push([message, data]) },
+      });
+    const plain = { id: f.string().primaryKey(), email: f.string() };
+    const first = await open(plain);
+    await first.table.insert({ id: "1", email: "ada@example.com" });
+    await first.table.insert({ id: "2", email: "ada@example.com" });
+    await expect(open({ ...plain, email: f.string().unique() })).rejects.toThrow(
+      "UNIQUE constraint failed: people.email",
+    );
+    expect(await (await open(plain)).table.count()).toBe(2);
+    expect(logs).toEqual([]);
+
+    const indexed = { ...plain, email: f.string().index(), name: f.string().optional() };
+    await open(indexed);
+    await open(indexed);
+    expect(logs).toEqual([
+      ["read model table evolved", { readModel: "people", table: "bounda_rm_people", added: 2 }],
+    ]);
+  });
+
+  it("changes a live table's columns only once the transactions under way on it have ended", async () => {
+    const adapter = memory();
+    const logs: unknown[] = [];
+    const open = (fields: FieldsRecord) =>
+      adapter.createReadModel<{ id: string; name?: string }>({
+        name: "people",
+        fields,
+        logger: { ...silentLogger, info: (message, data) => logs.push([message, data]) },
+      });
+    const plain = { id: f.string().primaryKey() };
+    const model = await open(plain);
+    let written = (): void => {};
+    let fail = (): void => {};
+    const wrote = new Promise<void>((resolve) => {
+      written = resolve;
+    });
+    const failing = model.transact({
+      subscriber: "projection:people",
+      wait: true,
+      work: async ({ table }) => {
+        await table.insert({ id: "1" });
+        written();
+        await new Promise<void>((resolve) => {
+          fail = resolve;
+        });
+        throw new Error("projection failed");
+      },
+    });
+    await wrote;
+    await open(plain);
+    const named = { ...plain, name: f.string().optional() };
+    let opened = 0;
+    const opening = [open(named), open(named)].map((next) =>
+      next.then((evolved) => {
+        opened += 1;
+        return evolved;
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(opened).toBe(0);
+    fail();
+    await expect(failing).rejects.toThrow("projection failed");
+    const [evolved] = await Promise.all(opening);
+    expect(await evolved?.table.count()).toBe(0);
+    expect(logs).toEqual([
+      ["read model table evolved", { readModel: "people", table: "bounda_rm_people", added: 1 }],
+    ]);
   });
 
   it("refuses SQL through its read client and points at table instead", async () => {
