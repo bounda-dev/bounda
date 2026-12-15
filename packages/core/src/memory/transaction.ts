@@ -462,9 +462,9 @@ const createUndoLog = ({
  * their commit, as a database's single writer or its append lock run them. The work's writes are
  * held back, each event staged with the position it will have, reserved from the store, so the
  * work answers the positions its appends will commit with, and the events it reseals written
- * after its appends; each transaction commits its events, their reseals, marks and lineages in
- * one synchronous run, all or none of them, so no reader sees one stream appended without the
- * others, nor an event written meanwhile past a position still reserved. A failed transaction appends nothing,
+ * after its appends; each transaction commits all it staged on the event store in one
+ * synchronous run, all or none of it, so no reader sees one stream appended without the others,
+ * nor an event written meanwhile past a position still reserved. A failed transaction appends nothing,
  * gives its positions back and puts back each entry it changed, unless someone changed it since;
  * its personal keys, its recipients' rows, its subscribers' last failures, and the scheduled
  * commands and dead letters it forgets, are written at once and put back the same way, and the
