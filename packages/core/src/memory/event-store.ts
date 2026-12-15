@@ -23,7 +23,7 @@ import type {
 import { ConcurrencyError } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import { streamId } from "../contracts/event.ts";
-import { toJson } from "./json-copy.ts";
+import { jsonCopy, toJson } from "./json-copy.ts";
 
 /**
  * How an append reads the keys and restrictions of the persons it names, at once.
@@ -228,7 +228,11 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
   };
 
   const prepareReseals = (events: readonly ResealedEvent[]): (() => readonly number[]) => {
-    const kept = events.map((resealed) => ({ resealed, payload: toJson(resealed.payload) }));
+    // What is written checks a JSON copy of `from`, which nothing makes it refuse.
+    const kept = events.map(({ from, ...resealed }) => ({
+      resealed: from === undefined ? resealed : { ...resealed, from: jsonCopy(from) },
+      payload: toJson(resealed.payload),
+    }));
     return () => {
       const left: number[] = [];
       for (const { resealed, payload } of kept) {

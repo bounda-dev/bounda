@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isAdapter } from "../adapter/adapter.ts";
 import { testKeyedPerson, testPersonalKey } from "../adapter/testing/fixtures.ts";
 import {
@@ -154,37 +154,86 @@ describe("memory adapter", () => {
     expect(positions).toEqual([]);
   });
 
-  it("commits nothing and notifies nobody when JSON refuses a payload it reseals after its batches", async () => {
-    const positions: number[] = [];
-    const store = createMemoryEventStore({ onAppend: (position) => positions.push(position) });
+  it.each([
+    { refused: "its payload", reseal: { position: 1, payload: { total: 1n }, person: null } },
+    {
+      refused: "what it was rewritten from",
+      reseal: {
+        position: 1,
+        payload: { total: 1 },
+        person: null,
+        from: { payload: { total: 1n }, schemaVersion: 1 },
+      },
+    },
+  ])(
+    "commits nothing and notifies nobody when JSON refuses, of an event it reseals after its batches, $refused",
+    async ({ reseal }) => {
+      const positions: number[] = [];
+      const store = createMemoryEventStore({ onAppend: (position) => positions.push(position) });
+      const placed = (aggregateId: string) => ({
+        aggregateType: "order",
+        aggregateId,
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId, version: 1 })],
+      });
+      await store.append(placed("1"));
+      await expect(
+        store.commit({
+          batches: [placed("2")],
+          reseals: [{ position: 2, payload: { total: 2 }, person: null }, reseal],
+          lineages: [
+            { names: [{ kind: "k", scope: "s", name: "n", identity: "n", role: "current" }] },
+          ],
+        }),
+      ).rejects.toThrow(TypeError);
+      expect(store.rows()).toHaveLength(1);
+      expect(store.lineageRows()).toEqual([]);
+      expect(positions).toEqual([1]);
+      await store.append(placed("3"));
+      expect(store.rows()).toMatchObject([
+        { aggregateId: "1", position: 1 },
+        { aggregateId: "3", position: 2 },
+      ]);
+      expect((await store.load({ aggregateType: "order", aggregateId: "2" })).version).toBe(0);
+    },
+  );
+
+  it("commits a transaction whose events a listener throws on, and reports the error apart", async () => {
+    const storage = await memory().createStorage();
+    const reported: unknown[] = [];
+    const queued = vi.spyOn(globalThis, "queueMicrotask").mockImplementation((task) => {
+      try {
+        task();
+      } catch (error) {
+        reported.push(error);
+      }
+    });
     const placed = (aggregateId: string) => ({
       aggregateType: "order",
       aggregateId,
       expectedVersion: 0,
       events: [pendingEvent({ aggregateId, version: 1 })],
     });
-    await store.append(placed("1"));
-    await expect(
-      store.commit({
-        batches: [placed("2")],
-        reseals: [
-          { position: 2, payload: { total: 2 }, person: null },
-          { position: 1, payload: { total: 1n }, person: null },
-        ],
-        lineages: [
-          { names: [{ kind: "k", scope: "s", name: "n", identity: "n", role: "current" }] },
-        ],
-      }),
-    ).rejects.toThrow(TypeError);
-    expect(store.rows()).toHaveLength(1);
-    expect(store.lineageRows()).toEqual([]);
-    expect(positions).toEqual([1]);
-    await store.append(placed("3"));
-    expect(store.rows()).toMatchObject([
+    try {
+      await (storage.notifier as NonNullable<typeof storage.notifier>).subscribe(() => {
+        throw new Error("deaf");
+      });
+      await storage.transact(async (tx) => {
+        await tx.eventStore.append(placed("1"));
+      });
+      await storage.eventStore.append(placed("2"));
+    } finally {
+      queued.mockRestore();
+    }
+    expect(reported).toMatchObject([{ message: "deaf" }, { message: "deaf" }]);
+    expect(
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 })).map(
+        ({ aggregateId, position }) => ({ aggregateId, position }),
+      ),
+    ).toEqual([
       { aggregateId: "1", position: 1 },
-      { aggregateId: "3", position: 2 },
+      { aggregateId: "2", position: 2 },
     ]);
-    expect((await store.load({ aggregateType: "order", aggregateId: "2" })).version).toBe(0);
   });
 
   it("notifies of a commit once what it reseals after its batches is written too", async () => {
