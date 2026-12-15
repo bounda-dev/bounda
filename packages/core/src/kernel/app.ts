@@ -1094,6 +1094,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             adapter,
             ...Object.keys(config.readModels).map(readModelAdapter),
           ]);
+    // The tenant's keys, once the key hierarchy is open: what says this instance knows it forgotten.
+    let tenantKeysOpened: Pick<TenantKeys, "forgotten"> | null = null;
+    const tenantForgotten = (): boolean => tenantKeysOpened?.forgotten() != null;
     const forgetLedger = await openLedgerInForce({
       config,
       storage: adapter,
@@ -1101,16 +1104,13 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       tenant: tenantId,
       // Read when a write lands, by then the checkpoints below exist.
       watchedCheckpoints: () => watchedCheckpoints(),
-      tenantForgotten: () => tenantForgotten(),
+      tenantForgotten,
       watching,
       closing,
       recordAccess,
       clock,
     });
     const keepForMs = forgetLedger?.config.keepForMs ?? null;
-    // The tenant's keys, once the key hierarchy is open: what says this instance knows it forgotten.
-    let tenantKeysOpened: Pick<TenantKeys, "forgotten"> | null = null;
-    const tenantForgotten = (): boolean => tenantKeysOpened?.forgotten() != null;
     const ledgerStore = forgetLedger?.store;
     // Once this instance knows the tenant forgotten, the watch writes as what settles it does.
     const forgottenCheckpoints = adapted.forgotten().checkpointStore;
