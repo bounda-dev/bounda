@@ -20,6 +20,7 @@ import {
   instanceContext,
   type LifecycleEntry,
   lifecycleEntries,
+  type ProcessFailure,
   type ProcessInstance,
 } from "./lifecycle.ts";
 import { actsOn, completesOn, followsUp, handledEntries, handlerOf, startsOn } from "./routes.ts";
@@ -76,21 +77,30 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
 
   // Whether `event` waits behind the instance's failure: not the event that failed, delivered
   // again. An instance given up is `abandoned` and parks nothing, whatever became of its letter.
-  const parks = (process: ProcessRuntime, event: StoredEvent, instance: ProcessInstance): boolean =>
+  const parks = (
+    process: ProcessRuntime,
+    event: StoredEvent,
+    instance: ProcessInstance,
+    failure: ProcessFailure,
+  ): boolean =>
     actsOn(process, event) &&
-    event.id !== instance.failure?.eventId &&
+    event.id !== failure.eventId &&
     !instance.handledEventIds.has(event.id) &&
     !instance.parked.some((parked) => parked.eventId === event.id);
 
-  // A failure whose letter was discarded before `ProcessAbandoned` existed: the instance is
-  // abandoned now, while the letter still says so, rather than parking for good.
-  const discardedBefore = async (unit: UnitOfWork, instance: ProcessInstance): Promise<boolean> => {
-    const letterId = instance.failure?.letterId;
-    if (letterId === undefined) return false;
-    return (await unit.deadLetterStore.get(letterId))?.status === "discarded";
+  // The letter of a failure discarded before `ProcessAbandoned` existed: the instance is abandoned
+  // now, while the letter still says so, rather than parking for good.
+  const discardedLetter = async (
+    unit: UnitOfWork,
+    failure: ProcessFailure,
+  ): Promise<string | null> => {
+    const { letterId } = failure;
+    if (letterId === undefined) return null;
+    return (await unit.deadLetterStore.get(letterId))?.status === "discarded" ? letterId : null;
   };
 
-  // The instance with its start staged in `entries` when `event` starts it; as it is otherwise.
+  // The instance with its start staged in `entries` when `event` starts it, its timeout and
+  // correlation set as the step reads them; as it is otherwise.
   const started = (
     process: ProcessRuntime,
     event: StoredEvent,
@@ -100,7 +110,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     if (instance.exists || !startsOn(process, event)) return instance;
     const timeoutAt = new Date(Date.parse(event.timestamp) + process.lifetimeMs).toISOString();
     entries.push(lifecycleEntries.started(event, process.initialState, timeoutAt));
-    return { ...instance, exists: true, timeoutAt, correlationId: event.metadata.correlationId };
+    return { ...instance, timeoutAt, correlationId: event.metadata.correlationId };
   };
 
   // Stages what `event` does to its instance; resolves to whether it was parked.
@@ -114,17 +124,15 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     const within = units.over(unit);
     const entries: LifecycleEntry[] = [];
     const instance = started(process, event, await within.load(process, instanceId), entries);
-    if (!instance.exists) return false;
+    const failure = instance.status === "failed" ? instance.failure : null;
     let parked = false;
-    if (instance.status === "failed" && (await discardedBefore(unit, instance))) {
-      entries.push(
-        lifecycleEntries.abandoned(
-          instance.failure?.letterId ?? "",
-          instanceContext(process, instanceId, instance),
-        ),
-      );
-    } else if (instance.status === "failed") {
-      if (parks(process, event, instance)) {
+    if (failure !== null) {
+      const letterId = await discardedLetter(unit, failure);
+      if (letterId !== null) {
+        entries.push(
+          lifecycleEntries.abandoned(letterId, instanceContext(process, instanceId, instance)),
+        );
+      } else if (parks(process, event, instance, failure)) {
         entries.push(
           lifecycleEntries.parked(event, storedAggregateType(aggregates, event.aggregateType)),
         );
@@ -189,7 +197,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     instanceId: string,
   ): Promise<ReactionOutcome> => {
     let parked = false;
-    let letter: NewDeadLetter | undefined;
+    let letter: NewDeadLetter;
     const outcome = await runAttempt({
       storage,
       key: { handler: process.identity, eventId: event.id },
@@ -214,7 +222,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
         );
       },
       gaveUp: (_attempts, _errorType, error) => {
-        if (letter !== undefined) failures.filed(process, letter, error);
+        failures.filed(process, letter, error);
       },
       willRetry: (attempts, error) => {
         logger.warn("process handler failed; will retry", {
@@ -289,7 +297,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     ) {
       return handle(process, event, instanceId);
     }
-    let parked = false;
+    let parked: boolean | undefined;
     await units.commit(async (unit) => {
       parked = await step(unit, process, event, instanceId, 1);
     });

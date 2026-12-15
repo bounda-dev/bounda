@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { RetryConfig } from "../../config/types.ts";
 import { DeadLetterNotRetriableError, ValidationError } from "../../contracts/errors.ts";
 import { streamId } from "../../contracts/event.ts";
@@ -228,6 +229,10 @@ describe("events of a failed process", () => {
     const [letter] = await deadLetters.list();
     expect(letter).toMatchObject({ eventType: "OrderPaid", parked: 2 });
     expect(await deadLetters.get(letter?.id ?? "")).toMatchObject({ parked: 2 });
+    // Parked in a step of its own: no handler ran, so the event takes no claim.
+    expect(
+      await harness.storage.inboxLedger.get({ handler: "order.tally", eventId: "second" }),
+    ).toBeNull();
   });
 
   it("are counted behind a letter by loading the instance's stream alone, never the failed event's", async () => {
@@ -639,13 +644,14 @@ describe("events of a failed process", () => {
 
   it("park only what would do something, and each event once", async () => {
     const context = await setUp();
-    const { harness, settle, types } = context;
+    const { harness, settle, types, logs } = context;
     await failOnFirstPayment(context);
     await harness.pipeline.dispatch({ type: "ArchiveOrder", payload: { orderId: "o-1" } });
     await settle();
     await harness.storage.checkpointStore.set("processes", 0);
     await settle();
     expect((await types()).filter((type) => type === PROCESS_EVENTS.eventParked)).toHaveLength(1);
+    expect(logs.filter((entry) => entry.message.includes("parked"))).toHaveLength(1);
   });
 
   it("refuse to resume on a parked event that is gone", async () => {
@@ -1622,8 +1628,11 @@ describe("events of a failed process", () => {
     expect(failures).toHaveLength(1);
   });
 
-  it("park behind a failure that names no letter", async () => {
-    const context = await setUp();
+  it.each([
+    ["memory", () => memory()],
+    ["SQLite (node:sqlite)", () => createNodeSqliteAdapter().adapter],
+  ])("park behind a failure that names no letter, on %s", async (_name, adapter) => {
+    const context = await setUp({ adapter: adapter() });
     const { harness, types } = context;
     await harness.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId: "o-1", total: 10 } });
     await context.settle();
@@ -2090,6 +2099,17 @@ describe("an event handled while a deadline writes to its instance", () => {
       payload: entry?.command.payload as ProcessDeadlinePayload,
     });
   };
+  // As the scheduler gives up on it, with the entry the instance has now.
+  const failDeadline = (context: Context) => async () => {
+    const entry = await context.harness.storage.scheduler.get("process-deadline:order.tally:o-1");
+    await context.harness.processes.failDeadline({
+      payload: entry?.command.payload as ProcessDeadlinePayload,
+      error: new ValidationError("nudge refuses", []),
+      attempts: 1,
+      errorType: "terminal",
+      settle: async () => undefined,
+    });
+  };
 
   it("runs again on the instance as it now is, without spending an attempt", async () => {
     const context = await setUp();
@@ -2114,6 +2134,83 @@ describe("an event handled while a deadline writes to its instance", () => {
       await harness.storage.inboxLedger.get({ handler: "order.tally", eventId: paid.id }),
     ).toMatchObject({ status: "succeeded", attempts: 1 });
     expect(await harness.storage.deadLetterStore.list()).toEqual([]);
+  });
+
+  it("parks it behind the failure, and says so, when the deadline failed the instance", async () => {
+    const context = await setUp();
+    const { harness, settle, types, logs } = context;
+    await harness.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId: "o-1", total: 10 } });
+    await settle();
+    harness.clock.advance(DAY);
+    whileHandling = failDeadline(context);
+
+    await context.pay();
+    await harness.dispatcher.runUntilIdle();
+
+    const paid = await firstPayment(context);
+    expect(runs).toEqual([`paid:${paid.id}`]);
+    expect(await types()).toEqual([
+      PROCESS_EVENTS.started,
+      PROCESS_EVENTS.handled,
+      PROCESS_EVENTS.failed,
+      PROCESS_EVENTS.eventParked,
+    ]);
+    expect(logs).toContainEqual({
+      level: "info",
+      message: "process event parked behind a failure",
+      fields: { process: "order.tally", aggregateId: "o-1", eventId: paid.id },
+    });
+  });
+
+  it("says nothing of a park its commit did not keep", async () => {
+    const context = await setUp({
+      concurrencyRetries: 1,
+      retry: { strategy: "fixed", maxAttempts: 5, baseDelay: 60_000 },
+    });
+    const { harness, settle, types, logs } = context;
+    await harness.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId: "o-1", total: 10 } });
+    await settle();
+    harness.clock.advance(DAY);
+    // Once the deadline failed the instance, every read of it is stale by the time it commits.
+    const load = harness.storage.eventStore.load;
+    let moving = false;
+    harness.storage.eventStore.load = async (args) => {
+      const loaded = await load(args);
+      if (moving && args.aggregateType === stream.aggregateType) {
+        const [started] = loaded.events;
+        if (started === undefined) throw new Error("not started");
+        await harness.storage.eventStore.append({
+          ...stream,
+          expectedVersion: loaded.events.length,
+          events: [
+            {
+              ...started,
+              id: `touch-${loaded.events.length}`,
+              version: loaded.events.length + 1,
+              type: "ProcessTouched",
+              payload: {},
+            },
+          ],
+        });
+      }
+      return loaded;
+    };
+    whileHandling = async () => {
+      await failDeadline(context)();
+      moving = true;
+    };
+
+    await context.pay();
+    await harness.dispatcher.runUntilIdle();
+    moving = false;
+    harness.storage.eventStore.load = load;
+
+    const paid = await firstPayment(context);
+    expect(await types()).not.toContain(PROCESS_EVENTS.eventParked);
+    expect(
+      await harness.storage.inboxLedger.get({ handler: "order.tally", eventId: paid.id }),
+    ).toMatchObject({ status: "failed", attempts: 1 });
+    expect(logs.filter((entry) => entry.message.includes("parked"))).toEqual([]);
   });
 
   it("spends an attempt once the races allowed run out", async () => {
