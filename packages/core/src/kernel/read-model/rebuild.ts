@@ -1,4 +1,5 @@
 import { type Adapter, isAdapter, type Storage } from "../../adapter/adapter.ts";
+import type { AdapterDefinition } from "../../adapter/adapter-definition.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { PendingRecipientDeclaration } from "../../adapter/storage/tenant-key-store.ts";
 import { checkConfigNames } from "../../config/names.ts";
@@ -156,7 +157,7 @@ export interface RebuildProgressOfFunction {
 // The read model whose rebuild keeps its progress in the checkpoint, `null` for any other.
 export const rebuildProgressOf: RebuildProgressOfFunction = (subscriber) =>
   subscriber.startsWith(REBUILD_PREFIX)
-    ? (subscriber.slice(REBUILD_PREFIX.length).split(":")[0] ?? "")
+    ? subscriber.slice(REBUILD_PREFIX.length, subscriber.lastIndexOf(":"))
     : null;
 
 // How many batches of `dispatcher.batchSize` events a slice of a rebuild the worker runs after a
@@ -219,7 +220,7 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
     name,
     fields: layout.stored,
     logger,
-    progress: `${progressPrefix(name)}reset`,
+    progress: progressPrefix(name),
   });
   await fencing.abort();
   const subscriber = projectionSubscriberName(name);
@@ -238,6 +239,15 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
       await checkpointStore.set(subscriber, 0);
     },
   });
+};
+
+const withFactories = (storage: AdapterDefinition): Adapter => {
+  if (!isAdapter(storage)) {
+    throw new ConfigurationError(
+      `storage "${storage.name}" is a definition without factories. Import the adapter package's factory.`,
+    );
+  }
+  return storage;
 };
 
 // What an app's start refuses of the read models, in its order, so no rebuild without an app puts
@@ -281,12 +291,7 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
   const args = { ...given, registry: validateRegistry(given.registry) };
   const tenant = tenantIdOf(named);
   const config = resolveConfig(args.config);
-  const adapter = config.storage;
-  if (!isAdapter(adapter)) {
-    throw new ConfigurationError(
-      `storage "${adapter.name}" is a definition without factories. Import the adapter package's factory.`,
-    );
-  }
+  const adapter = withFactories(config.storage);
   const sources = keySourcesOf({ storage: adapter, personalData: config.runtime.personalData });
   const master =
     sources.keyWrapper === null
@@ -303,15 +308,9 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
     clock: systemClock,
     logger: args.logger ?? silentLogger,
   });
-  const keyed = files.store === null ? adapter : resolveConfig(files.config).storage;
   let storage: Storage;
   try {
-    if (!isAdapter(keyed)) {
-      throw new ConfigurationError(
-        `storage "${keyed.name}" is a definition without factories. Import the adapter package's factory.`,
-      );
-    }
-    storage = await keyed.createStorage();
+    storage = await withFactories(resolveConfig(files.config).storage).createStorage();
   } catch (error) {
     await files.store?.close?.().catch(() => undefined);
     throw error;
@@ -321,7 +320,7 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
       storage: adapter,
       master,
       tenantKeys: sources.tenantKeys,
-      ephemeral: sources.ephemeral ?? false,
+      ephemeral: sources.ephemeral,
       opened: storage,
       store: files.store,
       claims: files.claims,
@@ -353,22 +352,28 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
   }
 };
 
-export interface RebuildReadModelWithArgs extends Omit<RebuildReadModelArgs, "env" | "tenant"> {
+interface RebuildReadModelWithOptions extends Omit<RebuildReadModelArgs, "env" | "tenant"> {
   readonly wrapping: PersonalKeyWrapping;
   readonly tracer: TracerFunction;
   /**
    * The storage, open already, which the caller closes; opened and closed here when omitted.
    */
   readonly storage?: Storage;
-  /**
-   * The kinds of event the catalogue held when the app started; when omitted, read and checked
-   * here as an app's start does.
-   */
-  readonly stored?: StoredTypes;
-  // The declarations a frozen tenant's starts left in its tenant key record, which name their
-  // categories in the catalogue as if written.
-  readonly pendingRecipients?: readonly PendingRecipientDeclaration[];
 }
+
+// The kinds of event the catalogue held when the app started.
+interface StartedCatalogue {
+  readonly stored: StoredTypes;
+}
+
+// A catalogue read and checked here as an app's start does, with the declarations a frozen
+// tenant's starts left in its tenant key record, which name their categories as if written.
+interface UncheckedCatalogue {
+  readonly pendingRecipients: readonly PendingRecipientDeclaration[];
+}
+
+export type RebuildReadModelWithArgs = RebuildReadModelWithOptions &
+  (StartedCatalogue | UncheckedCatalogue);
 
 // The store's catalogues of types and categories checked as an app's start checks them: a tenant
 // forgotten is refused before.
@@ -406,19 +411,18 @@ export interface RebuildReadModelWithFunction {
 }
 
 // What an app runs, with the key wrapping it built at start and the keys it unwrapped since.
-export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
-  registry: givenRegistry,
-  config: rawConfig,
-  name,
-  logger: rawLogger = silentLogger,
-  wrapping,
-  tracer: tracerOf,
-  maxEvents,
-  actor,
-  storage: given,
-  stored: started,
-  pendingRecipients = [],
-}) => {
+export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) => {
+  const {
+    registry: givenRegistry,
+    config: rawConfig,
+    name,
+    logger: rawLogger = silentLogger,
+    wrapping,
+    tracer: tracerOf,
+    maxEvents,
+    actor,
+    storage: given,
+  } = args;
   if (actor !== undefined) checkActor(actor);
   const registry = validateRegistry(givenRegistry);
   if (maxEvents !== undefined && !(maxEvents >= 1)) {
@@ -436,12 +440,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
       ),
     );
   }
-  if (!isAdapter(config.storage)) {
-    throw new ConfigurationError(
-      `storage "${config.storage.name}" is a definition without factories. Import the adapter package's factory.`,
-    );
-  }
-  const opened = given ?? (await config.storage.createStorage());
+  const opened = given ?? (await withFactories(config.storage).createStorage());
   try {
     // A rebuild runs no handler, so it builds no implementation, and writes no lifecycle event,
     // whose state opens by its shape: it needs no process but the names of its streams.
@@ -467,14 +466,15 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
       processes: { byName: {} },
       wrapping,
       stored:
-        started ??
-        (await checkedTypes(
-          storage,
-          { lineage, streams },
-          registry,
-          config.runtime.personalData.retention,
-          pendingRecipients,
-        )),
+        "stored" in args
+          ? args.stored
+          : await checkedTypes(
+              storage,
+              { lineage, streams },
+              registry,
+              config.runtime.personalData.retention,
+              args.pendingRecipients,
+            ),
     });
     const layout = sealedLayoutOf({
       readModel: name,
@@ -529,7 +529,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
         const settled = await settledTypes(storage.checkpointStore, aggregates);
         if (leftBehind({ readModel, settled, from: startedAt })) throw new StaleShadow();
       };
-      if (rebuild.resumed) await stale();
+      await stale();
       for (;;) {
         if (events >= budget) {
           await rebuild.pause();
@@ -565,13 +565,13 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
               });
               await transaction.checkpointStore.set(
                 progress,
-                batch[projected - 1]?.position ?? position,
+                (batch[projected - 1] as StoredEvent).position,
               );
               return projected;
             }),
         });
         events += done;
-        position = batch[done - 1]?.position ?? position;
+        position = (batch[done - 1] as StoredEvent).position;
         logger.debug("read model rebuild progressed", { readModel: name, position, events });
       }
       await stale();
@@ -594,9 +594,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
         marks: {
           [redactedFromMark(name)]: startedAt,
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
-          ...(layout.personal.length === 0
-            ? {}
-            : { [settledMark(name)]: layoutDigest({ layout, epoch: indexer?.epoch ?? null }) }),
+          [settledMark(name)]: layoutDigest({ layout, epoch: indexer?.epoch ?? null }),
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),
         },
       });
@@ -616,19 +614,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async ({
         readModel: name,
         ...actedBy(actor),
       });
-      return await rebuildReadModelWith({
-        registry: givenRegistry,
-        config: rawConfig,
-        name,
-        logger: rawLogger,
-        wrapping,
-        tracer: tracerOf,
-        ...(maxEvents === undefined ? {} : { maxEvents }),
-        ...(actor === undefined ? {} : { actor }),
-        storage: opened,
-        ...(started === undefined ? {} : { stored: started }),
-        pendingRecipients,
-      });
+      return await rebuildReadModelWith({ ...args, storage: opened });
     }
     logger.info("read model rebuilt", { readModel: name, events, position, ...actedBy(actor) });
     return { events, position, done: true };

@@ -34,8 +34,12 @@ export interface KeySourcesOfArgs {
   readonly personalData: KeySources;
 }
 
+export interface ResolvedKeySources extends KeySources {
+  readonly ephemeral: boolean;
+}
+
 export interface KeySourcesOfFunction {
-  (args: KeySourcesOfArgs): KeySources;
+  (args: KeySourcesOfArgs): ResolvedKeySources;
 }
 
 /**
