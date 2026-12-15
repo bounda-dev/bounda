@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { testCommand, testContext } from "../../adapter/testing/fixtures.ts";
+import { pendingEvent, testCommand, testContext } from "../../adapter/testing/fixtures.ts";
 import { ValidationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
@@ -295,6 +295,10 @@ describe("captureStoredSamples", () => {
     for (const perVersion of [0, 1.5, -1]) {
       await expect(captured([], perVersion)).rejects.toBeInstanceOf(ValidationError);
     }
+    await expect(captured([], 0)).rejects.toMatchObject({
+      message: "Invalid capture of stored samples",
+      issues: [{ path: ["perVersion"], message: "Expected a positive whole number" }],
+    });
     expect(DEFAULT_SAMPLES_PER_VERSION).toBeGreaterThan(0);
   });
 
@@ -346,6 +350,80 @@ describe("captureStoredSamples", () => {
     expect(first?.state).toEqual({ note: expect.stringMatching(/^[a-z]-\d$/), email: null });
     expect(plain?.state).toEqual({ note: "x" });
     expect(newer?.state).toEqual({ note: "y" });
+  });
+
+  it("leaves out a lifecycle event that carries no state where its type carries one", async () => {
+    const adapter = memory();
+    await (await adapter.createStorage()).eventStore.append({
+      aggregateType: "process:customer.onboarding",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: "process:customer.onboarding",
+          aggregateId: "c-1",
+          version: 1,
+          type: "ProcessHandled",
+          payload: { eventId: "e-1" },
+        }),
+      ],
+    });
+    expect((await captured([], undefined, adapter)).processStates).toEqual([]);
+  });
+
+  it("stands in for an event's aggregate though its payload holds nothing personal, and for a process instance only while its state does", async () => {
+    const { events, processStates } = await captured([
+      {
+        aggregateType: "customer",
+        aggregateId: "c-1",
+        type: "CustomerRegistered",
+        payload: { name: "Ada" },
+      },
+      {
+        aggregateType: "process:customer.onboarding",
+        aggregateId: "i-1",
+        type: "ProcessStarted",
+        payload: { state: { note: "x" }, eventId: "e-1" },
+      },
+    ]);
+    expect(events[0]?.aggregateId).toMatch(/^[a-z]-\d$/);
+    expect(events[0]?.aggregateId).not.toBe("c-1");
+    expect(processStates[0]?.aggregateId).toBe("i-1");
+  });
+
+  it("keeps the scheduled command of a shape scheduled earliest, the first by key of those scheduled as early", async () => {
+    const adapter = memory();
+    const scheduler = (await adapter.createStorage()).scheduler;
+    const schedule = (dedupeKey: string, schemaVersion: number, day: string, greeting: string) =>
+      scheduler.schedule({
+        dedupeKey,
+        command: {
+          ...testCommand("c-1", { customerId: "c-1", greeting }),
+          type: "GreetCustomer",
+        },
+        executeAt: new Date("2026-03-01T00:00:00.000Z"),
+        scheduledAt: new Date(`2026-02-${day}T00:00:00.000Z`),
+        schemaVersion,
+        context: testContext,
+      });
+    await schedule("v1-a", 1, "02", "later");
+    await schedule("v1-b", 1, "01", "earliest");
+    await schedule("v2-a", 2, "01", "earliest");
+    await schedule("v2-b", 2, "02", "later");
+    await schedule("v3-a", 3, "01", "first");
+    await schedule("v3-b", 3, "01", "second");
+    const { scheduledCommands } = await captured([], undefined, adapter);
+    expect(
+      scheduledCommands.map(({ schemaVersion, timestamp, payload }) => [
+        schemaVersion,
+        timestamp,
+        (payload as { readonly greeting: string }).greeting,
+      ]),
+    ).toEqual([
+      [1, "2026-02-01T00:00:00.000Z", "earliest"],
+      [2, "2026-02-01T00:00:00.000Z", "earliest"],
+      [3, "2026-02-01T00:00:00.000Z", "first"],
+    ]);
   });
 
   it("keeps scheduled commands as stored, standing in for the persons they name", async () => {

@@ -1,16 +1,17 @@
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { ScheduledCommand, Scheduler } from "../../adapter/storage/scheduler.ts";
 import { ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
-import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { AggregatesRuntime, CommandOf, ShapeRuntime } from "../aggregate/runtime.ts";
 import { shapeRuntimeOf } from "../aggregate/stored-types.ts";
 import { scheduledCommandOf } from "../command/stored-commands.ts";
 import { olderCommandShapeOf } from "../personal-data/command-shapes.ts";
 import { type PersonalMarks, personNamedBy } from "../personal-data/marks.ts";
 import { olderShapeOf } from "../personal-data/older-shapes.ts";
 import { lifecycleStateOf, statePersonOf } from "../personal-data/process-state.ts";
-import { PROCESS_STATE_TYPES, processOfStream } from "../process/lifecycle.ts";
-import { type AsBackfilled, asBackfilled } from "./as-backfilled.ts";
+import { processOfStream } from "../process/lifecycle.ts";
+import { type AsBackfilled, type AsBackfilledArgs, asBackfilled } from "./as-backfilled.ts";
 import type { StoredSamples } from "./format.ts";
 import { createRedactor } from "./redaction.ts";
 import { shapeOf } from "./shape.ts";
@@ -31,23 +32,41 @@ const payloadPersonOf =
   (fields: Readonly<Record<string, unknown>>, marks: PersonalMarks): string | null =>
     marks.person === null ? aggregateId : personNamedBy(fields[marks.person]);
 
-// An event's payload, or the state a process's lifecycle event carries, as the backfill leaves it,
-// and whom it names: the event's person too, whoever the marks name.
+// An event's payload, or the state a process's lifecycle event carries, which `runtime` reads, as
+// the backfill leaves it, and whom it names: the event's person too, whoever the marks name.
 const eventAsBackfilled = (
   aggregates: Pick<AggregatesRuntime, "byName">,
   event: StoredEvent,
+  runtime: ShapeRuntime,
   held: unknown,
+  personIn: AsBackfilledArgs["personIn"],
 ): AsBackfilled => {
-  const state = processOfStream(event.aggregateType) !== null;
   const { held: cleared, persons } = asBackfilled({
     held,
-    marks: shapeRuntimeOf({ aggregates, event })?.personal ?? null,
+    marks: runtime.personal,
     shape: olderShapeOf({ event, aggregates }),
-    personIn: state
-      ? (fields, marks) => statePersonOf({ marks, state: fields, instanceId: event.aggregateId })
-      : payloadPersonOf(event.aggregateId),
+    personIn,
   });
   return { held: cleared, persons: event.person === null ? persons : [event.person, ...persons] };
+};
+
+interface AdmitsFunction {
+  (key: readonly unknown[], value: unknown, persons: readonly string[]): boolean;
+}
+
+// Whether a value of the key's type and version is a new shape and there is room for it. Shaped on
+// a redactor of its own: only a sample kept gives the file's redactor an id to stand in for.
+const admitting = (perVersion: number): AdmitsFunction => {
+  const seen = new Map<string, Set<string>>();
+  return (key, value, persons) => {
+    const shape = shapeOf(createRedactor()({ value, persons }));
+    const id = JSON.stringify(key);
+    const shapes = seen.get(id) ?? new Set<string>();
+    seen.set(id, shapes);
+    if (shapes.size >= perVersion || shapes.has(shape)) return false;
+    shapes.add(shape);
+    return true;
+  };
 };
 
 export interface CaptureStoredSamplesOptions {
@@ -86,23 +105,11 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
     ]);
   }
   const redact = createRedactor();
-  const seen = new Map<string, Set<string>>();
+  const admitsEvent = admitting(perVersion);
+  const admitsState = admitting(perVersion);
   const events: CapturedSamples["events"][number][] = [];
   const processStates: CapturedSamples["processStates"][number][] = [];
   const scheduledCommands: CapturedSamples["scheduledCommands"][number][] = [];
-
-  // Whether a value of the key's kind, type and version is a new shape and there is room for it.
-  // Shaped on a redactor of its own: only a sample kept gives the file's redactor an id to stand
-  // in for.
-  const admits = (key: readonly unknown[], value: unknown, persons: readonly string[]): boolean => {
-    const shape = shapeOf(createRedactor()({ value, persons }));
-    const id = JSON.stringify(key);
-    const shapes = seen.get(id) ?? new Set<string>();
-    seen.set(id, shapes);
-    if (shapes.size >= perVersion || shapes.has(shape)) return false;
-    shapes.add(shape);
-    return true;
-  };
 
   let after = 0;
   for (;;) {
@@ -110,16 +117,26 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
     if (page.length === 0) break;
     for (const event of page) {
       after = event.position;
+      // `null` for the runtime's own events, a retired type, a lifecycle event that carries no
+      // state, and what this code no longer has.
+      const runtime = shapeRuntimeOf({ aggregates, event });
+      if (runtime === null) continue;
+      const { schemaVersion } = event.metadata;
       const process = processOfStream(event.aggregateType);
       if (process !== null) {
-        const state = PROCESS_STATE_TYPES.has(event.type) ? lifecycleStateOf(event.payload) : null;
-        if (state === null || shapeRuntimeOf({ aggregates, event }) === null) continue;
+        const state = lifecycleStateOf(event.payload);
+        if (state === null) continue;
         const dot = process.indexOf(".");
         const aggregateType = process.slice(0, dot);
         const name = process.slice(dot + 1);
-        const { schemaVersion } = event.metadata;
-        const { held, persons } = eventAsBackfilled(aggregates, event, state);
-        if (!admits(["state", aggregateType, name, schemaVersion], held, persons)) continue;
+        const { held, persons } = eventAsBackfilled(
+          aggregates,
+          event,
+          runtime,
+          state,
+          (fields, marks) => statePersonOf({ marks, state: fields, instanceId: event.aggregateId }),
+        );
+        if (!admitsState([aggregateType, name, schemaVersion], held, persons)) continue;
         processStates.push({
           aggregateType,
           process: name,
@@ -132,12 +149,14 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
         });
         continue;
       }
-      if (event.metadata.system) continue;
-      const lineage = aggregates.byName[event.aggregateType]?.lineage.get(event.type);
-      if (lineage === undefined || lineage.retired) continue;
-      const { schemaVersion } = event.metadata;
-      const { held, persons } = eventAsBackfilled(aggregates, event, event.payload);
-      if (!admits([event.aggregateType, event.type, schemaVersion], held, persons)) continue;
+      const { held, persons } = eventAsBackfilled(
+        aggregates,
+        event,
+        runtime,
+        event.payload,
+        payloadPersonOf(event.aggregateId),
+      );
+      if (!admitsEvent([event.aggregateType, event.type, schemaVersion], held, persons)) continue;
       events.push({
         aggregateType: event.aggregateType,
         type: event.type,
@@ -153,26 +172,23 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
   // Its payload as the backfill leaves it, and whom it names: whoever its sealed fields belong to,
   // which `persons` holds, and whom its marks name though it seals nothing, as an event's `person`
   // does.
-  const commandAsBackfilled = (entry: ScheduledCommand): AsBackfilled => {
+  const commandAsBackfilled = (entry: ScheduledCommand, of: CommandOf): AsBackfilled => {
     const { command, persons = [] } = entry;
-    const of = aggregates.commandLineage.get(command.type);
     const { held, persons: named } = asBackfilled({
       held: command.payload,
-      marks: of?.command.personal ?? null,
-      shape:
-        of === undefined ? null : olderCommandShapeOf({ of, stored: scheduledCommandOf(entry) }),
+      marks: of.command.personal,
+      shape: olderCommandShapeOf({ of, stored: scheduledCommandOf(entry) }),
       personIn: payloadPersonOf(command.aggregateId),
     });
     return { held, persons: [...persons.map(({ person }) => person), ...named] };
   };
 
   // The scan pages by key, not by age: per type and version keep the oldest command of each
-  // shape, and when there are more shapes than perVersion evict the one whose oldest command
-  // is youngest, so memory stays bounded and what is left is the oldest shapes.
+  // shape, the first scanned of those as old, and past perVersion shapes evict those whose oldest
+  // command is youngest, so memory stays bounded and what is left is the oldest shapes.
   const ageOf = (entry: ScheduledCommand): string => entry.scheduledAt ?? entry.executeAt;
   const olderThan = (a: ScheduledCommand, b: ScheduledCommand): number =>
-    Date.parse(ageOf(a)) - Date.parse(ageOf(b)) ||
-    (a.dedupeKey < b.dedupeKey ? -1 : a.dedupeKey > b.dedupeKey ? 1 : 0);
+    Date.parse(ageOf(a)) - Date.parse(ageOf(b)) || codePointOrder(a.dedupeKey, b.dedupeKey);
   const oldestOfShape = new Map<string, Map<string, KeptCommand>>();
   let afterKey: string | undefined;
   for (;;) {
@@ -181,8 +197,9 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
     for (const entry of page) {
       afterKey = entry.dedupeKey;
       const { command, schemaVersion } = entry;
-      if (!aggregates.commandLineage.has(command.type)) continue;
-      const backfilled = commandAsBackfilled(entry);
+      const of = aggregates.commandLineage.get(command.type);
+      if (of === undefined) continue;
+      const backfilled = commandAsBackfilled(entry, of);
       const shape = shapeOf(
         createRedactor()({ value: backfilled.held, persons: backfilled.persons }),
       );
@@ -190,18 +207,16 @@ export const captureStoredSamples: CaptureStoredSamplesFunction = async ({
       const shapes = oldestOfShape.get(group) ?? new Map<string, KeptCommand>();
       oldestOfShape.set(group, shapes);
       const kept = shapes.get(shape);
-      if (kept !== undefined && olderThan(entry, kept.entry) >= 0) continue;
+      if (kept !== undefined && Date.parse(ageOf(entry)) >= Date.parse(ageOf(kept.entry))) continue;
       shapes.set(shape, { entry, backfilled });
-      if (shapes.size <= perVersion) continue;
-      const [youngest] = [...shapes].sort(([, a], [, b]) => olderThan(b.entry, a.entry));
-      if (youngest !== undefined) shapes.delete(youngest[0]);
+      const oldestFirst = [...shapes].sort(([, a], [, b]) => olderThan(a.entry, b.entry));
+      for (const [evicted] of oldestFirst.slice(perVersion)) shapes.delete(evicted);
     }
   }
   const survivors = [...oldestOfShape.values()].flatMap((shapes) => [...shapes.values()]);
   for (const { entry, backfilled } of survivors.sort((a, b) => olderThan(a.entry, b.entry))) {
     const { command, schemaVersion } = entry;
     const { held, persons } = backfilled;
-    if (!admits(["command", command.type, schemaVersion], held, persons)) continue;
     scheduledCommands.push({
       type: command.type,
       schemaVersion,

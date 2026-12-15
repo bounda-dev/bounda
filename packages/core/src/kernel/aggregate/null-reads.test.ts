@@ -11,9 +11,12 @@ import { buildAggregates } from "./build-aggregates.ts";
 import {
   checkNullReads,
   EVERY_UNION_UP_TO,
+  PROBE_BUDGET,
   probeContext,
   probedFrom,
   probeUpcasts,
+  probeValue,
+  probing,
 } from "./null-reads.ts";
 
 type Shape = Readonly<Record<string, unknown>>;
@@ -158,6 +161,19 @@ describe("probeUpcasts", () => {
     let trimmed: unknown = email;
     for (let read = 0; read < 20_000; read += 1) trimmed = email.trim();
     expect(probedFrom(trimmed)).toBe("email");
+  });
+
+  it("lets a run read probes as often as its budget, and throws on the read past it", () => {
+    const walked = (reads: number) => () => {
+      let node = probeValue("email");
+      for (let read = 0; read < reads; read += 1) node = (node as { readonly next: unknown }).next;
+      return probedFrom(node);
+    };
+
+    expect(probing(walked(PROBE_BUDGET))).toBe("email");
+    expect(() => probing(walked(PROBE_BUDGET + 1))).toThrow(
+      new RangeError("A probe was read more than any upcast reads a value"),
+    );
   });
 
   it("gives every value as one of the kind it is read as, iterates none, and never awaits one, the payload a plain object to its prototype", () => {
@@ -693,6 +709,74 @@ describe("checkNullReads", () => {
     expect(check(wideOf(ownCategories, throwsOnTwo("f0", "f1", "f2")))).not.toThrow();
   });
 
+  it("names the sets of fields it refuses fewest first, then in code-point order", () => {
+    const wideRefusal = (...fields: readonly string[]) =>
+      refusalOf(
+        ...fields.map(
+          (each) =>
+            `customer.WideGiven: its upcaster from version 1 throws when ${each} are null in an event stored in version 1`,
+        ),
+      );
+    const throwsWhen =
+      (...sets: readonly (readonly string[])[]) =>
+      (payload: Readonly<Record<string, string | null>>) => {
+        if (sets.some((set) => set.every((field) => payload[field] === null))) {
+          throw new TypeError("null");
+        }
+        return payload;
+      };
+    const fieldsOf = (...names: readonly string[]) =>
+      Object.fromEntries(names.map((name) => [name, null]));
+
+    expect(
+      check(wideOf(fieldsOf("a", "b", "c", "d"), throwsWhen(["a", "b", "c"], ["a", "d"]))),
+    ).toThrow(wideRefusal('"a", "d"', '"a", "b", "c"'));
+    expect(
+      check(wideOf(fieldsOf("a", "ab", "c", "zz"), throwsWhen(["ab", "c"], ["a", "zz"]))),
+    ).toThrow(wideRefusal('"a", "zz"', '"ab", "c"'));
+    // Past it, whole categories, marked in the other order.
+    const categorized = {
+      ab: "one",
+      c: "one",
+      a: "two",
+      zz: "two",
+      ...fieldsOf(...Array.from({ length: EVERY_UNION_UP_TO - 3 }, (_, index) => `f${index}`)),
+    };
+    expect(check(wideOf(categorized, throwsWhen(["ab", "c"], ["a", "zz"])))).toThrow(
+      wideRefusal('"a", "zz"', '"ab", "c"'),
+    );
+  });
+
+  it("past EVERY_UNION_UP_TO fields, tries each alone, skips a union that holds one it refuses, and refuses the fewest fields of one it throws on", () => {
+    const wideRefusal = (fields: string, are = "are") =>
+      refusalOf(
+        `customer.WideGiven: its upcaster from version 1 throws when ${fields} ${are} null in an event stored in version 1`,
+      );
+    // Its fields of the default category marked in reverse order.
+    const wide = Object.fromEntries(Object.entries(twoApart(EVERY_UNION_UP_TO + 1)).reverse());
+    type Wide = Readonly<Record<string, string | null>>;
+
+    expect(
+      check(
+        wideOf(wide, (payload: Wide) =>
+          payload.f1 === null ? payload : (payload.f0 as string).length,
+        ),
+      ),
+    ).toThrow(wideRefusal('"f0"', "is"));
+    expect(
+      check(
+        wideOf(
+          wide,
+          (payload: Wide) =>
+            (payload.f0 as string).length + (payload.f1 ?? (payload.f2 as string)).length,
+        ),
+      ),
+    ).toThrow(wideRefusal('"f0"', "is"));
+    expect(
+      check(wideOf(wide, (payload: Wide) => (payload.f1 ?? (payload.f2 as string)).length)),
+    ).toThrow(wideRefusal('"f1", "f2"'));
+  });
+
   it("probes a type once for the fields it probes, and again once a set the store recorded since marks more", () => {
     let runs = 0;
     const customer = customerOf(
@@ -852,6 +936,22 @@ describe("checkNullReads, of a process's state", () => {
       refusalOf(
         'the state of the process customer.onboarding: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
         'the state of the process customer.onboarding: its upcaster from version 1 throws when "phone" is null in a state stored in version 1',
+      ),
+    );
+  });
+
+  it("lists every process it refuses by its key", () => {
+    const { onboarding } = onboardingOf([
+      ({ email, ...rest }: Onboarding) => ({ ...rest, contact: (email as string).trim() }),
+    ]).processes;
+    const careless = aggregatesOf({
+      customer: { ...aggregateOf({}, {}), processes: { welcome: onboarding, onboarding } },
+    });
+
+    expect(check(careless)).toThrow(
+      refusalOf(
+        'the state of the process customer.onboarding: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
+        'the state of the process customer.welcome: its upcaster from version 1 throws when "email" is null in a state stored in version 1',
       ),
     );
   });
