@@ -510,6 +510,7 @@ export const memory: MemoryFunction = (options = {}) => {
           for (const { subscriber } of await checkpointStore.list()) {
             if (subscriber.startsWith(fencing.progress)) await checkpointStore.remove(subscriber);
           }
+          await checkpointStore.set(progress, 0);
         }
         const shadow = left ?? createMemoryTable({ name, fields });
         shadows.set(name, shadow);

@@ -358,6 +358,7 @@ export const rebuildPostgresqlReadModel: RebuildPostgresqlReadModelFunction = as
         for (const { subscriber } of rows) {
           if (subscriber.startsWith(fencing.progress)) await store.remove(subscriber);
         }
+        await store.set(progress, 0);
       }
       return { generation, resumed, position: resumed ? saved : 0 };
     }),

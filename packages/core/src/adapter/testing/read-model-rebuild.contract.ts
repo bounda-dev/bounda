@@ -364,7 +364,11 @@ export const readModelRebuildContract: ReadModelRebuildContractFunction = ({
 
       const newer = await open<ContractRow>(contractFields, otherCode);
       expect(newer.resumed).toBe(false);
-      expect(await newer.checkpointStore.get(PROGRESS)).toBe(0);
+      expect(
+        (await newer.checkpointStore.list()).filter(({ subscriber }) =>
+          subscriber.startsWith("rebuild:orderSummary:"),
+        ),
+      ).toEqual([{ subscriber: otherCode, position: 0 }]);
       const again = await open<ContractRow>();
       expect({ resumed: again.resumed, position: again.position }).toEqual({
         resumed: false,

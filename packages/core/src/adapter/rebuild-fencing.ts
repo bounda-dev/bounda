@@ -24,9 +24,9 @@ export interface RebuildFencingFunction {
  * `rebuild:`, so `pendingRebuilds` never mistakes it for progress.
  *
  * A rebuild keeps its progress under a checkpoint named under `progress`. The read model has one
- * shadow, so opening a fresh one removes every checkpoint under `progress` in the same step: a
- * rebuild whose code differs keeps its progress under another name, and would otherwise resume on
- * the fresh shadow as if it held what it projected.
+ * shadow, so opening a fresh one leaves, in the same step, its own progress at 0 as the only
+ * checkpoint under `progress`: a rebuild whose code differs keeps its progress under another name,
+ * and would otherwise resume on the fresh shadow as if it held what it projected.
  */
 export const rebuildFencing: RebuildFencingFunction = (readModel) => ({
   lock: `rebuild:${readModel}`,

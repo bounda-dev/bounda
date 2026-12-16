@@ -746,7 +746,7 @@ describe("createSqliteAdapter", () => {
           `DROP TABLE IF EXISTS ${shadow}`,
           `DROP TABLE IF EXISTS ${retired}`,
         ]);
-        expect(batches[0]?.at(-1)).toMatch(/^DELETE FROM "bounda_checkpoints"/);
+        expect(batches[0]?.slice(-2).map((sql) => sql.split(" ")[0])).toEqual(["DELETE", "INSERT"]);
         return rebuild;
       });
     };
