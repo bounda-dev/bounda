@@ -593,7 +593,7 @@ describe("forgetTenant", () => {
                   failing = false;
                   throw new Error("the database is busy");
                 }
-                await forgotten.personalKeys.clear();
+                return forgotten.personalKeys.clear();
               },
             },
           }),
