@@ -157,7 +157,7 @@ export interface SettledScrubs {
   // A slice of such a rebuild, on a pass of the worker, which also finds those a seal left behind
   // while this instance served them, and those whose table went back.
   step(): Promise<void>;
-  // Whether a slice of such a rebuild ran since the last call, a read's included: a write the
+  // Whether a slice of such a rebuild ended since the last call, a read's included: a write the
   // watch for a restore counts as activity, so a copy taken before it is found.
   wrote(): boolean;
   // After the database went back to a copy.
@@ -329,7 +329,6 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   // stood next time. Called only while `slicing` is false, which it sets before it awaits.
   const slice = async (name: string): Promise<boolean> => {
     slicing = true;
-    sliced = true;
     try {
       return (await rebuild(name, { maxEvents })).done;
     } catch (error) {
@@ -337,6 +336,8 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       return false;
     } finally {
       slicing = false;
+      // Once it wrote: a read's slice under way when the worker asks counts on its next pass.
+      sliced = true;
     }
   };
 

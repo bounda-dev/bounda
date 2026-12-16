@@ -641,6 +641,30 @@ describe("createSettledScrubs", () => {
     expect(settled.wrote()).toBe(false);
   });
 
+  it("tells of a read's slice once it ended, not while it writes", async () => {
+    const { stream, lengths } = await leftBehind();
+    let writing = false;
+    let release = (): void => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { settled } = gate({
+      stream,
+      readModels: [lengths],
+      rebuild: async () => {
+        writing = true;
+        await released;
+        return { events: 1, position: 1, done: false };
+      },
+    });
+    const read = settled.pass(["lengths"]).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(writing).toBe(true));
+    expect(settled.wrote()).toBe(false);
+    release();
+    expect(await read).toBeInstanceOf(ReadModelRestoringError);
+    expect(settled.wrote()).toBe(true);
+  });
+
   // However many seals the copy makes again, none takes a mark the table was filled after: on the
   // instance that passed the table before the stream went back, as on any other.
   it("finds a table left behind by the seals made again on a copy of the stream, as many as it was filled after", async () => {
