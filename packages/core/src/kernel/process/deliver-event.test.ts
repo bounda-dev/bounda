@@ -351,3 +351,39 @@ describe("delivering an event to a failed instance that a retry resumes meanwhil
     ).toMatchObject({ status: "succeeded" });
   });
 });
+
+describe("delivering an event that would park behind its instance's failure", () => {
+  const failedElsewhere = async () => {
+    const set = await setUp();
+    const { harness, place, append } = set;
+    const placed = await place("o-1");
+    await harness.dispatcher.runUntilIdle();
+    await append("o-1", PROCESS_EVENTS.failed, { eventId: "elsewhere", letterId: "gone" });
+    const event = paid(placed, "o-1");
+    const key = { handler: set.checkout.identity, eventId: event.id };
+    await harness.storage.inboxLedger.tryClaim({
+      ...key,
+      now: harness.clock.now(),
+      leaseMs: HOUR,
+    });
+    return { ...set, event, key };
+  };
+
+  it("parks nothing while another delivery holds its claim", async () => {
+    const { checkout, types, deliver, event } = await failedElsewhere();
+    expect((await deliver(checkout, event)).outcome).toBe("hold");
+    expect(await types("o-1")).toEqual([PROCESS_EVENTS.started, PROCESS_EVENTS.failed]);
+  });
+
+  it("parks it under its claim once the lease of the delivery that held it ran out", async () => {
+    const { harness, checkout, types, deliver, event, key } = await failedElsewhere();
+    harness.clock.advance(checkout.handlerTimeoutMs * 2 + 1);
+    expect((await deliver(checkout, event)).outcome).toBe("done");
+    expect(await types("o-1")).toEqual([
+      PROCESS_EVENTS.started,
+      PROCESS_EVENTS.failed,
+      PROCESS_EVENTS.eventParked,
+    ]);
+    expect(await harness.storage.inboxLedger.get(key)).toMatchObject({ status: "succeeded" });
+  });
+});
