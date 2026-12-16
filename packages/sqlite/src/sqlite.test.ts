@@ -559,7 +559,12 @@ describe("sqlite adapter on a file", () => {
       },
     };
     const adapter = sqlite({ path });
-    const args = { name: "orderSummary", fields: contractFields, logger, progress: "rebuild:1" };
+    const args = {
+      name: "orderSummary",
+      fields: contractFields,
+      logger,
+      progress: "rebuild:orderSummary:1",
+    };
     const committed = await adapter.rebuildReadModel(args);
     await committed.commit({ subscriber: "projection:orderSummary", position: 0 });
     const aborted = await adapter.rebuildReadModel(args);

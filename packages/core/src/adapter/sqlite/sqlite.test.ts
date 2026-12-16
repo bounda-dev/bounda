@@ -690,7 +690,12 @@ describe("createSqliteAdapter", () => {
   it("logs the lifecycle of a rebuild and leaves only the live table behind", async () => {
     const { adapter, db } = nodeSqlite();
     const { logs, logger } = recordingLogger();
-    const args = { name: "orderSummary", fields: contractFields, logger, progress: "rebuild:1" };
+    const args = {
+      name: "orderSummary",
+      fields: contractFields,
+      logger,
+      progress: "rebuild:orderSummary:1",
+    };
     await (await adapter.rebuildReadModel(args)).commit({
       subscriber: "projection:x",
       position: 0,
@@ -783,7 +788,7 @@ describe("createSqliteAdapter", () => {
       name: "orderSummary",
       fields: contractFields,
       logger: silentLogger,
-      progress: "rebuild:1",
+      progress: "rebuild:orderSummary:1",
     };
     const model = await adapter.createReadModel<ContractRow>(args);
     const row: ContractRow = { orderId: "1", customerId: "c-1", status: "placed", total: 10 };

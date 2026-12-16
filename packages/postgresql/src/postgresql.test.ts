@@ -1218,7 +1218,12 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
         logs.push([message, fields]);
       },
     };
-    const args = { name: "orderSummary", fields: contractFields, logger, progress: "rebuild:1" };
+    const args = {
+      name: "orderSummary",
+      fields: contractFields,
+      logger,
+      progress: "rebuild:orderSummary:1",
+    };
     const committed = await adapter.rebuildReadModel(args);
     await committed.commit({ subscriber: "projection:orderSummary", position: 0 });
     const paused = await adapter.rebuildReadModel(args);
@@ -2245,7 +2250,12 @@ describe.skipIf(testDatabase === null)("projections on postgresql", () => {
       });
       return { opened, open };
     };
-    const args = { name: "orderStatus", fields, logger: silentLogger, progress: "rebuild:o:1" };
+    const args = {
+      name: "orderStatus",
+      fields,
+      logger: silentLogger,
+      progress: "rebuild:orderStatus:1",
+    };
 
     const older = await adapter.rebuildReadModel<StatusRow>(args);
     const held = gate();

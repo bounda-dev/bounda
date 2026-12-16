@@ -150,7 +150,7 @@ describe("the witness of a test app's storage", () => {
       name: "orders",
       fields,
       logger: silentLogger,
-      progress: "rebuild:orders",
+      progress: "rebuild:orders:1",
     });
     await rebuild.transact(async ({ table }) => {
       await table.insert({ orderId: "o-4", customerId: "c-1", note: "rebuilt", total: 1 });

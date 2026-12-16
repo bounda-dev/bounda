@@ -373,7 +373,7 @@ export const tenantFenceContract: TenantFenceContractFunction = ({ create, concu
           name: "orderTotals",
           fields,
           logger: silentLogger,
-          progress: "rebuild:orderTotals",
+          progress: "rebuild:orderTotals:1",
         }),
       ).rejects.toMatchObject({ code: "TENANT_FROZEN" });
       expect(await other.table.findMany()).toEqual([{ orderId: "o-1", total: 1 }]);
