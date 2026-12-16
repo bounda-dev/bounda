@@ -44,6 +44,10 @@ export interface EventDelivery {
   deliver(process: ProcessRuntime, event: StoredEvent): Promise<ReactionOutcome>;
 }
 
+// What a step came to beyond what it staged: the event parked behind a failure, or a handler to
+// run that only a claim may run.
+type StepOutcome = "parked" | "claim" | undefined;
+
 export interface CreateEventDeliveryArgs {
   readonly units: ProcessUnits;
   readonly aggregates: Pick<AggregatesRuntime, "byName">;
@@ -113,19 +117,21 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     return { ...instance, timeoutAt, correlationId: event.metadata.correlationId };
   };
 
-  // Stages what `event` does to its instance; resolves to whether it was parked.
+  // Stages what `event` does to its instance. Taken with no claim (`attempt` null), a step that
+  // finds a handler to run, the instance having been resumed since it was routed, stages nothing
+  // and comes to `claim`: only the holder of the event's claim runs its handler.
   const step = async (
     unit: UnitOfWork,
     process: ProcessRuntime,
     event: StoredEvent,
     instanceId: string,
-    attempt: number,
-  ): Promise<boolean> => {
+    attempt: number | null,
+  ): Promise<StepOutcome> => {
     const within = units.over(unit);
     const entries: LifecycleEntry[] = [];
     const instance = started(process, event, await within.load(process, instanceId), entries);
     const failure = instance.status === "failed" ? instance.failure : null;
-    let parked = false;
+    let outcome: StepOutcome;
     if (failure !== null) {
       const letterId = await discardedLetter(unit, failure);
       if (letterId !== null) {
@@ -136,10 +142,11 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
         entries.push(
           lifecycleEntries.parked(event, storedAggregateType(aggregates, event.aggregateType)),
         );
-        parked = true;
+        outcome = "parked";
       }
     } else if (instance.status === "started" || followsUp(process, instance, event)) {
       if (handlerOf(process, event) !== undefined && !instance.handledEventIds.has(event.id)) {
+        if (attempt === null) return "claim";
         readOrThrow(event);
         const state = await handlers.runEventHandler({
           process,
@@ -154,10 +161,10 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
         entries.push(lifecycleEntries.completed(event));
       }
     }
-    if (entries.length === 0) return false;
+    if (entries.length === 0) return outcome;
     await within.append(process, instanceId, instance, entries);
     await schedule.stage(unit, process, instanceId);
-    return parked;
+    return outcome;
   };
 
   const parkedLog = (process: ProcessRuntime, event: StoredEvent, instanceId: string): void => {
@@ -208,7 +215,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
       clock,
       pendingRetries,
       run: async (unit, attempt) => {
-        parked = await step(unit, process, event, instanceId, attempt);
+        parked = (await step(unit, process, event, instanceId, attempt)) === "parked";
       },
       giveUp: async (unit, error, attempts, errorType) => {
         // A give-up commits no park, whatever a run that rolled back staged.
@@ -299,11 +306,12 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     ) {
       return handle(process, event, instanceId);
     }
-    let parked: boolean | undefined;
+    let outcome: StepOutcome;
     await units.commit(async (unit) => {
-      parked = await step(unit, process, event, instanceId, 1);
+      outcome = await step(unit, process, event, instanceId, null);
     });
-    if (parked) parkedLog(process, event, instanceId);
+    if (outcome === "claim") return handle(process, event, instanceId);
+    if (outcome === "parked") parkedLog(process, event, instanceId);
     return "done";
   };
 

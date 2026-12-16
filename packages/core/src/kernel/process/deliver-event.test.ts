@@ -24,6 +24,10 @@ import { createProcessUnits } from "./units.ts";
 
 const HOUR = 3_600_000;
 
+// How many times the `orderPaid` handler ran: what a handler does outside its unit of work is
+// seen nowhere else.
+let paidRuns = 0;
+
 const registry: Registry = {
   aggregates: {
     order: {
@@ -41,7 +45,14 @@ const registry: Registry = {
             state: ({ z }: PayloadArgs) => z.object({ paid: z.boolean().default(false) }),
           },
           handlers: {
-            order: { orderPaid: { handler: () => ({ paid: true }) } },
+            order: {
+              orderPaid: {
+                handler: () => {
+                  paidRuns += 1;
+                  return { paid: true };
+                },
+              },
+            },
           },
         },
       },
@@ -287,5 +298,70 @@ describe("delivering an event whose instance cannot be told", () => {
     breakNextCommit(harness.storage);
     await expect(deliver(unroutable(checkout), placed)).rejects.toThrow("connection lost");
     expect(await harness.storage.deadLetterStore.list()).toEqual([]);
+  });
+});
+
+describe("delivering an event to a failed instance that a retry resumes meanwhile", () => {
+  // The instance fails on another event, then a retry resumes it right after the delivery's
+  // `read`-th read of it: the first is the read that routes the event, the second the step's.
+  const resumedAfterRead = async (read: number) => {
+    const set = await setUp();
+    const { harness, place, append } = set;
+    const placed = await place("o-1");
+    await harness.dispatcher.runUntilIdle();
+    await append("o-1", PROCESS_EVENTS.failed, { eventId: "elsewhere", letterId: "gone" });
+    paidRuns = 0;
+    const { eventStore } = harness.storage;
+    const load = eventStore.load.bind(eventStore);
+    let reads = 0;
+    eventStore.load = async (args) => {
+      const loaded = await load(args);
+      if (args.aggregateType !== "process:order.checkout") return loaded;
+      reads += 1;
+      if (reads === read) await append("o-1", PROCESS_EVENTS.resumed, {});
+      return loaded;
+    };
+    return { ...set, event: paid(placed, "o-1") };
+  };
+
+  const windows: [string, number][] = [
+    ["between the read that routes it and the step", 1],
+    ["between the step's read and its commit", 2],
+  ];
+
+  it.each(windows)(
+    "runs no handler while another delivery holds its claim, resumed %s",
+    async (_, read) => {
+      const { harness, checkout, types, deliver, event } = await resumedAfterRead(read);
+      const key = { handler: checkout.identity, eventId: event.id };
+      await harness.storage.inboxLedger.tryClaim({
+        ...key,
+        now: harness.clock.now(),
+        leaseMs: HOUR,
+      });
+
+      expect((await deliver(checkout, event)).outcome).toBe("hold");
+      expect(paidRuns).toBe(0);
+      expect(await types("o-1")).toEqual([
+        PROCESS_EVENTS.started,
+        PROCESS_EVENTS.failed,
+        PROCESS_EVENTS.resumed,
+      ]);
+    },
+  );
+
+  it.each(windows)("runs the handler under its claim, resumed %s", async (_, read) => {
+    const { harness, checkout, types, deliver, event } = await resumedAfterRead(read);
+    expect((await deliver(checkout, event)).outcome).toBe("done");
+    expect(paidRuns).toBe(1);
+    expect(await types("o-1")).toEqual([
+      PROCESS_EVENTS.started,
+      PROCESS_EVENTS.failed,
+      PROCESS_EVENTS.resumed,
+      PROCESS_EVENTS.handled,
+    ]);
+    expect(
+      await harness.storage.inboxLedger.get({ handler: checkout.identity, eventId: event.id }),
+    ).toMatchObject({ status: "succeeded" });
   });
 });
