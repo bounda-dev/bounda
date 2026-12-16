@@ -146,7 +146,8 @@ let starts = 0;
 interface StartArgs {
   readonly storage: Adapter;
   readonly marks: Marks;
-  readonly directory: "plain" | "clear";
+  // `null` for an app without it.
+  readonly directory: "plain" | "clear" | null;
   // The directory's database, when it has one of its own.
   readonly own?: Adapter;
 }
@@ -154,7 +155,10 @@ interface StartArgs {
 const start = async ({ storage, marks, directory, own }: StartArgs) => {
   starts += 1;
   const app = await createApp({
-    registry: registryOf(marks, directory),
+    registry:
+      directory === null
+        ? { ...registryOf(marks, "plain"), readModels: {} }
+        : registryOf(marks, directory),
     config: {
       storage,
       ...(own === undefined ? {} : { readModels: { directory: own } }),
@@ -264,7 +268,7 @@ describe("a field marked after a person was forgotten, on SQLite", () => {
     const checkpoints = (await adapter.createStorage()).checkpointStore;
 
     const after = await start({ storage: adapter, marks: MARKED, directory: "clear" });
-    for (let pass = 0; (await checkpoints.get("read-models:scrubs-settled")) === 0; pass += 1) {
+    for (let pass = 0; (await checkpoints.get("read-models:last-settled")) === 0; pass += 1) {
       expect(pass).toBeLessThan(20);
       await after.app.runUntilIdle({ maxPasses: 1 });
     }
@@ -303,4 +307,65 @@ describe("a field marked after a person was forgotten, on SQLite", () => {
 
     expect(JSON.stringify(await both.queries.everyone?.())).not.toContain("ada@example.com");
   });
+
+  // A seal made again from the copy takes a mark the directory's table was not filled after, so
+  // as many seals as before do not pass it, whoever made them: as code without the read model, in
+  // a rolling deploy, or an instance whose step ran just before the stream went back and whose
+  // sweep runs after.
+  it.each([
+    ["an instance started since", false],
+    ["an instance that served it before", true],
+  ])(
+    "leaves none of it served on %s once code without the read model sealed as often from the copy",
+    async (_, before) => {
+      const stream = createNodeSqliteAdapter();
+      const { adapter: own } = createNodeSqliteAdapter();
+      await forgottenBeforeMarks(stream.adapter, own);
+      const copy = copyOf(stream.db);
+      const checkpoints = (await stream.adapter.createStorage()).checkpointStore;
+
+      const phone = await start({
+        storage: stream.adapter,
+        own,
+        marks: { email: false, phone: true },
+        directory: "plain",
+      });
+      await phone.app.runUntilIdle();
+      expect(JSON.stringify(await phone.queries.everyone?.())).toContain("ada@example.com");
+      await phone.app.stop();
+      const both = () =>
+        start({
+          storage: stream.adapter,
+          own,
+          marks: { email: true, phone: true },
+          directory: "plain",
+        });
+      // Before its backfill runs, the email is not sealed yet.
+      const serving = before ? await both() : null;
+      if (serving !== null) {
+        expect(JSON.stringify(await serving.queries.everyone?.())).toContain("ada@example.com");
+      }
+      restore(stream.db, copy);
+
+      const without = await start({
+        storage: stream.adapter,
+        marks: { email: true, phone: true },
+        directory: null,
+      });
+      await without.app.runUntilIdle();
+      await without.app.stop();
+      expect(
+        (await checkpoints.list()).filter(({ subscriber }) =>
+          subscriber.startsWith("read-models:sealed-for-good:"),
+        ),
+      ).toHaveLength(1);
+
+      const reading = serving ?? (await both());
+      const served = await reading.queries.everyone?.().catch((error: unknown) => error);
+      await reading.app.runUntilIdle();
+
+      expect(JSON.stringify(served)).not.toContain("ada@example.com");
+      expect(JSON.stringify(await reading.queries.everyone?.())).not.toContain("ada@example.com");
+    },
+  );
 });

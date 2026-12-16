@@ -637,7 +637,10 @@ marked is sealed for good; the read models that project it are rebuilt` with the
 unless its view states it holds no personal data: its rows may keep what it projected before the
 forgetting reached those fields, in the clear or derived from them, and the rebuild replays the
 events with them forgotten. The event types are recorded in the transaction that seals the values,
-so a crash in between leaves no read model out. Until the rebuild is done, a query or export of the
+so a crash in between leaves no read model out, each with a mark drawn for that seal: a read
+model's table keeps the marks of the seals it was filled after, so the seals made again once the
+stream went back to a copy, which draw other marks, leave none behind either, however many there
+are and whichever code makes them. Until the rebuild is done, a query or export of the
 read model is refused with [`READ_MODEL_RESTORING`](/reference/errors/#codes), serving nothing: on
 the instance whose worker sealed them at once, on any other that runs the worker from its next
 pass, and on one that runs none from its next read. A read runs a slice of the rebuild, as many

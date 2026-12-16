@@ -22,6 +22,7 @@ import { openedUnder } from "../personal-data/event-store.ts";
 import { noteReads } from "../personal-data/reads.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 import type { ProjectionRuntime, ReadModelRuntime } from "../read-model/build-read-models.ts";
+import { type Seals, setSeals } from "../read-model/seal-marks.ts";
 import { sealedClient } from "../read-model/sealed-client.ts";
 import { applyForgetting, isForgetting } from "../read-model/sealed-forgetting.ts";
 import { applyRedaction, isRedaction } from "../read-model/sealed-redaction.ts";
@@ -327,8 +328,8 @@ export interface CreateProjectionSubscriberArgs {
    */
   readonly marked: boolean;
   readonly stream: Pick<EventStore, "lastPosition">;
-  // How many settlings the stream's checkpoints count, as `settledCount` reads them.
-  readonly settled: () => Promise<number>;
+  // As `sealedForGood` reads them from the stream's checkpoints.
+  readonly sealed: () => Promise<Seals>;
 }
 
 export interface CreateProjectionSubscriberFunction {
@@ -348,17 +349,17 @@ export const projectionSubscriberName: ProjectionSubscriberNameFunction = (readM
 export const redactedFromMark: ProjectionSubscriberNameFunction = (readModel) =>
   `read-model:redacted-from:${readModel}`;
 
-// How many settlings the stream's checkpoints counted then: every value the backfill sealed for
-// good by then reads as sealed in it. A table without it counts as filled before any.
-export const settledFromMark: ProjectionSubscriberNameFunction = (readModel) =>
-  `read-model:settled-from:${readModel}`;
+// The rows under it hold the seals for good the stream's checkpoints held then: every value sealed
+// by them reads as sealed in it. A table without one of a type counts as filled before any.
+export const sealedFromPrefix: ProjectionSubscriberNameFunction = (readModel) =>
+  `read-model:sealed-from:${readModel}:`;
 
 // When a table started to fill.
 export interface FilledFrom {
   // As `redactedFromMark` keeps it.
   readonly position: number;
-  // As `settledFromMark` keeps it.
-  readonly settled: number;
+  // As `sealedFromPrefix` keeps them.
+  readonly sealed: Seals;
 }
 
 /**
@@ -375,7 +376,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
   budget,
   marked,
   stream,
-  settled,
+  sealed,
 }) => {
   const name = projectionSubscriberName(readModel.name);
   const { storage, layout } = readModel;
@@ -421,7 +422,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
         if (filledFrom !== null) {
           const { checkpointStore } = transaction;
           await checkpointStore.set(redactedFromMark(readModel.name), filledFrom.position);
-          await checkpointStore.set(settledFromMark(readModel.name), filledFrom.settled);
+          await setSeals(checkpointStore, sealedFromPrefix(readModel.name), filledFrom.sealed);
         }
         return projectBatch({
           readModel,
@@ -461,7 +462,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
         ...args,
         read: async (afterPosition) => {
           if (afterPosition === 0) {
-            startedAt = { position: await stream.lastPosition(), settled: await settled() };
+            startedAt = { position: await stream.lastPosition(), sealed: await sealed() };
           }
           return args.read(afterPosition);
         },

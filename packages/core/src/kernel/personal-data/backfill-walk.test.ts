@@ -327,9 +327,11 @@ describe("the backfill's walk", () => {
         .filter(({ subscriber }) => subscriber.startsWith("read-models:"))
         .map(({ subscriber, position }) => [subscriber, position]),
     );
+    const mark = settled["read-models:last-settled"];
+    expect(mark).toBeGreaterThan(0);
     expect(settled).toEqual({
-      "read-models:scrubs-settled": 1,
-      "read-models:sealed-for-good:customer.CustomerRegistered": 1,
+      "read-models:last-settled": mark,
+      "read-models:sealed-for-good:customer.CustomerRegistered": mark,
     });
     expect(await backfill.sweep(START)).toBe(2);
     expect(await backfill.sweep(START)).toBe(0);

@@ -40,7 +40,7 @@ import {
   type ReadModelsRuntime,
 } from "./read-model/build-read-models.ts";
 import { openReadModelSealing } from "./read-model/sealing.ts";
-import { settledCount } from "./read-model/settled-scrubs.ts";
+import { sealedForGood } from "./read-model/settled-scrubs.ts";
 import { buildRecipients, currentPort, NO_RECIPIENTS } from "./recipients/build.ts";
 import { createRecipientNotices } from "./recipients/notices.ts";
 import {
@@ -278,7 +278,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
             // The harness does not watch a read model's database for a restore.
             marked: false,
             stream: storage.eventStore,
-            settled: () => settledCount(storage.checkpointStore),
+            sealed: () => sealedForGood(storage.checkpointStore),
           }),
         ),
         ...restrictedPersonsHosts({
