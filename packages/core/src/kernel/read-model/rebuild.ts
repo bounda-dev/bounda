@@ -163,7 +163,7 @@ export const rebuildProgressOf: RebuildProgressOfFunction = (subscriber) =>
     ? subscriber.slice(REBUILD_PREFIX.length, subscriber.lastIndexOf(":"))
     : null;
 
-// How many batches of `dispatcher.batchSize` events a slice of a rebuild the worker runs after a
+// How many batches of `dispatcher.batchSize` events a slice of a rebuild the worker runs for a
 // redaction projects: enough to make each slice's setup worth it, few enough to end well within
 // the claim the worker holds on the redaction's entry.
 export const REDACTION_REBUILD_BATCHES = 10;

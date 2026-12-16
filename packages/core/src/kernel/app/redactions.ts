@@ -125,13 +125,17 @@ export const createRedactions: CreateRedactionsFunction = ({
             checkpoints.find((checkpoint) => checkpoint.subscriber === subscriber)?.position ?? -1;
           // The live table hides the person's values once it projected the redaction.
           if (personal && at(projectionSubscriberName(name)) < position) return "waiting";
-          if (!derives) {
-            if (!rebuildsPassed({ checkpoints, name, position })) return "waiting";
+          if (
+            derives
+              ? at(redactedFromMark(name)) >= position
+              : rebuildsPassed({ checkpoints, name, position })
+          ) {
             continue;
           }
-          if (at(redactedFromMark(name)) >= position) continue;
-          // A rebuild under way that started before the redaction hides the person's values in
-          // its shadow as it projects it, and another one follows it.
+          // A slice takes over a rebuild under way, which nothing may ever run again once paused or
+          // left by a process that died, and goes on from where it stood under the same code. One
+          // that started before a redaction of a type the read model projects hides the person's
+          // values in its shadow as it projects it, and another one follows it.
           try {
             await rebuild(name, {
               maxEvents: config.runtime.dispatcher.batchSize * REDACTION_REBUILD_BATCHES,

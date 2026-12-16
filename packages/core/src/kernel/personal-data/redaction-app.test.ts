@@ -926,10 +926,8 @@ describe.each(adapters)("redact, %s", (_, adapterOf) => {
     ]);
   }, 30_000);
 
-  it("keeps what a rebuild under way has to write over until it has projected the redaction", async () => {
-    const { app, clock, commands, queries, registered, holding, scheduled } = await setUp(
-      adapterOf(),
-    );
+  it("takes over a rebuild under way, which writes over what it copied before the old values go", async () => {
+    const { app, commands, queries, registered, holding, scheduled } = await setUp(adapterOf());
     await registered("ana", "ana@old.example");
     await commands.addNote?.({ customerId: "ana", noteId: "n-1", text: "write ana@old.example" });
     await commands.addNote?.({ customerId: "ana", noteId: "n-2", text: "call ana@old.example" });
@@ -940,16 +938,11 @@ describe.each(adapters)("redact, %s", (_, adapterOf) => {
     });
     await app.redact("ana", { events: await holding("ana", "ana@old.example") });
     await app.runUntilIdle();
-    const kept = () =>
-      scheduled().then((rows) =>
-        rows.filter((row) => JSON.stringify(row).includes("RedactionScrub")),
-      );
-    expect(await kept()).toHaveLength(1);
-    expect(await app.rebuildReadModel("notes")).toMatchObject({ done: true });
-    // The worker looks again a while after the rounds it waited.
-    clock.advance(60_000);
-    await app.runUntilIdle();
-    expect(await kept()).toEqual([]);
+    expect(
+      (await scheduled()).filter((row) => JSON.stringify(row).includes("RedactionScrub")),
+    ).toEqual([]);
+    // The worker finished it: the table in place is the shadow that copied the notes.
+    expect(await app.pendingRebuilds()).toEqual([]);
     expect(await queries.notesOf?.({ customerId: "ana" })).toEqual([
       { noteId: "n-1", customerId: "ana", text: null },
       { noteId: "n-2", customerId: "ana", text: null },
