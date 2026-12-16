@@ -1607,12 +1607,14 @@ events as the worker's, and until the rebuild is done is refused with
 error, and with `TENANT_FROZEN` on a frozen tenant, which takes no writes; the worker rebuilds them
 a few batches a pass, and a read of the other read models is served meanwhile. The entry is part of
 the database, so a crash or a restart only pauses it. A rebuild under way that has not projected the
-redaction, run by hand, paused with `maxEvents` or left by a process that died, is taken over by the
-worker: one its code can go on with, a slice a pass from
+redaction is left to whoever runs it while it writes a batch at least once a lease, by hand or as
+another release's slices; one that wrote nothing for that long, paused with `maxEvents` or left by a
+process that died, is taken over by the worker: one its code can go on with, a slice a pass from
 [where it stood](/guides/deployment/#rebuilding-a-read-model) until it has; any other, left by other
-code or before it projected anything, is dropped, and the next rebuild starts afresh. A read model that fails keeps the entry, and with it the old values, until it projects
-the redaction, and a rebuild that fails is tried again a poll later: the lag in `getLag` and
-`bounda status`, and the worker's log, show both.
+code or before it projected anything, is dropped, and the next rebuild starts afresh. A read model
+that fails keeps the entry, and with it the old values, until it projects the redaction, and a
+rebuild that fails is tried again a poll later: the lag in `getLag` and `bounda status`, and the
+worker's log, show both.
 
 A person who [contested the accuracy](#restricting-processing) of their data is usually restricted
 while it is checked: `redact` is allowed then, as `forget` and the export are, and the command that

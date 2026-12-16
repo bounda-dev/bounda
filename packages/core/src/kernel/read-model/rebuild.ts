@@ -204,6 +204,20 @@ export const rebuildsPassed: RebuildsPassedFunction = ({ checkpoints, name, posi
       !checkpoint.subscriber.startsWith(progressPrefix(name)) || checkpoint.position >= position,
   );
 
+export interface RebuildProgressFunction {
+  (checkpoints: readonly Checkpoint[], name: string): string;
+}
+
+// The progress of every rebuild of the read model under way, as one value that changes as they go
+// on: whenever one of them writes a batch, and when one ends.
+export const rebuildProgress: RebuildProgressFunction = (checkpoints, name) =>
+  JSON.stringify(
+    checkpoints
+      .filter(({ subscriber }) => subscriber.startsWith(progressPrefix(name)))
+      .map(({ subscriber, position }) => [subscriber, position])
+      .sort(),
+  );
+
 export interface ResetReadModelArgs {
   readonly readModel: Pick<ReadModelRuntime, "name" | "storage" | "layout">;
   /**
@@ -370,8 +384,7 @@ interface RebuildReadModelWithOptions extends Omit<RebuildReadModelArgs, "env" |
    */
   readonly storage?: Storage;
   // Go on only with a shadow this code left that projected something: any other rebuild under way
-  // is dropped instead, as the worker does with one a redaction waits for, so two codes never take
-  // it over from each other starting afresh.
+  // is dropped instead, as the worker does with one a redaction waits for.
   readonly resumeOnly?: boolean;
 }
 
@@ -524,11 +537,17 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       progress,
     });
     if (resumeOnly && !rebuild.resumed) {
-      await rebuild.transact(async ({ checkpointStore }) => {
-        for (const { subscriber } of await checkpointStore.list()) {
-          if (subscriber.startsWith(progressPrefix(name))) await checkpointStore.remove(subscriber);
-        }
-      });
+      try {
+        await rebuild.transact(async ({ checkpointStore }) => {
+          for (const { subscriber } of await checkpointStore.list()) {
+            if (subscriber.startsWith(progressPrefix(name)))
+              await checkpointStore.remove(subscriber);
+          }
+        });
+      } catch (error) {
+        await rebuild.abort().catch(() => undefined);
+        throw error;
+      }
       await rebuild.abort();
       logger.info("read model rebuild dropped", { readModel: name, ...actedBy(actor) });
       return { events: 0, position: 0, done: false };
