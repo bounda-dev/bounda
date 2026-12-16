@@ -95,12 +95,21 @@ review_case() {
     "Bash(cat *)" "Bash(head *)" "Bash(tail *)" "Bash(ls *)" "Bash(wc *)" "Bash(grep *)" "Bash(rg *)" \
     --disallowedTools Edit Write NotebookEdit --no-session-persistence --max-budget-usd 25) \
     >"$out/review.jsonl"
-  jq -s '[.[] | select(.type == "assistant") | .message.content[]
-          | select(.type == "tool_use" and .name == "ReportFindings") | .input.findings] | last // []' \
-    "$out/review.jsonl" >"$out/findings.json"
+  rm -f "$out/score.json"
+  if ! jq -se '[.[] | select(.type == "assistant") | .message.content[]
+          | select(.type == "tool_use" and .name == "ReportFindings") | .input.findings] | last' \
+    "$out/review.jsonl" >"$out/findings.json"; then
+    echo "$name: the review reported nothing; see $out/review.jsonl" >&2
+    return 1
+  fi
 
   if [ "$buggy" = 1 ]; then
     grade "$(case_block "$name")" "$(cat "$out/findings.json")" >"$out/grade.json"
+    if ! jq -e --argjson n "$(case_block "$name" | grep -c '^      - file:')" \
+      '.expected | length == $n' "$out/grade.json" >/dev/null; then
+      echo "$name: the grading failed; see $out/grade.json" >&2
+      return 1
+    fi
   fi
   jq -n --arg name "$name" --arg split "$split" --argjson buggy "$buggy" \
     --slurpfile f "$out/findings.json" --slurpfile r <(jq -c 'select(.type == "result")' "$out/review.jsonl") \
