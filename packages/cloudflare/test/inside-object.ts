@@ -1,4 +1,4 @@
-import { runInDurableObject } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 
 const isPort = (value: unknown): value is object =>
   typeof value === "object" &&
@@ -14,7 +14,9 @@ const SYNCHRONOUS: ReadonlySet<PropertyKey> = new Set(["condition", "forgotten"]
  * Wraps what an adapter hands out inside a Durable Object so that code outside it can use it: a
  * Durable Object's storage only answers calls made from the object's own context, so every method
  * call runs there through `runInDurableObject`, and every port it returns is wrapped the same way.
- * Rows and other plain values pass through untouched.
+ * Rows and other plain values pass through untouched. The stub is got again in the context of each
+ * call: one object's call into another, as a read model's transaction that reads the storage's
+ * checkpoints makes, cannot use a stub got outside it.
  */
 export const insideObject = <T>(stub: DurableObjectStub, value: T): T => {
   if (!isPort(value)) return value;
@@ -28,7 +30,9 @@ export const insideObject = <T>(stub: DurableObjectStub, value: T): T => {
       return async (...args: unknown[]) =>
         insideObject(
           stub,
-          await runInDurableObject(stub, () => Reflect.apply(member, target, args) as unknown),
+          await runInDurableObject(env.BARE.get(stub.id), () =>
+            Reflect.apply(member, target, args),
+          ),
         );
     },
   });

@@ -35,7 +35,7 @@ import {
   KeysMissingError,
   type SealingKeys,
 } from "../read-model/sealing-keys.ts";
-import { markedCompareAndSet, reachedOf } from "../read-model/stream-marks.ts";
+import { markedCompareAndSet } from "../read-model/stream-marks.ts";
 import { tableIndexer } from "../read-model/table-indexer.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
 import { asError } from "../shared/retry.ts";
@@ -402,9 +402,8 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
           keys: sealing.keys,
           events,
           redactions: sealing.redactions,
-          run: async (keys, redacted) => {
-            const furthest = reached === null ? 0 : await reached.get(reachedOf(name));
-            return storage.transact({
+          run: (keys, redacted) =>
+            storage.transact({
               subscriber: name,
               wait,
               work: (transaction) =>
@@ -413,7 +412,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
                   compareAndSet: reached
                     ? markedCompareAndSet({
                         checkpoints: transaction.checkpointStore,
-                        furthest,
+                        reached,
                         subscriber: name,
                         events,
                       })
@@ -423,8 +422,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
                   keys,
                   redacted,
                 }),
-            });
-          },
+            }),
         }),
       process: async (events, { transaction, keys, redacted }) => {
         // The checkpoint stands at the start: the batch is the first the table holds.

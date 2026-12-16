@@ -55,10 +55,9 @@ export const eventMark: EventMarkFunction = (id) => {
 export interface MarkedCompareAndSetArgs {
   readonly checkpoints: CheckpointStore;
   /**
-   * The furthest the subscriber was seen to reach, read before the transaction: no store but its
-   * own is waited on inside it.
+   * The storage's checkpoints, where the furthest the subscriber was seen to reach is kept.
    */
-  readonly furthest: number;
+  readonly reached: Pick<CheckpointStore, "get">;
   readonly subscriber: string;
   /**
    * The batch whose last event the checkpoint moves to.
@@ -76,12 +75,14 @@ export interface MarkedCompareAndSetFunction {
  * reach.
  */
 export const markedCompareAndSet: MarkedCompareAndSetFunction =
-  ({ checkpoints, furthest, subscriber, events }) =>
+  ({ checkpoints, reached, subscriber, events }) =>
   async (expected, position) => {
     if (!(await checkpoints.compareAndSet(subscriber, expected, position))) return false;
     const event = events.find((candidate) => candidate.position === position);
     if (event !== undefined) await checkpoints.set(streamMarkOf(subscriber), eventMark(event.id));
-    if (expected < furthest) {
+    // Read here, once the checkpoint is found where the batch started: read before the transaction,
+    // it may predate a raise past a copy put back at that very checkpoint since.
+    if (expected < (await reached.get(reachedOf(subscriber)))) {
       await checkpoints.set(behindMarkOf(subscriber), freshMark());
     }
     return true;
