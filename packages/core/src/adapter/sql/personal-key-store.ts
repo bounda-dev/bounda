@@ -141,7 +141,7 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
     list: async (person) =>
       (
         await db.all(
-          `SELECT ${HELD} FROM ${table} WHERE "person" = ${p(1)} ORDER BY "fingerprint"`,
+          `SELECT ${HELD} FROM ${table} WHERE "person" = ${p(1)} ORDER BY "fingerprint"${byCode}`,
           [person],
         )
       ).map(heldOf),
@@ -151,7 +151,7 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
       for (let start = 0; start < distinct.length; start += PERSONS_PER_STATEMENT) {
         const chunk = distinct.slice(start, start + PERSONS_PER_STATEMENT);
         const rows = await db.all(
-          `SELECT "person", ${HELD} FROM ${table} WHERE "person" IN (${chunk.map((_, index) => p(index + 1)).join(", ")}) ORDER BY "person", "fingerprint"`,
+          `SELECT "person", ${HELD} FROM ${table} WHERE "person" IN (${chunk.map((_, index) => p(index + 1)).join(", ")}) ORDER BY "person"${byCode}, "fingerprint"${byCode}`,
           chunk,
         );
         for (const row of rows) {
@@ -159,7 +159,7 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
           listed.set(person, [...(listed.get(person) ?? []), heldOf(row)]);
         }
         const old = await db.all(
-          `SELECT "s"."person", ${SUPERSEDED} FROM ${superseded} AS "s" JOIN ${table} AS "k" ON "k"."person" = "s"."person" AND "k"."fingerprint" = "s"."successor" WHERE "s"."person" IN (${chunk.map((_, index) => p(index + 1)).join(", ")}) AND "s"."key" IS NOT NULL ORDER BY "s"."person", "s"."fingerprint"`,
+          `SELECT "s"."person", ${SUPERSEDED} FROM ${superseded} AS "s" JOIN ${table} AS "k" ON "k"."person" = "s"."person" AND "k"."fingerprint" = "s"."successor" WHERE "s"."person" IN (${chunk.map((_, index) => p(index + 1)).join(", ")}) AND "s"."key" IS NOT NULL ORDER BY "s"."person"${byCode}, "s"."fingerprint"${byCode}`,
           chunk,
         );
         for (const row of old) {
@@ -201,9 +201,12 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
         )
       ).map(({ kid }) => (kid === null ? null : String(kid))),
     categories: async () =>
-      (await db.all(`SELECT DISTINCT "category" FROM ${table} ORDER BY "category"`, [])).map(
-        ({ category }) => String(category),
-      ),
+      (
+        await db.all(
+          `SELECT "category" FROM ${table} GROUP BY "category" ORDER BY "category"${byCode}`,
+          [],
+        )
+      ).map(({ category }) => String(category)),
     recordCategories: async (named) => {
       for (const category of [...new Set(named)].sort(codePointOrder)) {
         await db.run(
@@ -261,7 +264,7 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
       }
       values.push(limit);
       const rows = await db.all(
-        `SELECT ${DUE} FROM ${table} WHERE ${conditions.join(" AND ")} ORDER BY "last_active_at", "person", "fingerprint" LIMIT ${p(values.length)}`,
+        `SELECT ${DUE} FROM ${table} WHERE ${conditions.join(" AND ")} ORDER BY "last_active_at", "person"${byCode}, "fingerprint"${byCode} LIMIT ${p(values.length)}`,
         values,
       );
       return rows.map(dueOf);
@@ -293,7 +296,7 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
       }
       values.push(limit);
       const rows = await db.all(
-        `SELECT ${DUE} FROM ${table} WHERE ${conditions.join(" AND ")} ORDER BY "retained_since", "person", "fingerprint" LIMIT ${p(values.length)}`,
+        `SELECT ${DUE} FROM ${table} WHERE ${conditions.join(" AND ")} ORDER BY "retained_since", "person"${byCode}, "fingerprint"${byCode} LIMIT ${p(values.length)}`,
         values,
       );
       return rows.map(dueOf);
@@ -322,7 +325,7 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
       }
       values.push(limit);
       const rows = await db.all(
-        `SELECT "person", "category", "key", "fingerprint", "kid", "held_until", "attempts" FROM ${table} WHERE ${conditions.join(" AND ")} ORDER BY "person", "fingerprint" LIMIT ${p(values.length)}`,
+        `SELECT "person", "category", "key", "fingerprint", "kid", "held_until", "attempts" FROM ${table} WHERE ${conditions.join(" AND ")} ORDER BY "person"${byCode}, "fingerprint"${byCode} LIMIT ${p(values.length)}`,
         values,
       );
       return rows.map((row) => ({
@@ -403,7 +406,7 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
         ? []
         : (
             await db.all(
-              `SELECT "fingerprint" FROM ${superseded} WHERE "person" = ${p(1)} AND "successor" IN (${fingerprints.map((_, index) => p(index + 2)).join(", ")}) ORDER BY "fingerprint"`,
+              `SELECT "fingerprint" FROM ${superseded} WHERE "person" = ${p(1)} AND "successor" IN (${fingerprints.map((_, index) => p(index + 2)).join(", ")}) ORDER BY "fingerprint"${byCode}`,
               [person, ...fingerprints],
             )
           ).map(({ fingerprint }) => String(fingerprint)),
