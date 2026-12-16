@@ -641,10 +641,13 @@ describe("forgetTenant", () => {
       .as("dpo-1")
       .forgetTenant("default", { despiteLegalObligations: true });
     expect(settled).toBe(1);
-    await app.forgetTenant("default");
-    expect(recording.entries.filter(({ message }) => message === "tenant forgotten")).toEqual([
+    const logged = () => recording.entries.filter(({ message }) => message === "tenant forgotten");
+    const forgotten = [
       { level: "warn", message: "tenant forgotten", fields: { tenant: "default", eventId } },
-    ]);
+    ];
+    expect(logged()).toEqual(forgotten);
+    await app.forgetTenant("default");
+    expect(logged()).toEqual(forgotten);
     const stored = await (await adapter.createStorage()).eventStore.readAll({
       afterPosition: 0,
       limit: 100,
