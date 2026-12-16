@@ -99,27 +99,51 @@ const held = (kept: KeptPersonalKey): HeldPersonalKey => ({
   lastActiveAt: kept.lastActiveAt,
 });
 
+// Found under the fingerprint read, so only its text can have changed since.
 const isHeldBy = (
   kept: KeptPersonalKey | undefined,
   from: StoredPersonalKey,
-): kept is KeptPersonalKey => kept?.key === from.key && kept.fingerprint === from.fingerprint;
+): kept is KeptPersonalKey => kept?.key === from.key;
 
 // Entries are named as `keyedPersonId` names a person under a key.
 const idOf = (person: string, fingerprint: string): string =>
   keyedPersonId({ person, fingerprint });
 
-const dueKeyOf = (kept: KeptPersonalKey): DueKey => ({
+interface ActiveKey extends KeptPersonalKey {
+  readonly lastActiveAt: string;
+}
+
+interface RetainedKey extends ActiveKey {
+  readonly retainedSince: string;
+}
+
+const isActive = (kept: KeptPersonalKey): kept is ActiveKey => kept.lastActiveAt !== null;
+
+// `retain` keeps the last activity a forgetting found with the key, so a retained key has one.
+const isRetained = (kept: KeptPersonalKey): kept is RetainedKey => kept.retainedSince !== null;
+
+const dueKeyOf = (kept: ActiveKey): DueKey => ({
   person: kept.person,
   category: kept.category,
   fingerprint: kept.fingerprint,
-  lastActiveAt: kept.lastActiveAt ?? "",
+  lastActiveAt: kept.lastActiveAt,
   retainedSince: kept.retainedSince,
   hold: kept.dueHold,
 });
 
-// Persons, then fingerprints, are unique together, so no two compare equal.
-const byPerson = (a: KeptPersonalKey, b: KeptPersonalKey): number =>
-  a.person === b.person ? (a.fingerprint < b.fingerprint ? -1 : 1) : a.person < b.person ? -1 : 1;
+// As `<` orders text. Each order below compares through it, so it meets equal texts too.
+const precedes = (a: string, b: string): boolean => a < b;
+
+const sortedBy =
+  <Item>(first: (a: Item, b: Item) => boolean) =>
+  (a: Item, b: Item): number =>
+    first(a, b) ? -1 : 1;
+
+// Persons, then fingerprints, are unique together.
+const personFirst = (a: KeptPersonalKey, b: KeptPersonalKey): boolean =>
+  precedes(a.person, b.person) || (a.person === b.person && precedes(a.fingerprint, b.fingerprint));
+
+const byPerson = sortedBy(personFirst);
 
 export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
   restricted,
@@ -133,20 +157,22 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
     [...superseded.values()].filter(
       (old) => old.person === person && old.successor === fingerprint,
     );
-  // A superseded key not destroyed yet, as `find` hands it out, read with the key in its place.
-  const supersededHeldOf = (old: KeptSupersededKey): HeldPersonalKey | null => {
-    const successor = keys.get(idOf(old.person, old.successor));
-    if (old.key === null || successor === undefined) return null;
-    return {
-      ...held(successor),
-      key: { key: old.key, fingerprint: old.fingerprint, kid: old.kid },
-      successor: successor.fingerprint,
-    };
-  };
+  // The superseded keys not destroyed yet, as `find` hands them out: read with the key in their
+  // place.
   const supersededHeld = (person: string): HeldPersonalKey[] =>
-    [...superseded.values()]
-      .filter((old) => old.person === person)
-      .flatMap((old) => supersededHeldOf(old) ?? []);
+    of(person).flatMap((successor) =>
+      supersededBy(person, successor.fingerprint).flatMap(({ key, fingerprint, kid }) =>
+        key === null
+          ? []
+          : [
+              {
+                ...held(successor),
+                key: { key, fingerprint, kid },
+                successor: successor.fingerprint,
+              },
+            ],
+      ),
+    );
   const keyEntries = createStoreEntries(keys, (id: string) => id);
   const supersededEntries = createStoreEntries(superseded, (id: string) => id);
   const entriesOf = (id: string) =>
@@ -160,21 +186,19 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
   const update = (kept: KeptPersonalKey, change: Partial<KeptPersonalKey>): void => {
     keys.set(idOf(kept.person, kept.fingerprint), { ...kept, ...change });
   };
-  const due = (category: string, releasedBy: Date | undefined): KeptPersonalKey[] =>
-    [...keys.values()].filter(
-      (kept) =>
-        kept.category === category &&
-        kept.lastActiveAt !== null &&
-        !restricted(kept.person, kept.category) &&
-        isReleasedBy(kept.dueHold, releasedBy),
-    );
-  const retainedOutside = (except: readonly string[]): KeptPersonalKey[] =>
-    [...keys.values()].filter(
-      (kept) =>
-        kept.retainedSince !== null &&
-        !except.includes(kept.category) &&
-        !restricted(kept.person, kept.category),
-    );
+  const due = (category: string, releasedBy: Date | undefined): ActiveKey[] =>
+    [...keys.values()]
+      .filter(isActive)
+      .filter(
+        (kept) =>
+          kept.category === category &&
+          !restricted(kept.person, kept.category) &&
+          isReleasedBy(kept.dueHold, releasedBy),
+      );
+  const retainedOutside = (except: readonly string[]): RetainedKey[] =>
+    [...keys.values()]
+      .filter(isRetained)
+      .filter((kept) => !except.includes(kept.category) && !restricted(kept.person, kept.category));
   return {
     holds: ({ person, fingerprint }) =>
       fingerprint === null || keys.get(idOf(person, fingerprint))?.retainedSince === null,
@@ -191,8 +215,7 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
       find: async (person, fingerprint) => {
         const kept = keys.get(idOf(person, fingerprint));
         if (kept !== undefined) return held(kept);
-        const old = superseded.get(idOf(person, fingerprint));
-        return old === undefined ? null : supersededHeldOf(old);
+        return supersededHeld(person).find(({ key }) => key.fingerprint === fingerprint) ?? null;
       },
       list: async (person) => of(person).sort(byPerson).map(held),
       listMany: async (persons) =>
@@ -233,9 +256,7 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
         ]),
       ],
       categories: async () =>
-        [...new Set([...keys.values()].map(({ category }) => category))].sort((a, b) =>
-          a < b ? -1 : a > b ? 1 : 0,
-        ),
+        [...new Set([...keys.values()].map(({ category }) => category))].sort(),
       recordedCategories: async () => [...recorded.keys()].sort(),
       recordCategories: async (named) => {
         for (const category of named) recorded.set(category, (recorded.get(category) ?? 0) + 1);
@@ -260,21 +281,24 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
       },
       touch: async (person, lastActiveAt) => {
         for (const kept of of(person)) {
-          if (kept.retainedSince !== null) continue;
-          if (kept.lastActiveAt !== null && kept.lastActiveAt >= lastActiveAt) continue;
-          update(kept, { lastActiveAt, dueHold: null });
+          if (
+            kept.retainedSince === null &&
+            (kept.lastActiveAt === null || kept.lastActiveAt < lastActiveAt)
+          ) {
+            update(kept, { lastActiveAt, dueHold: null });
+          }
         }
       },
       listDue: async ({ category, activeBefore, releasedBy, limit }) => {
         const before = activeBefore?.toISOString();
         return due(category, releasedBy)
-          .filter((kept) => before === undefined || (kept.lastActiveAt ?? "") <= before)
-          .sort((a, b) =>
-            a.lastActiveAt === b.lastActiveAt
-              ? byPerson(a, b)
-              : (a.lastActiveAt ?? "") < (b.lastActiveAt ?? "")
-                ? -1
-                : 1,
+          .filter((kept) => before === undefined || kept.lastActiveAt <= before)
+          .sort(
+            sortedBy(
+              (a, b) =>
+                precedes(a.lastActiveAt, b.lastActiveAt) ||
+                (a.lastActiveAt === b.lastActiveAt && personFirst(a, b)),
+            ),
           )
           .slice(0, limit)
           .map(dueKeyOf);
@@ -291,12 +315,12 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
       listRetained: async ({ except, releasedBy, limit }) =>
         retainedOutside(except)
           .filter((kept) => isReleasedBy(kept.dueHold, releasedBy))
-          .sort((a, b) =>
-            a.retainedSince === b.retainedSince
-              ? byPerson(a, b)
-              : (a.retainedSince ?? "") < (b.retainedSince ?? "")
-                ? -1
-                : 1,
+          .sort(
+            sortedBy(
+              (a, b) =>
+                precedes(a.retainedSince, b.retainedSince) ||
+                (a.retainedSince === b.retainedSince && personFirst(a, b)),
+            ),
           )
           .slice(0, limit)
           .map(dueKeyOf),
@@ -382,7 +406,7 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
       countDue: async ({ category, activeBefore }) => {
         const before = activeBefore?.toISOString();
         return due(category, undefined).filter(
-          (kept) => before === undefined || (kept.lastActiveAt ?? "") <= before,
+          (kept) => before === undefined || kept.lastActiveAt <= before,
         ).length;
       },
       countRetained: async ({ except }) => retainedOutside(except).length,

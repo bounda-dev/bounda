@@ -690,9 +690,10 @@ describe("applying a forget ledger's entries again by hand", () => {
         outcome: "inapplicable",
       })),
     );
-    // Nothing that does not apply is recorded in the ledger.
+    // Nothing that does not apply is recorded in the ledger, nor a record of its application.
     const recorded = (await (await ledgerOf(ledger)).read({ limit: 100 })).map(
-      ({ eventId, personId, disclosure }) => (disclosure === undefined ? eventId : personId),
+      ({ eventId, personId, disclosure, appliedAgain }) =>
+        disclosure === undefined ? (appliedAgain?.eventId ?? eventId) : personId,
     );
     expect(recorded).not.toContain("e-nobody");
     expect(recorded).not.toContain("e-earlier");
