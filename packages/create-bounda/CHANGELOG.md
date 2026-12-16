@@ -1,5 +1,11 @@
 # create-bounda
 
+## 0.7.0
+
+### Patch Changes
+
+- 662e175: React Router projects get `@types/react-dom` at its own version instead of the one of `@types/react`, which the registry may not carry.
+
 ## 0.6.1
 
 No changes in this release.

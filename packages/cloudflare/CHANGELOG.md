@@ -1,5 +1,34 @@
 # @bounda-dev/cloudflare
 
+## 0.7.0
+
+### Patch Changes
+
+- Updated dependencies [d64f990]
+- Updated dependencies [ebf175e]
+- Updated dependencies [4787c0b]
+- Updated dependencies [5de0436]
+- Updated dependencies [0b3fd5f]
+- Updated dependencies [62dcf39]
+- Updated dependencies [86be267]
+- Updated dependencies [b9dab19]
+- Updated dependencies [63cd365]
+- Updated dependencies [39a1cb3]
+- Updated dependencies [2561663]
+- Updated dependencies [8ef4f85]
+- Updated dependencies [bf8ee04]
+- Updated dependencies [fc00851]
+- Updated dependencies [540f7ce]
+- Updated dependencies [ec4e78a]
+- Updated dependencies [be343b1]
+- Updated dependencies [aa32b27]
+- Updated dependencies [32b015b]
+- Updated dependencies [d7edb58]
+- Updated dependencies [df6d95d]
+- Updated dependencies [bb7c36c]
+- Updated dependencies [b981e09]
+  - @bounda-dev/core@0.7.0
+
 ## 0.6.1
 
 ### Patch Changes
