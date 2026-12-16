@@ -178,8 +178,10 @@ describe("createSubscriberFailures", () => {
     ).rejects.toThrow("subscriberFailures.get names a basis restricted data is not read on");
   });
 
+  // The check is taken before the failures are read, which it holds them to.
   it("records a read it refuses once read as failed, and hands nothing out", async () => {
     const storage = await memory().createStorage();
+    const steps: string[] = [];
     await storage.subscriberFailures.record({
       subscriber: "projection:x",
       position: 1,
@@ -195,7 +197,17 @@ describe("createSubscriberFailures", () => {
       underCurrentName: async (failure) => failure,
       storedName: (subscriber) => subscriber,
       tracer,
-      store: storage.subscriberFailures,
+      store: {
+        ...storage.subscriberFailures,
+        list: () => {
+          steps.push("read");
+          return storage.subscriberFailures.list();
+        },
+        get: (subscriber) => {
+          steps.push("read");
+          return storage.subscriberFailures.get(subscriber);
+        },
+      },
       keys: testWrapping().over(storage.personalKeys),
       persons: storage.persons,
       actor: undefined,
@@ -204,7 +216,11 @@ describe("createSubscriberFailures", () => {
       },
       errorText: "omit",
       vouch: async () => {
-        throw new Error("restored");
+        steps.push("vouched");
+        return async () => {
+          steps.push("checked");
+          throw new Error("restored");
+        };
       },
     });
     await expect(failures.list()).rejects.toThrow("restored");
@@ -213,5 +229,6 @@ describe("createSubscriberFailures", () => {
       ["subscriberFailures.list", "failed"],
       ["subscriberFailures.get", "failed"],
     ]);
+    expect(steps).toEqual(["vouched", "read", "checked", "vouched", "read", "checked"]);
   });
 });

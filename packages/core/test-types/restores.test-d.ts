@@ -37,11 +37,11 @@ describe("restoring a copy in place", () => {
 });
 
 describe("what a read refuses after a restore", () => {
-  it("names the read model that is not back where it stood, and whether a restore, a redaction or a seal left it", () => {
+  it("names the read model that is not back where it stood, and whether a restore, a redaction or a seal left it, or another table took its place while it was read", () => {
     expectTypeOf<ReadModelRestoringError>().toExtend<BoundaError>();
     expectTypeOf<ReadModelRestoringError["readModel"]>().toEqualTypeOf<string>();
     expectTypeOf<ConstructorParameters<typeof ReadModelRestoringError>>().toEqualTypeOf<
-      [readModel: string, reason?: "restored" | "redacted" | "sealed" | undefined]
+      [readModel: string, reason?: "restored" | "redacted" | "sealed" | "replaced" | undefined]
     >();
   });
 

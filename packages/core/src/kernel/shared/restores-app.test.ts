@@ -36,6 +36,26 @@ import { GENERATION_INTERVAL_MS, RESTORE_DECLARING, RESTORES_FOUND } from "./res
 
 const START = new Date("2026-04-01T00:00:00.000Z");
 
+// What the `held` query waits for once it read, while a test holds it.
+let holding: { readonly reached: () => void; readonly released: Promise<void> } | null = null;
+
+const hold = (): { readonly reached: Promise<void>; readonly release: () => void } => {
+  let reached = (): void => {};
+  let release = (): void => {};
+  holding = {
+    reached: () => reached(),
+    released: new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  };
+  return {
+    reached: new Promise<void>((resolve) => {
+      reached = resolve;
+    }),
+    release: () => release(),
+  };
+};
+
 const registry = stamped({
   aggregates: {
     customer: {
@@ -364,7 +384,22 @@ describe("a restore the passes find under the running app", () => {
             },
           },
         },
-        queries: {},
+        queries: {
+          held: {
+            handler: async ({
+              table,
+            }: {
+              table: Table<{ customerId: string; email: string | null }>;
+            }) => {
+              const rows = await table.findMany({});
+              const held = holding;
+              holding = null;
+              held?.reached();
+              await held?.released;
+              return rows;
+            },
+          },
+        },
       },
     },
   } as unknown as Registry);
@@ -438,6 +473,55 @@ describe("a restore the passes find under the running app", () => {
     restore(db, copy);
     await app.runUntilIdle({ maxPasses: 1 });
     expect(await failing()).toMatchObject({ eventType: "PersonalDataForgotten", attempts: 1 });
+  });
+
+  const held = (app: BoundaApp<Registry>): Promise<unknown> =>
+    (app.queries as unknown as Record<string, () => Promise<unknown>>).held?.() ??
+    Promise.resolve(undefined);
+
+  // The copy holds c-1's email, which reconciling it forgets again: a read under way then read
+  // it before.
+  it.each<[string, (app: BoundaApp<Registry>) => Promise<unknown>]>([
+    ["a pass of the worker", (app) => app.runUntilIdle()],
+    [
+      "another read",
+      async (app) => {
+        await expect(app.exportPersonalData("nobody")).rejects.toMatchObject({
+          code: "RESTORE_UNRECONCILED",
+        });
+        expect((await app.exportPersonalData("nobody")).events).toEqual([]);
+      },
+    ],
+  ])("refuses a read under way while %s found and reconciled it", async (_, settle) => {
+    const { app } = await restoredUnder();
+
+    const { reached, release } = hold();
+    const served = held(app).catch((error: unknown) => error);
+    await reached;
+    await settle(app);
+    release();
+
+    expect(await served).toMatchObject({ code: "RESTORE_UNRECONCILED" });
+    expect(await held(app)).toEqual([]);
+  });
+
+  it("refuses a read that started while the ledger could not be read, though another read reconciled it before it answered", async () => {
+    const { app } = await restoredUnder();
+    state.ledgerDown = true;
+    await app.runUntilIdle();
+
+    const { reached, release } = hold();
+    const served = held(app).catch((error: unknown) => error);
+    await reached;
+    state.ledgerDown = false;
+    await expect(app.exportPersonalData("nobody")).rejects.toMatchObject({
+      code: "RESTORE_UNRECONCILED",
+    });
+    expect((await app.exportPersonalData("nobody")).events).toEqual([]);
+    release();
+
+    expect(await served).toMatchObject({ code: "RESTORE_UNRECONCILED" });
+    expect(await held(app)).toEqual([]);
   });
 
   it("is not settled by a pass while a read model has not delivered what reconciling it committed", async () => {

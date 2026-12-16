@@ -354,6 +354,12 @@ export const redactedFromMark: ProjectionSubscriberNameFunction = (readModel) =>
 export const sealedFromPrefix: ProjectionSubscriberNameFunction = (readModel) =>
   `read-model:sealed-from:${readModel}:`;
 
+// Drawn afresh each time a table takes the read model's place, a rebuild's or one emptied to be
+// projected again, and kept by the projection that fills it: a read that started on another table
+// may have read one gone since, as a copy from before a seal.
+export const tableMark: ProjectionSubscriberNameFunction = (readModel) =>
+  `read-model:table:${readModel}`;
+
 // When a table started to fill.
 export interface FilledFrom {
   // As `redactedFromMark` keeps it.

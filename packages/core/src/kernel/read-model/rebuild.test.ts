@@ -23,7 +23,7 @@ import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { masterKey } from "../personal-data/master-key.ts";
 import { defineTenantKeyStore } from "../personal-data/tenant-key-source.ts";
-import { redactedFromMark, sealedFromPrefix } from "../projection/runner.ts";
+import { redactedFromMark, sealedFromPrefix, tableMark } from "../projection/runner.ts";
 import {
   createRecordingLogger,
   orderAggregateEntry,
@@ -156,12 +156,14 @@ describe("rebuild marks", () => {
       rebuiltMark("orders"),
       redactedFromMark("orders"),
       sealedFromPrefix("orders"),
+      tableMark("orders"),
     ]).toEqual([
       "read-model:rebuild-started:orders",
       "read-model:rebuild-sealed:orders:",
       "read-model:rebuilt:orders",
       "read-model:redacted-from:orders",
       "read-model:sealed-from:orders:",
+      "read-model:table:orders",
     ]);
   });
 });
@@ -974,6 +976,9 @@ describe("rebuildReadModel", () => {
     await app.commands.placeOrder({ orderId: "o-2", total: 20 });
     await app.runUntilIdle();
     expect(await storage.checkpointStore.get(redactedFromMark("orderSummary"))).toBe(99);
+    // Drawn afresh by each table put in place, and by no paused slice.
+    const marks = [await storage.checkpointStore.get(tableMark("orderSummary"))];
+    expect(marks).toEqual([0]);
 
     const sealedFrom = async (prefix: string) =>
       (await storage.checkpointStore.list()).filter(({ subscriber }) =>
@@ -982,6 +987,7 @@ describe("rebuildReadModel", () => {
     expect(await app.rebuildReadModel("orderSummary")).toMatchObject({ done: true });
     expect(await storage.checkpointStore.get(redactedFromMark("orderSummary"))).toBe(1);
     expect(await sealedFrom(sealedFromPrefix("orderSummary"))).toEqual([]);
+    marks.push(await storage.checkpointStore.get(tableMark("orderSummary")));
     // A seal the stream no longer holds, as the live table's from a copy of it.
     await storage.checkpointStore.set(`${sealedFromPrefix("orderSummary")}customer.AddressSet`, 7);
     await recordSealedForGood({
@@ -996,6 +1002,8 @@ describe("rebuildReadModel", () => {
       { subscriber: `${sealedFromPrefix("orderSummary")}customer.NameSet`, position: mark },
     ]);
     expect(await sealedFrom(startedSealedPrefix("orderSummary"))).toEqual([]);
+    marks.push(await storage.checkpointStore.get(tableMark("orderSummary")));
+    expect(new Set(marks).size).toBe(3);
     await app.stop();
   });
 
@@ -1114,6 +1122,7 @@ describe("rebuildReadModel", () => {
       `${startedSealedPrefix("orderSummary")}order.OrderPlaced`,
     ];
     for (const mark of marks) await storage.checkpointStore.set(mark, 1);
+    await storage.checkpointStore.set(tableMark("orderSummary"), 1);
     let release = (): void => undefined;
     const holding = new Promise<void>((started) => {
       void storage.transact({
@@ -1156,8 +1165,13 @@ describe("rebuildReadModel", () => {
     expect(await storage.checkpointStore.get(SUBSCRIBER)).toBe(0);
     const left = (await storage.checkpointStore.list()).map(({ subscriber }) => subscriber);
     for (const mark of marks) expect(left).not.toContain(mark);
+    // The table emptied takes the place of the one before, and keeps its mark as it fills.
+    const table = await storage.checkpointStore.get(tableMark("orderSummary"));
+    expect(table).not.toBe(0);
+    expect(table).not.toBe(1);
     await app.runUntilIdle();
     expect(await storage.table.findMany()).toEqual([{ orderId: "o-1", total: 10 }]);
+    expect(await storage.checkpointStore.get(tableMark("orderSummary"))).toBe(table);
     await app.stop();
   });
 

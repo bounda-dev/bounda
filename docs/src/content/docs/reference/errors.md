@@ -161,8 +161,11 @@ dead letter with `errorType: "retriable_exhausted"`.
   whose scrub settled while its code was not serving it, or for what the backfill sealed for good
   of persons forgotten before a [field was marked](/guides/personal-data/#marking-a-field-later),
   which one slice of the rebuild did not finish, or whose table went back to a copy filled before
-  such a seal, found once the read was done. Nothing read from it is handed out. Transient: the
-  same read succeeds once it caught up or was rebuilt.
+  such a seal, found once the read was done. Or, in an app with a forget ledger, of one whose
+  database of its own the instance found behind or emptied while it was read, or whose table
+  another took the place of meanwhile, a rebuild's or one emptied to be projected again, since the
+  read may have read one gone. Nothing read from it is handed out. Transient: the same read
+  succeeds once it caught up or was rebuilt.
 - **`STORAGE_SCHEMA_TOO_NEW`** (`StorageSchemaTooNewError`; a start's answer). Thrown by
   `createApp`, and so by `boot` and the CLI, and by `migrateTables` and `bounda migrate`, when a newer version of Bounda has
   [migrated the database's Bounda tables](/guides/deployment/#schema) past what this version
