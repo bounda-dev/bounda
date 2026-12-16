@@ -659,6 +659,8 @@ const RESTORING_MESSAGES = {
     `Read model "${readModel}" is rebuilt for a redaction whose scrub settled while this code was not serving it, and serves once the rebuild is done`,
   sealed: (readModel: string) =>
     `Read model "${readModel}" is rebuilt for personal data the backfill sealed for good, and serves once the rebuild is done`,
+  replaced: (readModel: string) =>
+    `Read model "${readModel}" had its table replaced while it was read, by a rebuild or a restore, and serves the next read`,
 };
 
 /**
@@ -668,13 +670,18 @@ const RESTORING_MESSAGES = {
  * of one rebuilt for a redaction whose scrub settled while its code was not serving it, which may
  * hold what the redaction took away until the rebuild is done; with `"sealed"`, of one rebuilt
  * since the personal data backfill sealed for good what a person forgotten before the field was
- * marked had in an event it projects, which it may hold in the clear until then. Nothing was read
- * from it. Transient: the same query succeeds once the read model has caught up or been rebuilt.
+ * marked had in an event it projects, which it may hold in the clear until then; with
+ * `"replaced"`, of one whose table another took the place of while it was read, a rebuild's or a
+ * restored copy's, so the read may have read one gone since. Nothing read from it is handed out.
+ * Transient: the same query succeeds once the read model has caught up or been rebuilt.
  */
 export class ReadModelRestoringError extends BoundaError {
   readonly readModel: string;
 
-  constructor(readModel: string, reason: "restored" | "redacted" | "sealed" = "restored") {
+  constructor(
+    readModel: string,
+    reason: "restored" | "redacted" | "sealed" | "replaced" = "restored",
+  ) {
     super("READ_MODEL_RESTORING", RESTORING_MESSAGES[reason](readModel));
     this.readModel = readModel;
   }

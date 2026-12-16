@@ -67,10 +67,10 @@ export interface CreateSubscriberFailuresArgs {
   readonly errorText: ErrorText;
   readonly tracer: TracerFunction;
   /**
-   * Throws to refuse what a read would hand out, once it read: the access log records the
-   * refusal as the read's outcome.
+   * Called before a read: resolves the check run once it read, which throws to refuse what it
+   * would hand out, and the access log records the refusal as the read's outcome.
    */
-  readonly vouch?: () => Promise<void>;
+  readonly vouch?: () => Promise<() => Promise<void>>;
 }
 
 export interface CreateSubscriberFailuresFunction {
@@ -154,13 +154,14 @@ export const createSubscriberFailures: CreateSubscriberFailuresFunction = ({
           error,
           restricted: restrictedRecord(asked, letThrough),
         });
-    const { includeRestricted, failures } = await checked(record([]), async () => ({
-      includeRestricted: checkIncludeRestricted("subscriberFailures.list", asked),
-      failures: await store.list(),
-    }));
+    const { includeRestricted, check, failures } = await checked(record([]), async () => {
+      const includeRestricted = checkIncludeRestricted("subscriberFailures.list", asked);
+      const check = await vouch?.();
+      return { includeRestricted, check, failures: await store.list() };
+    });
     return recorded(record(failures), async () => {
       const listed = await read(failures, includeRestricted, letThrough);
-      await vouch?.();
+      await check?.();
       return listed;
     });
   };
@@ -182,10 +183,11 @@ export const createSubscriberFailures: CreateSubscriberFailuresFunction = ({
           error,
           restricted: restrictedRecord(asked, letThrough),
         });
-    const { includeRestricted, failure } = await checked(record([]), async () => ({
-      includeRestricted: checkIncludeRestricted("subscriberFailures.get", asked),
-      failure: await store.get(storedName(subscriber)),
-    }));
+    const { includeRestricted, check, failure } = await checked(record([]), async () => {
+      const includeRestricted = checkIncludeRestricted("subscriberFailures.get", asked);
+      const check = await vouch?.();
+      return { includeRestricted, check, failure: await store.get(storedName(subscriber)) };
+    });
     // Recorded as a query that matches no row is.
     if (failure === null) {
       await record([])("ok", undefined);
@@ -193,7 +195,7 @@ export const createSubscriberFailures: CreateSubscriberFailuresFunction = ({
     }
     return recorded(record([failure]), async () => {
       const [first] = await read([failure], includeRestricted, letThrough);
-      await vouch?.();
+      await check?.();
       return first as SubscriberFailure;
     });
   };

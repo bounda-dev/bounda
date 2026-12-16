@@ -89,7 +89,7 @@ export const createSqlPersonStore: CreateSqlPersonStoreFunction = ({
     restrictions: async (person) =>
       (
         await db.all(
-          `SELECT "ground", "category", "since", "by" FROM ${restrictions} WHERE "person" = ${p(1)} ORDER BY "since", "ground", "category", "by"`,
+          `SELECT "ground", "category", "since", "by" FROM ${restrictions} WHERE "person" = ${p(1)} ORDER BY "since", "ground"${byCode}, "category"${byCode}, "by"${byCode}`,
           [person],
         )
       ).map(storedRestriction),

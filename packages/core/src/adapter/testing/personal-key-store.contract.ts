@@ -532,6 +532,55 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
       ).toEqual(["c-1", "c-4", "c-5", "c-0"]);
     });
 
+    const AT = "2026-03-01T00:00:00.000Z";
+    // In code point order, which neither UTF-16 nor a locale's collation follows.
+    const BY_CODE_POINT = ["B", "a", "é", "！", "\u{1F600}"];
+    const SHUFFLED = ["é", "\u{1F600}", "a", "！", "B"];
+
+    it("lists a person's keys by fingerprint, and the categories, by code point", async () => {
+      for (const name of SHUFFLED) await store.add("c-1", name, stored(name));
+      const fingerprints = BY_CODE_POINT.map((name) => `f-${name}`);
+      expect((await store.list("c-1")).map(({ key }) => key.fingerprint)).toEqual(fingerprints);
+      expect((await store.listMany(["c-1"])).get("c-1")?.map(({ key }) => key.fingerprint)).toEqual(
+        fingerprints,
+      );
+      expect(await store.categories()).toEqual(BY_CODE_POINT);
+      expect(await store.recordedCategories()).toEqual(BY_CODE_POINT);
+      for (const name of SHUFFLED) {
+        await store.supersede("c-1", stored(name), { ...stored(`new-${name}`), at: AT });
+      }
+      expect(
+        await store.predecessors(
+          "c-1",
+          SHUFFLED.map((name) => `f-new-${name}`),
+        ),
+      ).toEqual(fingerprints);
+    });
+
+    it("lists the keys of persons due, kept or wrapped at once by person, by code point", async () => {
+      const active = "2026-01-01T00:00:00.000Z";
+      const since = "2026-02-01T00:00:00.000Z";
+      for (const person of SHUFFLED) {
+        await store.add(person, "profile", stored(person));
+        await store.add(person, "billing", stored(`${person}-kept`));
+        await store.retain(person, `f-${person}-kept`, { since, lastActiveAt: active });
+        await store.touch(person, active);
+      }
+      expect(
+        (await store.listDue({ category: "profile", limit: 10 })).map(({ person }) => person),
+      ).toEqual(BY_CODE_POINT);
+      expect(
+        (await store.listRetained({ except: [], limit: 10 })).map(({ person }) => person),
+      ).toEqual(BY_CODE_POINT);
+      expect(
+        (await store.listWrappedUnder({ kids: [null], limit: 10 })).map(
+          ({ person, key }) => `${person} ${key.fingerprint}`,
+        ),
+      ).toEqual(
+        BY_CODE_POINT.flatMap((person) => [`${person} f-${person}`, `${person} f-${person}-kept`]),
+      );
+    });
+
     it("lists the keys a forgetting kept outside the categories given, kept longest first, leaving out the restricted", async () => {
       const kept = async (person: string, category: string, since: string) => {
         await store.add(person, category, stored(person.slice(2)));
@@ -629,7 +678,6 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
       expect(await store.releaseHolds()).toBe(1);
     });
 
-    const AT = "2026-03-01T00:00:00.000Z";
     const superseding = (name: string, kid = "k-new") => ({ ...wrapped(name, kid), at: AT });
 
     it("supersedes a key the person still holds, in force or retained, finding the old one beside the new", async () => {

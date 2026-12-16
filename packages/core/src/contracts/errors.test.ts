@@ -145,6 +145,9 @@ describe("errors", () => {
     expect(new ReadModelRestoringError("orderSummary", "redacted").message).toBe(
       'Read model "orderSummary" is rebuilt for a redaction whose scrub settled while this code was not serving it, and serves once the rebuild is done',
     );
+    expect(new ReadModelRestoringError("orderSummary", "replaced").message).toBe(
+      'Read model "orderSummary" had its table replaced while it was read, by a rebuild or a restore, and serves the next read',
+    );
   });
 
   it("say a read waits for the ledger, with its error only when it failed", () => {

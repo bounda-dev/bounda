@@ -61,9 +61,25 @@ describe("the access log of dead letters", () => {
     ]);
   });
 
+  // The check is taken before the letters are read, which it holds them to.
   it("records a read it refuses once read as failed, and hands nothing out", async () => {
-    const storage = withPersonalKeys(await memory().createStorage());
-    await storage.deadLetterStore.add({ ...testDeadLetter("dl-1"), person: "ana" });
+    const stored = withPersonalKeys(await memory().createStorage());
+    await stored.deadLetterStore.add({ ...testDeadLetter("dl-1"), person: "ana" });
+    const steps: string[] = [];
+    const storage = {
+      ...stored,
+      deadLetterStore: {
+        ...stored.deadLetterStore,
+        list: (...args: Parameters<typeof stored.deadLetterStore.list>) => {
+          steps.push("read");
+          return stored.deadLetterStore.list(...args);
+        },
+        get: (id: string) => {
+          steps.push("read");
+          return stored.deadLetterStore.get(id);
+        },
+      },
+    };
     const outcomes: unknown[] = [];
     const deadLetters = createDeadLetters({
       names: { aggregates: { byName: {}, commandLineage: new Map() } },
@@ -78,7 +94,11 @@ describe("the access log of dead letters", () => {
         outcomes.push([operation, outcome]);
       },
       vouch: async () => {
-        throw new Error("restored");
+        steps.push("vouched");
+        return async () => {
+          steps.push("checked");
+          throw new Error("restored");
+        };
       },
     });
     await expect(deadLetters.list()).rejects.toThrow("restored");
@@ -87,5 +107,6 @@ describe("the access log of dead letters", () => {
       ["deadLetters.list", "failed"],
       ["deadLetters.get", "failed"],
     ]);
+    expect(steps).toEqual(["vouched", "read", "checked", "vouched", "read", "checked"]);
   });
 });

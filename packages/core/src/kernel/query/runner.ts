@@ -89,15 +89,15 @@ export interface CreateQueryRunnerArgs {
    */
   readonly standing: (subscriber: string) => Promise<number>;
   /**
-   * Throw to refuse what a query of the read model would hand out: `before` it reads, and `after`
-   * it read, once its handler returns and, for a handler with ports, before the handler runs.
+   * Throw to refuse what a query of the read model would hand out: `before` it reads, and in the
+   * check `before` resolves once it read, run once its handler returns and, for a handler with
+   * ports, before the handler runs.
    */
   readonly vouch?: QueryVouch;
 }
 
 export interface QueryVouch {
-  before(readModel: string): Promise<void>;
-  after(readModel: string): Promise<void>;
+  before(readModel: string): Promise<() => Promise<void>>;
 }
 
 export interface CreateQueryRunnerFunction {
@@ -152,7 +152,7 @@ export const createQueryRunner: CreateQueryRunnerFunction = ({
     const prepare = async () => {
       const includeRestricted = checkIncludeRestricted(`query ${type}`, asked);
       const parsed = validatePayload({ schema: query.schema, payload, subject: `query ${type}` });
-      await vouch?.before(query.readModel);
+      const check = await vouch?.before(query.readModel);
       if (query.repository !== null && isRecord(parsed)) {
         checkPayloadFields(
           `readModels.${query.readModel}.queries.${query.key}`,
@@ -183,6 +183,7 @@ export const createQueryRunner: CreateQueryRunnerFunction = ({
       return {
         includeRestricted,
         parsed,
+        check,
         fence,
         returned,
         readReturned,
@@ -193,6 +194,7 @@ export const createQueryRunner: CreateQueryRunnerFunction = ({
     const run = async ({
       includeRestricted,
       parsed,
+      check,
       fence,
       returned,
       readReturned,
@@ -240,11 +242,11 @@ export const createQueryRunner: CreateQueryRunnerFunction = ({
         },
       );
       // A handler that can send what it reads out waits for its reads to be vouched for.
-      if (Object.keys(readModelPorts).length > 0) await vouch?.after(query.readModel);
+      if (Object.keys(readModelPorts).length > 0) await check?.();
       const answer = await query.handler(
         Object.keys(readModelPorts).length === 0 ? args : withPorts(readModelPorts, args),
       );
-      await vouch?.after(query.readModel);
+      await check?.();
       return answer;
     };
     return traced({

@@ -1,9 +1,9 @@
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
-import {
-  byCodeUnit,
-  type ForgetLedger,
-  type ForgetLedgerEntry,
-  type ForgetLedgerPosition,
+import type {
+  ForgetLedger,
+  ForgetLedgerEntry,
+  ForgetLedgerPosition,
 } from "../../adapter/storage/forget-ledger.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
@@ -58,7 +58,8 @@ const holds = async (
   for (;;) {
     const page = await ledger.read({ after, limit: WITHDRAWAL_PAGE });
     for (const next of page) {
-      if (next.forgottenAt !== forgottenAt || byCodeUnit(next.eventId, eventId) > 0) return false;
+      if (next.forgottenAt !== forgottenAt || codePointOrder(next.eventId, eventId) > 0)
+        return false;
       if (next.eventId === eventId) return true;
     }
     const last = page.at(-1);
@@ -200,7 +201,8 @@ export const withdrawn: WithdrawnFunction = async (ledger, entry) => {
   for (;;) {
     const page = await ledger.read({ after, limit: WITHDRAWAL_PAGE });
     for (const next of page) {
-      if (next.forgottenAt !== forgottenAt || byCodeUnit(next.eventId, eventId) > 0) return false;
+      if (next.forgottenAt !== forgottenAt || codePointOrder(next.eventId, eventId) > 0)
+        return false;
       if (next.eventId === eventId) return next.personId === entry.personId && isWithdrawal(next);
     }
     const last = page.at(-1);

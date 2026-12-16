@@ -108,10 +108,10 @@ export interface CreateDeadLettersArgs {
   readonly actor?: string | undefined;
   readonly recordAccess: RecordAccess;
   /**
-   * Throws to refuse what a read would hand out, once it read: the access log records the
-   * refusal as the read's outcome.
+   * Called before a read: resolves the check run once it read, which throws to refuse what it
+   * would hand out, and the access log records the refusal as the read's outcome.
    */
-  readonly vouch?: () => Promise<void>;
+  readonly vouch?: () => Promise<() => Promise<void>>;
 }
 
 export interface CreateDeadLettersFunction {
@@ -286,10 +286,11 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
             error,
             restricted: restrictedRecord(asked, letThrough),
           });
-      const { includeRestricted, letters } = await checked(record([]), async () => ({
-        includeRestricted: checkIncludeRestricted("deadLetters.list", asked),
-        letters: await listed(args),
-      }));
+      const { includeRestricted, check, letters } = await checked(record([]), async () => {
+        const includeRestricted = checkIncludeRestricted("deadLetters.list", asked);
+        const check = await vouch?.();
+        return { includeRestricted, check, letters: await listed(args) };
+      });
       const view = restrictionViewOf(includeRestricted);
       // Each person's key and restrictions read once for the whole page.
       const keyOf = sealedKeys(storage.personalKeys);
@@ -298,7 +299,7 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
         const read = await Promise.all(
           letters.map((letter) => withParked(letter, keyOf, view, restricted, letThrough)),
         );
-        await vouch?.();
+        await check?.();
         return read;
       });
     },
@@ -311,12 +312,13 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
     get: async (id, options) => {
       const asked = options?.includeRestricted;
       const letThrough = new Set<string>();
-      const { includeRestricted, letter } = await checked(
+      const { includeRestricted, check, letter } = await checked(
         letterRecord("deadLetters.get", id, null, asked),
-        async () => ({
-          includeRestricted: checkIncludeRestricted("deadLetters.get", asked),
-          letter: await storage.deadLetterStore.get(id),
-        }),
+        async () => {
+          const includeRestricted = checkIncludeRestricted("deadLetters.get", asked);
+          const check = await vouch?.();
+          return { includeRestricted, check, letter: await storage.deadLetterStore.get(id) };
+        },
       );
       const record = letterRecord("deadLetters.get", id, letter, asked, letThrough);
       // Recorded as a query that matches no row is.
@@ -332,7 +334,7 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
           undefined,
           letThrough,
         );
-        await vouch?.();
+        await check?.();
         return read;
       });
     },

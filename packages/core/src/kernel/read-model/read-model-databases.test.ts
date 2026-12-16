@@ -249,6 +249,34 @@ describe("createReadModelDatabases", () => {
     expect(listed).toBe(1);
   });
 
+  // A read holds what it read to them: the database may be back by the time it is checked.
+  it("counts each time it finds a database not back where it stood, of its read models only", async () => {
+    const { database, checkpoints } = databaseOf();
+    const reached = createMemoryCheckpointStore();
+    await reached.set(reachedOf(PROJECTION), 5);
+    const { events } = streamOf(6);
+    await standAt(checkpoints, PROJECTION, 5);
+    const watch = createReadModelDatabases({
+      databases: [database],
+      events,
+      reached,
+      logger: silentLogger,
+    });
+    expect(await watch.check()).toBe(true);
+    expect(watch.setbacks("orders")).toBe(0);
+    await standAt(checkpoints, PROJECTION, 3);
+    expect(await watch.check()).toBe(false);
+    await expect(watch.vouch("orders")).rejects.toBeInstanceOf(ReadModelRestoringError);
+    expect(watch.setbacks("orders")).toBe(2);
+    await standAt(checkpoints, PROJECTION, 6);
+    await watch.vouch("orders", { fresh: true });
+    expect(watch.setbacks("orders")).toBe(2);
+    await checkpoints.set(streamMarkOf(PROJECTION), eventMark("e-9"));
+    expect(await watch.check()).toBe(false);
+    expect(watch.setbacks("orders")).toBe(3);
+    expect(watch.setbacks("customers")).toBe(0);
+  });
+
   it("compares a checkpoint with the stream only when it moved, or once the stream went back", async () => {
     const { database, checkpoints } = databaseOf();
     const { events, reads } = streamOf(5);
@@ -489,10 +517,12 @@ describe("watchedDatabasesOf", () => {
     );
     expect(
       (await orders.storage.checkpointStore.list()).map(({ subscriber }) => subscriber).sort(),
-      // What fences off a rebuild under way stays, as any rebuild leaves it.
+      // What fences off a rebuild under way stays, as any rebuild leaves it, and the table emptied
+      // takes a mark of its own.
     ).toEqual([
       "projection:orders",
       "projection:other",
+      "read-model:table:orders",
       "rebuilding:orders",
       "restrictions:orders",
     ]);

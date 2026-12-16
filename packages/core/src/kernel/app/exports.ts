@@ -102,7 +102,7 @@ export const createExports: CreateExportsFunction = ({
   fencedStores,
   tenant: tenantId,
   tenantOperations: { named },
-  vouch: { before: vouchBefore, after: vouchAfter },
+  vouch: { before: vouchBefore },
   liveness: { onTenantForgotten },
   recordAccess,
   config,
@@ -128,9 +128,9 @@ export const createExports: CreateExportsFunction = ({
           error,
         });
       // A person id that is none, or a read model not served, refuses the export before it reads.
-      await checked(record, async () => {
+      const check = await checked(record, async () => {
         checkPersonId(personId, "exportPersonalData");
-        await vouchBefore(...readModelNames);
+        return vouchBefore(...readModelNames);
       });
       const streamed = await recorded(
         // Only a failure is recorded here: what resolves is recorded as it starts and ends.
@@ -156,7 +156,7 @@ export const createExports: CreateExportsFunction = ({
             personId,
             includeWithheld,
             // The header and each page, vouched for before they are handed out.
-            onPage: () => vouchAfter(...readModelNames),
+            onPage: check,
           });
         },
       );
@@ -188,7 +188,7 @@ export const createExports: CreateExportsFunction = ({
         });
       // Another tenant, one not frozen, or a read model not served, refuses the export before it
       // reads.
-      const frozenAt = await checked(record, async () => {
+      const { frozenAt, check } = await checked(record, async () => {
         named("exportTenant", name);
         const since = await whollyFrozen(fencedStores);
         if (since === null) {
@@ -199,8 +199,7 @@ export const createExports: CreateExportsFunction = ({
             ),
           );
         }
-        await vouchBefore(...readModelNames);
-        return since;
+        return { frozenAt: since, check: await vouchBefore(...readModelNames) };
       });
       // Read once, as the freeze holds them: one a start adds meanwhile comes after the cut.
       await pendingDeclarations.refresh();
@@ -236,7 +235,7 @@ export const createExports: CreateExportsFunction = ({
             // The header and each page, vouched for before they are handed out, and read under
             // the same freeze: one lifted meanwhile may have let writes into what was read.
             onPage: async () => {
-              await vouchAfter(...readModelNames);
+              await check();
               const fence = await adapted.fence.read();
               if (fence.state === "forgotten") throw fenceError(fence);
               if (fence.state !== "frozen" || fence.since !== frozenAt) {

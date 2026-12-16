@@ -54,6 +54,7 @@ import {
   projectionSubscriberName,
   redactedFromMark,
   sealedFromPrefix,
+  tableMark,
   withKeys,
 } from "../projection/runner.ts";
 import { pendingCategories } from "../recipients/pending.ts";
@@ -71,7 +72,7 @@ import {
   readModelsMarkPersonal,
 } from "./build-read-models.ts";
 import { digest, fingerprintReadModel } from "./fingerprint.ts";
-import { sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
+import { freshMark, sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
 import { openReadModelSealing } from "./sealing.ts";
@@ -244,6 +245,7 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
       await checkpointStore.remove(rebuiltMark(name));
       await checkpointStore.remove(redactedFromMark(name));
       await checkpointStore.remove(streamMarkOf(subscriber));
+      await checkpointStore.set(tableMark(name), freshMark());
       await checkpointStore.set(subscriber, 0);
     },
   });
@@ -524,26 +526,32 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       // Kept from the start, before anything is read, so a redaction that commits while this one
       // projects what it read before waits for it; and where the stream stood, and the seals for
       // good it held, since everything a redaction or the backfill made unreadable before then
-      // reads so to this rebuild.
-      await rebuild.checkpointStore.set(progress, position);
-      if (!rebuild.resumed) {
-        await rebuild.checkpointStore.set(startedMark(name), await eventStore.lastPosition());
-        await setSeals(
-          rebuild.checkpointStore,
-          startedSealedPrefix(name),
-          await sealedForGood(storage.checkpointStore),
-        );
-      }
-      const rows = await rebuild.checkpointStore.list();
-      const from = {
-        position: await rebuild.checkpointStore.get(startedMark(name)),
-        sealed: sealsUnder(rows, startedSealedPrefix(name)),
-      };
-      for (const { subscriber } of rows) {
-        if (subscriber.startsWith(progressPrefix(name)) && subscriber !== progress) {
-          await rebuild.checkpointStore.remove(subscriber);
+      // reads so to this rebuild. Written through the fence, as each batch is: a rebuild another one
+      // took over would otherwise record its later start over that one's, hiding from it what a
+      // redaction or the backfill made unreadable in between.
+      await rebuild.transact(({ checkpointStore }) => checkpointStore.set(progress, position));
+      const started = rebuild.resumed
+        ? null
+        : {
+            position: await eventStore.lastPosition(),
+            sealed: await sealedForGood(storage.checkpointStore),
+          };
+      const from = await rebuild.transact(async ({ checkpointStore }) => {
+        if (started !== null) {
+          await checkpointStore.set(startedMark(name), started.position);
+          await setSeals(checkpointStore, startedSealedPrefix(name), started.sealed);
         }
-      }
+        const rows = await checkpointStore.list();
+        for (const { subscriber } of rows) {
+          if (subscriber.startsWith(progressPrefix(name)) && subscriber !== progress) {
+            await checkpointStore.remove(subscriber);
+          }
+        }
+        return {
+          position: await checkpointStore.get(startedMark(name)),
+          sealed: sealsUnder(rows, startedSealedPrefix(name)),
+        };
+      });
       const readModel = compileProjections({ name, entry, aggregates: registry.aggregates });
       const stale = async (): Promise<void> => {
         const settled = await settledTypes(storage.checkpointStore, aggregates);
@@ -615,6 +623,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         marks: {
           [redactedFromMark(name)]: from.position,
           ...sealRows(sealedFromPrefix(name), from.sealed, held),
+          [tableMark(name)]: freshMark(),
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
           [settledMark(name)]: layoutDigest({ layout, epoch: indexer?.epoch ?? null }),
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),

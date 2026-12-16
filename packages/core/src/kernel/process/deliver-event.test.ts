@@ -24,6 +24,10 @@ import { createProcessUnits } from "./units.ts";
 
 const HOUR = 3_600_000;
 
+// How many times the `orderPaid` handler ran: what a handler does outside its unit of work is
+// seen nowhere else.
+let paidRuns = 0;
+
 const registry: Registry = {
   aggregates: {
     order: {
@@ -41,7 +45,14 @@ const registry: Registry = {
             state: ({ z }: PayloadArgs) => z.object({ paid: z.boolean().default(false) }),
           },
           handlers: {
-            order: { orderPaid: { handler: () => ({ paid: true }) } },
+            order: {
+              orderPaid: {
+                handler: () => {
+                  paidRuns += 1;
+                  return { paid: true };
+                },
+              },
+            },
           },
         },
       },
@@ -299,6 +310,7 @@ describe("delivering an event to a failed instance that a retry resumes meanwhil
     const placed = await place("o-1");
     await harness.dispatcher.runUntilIdle();
     await append("o-1", PROCESS_EVENTS.failed, { eventId: "elsewhere", letterId: "gone" });
+    paidRuns = 0;
     const { eventStore } = harness.storage;
     const load = eventStore.load.bind(eventStore);
     let reads = 0;
@@ -329,6 +341,7 @@ describe("delivering an event to a failed instance that a retry resumes meanwhil
       });
 
       expect((await deliver(checkout, event)).outcome).toBe("hold");
+      expect(paidRuns).toBe(0);
       expect(await types("o-1")).toEqual([
         PROCESS_EVENTS.started,
         PROCESS_EVENTS.failed,
@@ -340,6 +353,7 @@ describe("delivering an event to a failed instance that a retry resumes meanwhil
   it.each(windows)("runs the handler under its claim, resumed %s", async (_, read) => {
     const { harness, checkout, types, deliver, event } = await resumedAfterRead(read);
     expect((await deliver(checkout, event)).outcome).toBe("done");
+    expect(paidRuns).toBe(1);
     expect(await types("o-1")).toEqual([
       PROCESS_EVENTS.started,
       PROCESS_EVENTS.failed,

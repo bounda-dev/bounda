@@ -1,3 +1,4 @@
+import { codePointOrder } from "../adapter/sql/order.ts";
 import type {
   StoredSubscriberFailure,
   SubscriberFailureStore,
@@ -64,7 +65,7 @@ export const createMemorySubscriberFailureStore: CreateMemorySubscriberFailureSt
     },
     list: async () =>
       [...failures.values()]
-        .sort((a, b) => (a.subscriber < b.subscriber ? -1 : 1))
+        .sort((a, b) => codePointOrder(a.subscriber, b.subscriber))
         .map((kept) => jsonCopy(kept)),
     remove: async (failure, unlessRestricted) => {
       const kept = failures.get(failure.subscriber);

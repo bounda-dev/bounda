@@ -180,6 +180,15 @@ export const idempotencyStoreContract: IdempotencyStoreContractFunction = ({ cre
       ]);
     });
 
+    it("lists and pages every live record by key, by code point", async () => {
+      for (const key of ["é", "\u{1F600}", "a", "！", "B"])
+        await store.put({ ...record(key), now });
+      const keysOf = (page: readonly IdempotencyRecord[]) => page.map(({ key }) => key);
+      expect(keysOf(await store.list({ now }))).toEqual(["B", "a", "é", "！", "\u{1F600}"]);
+      expect(keysOf(await store.list({ now, after: "é", limit: 1 }))).toEqual(["！"]);
+      expect(keysOf(await store.list({ now, after: "！" }))).toEqual(["\u{1F600}"]);
+    });
+
     it("erases one record in place, keeping its key taken until it expires, and never an expired one", async () => {
       await keys.add("c-1", D, stored("1"));
       await store.put({ ...record("k1"), persons: [held("c-1", "1")], now });
