@@ -3,7 +3,7 @@ import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { RetryConfig } from "../../config/types.ts";
 import { DeadLetterNotRetriableError, ValidationError } from "../../contracts/errors.ts";
-import { streamId } from "../../contracts/event.ts";
+import { type StoredEvent, streamId } from "../../contracts/event.ts";
 import type { Instant } from "../../contracts/instant.ts";
 import { memory } from "../../memory/index.ts";
 import type { ProcessAfterFunction, ProcessStateArgs } from "../../modules/process.ts";
@@ -2442,5 +2442,42 @@ describe("a step drained after a retry that meets what newer code wrote", () => 
     ]);
     expect(await deployed.app.deadLetters.list({ status: "failed" })).toEqual([]);
     await deployed.app.stop();
+  });
+});
+
+describe("an event whose instance fails while a delivery holding its claim runs its handler", () => {
+  it("is never handled alongside that delivery, by a delivery that parks it or a retry that drains it", async () => {
+    const context = await setUp();
+    const { harness, deadLetters, settle, pay } = context;
+    await harness.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId: "o-1", total: 10 } });
+    await settle();
+    await pay();
+    const held = await firstPayment(context);
+    await payAgain(context, "failing");
+    const failingPayment = (await orderEvents(context)).at(-1);
+    if (failingPayment === undefined) throw new Error("no payment");
+    failingEvents.set(failingPayment.id, "terminal");
+    const deliver = (event: StoredEvent) =>
+      harness.processes.process([event], tracer().startSpan("batch"));
+    let alongside: string[] = [];
+    whileHandling = async () => {
+      const from = runs.length;
+      await deliver(failingPayment);
+      await deliver(held);
+      failingEvents.delete(failingPayment.id);
+      const [letter] = await deadLetters.list();
+      await deadLetters.retry(letter?.id ?? "");
+      alongside = runs.slice(from);
+    };
+
+    await deliver(held);
+    expect(alongside).toEqual([`paid:${failingPayment.id}`, `paid:${failingPayment.id}`]);
+    await settle();
+    const handled = (await harness.storage.eventStore.load(stream)).events.filter(
+      (event) =>
+        event.type === PROCESS_EVENTS.handled &&
+        (event.payload as { eventId?: string }).eventId === held.id,
+    );
+    expect(handled).toHaveLength(1);
   });
 });
