@@ -387,6 +387,49 @@ describe("the recipients a pending declaration reads", () => {
     );
   });
 
+  it("are in the order the store holds them once it is written, by code point", async () => {
+    const pair = [createKeptRecipientStore().store, createKeptRecipientStore().store] as const;
+    for (const store of pair) {
+      await store.declare(
+        [
+          { port: "！", categories: ["！"] },
+          { port: "customer.x", categories: ["contact"] },
+        ],
+        1,
+        "2026-03-01T00:00:00.000Z",
+      );
+      await store.disclose(
+        [
+          disclosure("p-1", "！", "！"),
+          disclosure("p-1", "customer.x", "\u{1F600}"),
+          disclosure("p-1", "customer.x", "！"),
+        ],
+        "2026-03-01T10:00:00.000Z",
+      );
+    }
+    const [pending, written] = pair;
+    const declaration: PendingRecipientDeclaration = {
+      id: "d-1",
+      renames: [{ from: "customer.x", to: "\u{1F600}" }],
+      ports: [{ port: "\u{1F600}", categories: ["contact"] }],
+      position: 1,
+      at: "2026-03-02T00:00:00.000Z",
+    };
+    await writeDeclaration(alone(written), declaration);
+    const read = pendingRecipientsStore(pending, async () => [declaration]);
+    expect(await read.declared()).toEqual(await written.declared());
+    expect(await read.disclosures("p-1")).toEqual(await written.disclosures("p-1"));
+    expect([...(await read.received())]).toEqual([...(await written.received())]);
+    expect(await read.summary()).toEqual(await written.summary());
+    expect((await written.declared()).map(({ port }) => port)).toEqual(["！", "\u{1F600}"]);
+    expect(await written.received()).toEqual(
+      new Map([
+        ["！", ["！"]],
+        ["\u{1F600}", ["！", "\u{1F600}"]],
+      ]),
+    );
+  });
+
   it("list the persons of a port and of those renamed to it by code point, a page at a time", async () => {
     const { store } = createKeptRecipientStore();
     for (const [person, port] of [
@@ -398,12 +441,16 @@ describe("the recipients a pending declaration reads", () => {
     }
     const pending = pendingRecipientsStore(store, async () => [PENDING]);
     const pages: string[][] = [];
-    for (let after: string | null = null; pages.length < 4; ) {
-      const page = [...(await pending.personsOf({ port: "customer.newsletter", after, limit: 1 }))];
-      pages.push(page);
+    let after: string | null = null;
+    do {
+      const page: readonly string[] = await pending.personsOf({
+        port: "customer.newsletter",
+        after,
+        limit: 1,
+      });
+      pages.push([...page]);
       after = page.at(-1) ?? null;
-      if (page.length === 0) break;
-    }
+    } while (after !== null && pages.length < 4);
     expect(pages).toEqual([["a"], ["！"], ["\u{1F600}"], []]);
   });
 

@@ -211,8 +211,6 @@ const renamedBy =
       port,
     );
 
-const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
 const COUNT_PAGE = 1_000;
 
 const declaredAfterOne = (
@@ -244,7 +242,7 @@ const declaredAfterOne = (
         : { ...held, categories: declaredCategories(held.categories, categories) },
     );
   }
-  return [...recipients.values()].sort((a, b) => byText(a.port, b.port));
+  return [...recipients.values()].sort((a, b) => codePointOrder(a.port, b.port));
 };
 
 const declaredAfter = (
@@ -296,10 +294,10 @@ export const declarationChanges: DeclarationChangesFunction = (held, pending) =>
     ...pending.renames.filter(({ from }) => holding.has(from)).map(({ from }) => from),
   ]);
   return {
-    ports: [...ports].sort(byText),
+    ports: [...ports].sort(codePointOrder),
     categories: pendingCategories([pending])
       .filter((category) => !held.recorded.includes(category))
-      .sort(byText),
+      .sort(codePointOrder),
   };
 };
 
@@ -367,7 +365,9 @@ const disclosuresAfter = (
   }
   return [...merged.values()].sort(
     (a, b) =>
-      byText(a.port, b.port) || byText(a.recipient, b.recipient) || byText(a.category, b.category),
+      codePointOrder(a.port, b.port) ||
+      codePointOrder(a.recipient, b.recipient) ||
+      codePointOrder(a.category, b.category),
   );
 };
 
@@ -459,8 +459,8 @@ export const pendingRecipientsStore: PendingRecipientsStoreFunction = (store, pe
           }
           return new Map(
             [...merged]
-              .sort(([a], [b]) => byText(a, b))
-              .map(([port, categories]) => [port, [...categories].sort()]),
+              .sort(([a], [b]) => codePointOrder(a, b))
+              .map(([port, categories]) => [port, [...categories].sort(codePointOrder)]),
           );
         },
       ),
@@ -479,7 +479,7 @@ export const pendingRecipientsStore: PendingRecipientsStoreFunction = (store, pe
           return [
             ...stored.filter(({ port }) => rename(port) === port && !merged.has(port)),
             ...counted,
-          ].sort((a, b) => byText(a.port, b.port));
+          ].sort((a, b) => codePointOrder(a.port, b.port));
         },
       ),
     personsOf,
