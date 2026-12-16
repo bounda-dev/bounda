@@ -129,8 +129,14 @@ stream, and can come back from another moment than it:
   database is marked with the event it stands at; a mark the stream does not hold at that position
   empties the read model and projects it again from the start, and its database's copy of who is
   restricted with it.
+- **Before a seal**, its copy older than a [seal for good](/guides/personal-data/#marking-a-field-later)
+  the stream holds: sealing appends no event, nor does the rebuild after it, so the copy may stand
+  at the very checkpoint of the table rebuilt since, and hold what the seal took away. Its table
+  keeps the marks of the seals it was filled after, which every pass of the worker, and every query
+  or export once it read, compares with the stream's: one that lacks them is refused, as below,
+  and rebuilt again.
 
-Both are found at start, before the app serves anything, which waits for those read models to be
+The first two are found at start, before the app serves anything, which waits for those read models to be
 projected back; and while it runs, on every pass, and within five seconds in the `web` role. Until
 then a query of such a read model, or an export, is refused with
 [`READ_MODEL_RESTORING`](/reference/errors/#codes): try again once it caught up. A refused export,
@@ -144,7 +150,9 @@ catches up as one.
 In an app with a [forget ledger](/guides/personal-data/#what-the-runtime-does-with-it), every
 query, export, and read of the dead letters and of the subscribers' failures checks after it read
 that the database did not go back meanwhile, by the same counters and newest event the passes check, and
-that the read model's database of its own stands where it did.
+that the read model's database of its own stands where it did, and that the read model's table was
+filled after every seal for good the stream holds, which a read refuses with
+[`READ_MODEL_RESTORING`](/reference/errors/#codes) until it is rebuilt.
 A restore found then, or one the ledger is not yet reconciled with, refuses the read with
 [`RESTORE_UNRECONCILED`](/reference/errors/#codes), the ledger's error as its `cause` when it could
 not be read: the reconciliation runs at once, and the read models project what it committed again

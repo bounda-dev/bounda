@@ -1292,6 +1292,7 @@ describe("a pass of the worker", () => {
         settle: async () => true,
         serve: async () => {
           served += 1;
+          return false;
         },
       },
       paused: () => paused,
@@ -1305,6 +1306,36 @@ describe("a pass of the worker", () => {
   });
 });
 
+describe("a pass of the worker's look for a restore", () => {
+  it("is told the last pass did something when only a slice of a rebuild after a settling wrote", async () => {
+    const looks: (boolean | undefined)[] = [];
+    const wrote = [true, false];
+    const harness = await createReactiveHarness({
+      registry: orderRegistry,
+      restores: {
+        start: async () => null,
+        settled: async () => undefined,
+        check: async (_, options) => {
+          looks.push(options?.active);
+          return null;
+        },
+        declare: async () => ({ first: true, counted: true }),
+        flush: async () => undefined,
+        found: async () => 0,
+        reached: async () => ({ generation: 0, position: 0 }),
+        saw: () => undefined,
+      },
+      redactionScrubs: {
+        advance: async () => "waiting",
+        settle: async () => true,
+        serve: async () => wrote.shift() ?? false,
+      },
+    });
+    for (let pass = 0; pass < 3; pass += 1) expect(await harness.worker.runOnce()).toBe(0);
+    expect(looks).toEqual([false, true, false]);
+  });
+});
+
 describe("a redaction's scrub", () => {
   it("is handed back, completing nothing, when settling it finds code that came back, and completed once it is settled", async () => {
     const settled = [false, true];
@@ -1313,7 +1344,7 @@ describe("a redaction's scrub", () => {
       redactionScrubs: {
         advance: async () => "ready",
         settle: async () => settled.shift() ?? true,
-        serve: async () => undefined,
+        serve: async () => false,
       },
     });
     await harness.storage.scheduler.schedule({

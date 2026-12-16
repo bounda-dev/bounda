@@ -37,7 +37,7 @@ export interface CreateRedactionsArgs {
   // Those a scrub passes, as `scrubbedReadModels` lists them.
   readonly readModels: readonly ReadModelRuntime[];
   readonly serving: Serving;
-  readonly settledScrubs: Pick<SettledScrubs, "step">;
+  readonly settledScrubs: Pick<SettledScrubs, "step" | "wrote">;
   readonly written: GuardedStorage;
   readonly recipients: RecipientsRuntime;
   readonly intentions: ForgetIntentions;
@@ -175,6 +175,7 @@ export const createRedactions: CreateRedactionsFunction = ({
             },
           );
         });
+        return settledScrubs.wrote();
       },
     },
   };

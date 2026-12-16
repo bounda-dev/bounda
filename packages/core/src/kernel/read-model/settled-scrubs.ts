@@ -1,4 +1,4 @@
-import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
+import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { ReadModelRestoringError, RebuildSupersededError } from "../../contracts/errors.ts";
 import { qualifiedUnderCurrentName } from "../aggregate/lineage.ts";
@@ -143,15 +143,23 @@ export const leftBehind: LeftBehindFunction = ({ readModel, settled, from, aggre
 // What this code does about the scrubs settled while it did not serve its read models, as when an
 // instance of it comes back after its row lapsed, and about the values the backfill sealed for
 // good, which wait for no code: it rebuilds each read model left holding what was made unreadable
-// before it serves it.
+// before it serves it. A read model found past them all is judged again once the stream settles
+// more, or its table is found filled otherwise, as when its database went back to a copy that no
+// watch for a restore tells.
 export interface SettledScrubs {
   // Before the read models named are read: rejects, serving nothing, with
   // `ReadModelRestoringError` while one left behind is not rebuilt after a slice of its rebuild,
   // and with the rebuild's error when it fails.
   pass(names: readonly string[]): Promise<void>;
+  // After the read models named were read: rejects with `ReadModelRestoringError` when one is left
+  // behind, its table gone back since included, which the read may have served from.
+  vouch(names: readonly string[]): Promise<void>;
   // A slice of such a rebuild, on a pass of the worker, which also finds those a seal left behind
-  // while this instance served them.
+  // while this instance served them, and those whose table went back.
   step(): Promise<void>;
+  // Whether a slice of such a rebuild ended since the last call, a read's included: a write the
+  // watch for a restore counts as activity, so a copy taken before it is found.
+  wrote(): boolean;
   // After the database went back to a copy.
   restored(): void;
   // After this instance's backfill sealed values for good, whose rebuilds its reads wait for.
@@ -171,6 +179,8 @@ export interface CreateSettledScrubsArgs {
   ) => Promise<RebuildReadModelResult>;
   // The events of a slice, a read's as the worker's.
   readonly maxEvents: number;
+  // The same for read models that share a database, whose checkpoints one list reads.
+  readonly databaseOf: (readModel: string) => unknown;
   readonly clock: Clock;
 }
 
@@ -178,11 +188,15 @@ export interface CreateSettledScrubsFunction {
   (args: CreateSettledScrubsArgs): SettledScrubs;
 }
 
+// When a read model's table started to fill, `null` while the projection has yet to start it.
+type Table = FilledFrom | null;
+
 interface Passed {
   // The mark of the last settling when the read model was last found past them all.
   readonly settled: number;
   // It is past every scrub decided before then.
   readonly at: number;
+  readonly table: Table;
 }
 
 interface Behind {
@@ -200,7 +214,22 @@ interface Due {
   readonly settled: number;
   readonly readAt: number;
   readonly readModels: readonly ReadModelRuntime[];
+  readonly tables: ReadonlyMap<string, Table>;
 }
+
+const tableOf = (rows: readonly Checkpoint[], name: string): Table => {
+  const at = (row: string): number =>
+    rows.find(({ subscriber }) => subscriber === row)?.position ?? 0;
+  if (at(projectionSubscriberName(name)) === 0) return null;
+  return { position: at(redactedFromMark(name)), sealed: sealsUnder(rows, sealedFromPrefix(name)) };
+};
+
+const sameTable = (left: Table, right: Table): boolean =>
+  left === null || right === null
+    ? left === right
+    : left.position === right.position &&
+      left.sealed.size === right.sealed.size &&
+      [...left.sealed].every(([type, mark]) => right.sealed.get(type) === mark);
 
 export const createSettledScrubs: CreateSettledScrubsFunction = ({
   checkpointStore,
@@ -209,61 +238,91 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   serving,
   rebuild,
   maxEvents,
+  databaseOf,
   clock,
 }) => {
   const passed = new Map<string, Passed>();
   let slicing = false;
+  let sliced = false;
 
   const passedAt = (name: string): number => passed.get(name)?.at ?? Number.NEGATIVE_INFINITY;
 
-  const pass = (name: string, settled: number, at: number): void => {
-    passed.set(name, { settled, at: Math.max(passedAt(name), at) });
+  const pass = (name: string, settled: number, at: number, table: Table): void => {
+    passed.set(name, { settled, at: Math.max(passedAt(name), at), table });
   };
 
-  // `every` reads the last settling whatever this instance served: a scrub decided while it renewed
-  // its row waited for this code, but a seal waits for none.
-  const due = async (among: readonly ReadModelRuntime[], every: boolean): Promise<Due | null> => {
-    const since = every ? null : serving.servedSince(clock.now().getTime());
+  const tablesOf = async (
+    among: readonly ReadModelRuntime[],
+  ): Promise<ReadonlyMap<string, Table>> => {
+    const lists = new Map<unknown, Promise<readonly Checkpoint[]>>();
+    const tables = new Map<string, Table>();
+    for (const { name, storage } of among) {
+      const database = databaseOf(name);
+      const rows = lists.get(database) ?? storage.checkpointStore.list();
+      lists.set(database, rows);
+      tables.set(name, tableOf(await rows, name));
+    }
+    return tables;
+  };
+
+  // `fresh` reads the last settling whatever this instance served, and the tables: a scrub decided
+  // while it renewed its row waited for this code, but a seal waits for none, and a table goes back
+  // with its database.
+  const due = async (among: readonly ReadModelRuntime[], fresh: boolean): Promise<Due | null> => {
+    const since = fresh ? null : serving.servedSince(clock.now().getTime());
     const open = among.filter(({ name }) => since === null || passedAt(name) < since);
     if (open.length === 0) return null;
     const readAt = clock.now().getTime();
     const settled = await checkpointStore.get(LAST_SETTLED);
-    const unpassed = open.filter(({ name }) => passed.get(name)?.settled !== settled);
-    for (const { name } of open) {
-      if (passed.get(name)?.settled === settled) pass(name, settled, readAt);
+    const read = fresh ? await tablesOf(open) : null;
+    const unpassed: ReadModelRuntime[] = [];
+    for (const readModel of open) {
+      const held = passed.get(readModel.name);
+      const stands =
+        held?.settled === settled &&
+        (read === null || sameTable(held.table, read.get(readModel.name) ?? null));
+      if (stands) pass(readModel.name, settled, readAt, held.table);
+      else unpassed.push(readModel);
     }
-    return unpassed.length === 0 ? null : { settled, readAt, readModels: unpassed };
+    if (unpassed.length === 0) return null;
+    return { settled, readAt, readModels: unpassed, tables: read ?? (await tablesOf(unpassed)) };
   };
 
   const passedAll = (
-    { settled, readAt, readModels: done }: Due,
+    { settled, readAt, readModels: done, tables }: Due,
     filling: Found["filling"],
   ): void => {
-    for (const { name } of done) if (!filling.has(name)) pass(name, settled, readAt);
+    for (const { name } of done) {
+      if (!filling.has(name)) pass(name, settled, readAt, tables.get(name) ?? null);
+    }
   };
 
   // A table the projection has yet to start holds nothing, but may be filling from what it read
   // before the last settling: one that projects what was settled is not passed.
-  const firstBehind = async ({ readModels: among }: Due): Promise<Found> => {
+  const firstBehind = async ({ readModels: among, tables }: Due): Promise<Found> => {
     const settled = await settledTypes(checkpointStore, aggregates);
     const filling = new Set<string>();
     for (const readModel of among) {
       const { name } = readModel;
-      const checkpoints = readModel.storage.checkpointStore;
-      if ((await checkpoints.get(projectionSubscriberName(name))) === 0) {
+      const from = tables.get(name) ?? null;
+      if (from === null) {
         if (leftBehind({ readModel, settled, from: FILLED_FROM_START, aggregates }) !== null) {
           filling.add(name);
         }
         continue;
       }
-      const from = {
-        position: await checkpoints.get(redactedFromMark(name)),
-        sealed: sealsUnder(await checkpoints.list(), sealedFromPrefix(name)),
-      };
       const reason = leftBehind({ readModel, settled, from, aggregates });
       if (reason !== null) return { behind: { name, reason }, filling };
     }
     return { behind: null, filling };
+  };
+
+  // Passes them all unless one is left behind, which each read then finds so until it is rebuilt.
+  const judge = async (pending: Due): Promise<Behind | null> => {
+    const { behind, filling } = await firstBehind(pending);
+    if (behind === null) passedAll(pending, filling);
+    else for (const { name } of pending.readModels) passed.delete(name);
+    return behind;
   };
 
   // `false` when another instance's rebuild took over, which this one carries on from where it
@@ -277,6 +336,8 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       return false;
     } finally {
       slicing = false;
+      // Once it wrote: a read's slice under way when the worker asks counts on its next pass.
+      sliced = true;
     }
   };
 
@@ -287,26 +348,36 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
         false,
       );
       if (pending === null) return;
-      let found = await firstBehind(pending);
+      let judged = pending;
+      let found = await firstBehind(judged);
       if (found.behind !== null && !slicing && (await slice(found.behind.name))) {
-        found = await firstBehind(pending);
+        judged = { ...pending, tables: await tablesOf(pending.readModels) };
+        found = await firstBehind(judged);
       }
       const { behind, filling } = found;
       if (behind !== null) throw new ReadModelRestoringError(behind.name, behind.reason);
-      passedAll(pending, filling);
+      passedAll(judged, filling);
+    },
+    vouch: async (names) => {
+      const pending = await due(
+        readModels.filter(({ name }) => names.includes(name)),
+        true,
+      );
+      if (pending === null) return;
+      const behind = await judge(pending);
+      if (behind !== null) throw new ReadModelRestoringError(behind.name, behind.reason);
     },
     step: async () => {
       if (slicing) return;
       const pending = await due(readModels, true);
       if (pending === null) return;
-      const { behind, filling } = await firstBehind(pending);
-      if (behind === null) {
-        passedAll(pending, filling);
-        return;
-      }
-      // Each read of them finds them so until the rebuild is done.
-      for (const { name } of pending.readModels) passed.delete(name);
-      if (!slicing) await slice(behind.name);
+      const behind = await judge(pending);
+      if (behind !== null && !slicing) await slice(behind.name);
+    },
+    wrote: () => {
+      const wrote = sliced;
+      sliced = false;
+      return wrote;
     },
     restored: () => {
       passed.clear();

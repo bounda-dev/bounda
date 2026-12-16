@@ -136,6 +136,8 @@ const gate = ({ stream, readModels, aggregates = NO_AGGREGATES, rebuild, served 
     serving: { servedSince: served ?? (() => null) },
     rebuild: rebuild ?? done(readModels, rebuilt, stream),
     maxEvents: 10,
+    databaseOf: (name) =>
+      readModels.find((readModel) => readModel.name === name)?.storage.checkpointStore,
     clock,
   });
   return { settled, rebuilt, clock, reads: () => reads, lists: () => lists };
@@ -540,6 +542,127 @@ describe("createSettledScrubs", () => {
     await expect(settled.pass(["lengths"])).rejects.toThrow(
       new ReadModelRestoringError("lengths", "restored"),
     );
+  });
+
+  // Sealing appends no event, and neither does the rebuild after it: the read model's database
+  // back at a copy from before the seal stands at the checkpoint of the table rebuilt since.
+  it("finds after a read, and on a step, a table that went back to one filled before a seal, though no settling came since", async () => {
+    const stream = await checkpoints();
+    const store = await checkpoints();
+    await set(store, { "projection:lengths": 5 });
+    const copy = await rows(store);
+    const lengths = readModel("lengths", store, ["customer.AddressSet"]);
+    const restore = async (): Promise<void> => {
+      for (const { subscriber } of await store.list()) await store.remove(subscriber);
+      await set(store, copy);
+    };
+    await recordSealedForGood({ checkpoints: stream, types: ["customer.AddressSet"] });
+    const { settled, rebuilt } = gate({
+      stream,
+      readModels: [lengths],
+      served: () => START.getTime(),
+    });
+    await settled.pass(["lengths"]);
+    await settled.vouch(["lengths"]);
+    expect(rebuilt).toEqual(["lengths"]);
+
+    await restore();
+    // A read before it trusts what this instance found, reading nothing.
+    await settled.pass(["lengths"]);
+    await expect(settled.vouch(["lengths"])).rejects.toThrow(
+      new ReadModelRestoringError("lengths", "sealed"),
+    );
+    expect(rebuilt).toEqual(["lengths"]);
+    // The next read judges it before it reads.
+    await settled.pass(["lengths"]);
+    expect(rebuilt).toEqual(["lengths", "lengths"]);
+
+    await restore();
+    await settled.step();
+    expect(rebuilt).toEqual(["lengths", "lengths", "lengths"]);
+    await settled.vouch(["lengths"]);
+    await settled.step();
+    expect(rebuilt).toHaveLength(3);
+  });
+
+  it("passes again, rebuilding nothing, a table filled otherwise that is past every settling, as another instance's rebuild put in place", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:lengths": 5, "read-model:redacted-from:lengths": 8 });
+    const lengths = readModel("lengths", stream, ["customer.AddressSet"]);
+    await settle(stream, 7, ["customer.AddressSet"]);
+    const { settled, rebuilt, lists } = gate({ stream, readModels: [lengths] });
+    await settled.step();
+    await set(stream, { "read-model:redacted-from:lengths": 9 });
+    await settled.vouch(["lengths"]);
+    await settled.step();
+    expect(rebuilt).toEqual([]);
+    // The stream's checkpoints are listed each time the table was found otherwise, and only then.
+    await settled.step();
+    expect(lists()).toBe(2);
+  });
+
+  it("lists once on each step the checkpoints of the read models that share a database", async () => {
+    const stream = await checkpoints();
+    const shared = await checkpoints();
+    await set(shared, { "projection:lengths": 5, "projection:totals": 5 });
+    let lists = 0;
+    const counted: CheckpointStore = {
+      ...shared,
+      list: () => {
+        lists += 1;
+        return shared.list();
+      },
+    };
+    const { settled } = gate({
+      stream,
+      readModels: [
+        readModel("lengths", counted, ["customer.AddressSet"]),
+        readModel("totals", counted, ["customer.AddressSet"]),
+      ],
+    });
+    await settled.step();
+    await settled.step();
+    expect(lists).toBe(2);
+  });
+
+  it("tells whether a slice of a rebuild ran since it was last asked, a read's or a step's", async () => {
+    const { stream, lengths } = await leftBehind();
+    const { settled } = gate({
+      stream,
+      readModels: [lengths],
+      rebuild: async () => ({ events: 1, position: 1, done: false }),
+    });
+    await settled.step();
+    expect(settled.wrote()).toBe(true);
+    expect(settled.wrote()).toBe(false);
+    await expect(settled.pass(["lengths"])).rejects.toBeInstanceOf(ReadModelRestoringError);
+    expect(settled.wrote()).toBe(true);
+    await expect(settled.vouch(["lengths"])).rejects.toBeInstanceOf(ReadModelRestoringError);
+    expect(settled.wrote()).toBe(false);
+  });
+
+  it("tells of a read's slice once it ended, not while it writes", async () => {
+    const { stream, lengths } = await leftBehind();
+    let writing = false;
+    let release = (): void => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { settled } = gate({
+      stream,
+      readModels: [lengths],
+      rebuild: async () => {
+        writing = true;
+        await released;
+        return { events: 1, position: 1, done: false };
+      },
+    });
+    const read = settled.pass(["lengths"]).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(writing).toBe(true));
+    expect(settled.wrote()).toBe(false);
+    release();
+    expect(await read).toBeInstanceOf(ReadModelRestoringError);
+    expect(settled.wrote()).toBe(true);
   });
 
   // However many seals the copy makes again, none takes a mark the table was filled after: on the
