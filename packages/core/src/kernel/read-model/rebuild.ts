@@ -43,6 +43,7 @@ import { openEncryptedFiles } from "../personal-data/encrypted-files.ts";
 import { keySourcesOf, openKeyHierarchy } from "../personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "../personal-data/key-wrapper.ts";
 import { marksPersonalFields } from "../personal-data/marks.ts";
+import { RESEAL_MARK } from "../personal-data/reseal.ts";
 import { withStoredMarks } from "../personal-data/stored-marks.ts";
 import { keylessWrapping, type PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import {
@@ -182,9 +183,9 @@ export const startedMark: RebuildMarkFunction = (name) => `read-model:rebuild-st
 export const startedSealedPrefix: RebuildMarkFunction = (name) =>
   `read-model:rebuild-sealed:${name}:`;
 
-// Where the stream stood when the last rebuild of the read model to take the live table's place
-// started, which a reseal waits to pass.
-export const rebuiltMark: RebuildMarkFunction = (name) => `read-model:rebuilt:${name}`;
+// The reseal's mark the stream held when the rebuild that put the table in place started, for a
+// read model holding personal data: a reseal waits for it to be its own.
+export const resealedMark: RebuildMarkFunction = (name) => `read-model:resealed:${name}`;
 
 export interface RebuildsPassedArgs {
   // Every checkpoint of the read model's database.
@@ -257,7 +258,7 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
         if (prefixes.some((prefix) => row.startsWith(prefix))) await checkpointStore.remove(row);
       }
       await checkpointStore.remove(startedMark(name));
-      await checkpointStore.remove(rebuiltMark(name));
+      await checkpointStore.remove(resealedMark(name));
       await checkpointStore.remove(redactedFromMark(name));
       await checkpointStore.remove(streamMarkOf(subscriber));
       await checkpointStore.set(tableMark(name), freshMark());
@@ -512,6 +513,10 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       fields: entry.view.fields({ f: fieldBuilder }),
       categories: categoryNamesOf(registry),
     });
+    const personal = layout.personal.length > 0;
+    // Read before the database's key: a rebuild that carries a reseal's mark indexes under the key
+    // that reseal put in force.
+    const resealed = personal ? await storage.checkpointStore.get(RESEAL_MARK) : 0;
     const sealing = await openReadModelSealing({
       layouts: [layout],
       keys: personalKeys,
@@ -521,13 +526,13 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       scheduler: storage.scheduler,
     });
     // The whole shadow is indexed under the database's key in force when it starts, which the
-    // table's epoch mark says once it takes the live one's place; a rebuild paused under another
-    // key starts again from a fresh shadow.
+    // table's epoch mark says once it takes the live one's place, and carries the reseal's mark the
+    // stream held then; a rebuild paused under another key or mark starts again from a fresh shadow.
     const indexer = sealing.indexer === null ? null : await sealing.indexer.pinned();
     const progress = `${progressPrefix(name)}${
-      indexer === null
-        ? fingerprintReadModel(entry)
-        : digest(JSON.stringify([fingerprintReadModel(entry), indexer.epoch]))
+      personal
+        ? digest(JSON.stringify([fingerprintReadModel(entry), indexer?.epoch ?? null, resealed]))
+        : fingerprintReadModel(entry)
     }`;
     const rebuild = await adapterForReadModel({ name, config }).rebuildReadModel<
       Record<string, unknown>
@@ -656,18 +661,13 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
           [settledMark(name)]: layoutDigest({ layout, epoch: indexer?.epoch ?? null }),
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),
+          ...(personal ? { [resealedMark(name)]: resealed } : {}),
+          // Its start reads as none from here, through the fence: a write after the commit would
+          // land over the start of a rebuild that took over since.
+          [startedMark(name)]: 0,
+          ...sealRows(startedSealedPrefix(name), new Map<string, number>(), from.sealed),
         },
       });
-      await rebuild.checkpointStore.set(
-        rebuiltMark(name),
-        await rebuild.checkpointStore.get(startedMark(name)),
-      );
-      await rebuild.checkpointStore.remove(startedMark(name));
-      for (const { subscriber } of await rebuild.checkpointStore.list()) {
-        if (subscriber.startsWith(startedSealedPrefix(name))) {
-          await rebuild.checkpointStore.remove(subscriber);
-        }
-      }
     } catch (error) {
       const cause = error instanceof PartialBatchError ? error.cause : error;
       // An event newer code wrote waits for that code, so the shadow is kept for the next rebuild.

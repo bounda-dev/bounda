@@ -34,7 +34,7 @@ import {
   rebuildProgressOf,
   rebuildReadModel,
   rebuildsPassed,
-  rebuiltMark,
+  resealedMark,
   resetReadModel,
   startedMark,
   startedSealedPrefix,
@@ -230,14 +230,14 @@ describe("rebuild marks", () => {
     expect([
       startedMark("orders"),
       startedSealedPrefix("orders"),
-      rebuiltMark("orders"),
+      resealedMark("orders"),
       redactedFromMark("orders"),
       sealedFromPrefix("orders"),
       tableMark("orders"),
     ]).toEqual([
       "read-model:rebuild-started:orders",
       "read-model:rebuild-sealed:orders:",
-      "read-model:rebuilt:orders",
+      "read-model:resealed:orders",
       "read-model:redacted-from:orders",
       "read-model:sealed-from:orders:",
       "read-model:table:orders",
@@ -1049,7 +1049,11 @@ describe("rebuildReadModel", () => {
       { subscriber: `${sealedFromPrefix("orderSummary")}customer.AddressSet`, position: 0 },
       { subscriber: `${sealedFromPrefix("orderSummary")}customer.NameSet`, position: mark },
     ]);
-    expect(await sealedFrom(startedSealedPrefix("orderSummary"))).toEqual([]);
+    // Its start reads as none once the table is in place.
+    expect(await sealedFrom(startedSealedPrefix("orderSummary"))).toEqual([
+      { subscriber: `${startedSealedPrefix("orderSummary")}customer.NameSet`, position: 0 },
+    ]);
+    expect(await storage.checkpointStore.get(startedMark("orderSummary"))).toBe(0);
     marks.push(await storage.checkpointStore.get(tableMark("orderSummary")));
     expect(new Set(marks).size).toBe(3);
     await app.stop();
@@ -1373,6 +1377,53 @@ describe("rebuildReadModel", () => {
       { orderId: "o-3", total: 30 },
     ]);
     expect(await app.pendingRebuilds()).toEqual([]);
+    await app.stop();
+  });
+
+  it("writes nothing once its table took the live one's place, so a rebuild started after keeps its start", async () => {
+    mode = "ok";
+    const base = memory();
+    let first = true;
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reach = (): void => {};
+    const committed = new Promise<void>((resolve) => {
+      reach = resolve;
+    });
+    const adapter: Adapter = {
+      ...base,
+      rebuildReadModel: async <Row extends object>(args: CreateReadModelRebuildArgs) => {
+        const rebuild = await base.rebuildReadModel<Row>(args);
+        if (!first) return rebuild;
+        first = false;
+        return {
+          ...rebuild,
+          commit: async (commit) => {
+            await rebuild.commit(commit);
+            reach();
+            await gate;
+          },
+        };
+      },
+    };
+    const { app, storage } = await setUp(adapter);
+    await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+    await app.runUntilIdle();
+
+    const rebuilding = app.rebuildReadModel("orderSummary");
+    await committed;
+    await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+    await app.runUntilIdle();
+    expect(await app.rebuildReadModel("orderSummary", { maxEvents: 1 })).toMatchObject({
+      done: false,
+    });
+    const checkpoints = await storage.checkpointStore.list();
+    expect(checkpoints).toContainEqual({ subscriber: startedMark("orderSummary"), position: 2 });
+    release();
+    expect(await rebuilding).toMatchObject({ done: true });
+    expect(await storage.checkpointStore.list()).toEqual(checkpoints);
     await app.stop();
   });
 

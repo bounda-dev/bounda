@@ -3305,9 +3305,10 @@ it holds of persons: the events and the state of processes, stored and scheduled
 redaction's kept values, dead letters and the text of their errors, layered under several persons as
 it is, each subscriber's last failure, and remembered answers, layered or sealed under the
 database's key. The snapshots go, and every read model that holds personal data is rebuilt, its
-values sealed and its blind indexes computed under the new keys. Last, in one transaction, it reads
-again every scheduled command and dead letter, the stores the runtime copies sealed values into,
-and destroys the old keys, keeping only their fingerprints, so a [restored
+values sealed and its blind indexes computed under the new keys: a rebuild that started earlier
+counts for nothing, even one that ended with no event since, and one paused then starts over. Last,
+in one transaction, it reads again every scheduled command and dead letter, the stores the runtime
+copies sealed values into, and destroys the old keys, keeping only their fingerprints, so a [restored
 copy](/guides/backups/#what-is-guaranteed) still forgets whoever a forgetting since named. The
 database's previous key goes once the last answer filed under it expires,
 `idempotencyKeyLifetimeMs` at most, so a command sent again with its key still finds its answer.

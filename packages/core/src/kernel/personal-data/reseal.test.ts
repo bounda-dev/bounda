@@ -398,8 +398,10 @@ describe("createPersonalDataReseal", () => {
 
     await begun();
     await sweepUntil("expiring");
-    expect(advance).toHaveBeenCalledTimes(2);
-    expect(advance).toHaveBeenCalledWith(await storage.eventStore.lastPosition());
+    // A mark of its own, which no rebuild started before carries, though no event came since.
+    const mark = await row("mark");
+    expect(mark).toBeGreaterThan(0);
+    expect(advance.mock.calls).toEqual([[mark], [mark]]);
     expect(logger.logged).toContainEqual({
       level: "info",
       message: "every person's key is replaced, and the old ones destroyed",
@@ -1018,6 +1020,30 @@ describe("createPersonalDataReseal", () => {
     await storage.checkpointStore.set(lease, 0);
     await reseal.restored();
     expect(await reseal.sweep(clock.now())).toBe(1);
+  });
+
+  it("draws the mark the read models are rebuilt under before it moves on to them, and again after a failure in between", async () => {
+    const advance = vi.fn<ResealReadModels["advance"]>(async () => "ready");
+    const { reseal, storage, clock, begun, sweepUntil, row } = await setUp({ advance });
+    await storage.checkpointStore.set(`${RESEAL_PREFIX}mark`, 9);
+    await begun();
+    await sweepUntil("snapshots");
+    const { set } = storage.checkpointStore;
+    let down = true;
+    vi.spyOn(storage.checkpointStore, "set").mockImplementation(async (name, position) => {
+      if (down && name === `${RESEAL_PREFIX}mark`) {
+        down = false;
+        throw new Error("down");
+      }
+      return set(name, position);
+    });
+    expect(await reseal.sweep(clock.now())).toBe(0);
+    expect((await reseal.status())?.step).toBe("snapshots");
+    clock.advance(HOLD_MS);
+    await sweepUntil("expiring");
+    const mark = await row("mark");
+    expect(mark).not.toBe(9);
+    expect(advance.mock.calls).toEqual([[mark]]);
   });
 
   it("waits after a failure as long as after the first once a pass went through between", async () => {

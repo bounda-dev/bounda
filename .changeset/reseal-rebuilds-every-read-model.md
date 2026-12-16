@@ -1,0 +1,5 @@
+---
+"@bounda-dev/core": patch
+---
+
+A reseal (`rotateTenantKey({ reseal: true })`) now rebuilds every read model that holds personal data, even one rebuilt just before it with no event since. It skipped a read model whose last rebuild had started where the stream still stood, since a reseal appends no event, and then destroyed the old keys: that table kept values sealed under them, which read `null` until the next rebuild, and rows a rebuild had indexed under the database's previous key, which no blind index found once that key was gone, until a restart. The reseal now draws a mark as it starts rebuilding the read models, and only a rebuild that started under it counts; a paused rebuild started before starts over. A rebuild also no longer writes anything after its table takes the live one's place, where a rebuild started since could find its own start removed. The read model's database keeps the mark under `read-model:resealed:<read model>`, in place of `read-model:rebuilt:<read model>`.
