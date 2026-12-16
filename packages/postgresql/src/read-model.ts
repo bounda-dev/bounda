@@ -343,8 +343,11 @@ export const rebuildPostgresqlReadModel: RebuildPostgresqlReadModelFunction = as
     withBatchedWrites(tx, async (tx) => {
       await lock(tx, fencing.lock);
       const store = checkpointsIn(tx);
-      const generation = (await store.get(fencing.generation)) + 1;
-      const saved = await store.get(progress);
+      const rows = await store.list();
+      const positionOf = (subscriber: string): number =>
+        rows.find((row) => row.subscriber === subscriber)?.position ?? 0;
+      const generation = positionOf(fencing.generation) + 1;
+      const saved = positionOf(progress);
       const resumed = saved > 0 && (await tableExists(tx, schema, shadow));
       await store.set(fencing.generation, generation);
       if (!resumed) {
@@ -352,7 +355,10 @@ export const rebuildPostgresqlReadModel: RebuildPostgresqlReadModelFunction = as
           tx,
           shadowTableStatements({ table, columns }).map((sql) => ({ sql, params: [] })),
         );
-        await store.remove(progress);
+        for (const { subscriber } of rows) {
+          if (subscriber.startsWith(fencing.progress)) await store.remove(subscriber);
+        }
+        await store.set(progress, 0);
       }
       return { generation, resumed, position: resumed ? saved : 0 };
     }),

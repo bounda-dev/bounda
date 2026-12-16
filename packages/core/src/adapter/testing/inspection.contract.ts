@@ -246,7 +246,7 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
         name: "orderSummary",
         fields: contractFields,
         logger: silentLogger,
-        progress: "rebuild:orderSummary",
+        progress: "rebuild:orderSummary:1",
       });
       await rebuild.transact(async ({ table }) => {
         await table.upsert({ orderId: "o-2", customerId: "c-2", status: "new", total: 1 });
