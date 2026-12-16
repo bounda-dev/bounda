@@ -639,7 +639,7 @@ describe.each(adapters)("redact, rebuilding what was derived, %s", (_, adapterOf
             },
           },
         },
-      } as Registry,
+      } as unknown as Registry,
       adapter,
       config: { readModels: { mailing } },
     });
