@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { Adapter } from "../../adapter/adapter.ts";
+import type {
+  Adapter,
+  CreateReadModelRebuildArgs,
+  ReadModelRebuild,
+  ReadModelTransaction,
+} from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import type { createFixedClock } from "../../contracts/clock.ts";
@@ -12,6 +17,7 @@ import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectRedacted, NotRedactedError } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
+import { LEASE_MS } from "../shared/lease.ts";
 
 type Events = Record<string, (payload: unknown) => unknown>;
 
@@ -320,7 +326,9 @@ const setUp = async (
     );
   // The worker looks again a poll later at what waited.
   const later = () => clock?.advance(60_000);
-  return { app, start, commands, queries, registered, holding, rebuilt, logged, later };
+  // A rebuild under way that wrote nothing for this long is taken over.
+  const lapse = () => clock?.advance(LEASE_MS);
+  return { app, start, commands, queries, registered, holding, rebuilt, logged, later, lapse };
 };
 
 // The registry, its read model of notes with other fields.
@@ -339,6 +347,35 @@ const clearNotes = ({ f }: FieldsArgs) => ({
   customerId: f.string().index().person(),
   text: f.string().notPersonal(),
 });
+
+const notesModule = registry.readModels.notes as unknown as {
+  readonly projections: { readonly customer: Record<string, object> };
+};
+
+// The registry, its notes projected by code written otherwise: other code, as in a deploy.
+const otherNotes = {
+  ...registry,
+  readModels: {
+    ...registry.readModels,
+    notes: {
+      ...notesModule,
+      projections: {
+        ...notesModule.projections,
+        customer: {
+          noteAdded: {
+            project: ({
+              event: { aggregateId: customerId, payload },
+              table,
+            }: {
+              event: { aggregateId: string; payload: { noteId: string; text: string | null } };
+              table: Table<{ noteId: string; customerId: string; text: string | null }>;
+            }) => table.upsert({ ...payload, customerId }),
+          },
+        },
+      },
+    },
+  },
+} as unknown as Registry;
 
 describe.each(adapters)("redact, rebuilding what was derived, %s", (_, adapterOf) => {
   it("hides the person's values in a read model on another database until its rebuild takes the table's place", async () => {
@@ -540,6 +577,124 @@ describe.each(adapters)("redact, rebuilding what was derived, %s", (_, adapterOf
     await app.redact("ana", { events: await holding("ana", "ana@old.example") });
     await app.runUntilIdle();
     await expectRedacted(app, "ana");
+  });
+
+  it("resumes a rebuild paused before the redaction of a read model that projects none of its events, reading each event once", async () => {
+    const { app, commands, registered, holding, rebuilt, lapse } = await setUp(adapterOf(), {
+      batchSize: 1,
+    });
+    await registered("ana", "ana@old.example");
+    await commands.addNote?.({ customerId: "ana", noteId: "n-1", text: "likes tea" });
+    await commands.addNote?.({ customerId: "ana", noteId: "n-2", text: "likes coffee" });
+    await app.runUntilIdle();
+    expect(await app.rebuildReadModel("notes", { maxEvents: 1 })).toMatchObject({ done: false });
+    await app.redact("ana", { events: await holding("ana", "ana@old.example") });
+    await app.runUntilIdle();
+    expect(await app.pendingRebuilds()).toEqual(["notes"]);
+    lapse();
+    await app.runUntilIdle();
+    const slices = rebuilt("notes");
+    expect(slices.at(-1)?.message).toBe("read model rebuilt");
+    const events = slices.reduce((sum, { fields }) => sum + Number(fields?.events ?? 0), 0);
+    expect(events).toBe((await app.events.read({ limit: 1_000 })).length);
+    await expectRedacted(app, "ana", { values: [reversed("ana@old.example")] });
+  });
+
+  it("drops a rebuild whose process died right after it started, and settles", async () => {
+    const base = adapterOf();
+    let dies = true;
+    const adapter: Adapter = {
+      ...base,
+      rebuildReadModel: async <Row extends object>(
+        args: CreateReadModelRebuildArgs,
+      ): Promise<ReadModelRebuild<Row>> => {
+        const rebuild = await base.rebuildReadModel<Row>(args);
+        if (args.name !== "notes" || !dies) return rebuild;
+        dies = false;
+        let transactions = 0;
+        // Nothing runs after its first transaction, its abort included.
+        return {
+          ...rebuild,
+          transact: async <T>(work: (transaction: ReadModelTransaction<Row>) => Promise<T>) => {
+            transactions += 1;
+            if (transactions > 1) throw new Error("the process died");
+            return await rebuild.transact(work);
+          },
+          abort: async () => undefined,
+          pause: async () => undefined,
+        };
+      },
+    };
+    const { app, commands, registered, holding, lapse } = await setUp(adapter);
+    await registered("ana", "ana@old.example");
+    await commands.addNote?.({ customerId: "ana", noteId: "n-1", text: "likes tea" });
+    await app.runUntilIdle();
+    await expect(app.rebuildReadModel("notes")).rejects.toThrow("the process died");
+    expect(await app.pendingRebuilds()).toEqual(["notes"]);
+    await app.redact("ana", { events: await holding("ana", "ana@old.example") });
+    await app.runUntilIdle();
+    lapse();
+    await app.runUntilIdle();
+    expect(await app.pendingRebuilds()).toEqual([]);
+    await expectRedacted(app, "ana", { values: [reversed("ana@old.example")] });
+  });
+
+  it("drops a rebuild that other code left paused before the redaction, and settles", async () => {
+    const adapter = adapterOf();
+    const mailing = memory();
+    const { app, commands, registered, holding, logged, lapse } = await setUp(adapter, { mailing });
+    await registered("ana", "ana@old.example");
+    await commands.addNote?.({ customerId: "ana", noteId: "n-1", text: "likes tea" });
+    await app.runUntilIdle();
+    const { app: other } = await createTestApp({
+      registry: otherNotes,
+      adapter,
+      config: { readModels: { mailing } },
+    });
+    expect(await other.rebuildReadModel("notes", { maxEvents: 1 })).toMatchObject({ done: false });
+    await other.stop();
+    await app.redact("ana", { events: await holding("ana", "ana@old.example") });
+    await app.runUntilIdle();
+    lapse();
+    await app.runUntilIdle();
+    expect(logged).toContainEqual({
+      level: "info",
+      message: "read model rebuild dropped",
+      fields: { readModel: "notes" },
+    });
+    expect(await app.pendingRebuilds()).toEqual([]);
+    await expectRedacted(app, "ana", { values: [reversed("ana@old.example")] });
+  });
+
+  it("leaves a rebuild that goes on elsewhere to whoever runs it, and settles once it has", async () => {
+    const adapter = adapterOf();
+    const mailing = memory();
+    const { app, commands, registered, holding, logged, later } = await setUp(adapter, {
+      batchSize: 1,
+      mailing,
+    });
+    await registered("ana", "ana@old.example");
+    for (const noteId of ["n-1", "n-2", "n-3"]) {
+      await commands.addNote?.({ customerId: "ana", noteId, text: "likes tea" });
+    }
+    await app.runUntilIdle();
+    const { app: other } = await createTestApp({
+      registry: otherNotes,
+      adapter,
+      config: { readModels: { mailing }, runtime: { dispatcher: { batchSize: 1 } } },
+    });
+    stops.push(() => other.stop());
+    expect(await other.rebuildReadModel("notes", { maxEvents: 1 })).toMatchObject({ done: false });
+    await app.redact("ana", { events: await holding("ana", "ana@old.example") });
+    // Other code goes on a slice at a time, a poll of the worker apart.
+    for (;;) {
+      await app.runUntilIdle();
+      later();
+      if ((await other.rebuildReadModel("notes", { maxEvents: 1 })).done) break;
+    }
+    await app.runUntilIdle();
+    expect(logged.filter(({ message }) => message === "read model rebuild dropped")).toEqual([]);
+    await expectRedacted(app, "ana", { values: [reversed("ana@old.example")] });
   });
 
   it("rejects in expectRedacted until the worker has rebuilt what projects the redacted events", async () => {

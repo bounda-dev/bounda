@@ -163,7 +163,7 @@ export const rebuildProgressOf: RebuildProgressOfFunction = (subscriber) =>
     ? subscriber.slice(REBUILD_PREFIX.length, subscriber.lastIndexOf(":"))
     : null;
 
-// How many batches of `dispatcher.batchSize` events a slice of a rebuild the worker runs after a
+// How many batches of `dispatcher.batchSize` events a slice of a rebuild the worker runs for a
 // redaction projects: enough to make each slice's setup worth it, few enough to end well within
 // the claim the worker holds on the redaction's entry.
 export const REDACTION_REBUILD_BATCHES = 10;
@@ -202,6 +202,20 @@ export const rebuildsPassed: RebuildsPassedFunction = ({ checkpoints, name, posi
   checkpoints.every(
     (checkpoint) =>
       !checkpoint.subscriber.startsWith(progressPrefix(name)) || checkpoint.position >= position,
+  );
+
+export interface RebuildProgressFunction {
+  (checkpoints: readonly Checkpoint[], name: string): string;
+}
+
+// The progress of every rebuild of the read model under way, as one value that changes as they go
+// on: whenever one of them writes a batch, and when one ends.
+export const rebuildProgress: RebuildProgressFunction = (checkpoints, name) =>
+  JSON.stringify(
+    checkpoints
+      .filter(({ subscriber }) => subscriber.startsWith(progressPrefix(name)))
+      .map(({ subscriber, position }) => [subscriber, position])
+      .sort(),
   );
 
 export interface ResetReadModelArgs {
@@ -369,6 +383,9 @@ interface RebuildReadModelWithOptions extends Omit<RebuildReadModelArgs, "env" |
    * The storage, open already, which the caller closes; opened and closed here when omitted.
    */
   readonly storage?: Storage;
+  // Go on only with a shadow this code left that projected something: any other rebuild under way
+  // is dropped instead, as the worker does with one a redaction waits for.
+  readonly resumeOnly?: boolean;
 }
 
 // The kinds of event the catalogue held when the app started.
@@ -434,6 +451,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     maxEvents,
     actor,
     storage: given,
+    resumeOnly = false,
   } = args;
   if (actor !== undefined) checkActor(actor);
   const registry = validateRegistry(givenRegistry);
@@ -518,6 +536,22 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       logger,
       progress,
     });
+    if (resumeOnly && !rebuild.resumed) {
+      try {
+        await rebuild.transact(async ({ checkpointStore }) => {
+          for (const { subscriber } of await checkpointStore.list()) {
+            if (subscriber.startsWith(progressPrefix(name)))
+              await checkpointStore.remove(subscriber);
+          }
+        });
+      } catch (error) {
+        await rebuild.abort().catch(() => undefined);
+        throw error;
+      }
+      await rebuild.abort();
+      logger.info("read model rebuild dropped", { readModel: name, ...actedBy(actor) });
+      return { events: 0, position: 0, done: false };
+    }
     const { batchSize } = config.runtime.dispatcher;
     let { position } = rebuild;
     const budget = maxEvents ?? Number.POSITIVE_INFINITY;

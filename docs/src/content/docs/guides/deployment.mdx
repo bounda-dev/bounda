@@ -438,7 +438,14 @@ hides the person's values in its table as the live read model does, and another 
 one that started before a redaction of a type the read model projects, whose old values the worker
 removes meanwhile, or before such a seal, starts again from a fresh table. A rebuild run by hand
 meanwhile is taken over by the worker's next slice, which goes on from where it got: wait for the
-worker's `read model rebuilt` log line instead. The read
+worker's `read model rebuilt` log line instead. A rebuild under way of any other read model with
+personal fields that has not projected a redaction holds the redaction's old values back: the worker
+leaves it alone while it writes a batch at least once a lease, as one run by hand with the next
+release's code before the deploy does, and takes over one that wrote nothing for that long, paused
+or left by a process that died. One its code can go on with, it runs a slice a pass until it has, and
+one it has not finished by then stays in `app.pendingRebuilds()`, where running it again goes on
+from where the worker got; any other, left by other code or before it projected anything, it drops,
+logging `read model rebuild dropped`, and the next rebuild starts afresh. The read
 model's database keeps where the stream stood when its last rebuild started, under
 `read-model:rebuilt:<read model>`, and while one runs, under `read-model:rebuild-started:<read
 model>`, with the mark of each event type's last seal for good the stream held then under

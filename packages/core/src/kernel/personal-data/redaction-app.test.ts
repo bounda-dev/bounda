@@ -13,6 +13,7 @@ import type { UpcastContext } from "../../modules/upcast.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, expectRedacted, NotRedactedError } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
+import { LEASE_MS } from "../shared/lease.ts";
 import { REDACTION_SCRUB_COMMAND } from "./redaction.ts";
 
 type Events = Record<string, (payload: unknown) => unknown>;
@@ -926,7 +927,7 @@ describe.each(adapters)("redact, %s", (_, adapterOf) => {
     ]);
   }, 30_000);
 
-  it("keeps what a rebuild under way has to write over until it has projected the redaction", async () => {
+  it("takes over a rebuild under way, which writes over what it copied before the old values go", async () => {
     const { app, clock, commands, queries, registered, holding, scheduled } = await setUp(
       adapterOf(),
     );
@@ -945,11 +946,12 @@ describe.each(adapters)("redact, %s", (_, adapterOf) => {
         rows.filter((row) => JSON.stringify(row).includes("RedactionScrub")),
       );
     expect(await kept()).toHaveLength(1);
-    expect(await app.rebuildReadModel("notes")).toMatchObject({ done: true });
-    // The worker looks again a while after the rounds it waited.
-    clock.advance(60_000);
+    // Nothing ran it for a lease.
+    clock.advance(LEASE_MS);
     await app.runUntilIdle();
     expect(await kept()).toEqual([]);
+    // The worker finished it: the table in place is the shadow that copied the notes.
+    expect(await app.pendingRebuilds()).toEqual([]);
     expect(await queries.notesOf?.({ customerId: "ana" })).toEqual([
       { noteId: "n-1", customerId: "ana", text: null },
       { noteId: "n-2", customerId: "ana", text: null },
