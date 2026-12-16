@@ -267,6 +267,12 @@ jobs:
           # Stryker holds the report of `core`, a hundred megabytes, with every mutant it reuses, past
           # the heap Node gives by default.
           NODE_OPTIONS: --max-old-space-size=8192
+          # The heap of each test runner, which would otherwise take NODE_OPTIONS' too. A mutant
+          # that loops and allocates then runs its own process out of memory, and Stryker
+          # restarts it, instead of the runners together filling the machine until GitHub loses
+          # it: its 16 GB hold Stryker's own process, up to 3 GB, and one runner per core. The
+          # initial test run of a whole package is the largest a runner holds.
+          TEST_RUNNER_HEAP_MB: 3072
           # The shard's timing reads the times of day of Stryker's log as UTC.
           TZ: UTC
         run: |
@@ -274,6 +280,7 @@ jobs:
           # Vitest adds a job summary on every run Stryker starts, one per mutant, past what GitHub
           # takes; the report job writes the one that matters.
           env -u GITHUB_STEP_SUMMARY pnpm --filter "./packages/$PACKAGE" exec stryker run reports/mutation/stryker.shard.json \
+            --testRunnerNodeArgs "--max-old-space-size=$TEST_RUNNER_HEAP_MB" \
             | tee "packages/$PACKAGE/reports/mutation/stryker.log"
           # Stryker writes no report when the files it mutates hold no mutant. An empty one tells
           # the report job the shard ran, so it records those files and the next plan weighs them
