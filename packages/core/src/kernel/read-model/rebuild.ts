@@ -563,6 +563,11 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     const budget = maxEvents ?? Number.POSITIVE_INFINITY;
     let events = 0;
     try {
+      // A reseal that drew its mark since the read above found this rebuild not yet open, so nothing
+      // fences it off: it starts again under the mark, and the key, in force.
+      if (personal && (await storage.checkpointStore.get(RESEAL_MARK)) !== resealed) {
+        throw new StaleShadow();
+      }
       // Kept from the start, before anything is read, so a redaction that commits while this one
       // projects what it read before waits for it; and where the stream stood, and the seals for
       // good it held, since everything a redaction or the backfill made unreadable before then

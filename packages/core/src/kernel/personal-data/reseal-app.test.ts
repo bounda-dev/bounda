@@ -169,9 +169,9 @@ const fingerprintsIn = (tables: readonly InspectedTable[], fingerprints: Readonl
     }),
   );
 
-// The first rebuild held, once it took the database's key and opened its shadow, as it reads where
-// the stream stands, until released.
-const stalledAtStart = (base: Adapter) => {
+// The first rebuild held, once it took the database's key, until released: before it opens its
+// shadow, or once it opened it, as it reads where the stream stands.
+const stalledAtStart = (base: Adapter, at: "open" | "start" = "start") => {
   let armed = true;
   let stall: (() => Promise<void>) | undefined;
   let release = (): void => {};
@@ -199,9 +199,14 @@ const stalledAtStart = (base: Adapter) => {
       };
     },
     rebuildReadModel: async <Row extends object>(args: CreateReadModelRebuildArgs) => {
+      const held = armed;
+      armed = false;
+      if (held && at === "open") {
+        reach();
+        await gate;
+      }
       const rebuild = await base.rebuildReadModel<Row>(args);
-      if (armed) {
-        armed = false;
+      if (held && at === "start") {
         stall = async () => {
           stall = undefined;
           reach();
@@ -463,6 +468,28 @@ describe.each(adapters)("a reseal of the tenant's personal data, %s", (_, adapte
     expect(readPart((await app.status()).keyRotation)?.reseal).toMatchObject({
       step: "complete",
     });
+    expect(await queries.byEmail?.({ email: "ana@example.com" })).toEqual({
+      customerId: "ana",
+      email: "ana@example.com",
+      plan: "pro",
+    });
+  });
+
+  it("starts over a rebuild that took the database's key before the rotation and opens its shadow once the reseal is complete", async () => {
+    const stalled = stalledAtStart(adapterOf(), "open");
+    const { app, clock, queries, register } = await setUp(stalled.adapter);
+    await register("ana");
+    const rebuilding = app.rebuildReadModel("customers");
+    await stalled.reached;
+    await app.rotateTenantKey({ reseal: true });
+    await app.runUntilIdle();
+    clock.advance(RESEAL_SWITCH_MS);
+    await app.runUntilIdle();
+    expect(readPart((await app.status()).keyRotation)?.reseal).toMatchObject({
+      step: "complete",
+    });
+    stalled.release();
+    expect(await rebuilding).toMatchObject({ done: true });
     expect(await queries.byEmail?.({ email: "ana@example.com" })).toEqual({
       customerId: "ana",
       email: "ana@example.com",
