@@ -312,26 +312,32 @@ describe("delivering an event to a failed instance that a retry resumes meanwhil
     return { ...set, event: paid(placed, "o-1") };
   };
 
-  it.each([
+  const windows: [string, number][] = [
     ["between the read that routes it and the step", 1],
     ["between the step's read and its commit", 2],
-  ])("runs no handler while another delivery holds its claim, resumed %s", async (_, read) => {
-    const { harness, checkout, types, deliver, event } = await resumedAfterRead(read);
-    const key = { handler: checkout.identity, eventId: event.id };
-    await harness.storage.inboxLedger.tryClaim({ ...key, now: harness.clock.now(), leaseMs: HOUR });
+  ];
 
-    expect((await deliver(checkout, event)).outcome).toBe("hold");
-    expect(await types("o-1")).toEqual([
-      PROCESS_EVENTS.started,
-      PROCESS_EVENTS.failed,
-      PROCESS_EVENTS.resumed,
-    ]);
-  });
+  it.each(windows)(
+    "runs no handler while another delivery holds its claim, resumed %s",
+    async (_, read) => {
+      const { harness, checkout, types, deliver, event } = await resumedAfterRead(read);
+      const key = { handler: checkout.identity, eventId: event.id };
+      await harness.storage.inboxLedger.tryClaim({
+        ...key,
+        now: harness.clock.now(),
+        leaseMs: HOUR,
+      });
 
-  it.each([
-    ["between the read that routes it and the step", 1],
-    ["between the step's read and its commit", 2],
-  ])("runs the handler under its claim, resumed %s", async (_, read) => {
+      expect((await deliver(checkout, event)).outcome).toBe("hold");
+      expect(await types("o-1")).toEqual([
+        PROCESS_EVENTS.started,
+        PROCESS_EVENTS.failed,
+        PROCESS_EVENTS.resumed,
+      ]);
+    },
+  );
+
+  it.each(windows)("runs the handler under its claim, resumed %s", async (_, read) => {
     const { harness, checkout, types, deliver, event } = await resumedAfterRead(read);
     expect((await deliver(checkout, event)).outcome).toBe("done");
     expect(await types("o-1")).toEqual([
