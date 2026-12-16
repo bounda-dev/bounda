@@ -162,7 +162,7 @@ export interface CreatePersonalDataResealFunction {
 // Drawn as a reseal starts rebuilding the read models, and carried by every rebuild that starts
 // since to the table it puts in place: a rebuild that started before, even with no event since, as
 // a reseal appends none, carries another.
-export const RESEAL_MARK = `${RESEAL_PREFIX}mark`;
+export const RESEAL_MARK: string = `${RESEAL_PREFIX}mark`;
 
 const ROWS = {
   started: `${RESEAL_PREFIX}started`,
