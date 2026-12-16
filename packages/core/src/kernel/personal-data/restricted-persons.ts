@@ -17,7 +17,7 @@ import {
   createCheckpointedSubscriber,
 } from "../dispatch/delivery.ts";
 import type { ReadModelRuntime } from "../read-model/build-read-models.ts";
-import { markedCompareAndSet } from "../read-model/stream-marks.ts";
+import { markedCompareAndSet, reachedOf } from "../read-model/stream-marks.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
 import type { TracerFunction } from "../telemetry.ts";
 
@@ -102,8 +102,9 @@ export const createRestrictedPersonsSubscriber: CreateRestrictedPersonsSubscribe
     name,
     kind: "projection",
     position: () => storage.checkpointStore.get(name),
-    claim: ({ wait, events, work }) =>
-      storage.transact({
+    claim: async ({ wait, events, work }) => {
+      const furthest = reached === undefined ? 0 : await reached.get(reachedOf(name));
+      return storage.transact({
         subscriber: name,
         wait,
         work: (transaction) =>
@@ -112,7 +113,7 @@ export const createRestrictedPersonsSubscriber: CreateRestrictedPersonsSubscribe
             compareAndSet: reached
               ? markedCompareAndSet({
                   checkpoints: transaction.checkpointStore,
-                  reached,
+                  furthest,
                   subscriber: name,
                   events,
                 })
@@ -120,7 +121,8 @@ export const createRestrictedPersonsSubscriber: CreateRestrictedPersonsSubscribe
                   transaction.checkpointStore.compareAndSet(name, expected, position),
             restrictedPersons: transaction.restrictedPersons,
           }),
-      }),
+      });
+    },
     process: async (events, { restrictedPersons }) => {
       for (const event of events) await applyToRestrictedPersons(restrictedPersons, event);
       return events.length;

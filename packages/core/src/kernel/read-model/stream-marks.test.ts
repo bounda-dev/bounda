@@ -44,7 +44,7 @@ describe("markedCompareAndSet", () => {
     const checkpoints = createMemoryCheckpointStore();
     const move = markedCompareAndSet({
       checkpoints,
-      reached: createMemoryCheckpointStore(),
+      furthest: 0,
       subscriber: "projection:orders",
       events: [eventAt(4, "a"), eventAt(7, "b")],
     });
@@ -55,12 +55,10 @@ describe("markedCompareAndSet", () => {
 
   it("draws a fresh mark of each batch that moved on from behind the furthest reached, and none of one that did not", async () => {
     const checkpoints = createMemoryCheckpointStore();
-    const reached = createMemoryCheckpointStore();
-    await reached.set(reachedOf("projection:orders"), 7);
     const moveTo = (position: number) =>
       markedCompareAndSet({
         checkpoints,
-        reached,
+        furthest: 7,
         subscriber: "projection:orders",
         events: [eventAt(position, `e-${position}`)],
       });
@@ -81,7 +79,7 @@ describe("markedCompareAndSet", () => {
     await checkpoints.set("projection:orders", 2);
     const move = markedCompareAndSet({
       checkpoints,
-      reached: createMemoryCheckpointStore(),
+      furthest: 0,
       subscriber: "projection:orders",
       events: [eventAt(4, "a")],
     });
@@ -93,7 +91,7 @@ describe("markedCompareAndSet", () => {
     const checkpoints = createMemoryCheckpointStore();
     const move = markedCompareAndSet({
       checkpoints,
-      reached: createMemoryCheckpointStore(),
+      furthest: 0,
       subscriber: "projection:orders",
       events: [eventAt(4, "a")],
     });

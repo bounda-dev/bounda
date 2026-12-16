@@ -5,7 +5,7 @@ import { silentLogger } from "../../contracts/logger.ts";
 import { createMemoryCheckpointStore } from "../../memory/checkpoint-store.ts";
 import { memory } from "../../memory/index.ts";
 import { fieldBuilder as f } from "../../modules/view.ts";
-import { eventMark, streamMarkOf } from "../read-model/stream-marks.ts";
+import { behindMarkOf, eventMark, reachedOf, streamMarkOf } from "../read-model/stream-marks.ts";
 import { tracer } from "../telemetry.ts";
 import {
   createRestrictedPersonsSubscriber,
@@ -66,6 +66,12 @@ describe("createRestrictedPersonsSubscriber", () => {
 });
 
 describe("the checkpoint of a database's copy of who is restricted", () => {
+  const reachedAt = async (furthest: number) => {
+    const reached = createMemoryCheckpointStore();
+    await reached.set(reachedOf("restrictions:orders"), furthest);
+    return reached;
+  };
+
   const restricted = {
     id: "e-1",
     position: 1,
@@ -75,12 +81,24 @@ describe("the checkpoint of a database's copy of who is restricted", () => {
     payload: { personId: "ana", restrictions: [{ ground: "legal-claims", categories: null }] },
   } as unknown as StoredEvent;
 
+  const streamMark = {
+    subscriber: streamMarkOf("restrictions:orders"),
+    position: eventMark("e-1"),
+  };
+
   it.each([
-    [false, []],
-    [true, [{ subscriber: streamMarkOf("restrictions:orders"), position: eventMark("e-1") }]],
+    [null, []],
+    [0, [streamMark]],
+    [
+      1,
+      [
+        streamMark,
+        { subscriber: behindMarkOf("restrictions:orders"), position: expect.any(Number) },
+      ],
+    ],
   ])(
-    "is marked with the event it stands at only in a database of read models alone (%s)",
-    async (marked, marks) => {
+    "is marked with the event it stands at only in a database of read models alone, and as moved on from behind the furthest reached (%s)",
+    async (furthest, marks) => {
       const storage = await memory().createReadModel<Record<string, unknown>>({
         name: "orders",
         fields: { orderId: f.string().primaryKey(), customerId: f.string().person() },
@@ -91,7 +109,7 @@ describe("the checkpoint of a database's copy of who is restricted", () => {
         readModel: { name: "orders", storage },
         logger: silentLogger,
         errorText: "omit",
-        ...(marked ? { reached: createMemoryCheckpointStore() } : {}),
+        ...(furthest === null ? {} : { reached: await reachedAt(furthest) }),
       });
       await subscriber.deliver({
         read: async (after) => ({ events: after < 1 ? [restricted] : [] }),
