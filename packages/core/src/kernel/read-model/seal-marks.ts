@@ -2,7 +2,7 @@ import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoi
 
 // Per event type as stored, the mark of the last seal for good of what an event of it held: what
 // tells a table filled after that seal from one filled before it, or by another copy of the stream.
-export type Seals = ReadonlyMap<string, number>;
+export interface Seals extends ReadonlyMap<string, number> {}
 
 export interface FreshMarkFunction {
   (): number;
