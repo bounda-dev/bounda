@@ -115,8 +115,8 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
   restores,
   restoring: { restart: restartFound, settle: settleRestore, declareUndone },
   reconciliation,
-  reseal,
-  rotation,
+  reseal: keyedReseal,
+  rotation: keyedRotation,
   ids,
   clock,
   logger,
@@ -129,6 +129,12 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
     }
     return hierarchy;
   };
+  // `createRekeying` builds the reseal and the rotation whenever the app has keys.
+  const rekeyingFor = (operation: string) => ({
+    tenantKeys: keysFor(operation).tenantKeys,
+    reseal: keyedReseal as PersonalDataReseal,
+    rotation: keyedRotation as KeyRotation,
+  });
   const forgetThisTenant = async (
     name: string,
     { despiteLegalObligations = false }: ForgetTenantOptions,
@@ -150,8 +156,10 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
       // Newer code declares it, and may keep its keys whatever this call says.
       const ahead = categories.find((category) => personalCategories.ahead(category));
       if (ahead !== undefined) throw runtimeText(new CategoryAheadError(ahead));
-      const held = categories.filter(
-        (category) => personalCategories.of(category)?.basis === "legal-obligation",
+      const held = categories.filter((category) =>
+        personalCategories.all.some(
+          ({ name, basis }) => name === category && basis === "legal-obligation",
+        ),
       );
       if (held.length > 0 && !despiteLegalObligations) {
         throw runtimeText(
@@ -161,8 +169,8 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
           ),
         );
       }
+      await fileEncryptions.refuseClear();
     }
-    if (earlier === null) await fileEncryptions.refuseClear();
     changing();
     // Its record, which this call takes, or another instance once the claim runs out. A call that
     // finds the tenant forgotten by another first is recorded as one more call.
@@ -237,10 +245,10 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
   const rotateTenantKey = async ({
     reseal: resealing = false,
   }: RotateTenantKeyOptions = {}): Promise<TenantKeyVersions> => {
-    const { tenantKeys } = keysFor("rotateTenantKey");
+    const { tenantKeys, reseal } = rekeyingFor("rotateTenantKey");
     // A rotation would rewrap the keys a reseal still replaces; another reseal waits for the
     // previous one to end altogether.
-    if (resealing && reseal !== undefined && (await reseal.active())) {
+    if (resealing && (await reseal.active())) {
       throw runtimeText(
         new ValidationError(
           "A reseal of the tenant's personal data is under way: another one can start once it is complete",
@@ -248,7 +256,7 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
         ),
       );
     }
-    if (reseal !== undefined && (await reseal.holdsSuperseded())) {
+    if (await reseal.holdsSuperseded()) {
       throw runtimeText(
         new ValidationError(
           "A reseal keeps the persons' keys it replaced: the tenant's key rotates again once it destroys them",
@@ -257,11 +265,11 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
       );
     }
     // Begun before the rotation, so the worker never rewraps a key the reseal replaces.
-    if (resealing) await reseal?.begin();
+    if (resealing) await reseal.begin();
     await tenantKeys.rotate();
     // Each file has a new key too, which the worker moves it under once it can.
     await fileEncryptions.refresh();
-    if (resealing) await reseal?.switchDatabaseKey();
+    if (resealing) await reseal.switchDatabaseKey();
     const versions = await tenantKeys.kids();
     logger.info(
       resealing
@@ -277,13 +285,13 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
   const retireTenantKeys = async (
     report: ChangeReport<NonNullable<RetireTenantKeysAccess["detail"]>>,
   ): Promise<readonly string[]> => {
-    const { tenantKeys } = keysFor("retireTenantKeys");
+    const { tenantKeys, reseal, rotation } = rekeyingFor("retireTenantKeys");
     const { previous, since } = await tenantKeys.kids();
     if (previous.length === 0) {
       report.changed({ versions: 0, files: 0 });
       return [];
     }
-    if (reseal !== undefined && (await reseal.holdsSuperseded())) {
+    if (await reseal.holdsSuperseded()) {
       throw runtimeText(
         new ValidationError(
           "A reseal keeps the persons' keys it replaced, wrapped under an older version of the tenant's key: wait for it to destroy them",
@@ -301,7 +309,7 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
         ),
       );
     }
-    if (rotation !== undefined && !(await rotation.settled())) {
+    if (!(await rotation.settled())) {
       throw runtimeText(
         new ValidationError(
           "Keys are still wrapped under an older version of the tenant's key: wait for the rotation to finish",

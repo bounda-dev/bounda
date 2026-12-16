@@ -15,8 +15,12 @@ import { capitalize, toKebabCase } from "../../modules/naming.ts";
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { ProcessCorrelation, ProcessEntry } from "../../modules/process.ts";
 import type { AggregateEntry, Registry } from "../../modules/registry.ts";
-import type { AggregateRuntime, AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
-import { readOrThrow } from "../aggregate/upcasting.ts";
+import type {
+  AggregateRuntime,
+  AggregatesRuntime,
+  EventRuntime,
+  ShapeRuntime,
+} from "../aggregate/runtime.ts";
 import type { PersonalMarks } from "../personal-data/marks.ts";
 import { restrictionBasisOf } from "../policy/build-policies.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
@@ -179,7 +183,8 @@ interface FormerName {
 }
 
 // The qualified event types of the app: those a process can name, those the app retired, and
-// the former and merged names of either, with what each is now.
+// every name of their lineage with what each is now. A current or retired name stands for itself
+// there, which `current` and `retired` answer first.
 interface KnownEvents {
   readonly current: ReadonlySet<string>;
   readonly retired: ReadonlySet<string>;
@@ -208,14 +213,13 @@ const refusalOf = (
   if (known.current.has(name)) return null;
   if (known.retired.has(name)) return retiredEvent(path, name);
   const former = known.former.get(name);
-  const aggregate = name.slice(0, Math.max(name.indexOf("."), 0));
-  if (former === undefined && known.retiredAggregates.has(aggregate)) {
-    return retiredAggregate(path, aggregate);
-  }
   if (former === undefined) {
-    return new ConfigurationError(
-      `${path}: "${name}" is not an event of the app; name events as events.<aggregate>.<Event>`,
-    );
+    const aggregate = name.slice(0, Math.max(name.indexOf("."), 0));
+    return known.retiredAggregates.has(aggregate)
+      ? retiredAggregate(path, aggregate)
+      : new ConfigurationError(
+          `${path}: "${name}" is not an event of the app; name events as events.<aggregate>.<Event>`,
+        );
   }
   if (former.retired) {
     return new ConfigurationError(
@@ -384,25 +388,27 @@ type IdFieldRoute = { readonly correlate: Correlator } | { readonly refused: str
 // stored: a transform's output, which is, cannot be read from it.
 const byIdField = (
   aggregates: AggregatesRuntime,
-  aggregate: string,
+  { aggregateIdField: field }: AggregateRuntime,
   qualified: string,
 ): IdFieldRoute => {
-  const field = aggregates.byName[aggregate]?.aggregateIdField;
-  const [source = "", type = ""] = qualified.split(".");
-  const schema = aggregates.byName[source]?.eventsByType[type]?.schema ?? null;
+  // A current event of the app: the config and the handlers name no other.
+  const [source, type] = qualified.split(".") as [string, string];
+  const { schema } = (aggregates.byName[source] as AggregateRuntime).eventsByType[
+    type
+  ] as EventRuntime;
   const correlateIt = `say which instance it belongs to with from.${qualified}(…) in correlate`;
   if (schema !== null && !(schema instanceof z.ZodObject)) {
     return {
       refused: `its payload schema is not a plain z.object, so its "${field}" cannot be read; ${correlateIt}`,
     };
   }
-  if (field === undefined || schema === null || !(field in schema.shape)) {
+  if (schema === null || !(field in schema.shape)) {
     return { refused: `give its payload "${field}" or ${correlateIt}` };
   }
   return {
     correlate: (event) => {
       const id: unknown = Reflect.get(event.payload as object, field);
-      return id === null || id === undefined || id === "" ? null : (id as string);
+      return id === undefined || id === "" ? null : (id as string | null);
     },
   };
 };
@@ -424,7 +430,8 @@ const buildProcess = (
   )({ events });
   const state = compileProcessState(path, entry);
   // Built from the same registry: the aggregate holds the history of every process's state.
-  const { processStates } = aggregates.byName[aggregate] as AggregateRuntime;
+  const runtime = aggregates.byName[aggregate] as AggregateRuntime;
+  const { processStates } = runtime;
   const deadlineFields = deadlineFieldsOf(state.schema);
   const startedBy = knownEvents(path, declared.startedBy, known);
   const completedBy = knownEvents(path, declared.completedBy ?? [], known);
@@ -433,7 +440,7 @@ const buildProcess = (
   const own = (qualified: string): boolean => qualified.startsWith(`${aggregate}.`);
   for (const qualified of new Set([...startedBy, ...completedBy, ...Object.keys(handlers)])) {
     if (own(qualified) || correlate[qualified] !== undefined) continue;
-    const route = byIdField(aggregates, aggregate, qualified);
+    const route = byIdField(aggregates, runtime, qualified);
     if ("refused" in route) {
       throw new ConfigurationError(
         `${path}: "${qualified}" comes from another aggregate; ${route.refused}`,
@@ -458,7 +465,7 @@ const buildProcess = (
     deadlineFields,
     deadlineHandlers: compileDeadlines(path, entry, deadlineFields),
     renamedDeadlines: compileRenamedDeadlines(path, entry, deadlineFields),
-    ports: aggregates.byName[aggregate]?.ports ?? {},
+    ports: runtime.ports,
     restricted: restrictionBasisOf(path, entry.module.restricted),
     readsToRoute: (event) =>
       correlate[qualifiedEventType(event.aggregateType, event.type)] !== undefined,
@@ -468,7 +475,6 @@ const buildProcess = (
       if (correlator === undefined) {
         return event.aggregateType === aggregate ? event.aggregateId : null;
       }
-      readOrThrow(event);
       const instanceId: unknown = correlator(event);
       if (instanceId === null || (typeof instanceId === "string" && instanceId !== "")) {
         return instanceId;
@@ -516,7 +522,6 @@ export const buildProcesses: BuildProcessesFunction = ({ registry, aggregates, c
   const former = new Map<string, FormerName>();
   for (const aggregate of Object.keys(registry.aggregates)) {
     for (const [name, of] of lineageOf(registry.aggregates, aggregate)) {
-      if (name === of.type) continue;
       const qualifiedName = qualifiedEventType(aggregate, name);
       formerly[aggregate] = { ...formerly[aggregate], [name]: qualifiedName };
       former.set(qualifiedName, {
@@ -578,7 +583,7 @@ const processLineageOf = (
     name: `${aggregate}.${key}`,
     aggregate,
     key,
-    identity: `${aggregates.byName[aggregate]?.identity ?? aggregate}.${formerly[0] ?? key}`,
+    identity: `${(aggregates.byName[aggregate] as AggregateRuntime).identity}.${formerly[0] ?? key}`,
     formerly,
   };
 };
@@ -623,10 +628,10 @@ export const withProcessIdentities: WithProcessIdentitiesFunction = (
   aggregates,
   identities,
 ) => {
-  const renewed = <T extends ProcessLineage>(process: T): T => {
-    const identity = identities.get(process.name) ?? process.identity;
-    return identity === process.identity ? process : { ...process, identity };
-  };
+  const renewed = <T extends ProcessLineage>(process: T): T => ({
+    ...process,
+    identity: identities.get(process.name) ?? process.identity,
+  });
   const all = new Map(processes.all.map((process) => [process, renewed(process)]));
   const now = (process: ProcessRuntime): ProcessRuntime => all.get(process) ?? process;
   return {
@@ -665,8 +670,8 @@ export interface ProcessesByEveryNameFunction {
 export const processesByEveryName: ProcessesByEveryNameFunction = (aggregates, all) =>
   Object.fromEntries([
     ...all.flatMap((process) => {
-      const owner = aggregates.byName[process.aggregate];
-      const names = [process.aggregate, ...(owner?.formerly ?? [])];
+      const { formerly } = aggregates.byName[process.aggregate] as AggregateRuntime;
+      const names = [process.aggregate, ...formerly];
       return names.flatMap((name) =>
         [process.key, ...process.formerly].map((key) => [`${name}.${key}`, process] as const),
       );

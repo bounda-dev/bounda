@@ -574,6 +574,84 @@ describe("forgetTenant", () => {
     ]);
   });
 
+  it("settles a forgetting cut short before the persons' keys went, though the call that settles it is not told of the keys a legal obligation keeps", async () => {
+    const adapter = memory();
+    let failing = true;
+    const flaky: Adapter = {
+      ...adapter,
+      createStorage: async () => {
+        const storage = await adapter.createStorage();
+        const forgotten = storage.forgotten();
+        return {
+          ...storage,
+          forgotten: () => ({
+            ...forgotten,
+            personalKeys: {
+              ...forgotten.personalKeys,
+              clear: async () => {
+                if (failing) {
+                  failing = false;
+                  throw new Error("the database is busy");
+                }
+                await forgotten.personalKeys.clear();
+              },
+            },
+          }),
+        };
+      },
+    };
+    const { app } = await createTestApp({ registry, adapter: flaky });
+    stops.push(() => app.stop());
+    await register(app, "c-1");
+    await expect(app.forgetTenant("default", { despiteLegalObligations: true })).rejects.toThrow(
+      "the database is busy",
+    );
+    await app.forgetTenant("default");
+    await expectTenantForgotten(app);
+  });
+
+  it("settles the forgetting once, as the call's actor, and logs it from the call that wrote it alone", async () => {
+    const adapter = memory();
+    let settled = 0;
+    const counting: Adapter = {
+      ...adapter,
+      createStorage: async () => {
+        const storage = await adapter.createStorage();
+        const forgotten = storage.forgotten();
+        return {
+          ...storage,
+          forgotten: () => ({
+            ...forgotten,
+            snapshotStore: {
+              ...forgotten.snapshotStore,
+              clear: async () => {
+                settled += 1;
+                await forgotten.snapshotStore.clear();
+              },
+            },
+          }),
+        };
+      },
+    };
+    const recording = createRecordingLogger();
+    const { app } = await createTestApp({ registry, adapter: counting, logger: recording.logger });
+    stops.push(() => app.stop());
+    await register(app, "c-1");
+    const { eventId } = await app
+      .as("dpo-1")
+      .forgetTenant("default", { despiteLegalObligations: true });
+    expect(settled).toBe(1);
+    await app.forgetTenant("default");
+    expect(recording.entries.filter(({ message }) => message === "tenant forgotten")).toEqual([
+      { level: "warn", message: "tenant forgotten", fields: { tenant: "default", eventId } },
+    ]);
+    const stored = await (await adapter.createStorage()).eventStore.readAll({
+      afterPosition: 0,
+      limit: 100,
+    });
+    expect(stored.find(({ type }) => type === "TenantForgotten")?.metadata.actor).toBe("dpo-1");
+  });
+
   it("leaves the record its hook failed to take to the next pass, which takes it over as the call's actor", async () => {
     const accesses: PersonalDataAccess[] = [];
     let fails = true;
@@ -2368,6 +2446,39 @@ describe("freezeTenant", () => {
     expect(rows.db.prepare(`SELECT "state", "since" FROM "bounda_tenant_fence"`).all()).toEqual([
       { state: "frozen", since: frozenAt },
     ]);
+  });
+
+  it("reads the tenant key record for its freeze no sooner after its own thaw than after any other read", async () => {
+    const store = createMemoryTenantKeyStore();
+    let reads = 0;
+    const counted: TenantKeyStore = {
+      ...store,
+      get: (tenant) => {
+        reads += 1;
+        return store.get(tenant);
+      },
+    };
+    const { app, clock } = await createTestApp({
+      registry,
+      config: {
+        runtime: {
+          personalData: {
+            keyWrapper: masterKey({ from: "KEY" }),
+            tenantKeys: defineTenantKeyStore(() => counted),
+          },
+        },
+      },
+      env: { KEY: randomKey() },
+    });
+    stops.push(() => app.stop());
+    await app.freezeTenant("default");
+    await app.unfreezeTenant("default");
+    reads = 0;
+    await app.runUntilIdle();
+    expect(reads).toBe(0);
+    clock.advance(TENANT_CHECK_INTERVAL_MS);
+    await app.runUntilIdle();
+    expect(reads).toBeGreaterThan(0);
   });
 
   it("refuses another tenant's name and a forgotten tenant, and leaves a frozen one to forget for good", async () => {
