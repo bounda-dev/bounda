@@ -433,6 +433,21 @@ describe.each(adapters)("a reseal of the tenant's personal data, %s", (_, adapte
     });
   });
 
+  it("starts over a rebuild paused before it, under the database's same key", async () => {
+    const { app, queries, register, reseal } = await setUp(adapterOf());
+    await register("ana");
+    await register("bob");
+    expect(await app.rebuildReadModel("notes", { maxEvents: 1 })).toMatchObject({ done: false });
+    await reseal();
+    expect(readPart((await app.status()).keyRotation)?.reseal).toMatchObject({
+      step: "complete",
+    });
+    expect(await queries.note?.({ customerId: "ana" })).toEqual({
+      customerId: "ana",
+      email: "ana@example.com",
+    });
+  });
+
   it("rebuilds again a table a rebuild indexed under the database's previous key, which it had taken before the rotation", async () => {
     const stalled = stalledAtStart(adapterOf());
     const { app, clock, queries, register } = await setUp(stalled.adapter);
