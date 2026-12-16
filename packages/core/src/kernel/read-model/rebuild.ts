@@ -369,6 +369,10 @@ interface RebuildReadModelWithOptions extends Omit<RebuildReadModelArgs, "env" |
    * The storage, open already, which the caller closes; opened and closed here when omitted.
    */
   readonly storage?: Storage;
+  // Go on only with a shadow this code left that projected something: any other rebuild under way
+  // is dropped instead, as the worker does with one a redaction waits for, so two codes never take
+  // it over from each other starting afresh.
+  readonly resumeOnly?: boolean;
 }
 
 // The kinds of event the catalogue held when the app started.
@@ -434,6 +438,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     maxEvents,
     actor,
     storage: given,
+    resumeOnly = false,
   } = args;
   if (actor !== undefined) checkActor(actor);
   const registry = validateRegistry(givenRegistry);
@@ -518,6 +523,16 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       logger,
       progress,
     });
+    if (resumeOnly && !rebuild.resumed) {
+      await rebuild.transact(async ({ checkpointStore }) => {
+        for (const { subscriber } of await checkpointStore.list()) {
+          if (subscriber.startsWith(progressPrefix(name))) await checkpointStore.remove(subscriber);
+        }
+      });
+      await rebuild.abort();
+      logger.info("read model rebuild dropped", { readModel: name, ...actedBy(actor) });
+      return { events: 0, position: 0, done: false };
+    }
     const { batchSize } = config.runtime.dispatcher;
     let { position } = rebuild;
     const budget = maxEvents ?? Number.POSITIVE_INFINITY;

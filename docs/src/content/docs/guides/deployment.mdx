@@ -440,9 +440,11 @@ removes meanwhile, or before such a seal, starts again from a fresh table. A reb
 meanwhile is taken over by the worker's next slice, which goes on from where it got: wait for the
 worker's `read model rebuilt` log line instead. The worker also takes over a rebuild under way of
 any other read model with personal fields that has not projected a redaction, paused or left by a
-process that died included, since the redaction's old values wait for it, and runs a slice of it a
-pass until it has; one it has not finished by then stays in `app.pendingRebuilds()`, and running it
-again goes on from where the worker got. The read
+process that died included, since the redaction's old values wait for it: one its code can go on
+with, it runs a slice a pass until it has, and one it has not finished by then stays in
+`app.pendingRebuilds()`, where running it again goes on from where the worker got; any other, left
+by other code or before it projected anything, it drops, logging `read model rebuild dropped`, and
+the next rebuild starts afresh. The read
 model's database keeps where the stream stood when its last rebuild started, under
 `read-model:rebuilt:<read model>`, and while one runs, under `read-model:rebuild-started:<read
 model>`, with the mark of each event type's last seal for good the stream held then under

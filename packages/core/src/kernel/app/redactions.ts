@@ -48,7 +48,7 @@ export interface CreateRedactionsArgs {
   readonly heldAtStart: ScrubWaitsArgs["heldAtStart"];
   readonly rebuild: (
     name: string,
-    options?: RebuildReadModelOptions,
+    options?: RebuildReadModelOptions & { readonly resumeOnly?: boolean },
   ) => Promise<RebuildReadModelResult>;
   readonly onRedacted: Redactions["onRedacted"];
   readonly config: ResolvedConfig;
@@ -133,12 +133,13 @@ export const createRedactions: CreateRedactionsFunction = ({
             continue;
           }
           // A slice takes over a rebuild under way, which nothing may ever run again once paused or
-          // left by a process that died, and goes on from where it stood under the same code. One
-          // that started before a redaction of a type the read model projects hides the person's
-          // values in its shadow as it projects it, and another one follows it.
+          // left by a process that died. One that started before a redaction of a type the read
+          // model projects hides the person's values in its shadow as it projects it, and another
+          // one follows it; for any other read model, one this code cannot go on with is dropped.
           try {
             await rebuild(name, {
               maxEvents: config.runtime.dispatcher.batchSize * REDACTION_REBUILD_BATCHES,
+              resumeOnly: !derives,
             });
           } catch (error) {
             // Another instance's slice, or a rebuild run by hand, took over and goes on.

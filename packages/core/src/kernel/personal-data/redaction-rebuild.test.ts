@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type {
   Adapter,
   CreateReadModelRebuildArgs,
+  ReadModelRebuild,
   ReadModelTransaction,
 } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
@@ -564,12 +565,14 @@ describe.each(adapters)("redact, rebuilding what was derived, %s", (_, adapterOf
     await expectRedacted(app, "ana", { values: [reversed("ana@old.example")] });
   });
 
-  it("takes over a rebuild whose process died right after it started, and settles", async () => {
+  it("drops a rebuild whose process died right after it started, and settles", async () => {
     const base = adapterOf();
     let dies = true;
     const adapter: Adapter = {
       ...base,
-      rebuildReadModel: async <Row extends object>(args: CreateReadModelRebuildArgs) => {
+      rebuildReadModel: async <Row extends object>(
+        args: CreateReadModelRebuildArgs,
+      ): Promise<ReadModelRebuild<Row>> => {
         const rebuild = await base.rebuildReadModel<Row>(args);
         if (args.name !== "notes" || !dies) return rebuild;
         dies = false;
@@ -577,11 +580,10 @@ describe.each(adapters)("redact, rebuilding what was derived, %s", (_, adapterOf
         // Nothing runs after its first transaction, its abort included.
         return {
           ...rebuild,
-          transact: <T>(work: (transaction: ReadModelTransaction<Row>) => Promise<T>) => {
+          transact: async <T>(work: (transaction: ReadModelTransaction<Row>) => Promise<T>) => {
             transactions += 1;
-            return transactions === 1
-              ? rebuild.transact(work)
-              : Promise.reject(new Error("the process died"));
+            if (transactions > 1) throw new Error("the process died");
+            return await rebuild.transact(work);
           },
           abort: async () => undefined,
           pause: async () => undefined,
@@ -596,6 +598,60 @@ describe.each(adapters)("redact, rebuilding what was derived, %s", (_, adapterOf
     expect(await app.pendingRebuilds()).toEqual(["notes"]);
     await app.redact("ana", { events: await holding("ana", "ana@old.example") });
     await app.runUntilIdle();
+    expect(await app.pendingRebuilds()).toEqual([]);
+    await expectRedacted(app, "ana", { values: [reversed("ana@old.example")] });
+  });
+
+  it("drops a rebuild that other code left paused before the redaction, and settles", async () => {
+    const adapter = adapterOf();
+    const mailing = memory();
+    const { app, commands, registered, holding, logged } = await setUp(adapter, { mailing });
+    await registered("ana", "ana@old.example");
+    await commands.addNote?.({ customerId: "ana", noteId: "n-1", text: "likes tea" });
+    await app.runUntilIdle();
+    const notes = registry.readModels.notes as unknown as {
+      readonly projections: { readonly customer: Record<string, object> };
+    };
+    // The same notes, by a projection written otherwise.
+    const { app: other } = await createTestApp({
+      registry: {
+        ...registry,
+        readModels: {
+          ...registry.readModels,
+          notes: {
+            ...notes,
+            projections: {
+              ...notes.projections,
+              customer: {
+                noteAdded: {
+                  project: ({
+                    event: { aggregateId: customerId, payload },
+                    table,
+                  }: {
+                    event: {
+                      aggregateId: string;
+                      payload: { noteId: string; text: string | null };
+                    };
+                    table: Table<{ noteId: string; customerId: string; text: string | null }>;
+                  }) => table.upsert({ ...payload, customerId }),
+                },
+              },
+            },
+          },
+        },
+      } as Registry,
+      adapter,
+      config: { readModels: { mailing } },
+    });
+    expect(await other.rebuildReadModel("notes", { maxEvents: 1 })).toMatchObject({ done: false });
+    await other.stop();
+    await app.redact("ana", { events: await holding("ana", "ana@old.example") });
+    await app.runUntilIdle();
+    expect(logged).toContainEqual({
+      level: "info",
+      message: "read model rebuild dropped",
+      fields: { readModel: "notes" },
+    });
     expect(await app.pendingRebuilds()).toEqual([]);
     await expectRedacted(app, "ana", { values: [reversed("ana@old.example")] });
   });

@@ -1608,8 +1608,9 @@ error, and with `TENANT_FROZEN` on a frozen tenant, which takes no writes; the w
 a few batches a pass, and a read of the other read models is served meanwhile. The entry is part of
 the database, so a crash or a restart only pauses it. A rebuild under way that has not projected the
 redaction, run by hand, paused with `maxEvents` or left by a process that died, is taken over by the
-worker, which runs a slice of it a pass, from [where it stood](/guides/deployment/#rebuilding-a-read-model),
-until it has. A read model that fails keeps the entry, and with it the old values, until it projects
+worker: one its code can go on with, a slice a pass from
+[where it stood](/guides/deployment/#rebuilding-a-read-model) until it has; any other, left by other
+code or before it projected anything, is dropped, and the next rebuild starts afresh. A read model that fails keeps the entry, and with it the old values, until it projects
 the redaction, and a rebuild that fails is tried again a poll later: the lag in `getLag` and
 `bounda status`, and the worker's log, show both.
 
