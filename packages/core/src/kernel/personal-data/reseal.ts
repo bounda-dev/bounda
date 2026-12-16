@@ -7,6 +7,7 @@ import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { freshMark } from "../read-model/seal-marks.ts";
 import { createLease, LEASE_MS } from "../shared/lease.ts";
 import type { RecordAccess } from "./access.ts";
 import { isSealedAtRest } from "./at-rest.ts";
@@ -24,8 +25,9 @@ import { type PersonalKeyWrapping, UNWRAPPED_KEY_TTL_MS } from "./wrapped-keys.t
  * `RESEAL_STEPS` from 1; `cursor`, where that step stands, or `answers-after:<key>`, the key the
  * answers are walked past; `switched`, when the database's key
  * was put in force; `answers-until`, when the last remembered answer filed under the database's
- * previous key expires; `completed`, when the last reseal ended; `lease`, until when the instance
- * resealing holds it.
+ * previous key expires; `mark`, drawn as the last reseal started rebuilding the read models, which a
+ * rebuild started since carries; `completed`, when the last reseal ended; `lease`, until when the
+ * instance resealing holds it.
  */
 export const RESEAL_PREFIX = "personal-data:reseal:";
 
@@ -74,11 +76,12 @@ export interface ResealStatus {
 }
 
 /**
- * The read models' part of a reseal: each one holding personal data rebuilt from a stream already
- * sealed again. `ready` once every one is.
+ * The read models' part of a reseal: each one holding personal data rebuilt by a rebuild that
+ * started under `mark`, the reseal's mark drawn once the stream is sealed again. `ready` once every
+ * one is.
  */
 export interface ResealReadModels {
-  advance(from: number): Promise<"progressed" | "ready">;
+  advance(mark: number): Promise<"progressed" | "ready">;
 }
 
 export interface PersonalDataReseal {
@@ -156,12 +159,18 @@ export interface CreatePersonalDataResealFunction {
   (args: CreatePersonalDataResealArgs): PersonalDataReseal;
 }
 
+// Drawn as a reseal starts rebuilding the read models, and carried by every rebuild that starts
+// since to the table it puts in place: a rebuild that started before, even with no event since, as
+// a reseal appends none, carries another.
+export const RESEAL_MARK: string = `${RESEAL_PREFIX}mark`;
+
 const ROWS = {
   started: `${RESEAL_PREFIX}started`,
   step: `${RESEAL_PREFIX}step`,
   cursor: `${RESEAL_PREFIX}cursor`,
   switched: `${RESEAL_PREFIX}switched`,
   answersUntil: `${RESEAL_PREFIX}answers-until`,
+  mark: RESEAL_MARK,
   completed: `${RESEAL_PREFIX}completed`,
   lease: `${RESEAL_PREFIX}lease`,
 } as const;
@@ -528,15 +537,17 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
   };
 
   // A snapshot is a cache, sealed under the database's key of its day: each stream folds from its
-  // events, sealed again, until it is written anew.
+  // events, sealed again, until it is written anew. The mark is drawn before the step moves on: a
+  // crash in between draws it again, and never leaves the read models' step under the last reseal's.
   const snapshots = async (): Promise<number> => {
     await storage.snapshotStore.clear();
-    await enter("read-models", await storage.eventStore.lastPosition());
+    await checkpoints.set(ROWS.mark, freshMark());
+    await enter("read-models");
     return 1;
   };
 
-  const rebuilt = async (from: number): Promise<number> => {
-    if ((await readModels.advance(from)) === "progressed") return 1;
+  const rebuilt = async (): Promise<number> => {
+    if ((await readModels.advance(await checkpoints.get(ROWS.mark))) === "progressed") return 1;
     await enter("sealing");
     return 1;
   };
@@ -608,7 +619,7 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
       case "snapshots":
         return snapshots();
       case "read-models":
-        return rebuilt(cursor);
+        return rebuilt();
       case "sealing":
         return sealing();
       case "expiring":

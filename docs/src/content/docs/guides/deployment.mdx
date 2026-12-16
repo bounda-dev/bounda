@@ -444,21 +444,24 @@ worker's `read model rebuilt` log line instead. A rebuild under way of any other
 personal fields that has not projected a redaction holds the redaction's old values back: the worker
 leaves it alone while it writes a batch at least once a lease, as one run by hand with the next
 release's code before the deploy does, and takes over one that wrote nothing for that long, paused
-or left by a process that died. One its code can go on with, it runs a slice a pass until it has, and
-one it has not finished by then stays in `app.pendingRebuilds()`, where running it again goes on
+or left by a process that died. One its code can go on with, it runs a slice a pass until it has,
+and one it has not finished by then stays in `app.pendingRebuilds()`, where running it again goes on
 from where the worker got; any other, left by other code or before it projected anything, it drops,
-logging `read model rebuild dropped`, and the next rebuild starts afresh. The read
-model's database keeps where the stream stood when its last rebuild started, under
-`read-model:rebuilt:<read model>`, and while one runs, under `read-model:rebuild-started:<read
-model>`, with the mark of each event type's last seal for good the stream held then under
-`read-model:rebuild-sealed:<read model>:<event type>`; and both when the table in place started to
-fill, by a rebuild or by the projection from the start, under `read-model:redacted-from:<read
-model>` and `read-model:sealed-from:<read model>:<event type>`, with a mark drawn each time a table
-takes the read model's place, a rebuild's or one emptied to be projected again, under
-`read-model:table:<read model>`, which a read is held to. Each seal draws a mark of its own,
-which no seal made again on a copy of the stream draws: a table filled after a seal of a type it
-projects that the stream no longer holds, or holds under another mark, as once the stream alone went
-back to a copy, is rebuilt too.
+logging `read model rebuild dropped`, and the next rebuild starts afresh. While a rebuild runs, the
+read model's database keeps where the stream stood when it started, under
+`read-model:rebuild-started:<read model>`, with the mark of each event type's last seal for good the
+stream held then under `read-model:rebuild-sealed:<read model>:<event type>`, all 0 once its table
+is in place; and both when the table in place started to fill, by a rebuild or by the projection
+from the start, under `read-model:redacted-from:<read model>` and `read-model:sealed-from:<read
+model>:<event type>`, with a mark drawn each time a table takes the read model's place, a rebuild's
+or one emptied to be projected again, under `read-model:table:<read model>`, which a read is held
+to. A read model that holds personal data also keeps the mark a
+[reseal](/guides/personal-data/#recovering-from-a-full-compromise) draws as it starts rebuilding the
+read models, as the stream held it when the rebuild that put the table in place started, under
+`read-model:resealed:<read model>`. Each seal draws a mark of its own, which no seal made again on a
+copy of the stream draws: a table filled after a seal of a type it projects that the stream no
+longer holds, or holds under another mark, as once the stream alone went back to a copy, is rebuilt
+too.
 
 Two things the rebuild cannot do for you. A projection that writes through `client` with SQL
 naming the table by hand keeps writing to the live table, not to the fresh one — write projections

@@ -1,29 +1,34 @@
 import { describe, expect, it, vi } from "vitest";
 import { RebuildSupersededError } from "../../contracts/errors.ts";
-import { rebuiltMark } from "./rebuild.ts";
+import { resealedMark } from "./rebuild.ts";
 import { createResealReadModels } from "./reseal-read-models.ts";
 
-const readModel = (name: string, personal: number, rebuiltAt = 0) => ({
+const readModel = (name: string, personal: number, resealed = 0) => ({
   name,
   layout: { personal: Array.from({ length: personal }) as never },
   storage: {
     checkpointStore: {
-      get: async (subscriber: string) => (subscriber === rebuiltMark(name) ? rebuiltAt : 0),
+      get: async (subscriber: string) => (subscriber === resealedMark(name) ? resealed : 0),
     } as never,
   },
 });
 
 describe("createResealReadModels", () => {
-  it("rebuilds, a slice a call, each read model holding personal data not rebuilt past the position", async () => {
+  it("rebuilds, a slice a call, each read model holding personal data whose table another mark was rebuilt under", async () => {
     const rebuild = vi.fn(async () => undefined);
     const readModels = createResealReadModels({
-      readModels: [readModel("plans", 0), readModel("done", 1, 7), readModel("customers", 1, 6)],
+      readModels: [readModel("plans", 0), readModel("done", 1, 7), readModel("customers", 1, 8)],
       rebuild,
       maxEvents: 250,
     });
     expect(await readModels.advance(7)).toBe("progressed");
     expect(rebuild.mock.calls).toEqual([["customers", { maxEvents: 250 }]]);
-    expect(await readModels.advance(6)).toBe("ready");
+    const resealed = createResealReadModels({
+      readModels: [readModel("plans", 0), readModel("done", 1, 7)],
+      rebuild,
+      maxEvents: 250,
+    });
+    expect(await resealed.advance(7)).toBe("ready");
     expect(rebuild).toHaveBeenCalledTimes(1);
   });
 

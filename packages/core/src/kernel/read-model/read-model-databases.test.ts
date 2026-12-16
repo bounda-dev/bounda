@@ -14,7 +14,7 @@ import {
   type WatchedSubscriber,
   watchedDatabasesOf,
 } from "./read-model-databases.ts";
-import { rebuiltMark, startedMark } from "./rebuild.ts";
+import { resealedMark, startedMark } from "./rebuild.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { behindMarkOf, eventMark, reachedOf, streamMarkOf } from "./stream-marks.ts";
 
@@ -527,7 +527,7 @@ describe("watchedDatabasesOf", () => {
           [streamMarkOf("projection:orders"), 1],
           ["rebuild:orders:abc", 4],
           [startedMark("orders"), 4],
-          [rebuiltMark("orders"), 2],
+          [resealedMark("orders"), 2],
           ["restrictions:orders", 9],
           [streamMarkOf("restrictions:orders"), 3],
           ["projection:other", 7],

@@ -349,9 +349,9 @@ const lengthsOf = async (
     })
   ).table.findMany({ orderBy: { field: "customerId", direction: "asc" } });
 
-// Where the stream stood when the last rebuild of the lengths that took the table's place started.
-const rebuiltAt = async (adapter: Adapter): Promise<number> =>
-  (await adapter.createStorage()).checkpointStore.get("read-model:rebuilt:addressLengths");
+// The mark of the lengths' table in place, which each rebuild that takes its place draws anew.
+const tableOf = async (adapter: Adapter): Promise<number> =>
+  (await adapter.createStorage()).checkpointStore.get("read-model:table:addressLengths");
 
 const redactLast = async (
   app: BoundaApp<Registry>,
@@ -604,12 +604,13 @@ describe.each(stores)("%s", (_, store) => {
       const back = await start(data, measuredTwice);
       await back.app.freezeTenant("default");
       expect(await ask(back.app, "allPoints")).toEqual([{ customerId: "c-1", length: 3 }]);
-      expect(await rebuiltAt(adapter)).toBe(0);
+      const table = await tableOf(adapter);
       await expect(ask(back.app, "allLengths")).rejects.toMatchObject({ code: "TENANT_FROZEN" });
+      expect(await tableOf(adapter)).toBe(table);
 
       await back.app.unfreezeTenant("default");
       expect(await ask(back.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
-      expect(await rebuiltAt(adapter)).toBeGreaterThan(0);
+      expect(await tableOf(adapter)).not.toBe(table);
     });
 
     it("rebuilds the read model on its worker's first pass, which projects the redaction too", async () => {
@@ -678,10 +679,11 @@ describe.each(stores)("%s", (_, store) => {
 
       const added = await start(data, measured);
       await added.app.runUntilIdle();
+      const table = await tableOf(adapter);
       const another = await start(data, measured, added);
       expect(await ask(another.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
       await another.app.runUntilIdle();
-      expect(await rebuiltAt(adapter)).toBe(0);
+      expect(await tableOf(adapter)).toBe(table);
     });
   });
 
@@ -721,12 +723,12 @@ describe.each(stores)("%s", (_, store) => {
       newer.clock.advance(1_000);
       await newer.app.runUntilIdle();
       expect(await scrubsOf(adapter)).toEqual([]);
-      const rebuilt = await rebuiltAt(adapter);
+      const table = await tableOf(adapter);
 
       const another = await start(data, measured, newer);
       expect(await ask(another.app, "allLengths")).toEqual([{ customerId: "c-1" }]);
       await another.app.runUntilIdle();
-      expect(await rebuiltAt(adapter)).toBe(rebuilt);
+      expect(await tableOf(adapter)).toBe(table);
     });
   });
 });
