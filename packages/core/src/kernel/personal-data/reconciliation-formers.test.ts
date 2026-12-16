@@ -11,7 +11,7 @@ import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { RESTORE_GENERATION } from "../shared/restores.ts";
-import { withoutLedger } from "../test-support.ts";
+import { called, withoutLedger } from "../test-support.ts";
 import type { RecordAccess } from "./access.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { type Landing, landedRowIn, landedRowOf, landingLedger } from "./landing.ts";
@@ -60,7 +60,7 @@ const storeOf = async ({
   const ledger: ForgetLedger = {
     ...inner,
     readLanded: async (args) => {
-      reads.push(args);
+      called(reads, args);
       return inner.readLanded(args);
     },
   };

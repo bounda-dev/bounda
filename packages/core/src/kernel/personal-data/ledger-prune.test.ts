@@ -19,6 +19,7 @@ import {
 } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
+import { called } from "../test-support.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { FORGET_LEDGER_STORE_MARK, landedRowOf } from "./landing.ts";
 import {
@@ -398,7 +399,7 @@ describe("pruning a forget ledger with no app running", () => {
     const ledger = {
       ...held,
       read: (args: Parameters<ForgetLedger["read"]>[0]) => {
-        reads.push(args);
+        called(reads, args);
         return held.read(args);
       },
     };
@@ -1302,7 +1303,7 @@ describe("entries no app of the tenant applies", () => {
     const ledger = {
       ...held,
       read: (args: Parameters<ForgetLedger["read"]>[0]) => {
-        reads.push(args);
+        called(reads, args);
         return held.read(args);
       },
     };

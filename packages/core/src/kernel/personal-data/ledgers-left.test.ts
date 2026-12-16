@@ -10,7 +10,7 @@ import { resolveConfig } from "../../config/schema.ts";
 import type { Config, TenantConfigArgs } from "../../config/types.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
-import { createRecordingLogger } from "../test-support.ts";
+import { called, createRecordingLogger } from "../test-support.ts";
 import type { LedgerClearRecord } from "./access.ts";
 import { defineForgetLedger, type ForgetLedgerSource, physicalStoreOf } from "./forget-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
@@ -261,7 +261,7 @@ describe("the disclosures the stores left hold", () => {
         stores: [
           storeLeft({
             read: async (args) => {
-              pages.push(args);
+              called(pages, args);
               return args.after === undefined ? full : [disclosed("d-1", "customer.crm")];
             },
           }),
