@@ -1,5 +1,6 @@
 import { type Adapter, isAdapter, type Storage } from "../../adapter/adapter.ts";
 import type { AdapterDefinition } from "../../adapter/adapter-definition.ts";
+import { rebuildFencing } from "../../adapter/rebuild-fencing.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { PendingRecipientDeclaration } from "../../adapter/storage/tenant-key-store.ts";
 import { checkConfigNames } from "../../config/names.ts";
@@ -134,7 +135,7 @@ export interface RebuildReadModelFunction {
 
 const REBUILD_PREFIX = "rebuild:";
 
-const progressPrefix = (name: string): string => `${REBUILD_PREFIX}${name}:`;
+const progressPrefix = (name: string): string => rebuildFencing(name).progress;
 
 export interface PendingRebuildsFunction {
   (checkpointStore: CheckpointStore): Promise<readonly string[]>;
@@ -541,15 +542,9 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           await checkpointStore.set(startedMark(name), started.position);
           await setSeals(checkpointStore, startedSealedPrefix(name), started.sealed);
         }
-        const rows = await checkpointStore.list();
-        for (const { subscriber } of rows) {
-          if (subscriber.startsWith(progressPrefix(name)) && subscriber !== progress) {
-            await checkpointStore.remove(subscriber);
-          }
-        }
         return {
           position: await checkpointStore.get(startedMark(name)),
-          sealed: sealsUnder(rows, startedSealedPrefix(name)),
+          sealed: sealsUnder(await checkpointStore.list(), startedSealedPrefix(name)),
         };
       });
       const readModel = compileProjections({ name, entry, aggregates: registry.aggregates });

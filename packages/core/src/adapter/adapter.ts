@@ -255,9 +255,10 @@ export interface CommitReadModelRebuildArgs {
 
 export interface CreateReadModelRebuildArgs extends CreateReadModelArgs {
   /**
-   * The checkpoint the rebuild keeps its position under. The shadow a paused rebuild left is
-   * reopened, rows included, when this checkpoint says it got somewhere; otherwise a fresh one
-   * replaces it.
+   * The checkpoint the rebuild keeps its position under, named under the read model's
+   * `rebuildFencing(name).progress`. The shadow a paused rebuild left is reopened, rows included,
+   * when this checkpoint says it got somewhere; otherwise a fresh one replaces it, and every
+   * rebuild's progress of the read model is forgotten with the old one.
    */
   readonly progress: string;
 }

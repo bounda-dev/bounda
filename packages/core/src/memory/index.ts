@@ -506,7 +506,11 @@ export const memory: MemoryFunction = (options = {}) => {
         await checkpointStore.set(fencing.generation, generation);
         const saved = await checkpointStore.get(progress);
         const left = saved > 0 ? shadows.get(name) : undefined;
-        if (left === undefined) await checkpointStore.remove(progress);
+        if (left === undefined) {
+          for (const { subscriber } of await checkpointStore.list()) {
+            if (subscriber.startsWith(fencing.progress)) await checkpointStore.remove(subscriber);
+          }
+        }
         const shadow = left ?? createMemoryTable({ name, fields });
         shadows.set(name, shadow);
         const resumed = left !== undefined;

@@ -91,6 +91,31 @@ const registry = stamped({
   },
 } satisfies HandBuiltRegistry);
 
+// The read model as another version of its code projects it, with another fingerprint.
+const doubled = {
+  ...registry,
+  readModels: {
+    orderSummary: {
+      ...registry.readModels.orderSummary,
+      projections: {
+        order: {
+          orderPlaced: {
+            project: async ({
+              event,
+              table,
+            }: {
+              event: { aggregateId: string; payload: { total: number } };
+              table: Table<Row>;
+            }) => {
+              await table.upsert({ orderId: event.aggregateId, total: event.payload.total * 2 });
+            },
+          },
+        },
+      },
+    },
+  },
+} satisfies HandBuiltRegistry;
+
 // Its event's payload marks a field personal, which no read model projects.
 const customerAggregate = {
   state: { initialState: {} },
@@ -125,6 +150,59 @@ const setUp = async (adapter: Adapter = memory()) => {
   ).table;
   const rows = () => table.findMany({ orderBy: { field: "orderId", direction: "asc" } });
   return { adapter, app, storage, config, logger, entries, rows };
+};
+
+// An adapter on memory whose next rebuild opened after `stallNext` stops where it reads where the
+// stream stands, until `release`.
+const stallingAdapter = () => {
+  const base = memory();
+  let stallNext = false;
+  let stall: (() => Promise<void>) | undefined;
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reached = (): void => {};
+  const reading = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const adapter: Adapter = {
+    ...base,
+    createStorage: async () => {
+      const storage = await base.createStorage();
+      const { eventStore } = storage;
+      return {
+        ...storage,
+        eventStore: {
+          ...eventStore,
+          lastPosition: async () => {
+            await stall?.();
+            return eventStore.lastPosition();
+          },
+        },
+      };
+    },
+    rebuildReadModel: async <Row extends object>(args: CreateReadModelRebuildArgs) => {
+      const rebuild = await base.rebuildReadModel<Row>(args);
+      if (stallNext) {
+        stallNext = false;
+        stall = async () => {
+          stall = undefined;
+          reached();
+          await gate;
+        };
+      }
+      return rebuild;
+    },
+  };
+  return {
+    adapter,
+    stallNext: () => {
+      stallNext = true;
+    },
+    reading,
+    release: () => release(),
+  };
 };
 
 // A rebuild paused before a redaction's scrub of the type it projects was settled, and an order
@@ -706,32 +784,6 @@ describe("rebuildReadModel", () => {
     await app.runUntilIdle();
     await app.rebuildReadModel("orderSummary", { maxEvents: 1 });
 
-    const doubled = {
-      ...registry,
-      readModels: {
-        orderSummary: {
-          ...registry.readModels.orderSummary,
-          projections: {
-            order: {
-              orderPlaced: {
-                project: async ({
-                  event,
-                  table,
-                }: {
-                  event: { aggregateId: string; payload: { total: number } };
-                  table: Table<Row>;
-                }) => {
-                  await table.upsert({
-                    orderId: event.aggregateId,
-                    total: event.payload.total * 2,
-                  });
-                },
-              },
-            },
-          },
-        },
-      },
-    } satisfies HandBuiltRegistry;
     expect(await rebuildReadModel({ registry: doubled, config, name: "orderSummary" })).toEqual({
       events: 2,
       position: 2,
@@ -1254,52 +1306,13 @@ describe("rebuildReadModel", () => {
     "writes nothing over the start of the rebuild that took over while it read where the stream stood, so that one sees %s in between",
     async (_, unreadable) => {
       mode = "halved";
-      const base = memory();
-      let stallNext = false;
-      let stall: (() => Promise<void>) | undefined;
-      let release = (): void => {};
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let reached = (): void => {};
-      const reading = new Promise<void>((resolve) => {
-        reached = resolve;
-      });
-      const adapter: Adapter = {
-        ...base,
-        createStorage: async () => {
-          const storage = await base.createStorage();
-          const { eventStore } = storage;
-          return {
-            ...storage,
-            eventStore: {
-              ...eventStore,
-              lastPosition: async () => {
-                await stall?.();
-                return eventStore.lastPosition();
-              },
-            },
-          };
-        },
-        rebuildReadModel: async <Row extends object>(args: CreateReadModelRebuildArgs) => {
-          const rebuild = await base.rebuildReadModel<Row>(args);
-          if (stallNext) {
-            stallNext = false;
-            stall = async () => {
-              stall = undefined;
-              reached();
-              await gate;
-            };
-          }
-          return rebuild;
-        },
-      };
+      const { adapter, stallNext, reading, release } = stallingAdapter();
       const { app, storage, entries, rows } = await setUp(adapter);
       await app.commands.placeOrder({ orderId: "o-1", total: 10 });
       await app.commands.placeOrder({ orderId: "o-2", total: 20 });
       await app.runUntilIdle();
 
-      stallNext = true;
+      stallNext();
       const first = app.rebuildReadModel("orderSummary");
       await reading;
       expect(await app.rebuildReadModel("orderSummary", { maxEvents: 1 })).toMatchObject({
@@ -1327,6 +1340,41 @@ describe("rebuildReadModel", () => {
       await app.stop();
     },
   );
+
+  it("puts every row in place when another version of its code took the shadow over while it was paused", async () => {
+    mode = "ok";
+    const { adapter, stallNext, reading, release } = stallingAdapter();
+    const { app, config, rows } = await setUp(adapter);
+    for (const [orderId, total] of [
+      ["o-1", 10],
+      ["o-2", 20],
+      ["o-3", 30],
+    ] as const) {
+      await app.commands.placeOrder({ orderId, total });
+    }
+    await app.runUntilIdle();
+    expect(await app.rebuildReadModel("orderSummary", { maxEvents: 1 })).toMatchObject({
+      done: false,
+    });
+
+    stallNext();
+    const other = rebuildReadModel({ registry: doubled, config, name: "orderSummary" });
+    await reading;
+    expect(await app.rebuildReadModel("orderSummary")).toEqual({
+      events: 3,
+      position: 3,
+      done: true,
+    });
+    release();
+    await expect(other).rejects.toBeInstanceOf(RebuildSupersededError);
+    expect(await rows()).toEqual([
+      { orderId: "o-1", total: 10 },
+      { orderId: "o-2", total: 20 },
+      { orderId: "o-3", total: 30 },
+    ]);
+    expect(await app.pendingRebuilds()).toEqual([]);
+    await app.stop();
+  });
 
   it("holds back a redaction from its start, before its first batch is projected", async () => {
     mode = "ok";

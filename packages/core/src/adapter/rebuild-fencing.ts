@@ -1,10 +1,12 @@
 /**
- * The names a rebuild fences itself with: the lock every step of it takes, and the checkpoint that
- * counts the rebuilds opened for the read model.
+ * The names a rebuild fences itself with: the lock every step of it takes, the checkpoint that
+ * counts the rebuilds opened for the read model, and the prefix of the checkpoints its rebuilds
+ * keep their progress under.
  */
 export interface RebuildFencing {
   readonly lock: string;
   readonly generation: string;
+  readonly progress: string;
 }
 
 export interface RebuildFencingFunction {
@@ -20,8 +22,14 @@ export interface RebuildFencingFunction {
  * grow, never reset when a rebuild finishes: a later rebuild could otherwise draw a number an
  * older one still holds and let that one write again. `generation` does not start with
  * `rebuild:`, so `pendingRebuilds` never mistakes it for progress.
+ *
+ * A rebuild keeps its progress under a checkpoint named under `progress`. The read model has one
+ * shadow, so opening a fresh one removes every checkpoint under `progress` in the same step: a
+ * rebuild whose code differs keeps its progress under another name, and would otherwise resume on
+ * the fresh shadow as if it held what it projected.
  */
 export const rebuildFencing: RebuildFencingFunction = (readModel) => ({
   lock: `rebuild:${readModel}`,
   generation: `rebuilding:${readModel}`,
+  progress: `rebuild:${readModel}:`,
 });

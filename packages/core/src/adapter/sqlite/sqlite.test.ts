@@ -724,13 +724,15 @@ describe("createSqliteAdapter", () => {
       name: "orderSummary",
       fields: contractFields,
       logger: silentLogger,
-      progress: "rebuild:1",
+      progress: "rebuild:orderSummary:1",
     };
-    await (await adapter.createReadModel(args)).close();
+    const model = await adapter.createReadModel(args);
     const shadow = '"bounda_rm_order_summary__rebuild"';
     const retired = '"bounda_rm_order_summary__retired"';
     const live = '"bounda_rm_order_summary"';
-    const opening = () => {
+    // With the progress of a rebuild by other code to forget.
+    const opening = async () => {
+      await model.checkpointStore.set("rebuild:orderSummary:2", 1);
       batches.length = 0;
       return adapter.rebuildReadModel(args).then((rebuild) => {
         expect(batches).toHaveLength(1);
@@ -766,6 +768,7 @@ describe("createSqliteAdapter", () => {
         expect.stringMatching(/^DELETE FROM "bounda_checkpoints"/),
       ],
     ]);
+    await model.close();
   });
 
   it("leaves the live table, the shadow and the checkpoints as they were when a commit fails part-way", async () => {

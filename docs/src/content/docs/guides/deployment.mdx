@@ -420,7 +420,9 @@ reached, kept in the read model's database as a checkpoint named
 projections' code, so a rebuild left behind by different code starts again from a fresh table
 instead of mixing rows projected by two versions. It reads the text of each projection's own
 functions, not of the modules they import: finish a paused rebuild before deploying a change that
-only touches such a helper.
+only touches such a helper. Starting from a fresh table forgets every paused rebuild of the read
+model, so while two versions run side by side, as in a rolling deploy, each starts again from a
+fresh table when it takes over from the other.
 
 Two rebuilds of the same read model never write at the same time. The one started last takes
 over: it waits for a batch the other has in flight, resumes from where that one got when the code

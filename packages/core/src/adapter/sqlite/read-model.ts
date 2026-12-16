@@ -267,8 +267,11 @@ export const rebuildSqliteReadModel: RebuildSqliteReadModelFunction = async <
   const opened = await db.write((tx) =>
     withBatchedWrites(tx, async (tx) => {
       const store = checkpointsIn(tx);
-      const generation = (await store.get(fencing.generation)) + 1;
-      const saved = await store.get(progress);
+      const rows = await store.list();
+      const positionOf = (subscriber: string): number =>
+        rows.find((row) => row.subscriber === subscriber)?.position ?? 0;
+      const generation = positionOf(fencing.generation) + 1;
+      const saved = positionOf(progress);
       const resumed = saved > 0 && (await tableExists(tx, shadow));
       await store.set(fencing.generation, generation);
       if (!resumed) {
@@ -276,7 +279,9 @@ export const rebuildSqliteReadModel: RebuildSqliteReadModelFunction = async <
           tx,
           shadowTableStatements({ table, columns }).map((sql) => ({ sql, params: [] })),
         );
-        await store.remove(progress);
+        for (const { subscriber } of rows) {
+          if (subscriber.startsWith(fencing.progress)) await store.remove(subscriber);
+        }
       }
       return { generation, resumed, position: resumed ? saved : 0 };
     }),

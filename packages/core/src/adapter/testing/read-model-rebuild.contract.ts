@@ -345,6 +345,46 @@ export const readModelRebuildContract: ReadModelRebuildContractFunction = ({
       await afterAbort.abort();
     });
 
+    it("forgets every rebuild's progress of the read model with the shadow it replaces, so none resumes on the fresh one", async () => {
+      const otherCode = "rebuild:orderSummary:ffffffffffffffff";
+      const byDay = (progress: string) =>
+        adapter.rebuildReadModel<ContractRow>({
+          name: "orderSummaryByDay",
+          fields: contractFields,
+          logger: silentLogger,
+          progress,
+        });
+      const dayProgress = "rebuild:orderSummaryByDay:0000000000000001";
+      const days = await byDay(dayProgress);
+      await project(days, [live("d")], 4, dayProgress);
+      await days.pause();
+      const older = await open<ContractRow>();
+      await project(older, [live("1")], 1);
+      await older.pause();
+
+      const newer = await open<ContractRow>(contractFields, otherCode);
+      expect(newer.resumed).toBe(false);
+      expect(await newer.checkpointStore.get(PROGRESS)).toBe(0);
+      const again = await open<ContractRow>();
+      expect({ resumed: again.resumed, position: again.position }).toEqual({
+        resumed: false,
+        position: 0,
+      });
+      expect(await again.table.count()).toBe(0);
+      await expect(project(newer, [live("2")], 2, otherCode)).rejects.toMatchObject({
+        code: "REBUILD_SUPERSEDED",
+      });
+      await again.abort();
+
+      const resumedDays = await byDay(dayProgress);
+      expect({ resumed: resumedDays.resumed, position: resumedDays.position }).toEqual({
+        resumed: true,
+        position: 4,
+      });
+      expect(await resumedDays.table.findMany()).toEqual([live("d")]);
+      await resumedDays.abort();
+    });
+
     it("leaves the live table alone on abort", async () => {
       const model = await openLive<ContractRow>();
       await model.table.insert(live("1"));
