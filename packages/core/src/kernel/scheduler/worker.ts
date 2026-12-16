@@ -211,7 +211,8 @@ export interface RedactionScrubs {
   settle(entry: ScheduledCommand): Promise<boolean>;
   // Each pass: tells code serving other read models that this code still serves its own, which
   // their scrubs wait for, and rebuilds a slice of one a scrub settled meanwhile left behind.
-  serve(): Promise<void>;
+  // Resolves whether such a rebuild wrote since the last pass, a read's slice included.
+  serve(): Promise<boolean>;
 }
 
 export interface CreateScheduledCommandWorkerFunction {
@@ -869,7 +870,8 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     ]);
   };
 
-  // Whether the last pass did anything, which may have written no event: a key rewrapped, a hold.
+  // Whether the last pass did anything, which may have written no event: a key rewrapped, a hold, a
+  // slice of a rebuild.
   let worked = false;
 
   const runOnce = (): Promise<number> =>
@@ -913,7 +915,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         }
       }
       if (settling) await restores?.settled();
-      await redactionScrubs?.serve();
+      const rebuilt = (await redactionScrubs?.serve()) ?? false;
       const claimedAt = clock.now();
       const due = await claimDue(claimedAt);
       // The batch is claimed already: an error escaping here would leave every entry to lapse, and
@@ -973,7 +975,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         purgedFailures +
         backfilled +
         caughtUp;
-      worked = done > 0;
+      worked = done > 0 || rebuilt;
       return done;
     });
 

@@ -1,0 +1,5 @@
+---
+"@bounda-dev/core": patch
+---
+
+A running instance no longer keeps serving what the personal data backfill sealed for good when a read model's table goes back to a copy filled before the seal: its database of its own restored alone, or the whole database restored under the running app to a copy taken while the rebuild after the seal ran. Neither sealing nor that rebuild appends an event, so neither the read model's checkpoint nor the newest event told the copy apart, and the instance kept what it had found of the table. Every pass of the worker, and every query or export once it read in an app with a forget ledger, now compares each table with the one found past every seal: a read that finds one gone back is refused with `READ_MODEL_RESTORING`, and the read model is rebuilt again. A slice of the rebuild of a read model a seal or a settled scrub left behind, a read's included, now counts as activity of the instance's worker, so the counter of restores moves after it and a copy taken before it is found as a restore.

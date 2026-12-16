@@ -10,6 +10,7 @@ import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
+import { GENERATION_INTERVAL_MS } from "../shared/restores.ts";
 import { ledgerFor } from "../test-support.ts";
 
 const START = new Date("2026-05-01T00:00:00.000Z");
@@ -150,9 +151,11 @@ interface StartArgs {
   readonly directory: "plain" | "clear" | null;
   // The directory's database, when it has one of its own.
   readonly own?: Adapter;
+  readonly clock?: ReturnType<typeof createFixedClock>;
+  readonly batchSize?: number;
 }
 
-const start = async ({ storage, marks, directory, own }: StartArgs) => {
+const start = async ({ storage, marks, directory, own, clock, batchSize }: StartArgs) => {
   starts += 1;
   const app = await createApp({
     registry:
@@ -162,10 +165,13 @@ const start = async ({ storage, marks, directory, own }: StartArgs) => {
     config: {
       storage,
       ...(own === undefined ? {} : { readModels: { directory: own } }),
-      runtime: { personalData: { forgetLedger: { store: ledgerFor(storage) } } },
+      runtime: {
+        personalData: { forgetLedger: { store: ledgerFor(storage) } },
+        ...(batchSize === undefined ? {} : { dispatcher: { batchSize } }),
+      },
     },
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
-    clock: createFixedClock(START),
+    clock: clock ?? createFixedClock(START),
   });
   stops.push(() => app.stop());
   const commands = app.commands as unknown as Record<
@@ -178,26 +184,41 @@ const start = async ({ storage, marks, directory, own }: StartArgs) => {
 
 const UNMARKED: Marks = { email: false, phone: false };
 
-type Copy = ReadonlyMap<string, readonly Record<string, SQLInputValue>[]>;
+interface Copy {
+  // Tables first.
+  readonly schema: readonly string[];
+  readonly rows: ReadonlyMap<string, readonly Record<string, SQLInputValue>[]>;
+}
 
-const copyOf = (db: DatabaseSync): Copy =>
-  new Map(
-    (
-      db
-        .prepare(
-          `SELECT "name" FROM sqlite_master WHERE "type" = 'table' AND "name" LIKE 'bounda_%'`,
-        )
-        .all() as { name: string }[]
-    ).map(({ name }) => [
+const tablesOf = (db: DatabaseSync): readonly string[] =>
+  (
+    db
+      .prepare(`SELECT "name" FROM sqlite_master WHERE "type" = 'table' AND "name" LIKE 'bounda_%'`)
+      .all() as { name: string }[]
+  ).map(({ name }) => name);
+
+const copyOf = (db: DatabaseSync): Copy => ({
+  schema: (
+    db
+      .prepare(
+        `SELECT "sql" FROM sqlite_master WHERE "name" LIKE 'bounda_%' AND "sql" IS NOT NULL ORDER BY "type" <> 'table'`,
+      )
+      .all() as { sql: string }[]
+  ).map(({ sql }) => sql),
+  rows: new Map(
+    tablesOf(db).map((name) => [
       name,
       db.prepare(`SELECT * FROM "${name}"`).all() as Record<string, SQLInputValue>[],
     ]),
-  );
+  ),
+});
 
+// As the file put back: a table the copy lacks, a rebuild's shadow say, is gone.
 const restore = (db: DatabaseSync, copy: Copy): void => {
   db.exec("BEGIN IMMEDIATE");
-  for (const table of copy.keys()) db.exec(`DELETE FROM "${table}"`);
-  for (const [table, rows] of copy) {
+  for (const table of tablesOf(db)) db.exec(`DROP TABLE "${table}"`);
+  for (const statement of copy.schema) db.exec(statement);
+  for (const [table, rows] of copy.rows) {
     for (const row of rows) {
       const columns = Object.keys(row);
       db.prepare(
@@ -208,13 +229,22 @@ const restore = (db: DatabaseSync, copy: Copy): void => {
   db.exec("COMMIT");
 };
 
-const forgottenBeforeMarks = async (storage: Adapter, own?: Adapter): Promise<void> => {
+// `others` registered before them, so the backfill seals near the end of the stream.
+const forgottenBeforeMarks = async (storage: Adapter, own?: Adapter, others = 0): Promise<void> => {
   const before = await start({
     storage,
     marks: UNMARKED,
     directory: "plain",
     ...(own === undefined ? {} : { own }),
   });
+  for (let other = 0; other < others; other += 1) {
+    await before.commands.registerCustomer?.({
+      customerId: `o-${String(other).padStart(2, "0")}`,
+      name: "Other",
+      email: `other-${other}@example.com`,
+      phone: "000",
+    });
+  }
   await before.commands.registerCustomer?.({
     customerId: "c-1",
     name: "Ada",
@@ -236,7 +266,9 @@ const forgottenBeforeMarks = async (storage: Adapter, own?: Adapter): Promise<vo
     phone: "333",
   });
   await before.app.runUntilIdle();
-  expect(await before.queries.everyone?.()).toEqual([
+  expect(
+    (await before.queries.everyone?.())?.filter(({ customerId }) => customerId.startsWith("c-")),
+  ).toEqual([
     { customerId: "c-1", email: "ada@example.com", phone: "111" },
     { customerId: "c-2", name: "Grace", email: "grace@again.example", phone: "333" },
   ]);
@@ -244,6 +276,12 @@ const forgottenBeforeMarks = async (storage: Adapter, own?: Adapter): Promise<vo
 };
 
 const MARKED: Marks = { email: true, phone: false };
+
+// The directory once the backfill sealed Ada's email for good and the directory was rebuilt.
+const SEALED = [
+  { customerId: "c-1", phone: "111" },
+  { customerId: "c-2", name: "Grace", email: "grace@again.example", phone: "333" },
+];
 
 // The directory's columns change with the marks, which the memory adapter keeps as they were.
 describe("a field marked after a person was forgotten, on SQLite", () => {
@@ -366,6 +404,100 @@ describe("a field marked after a person was forgotten, on SQLite", () => {
 
       expect(JSON.stringify(served)).not.toContain("ada@example.com");
       expect(JSON.stringify(await reading.queries.everyone?.())).not.toContain("ada@example.com");
+    },
+  );
+
+  // Sealing appends no event, and neither does the rebuild after it: a copy of the directory's
+  // database from before the seal stands at the same checkpoint as the table rebuilt since, but
+  // was filled before the seal.
+  it.each([
+    ["no event appended since", false],
+    ["an event appended since", true],
+  ])(
+    "leaves none of it served on the instance that served the directory once its own database alone went back to a copy from before the seal, %s",
+    async (_, appended) => {
+      const stream = createNodeSqliteAdapter();
+      const own = createNodeSqliteAdapter();
+      await forgottenBeforeMarks(stream.adapter, own.adapter);
+      const copy = copyOf(own.db);
+
+      const after = await start({
+        storage: stream.adapter,
+        own: own.adapter,
+        marks: MARKED,
+        directory: "plain",
+      });
+      await after.app.runUntilIdle();
+      expect(await after.queries.everyone?.()).toEqual(SEALED);
+      const lin = { customerId: "c-3", name: "Lin", email: "lin@example.com", phone: "444" };
+      if (appended) {
+        await after.commands.registerCustomer?.(lin);
+        await after.app.runUntilIdle();
+      }
+      restore(own.db, copy);
+
+      const served = await after.queries.everyone?.().catch((error: unknown) => error);
+      await after.app.runUntilIdle();
+
+      expect(served).toMatchObject({ code: "READ_MODEL_RESTORING", readModel: "directory" });
+      expect(await after.queries.everyone?.()).toEqual(appended ? [...SEALED, lin] : SEALED);
+    },
+  );
+
+  // A copy of the database taken while the rebuild after the seal ran, once nothing else wrote,
+  // holds the table as it was before the seal under the stream's own counter of restores.
+  it.each([
+    ["at once", false],
+    ["once the counter of restores moved past the rebuild", true],
+  ])(
+    "leaves none of it served once the database went back under the running app to a copy taken while the rebuild after the seal ran, restored %s",
+    async (_, later) => {
+      const { adapter, db } = createNodeSqliteAdapter();
+      // The rebuild takes a few passes, and ends after the backfill's last.
+      await forgottenBeforeMarks(adapter, undefined, 30);
+      const checkpoints = (await adapter.createStorage()).checkpointStore;
+      const rebuilding = async (): Promise<boolean> =>
+        (await checkpoints.list()).some(({ subscriber }) =>
+          subscriber.startsWith("rebuild:directory:"),
+        );
+      const clock = createFixedClock(START);
+      const after = await start({
+        storage: adapter,
+        marks: MARKED,
+        directory: "plain",
+        clock,
+        batchSize: 1,
+      });
+      // A pass whose worker did nothing it counts, its slice of the rebuild aside, ends the
+      // backfill.
+      let copy: Copy | null = null;
+      for (let pass = 0; copy === null; pass += 1) {
+        expect(pass).toBeLessThan(100);
+        clock.advance(GENERATION_INTERVAL_MS);
+        const { idle } = await after.app.runUntilIdle({ maxPasses: 1 });
+        if (idle && (await rebuilding())) copy = copyOf(db);
+      }
+      for (let pass = 0; await rebuilding(); pass += 1) {
+        expect(pass).toBeLessThan(10);
+        await after.app.runUntilIdle({ maxPasses: 1 });
+      }
+      const ours = async () =>
+        (await after.queries.everyone?.())?.filter(({ customerId }) => customerId.startsWith("c-"));
+      expect(await ours()).toEqual(SEALED);
+      if (later) {
+        clock.advance(GENERATION_INTERVAL_MS);
+        await after.app.runUntilIdle({ maxPasses: 1 });
+      }
+      restore(db, copy);
+
+      const served = await after.queries.everyone?.().catch((error: unknown) => error);
+      await after.app.runUntilIdle();
+
+      expect(served).toMatchObject({
+        code: later ? "RESTORE_UNRECONCILED" : "READ_MODEL_RESTORING",
+      });
+      expect(await ours()).toEqual(SEALED);
+      expect((await after.app.status()).restoresFound).toBe(later ? 1 : 0);
     },
   );
 });

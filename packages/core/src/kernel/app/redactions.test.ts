@@ -24,7 +24,7 @@ const setUp = async (step: () => Promise<void> = async () => undefined) => {
     processes: { byName: {} },
     readModels: [],
     serving,
-    settledScrubs: { step },
+    settledScrubs: { step, wrote: () => true },
     written: storage,
     recipients: NO_RECIPIENTS,
     forgetLedger: null,
@@ -66,12 +66,13 @@ describe("the scrubs of an app's redactions", () => {
     ]);
   });
 
+  // The slice that failed still wrote, as activity the watch for a restore counts.
   it("log, and go on serving, when a read model a scrub settled meanwhile left behind fails to be rebuilt", async () => {
     const failure = new Error("projection failed");
     const { storage, scrubs, entries } = await setUp(async () => {
       throw failure;
     });
-    await scrubs.serve();
+    expect(await scrubs.serve()).toBe(true);
     expect(await storage.checkpointStore.get("read-models:serving:a")).toBeGreaterThan(0);
     expect(entries).toEqual([
       {

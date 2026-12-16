@@ -1549,6 +1549,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       serving,
       rebuild,
       maxEvents: config.runtime.dispatcher.batchSize * REDACTION_REBUILD_BATCHES,
+      databaseOf: readModelAdapter,
       clock,
     });
     const { recordsActivity, retention, retentionDue } = createRetention({
@@ -1659,13 +1660,18 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       worker.restored(found, options);
     const projected = (): Promise<void> => dispatcher.catchUp("projection");
     // What a read hands out is vouched for as a restore requires, and after the scrubs settled
-    // while this code did not serve its read models.
+    // while this code did not serve its read models: before the read, and with a forget ledger
+    // after it too, which also finds a table gone back to a copy filled before a settling, as its
+    // database restored alone, that no watch for a restore tells.
     const readVouch: RestoreVouch = {
       before: async (...names) => {
         await restoring.vouch.before(...names);
         await settledScrubs.pass(names);
       },
-      after: (...names) => restoring.vouch.after(...names),
+      after: async (...names) => {
+        await restoring.vouch.after(...names);
+        if (ledger !== null) await settledScrubs.vouch(names);
+      },
     };
     const restoring = createRestoreSettlement({
       restores,
