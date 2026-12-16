@@ -1,4 +1,4 @@
-// Runs a command as a heavy run, one at a time on the machine: `node scripts/heavy-run.ts <command> [args...]`.
+// Runs a command as a heavy run (heavy.ts): `node scripts/heavy-run.ts <command> [args...]`.
 import { runCommand, withHeavyRunLock } from "./heavy.ts";
 
 const [command, ...args] = process.argv.slice(2);

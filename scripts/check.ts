@@ -1,4 +1,4 @@
-// The local check before a push, one at a time on the machine (heavy.ts):
+// The local check before a push, one at a time across the clone's worktrees (heavy.ts):
 // `node scripts/check.ts [--affected] [--base <ref>] [--dry-run]`.
 //
 // Lint, build, generate and typecheck run whole, as they are cheap and typecheck needs every

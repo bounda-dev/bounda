@@ -11,8 +11,8 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 const exitCodeOf = (signal: NodeJS.Signals): number => 128 + (constants.signals[signal] ?? 0);
 
-// In the repository's own git directory, which every worktree of it shares and every session
-// that commits can write to.
+// In the clone's git directory, which every worktree of it shares and every session that commits
+// can write to: the lock spans the worktrees of one clone.
 const lockPath = (): string => {
   const common = execFileSync("git", ["rev-parse", "--git-common-dir"], { encoding: "utf8" });
   return resolve(common.trim(), "bounda-heavy-run.lock");
@@ -27,7 +27,7 @@ let running: ChildProcess | undefined;
 
 export interface WithHeavyRunLockFunction {
   // Runs `run` once no other heavy run (`check`, `check:affected`, `test:mutation`) of this
-  // repository is running on the machine, and resolves with its exit code. CI runs it at once.
+  // clone is running, in any of its worktrees, and resolves with its exit code. CI runs it at once.
   (label: string, run: () => Promise<number>): Promise<number>;
 }
 
@@ -42,7 +42,7 @@ export const withHeavyRunLock: WithHeavyRunLockFunction = async (label, run) => 
       pid: process.pid,
       command: label,
       cwd: process.cwd(),
-      since: started.toTimeString().slice(0, 8),
+      since: started.toISOString(),
     },
     onWait: (holder) => {
       waited = true;
@@ -54,10 +54,11 @@ export const withHeavyRunLock: WithHeavyRunLockFunction = async (label, run) => 
     process.stderr.write(`Lock taken after ${seconds} s: running \`${label}\`.\n`);
   }
   // A signal stops the command running, and the lock is released once it has stopped; between
-  // two commands it ends the run at once, the lock released on exit.
+  // two commands it ends the run at once, the lock released on exit. SIGINT is not passed on: a
+  // terminal's Ctrl-C reaches the command already, and Vitest takes a second one as a forced exit.
   const stop = (signal: NodeJS.Signals): void => {
     if (running === undefined) process.exit(exitCodeOf(signal));
-    else running.kill(signal);
+    else if (signal !== "SIGINT") running.kill(signal);
   };
   for (const signal of SIGNALS) process.on(signal, stop);
   process.env[HELD] = path;
