@@ -289,3 +289,59 @@ describe("delivering an event whose instance cannot be told", () => {
     expect(await harness.storage.deadLetterStore.list()).toEqual([]);
   });
 });
+
+describe("delivering an event to a failed instance that a retry resumes meanwhile", () => {
+  // The instance fails on another event, then a retry resumes it right after the delivery's
+  // `read`-th read of it: the first is the read that routes the event, the second the step's.
+  const resumedAfterRead = async (read: number) => {
+    const set = await setUp();
+    const { harness, place, append } = set;
+    const placed = await place("o-1");
+    await harness.dispatcher.runUntilIdle();
+    await append("o-1", PROCESS_EVENTS.failed, { eventId: "elsewhere", letterId: "gone" });
+    const { eventStore } = harness.storage;
+    const load = eventStore.load.bind(eventStore);
+    let reads = 0;
+    eventStore.load = async (args) => {
+      const loaded = await load(args);
+      if (args.aggregateType !== "process:order.checkout") return loaded;
+      reads += 1;
+      if (reads === read) await append("o-1", PROCESS_EVENTS.resumed, {});
+      return loaded;
+    };
+    return { ...set, event: paid(placed, "o-1") };
+  };
+
+  it.each([
+    ["between the read that routes it and the step", 1],
+    ["between the step's read and its commit", 2],
+  ])("runs no handler while another delivery holds its claim, resumed %s", async (_, read) => {
+    const { harness, checkout, types, deliver, event } = await resumedAfterRead(read);
+    const key = { handler: checkout.identity, eventId: event.id };
+    await harness.storage.inboxLedger.tryClaim({ ...key, now: harness.clock.now(), leaseMs: HOUR });
+
+    expect((await deliver(checkout, event)).outcome).toBe("hold");
+    expect(await types("o-1")).toEqual([
+      PROCESS_EVENTS.started,
+      PROCESS_EVENTS.failed,
+      PROCESS_EVENTS.resumed,
+    ]);
+  });
+
+  it.each([
+    ["between the read that routes it and the step", 1],
+    ["between the step's read and its commit", 2],
+  ])("runs the handler under its claim, resumed %s", async (_, read) => {
+    const { harness, checkout, types, deliver, event } = await resumedAfterRead(read);
+    expect((await deliver(checkout, event)).outcome).toBe("done");
+    expect(await types("o-1")).toEqual([
+      PROCESS_EVENTS.started,
+      PROCESS_EVENTS.failed,
+      PROCESS_EVENTS.resumed,
+      PROCESS_EVENTS.handled,
+    ]);
+    expect(
+      await harness.storage.inboxLedger.get({ handler: checkout.identity, eventId: event.id }),
+    ).toMatchObject({ status: "succeeded" });
+  });
+});
