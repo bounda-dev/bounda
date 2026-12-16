@@ -4,7 +4,7 @@ import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
 import { tracer } from "../telemetry.ts";
-import { createRecordingLogger, eventually, readingAll } from "../test-support.ts";
+import { called, createRecordingLogger, eventually, readingAll } from "../test-support.ts";
 import type { CheckpointedSubscriber, Delivery } from "./delivery.ts";
 import { createDispatcher, type DispatcherCatchUp, type Subscriber } from "./dispatcher.ts";
 
@@ -39,7 +39,7 @@ const fake = (
     reactsTo: (type) => reacts.includes(type),
     position: async () => self.at,
     deliver: async ({ wait }) => {
-      self.deliveries.push(wait);
+      called(self.deliveries, wait);
       return deliver(self);
     },
   };

@@ -68,6 +68,24 @@ import { DEFAULT_TENANT } from "./personal-data/tenant-keys.ts";
 import type { UnreadableStatus } from "./shared/retention-status.ts";
 import { isUnreadable } from "./status.ts";
 
+// More calls than any test makes of a fake. A mutant that keeps the code under test from settling
+// would otherwise grow a fake's record in a loop that never yields, which no test timeout stops,
+// until the process runs out of memory.
+const MOST_CALLS = 1_000;
+
+export interface CalledFunction {
+  <T>(calls: T[], call: T): void;
+}
+
+/**
+ * Records `call` in `calls`, what a fake was asked. Throws past more calls than any test makes,
+ * which ends a loop that would otherwise call the fake forever.
+ */
+export const called: CalledFunction = (calls, call) => {
+  if (calls.length >= MOST_CALLS) throw new Error(`more than ${MOST_CALLS} calls to a fake`);
+  calls.push(call);
+};
+
 const unstampedOrderAggregate = {
   state: { initialState: { status: "new", total: 0 } satisfies OrderState },
   events: {
@@ -108,7 +126,7 @@ const unstampedOrderAggregate = {
           idempotencyKey: string;
           reject: RejectFunction<"AlreadyPlaced">;
         }) => {
-          placeOrderKeys.push(idempotencyKey);
+          called(placeOrderKeys, idempotencyKey);
           if (state.status !== "new") return reject("AlreadyPlaced");
           notifier.send(`placed ${command.aggregateId} v${state.version}`);
           return [events.orderPlaced?.({ total: command.payload.total })];
@@ -166,7 +184,7 @@ const unstampedOrderAggregate = {
   processes: {},
   ports: {
     notifier: {
-      memory: { default: { send: (message: string) => sentMessages.push(message) } },
+      memory: { default: { send: (message: string) => called(sentMessages, message) } },
       silent: { default: { send: () => {} } },
     },
   },
@@ -221,7 +239,7 @@ export const renamedCommandRegistry: Registry = stamped({
               command: { payload: { orderId: string; amount: number } };
               events: Record<string, (payload?: unknown) => unknown>;
             }) => {
-              paidOrders.push(command.payload);
+              called(paidOrders, command.payload);
               return [events.orderPaid?.(command.payload)];
             },
           },
@@ -232,7 +250,7 @@ export const renamedCommandRegistry: Registry = stamped({
                 payload: { readonly orderId: string; readonly total: number },
                 context: CommandUpcastContext,
               ) => {
-                payOrderUpcasts.push(context);
+                called(payOrderUpcasts, context);
                 return { orderId: payload.orderId, amount: payload.total };
               },
             ],
@@ -365,7 +383,7 @@ export const createRecordingLogger: CreateRecordingLoggerFunction = (errorText =
   const record =
     (level: LogEntry["level"]) =>
     (message: string, fields?: LogFields): void => {
-      entries.push(fields === undefined ? { level, message } : { level, message, fields });
+      called(entries, fields === undefined ? { level, message } : { level, message, fields });
     };
   return {
     logger: guardedLogger(

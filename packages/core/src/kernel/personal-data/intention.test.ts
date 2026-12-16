@@ -20,7 +20,7 @@ import {
   PROCESSING_RESTRICTION_LIFTED_EVENT,
 } from "../../modules/bounda-events.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
-import { createRecordingLogger, unrecordedCategories } from "../test-support.ts";
+import { called, createRecordingLogger, unrecordedCategories } from "../test-support.ts";
 import { entryAgain } from "./applied-record.ts";
 import type { ForgetScope } from "./forget.ts";
 import { type BoundedForgetLedger, boundForgetLedger } from "./forget-ledger.ts";
@@ -538,7 +538,7 @@ const holding = (entries: readonly ForgetLedgerEntry[]) => {
   const ledger = recordingLedger(
     async () => undefined,
     async (args) => {
-      reads.push(args);
+      called(reads, args);
       const from =
         args.after === undefined
           ? 0

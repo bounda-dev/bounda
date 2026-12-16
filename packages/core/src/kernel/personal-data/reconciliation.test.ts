@@ -24,7 +24,12 @@ import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
-import { createRecordingLogger, unrecordedCategories, withoutLedger } from "../test-support.ts";
+import {
+  called,
+  createRecordingLogger,
+  unrecordedCategories,
+  withoutLedger,
+} from "../test-support.ts";
 import type { RecordAccess, RecordAccessArgs } from "./access.ts";
 import { entryAgain } from "./applied-record.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
@@ -98,7 +103,7 @@ const recordingLedger = (entries: readonly ForgetLedgerEntry[]) => {
       return inner.read(args);
     },
     readLanded: async (args) => {
-      reads.push(args);
+      called(reads, args);
       await appended();
       return inner.readLanded(args);
     },
@@ -748,7 +753,7 @@ const landingLedger = async () => {
   const ledger: ForgetLedger = {
     ...inner,
     readLanded: async (args) => {
-      reads.push(args);
+      called(reads, args);
       return (inner.readLanded as NonNullable<ForgetLedger["readLanded"]>).call(inner, args);
     },
   };

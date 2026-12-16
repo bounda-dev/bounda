@@ -17,21 +17,11 @@ import {
   unfreezeStores,
   whollyFrozen,
 } from "./tenant-fences.ts";
-import { createRecordingLogger } from "./test-support.ts";
+import { called, createRecordingLogger } from "./test-support.ts";
 
 const AT = "2026-03-01T00:00:00.000Z";
 const FROZEN: TenantFence = { state: "frozen", tenant: "acme", since: AT };
 const FORGOTTEN: TenantFence = { state: "forgotten", tenant: "acme", since: AT };
-
-// More calls than any test here makes of its stores. A mutant that keeps the code from ever
-// settling would otherwise grow the record in a loop that never yields, which no test timeout
-// stops, until the process runs out of memory: past it, the store throws and the loop ends.
-const MOST_CALLS = 1_000;
-
-const called = (calls: string[], call: string): void => {
-  if (calls.length >= MOST_CALLS) throw new Error(`more than ${MOST_CALLS} calls to the stores`);
-  calls.push(call);
-};
 
 // A fence that records what was asked of it under `name`, holding `held` until set.
 const fenceOf = (name: string, calls: string[], held: TenantFence = { state: "open" }) => {

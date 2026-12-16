@@ -28,7 +28,7 @@ import { sealedTable } from "../read-model/sealed-table.ts";
 import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
 import type { RecipientRuntime, RecipientsRuntime } from "../recipients/build.ts";
 import { recipientsOf } from "../recipients/listing.ts";
-import { keysOver, testWrapping } from "../test-support.ts";
+import { called, keysOver, testWrapping } from "../test-support.ts";
 import { sealAnswer } from "./answers.ts";
 import { createAtRestSealer } from "./at-rest.ts";
 import { buildPersonalCategories } from "./categories.ts";
@@ -229,7 +229,7 @@ const setup = async (from: Registry = registry) => {
     recipients = NO_RECIPIENTS,
     transfers = [],
     onPage = async () => {
-      pages.push("page");
+      called(pages, "page");
     },
   }: {
     readonly batchSize?: number;
@@ -275,7 +275,7 @@ const setup = async (from: Registry = registry) => {
   const exported = async (args?: Parameters<typeof stream>[0]): Promise<TenantExportPart[]> => {
     const { header, parts } = await stream(args);
     const all: TenantExportPart[] = [{ kind: "header", header }];
-    for await (const part of parts) all.push(part);
+    for await (const part of parts) called(all, part);
     return all;
   };
   const append = (aggregateType: string, aggregateId: string, type: string, payload: object) =>
