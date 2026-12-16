@@ -4,6 +4,7 @@ import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import type { DispatchResult } from "../../contracts/command.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
@@ -664,5 +665,74 @@ describe("a read under way of the directory's own database, on SQLite", () => {
 
     expect(await served).toMatchObject({ code: "READ_MODEL_RESTORING", readModel: "directory" });
     expect(await reading.queries.everyone?.()).toEqual([LIN]);
+  });
+
+  type Instance = Awaited<ReturnType<typeof start>>;
+
+  // The copy stands at the checkpoint, and with the table, it held before the forgetting: once
+  // projected back, nothing the reading instance compares differs.
+  it.each<[string, (reading: Instance, other: Instance) => Promise<unknown>]>([
+    ["another instance's pass", (_, other) => other.app.runUntilIdle()],
+    [
+      "the reading instance's catch-up after a command, which compares nothing,",
+      async (reading) => {
+        const registered = (await reading.commands.registerCustomer?.(LIN)) as DispatchResult;
+        await reading.app.catchUpReadModels({ through: registered });
+      },
+    ],
+  ])(
+    "is refused once the database went back behind the stream, though %s projected it back before the read answered",
+    async (_, projectBack) => {
+      const stream = createNodeSqliteAdapter();
+      const own = createNodeSqliteAdapter();
+      const instance = () =>
+        start({ storage: stream.adapter, own: own.adapter, marks: UNMARKED, directory: "clear" });
+      const reading = await instance();
+      const other = await instance();
+      await reading.commands.registerCustomer?.(ADA);
+      await reading.app.runUntilIdle();
+      await other.app.runUntilIdle();
+      const copy = copyOf(own.db);
+      await reading.app.forget("c-1");
+      await reading.app.runUntilIdle();
+      await other.app.runUntilIdle();
+      expect(await reading.queries.everyone?.()).toEqual([]);
+      restore(own.db, copy);
+
+      const { reached, release } = hold();
+      const served = reading.queries.held?.().catch((error: unknown) => error);
+      await reached;
+      await projectBack(reading, other);
+      release();
+
+      expect(await served).toMatchObject({ code: "READ_MODEL_RESTORING", readModel: "directory" });
+      expect(
+        (await reading.queries.everyone?.())?.some(({ customerId }) => customerId === "c-1"),
+      ).toBe(false);
+    },
+  );
+
+  it("refuses once a read that starts after another instance projected the database on from behind, before the reading instance compared it again", async () => {
+    const stream = createNodeSqliteAdapter();
+    const own = createNodeSqliteAdapter();
+    const instance = () =>
+      start({ storage: stream.adapter, own: own.adapter, marks: UNMARKED, directory: "clear" });
+    const reading = await instance();
+    const other = await instance();
+    await reading.commands.registerCustomer?.(ADA);
+    await reading.app.runUntilIdle();
+    await other.app.runUntilIdle();
+    const copy = copyOf(own.db);
+    await reading.app.forget("c-1");
+    await reading.app.runUntilIdle();
+    await other.app.runUntilIdle();
+    restore(own.db, copy);
+    await other.app.runUntilIdle();
+
+    await expect(reading.queries.everyone?.()).rejects.toMatchObject({
+      code: "READ_MODEL_RESTORING",
+      readModel: "directory",
+    });
+    expect(await reading.queries.everyone?.()).toEqual([]);
   });
 });

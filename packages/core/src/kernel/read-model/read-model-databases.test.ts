@@ -16,7 +16,7 @@ import {
 } from "./read-model-databases.ts";
 import { rebuiltMark, startedMark } from "./rebuild.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
-import { eventMark, reachedOf, streamMarkOf } from "./stream-marks.ts";
+import { behindMarkOf, eventMark, reachedOf, streamMarkOf } from "./stream-marks.ts";
 
 const PROJECTION = "projection:orders";
 const RESTRICTIONS = "restrictions:orders";
@@ -275,6 +275,37 @@ describe("createReadModelDatabases", () => {
     expect(await watch.check()).toBe(false);
     expect(watch.setbacks("orders")).toBe(3);
     expect(watch.setbacks("customers")).toBe(0);
+  });
+
+  // A copy put back and projected on again by another instance, or by a catch-up that compares
+  // nothing, stands where it stood, with its marks: only the mark that catch-up drew differs.
+  it("counts each time it finds a database projected on from behind since it last compared it, by any subscriber there", async () => {
+    const { database, checkpoints } = databaseOf();
+    const reached = createMemoryCheckpointStore();
+    const { events } = streamOf(6);
+    await standAt(checkpoints, PROJECTION, 5);
+    await checkpoints.set(behindMarkOf(PROJECTION), 40);
+    const watch = createReadModelDatabases({
+      databases: [database],
+      events,
+      reached,
+      logger: silentLogger,
+    });
+    expect(await watch.check()).toBe(true);
+    expect(watch.setbacks("orders")).toBe(0);
+    await checkpoints.set(behindMarkOf(PROJECTION), 41);
+    await watch.vouch("orders", { fresh: true });
+    expect(watch.setbacks("orders")).toBe(1);
+    await watch.vouch("orders", { fresh: true });
+    expect(watch.setbacks("orders")).toBe(1);
+    await checkpoints.set(behindMarkOf(RESTRICTIONS), 42);
+    expect(await watch.check()).toBe(true);
+    expect(watch.setbacks("orders")).toBe(2);
+    // Put back as it was before either catch-up.
+    await checkpoints.remove(behindMarkOf(PROJECTION));
+    await checkpoints.remove(behindMarkOf(RESTRICTIONS));
+    expect(await watch.check()).toBe(true);
+    expect(watch.setbacks("orders")).toBe(3);
   });
 
   it("compares a checkpoint with the stream only when it moved, or once the stream went back", async () => {
