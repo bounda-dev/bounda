@@ -1,4 +1,4 @@
-import { byCodeUnit } from "../../adapter/storage/forget-ledger.ts";
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import type {
   StoredFileKey,
   StoredTenantKey,
@@ -252,12 +252,12 @@ export interface RewrapTenantKeysArgs {
 
 export interface RewrappedTenantKeys {
   /**
-   * The tenants a version of whose key it rewrapped, in code-unit order.
+   * The tenants a version of whose key it rewrapped, in code-point order.
    */
   readonly rewrapped: readonly string[];
   /**
    * The tenants whose key, in a store the configuration names, it could not rewrap or read, in
-   * code-unit order: until none is left, the previous master keys must stay.
+   * code-point order: until none is left, the previous master keys must stay.
    */
   readonly left: readonly { readonly tenant: string; readonly error: unknown }[];
   /**
@@ -393,10 +393,10 @@ export const rewrapTenantKeys: RewrapTenantKeysFunction = async ({
     }
   }
   return {
-    rewrapped: [...done].sort(byCodeUnit),
+    rewrapped: [...done].sort(codePointOrder),
     left: [...left]
       .map(([tenant, error]) => ({ tenant, error }))
-      .sort((a, b) => byCodeUnit(a.tenant, b.tenant)),
+      .sort((a, b) => codePointOrder(a.tenant, b.tenant)),
     unreached,
   };
 };

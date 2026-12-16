@@ -262,6 +262,14 @@ describe("tidyRedactionRows", () => {
     expect([...rows.keys()]).toEqual([refusalRowOf("4"), "forget-ledger:landed"]);
   });
 
+  it("finds an intention past the ids of its time a ledger orders before it by code point", async () => {
+    // U+FF01 comes before U+1F600 by code point, after it by UTF-16 code unit.
+    const { rows, checkpoints } = rowsOf([[refusalRowOf("\u{1F600}"), Date.parse(AT)]]);
+    const inForce = await ledgerWith([intention("！"), intention("\u{1F600}")]);
+    expect(await tidyRedactionRows({ checkpoints, inForce, formers: undefined, logger })).toBe(0);
+    expect([...rows.keys()]).toEqual([refusalRowOf("\u{1F600}")]);
+  });
+
   it("removes the rows of a redaction applied in part and of one that waits, by the intention they name, and keeps any other", async () => {
     const waiting = (eventId: string) => waitsRowOf({ eventId, forgottenAt: AT }, "e-1");
     const { rows, checkpoints } = rowsOf([

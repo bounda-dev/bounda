@@ -1,4 +1,5 @@
 import type { Storage } from "../../adapter/adapter.ts";
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { Registry } from "../../modules/registry.ts";
@@ -38,9 +39,6 @@ export interface ServingDigestFunction {
   (readModels: readonly ReadModelRuntime[]): string | null;
 }
 
-const byCodeUnit = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
 // What a scrub judges each read model by: whether it holds personal fields, and the types it
 // projects. `null` for code with none to judge.
 export const servingDigest: ServingDigestFunction = (readModels) => {
@@ -52,9 +50,9 @@ export const servingDigest: ServingDigestFunction = (readModels) => {
       projects: Object.entries(projectionsByEvent)
         .filter(([, projections]) => projections.length > 0)
         .map(([type]) => type)
-        .sort(byCodeUnit),
+        .sort(codePointOrder),
     }))
-    .sort((left, right) => byCodeUnit(left.name, right.name));
+    .sort((left, right) => codePointOrder(left.name, right.name));
   return digest(JSON.stringify(judged));
 };
 

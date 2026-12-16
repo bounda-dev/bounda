@@ -4002,7 +4002,7 @@ disclosure's `transfer` as it was appended, never derived again, which `ledgerDi
 disclosures kept their transfer included, whose transfer nothing derives, which must never be read
 as an entry without a disclosure, a forgetting of the person as a whole: a ledger fails the read
 rather than leave it out; its `read` returns
-entries in the order of their time, then of their event's id, and `byForgetLedgerOrder` from
+entries in the order of their time, then of their event's id, both compared by code point, and `byForgetLedgerOrder` from
 `@bounda-dev/core/adapter` sorts them so, and, given a `personId`, only that person's entries, which a
 lift reads for the restrictions asked of the person: a ledger that ignores it is read whole instead,
 and still works; its `readLanded`, required, returns them in the order it
@@ -4013,7 +4013,7 @@ one appended again unchanged staying where it landed, and `byLanding` sorts them
 reconciliation reads the ledger by landing alone, never by time, so a write that lands late is read
 however old its time, and a ledger without `readLanded` fails the start with `ConfigurationError`,
 and the type refuses it; its optional `prune` removes the entries older than a
-time and resolves to how many it removed, which the access log records; its optional `tenants` lists, in code-unit order, every tenant whose entries its store holds,
+time and resolves to how many it removed, which the access log records; its optional `tenants` lists, in code-point order, every tenant whose entries its store holds,
 which [`bounda forget-ledger prune --all-tenants`](#keeping-the-ledger-short) reads; its optional
 `storeId`, compared with `===`, is the same for every ledger opened over one store, whichever tenant,
 such as the name of its database, never a secret, which tells the prune that definitions made anew

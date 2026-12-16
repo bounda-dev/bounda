@@ -1,6 +1,6 @@
 import type { Placement } from "../adapter/adapter-definition.ts";
+import { codePointOrder } from "../adapter/sql/order.ts";
 import {
-  byCodeUnit,
   byForgetLedgerOrder,
   byLanding,
   type ForgetLedger,
@@ -21,7 +21,7 @@ export interface MemoryForgetLedgers {
 
 // Highest first, each value's earliest time first, as a ledger hands its marks out.
 const byMarkValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
-  b.value - a.value || byCodeUnit(a.raisedAt, b.raisedAt);
+  b.value - a.value || codePointOrder(a.raisedAt, b.raisedAt);
 
 export interface CreateMemoryForgetLedgersArgs {
   // In milliseconds.
@@ -108,7 +108,7 @@ export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = ({
           [...byTenant]
             .filter(([, held]) => held.size > 0)
             .map(([held]) => held)
-            .sort(byCodeUnit),
+            .sort(codePointOrder),
         readMark: async (name) =>
           (marks.get(`${tenant}\u0000${name}`) ?? []).map((mark) => ({ ...mark })),
         raiseMark: (name, raised) =>
