@@ -1,5 +1,5 @@
 import type { AdapterDefinition } from "../../adapter/adapter-definition.ts";
-import { byCodeUnit } from "../../adapter/storage/forget-ledger.ts";
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import type {
   StoredFileKey,
   TenantKeyStore,
@@ -126,18 +126,18 @@ export interface TenantKeysInspection {
   readonly stores: number;
   /**
    * The tenants a version of whose key, in any store read, or a key of whose files a forgetting
-   * keeps, is wrapped under another master key than their configuration's in force, in code-unit
+   * keeps, is wrapped under another master key than their configuration's in force, in code-point
    * order: what `rewrapTenantKeys` has left to rewrap, and what must be none before the previous
    * master keys go.
    */
   readonly underPreviousMaster: readonly string[];
   /**
    * Every copy of a tenant's record in a store its configuration does not name, by tenant in
-   * code-unit order.
+   * code-point order.
    */
   readonly stale: readonly StaleTenantKey[];
   /**
-   * The tenants whose record could not be read or judged, in code-unit order.
+   * The tenants whose record could not be read or judged, in code-point order.
    */
   readonly failed: readonly FailedTenantKey[];
   /**
@@ -219,11 +219,11 @@ export interface RemovedTenantKeyCopy extends StaleTenantKey {
 
 export interface RemovedStaleTenantKeys {
   /**
-   * The copies removed, by tenant in code-unit order.
+   * The copies removed, by tenant in code-point order.
    */
   readonly removed: readonly RemovedTenantKeyCopy[];
   /**
-   * The copies left, and the tenants whose record could not be read, by tenant in code-unit order.
+   * The copies left, and the tenants whose record could not be read, by tenant in code-point order.
    */
   readonly refused: readonly RefusedStaleTenantKey[];
   /**
@@ -448,7 +448,7 @@ const namedRecord = async (
   named === null ? null : (await walked.open(named, resolved.storage)).get(tenant);
 
 const byTenant = <T extends { readonly tenant: string }>(list: T[]): T[] =>
-  list.sort((a, b) => byCodeUnit(a.tenant, b.tenant));
+  list.sort((a, b) => codePointOrder(a.tenant, b.tenant));
 
 const NO_WRAPPER = (tenant: string): ConfigurationError =>
   runtimeText(
@@ -511,7 +511,7 @@ export const inspectTenantKeys: InspectTenantKeysFunction = async (args) => {
   }
   return {
     stores: walked.keyStores.length,
-    underPreviousMaster: [...under].sort(byCodeUnit),
+    underPreviousMaster: [...under].sort(codePointOrder),
     stale: byTenant(stale),
     failed: byTenant([...failed].map(([tenant, error]) => ({ tenant, error }))),
     unreached: walked.unreached,
@@ -1033,12 +1033,12 @@ export interface ListTenantsWithKeyCopiesArgs {
 export interface TenantsWithKeyCopies {
   /**
    * The tenants a former store holds a record of and the store in force holds one of too, in
-   * code-unit order: those whose own app may remove the copies.
+   * code-point order: those whose own app may remove the copies.
    */
   readonly tenants: readonly string[];
   /**
    * The tenants a former store holds a record of and the store in force holds none of, in
-   * code-unit order: the copy is the only one, which the tenant's own app moves into the store in
+   * code-point order: the copy is the only one, which the tenant's own app moves into the store in
    * force when it starts.
    */
   readonly only: readonly string[];
@@ -1099,7 +1099,7 @@ export const listTenantsWithKeyCopies: ListTenantsWithKeyCopiesFunction = async 
         failed.push(error);
       }
     }
-    for (const tenant of [...listed].sort(byCodeUnit)) {
+    for (const tenant of [...listed].sort(codePointOrder)) {
       try {
         if (current !== null && (await current.get(tenant)) !== null) tenants.push(tenant);
         else only.push(tenant);

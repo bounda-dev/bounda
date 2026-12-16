@@ -1,7 +1,6 @@
 import { adapterStoreOf } from "../../kernel/personal-data/forget-ledger.ts";
 import { DEFAULT_TENANT } from "../../kernel/personal-data/tenant-keys.ts";
 import {
-  byCodeUnit,
   type ForgetLedger,
   type ForgetLedgerEntry,
   type ForgetLedgerMark,
@@ -18,6 +17,7 @@ import type { SqlDatabase } from "./database.ts";
 import type { SqlDialect } from "./dialect.ts";
 import { quoteIdentifier } from "./identifiers.ts";
 import type { LatestSchema } from "./migrations.ts";
+import { byteOrder, codePointOrder } from "./order.ts";
 import { createSqlTenantFence, tenantFenceTableStatement } from "./tenant-fence.ts";
 
 const COLUMNS = [
@@ -60,20 +60,20 @@ export const forgetLedgerPersonIndexStatement: ForgetLedgerPersonIndexStatementF
 // What a mark raised before the ledger kept the time reads as raised at.
 const EPOCH = "1970-01-01T00:00:00.000Z";
 
-// Every value raised under a mark, with each time it was raised; PostgreSQL compares the times by
-// code unit, as SQLite does, and names the key `key`, so a table created under another name and
-// renamed reads as one created as it is.
+// Every value raised under a mark, with each time it was raised, the times compared by code point;
+// PostgreSQL names the key `key`, so a table created under another name and renamed reads as one
+// created as it is.
 const marksTableStatement = (
   marks: string,
-  { name }: Pick<SqlDialect, "name">,
+  dialect: Pick<SqlDialect, "name">,
   key: string,
 ): string =>
   `CREATE TABLE IF NOT EXISTS ${marks} (
     "tenant" TEXT NOT NULL,
     "name" TEXT NOT NULL,
     "value" BIGINT NOT NULL,
-    "raised_at" TEXT${name === "postgresql" ? ` COLLATE "C"` : ""} NOT NULL DEFAULT '${EPOCH}',
-    ${name === "postgresql" ? `CONSTRAINT ${quoteIdentifier(key)} ` : ""}PRIMARY KEY ("tenant", "name", "value", "raised_at")
+    "raised_at" TEXT${byteOrder(dialect)} NOT NULL DEFAULT '${EPOCH}',
+    ${dialect.name === "postgresql" ? `CONSTRAINT ${quoteIdentifier(key)} ` : ""}PRIMARY KEY ("tenant", "name", "value", "raised_at")
   )`;
 
 const marksKeyOf = (marks: string): string => `${marks.slice(1, -1)}_pkey`;
@@ -83,11 +83,11 @@ export interface ForgetLedgerStatementsFunction {
 }
 
 /**
- * The ledger's table as its first version created it, `table` already quoted. PostgreSQL compares
- * the ordering columns by code unit, as SQLite does, rather than by the database's collation.
+ * The ledger's table as its first version created it, `table` already quoted, the ordering columns
+ * compared by code point.
  */
-export const forgetLedgerStatements: ForgetLedgerStatementsFunction = (table, { name }) => {
-  const ordered = name === "postgresql" ? ` COLLATE "C"` : "";
+export const forgetLedgerStatements: ForgetLedgerStatementsFunction = (table, dialect) => {
+  const ordered = byteOrder(dialect);
   return [
     `CREATE TABLE IF NOT EXISTS ${table} (
     "tenant" TEXT NOT NULL,
@@ -107,8 +107,8 @@ export interface ForgetLedgerLatestSchemaFunction {
 /**
  * The ledger's tables beside its own `table`, quoted, as its last version leaves them.
  */
-export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table, { name }) => {
-  const ordered = name === "postgresql" ? ` COLLATE "C"` : "";
+export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table, dialect) => {
+  const ordered = byteOrder(dialect);
   return {
     tables: [
       table,
@@ -140,7 +140,7 @@ export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table
       forgetLedgerPersonIndexStatement(table),
       marksTableStatement(
         forgetLedgerMarksTableFor(table),
-        { name },
+        dialect,
         marksKeyOf(forgetLedgerMarksTableFor(table)),
       ),
       forgetLedgerFenceStatement(table),
@@ -520,7 +520,7 @@ const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints"
 
 // Highest first, each value's earliest time first, as a ledger hands its marks out.
 const byMarkValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
-  b.value - a.value || byCodeUnit(a.raisedAt, b.raisedAt);
+  b.value - a.value || codePointOrder(a.raisedAt, b.raisedAt);
 
 /**
  * The forget ledger of SQLite and PostgreSQL alike, in a table of its own that holds every
@@ -680,7 +680,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
     tenants: async () => {
       await prepared();
       const rows = await db.all(`SELECT DISTINCT "tenant" FROM ${table}`, []);
-      return rows.map(({ tenant: held }) => String(held)).sort(byCodeUnit);
+      return rows.map(({ tenant: held }) => String(held)).sort(codePointOrder);
     },
     readMark: async (name) => {
       await prepared();

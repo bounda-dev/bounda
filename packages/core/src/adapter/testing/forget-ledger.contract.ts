@@ -267,7 +267,7 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
         forgottenAt: withdrawnAt,
         redaction: { events: [] },
       };
-      // Ids that sort, by code unit, between the intention's and its withdrawal's, at its time.
+      // Ids that sort, by code point, between the intention's and its withdrawal's, at its time.
       const between = ["e-2-0", "e-20"].map((eventId) => ({
         ...entry("p-3", eventId, 2),
         forgottenAt: withdrawnAt,
@@ -348,6 +348,22 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
         entry("c-2", "e-10", 5),
         entry("c-3", "e-9", 5),
       ]);
+    });
+
+    it("orders event ids and tenants by code point, a read past a position and a person's too", async () => {
+      // In code point order, which neither UTF-16 nor a locale's collation follows.
+      const byCodePoint = ["B", "a", "é", "！", "\u{1F600}"];
+      const shuffled = ["é", "\u{1F600}", "a", "！", "B"];
+      await ledger.append(shuffled.map((eventId) => entry("c-1", eventId, 1)));
+      const ordered = byCodePoint.map((eventId) => entry("c-1", eventId, 1));
+      expect(await readAll(ledger)).toEqual(ordered);
+      expect(
+        await ledger.read({ personId: "c-1", after: ordered[2] as ForgetLedgerEntry, limit: 10 }),
+      ).toEqual(ordered.slice(3));
+      if (ledger.tenants === undefined) return;
+      for (const tenant of shuffled)
+        await (await ledgerFor(tenant)).append([entry("c-1", "e-1", 1)]);
+      expect(await ledger.tenants()).toEqual(["B", "a", "tenant-a", "é", "！", "\u{1F600}"]);
     });
 
     it("reads past a position in bounded pages, the position's own entry left out", async () => {
@@ -605,7 +621,7 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await ledger.read({ limit: 10 })).toEqual(entries.slice(0, 1));
     });
 
-    it("lists every tenant whose entries the store holds, in code-unit order, as entries come and go", async (context) => {
+    it("lists every tenant whose entries the store holds, in code-point order, as entries come and go", async (context) => {
       if (ledger.tenants === undefined) context.skip("the ledger cannot list its tenants");
       expect(await ledger.tenants?.()).toEqual([]);
       const others = await Promise.all(["tenant-B", "tenant-a b", "tenant-ä"].map(ledgerFor));

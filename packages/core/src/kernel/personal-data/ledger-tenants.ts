@@ -1,4 +1,4 @@
-import { byCodeUnit } from "../../adapter/storage/forget-ledger.ts";
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import { configForTenant } from "../../config/define-config.ts";
 import type { ProjectConfig } from "../../config/types.ts";
 import type { AppEnv } from "../../register/index.ts";
@@ -43,17 +43,17 @@ export interface ForgetLedgerStore {
    */
   readonly through: string;
   /**
-   * The tenants whose entries it holds, in code-unit order.
+   * The tenants whose entries it holds, in code-point order.
    */
   readonly tenants: readonly string[];
   /**
-   * The tenants reached whose configuration names it, in code-unit order: a tenant it holds that
+   * The tenants reached whose configuration names it, in code-point order: a tenant it holds that
    * is not here named it before its ledger moved. Definitions a function of the tenant makes anew
    * name one store when their ledgers give one `storeId`, as an adapter's do.
    */
   readonly named: readonly string[];
   /**
-   * The tenants reached whose configuration names it among `formerForgetLedgers`, in code-unit
+   * The tenants reached whose configuration names it among `formerForgetLedgers`, in code-point
    * order: once it holds none of their entries, it can leave their configurations.
    */
   readonly former: readonly string[];
@@ -61,7 +61,7 @@ export interface ForgetLedgerStore {
 
 export interface ForgetLedgerTenants {
   /**
-   * Every tenant whose entries a forget ledger's store the configuration names holds, in code-unit
+   * Every tenant whose entries a forget ledger's store the configuration names holds, in code-point
    * order.
    */
   readonly tenants: readonly string[];
@@ -130,7 +130,7 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
       }
       const tenants = (await each.tenants?.()) ?? [];
       if (tenants.length > 0) {
-        held.push({ store, physical, through, tenants: [...tenants].sort(byCodeUnit) });
+        held.push({ store, physical, through, tenants: [...tenants].sort(codePointOrder) });
       }
       return tenants;
     },
@@ -140,14 +140,14 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
     [...ledgers]
       .filter(([, store]) => store === physical)
       .map(([tenant]) => tenant)
-      .sort(byCodeUnit);
+      .sort(codePointOrder);
   const formerFor = (physical: unknown): readonly string[] =>
     [...formerLedgers]
       .filter(([, stores]) => stores.has(physical))
       .map(([tenant]) => tenant)
-      .sort(byCodeUnit);
+      .sort(codePointOrder);
   return {
-    tenants: [...inLedgers].sort(byCodeUnit),
+    tenants: [...inLedgers].sort(codePointOrder),
     stores: held.map(({ store, physical, through, tenants }) => ({
       store,
       through,

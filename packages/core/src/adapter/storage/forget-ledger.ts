@@ -10,6 +10,7 @@ import {
   type RedactedEvent,
 } from "../../modules/bounda-events.ts";
 import type { RecipientTransfer } from "../../modules/recipient.ts";
+import { codePointOrder } from "../sql/order.ts";
 import { storedTransferOf } from "./recipient-transfer.ts";
 import type { TenantFenceStore } from "./tenant-fence.ts";
 
@@ -173,7 +174,7 @@ export interface ForgetLedgerAppliedAgain extends ForgetLedgerPosition {
 
 /**
  * Where an entry sits in the ledger, which orders entries by `forgottenAt`, then by `eventId`,
- * both compared by code unit.
+ * both compared by code point.
  */
 export interface ForgetLedgerPosition {
   readonly forgottenAt: string;
@@ -224,7 +225,7 @@ export interface LandedForgetLedgerEntry extends ForgetLedgerEntry {
 
 /**
  * Where an entry sits in the order `readLanded` hands them out: by `landed`, then by `eventId`,
- * compared by code unit.
+ * compared by code point.
  */
 export interface ForgetLedgerLanding {
   readonly landed: number;
@@ -239,7 +240,7 @@ export interface ByLandingFunction {
  * Compares two landings in the order `readLanded` hands entries out, for `Array.prototype.sort`.
  */
 export const byLanding: ByLandingFunction = (a, b) =>
-  a.landed - b.landed || byCodeUnit(a.eventId, b.eventId);
+  a.landed - b.landed || codePointOrder(a.eventId, b.eventId);
 
 export interface ReadLandedForgetLedgerArgs {
   /**
@@ -327,7 +328,7 @@ export interface ForgetLedger {
   prune?(args: PruneForgetLedgerArgs): Promise<number>;
   /**
    * Every tenant whose entries the ledger's store holds, this ledger's own and others', in
-   * code-unit order: what `pruneTenantForgetLedger` reads to reach every tenant of a store that
+   * code-point order: what `pruneTenantForgetLedger` reads to reach every tenant of a store that
    * holds several. A store that cannot list them leaves it out.
    */
   tenants?(): Promise<readonly string[]>;
@@ -408,13 +409,6 @@ export interface CreateForgetLedgerArgs {
   readonly keepForMs?: number | undefined;
 }
 
-export interface ByCodeUnitFunction {
-  (a: string, b: string): number;
-}
-
-// What a ledger compares its ordering columns and its tenants by, as SQLite does.
-export const byCodeUnit: ByCodeUnitFunction = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-
 export interface ForgottenReasonOfFunction {
   (stored: unknown): PersonalDataForgottenReason;
 }
@@ -437,7 +431,7 @@ export interface ByForgetLedgerOrderFunction {
  * own sorts by.
  */
 export const byForgetLedgerOrder: ByForgetLedgerOrderFunction = (a, b) =>
-  byCodeUnit(a.forgottenAt, b.forgottenAt) || byCodeUnit(a.eventId, b.eventId);
+  codePointOrder(a.forgottenAt, b.forgottenAt) || codePointOrder(a.eventId, b.eventId);
 
 export interface LedgerAppliedAgainOfFunction {
   (stored: unknown): ForgetLedgerAppliedAgain | null;
