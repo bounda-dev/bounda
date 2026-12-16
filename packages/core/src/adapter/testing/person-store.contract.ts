@@ -97,6 +97,30 @@ export const personStoreContract: PersonStoreContractFunction = ({ create }) => 
       expect(await store.restrictions("c-1")).toHaveLength(6);
     });
 
+    it("lists a person's rows of one ground at once by category, then change, by code point", async () => {
+      // In code point order, which neither UTF-16 nor a locale's collation follows.
+      const byCodePoint = ["B", "a", "é", "！", "\u{1F600}"];
+      const shuffled = ["é", "\u{1F600}", "a", "！", "B"];
+      for (const name of shuffled) {
+        await store.restrict("c-1", {
+          ground: "objection-pending",
+          categories: [name],
+          since,
+          by: "r-1",
+        });
+        await store.restrict("c-2", {
+          ground: "objection-pending",
+          categories: ["profile"],
+          since,
+          by: name,
+        });
+      }
+      expect((await store.restrictions("c-1")).map(({ category }) => category)).toEqual(
+        byCodePoint,
+      );
+      expect((await store.restrictions("c-2")).map(({ by }) => by)).toEqual(byCodePoint);
+    });
+
     it("adds a change's rows once, telling the second time apart, and another change's beside them, the person dated from the first", async () => {
       const whole = (by: string, moment: Date) =>
         store.restrict("c-1", {

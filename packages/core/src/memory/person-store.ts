@@ -1,3 +1,4 @@
+import { codePointOrder } from "../adapter/sql/order.ts";
 import type { RestrictionRead } from "../adapter/storage/append-checks.ts";
 import { isReleasedBy } from "../adapter/storage/hold.ts";
 import { pageByKey } from "../adapter/storage/person-page.ts";
@@ -64,14 +65,11 @@ const oldest = (restrictions: readonly StoredRestriction[]): string | null =>
 const inOrder = (restrictions: readonly StoredRestriction[]): readonly StoredRestriction[] =>
   [...restrictions].sort(
     (a, b) =>
-      compare(a.since, b.since) ||
-      compare(a.ground, b.ground) ||
-      compare(a.category ?? "", b.category ?? "") ||
-      compare(a.by, b.by),
+      codePointOrder(a.since, b.since) ||
+      codePointOrder(a.ground, b.ground) ||
+      codePointOrder(a.category ?? "", b.category ?? "") ||
+      codePointOrder(a.by, b.by),
   );
-
-// As SQL orders text, by code unit rather than by locale.
-const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 const isIdle = (
   kept: KeptPerson,
@@ -151,7 +149,10 @@ export const createKeptPersonStore: CreateKeptPersonStoreFunction = () => {
           .filter(isIdle)
           .filter((kept) => before === undefined || kept.lastActiveAt <= before)
           .filter((kept) => isReleasedBy(kept.hold, releasedBy))
-          .sort((a, b) => compare(a.lastActiveAt, b.lastActiveAt) || compare(a.person, b.person))
+          .sort(
+            (a, b) =>
+              codePointOrder(a.lastActiveAt, b.lastActiveAt) || codePointOrder(a.person, b.person),
+          )
           .slice(0, limit)
           .map(stored);
       },

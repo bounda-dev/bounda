@@ -1,3 +1,4 @@
+import { codePointOrder } from "../adapter/sql/order.ts";
 import {
   erased,
   type IdempotencyRecord,
@@ -54,8 +55,11 @@ export const createKeptIdempotencyStore: CreateKeptIdempotencyStoreFunction = ({
       ).map(copy),
     list: async ({ now, after, limit, offset = 0 }) =>
       [...records.values()]
-        .filter((record) => !expired(record, now) && (after === undefined || record.key > after))
-        .sort((a, b) => (a.key < b.key ? -1 : 1))
+        .filter(
+          (record) =>
+            !expired(record, now) && (after === undefined || codePointOrder(record.key, after) > 0),
+        )
+        .sort((a, b) => codePointOrder(a.key, b.key))
         .slice(offset, limit === undefined ? undefined : offset + limit)
         .map(copy),
     erase: async ({ key, filed = key, now }) => {

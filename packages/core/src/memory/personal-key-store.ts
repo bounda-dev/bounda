@@ -1,3 +1,4 @@
+import { codePointOrder } from "../adapter/sql/order.ts";
 import type { KeyRead } from "../adapter/storage/append-checks.ts";
 import type { Hold } from "../adapter/storage/hold.ts";
 import { isReleasedBy } from "../adapter/storage/hold.ts";
@@ -131,8 +132,9 @@ const dueKeyOf = (kept: ActiveKey): DueKey => ({
   hold: kept.dueHold,
 });
 
-// As `<` orders text. Each order below compares through it, so it meets equal texts too.
-const precedes = (a: string, b: string): boolean => a < b;
+// By code point, as SQL orders text. Each order below compares through it, so it meets equal texts
+// too.
+const precedes = (a: string, b: string): boolean => codePointOrder(a, b) < 0;
 
 const sortedBy =
   <Item>(first: (a: Item, b: Item) => boolean) =>
@@ -256,8 +258,8 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
         ]),
       ],
       categories: async () =>
-        [...new Set([...keys.values()].map(({ category }) => category))].sort(),
-      recordedCategories: async () => [...recorded.keys()].sort(),
+        [...new Set([...keys.values()].map(({ category }) => category))].sort(codePointOrder),
+      recordedCategories: async () => [...recorded.keys()].sort(codePointOrder),
       recordCategories: async (named) => {
         for (const category of named) recorded.set(category, (recorded.get(category) ?? 0) + 1);
       },
@@ -386,7 +388,7 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
         fingerprints
           .flatMap((fingerprint) => supersededBy(person, fingerprint))
           .map(({ fingerprint }) => fingerprint)
-          .sort(),
+          .sort(codePointOrder),
       countSuperseded: async () =>
         [...superseded.values()].filter(({ key }) => key !== null).length,
       destroySuperseded: async () => {

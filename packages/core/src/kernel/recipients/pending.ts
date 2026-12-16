@@ -1,4 +1,5 @@
 import type { Storage } from "../../adapter/adapter.ts";
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import type { ClaimKey } from "../../adapter/storage/inbox-ledger.ts";
 import type { PersonalKeyStore } from "../../adapter/storage/personal-key-store.ts";
 import {
@@ -411,7 +412,7 @@ export const pendingRecipientsStore: PendingRecipientsStoreFunction = (store, pe
       ]),
     ].filter((port) => rename(port) === args.port);
     const pages = await Promise.all(sources.map((port) => store.personsOf({ ...args, port })));
-    return [...new Set(pages.flat())].sort(byText).slice(0, args.limit);
+    return [...new Set(pages.flat())].sort(codePointOrder).slice(0, args.limit);
   };
   const countOf = async (port: string): Promise<number> => {
     let persons = 0;

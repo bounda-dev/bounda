@@ -18,6 +18,7 @@ import {
 } from "../storage/recipient-store.ts";
 import { storedTransferOf, transferText } from "../storage/recipient-transfer.ts";
 import type { SqlDialect } from "./dialect.ts";
+import { byteOrder } from "./order.ts";
 import type { SqlExecutor } from "./sql-table.ts";
 
 export interface CreateSqlRecipientStoreArgs {
@@ -28,7 +29,7 @@ export interface CreateSqlRecipientStoreArgs {
   readonly disclosures: string;
   readonly recipients: string;
   readonly forgotten: string;
-  readonly dialect: Pick<SqlDialect, "placeholder">;
+  readonly dialect: Pick<SqlDialect, "placeholder" | "name">;
 }
 
 export interface CreateSqlRecipientStoreFunction {
@@ -41,7 +42,8 @@ const DISCLOSURE_KEY = `"person", "port", "recipient", "kind", "country", "trans
 
 // A person's disclosures in the order the memory store lists them: the transfers to one recipient
 // of one category from the first.
-const DISCLOSURE_ORDER = `"port", "recipient", "category", "first_at", "kind", "country", "transfer"`;
+const disclosureOrder = (byCode: string): string =>
+  `"port"${byCode}, "recipient"${byCode}, "category"${byCode}, "first_at", "kind"${byCode}, "country"${byCode}, "transfer"${byCode}`;
 
 // `none` is what the column holds for no transfer.
 const transferOfColumn = (
@@ -117,10 +119,12 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
   dialect,
 }) => {
   const p = dialect.placeholder;
+  const byCode = byteOrder(dialect);
+  const inDisclosureOrder = disclosureOrder(byCode);
   const declared = async (): Promise<readonly DeclaredRecipient[]> =>
     (
       await db.all(
-        `SELECT "port", "categories", "presumed_through", "caught_up_through", "declared_at" FROM ${recipients} ORDER BY "port"`,
+        `SELECT "port", "categories", "presumed_through", "caught_up_through", "declared_at" FROM ${recipients} ORDER BY "port"${byCode}`,
         [],
       )
     ).map(declaredRecipient);
@@ -169,7 +173,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
       for (let start = 0; start < distinct.length; start += PERSONS_PER_STATEMENT) {
         const chunk = distinct.slice(start, start + PERSONS_PER_STATEMENT);
         const rows = await db.all(
-          `SELECT ${DISCLOSURE_COLUMNS} FROM ${disclosures} WHERE "person" IN (${chunk.map((_, index) => p(index + 1)).join(", ")}) ORDER BY "person", ${DISCLOSURE_ORDER}`,
+          `SELECT ${DISCLOSURE_COLUMNS} FROM ${disclosures} WHERE "person" IN (${chunk.map((_, index) => p(index + 1)).join(", ")}) ORDER BY "person"${byCode}, ${inDisclosureOrder}`,
           chunk,
         );
         for (const row of rows) {
@@ -182,7 +186,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
     disclosures: async (person) =>
       (
         await db.all(
-          `SELECT ${DISCLOSURE_COLUMNS} FROM ${disclosures} WHERE "person" = ${p(1)} ORDER BY ${DISCLOSURE_ORDER}`,
+          `SELECT ${DISCLOSURE_COLUMNS} FROM ${disclosures} WHERE "person" = ${p(1)} ORDER BY ${inDisclosureOrder}`,
           [person],
         )
       ).map(storedDisclosure),
@@ -275,7 +279,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
     summary: async () =>
       (
         await db.all(
-          `SELECT "port", COUNT(DISTINCT "person") AS "persons" FROM ${disclosures} GROUP BY "port" ORDER BY "port"`,
+          `SELECT "port", COUNT(DISTINCT "person") AS "persons" FROM ${disclosures} GROUP BY "port" ORDER BY "port"${byCode}`,
           [],
         )
       ).map((row) => ({ port: String(row.port), persons: Number(row.persons) })),
@@ -301,7 +305,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
     received: async () => {
       const received = new Map<string, string[]>();
       for (const row of await db.all(
-        `SELECT DISTINCT "port", "category" FROM ${disclosures} ORDER BY "port", "category"`,
+        `SELECT "port", "category" FROM ${disclosures} GROUP BY "port", "category" ORDER BY "port"${byCode}, "category"${byCode}`,
         [],
       )) {
         const port = String(row.port);
@@ -314,7 +318,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
     personsOf: async ({ port, after, limit }) =>
       (
         await db.all(
-          `SELECT DISTINCT "person" FROM ${disclosures} WHERE "port" = ${p(1)}${after === null ? "" : ` AND "person" > ${p(2)}`} ORDER BY "person" LIMIT ${Math.max(0, Math.trunc(limit))}`,
+          `SELECT "person" FROM ${disclosures} WHERE "port" = ${p(1)}${after === null ? "" : ` AND "person"${byCode} > ${p(2)}`} GROUP BY "person" ORDER BY "person"${byCode} LIMIT ${Math.max(0, Math.trunc(limit))}`,
           after === null ? [port] : [port, after],
         )
       ).map((row) => String(row.person)),

@@ -171,14 +171,18 @@ export const subscriberFailureStoreContract: SubscriberFailureStoreContractFunct
       expect(await store.get("projection:other")).toBeNull();
     });
 
-    it("keeps one row per subscriber, listed by subscriber", async () => {
-      await store.record(failure({ subscriber: "policies" }));
-      await store.record(failure({ subscriber: "Processes" }));
+    it("keeps one row per subscriber, listed by subscriber, by code point", async () => {
+      for (const subscriber of ["\u{1F600}", "policies", "！", "Processes", "é"]) {
+        await store.record(failure({ subscriber }));
+      }
       await store.record(failure());
       expect((await store.list()).map(({ subscriber }) => subscriber)).toEqual([
         "Processes",
         "policies",
         "projection:orders",
+        "é",
+        "！",
+        "\u{1F600}",
       ]);
     });
 

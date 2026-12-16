@@ -387,6 +387,26 @@ describe("the recipients a pending declaration reads", () => {
     );
   });
 
+  it("list the persons of a port and of those renamed to it by code point, a page at a time", async () => {
+    const { store } = createKeptRecipientStore();
+    for (const [person, port] of [
+      ["！", "customer.mailer"],
+      ["\u{1F600}", "customer.newsletter"],
+      ["a", "customer.gone"],
+    ] as const) {
+      await store.disclose([disclosure(person, port, "contact")], "2026-03-01T10:00:00.000Z");
+    }
+    const pending = pendingRecipientsStore(store, async () => [PENDING]);
+    const pages: string[][] = [];
+    for (let after: string | null = null; pages.length < 4; ) {
+      const page = [...(await pending.personsOf({ port: "customer.newsletter", after, limit: 1 }))];
+      pages.push(page);
+      after = page.at(-1) ?? null;
+      if (page.length === 0) break;
+    }
+    expect(pages).toEqual([["a"], ["！"], ["\u{1F600}"], []]);
+  });
+
   it("count every person of a port and of those renamed to it, past a page", async () => {
     const [store] = await stores();
     const persons = Array.from(

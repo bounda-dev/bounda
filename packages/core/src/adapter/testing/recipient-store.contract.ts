@@ -286,6 +286,47 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       ]);
     });
 
+    it("orders ports, recipients, categories and persons by code point, and pages persons so", async () => {
+      // In code point order, which neither UTF-16 nor a locale's collation follows.
+      const byCodePoint = ["B", "a", "é", "！", "\u{1F600}"];
+      const shuffled = ["é", "\u{1F600}", "a", "！", "B"];
+      await storage.recipients.declare(
+        shuffled.map((port) => ({ port, categories: ["contact"] })),
+        1,
+        at(1),
+      );
+      expect((await storage.recipients.declared()).map(({ port }) => port)).toEqual(byCodePoint);
+      await storage.recipients.disclose(
+        shuffled.flatMap((name) => [
+          disclosure({ person: name, port: "p", category: name }),
+          disclosure({ person: "c-1", port: name }),
+          disclosure({ person: "c-2", recipient: name }),
+        ]),
+        at(1),
+      );
+      expect((await storage.recipients.disclosures("c-1")).map(({ port }) => port)).toEqual(
+        byCodePoint,
+      );
+      expect(
+        (await storage.recipients.disclosures("c-2")).map(({ recipient }) => recipient),
+      ).toEqual(byCodePoint);
+      const ports = ["B", "a", "customer.mailer", "p", "é", "！", "\u{1F600}"];
+      expect((await storage.recipients.summary()).map(({ port }) => port)).toEqual(ports);
+      const received = await storage.recipients.received();
+      expect([...received.keys()]).toEqual(ports);
+      expect(received.get("p")).toEqual(byCodePoint);
+      expect(await storage.recipients.personsOf({ port: "p", after: null, limit: 10 })).toEqual(
+        byCodePoint,
+      );
+      expect(await storage.recipients.personsOf({ port: "p", after: "a", limit: 2 })).toEqual([
+        "é",
+        "！",
+      ]);
+      expect(await storage.recipients.personsOf({ port: "p", after: "！", limit: 2 })).toEqual([
+        "\u{1F600}",
+      ]);
+    });
+
     it("keeps the forgotten persons apart from the disclosures, which a forgetting does not touch", async () => {
       await storage.recipients.disclose([disclosure()], at(1));
       await storage.recipients.countForgotten([counted()]);

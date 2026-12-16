@@ -1,3 +1,4 @@
+import { codePointOrder } from "../adapter/sql/order.ts";
 import {
   type DeclaredRecipient,
   type Disclosure,
@@ -26,17 +27,15 @@ export interface CreateKeptRecipientStoreFunction {
   (): KeptRecipientStore;
 }
 
-const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
 const byDisclosure = (a: StoredDisclosure, b: StoredDisclosure): number =>
-  byText(a.port, b.port) ||
-  byText(a.recipient, b.recipient) ||
-  byText(a.category, b.category) ||
-  byText(a.firstAt, b.firstAt) ||
-  byText(a.kind, b.kind) ||
-  byText(a.country, b.country) ||
+  codePointOrder(a.port, b.port) ||
+  codePointOrder(a.recipient, b.recipient) ||
+  codePointOrder(a.category, b.category) ||
+  codePointOrder(a.firstAt, b.firstAt) ||
+  codePointOrder(a.kind, b.kind) ||
+  codePointOrder(a.country, b.country) ||
   // No transfer reads `null`, before any transfer's text, as SQL's `''` does.
-  byText(String(transferText(a.transfer)), String(transferText(b.transfer)));
+  codePointOrder(String(transferText(a.transfer)), String(transferText(b.transfer)));
 
 export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => {
   let disclosures = new Map<string, StoredDisclosure>();
@@ -51,7 +50,7 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
     );
   };
   const declared = async (): Promise<readonly DeclaredRecipient[]> =>
-    [...recipients.values()].sort((a, b) => byText(a.port, b.port));
+    [...recipients.values()].sort((a, b) => codePointOrder(a.port, b.port));
   return {
     store: {
       disclose: async (rows, at) => {
@@ -155,7 +154,7 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
           persons.set(port, (persons.get(port) ?? new Set()).add(person));
         }
         return [...persons.entries()]
-          .sort(([a], [b]) => byText(a, b))
+          .sort(([a], [b]) => codePointOrder(a, b))
           .map(([port, named]) => ({ port, persons: named.size }));
       },
       received: async () => {
@@ -165,8 +164,8 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
         }
         return new Map(
           [...received.entries()]
-            .sort(([a], [b]) => byText(a, b))
-            .map(([port, categories]) => [port, [...categories].sort(byText)]),
+            .sort(([a], [b]) => codePointOrder(a, b))
+            .map(([port, categories]) => [port, [...categories].sort(codePointOrder)]),
         );
       },
       countForgotten: async (counts) => {
@@ -177,11 +176,14 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
         [
           ...new Set(
             [...disclosures.values()]
-              .filter((row) => row.port === port && (after === null || row.person > after))
+              .filter(
+                (row) =>
+                  row.port === port && (after === null || codePointOrder(row.person, after) > 0),
+              )
               .map(({ person }) => person),
           ),
         ]
-          .sort(byText)
+          .sort(codePointOrder)
           .slice(0, limit),
     },
     snapshot: () => {
