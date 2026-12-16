@@ -136,9 +136,9 @@ describe("query runner", () => {
     const vouch: QueryVouch = {
       before: async (readModel) => {
         vouched.push(`before ${readModel}`);
-      },
-      after: async (readModel) => {
-        vouched.push(`after ${readModel}`);
+        return async () => {
+          vouched.push(`after ${readModel}`);
+        };
       },
     };
     const plain = await setup({}, vouch);
@@ -151,8 +151,7 @@ describe("query runner", () => {
     const refusing = await setup(
       {},
       {
-        before: async () => undefined,
-        after: async () => {
+        before: async () => async () => {
           throw new Error("went back");
         },
       },

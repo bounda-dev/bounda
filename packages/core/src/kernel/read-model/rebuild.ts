@@ -54,6 +54,7 @@ import {
   projectionSubscriberName,
   redactedFromMark,
   sealedFromPrefix,
+  tableMark,
   withKeys,
 } from "../projection/runner.ts";
 import { pendingCategories } from "../recipients/pending.ts";
@@ -71,7 +72,7 @@ import {
   readModelsMarkPersonal,
 } from "./build-read-models.ts";
 import { digest, fingerprintReadModel } from "./fingerprint.ts";
-import { sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
+import { freshMark, sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
 import { openReadModelSealing } from "./sealing.ts";
@@ -244,6 +245,7 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
       await checkpointStore.remove(rebuiltMark(name));
       await checkpointStore.remove(redactedFromMark(name));
       await checkpointStore.remove(streamMarkOf(subscriber));
+      await checkpointStore.set(tableMark(name), freshMark());
       await checkpointStore.set(subscriber, 0);
     },
   });
@@ -615,6 +617,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         marks: {
           [redactedFromMark(name)]: from.position,
           ...sealRows(sealedFromPrefix(name), from.sealed, held),
+          [tableMark(name)]: freshMark(),
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
           [settledMark(name)]: layoutDigest({ layout, epoch: indexer?.epoch ?? null }),
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),

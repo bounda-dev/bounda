@@ -78,7 +78,7 @@ export interface CreateClientArgs {
   readonly exportsAs: (actor: string | undefined) => Exports;
   readonly tenantOperations: Omit<TenantOperations, "named">;
   readonly forgettingRecord: Pick<ForgettingRecord, "recordOwn">;
-  readonly vouch: Pick<RestoreVouch, "after">;
+  readonly vouch: RestoreVouch;
   readonly liveness: Pick<TenantLiveness, "guarded">;
   readonly lifecycle: Pick<Lifecycle, "forgottenRunner">;
   readonly recordAccess: RecordAccess;
@@ -131,7 +131,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
     retireKeys: retireTenantKeys,
   },
   forgettingRecord: { recordOwn: ownForgettingRecord },
-  vouch: { after: vouchAfter },
+  vouch: { before: vouchBefore },
   liveness: { guarded },
   lifecycle: { forgottenRunner },
   recordAccess,
@@ -175,7 +175,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
       actor,
       recordAccess,
       errorText,
-      vouch: () => vouchAfter(),
+      vouch: () => vouchBefore(),
     });
     const letters = createDeadLetters({
       tracer: appTracer,
@@ -188,7 +188,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
       errorText,
       actor,
       recordAccess,
-      vouch: () => vouchAfter(),
+      vouch: () => vouchBefore(),
     });
     return {
       commands: createCommandsFacade({

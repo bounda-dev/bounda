@@ -6,7 +6,7 @@ import { memory } from "../../memory/index.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
-import { setSeals } from "./seal-marks.ts";
+import { freshMark, setSeals } from "./seal-marks.ts";
 import {
   createSettledScrubs,
   recordSealedForGood,
@@ -110,6 +110,7 @@ const done =
       .checkpointStore as CheckpointStore;
     await store.set(`read-model:redacted-from:${name}`, 1_000);
     await setSeals(store, `read-model:sealed-from:${name}:`, await sealedForGood(stream));
+    await store.set(`read-model:table:${name}`, freshMark());
     return { events: 0, position: 1_000, done: true };
   };
 
@@ -563,13 +564,13 @@ describe("createSettledScrubs", () => {
       served: () => START.getTime(),
     });
     await settled.pass(["lengths"]);
-    await settled.vouch(["lengths"]);
+    await settled.vouch(["lengths"], await settled.marks(["lengths"]));
     expect(rebuilt).toEqual(["lengths"]);
 
     await restore();
     // A read before it trusts what this instance found, reading nothing.
     await settled.pass(["lengths"]);
-    await expect(settled.vouch(["lengths"])).rejects.toThrow(
+    await expect(settled.vouch(["lengths"], await settled.marks(["lengths"]))).rejects.toThrow(
       new ReadModelRestoringError("lengths", "sealed"),
     );
     expect(rebuilt).toEqual(["lengths"]);
@@ -580,7 +581,7 @@ describe("createSettledScrubs", () => {
     await restore();
     await settled.step();
     expect(rebuilt).toEqual(["lengths", "lengths", "lengths"]);
-    await settled.vouch(["lengths"]);
+    await settled.vouch(["lengths"], await settled.marks(["lengths"]));
     await settled.step();
     expect(rebuilt).toHaveLength(3);
   });
@@ -593,12 +594,37 @@ describe("createSettledScrubs", () => {
     const { settled, rebuilt, lists } = gate({ stream, readModels: [lengths] });
     await settled.step();
     await set(stream, { "read-model:redacted-from:lengths": 9 });
-    await settled.vouch(["lengths"]);
+    await settled.vouch(["lengths"], await settled.marks(["lengths"]));
     await settled.step();
     expect(rebuilt).toEqual([]);
     // The stream's checkpoints are listed each time the table was found otherwise, and only then.
     await settled.step();
     expect(lists()).toBe(2);
+  });
+
+  // Neither the seal nor the rebuild after it appends an event: another instance's rebuild of a
+  // copy from before a seal puts in place a table that stands at the marks it is judged by as the
+  // one before the copy did.
+  it("refuses after a read a table that took the place of the one in place before it, and passes the next read", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:lengths": 5, "projection:totals": 5 });
+    const { settled } = gate({
+      stream,
+      readModels: [
+        readModel("lengths", stream, ["customer.AddressSet"]),
+        readModel("totals", stream, ["customer.AddressSet"]),
+      ],
+    });
+    await settled.pass(["lengths"]);
+    const marks = await settled.marks(["lengths"]);
+    expect([...marks]).toEqual([["lengths", 0]]);
+    await stream.set("read-model:table:lengths", freshMark());
+
+    await expect(settled.vouch(["lengths"], marks)).rejects.toThrow(
+      new ReadModelRestoringError("lengths", "replaced"),
+    );
+    await settled.pass(["lengths"]);
+    await settled.vouch(["lengths"], await settled.marks(["lengths"]));
   });
 
   it("lists once on each step the checkpoints of the read models that share a database", async () => {
@@ -637,7 +663,9 @@ describe("createSettledScrubs", () => {
     expect(settled.wrote()).toBe(false);
     await expect(settled.pass(["lengths"])).rejects.toBeInstanceOf(ReadModelRestoringError);
     expect(settled.wrote()).toBe(true);
-    await expect(settled.vouch(["lengths"])).rejects.toBeInstanceOf(ReadModelRestoringError);
+    await expect(
+      settled.vouch(["lengths"], await settled.marks(["lengths"])),
+    ).rejects.toBeInstanceOf(ReadModelRestoringError);
     expect(settled.wrote()).toBe(false);
   });
 

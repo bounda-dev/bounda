@@ -15,6 +15,26 @@ import { ledgerFor } from "../test-support.ts";
 
 const START = new Date("2026-05-01T00:00:00.000Z");
 
+// What the `held` query waits for once it read, while a test holds it.
+let holding: { readonly reached: () => void; readonly released: Promise<void> } | null = null;
+
+const hold = (): { readonly reached: Promise<void>; readonly release: () => void } => {
+  let reached = (): void => {};
+  let release = (): void => {};
+  holding = {
+    reached: () => reached(),
+    released: new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  };
+  return {
+    reached: new Promise<void>((resolve) => {
+      reached = resolve;
+    }),
+    release: () => release(),
+  };
+};
+
 interface DirectoryRow {
   readonly customerId: string;
   readonly name: string | null;
@@ -130,6 +150,18 @@ const registryOf = (marks: Marks, directory: "plain" | "clear"): Registry =>
           everyone: {
             handler: ({ table }: { table: Table<DirectoryRow> }) =>
               table.findMany({ orderBy: { field: "customerId", direction: "asc" } }),
+          },
+          held: {
+            handler: async ({ table }: { table: Table<DirectoryRow> }) => {
+              const rows = await table.findMany({
+                orderBy: { field: "customerId", direction: "asc" },
+              });
+              const held = holding;
+              holding = null;
+              held?.reached();
+              await held?.released;
+              return rows;
+            },
           },
         },
       },
@@ -500,4 +532,137 @@ describe("a field marked after a person was forgotten, on SQLite", () => {
       expect((await after.app.status()).restoresFound).toBe(later ? 1 : 0);
     },
   );
+
+  type Started = Awaited<ReturnType<typeof start>>;
+
+  // Neither the seal nor the rebuild after it appends an event: the copy rebuilt again while a
+  // read of it was under way stands at the checkpoint, and with the seals, of the table rebuilt
+  // before, which the instance found past them all.
+  it.each<[string, (reading: Started, other: Started) => Promise<unknown>]>([
+    ["its worker", (reading) => reading.app.runUntilIdle()],
+    [
+      "its next reads",
+      async (reading) => {
+        await expect(reading.queries.everyone?.()).rejects.toMatchObject({
+          code: "READ_MODEL_RESTORING",
+        });
+        expect(await reading.queries.everyone?.()).toEqual(SEALED);
+      },
+    ],
+    ["another instance", (_, other) => other.app.runUntilIdle()],
+  ])(
+    "refuses a read of the directory's own database gone back to a copy from before the seal, once %s rebuilt it before the read answered",
+    async (_, rebuild) => {
+      const stream = createNodeSqliteAdapter();
+      const own = createNodeSqliteAdapter();
+      await forgottenBeforeMarks(stream.adapter, own.adapter);
+      const copy = copyOf(own.db);
+      const instance = () =>
+        start({ storage: stream.adapter, own: own.adapter, marks: MARKED, directory: "plain" });
+      const reading = await instance();
+      await reading.app.runUntilIdle();
+      const other = await instance();
+      await other.app.runUntilIdle();
+      expect(await reading.queries.everyone?.()).toEqual(SEALED);
+      expect(await other.queries.everyone?.()).toEqual(SEALED);
+      restore(own.db, copy);
+
+      const { reached, release } = hold();
+      const served = reading.queries.held?.().catch((error: unknown) => error);
+      await reached;
+      await rebuild(reading, other);
+      release();
+
+      expect(await served).toMatchObject({ code: "READ_MODEL_RESTORING", readModel: "directory" });
+      expect(await reading.queries.everyone?.()).toEqual(SEALED);
+    },
+  );
+
+  it("serves a read under way while another instance appended and projected", async () => {
+    const stream = createNodeSqliteAdapter();
+    const own = createNodeSqliteAdapter();
+    await forgottenBeforeMarks(stream.adapter, own.adapter);
+    const instance = () =>
+      start({ storage: stream.adapter, own: own.adapter, marks: MARKED, directory: "plain" });
+    const reading = await instance();
+    await reading.app.runUntilIdle();
+    const writing = await instance();
+    await writing.app.runUntilIdle();
+
+    const { reached, release } = hold();
+    const served = reading.queries.held?.();
+    await reached;
+    await writing.commands.registerCustomer?.(LIN);
+    await writing.app.runUntilIdle();
+    await reading.app.runUntilIdle();
+    release();
+
+    expect(await served).toEqual(SEALED);
+  });
+});
+
+const ADA = { customerId: "c-1", name: "Ada", email: "ada@example.com", phone: "111" };
+const LIN = { customerId: "c-3", name: "Lin", email: "lin@example.com", phone: "444" };
+
+// The directory keeps the email in the clear, and deletes the row of a person forgotten.
+describe("a read under way of the directory's own database, on SQLite", () => {
+  it("is refused once the database went back behind the stream, though projected back before the read answered", async () => {
+    const stream = createNodeSqliteAdapter();
+    const own = createNodeSqliteAdapter();
+    const reading = await start({
+      storage: stream.adapter,
+      own: own.adapter,
+      marks: UNMARKED,
+      directory: "clear",
+    });
+    await reading.commands.registerCustomer?.(ADA);
+    await reading.app.runUntilIdle();
+    const copy = copyOf(own.db);
+    await reading.app.forget("c-1");
+    await reading.app.runUntilIdle();
+    restore(own.db, copy);
+
+    const { reached, release } = hold();
+    const served = reading.queries.held?.().catch((error: unknown) => error);
+    await reached;
+    await reading.app.runUntilIdle();
+    release();
+
+    expect(await served).toMatchObject({ code: "READ_MODEL_RESTORING", readModel: "directory" });
+    expect(await reading.queries.everyone?.()).toEqual([]);
+  });
+
+  it("is refused once the database held what another stream wrote, though emptied and projected again before the read answered", async () => {
+    const elsewhere = createNodeSqliteAdapter();
+    const elsewhereOwn = createNodeSqliteAdapter();
+    const there = await start({
+      storage: elsewhere.adapter,
+      own: elsewhereOwn.adapter,
+      marks: UNMARKED,
+      directory: "clear",
+    });
+    await there.commands.registerCustomer?.(ADA);
+    await there.app.runUntilIdle();
+    const copy = copyOf(elsewhereOwn.db);
+    const stream = createNodeSqliteAdapter();
+    const own = createNodeSqliteAdapter();
+    const reading = await start({
+      storage: stream.adapter,
+      own: own.adapter,
+      marks: UNMARKED,
+      directory: "clear",
+    });
+    await reading.commands.registerCustomer?.(LIN);
+    await reading.app.runUntilIdle();
+    restore(own.db, copy);
+
+    const { reached, release } = hold();
+    const served = reading.queries.held?.().catch((error: unknown) => error);
+    await reached;
+    await reading.app.runUntilIdle();
+    release();
+
+    expect(await served).toMatchObject({ code: "READ_MODEL_RESTORING", readModel: "directory" });
+    expect(await reading.queries.everyone?.()).toEqual([LIN]);
+  });
 });

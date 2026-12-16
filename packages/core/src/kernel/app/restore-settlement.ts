@@ -1,6 +1,10 @@
 import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { ForgetLedgerUnavailableError, RestoreUnreconciledError } from "../../contracts/errors.ts";
+import {
+  ForgetLedgerUnavailableError,
+  ReadModelRestoringError,
+  RestoreUnreconciledError,
+} from "../../contracts/errors.ts";
 import type { BoundaApp, RestoreDeclaration } from "../app.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import type { CommittedCopies } from "../personal-data/committed-copies.ts";
@@ -23,9 +27,15 @@ export interface CreateRestoreSettlementArgs {
   readonly clock: Clock;
 }
 
+// Run after a read, before what it read is handed out: rejects to refuse it.
+export interface ReadCheck {
+  (): Promise<void>;
+}
+
 export interface RestoreVouch {
-  before(...names: readonly string[]): Promise<void>;
-  after(...names: readonly string[]): Promise<void>;
+  // Before a read of the read models named, or of the stream alone: rejects to refuse it, and
+  // resolves the check that holds what it reads to what this instance knew of the database then.
+  before(...names: readonly string[]): Promise<ReadCheck>;
 }
 
 // What this instance does about a database restored under it, and whether what it reads meanwhile
@@ -104,13 +114,7 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
   // ledger hands out nothing it reads meanwhile.
   let unreconciled: { readonly cause?: unknown } | null = null;
   let settling: Promise<unknown> | null = null;
-  // What a read hands out is vouched for: a read model of a database not back where it stood is
-  // refused, and an app with a ledger checks after every read, the newest event seen included,
-  // that the database did not go back meanwhile and that the ledger is reconciled with any
-  // restore found.
-  const vouchBefore = async (...names: readonly string[]): Promise<void> => {
-    for (const name of names) await readModelDatabases.vouch(name);
-  };
+  let restoresLearnt = 0;
   // A restore is settled once the ledger is reconciled with it and the read models projected
   // what that committed again; what was read before then is refused.
   const settleRestore = async (): Promise<void> => {
@@ -121,22 +125,40 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
       unreconciled = null;
     } else unreconciled = { cause: result.failed };
   };
-  const vouchAfter = async (...names: readonly string[]): Promise<void> => {
-    if (ledger === null) return;
-    const found = await restores.check(clock.now());
-    // Finding it marks it unreconciled, as every restore this instance learns of.
-    if (found !== null) await restartFound(found);
-    if (unreconciled !== null) {
-      settling ??= settleRestore().finally(() => {
-        settling = null;
-      });
-      await settling;
-      throw new RestoreUnreconciledError(unreconciled?.cause);
-    }
-    for (const name of names) await readModelDatabases.vouch(name, { fresh: true });
+  // What a read hands out is vouched for: a read model of a database not back where it stood is
+  // refused, and an app with a ledger checks after every read, the newest event seen included,
+  // that the database did not go back meanwhile and that the ledger is reconciled with any
+  // restore found. The check holds the read to what this instance knew as it started: a restore
+  // it learnt of, or a read model's database it found not back where it stood, while the read ran
+  // may be what the read read, though settled by the check.
+  const vouchBefore = async (...names: readonly string[]): Promise<ReadCheck> => {
+    for (const name of names) await readModelDatabases.vouch(name);
+    // Reading while a restore waits for the ledger is reading the copy.
+    const restoresAt = unreconciled === null ? restoresLearnt : null;
+    const setbacksAt = names.map((name) => readModelDatabases.setbacks(name));
+    return async () => {
+      if (ledger === null) return;
+      const found = await restores.check(clock.now());
+      // Finding it marks it unreconciled, as every restore this instance learns of.
+      if (found !== null) await restartFound(found);
+      if (unreconciled !== null) {
+        settling ??= settleRestore().finally(() => {
+          settling = null;
+        });
+        await settling;
+        throw new RestoreUnreconciledError(unreconciled?.cause);
+      }
+      if (restoresAt !== restoresLearnt) throw new RestoreUnreconciledError();
+      for (const [index, name] of names.entries()) {
+        await readModelDatabases.vouch(name, { fresh: true });
+        if (readModelDatabases.setbacks(name) !== setbacksAt[index]) {
+          throw new ReadModelRestoringError(name);
+        }
+      }
+    };
   };
   return {
-    vouch: { before: vouchBefore, after: vouchAfter },
+    vouch: { before: vouchBefore },
     restart: restartFound,
     declare: async ({ again = false } = {}): Promise<RestoreDeclaration> => {
       const declared = await restores.declare({ again });
@@ -154,6 +176,7 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
     unreconciled: () => unreconciled !== null,
     restored: () => {
       unreconciled = {};
+      restoresLearnt += 1;
     },
     reconciled: () => {
       unreconciled = null;

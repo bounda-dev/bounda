@@ -50,6 +50,11 @@ export interface ReadModelDatabases {
    */
   vouch(readModel: string, options?: VouchOptions): Promise<void>;
   /**
+   * How many times this instance found the read model's database not back where it stood: a read
+   * during which that moved may have read it so, though it is back by the time the read is checked.
+   */
+  setbacks(readModel: string): number;
+  /**
    * Records how far each subscriber stands: what a stop does, so a copy taken before it is found.
    */
   flush(): Promise<void>;
@@ -92,6 +97,7 @@ export const createReadModelDatabases: CreateReadModelDatabasesFunction = ({
     databases.flatMap((database) => database.readModels.map((name) => [name, database] as const)),
   );
   const unserved = new Set<WatchedDatabase>();
+  const setbacks = new Map<WatchedDatabase, number>();
   // What this instance read, so a checkpoint and mark already compared with the stream are not
   // again, and the furthest it knows each subscriber reached.
   const verified = new Map<string, Verified>();
@@ -160,13 +166,13 @@ export const createReadModelDatabases: CreateReadModelDatabasesFunction = ({
   };
 
   const compareLogged = async (database: WatchedDatabase): Promise<boolean> => {
-    try {
-      return await compare(database);
-    } catch (error) {
+    const serves = await compare(database).catch((error: unknown) => {
       logger.error("a read model's database could not be compared with the stream", { error });
       unserved.add(database);
       return false;
-    }
+    });
+    if (!serves) setbacks.set(database, (setbacks.get(database) ?? 0) + 1);
+    return serves;
   };
 
   return {
@@ -179,6 +185,10 @@ export const createReadModelDatabases: CreateReadModelDatabasesFunction = ({
       const database = byReadModel.get(readModel);
       if (database === undefined || (!fresh && !unserved.has(database))) return;
       if (!(await compareLogged(database))) throw new ReadModelRestoringError(readModel);
+    },
+    setbacks: (readModel) => {
+      const database = byReadModel.get(readModel);
+      return database === undefined ? 0 : (setbacks.get(database) ?? 0);
     },
     flush: async () => {
       for (const database of databases) await compareLogged(database);

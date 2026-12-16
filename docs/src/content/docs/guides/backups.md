@@ -152,8 +152,13 @@ query, export, and read of the dead letters and of the subscribers' failures che
 that the database did not go back meanwhile, by the same counters and newest event the passes check, and
 that the read model's database of its own stands where it did, and that the read model's table was
 filled after every seal for good the stream holds, which a read refuses with
-[`READ_MODEL_RESTORING`](/reference/errors/#codes) until it is rebuilt.
-A restore found then, or one the ledger is not yet reconciled with, refuses the read with
+[`READ_MODEL_RESTORING`](/reference/errors/#codes) until it is rebuilt. Each read is held to what
+the instance knew as it started, since all of it may be back by the time of the check: a database
+of its own the instance found behind or emptied while the read ran, or another table that took the
+read model's place meanwhile, as the rebuild of a copy from before a seal does, refuses it with
+`READ_MODEL_RESTORING` too; so, once, does a rebuild run by hand that puts its table in place
+while the read runs. A restore found then, one the instance learnt of while the read ran, or one
+the ledger is not yet reconciled with, refuses the read with
 [`RESTORE_UNRECONCILED`](/reference/errors/#codes), the ledger's error as its `cause` when it could
 not be read: the reconciliation runs at once, and the read models project what it committed again
 before anything is served. A read under way when the ledger gets reconciled is still refused
@@ -161,7 +166,7 @@ once, since it read before; the read after succeeds, and a refused read is in th
 log](/guides/personal-data/#who-opened-what) as `failed`. A restore a pass of the worker or the
 watch of a `web` instance finds is settled by them: once the ledger is reconciled with it and read
 through, and a pass of the read models
-delivers nothing more, reads are served again without one being refused. `bounda restored`, and
+delivers nothing more, the reads that start then are served without one being refused. `bounda restored`, and
 `app.restored()`, settle the restore, reconciled and projected, before they resolve. Each read
 costs the reads of the check,
 shared by the reads that run at once; an export checks once its header is read and once for each

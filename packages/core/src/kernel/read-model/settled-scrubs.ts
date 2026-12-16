@@ -9,6 +9,7 @@ import {
   projectionSubscriberName,
   redactedFromMark,
   sealedFromPrefix,
+  tableMark,
 } from "../projection/runner.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
@@ -140,6 +141,9 @@ export const leftBehind: LeftBehindFunction = ({ readModel, settled, from, aggre
   return differ.length > 0 ? "restored" : null;
 };
 
+// Per read model, the mark of its table in place when a read started.
+export interface TableMarks extends ReadonlyMap<string, number> {}
+
 // What this code does about the scrubs settled while it did not serve its read models, as when an
 // instance of it comes back after its row lapsed, and about the values the backfill sealed for
 // good, which wait for no code: it rebuilds each read model left holding what was made unreadable
@@ -151,9 +155,13 @@ export interface SettledScrubs {
   // `ReadModelRestoringError` while one left behind is not rebuilt after a slice of its rebuild,
   // and with the rebuild's error when it fails.
   pass(names: readonly string[]): Promise<void>;
+  // Once they passed, before they are read: what `vouch` holds the read to.
+  marks(names: readonly string[]): Promise<TableMarks>;
   // After the read models named were read: rejects with `ReadModelRestoringError` when one is left
-  // behind, its table gone back since included, which the read may have served from.
-  vouch(names: readonly string[]): Promise<void>;
+  // behind, its table gone back since included, which the read may have served from; or when
+  // another table took the place of the one in place before the read, as the rebuild of a copy
+  // from before a seal does, which leaves the marks it is judged by as they were.
+  vouch(names: readonly string[], marks: TableMarks): Promise<void>;
   // A slice of such a rebuild, on a pass of the worker, which also finds those a seal left behind
   // while this instance served them, and those whose table went back.
   step(): Promise<void>;
@@ -246,6 +254,18 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   let sliced = false;
 
   const passedAt = (name: string): number => passed.get(name)?.at ?? Number.NEGATIVE_INFINITY;
+
+  const marksOf = async (names: readonly string[]): Promise<TableMarks> =>
+    new Map(
+      await Promise.all(
+        readModels
+          .filter(({ name }) => names.includes(name))
+          .map(
+            async ({ name, storage }) =>
+              [name, await storage.checkpointStore.get(tableMark(name))] as const,
+          ),
+      ),
+    );
 
   const pass = (name: string, settled: number, at: number, table: Table): void => {
     passed.set(name, { settled, at: Math.max(passedAt(name), at), table });
@@ -358,14 +378,17 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       if (behind !== null) throw new ReadModelRestoringError(behind.name, behind.reason);
       passedAll(judged, filling);
     },
-    vouch: async (names) => {
+    marks: marksOf,
+    vouch: async (names, marks) => {
       const pending = await due(
         readModels.filter(({ name }) => names.includes(name)),
         true,
       );
-      if (pending === null) return;
-      const behind = await judge(pending);
+      const behind = pending === null ? null : await judge(pending);
       if (behind !== null) throw new ReadModelRestoringError(behind.name, behind.reason);
+      for (const [name, mark] of await marksOf(names)) {
+        if (marks.get(name) !== mark) throw new ReadModelRestoringError(name, "replaced");
+      }
     },
     step: async () => {
       if (slicing) return;

@@ -1472,10 +1472,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       persons: storage.persons,
       // The dispatcher is built further down; a query only asks once the app is assembled.
       standing: (subscriber) => dispatcher.positionOf(subscriber),
-      vouch: {
-        before: (readModel) => readVouch.before(readModel),
-        after: (readModel) => readVouch.after(readModel),
-      },
+      vouch: { before: (readModel) => readVouch.before(readModel) },
     });
     const { processes, policies, policyExecutor, following } = createReactions({
       registry,
@@ -1662,15 +1659,18 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // What a read hands out is vouched for as a restore requires, and after the scrubs settled
     // while this code did not serve its read models: before the read, and with a forget ledger
     // after it too, which also finds a table gone back to a copy filled before a settling, as its
-    // database restored alone, that no watch for a restore tells.
+    // database restored alone, that no watch for a restore tells, and one that took the place of
+    // the table the read started on.
     const readVouch: RestoreVouch = {
       before: async (...names) => {
-        await restoring.vouch.before(...names);
+        const restored = await restoring.vouch.before(...names);
         await settledScrubs.pass(names);
-      },
-      after: async (...names) => {
-        await restoring.vouch.after(...names);
-        if (ledger !== null) await settledScrubs.vouch(names);
+        if (ledger === null) return restored;
+        const marks = await settledScrubs.marks(names);
+        return async () => {
+          await restored();
+          await settledScrubs.vouch(names, marks);
+        };
       },
     };
     const restoring = createRestoreSettlement({

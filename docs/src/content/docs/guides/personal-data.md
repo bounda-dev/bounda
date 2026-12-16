@@ -645,8 +645,8 @@ before a seal, which no event tells, since neither sealing nor the rebuild after
 read model's [database of its own](/guides/backups/#read-models-in-another-database) restored
 alone, or the database restored under the running app to a copy taken while the rebuild ran. Every
 pass of the worker, and every query or export once it read, compares each table with the one found
-past every seal; a query or export that read one gone back is refused, and the read model is
-rebuilt again. Until the rebuild is done, a query or export of the
+past every seal; a query or export that read one gone back is refused, though it was rebuilt again
+by the time the read is checked, and the read model is rebuilt again. Until the rebuild is done, a query or export of the
 read model is refused with [`READ_MODEL_RESTORING`](/reference/errors/#codes), serving nothing: on
 the instance whose worker sealed them at once, on any other that runs the worker from its next
 pass, and on one that runs none from its next read. A read runs a slice of the rebuild, as many
