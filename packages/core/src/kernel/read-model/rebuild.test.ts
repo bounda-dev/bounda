@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Adapter, CreateReadModelRebuildArgs } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
-import type { Checkpoint } from "../../adapter/storage/checkpoint-store.ts";
+import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
 import {
@@ -107,8 +107,7 @@ const customerAggregate = {
 
 const SUBSCRIBER = "projection:orderSummary";
 
-const setUp = async () => {
-  const adapter = memory();
+const setUp = async (adapter: Adapter = memory()) => {
   const { logger, entries } = createRecordingLogger();
   const config = {
     storage: adapter,
@@ -630,11 +629,8 @@ describe("rebuildReadModel", () => {
         const rebuild = await base.rebuildReadModel<Row>(args);
         return {
           ...rebuild,
-          checkpointStore: {
-            ...rebuild.checkpointStore,
-            list: async () => {
-              throw new Error("checkpoints unreadable");
-            },
+          transact: async () => {
+            throw new Error("checkpoints unwritable");
           },
           abort: async () => {
             ended.push("abort");
@@ -646,7 +642,7 @@ describe("rebuildReadModel", () => {
     const config = { storage: adapter, ports: { order: { notifier: "memory" } } };
     await expect(
       rebuildReadModel({ registry, config, name: "orderSummary", logger: silentLogger }),
-    ).rejects.toThrow("checkpoints unreadable");
+    ).rejects.toThrow("checkpoints unwritable");
     expect(ended).toEqual(["abort"]);
     expect(closes).toBe(1);
   });
@@ -1242,6 +1238,95 @@ describe("rebuildReadModel", () => {
     expect(await app.pendingRebuilds()).toEqual([]);
     await app.stop();
   });
+
+  it.each([
+    [
+      "a seal for good",
+      (checkpoints: CheckpointStore) =>
+        recordSealedForGood({ checkpoints, types: ["order.OrderPlaced"] }),
+    ],
+    [
+      "a redaction's scrub settled",
+      (checkpoints: CheckpointStore) =>
+        recordSettled({ checkpoints, position: 3, types: ["order.OrderPlaced"] }),
+    ],
+  ])(
+    "writes nothing over the start of the rebuild that took over while it read where the stream stood, so that one sees %s in between",
+    async (_, unreadable) => {
+      mode = "halved";
+      const base = memory();
+      let stallNext = false;
+      let stall: (() => Promise<void>) | undefined;
+      let release = (): void => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let reached = (): void => {};
+      const reading = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      const adapter: Adapter = {
+        ...base,
+        createStorage: async () => {
+          const storage = await base.createStorage();
+          const { eventStore } = storage;
+          return {
+            ...storage,
+            eventStore: {
+              ...eventStore,
+              lastPosition: async () => {
+                await stall?.();
+                return eventStore.lastPosition();
+              },
+            },
+          };
+        },
+        rebuildReadModel: async <Row extends object>(args: CreateReadModelRebuildArgs) => {
+          const rebuild = await base.rebuildReadModel<Row>(args);
+          if (stallNext) {
+            stallNext = false;
+            stall = async () => {
+              stall = undefined;
+              reached();
+              await gate;
+            };
+          }
+          return rebuild;
+        },
+      };
+      const { app, storage, entries, rows } = await setUp(adapter);
+      await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+      await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+      await app.runUntilIdle();
+
+      stallNext = true;
+      const first = app.rebuildReadModel("orderSummary");
+      await reading;
+      expect(await app.rebuildReadModel("orderSummary", { maxEvents: 1 })).toMatchObject({
+        done: false,
+      });
+      await app.commands.placeOrder({ orderId: "o-3", total: 30 });
+      await unreadable(storage.checkpointStore);
+      const checkpoints = await storage.checkpointStore.list();
+      release();
+      await expect(first).rejects.toBeInstanceOf(RebuildSupersededError);
+      expect(await storage.checkpointStore.list()).toEqual(checkpoints);
+
+      mode = "ok";
+      expect(await app.rebuildReadModel("orderSummary")).toMatchObject({ done: true });
+      expect(await rows()).toEqual([
+        { orderId: "o-1", total: 10 },
+        { orderId: "o-2", total: 20 },
+        { orderId: "o-3", total: 30 },
+      ]);
+      expect(entries).toContainEqual({
+        level: "info",
+        message: "read model rebuild started again from a fresh shadow",
+        fields: { readModel: "orderSummary" },
+      });
+      await app.stop();
+    },
+  );
 
   it("holds back a redaction from its start, before its first batch is projected", async () => {
     mode = "ok";
