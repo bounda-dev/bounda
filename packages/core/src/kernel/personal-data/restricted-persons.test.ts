@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
+import { createMemoryCheckpointStore } from "../../memory/checkpoint-store.ts";
 import { memory } from "../../memory/index.ts";
 import { fieldBuilder as f } from "../../modules/view.ts";
 import { eventMark, streamMarkOf } from "../read-model/stream-marks.ts";
@@ -90,7 +91,7 @@ describe("the checkpoint of a database's copy of who is restricted", () => {
         readModel: { name: "orders", storage },
         logger: silentLogger,
         errorText: "omit",
-        ...(marked ? { marked } : {}),
+        ...(marked ? { reached: createMemoryCheckpointStore() } : {}),
       });
       await subscriber.deliver({
         read: async (after) => ({ events: after < 1 ? [restricted] : [] }),

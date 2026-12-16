@@ -276,7 +276,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
             errorText: config.runtime.telemetry.errorText,
             budget: { clock, maxMs: config.runtime.dispatcher.projectionBatchTimeMs },
             // The harness does not watch a read model's database for a restore.
-            marked: false,
+            reached: null,
             stream: storage.eventStore,
             sealed: () => sealedForGood(storage.checkpointStore),
           }),

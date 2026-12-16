@@ -7,7 +7,7 @@ import { restrictedPersonsSubscriberName } from "../personal-data/restricted-per
 import { projectionSubscriberName } from "../projection/runner.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
 import { resetReadModel } from "./rebuild.ts";
-import { eventMark, reachedOf, streamMarkOf } from "./stream-marks.ts";
+import { behindMarkOf, eventMark, reachedOf, streamMarkOf } from "./stream-marks.ts";
 
 /**
  * A subscriber whose checkpoint lives in a read model's database of its own.
@@ -50,8 +50,9 @@ export interface ReadModelDatabases {
    */
   vouch(readModel: string, options?: VouchOptions): Promise<void>;
   /**
-   * How many times this instance found the read model's database not back where it stood: a read
-   * during which that moved may have read it so, though it is back by the time the read is checked.
+   * How many times this instance found the read model's database not back where it stood, or found
+   * that an instance projected it on from behind there since it last compared it: a read during
+   * which that moved may have read it so, though it is back by the time the read is checked.
    */
   setbacks(readModel: string): number;
   /**
@@ -102,6 +103,8 @@ export const createReadModelDatabases: CreateReadModelDatabasesFunction = ({
   // again, and the furthest it knows each subscriber reached.
   const verified = new Map<string, Verified>();
   const furthest = new Map<string, number>();
+  // Each subscriber's `behindMarkOf` as this instance last read it.
+  const behind = new Map<string, number | undefined>();
 
   const holds = async (position: number, mark: number | undefined): Promise<boolean> => {
     const [event] = await events.readAll({ afterPosition: position - 1, limit: 1 });
@@ -127,12 +130,20 @@ export const createReadModelDatabases: CreateReadModelDatabasesFunction = ({
     return now;
   };
 
-  const compare = async (database: WatchedDatabase): Promise<boolean> => {
+  // Whether the database serves, and whether it was projected on from behind since this instance
+  // last compared it.
+  const compare = async (
+    database: WatchedDatabase,
+  ): Promise<{ readonly serves: boolean; readonly caughtUp: boolean }> => {
     const rows = new Map(
       (await database.checkpoints.list()).map(({ subscriber, position }) => [subscriber, position]),
     );
     let serves = true;
+    let caughtUp = false;
     for (const subscriber of database.subscribers) {
+      const drawn = rows.get(behindMarkOf(subscriber.name));
+      if (behind.has(subscriber.name) && behind.get(subscriber.name) !== drawn) caughtUp = true;
+      behind.set(subscriber.name, drawn);
       const position = rows.get(subscriber.name) ?? 0;
       const mark = rows.get(streamMarkOf(subscriber.name));
       const known = verified.get(subscriber.name);
@@ -162,16 +173,16 @@ export const createReadModelDatabases: CreateReadModelDatabasesFunction = ({
     }
     if (serves) unserved.delete(database);
     else unserved.add(database);
-    return serves;
+    return { serves, caughtUp };
   };
 
   const compareLogged = async (database: WatchedDatabase): Promise<boolean> => {
-    const serves = await compare(database).catch((error: unknown) => {
+    const { serves, caughtUp } = await compare(database).catch((error: unknown) => {
       logger.error("a read model's database could not be compared with the stream", { error });
       unserved.add(database);
-      return false;
+      return { serves: false, caughtUp: false };
     });
-    if (!serves) setbacks.set(database, (setbacks.get(database) ?? 0) + 1);
+    if (!serves || caughtUp) setbacks.set(database, (setbacks.get(database) ?? 0) + 1);
     return serves;
   };
 

@@ -1,0 +1,5 @@
+---
+"@bounda-dev/core": patch
+---
+
+A read in an app with a forget ledger no longer hands out what it read from a read model's database of its own restored to an older copy, when that copy is projected back to where it stood before the read is checked: by another instance's worker, or by a catch-up that compares nothing, such as `catchUpReadModels({ through })`. The copy stood at the checkpoint, marks and table it held before, so once caught up nothing the check compared differed, and a value kept in the clear of a person forgotten since the copy was handed out. Every batch projected into such a database now reads the furthest checkpoint recorded for it, and one that moves on from behind it draws a fresh mark beside its checkpoint, under `restore:behind:<subscriber>`, which no copy holds: a query or export during which that mark moved is refused with `READ_MODEL_RESTORING`. A read that starts after another instance projected the database on from behind, before this instance compared it again, is refused once.
