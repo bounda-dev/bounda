@@ -39,13 +39,14 @@ export interface EventDelivery {
    * instance: its handler runs as on a running one, and a failure files a letter only. A retriable failure holds the event for the inbox ledger to
    * retry. A commit that finds the instance moved, by a deadline or another instance, runs the
    * step again on the instance as it now is, up to `runtime.commands.concurrencyRetries` times,
-   * without spending an attempt. An event for a failed instance is parked behind the failure.
+   * without spending an attempt. An event for a failed instance is parked behind the failure,
+   * or held while another delivery holds its claim.
    */
   deliver(process: ProcessRuntime, event: StoredEvent): Promise<ReactionOutcome>;
 }
 
-// What a step came to beyond what it staged: the event parked behind a failure, or a handler to
-// run that only a claim may run.
+// What a step came to beyond what it staged: the event parked behind a failure, or a step that
+// only the event's claim may take.
 type StepOutcome = "parked" | "claim" | undefined;
 
 export interface CreateEventDeliveryArgs {
@@ -103,6 +104,14 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     return (await unit.deadLetterStore.get(letterId))?.status === "discarded" ? letterId : null;
   };
 
+  const claimPending = async (
+    unit: UnitOfWork,
+    process: ProcessRuntime,
+    event: StoredEvent,
+  ): Promise<boolean> =>
+    (await unit.inboxLedger.get({ handler: process.identity, eventId: event.id }))?.status ===
+    "pending";
+
   // The instance with its start staged in `entries` when `event` starts it, its timeout and
   // correlation set as the step reads them; as it is otherwise.
   const started = (
@@ -117,9 +126,10 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     return { ...instance, timeoutAt, correlationId: event.metadata.correlationId };
   };
 
-  // Stages what `event` does to its instance. Taken with no claim (`attempt` null), a step that
-  // finds a handler to run, the instance having been resumed since it was routed, stages nothing
-  // and comes to `claim`: only the holder of the event's claim runs its handler.
+  // Stages what `event` does to its instance. Taken with no claim (`attempt` null), a step stages
+  // nothing and comes to `claim` when it finds a handler to run, the instance having been resumed
+  // since it was routed, or an event to park whose claim is pending: only the holder of the
+  // event's claim runs its handler, and a drain runs a parked event's handler with none.
   const step = async (
     unit: UnitOfWork,
     process: ProcessRuntime,
@@ -139,6 +149,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
           lifecycleEntries.abandoned(letterId, instanceContext(process, instanceId, instance)),
         );
       } else if (parks(process, event, instance, failure)) {
+        if (attempt === null && (await claimPending(unit, process, event))) return "claim";
         entries.push(
           lifecycleEntries.parked(event, storedAggregateType(aggregates, event.aggregateType)),
         );

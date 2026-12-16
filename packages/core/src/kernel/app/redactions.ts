@@ -23,12 +23,14 @@ import type { ReadModelRuntime } from "../read-model/build-read-models.ts";
 import {
   REDACTION_REBUILD_BATCHES,
   type RebuildReadModelResult,
+  rebuildProgress,
   rebuildsPassed,
 } from "../read-model/rebuild.ts";
 import type { Serving } from "../read-model/serving.ts";
 import { recordSettled, type SettledScrubs } from "../read-model/settled-scrubs.ts";
 import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import type { RedactionScrubs } from "../scheduler/worker.ts";
+import { LEASE_MS } from "../shared/lease.ts";
 import type { LedgerInForce } from "./forget-ledgers.ts";
 
 export interface CreateRedactionsArgs {
@@ -48,7 +50,7 @@ export interface CreateRedactionsArgs {
   readonly heldAtStart: ScrubWaitsArgs["heldAtStart"];
   readonly rebuild: (
     name: string,
-    options?: RebuildReadModelOptions,
+    options?: RebuildReadModelOptions & { readonly resumeOnly?: boolean },
   ) => Promise<RebuildReadModelResult>;
   readonly onRedacted: Redactions["onRedacted"];
   readonly config: ResolvedConfig;
@@ -107,6 +109,25 @@ export const createRedactions: CreateRedactionsFunction = ({
   // Whether code of other marks runs now, as in a rolling deploy, as the backfill's walk tells it.
   const othersRunning = async (): Promise<boolean> =>
     othersRunningOf(await written.checkpointStore.list());
+  // Per read model that projects no type a redaction reached, the progress of its rebuilds under
+  // way as last read, since when it stood so, and whether this instance's slice wrote it last.
+  const watched = new Map<
+    string,
+    { readonly progress: string; readonly since: number; readonly ours: boolean }
+  >();
+  // A rebuild that writes a batch well within a lease runs elsewhere, by hand or as the slices of
+  // other code, which finds the read model as it left it: only one that wrote nothing for that
+  // long, paused or left by a process that died, is taken over, so the two never undo each other.
+  const abandoned = (name: string, checkpoints: readonly Checkpoint[]): boolean => {
+    const progress = rebuildProgress(checkpoints, name);
+    const now = clock.now().getTime();
+    const held = watched.get(name);
+    if (held?.progress !== progress) {
+      watched.set(name, { progress, since: now, ours: false });
+      return false;
+    }
+    return held.ours || now - held.since >= LEASE_MS;
+  };
   return {
     redactions,
     scrubs: {
@@ -125,20 +146,33 @@ export const createRedactions: CreateRedactionsFunction = ({
             checkpoints.find((checkpoint) => checkpoint.subscriber === subscriber)?.position ?? -1;
           // The live table hides the person's values once it projected the redaction.
           if (personal && at(projectionSubscriberName(name)) < position) return "waiting";
-          if (!derives) {
-            if (!rebuildsPassed({ checkpoints, name, position })) return "waiting";
+          if (
+            derives
+              ? at(redactedFromMark(name)) >= position
+              : rebuildsPassed({ checkpoints, name, position })
+          ) {
+            watched.delete(name);
             continue;
           }
-          if (at(redactedFromMark(name)) >= position) continue;
-          // A rebuild under way that started before the redaction hides the person's values in
-          // its shadow as it projects it, and another one follows it.
+          if (!derives && !abandoned(name, checkpoints)) return "waiting";
+          // A rebuild under way that started before a redaction of a type the read model projects
+          // hides the person's values in its shadow as it projects it, and another one follows it.
+          // For any other read model, the slice goes on with an abandoned one, or drops one this
+          // code cannot go on with.
           try {
             await rebuild(name, {
               maxEvents: config.runtime.dispatcher.batchSize * REDACTION_REBUILD_BATCHES,
+              resumeOnly: !derives,
             });
           } catch (error) {
             // Another instance's slice, or a rebuild run by hand, took over and goes on.
             if (!(error instanceof RebuildSupersededError)) throw error;
+            watched.delete(name);
+            return "progressed";
+          }
+          if (!derives) {
+            const progress = rebuildProgress(await own.checkpointStore.list(), name);
+            watched.set(name, { progress, since: clock.now().getTime(), ours: true });
           }
           return "progressed";
         }

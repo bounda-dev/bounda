@@ -156,8 +156,12 @@ filled after every seal for good the stream holds, which a read refuses with
 the instance knew as it started, since all of it may be back by the time of the check: a database
 of its own the instance found behind or emptied while the read ran, or another table that took the
 read model's place meanwhile, as the rebuild of a copy from before a seal does, refuses it with
-`READ_MODEL_RESTORING` too; so, once, does a rebuild run by hand that puts its table in place
-while the read runs. A restore found then, one the instance learnt of while the read ran, or one
+`READ_MODEL_RESTORING` too. So does a database of its own that any instance projected on from
+behind the furthest checkpoint recorded: a copy put back and projected on again stands where it
+stood, with the same rows, so every batch projected there reads that furthest checkpoint, and one
+that moves on from behind it draws a fresh mark beside its checkpoint, which no copy holds. A read
+that starts after another instance projected the database on so, before this one compared it
+again, is refused once; so is one under way when a rebuild run by hand puts its table in place. A restore found then, one the instance learnt of while the read ran, or one
 the ledger is not yet reconciled with, refuses the read with
 [`RESTORE_UNRECONCILED`](/reference/errors/#codes), the ledger's error as its `cause` when it could
 not be read: the reconciliation runs at once, and the read models project what it committed again

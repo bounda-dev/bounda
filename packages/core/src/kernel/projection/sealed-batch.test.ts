@@ -275,7 +275,7 @@ describe("createProjectionSubscriber", () => {
           queries: {},
         } as ReadModelRuntime,
         sealing: { keys: eachPerson(() => []), indexer: null, redactions: async () => [] },
-        marked: false,
+        reached: null,
         stream: { lastPosition: async () => 0 },
         sealed: async () => new Map(),
         logger: silentLogger,
@@ -308,7 +308,7 @@ describe("createProjectionSubscriber", () => {
         queries: {},
       } as unknown as ReadModelRuntime,
       sealing: { keys: eachPerson(() => []), indexer: null, redactions: async () => [] },
-      marked: false,
+      reached: null,
       stream: {
         lastPosition: async () => {
           steps.push("head");

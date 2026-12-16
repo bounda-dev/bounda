@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { ResolvedConfig } from "../../config/types.ts";
 import { ValidationError } from "../../contracts/errors.ts";
@@ -17,7 +18,12 @@ import {
   type OrderProcessConfigArgs,
   orderAggregateEntry,
 } from "../test-support.ts";
-import { buildProcesses } from "./build-processes.ts";
+import {
+  buildProcesses,
+  processLineagesOf,
+  resolvedProcessLineages,
+  withProcessIdentities,
+} from "./build-processes.ts";
 import { PROCESS_DEADLINE_COMMAND } from "./deadlines.ts";
 import { PROCESS_EVENTS } from "./lifecycle.ts";
 import { PROCESSES_SUBSCRIBER } from "./runner.ts";
@@ -565,6 +571,98 @@ describe("buildProcesses", () => {
       readModels: {},
     };
     expect(() => processesOf(badState, config)).toThrow(/must accept an empty object/);
+  });
+});
+
+describe("the names of a process", () => {
+  const config = resolveConfig({ storage: memory(), ports: { purchase: { notifier: "memory" } } });
+  // The aggregate `purchase` was `shop`, and its process `checkout` was `payment`; `refund` is
+  // retired, and was `giveBack`.
+  const renamed: Registry = {
+    aggregates: {
+      purchase: {
+        ...orderAggregateEntry(),
+        state: { ...orderAggregateEntry().state, aggregateId: "orderId", formerly: ["shop"] },
+        processes: {
+          checkout: {
+            module: {
+              config: () => ({ startedBy: ["purchase.OrderPlaced"] }),
+              formerly: ["payment"],
+            },
+            handlers: {},
+          },
+        },
+        retiredProcesses: { refund: { retired: true, formerly: ["giveBack"] } },
+      },
+    },
+    readModels: {},
+  };
+  const aggregates = buildAggregates({ registry: renamed, ports: choosePorts(renamed, config) });
+  const built = buildProcesses({ registry: renamed, aggregates, config });
+
+  it("keys a process's instances under its aggregate's identity and its oldest name, retired ones too", () => {
+    const lineages = {
+      all: [
+        {
+          name: "purchase.checkout",
+          aggregate: "purchase",
+          key: "checkout",
+          identity: "shop.payment",
+          formerly: ["payment"],
+        },
+      ],
+      retired: [
+        {
+          name: "purchase.refund",
+          aggregate: "purchase",
+          key: "refund",
+          identity: "shop.giveBack",
+          formerly: ["giveBack"],
+        },
+      ],
+    };
+    expect(processLineagesOf({ registry: renamed, aggregates })).toEqual(lineages);
+    expect(built.all).toMatchObject(lineages.all);
+    expect(built.retired).toEqual(lineages.retired);
+  });
+
+  it("finds a process by every name its aggregate had with every key it had, and by its identity", () => {
+    const [checkout] = built.all;
+    expect(Object.keys(built.byName).sort()).toEqual([
+      "purchase.checkout",
+      "purchase.payment",
+      "shop.checkout",
+      "shop.payment",
+    ]);
+    for (const found of Object.values(built.byName)) expect(found).toBe(checkout);
+  });
+
+  it("takes the identity the store recorded for a process by its name, and keeps its own without one", () => {
+    const recorded = new Map([["purchase.checkout", "store.checkoutFlow"]]);
+    expect(
+      resolvedProcessLineages(processLineagesOf({ registry: renamed, aggregates }), recorded),
+    ).toMatchObject({
+      all: [{ name: "purchase.checkout", identity: "store.checkoutFlow" }],
+      retired: [{ name: "purchase.refund", identity: "shop.giveBack" }],
+    });
+    const renewed = withProcessIdentities(built, aggregates, recorded);
+    const [checkout] = renewed.all;
+    expect(checkout).toMatchObject({ name: "purchase.checkout", identity: "store.checkoutFlow" });
+    expect(renewed.retired).toMatchObject([{ identity: "shop.giveBack" }]);
+    expect(renewed.byName["store.checkoutFlow"]).toBe(checkout);
+    expect(renewed.byName["shop.payment"]).toBe(checkout);
+    expect(renewed.byEvent["purchase.OrderPlaced"]).toEqual([checkout]);
+    expect(withProcessIdentities(built, aggregates, new Map()).all).toEqual(built.all);
+  });
+
+  it("names no instance for an event of another aggregate it does not listen to", () => {
+    const [checkout] = built.all;
+    const event = (aggregateType: string) => ({
+      ...pendingEvent({ aggregateType, aggregateId: "o-1", version: 1 }),
+      position: 1,
+    });
+    expect(checkout?.instanceOf(event("purchase"))).toBe("o-1");
+    expect(checkout?.instanceOf(event("invoice"))).toBeNull();
   });
 });
 
@@ -1655,10 +1753,10 @@ describe("processes that listen to other aggregates", () => {
     ]);
   });
 
-  it("ignore an event whose id field is null", async () => {
+  it("ignore an event whose id field is null or left out", async () => {
     seen.length = 0;
     const optional = ({ z }: PayloadArgs) =>
-      z.object({ orderId: z.string().nullable(), reason: z.string().optional() });
+      z.object({ orderId: z.string().nullish(), reason: z.string().optional() });
     const harness = await createReactiveHarness({
       registry: withCorrelate(undefined, undefined, {
         ...payment,
@@ -1672,6 +1770,7 @@ describe("processes that listen to other aggregates", () => {
               payload: ({ z }: PayloadArgs) => z.object({ paymentId: z.string() }),
               handler: ({ events }: { events: Record<string, (payload: unknown) => unknown> }) => [
                 events.paymentFailed?.({ orderId: null }),
+                events.paymentFailed?.({}),
               ],
             },
           },

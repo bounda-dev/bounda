@@ -23,13 +23,23 @@ const AT = "2026-03-01T00:00:00.000Z";
 const FROZEN: TenantFence = { state: "frozen", tenant: "acme", since: AT };
 const FORGOTTEN: TenantFence = { state: "forgotten", tenant: "acme", since: AT };
 
+// More calls than any test here makes of its stores. A mutant that keeps the code from ever
+// settling would otherwise grow the record in a loop that never yields, which no test timeout
+// stops, until the process runs out of memory: past it, the store throws and the loop ends.
+const MOST_CALLS = 1_000;
+
+const called = (calls: string[], call: string): void => {
+  if (calls.length >= MOST_CALLS) throw new Error(`more than ${MOST_CALLS} calls to the stores`);
+  calls.push(call);
+};
+
 // A fence that records what was asked of it under `name`, holding `held` until set.
 const fenceOf = (name: string, calls: string[], held: TenantFence = { state: "open" }) => {
   let fence = held;
   const store: TenantFenceStore = {
     read: async () => fence,
     set: async (asked, options) => {
-      calls.push(`${name} ${asked.state}`);
+      called(calls, `${name} ${asked.state}`);
       fence = nextFence(fence, asked, options);
       return fence;
     },
@@ -45,16 +55,16 @@ const recordOf = (calls: string[]) => {
     revision: async () => revision,
     freeze: async (at: string, read: number) => {
       if (read !== revision) {
-        calls.push("keys stale");
+        called(calls, "keys stale");
         return null;
       }
       revision += 1;
-      calls.push(`keys frozen ${at}`);
+      called(calls, `keys frozen ${at}`);
       return at;
     },
     unfreeze: async () => {
       revision += 1;
-      calls.push("keys open");
+      called(calls, "keys open");
     },
   };
 };
@@ -581,11 +591,11 @@ describe("keeping a freeze the tenant key record holds", () => {
       return {
         fence: {
           read: async () => {
-            reads.push(`read ${index}`);
+            called(reads, `read ${index}`);
             return current;
           },
           set: async (asked: TenantFence, options?: TenantFenceSetOptions) => {
-            reads.push(`set ${index} ${asked.state}`);
+            called(reads, `set ${index} ${asked.state}`);
             current = nextFence(current, asked, options);
             return current;
           },

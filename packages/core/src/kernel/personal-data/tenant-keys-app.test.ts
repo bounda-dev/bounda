@@ -351,8 +351,12 @@ describe("the keys of a tenant", () => {
       fields: { kid: versions.kid, previous: [old] },
     });
     // Until every instance wraps under the new version, the older stays.
-    await expect(app.retireTenantKeys()).rejects.toThrow(/twice the key cache's time/);
-    clock.advance(2 * UNWRAPPED_KEY_TTL_MS);
+    clock.advance(2 * UNWRAPPED_KEY_TTL_MS - 1);
+    await expect(app.retireTenantKeys()).rejects.toMatchObject({
+      message: expect.stringMatching(/twice the key cache's time after$/),
+      issues: [{ path: [], message: "Expected the version in force to be older" }],
+    });
+    clock.advance(1);
     expect(await app.retireTenantKeys()).toEqual([old]);
     expect((await versionsOf(store)).map(({ kid }) => kid)).toEqual([versions.kid]);
     expect(await app.retireTenantKeys()).toEqual([]);

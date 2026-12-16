@@ -201,9 +201,9 @@ export interface CreateScheduledCommandWorkerArgs {
 export interface RedactionScrubs {
   /**
    * Moves the read models toward the redaction: `ready` once each holding personal fields, and
-   * each rebuild of one, is past it, and each projecting an event type it reached was rebuilt from
-   * after it, and so are those of other code still serving them; `progressed` when this call ran a
-   * slice of such a rebuild; `waiting` otherwise.
+   * each rebuild of one under way, is past it, and each projecting an event type it reached was
+   * rebuilt from after it, and so are those of other code still serving them; `progressed` when
+   * this call ran a slice of a rebuild toward that; `waiting` otherwise.
    */
   advance(payload: RedactionScrubPayload): Promise<"ready" | "progressed" | "waiting">;
   // `false`, settling nothing, when code that has yet to pass the redaction came back to serve its

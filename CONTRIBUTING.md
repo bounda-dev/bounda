@@ -23,7 +23,8 @@ pnpm check
 
 `pnpm check` is what CI runs: lint, build, generate the examples' types, typecheck and every test.
 The packages and examples type-check against the `dist` of their workspace dependencies, so after
-changing a package, `pnpm build` before you typecheck anything that uses it.
+changing a package, `pnpm build` before you typecheck anything that uses it. `pnpm check:affected`
+does the same but tests only the packages your change since `origin/main` reaches.
 
 | Path | What it holds |
 | --- | --- |

@@ -71,7 +71,7 @@
     "test": "vitest run --passWithNoTests",
     "test:types": "vitest run --typecheck.only",
     "test:coverage": "vitest run --coverage",
-    "test:mutation": "stryker run"
+    "test:mutation": "node ../../scripts/heavy-run.ts stryker run"
   },
   "devDependencies": {
     "@stryker-mutator/core": "catalog:",

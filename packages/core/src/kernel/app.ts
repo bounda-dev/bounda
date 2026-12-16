@@ -1527,7 +1527,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const serving = createServing({ storage: written, digest: servingDigest(scrubbed), clock });
     const rebuild = (
       name: string,
-      options: RebuildReadModelOptions & { readonly actor?: string } = {},
+      options: RebuildReadModelOptions & {
+        readonly actor?: string;
+        readonly resumeOnly?: boolean;
+      } = {},
     ) =>
       rebuildReadModelWith({
         tracer: appTracer,

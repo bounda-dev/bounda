@@ -1,4 +1,5 @@
 import type { Adapter } from "../../adapter/adapter.ts";
+import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { RestrictedPersonsStore } from "../../adapter/storage/restricted-persons.ts";
 import type { ErrorText } from "../../config/types.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -72,10 +73,10 @@ export interface CreateRestrictedPersonsSubscriberArgs {
   readonly errorText: ErrorText;
   readonly tracer: TracerFunction;
   /**
-   * Whether the database is one of read models alone, where the checkpoint is marked with the event
-   * it stands at, as a projection's is there.
+   * For a database of read models alone, the storage's checkpoints: the checkpoint is marked there
+   * as a projection's is.
    */
-  readonly marked?: boolean;
+  readonly reached?: Pick<CheckpointStore, "get">;
 }
 
 export interface CreateRestrictedPersonsSubscriberFunction {
@@ -93,7 +94,7 @@ export const createRestrictedPersonsSubscriber: CreateRestrictedPersonsSubscribe
   logger,
   errorText,
   tracer,
-  marked = false,
+  reached,
 }) => {
   const name = restrictedPersonsSubscriberName(readModel.name);
   const { storage } = readModel;
@@ -108,9 +109,10 @@ export const createRestrictedPersonsSubscriber: CreateRestrictedPersonsSubscribe
         work: (transaction) =>
           work({
             get: () => transaction.checkpointStore.get(name),
-            compareAndSet: marked
+            compareAndSet: reached
               ? markedCompareAndSet({
                   checkpoints: transaction.checkpointStore,
+                  reached,
                   subscriber: name,
                   events,
                 })

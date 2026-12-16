@@ -722,6 +722,82 @@ describe("recipients of personal data", () => {
     expect((await app.getLag()).maxLag).toBe(0);
   });
 
+  it("presumes, with no forget ledger, no recipient holds the tenant's data when it forgets the tenant, and every one when it settles a forgetting cut short", async () => {
+    // An app that marks nothing personal, so it keeps no forget ledger, with a port that receives
+    // the default category: the ports the tenant's forgetting names, with whether each is presumed
+    // to hold its data, the call's first try cut short before the forgetting is written, or not.
+    const forgottenRecipients = async (cutShort: boolean) => {
+      const adapter = memory();
+      let failing = cutShort;
+      const flaky: Adapter = {
+        ...adapter,
+        createStorage: async () => {
+          const storage = await adapter.createStorage();
+          const forgotten = storage.forgotten();
+          return {
+            ...storage,
+            forgotten: () => ({
+              ...forgotten,
+              tenancy: {
+                ...forgotten.tenancy,
+                forget: async (at) => {
+                  if (failing) {
+                    failing = false;
+                    throw new Error("the database is busy");
+                  }
+                  await forgotten.tenancy.forget(at);
+                },
+              },
+            }),
+          };
+        },
+      };
+      const registry = stamped({
+        aggregates: {
+          counter: {
+            events: {
+              counted: {
+                payload: ({ z, notPersonal }: EventPayloadArgs) =>
+                  z.object({ by: notPersonal(z.number()) }),
+                evolve: ({ state }: { state: object }) => state,
+              },
+            },
+            commands: {},
+            policies: {},
+            processes: {},
+            ports: { mailer: { memory: { default: {} } } },
+            recipients: {
+              mailer: recipientModule(
+                "counter.mailer",
+                { ...MAILCHIMP, categories: ["default"] },
+                [],
+                new Set(),
+              ),
+            },
+          },
+        },
+        readModels: {},
+      } as unknown as Registry);
+      const app = await createApp({ registry, config: { storage: flaky } });
+      if (cutShort) {
+        await expect(app.forgetTenant("default")).rejects.toThrow("the database is busy");
+      }
+      await app.forgetTenant("default");
+      await app.stop();
+      const stored = await (await adapter.createStorage()).eventStore.readAll({
+        afterPosition: 0,
+        limit: 100,
+      });
+      const payload = stored.find(({ type }) => type === "TenantForgotten")?.payload as
+        | { readonly recipients?: readonly NotifiedRecipient[] }
+        | undefined;
+      return (payload?.recipients ?? []).map(({ port, presumed }) => [port, presumed]);
+    };
+    expect(await forgottenRecipients(false)).toEqual([]);
+    // The database may be a copy from before the forgetting, and no ledger says what it lost.
+    expect(await forgottenRecipients(true)).toEqual([["counter.mailer", true]]);
+  });
+
   it("tells a recipient of a restriction, of its lift announced and of the lift, and of a redaction", async () => {
     const { app, clock, register, told } = await start();
     await register("c-1");

@@ -29,7 +29,7 @@
     "build": "tsdown",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --passWithNoTests",
-    "test:mutation": "stryker run"
+    "test:mutation": "node ../../scripts/heavy-run.ts stryker run"
   },
   "bin": {
     "create-bounda": "./dist/cli.js"

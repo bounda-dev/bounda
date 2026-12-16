@@ -1,4 +1,5 @@
 import type { ReadModelTransaction } from "../../adapter/adapter.ts";
+import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { KeyedPerson, SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import type { ErrorText } from "../../config/types.ts";
@@ -323,10 +324,10 @@ export interface CreateProjectionSubscriberArgs {
   readonly tracer: TracerFunction;
   readonly budget: ProjectionBudget;
   /**
-   * Whether the read model lives in a database of its own, where each checkpoint is marked with
-   * the event it stands at, so a restore of either database is told apart.
+   * For a read model in a database of its own, the storage's checkpoints: each checkpoint there is
+   * marked as `markedCompareAndSet` marks it, so a restore of either database is told apart.
    */
-  readonly marked: boolean;
+  readonly reached: Pick<CheckpointStore, "get"> | null;
   readonly stream: Pick<EventStore, "lastPosition">;
   // As `sealedForGood` reads them from the stream's checkpoints.
   readonly sealed: () => Promise<Seals>;
@@ -380,7 +381,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
   errorText,
   tracer,
   budget,
-  marked,
+  reached,
   stream,
   sealed,
 }) => {
@@ -408,9 +409,10 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
               work: (transaction) =>
                 work({
                   get: () => transaction.checkpointStore.get(name),
-                  compareAndSet: marked
+                  compareAndSet: reached
                     ? markedCompareAndSet({
                         checkpoints: transaction.checkpointStore,
+                        reached,
                         subscriber: name,
                         events,
                       })

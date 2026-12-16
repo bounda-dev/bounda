@@ -1,10 +1,15 @@
 import { defineConfig } from "vitest/config";
 import { BalancedShards } from "./vitest.sequencer.ts";
 
+// Locally, a run takes a share of the cores, BOUNDA_TEST_WORKERS (a count or a share) to change it,
+// so several sessions on one machine do not starve each other into timeouts. CI keeps Vitest's own.
+const maxWorkers = process.env.CI ? undefined : (process.env.BOUNDA_TEST_WORKERS ?? "50%");
+
 export default defineConfig({
   test: {
-    projects: ["packages/*", "examples/*", ".github/scripts"],
+    projects: ["packages/*", "examples/*", ".github/scripts", "scripts"],
     passWithNoTests: true,
+    ...(maxWorkers === undefined ? {} : { maxWorkers }),
     sequence: { sequencer: BalancedShards },
     coverage: {
       provider: "v8",
