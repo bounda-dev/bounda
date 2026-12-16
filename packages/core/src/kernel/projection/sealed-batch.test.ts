@@ -277,7 +277,7 @@ describe("createProjectionSubscriber", () => {
         sealing: { keys: eachPerson(() => []), indexer: null, redactions: async () => [] },
         marked: false,
         stream: { lastPosition: async () => 0 },
-        settled: async () => 0,
+        sealed: async () => new Map(),
         logger: silentLogger,
         errorText: "omit",
         budget,
@@ -287,12 +287,12 @@ describe("createProjectionSubscriber", () => {
     }
   });
 
-  it("records, with the batch that starts the table, where the stream stood and the settlings it counted before it was read, and with no other", async () => {
+  it("records, with the batch that starts the table, where the stream stood and the seals for good it held before it was read, and with no other", async () => {
     const viewFields = { customerId: f.string().primaryKey() };
     const { layout, storage } = await setUp(viewFields);
     const steps: string[] = [];
     let head = 7;
-    let settlings = 2;
+    let seals = new Map([["customer.CustomerRegistered", 2]]);
     const subscriber = createProjectionSubscriber({
       tracer,
       readModel: {
@@ -315,9 +315,9 @@ describe("createProjectionSubscriber", () => {
           return head;
         },
       },
-      settled: async () => {
-        steps.push("settled");
-        return settlings;
+      sealed: async () => {
+        steps.push("sealed");
+        return seals;
       },
       logger: silentLogger,
       errorText: "omit",
@@ -339,17 +339,19 @@ describe("createProjectionSubscriber", () => {
       });
     const from = async () => [
       await storage.checkpointStore.get("read-model:redacted-from:customers"),
-      await storage.checkpointStore.get("read-model:settled-from:customers"),
+      await storage.checkpointStore.get(
+        "read-model:sealed-from:customers:customer.CustomerRegistered",
+      ),
     ];
 
     expect(await deliver([registered(1), registered(2)])).toEqual({ outcome: "advanced" });
-    expect(steps).toEqual(["head", "settled", "read after 0"]);
+    expect(steps).toEqual(["head", "sealed", "read after 0"]);
     expect(await from()).toEqual([7, 2]);
 
     head = 9;
-    settlings = 3;
+    seals = new Map([["customer.CustomerRegistered", 3]]);
     expect(await deliver([registered(3)])).toEqual({ outcome: "advanced" });
-    expect(steps).toEqual(["head", "settled", "read after 0", "read after 2"]);
+    expect(steps).toEqual(["head", "sealed", "read after 0", "read after 2"]);
     expect(await from()).toEqual([7, 2]);
   });
 });

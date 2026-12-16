@@ -438,12 +438,13 @@ meanwhile is taken over by the worker's next slice, which goes on from where it 
 worker's `read model rebuilt` log line instead. The read
 model's database keeps where the stream stood when its last rebuild started, under
 `read-model:rebuilt:<read model>`, and while one runs, under `read-model:rebuild-started:<read
-model>`, with how many scrubs and seals the stream had counted then under
-`read-model:rebuild-settled:<read model>`; and both when the table in place started to fill, by a
-rebuild or by the projection from the start, under `read-model:redacted-from:<read model>` and
-`read-model:settled-from:<read model>`. A table that counted more than the stream does, as once the
-stream alone went back to a copy, is rebuilt too, since the seals made again from the copy would not
-reach its count.
+model>`, with the mark of each event type's last seal for good the stream held then under
+`read-model:rebuild-sealed:<read model>:<event type>`; and both when the table in place started to
+fill, by a rebuild or by the projection from the start, under `read-model:redacted-from:<read
+model>` and `read-model:sealed-from:<read model>:<event type>`. Each seal draws a mark of its own,
+which no seal made again on a copy of the stream draws: a table filled after a seal of a type it
+projects that the stream no longer holds, or holds under another mark, as once the stream alone went
+back to a copy, is rebuilt too.
 
 Two things the rebuild cannot do for you. A projection that writes through `client` with SQL
 naming the table by hand keeps writing to the live table, not to the fresh one — write projections

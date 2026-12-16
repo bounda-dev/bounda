@@ -53,7 +53,7 @@ import {
   projectBatch,
   projectionSubscriberName,
   redactedFromMark,
-  settledFromMark,
+  sealedFromPrefix,
   withKeys,
 } from "../projection/runner.ts";
 import { pendingCategories } from "../recipients/pending.ts";
@@ -71,10 +71,11 @@ import {
   readModelsMarkPersonal,
 } from "./build-read-models.ts";
 import { digest, fingerprintReadModel } from "./fingerprint.ts";
+import { sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
 import { openReadModelSealing } from "./sealing.ts";
-import { leftBehind, settledCount, settledTypes } from "./settled-scrubs.ts";
+import { leftBehind, sealedForGood, settledTypes } from "./settled-scrubs.ts";
 import { eventMark, streamMarkOf } from "./stream-marks.ts";
 
 export interface RebuildReadModelArgs {
@@ -174,10 +175,10 @@ export interface RebuildMarkFunction {
 // a redaction committed after then may find in the shadow what it derived from an old value.
 export const startedMark: RebuildMarkFunction = (name) => `read-model:rebuild-started:${name}`;
 
-// How many settlings the stream's checkpoints counted then: a value the backfill sealed for good
-// after then may be in the shadow as it was.
-export const startedSettledMark: RebuildMarkFunction = (name) =>
-  `read-model:rebuild-settled:${name}`;
+// The rows under it hold the seals for good the stream's checkpoints held then: a value the
+// backfill sealed for good after then may be in the shadow as it was.
+export const startedSealedPrefix: RebuildMarkFunction = (name) =>
+  `read-model:rebuild-sealed:${name}:`;
 
 // Where the stream stood when the last rebuild of the read model to take the live table's place
 // started, which a reseal waits to pass.
@@ -235,14 +236,13 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
     wait: true,
     work: async ({ table, checkpointStore }) => {
       await table.delete({});
+      const prefixes = [progressPrefix(name), startedSealedPrefix(name), sealedFromPrefix(name)];
       for (const { subscriber: row } of await checkpointStore.list()) {
-        if (row.startsWith(progressPrefix(name))) await checkpointStore.remove(row);
+        if (prefixes.some((prefix) => row.startsWith(prefix))) await checkpointStore.remove(row);
       }
       await checkpointStore.remove(startedMark(name));
-      await checkpointStore.remove(startedSettledMark(name));
       await checkpointStore.remove(rebuiltMark(name));
       await checkpointStore.remove(redactedFromMark(name));
-      await checkpointStore.remove(settledFromMark(name));
       await checkpointStore.remove(streamMarkOf(subscriber));
       await checkpointStore.set(subscriber, 0);
     },
@@ -522,22 +522,24 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     let events = 0;
     try {
       // Kept from the start, before anything is read, so a redaction that commits while this one
-      // projects what it read before waits for it; and where the stream stood, and the settlings
-      // counted, since everything a redaction or the backfill made unreadable before then reads so
-      // to this rebuild.
+      // projects what it read before waits for it; and where the stream stood, and the seals for
+      // good it held, since everything a redaction or the backfill made unreadable before then
+      // reads so to this rebuild.
       await rebuild.checkpointStore.set(progress, position);
       if (!rebuild.resumed) {
         await rebuild.checkpointStore.set(startedMark(name), await eventStore.lastPosition());
-        await rebuild.checkpointStore.set(
-          startedSettledMark(name),
-          await settledCount(storage.checkpointStore),
+        await setSeals(
+          rebuild.checkpointStore,
+          startedSealedPrefix(name),
+          await sealedForGood(storage.checkpointStore),
         );
       }
+      const rows = await rebuild.checkpointStore.list();
       const from = {
         position: await rebuild.checkpointStore.get(startedMark(name)),
-        settled: await rebuild.checkpointStore.get(startedSettledMark(name)),
+        sealed: sealsUnder(rows, startedSealedPrefix(name)),
       };
-      for (const { subscriber } of await rebuild.checkpointStore.list()) {
+      for (const { subscriber } of rows) {
         if (subscriber.startsWith(progressPrefix(name)) && subscriber !== progress) {
           await rebuild.checkpointStore.remove(subscriber);
         }
@@ -545,8 +547,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       const readModel = compileProjections({ name, entry, aggregates: registry.aggregates });
       const stale = async (): Promise<void> => {
         const settled = await settledTypes(storage.checkpointStore, aggregates);
-        if (leftBehind({ readModel, settled, from }) !== null) throw new StaleShadow();
-        if (from.settled > (await settledCount(storage.checkpointStore))) throw new StaleShadow();
+        if (leftBehind({ readModel, settled, from, aggregates }) !== null) throw new StaleShadow();
       };
       await stale();
       for (;;) {
@@ -606,13 +607,14 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
                 await eventStore.readAll({ afterPosition: position - 1, limit: 1 })
               )[0] as StoredEvent
             ).id;
+      const held = sealsUnder(await rebuild.checkpointStore.list(), sealedFromPrefix(name));
       // The table it puts in place is as this layout and key would settle it.
       await rebuild.commit({
         subscriber,
         position,
         marks: {
           [redactedFromMark(name)]: from.position,
-          [settledFromMark(name)]: from.settled,
+          ...sealRows(sealedFromPrefix(name), from.sealed, held),
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
           [settledMark(name)]: layoutDigest({ layout, epoch: indexer?.epoch ?? null }),
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),
@@ -623,7 +625,11 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         await rebuild.checkpointStore.get(startedMark(name)),
       );
       await rebuild.checkpointStore.remove(startedMark(name));
-      await rebuild.checkpointStore.remove(startedSettledMark(name));
+      for (const { subscriber } of await rebuild.checkpointStore.list()) {
+        if (subscriber.startsWith(startedSealedPrefix(name))) {
+          await rebuild.checkpointStore.remove(subscriber);
+        }
+      }
     } catch (error) {
       const cause = error instanceof PartialBatchError ? error.cause : error;
       // An event newer code wrote waits for that code, so the shadow is kept for the next rebuild.
