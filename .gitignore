@@ -32,3 +32,5 @@ examples/*/build/
 !/.claude/CLAUDE.md
 !/.claude/settings.json
 !/.claude/skills
+!/.claude/code-review
+/.claude/code-review/eval/runs/
