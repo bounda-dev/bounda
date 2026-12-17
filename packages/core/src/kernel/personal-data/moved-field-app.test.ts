@@ -23,17 +23,22 @@ interface Sealed {
 const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
 
 // Kept by law for years, and kept for a month on consent.
-const CATEGORIES = {
-  invoices: { basis: "legal-obligation", retention: "6y", ...said },
+const categoriesOf = (retired: boolean) => ({
+  invoices: {
+    basis: "legal-obligation",
+    retention: "6y",
+    ...said,
+    ...(retired ? { retired } : {}),
+  },
   contact: { basis: "consent", retention: "30d", ...said },
-};
+});
 
 // The category the address is marked in, `undefined` for the default one.
 type Address = "invoices" | "contact" | undefined;
 
-const registryOf = (address: Address): Registry =>
+const registryOf = (address: Address, retired: boolean): Registry =>
   stamped({
-    personalData: { automatedDecisions: {}, categories: CATEGORIES },
+    personalData: { automatedDecisions: {}, categories: categoriesOf(retired) },
     aggregates: {
       customer: {
         state: { initialState: {} },
@@ -79,17 +84,19 @@ let starts = 0;
 interface Deploy {
   readonly address: Address;
   readonly retention?: RetentionInput;
+  // Whether `invoices` is retired.
+  readonly retired?: boolean;
 }
 
 const started = async (
   adapter: Adapter,
-  { address: marked, retention }: Deploy,
+  { address: marked, retention, retired = false }: Deploy,
   clock: FixedClock = createFixedClock(START),
   store: Adapter = ledgerFor(adapter),
 ) => {
   starts += 1;
   const app = await createApp({
-    registry: registryOf(marked),
+    registry: registryOf(marked, retired),
     config: {
       storage: adapter,
       runtime: {
@@ -129,6 +136,13 @@ const started = async (
       .filter((event) => event.type === "PersonalDataForgotten")
       .map((event) => event.payload as PersonalDataForgottenPayload);
   return { app, clock, order, pass, address, forgotten };
+};
+
+// The categories the database accepted the address's values in.
+const acceptedFor = async (adapter: Adapter): Promise<readonly string[] | undefined> => {
+  const declaration = await (await adapter.createStorage()).acceptedDeclaration.get();
+  return Object.entries(declaration?.fields ?? {}).find(([id]) => id.endsWith(":address"))?.[1]
+    .categories;
 };
 
 const adapters: readonly [string, () => Adapter][] = [
@@ -238,5 +252,183 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     await earlier.app.forget("c-1");
     await earlier.app.runUntilIdle();
     expect(await later.address()).not.toBeNull();
+  });
+  it("counts whose moved data accepting destroys, and lists it in the status", async () => {
+    const { app, pass } = await moved({ address: "invoices" }, { address: "contact" });
+    await pass(31);
+    expect((await app.previewPersonalDataChanges()).changes).toMatchObject([
+      { category: "contact", moved: { from: "invoices" }, persons: 1, restricted: 0 },
+    ]);
+    expect((await app.status()).personalDataChanges).toMatchObject([
+      { category: "contact", moved: { from: "invoices" } },
+    ]);
+  });
+
+  it("counts the person forgotten before the move whose moved data accepting destroys", async () => {
+    const { app } = await moved(
+      { address: "invoices" },
+      { address: "contact" },
+      async ({ app: old }) => {
+        await old.forget("c-1");
+      },
+    );
+    expect((await app.previewPersonalDataChanges()).changes).toMatchObject([{ persons: 1 }]);
+  });
+
+  it("accepts in the category it moved to alone, once every value moved there, a move to one that keeps as much", async () => {
+    const { adapter, app, pass, address } = await moved(
+      { address: "contact" },
+      { address: "invoices" },
+    );
+    // Until the instance on the earlier marks is gone, its values may land in contact still.
+    expect(await acceptedFor(adapter)).toEqual(["contact", "invoices"]);
+    await pass(1);
+    expect(await acceptedFor(adapter)).toEqual(["invoices"]);
+    await app.forget("c-1");
+    expect(await address()).toBe("invoices");
+    // Contact, which the address left, keeps nothing past the forgetting.
+    const keys = await (await adapter.createStorage()).personalKeys.list("c-1");
+    expect(keys.map(({ category }) => category)).toEqual(["invoices"]);
+  });
+
+  it("waits for a move into the default category from one kept by law", async () => {
+    const { app, address } = await moved(
+      { address: "invoices", retention: "1y" },
+      { address: undefined, retention: "1y" },
+    );
+    expect(await app.personalDataChanges()).toMatchObject([
+      {
+        category: "default",
+        moved: { from: "invoices" },
+        erasedBy: ["requested", "objection", "tenant"],
+      },
+    ]);
+    await app.forget("c-1");
+    await app.runUntilIdle();
+    expect(await address()).not.toBeNull();
+  });
+
+  it("waits for a move out of a category retired with it to one kept for less", async () => {
+    const { app, pass, address } = await moved(
+      { address: "invoices" },
+      { address: "contact", retired: true },
+    );
+    expect(await app.personalDataChanges()).toMatchObject([
+      { category: "contact", moved: { from: "invoices" } },
+    ]);
+    await pass(31);
+    expect(await address()).not.toBeNull();
+    await app.acceptPersonalDataChanges();
+    await pass(1);
+    expect(await address()).toBeNull();
+  });
+
+  it("destroys nothing after a restore while the ledger that holds what was accepted cannot be read", async () => {
+    const adapter = adapterOf();
+    const first = await started(adapter, { address: "invoices" });
+    await first.order("c-1");
+    await first.app.stop();
+    const storage = await adapter.createStorage();
+    const copy = (await storage.acceptedDeclaration.get()) as AcceptedDeclaration;
+    const second = await started(adapter, { address: "contact" }, first.clock);
+    await second.app.runUntilIdle();
+    await second.app.stop();
+    // A copy from before the move, whose field the walk moved since, taken back.
+    await storage.transact((transaction) => transaction.acceptedDeclaration.put(copy));
+    let down = true;
+    const kept = ledgerFor(adapter);
+    const ledger: Adapter = {
+      ...kept,
+      createForgetLedger: async (args) => {
+        const opened = await kept.createForgetLedger(args);
+        return {
+          ...opened,
+          readMark: (name) =>
+            down && name.startsWith("personal-data:declaration")
+              ? Promise.reject(new Error("the ledger is down"))
+              : opened.readMark(name),
+        };
+      },
+    };
+    first.clock.set(new Date(first.clock.now().getTime() + 31 * DAY));
+    await expect(
+      started(adapter, { address: "contact" }, first.clock, ledger),
+    ).rejects.toMatchObject({ code: "FORGET_LEDGER_UNRECONCILED" });
+
+    down = false;
+    const { app, address, pass } = await started(
+      adapter,
+      { address: "contact" },
+      first.clock,
+      ledger,
+    );
+    await pass(1);
+    expect(await address()).not.toBeNull();
+    expect(await app.personalDataChanges()).toMatchObject([{ moved: { from: "invoices" } }]);
+  });
+
+  it("destroys nothing after a restore under a running app while the database cannot take what the ledger holds", async () => {
+    const adapter = adapterOf();
+    const first = await started(adapter, { address: "invoices" });
+    await first.order("c-1");
+    const storage = await adapter.createStorage();
+    const copy = (await storage.acceptedDeclaration.get()) as AcceptedDeclaration;
+    await first.app.stop();
+    const lock = { locked: false };
+    const locking: Adapter = {
+      ...adapter,
+      createStorage: async (...args) => {
+        const opened = await adapter.createStorage(...args);
+        return {
+          ...opened,
+          transact: (work) =>
+            opened.transact((transaction) =>
+              work({
+                ...transaction,
+                acceptedDeclaration: {
+                  ...transaction.acceptedDeclaration,
+                  put: (declaration) =>
+                    lock.locked
+                      ? Promise.reject(new Error("the database is locked"))
+                      : transaction.acceptedDeclaration.put(declaration),
+                },
+              }),
+            ),
+        };
+      },
+    };
+    const { app, pass, address } = await started(
+      locking,
+      { address: "contact" },
+      first.clock,
+      ledgerFor(adapter),
+    );
+    await app.runUntilIdle();
+    await storage.transact((transaction) => transaction.acceptedDeclaration.put(copy));
+    lock.locked = true;
+    await app.restored();
+    await pass(31);
+    expect(await address()).not.toBeNull();
+    await expect(app.forget("c-1")).rejects.toThrow("the database is locked");
+
+    lock.locked = false;
+    await pass(1);
+    expect(await address()).not.toBeNull();
+    expect(await app.personalDataChanges()).toHaveLength(1);
+  });
+
+  it("moves what it left where it was once an instance of the same code accepts the move", async () => {
+    const adapter = adapterOf();
+    const before = await started(adapter, { address: "invoices" });
+    await before.order("c-1");
+    await before.app.forget("c-1");
+    await before.app.stop();
+    const one = await started(adapter, { address: "contact" }, before.clock);
+    await one.app.runUntilIdle();
+    const other = await started(adapter, { address: "contact" }, before.clock);
+    expect(await one.address()).not.toBeNull();
+    await other.app.acceptPersonalDataChanges();
+    await one.pass(1);
+    expect(await one.address()).toBeNull();
   });
 });

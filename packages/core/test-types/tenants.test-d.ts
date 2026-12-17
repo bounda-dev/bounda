@@ -210,6 +210,7 @@ describe("the tenant's client calls", () => {
       readonly acceptedAt: string;
       readonly retention: { readonly accepted: string | null; readonly declared: string } | null;
       readonly erasedBy: readonly ("requested" | "objection" | "tenant")[];
+      readonly moved: { readonly from: string; readonly fields: readonly string[] } | null;
     }>();
     expectTypeOf<AppStatus["personalDataChanges"]>().toEqualTypeOf<
       readonly PersonalDataChange[] | UnreadableStatus

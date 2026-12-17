@@ -14,16 +14,17 @@ const listed = (names: readonly string[]): string =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
 
 /**
- * What one category keeps for less than the database accepted, as `bounda personal-data changes`
- * and `bounda status` print it.
+ * What one category keeps for less than the database accepted, or of the fields moved to it, as
+ * `bounda personal-data changes` and `bounda status` print it.
  */
 export const formatPersonalDataChange: FormatPersonalDataChangeFunction = ({
   category,
   acceptedAt,
   retention,
   erasedBy,
+  moved,
 }) =>
-  `${category}  ${[
+  `${category}  ${moved === null ? "" : `takes ${moved.fields.join(", ")} from ${moved.from}: `}${[
     ...(retention === null
       ? []
       : [

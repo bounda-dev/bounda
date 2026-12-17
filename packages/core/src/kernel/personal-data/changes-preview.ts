@@ -103,12 +103,22 @@ export const previewChanges: PreviewChangesFunction = async ({
   const ends = (category: string, lastActiveAt: string | null): boolean =>
     ended(declared, category, lastActiveAt) && !ended(inForce, category, lastActiveAt);
 
-  // What the worker would forget of the person for the change of one category, `[]` for nothing.
+  // What the worker would forget of the person for one change, `[]` for nothing: for fields moved,
+  // also what a walk left where it was for a person whose key of the category they moved to was
+  // forgotten, as a whole.
   const forgetsFor = (
-    changed: string,
+    { category: changed, moved }: PersonalDataChange,
     row: StoredPerson | null,
     keys: readonly HeldPersonalKey[],
   ): readonly string[] => {
+    if (
+      moved !== null &&
+      (row?.forgottenAt ?? null) !== null &&
+      keys.some(({ category }) => category === moved.from) &&
+      !keys.some(({ category }) => category === changed)
+    ) {
+      return [moved.from];
+    }
     if (
       changed === DEFAULT_PERSONAL_CATEGORY &&
       row !== null &&
@@ -134,9 +144,10 @@ export const previewChanges: PreviewChangesFunction = async ({
     return goes ? [changed] : [];
   };
 
-  const tallies = new Map<string, Tally>(
-    waiting.map(({ category }) => [category, { persons: 0, restricted: 0, ports: new Map() }]),
-  );
+  const tallies = waiting.map((change): readonly [PersonalDataChange, Tally] => [
+    change,
+    { persons: 0, restricted: 0, ports: new Map() },
+  ]);
   const told = await storage.recipients.declared();
   const portOf = currentPort(recipients);
   const rows = new Map<string, StoredPerson>();
@@ -159,8 +170,8 @@ export const previewChanges: PreviewChangesFunction = async ({
       // A row is read before its person comes out of the merge.
       const row = rows.get(person) ?? null;
       rows.delete(person);
-      for (const [category, tally] of tallies) {
-        const of = forgetsFor(category, row, keys.get(person) ?? []);
+      for (const [change, tally] of tallies) {
+        const of = forgetsFor(change, row, keys.get(person) ?? []);
         if (of.length === 0) continue;
         if ((row?.restrictedSince ?? null) !== null) {
           tally.restricted += 1;
@@ -189,8 +200,7 @@ export const previewChanges: PreviewChangesFunction = async ({
     }
   }
   return {
-    changes: waiting.map((change) => {
-      const { persons, restricted, ports } = tallies.get(change.category) as Tally;
+    changes: tallies.map(([change, { persons, restricted, ports }]) => {
       return {
         ...change,
         persons,
