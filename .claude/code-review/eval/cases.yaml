@@ -148,7 +148,12 @@ cases:
         severity: important
         summary: "The after-read check (vouchAfter -> readModelDatabases.vouch(name, { fresh: true })) only compares the read model database's current checkpoint and stream mark with what this instance last verified, so a database of its own that was put back from a copy and then projected forward again to the same checkpoint before the check looks unchanged (an ABA), and the read is handed out although it may have read the restored copy."
         failure_scenario: "A read model lives in a database of its own; a person is forgotten and projected, then that database is restored from an older copy that still holds the person's row. A query starts and reads the copy; before its after-check runs, another instance (or a catch-up) projects the database back to the same checkpoint with the same event mark, so the fresh compare passes and the query returns the forgotten person's data instead of READ_MODEL_RESTORING."
-    source: "fixed in #485"
+      - file: packages/core/src/kernel/shared/restores.ts
+        line: 285
+        severity: important
+        summary: "start() records foundAtStart for a restore counted in place (RESTORE_UNCLAIMED) before compareWithMark reads the forget ledger's mark; when that read throws, the catch returns null, so the app sees no restore and never calls worker.restored, yet started() still clears RESTORE_UNCLAIMED. The in-place restore (restore-copy.ts) moved the generation past the mark, so no later check finds it either: the restore is settled as handled without ever being handled."
+        failure_scenario: "An operator runs `bounda restore copy.db` on a libSQL app (restore 3 counted in place, RESTORE_UNCLAIMED 3, generation 8 against mark 7) whose forget ledger is unreachable at the next start. start() sets foundAtStart = 3, readMark throws and start returns null; the app starts without starting its background jobs over or clearing the holds the copy brought back, started() sets RESTORE_UNCLAIMED to 0, and once the ledger answers check() compares generation 8 with mark 7 and finds nothing."
+    source: "fixed in #485, #318"
   - name: pr-416
     base: 773ed05d384f3e3eae84da1147c1a90ceb0a8646
     head: 30ac470f9d20134f242f1be96a0e56e09752dd9b
@@ -261,4 +266,133 @@ cases:
   - name: pr-333
     base: 4efdea685d129f04db21c954a453ddf95fa5f9c8
     head: e787a49bc161d84676be423d5df934688676fca0
+    expected_findings: []
+
+  - name: pr-87
+    base: f9c89432dfa74750de5d463705cde2ef4ef5bda6
+    head: 2083e683267573b8a4f2efea7c0908f3866f87b4
+    expected_findings:
+      - file: packages/core/src/kernel/read-model/rebuild.ts
+        line: 122
+        severity: important
+        summary: "The removal of other code versions' rebuild progress (`rebuild:<name>:<other fingerprint>`) now runs after the adapter's rebuildReadModel open instead of before it. A fresh open drops and recreates the one shadow table every version shares (`<table>__rebuild`), so if the process dies, or `rebuild.checkpointStore.list()` fails, before the loop runs, another version's progress row still says it projected up to its position; that version's next rebuild finds saved > 0 and the shadow present, resumes at its old position on the empty shadow, and commits a table missing every earlier event."
+        failure_scenario: "Release A pauses a rebuild of orderSummary at position 500 (rebuild:orderSummary:<A's fingerprint> = 500, rows in bounda_order_summary__rebuild). Release B runs `bounda rebuild orderSummary`: the open drops bounda_order_summary__rebuild and creates it empty, then the process is killed before the loop removes A's progress. Rolled back to A, the next rebuild resumes at 500 on the empty shadow and swaps in a table without the rows of events 1 to 500."
+    source: "fixed in #483"
+  - name: pr-212
+    base: 5c4c3570a5e10f2218453fb14eada5824c87e550
+    head: 85b68d2170d8d4db6bf5656d259b591185eb672f
+    expected_findings:
+      - file: packages/core/src/kernel/command/fingerprint.ts
+        line: 12
+        severity: important
+        summary: "fingerprintOf hashes JSON.stringify of canonical(payload), taken from the raw payload before validatePayload. canonical treats a Map or a Set as an object with no keys, so every Map or Set fingerprints as {}, and a bigint makes JSON.stringify throw. Under one idempotencyKey, a second dispatch whose Map or Set differs replays the first answer instead of rejecting with IdempotencyKeyConflictError, and a payload holding a bigint fails with a TypeError as soon as it carries a key."
+        failure_scenario: "commands.tagOrder({ orderId: 'o-1', tags: new Set(['gift']) }, { idempotencyKey: 'k1' }) runs; commands.tagOrder({ orderId: 'o-1', tags: new Set(['urgent']) }, { idempotencyKey: 'k1' }) then answers the first StoredDispatch without running. commands.charge({ orderId: 'o-1', amount: 10n }, { idempotencyKey: 'k2' }) throws 'Do not know how to serialize a BigInt'."
+    source: "fixed in #220"
+  - name: pr-232
+    base: 5b9ff22b6f097404337c60f12044bbcc3e9efe45
+    head: 7e13ed54c97a9367e48f38eb4624b194eb65caf4
+    expected_findings:
+      - file: packages/core/src/kernel/personal-data/errors.ts
+        line: 36
+        severity: important
+        summary: "sealError seals a dead letter's message and stack under whatever key the person holds when the letter is filed (keyToSealWith), and only treats 'no key now' as forgotten. The failed work read the person's data under the key in force when it ran; if the person was forgotten meanwhile and then given a fresh key, as keyInForce in personal-data/event-store.ts does for the next command that writes them, the text quoting their old data is sealed under the new key and app.deadLetters opens it again, undoing the forget."
+        failure_scenario: "A policy on CustomerRegistered for c-1 reads ana@example.com under key K1 and its mailer throws 'mailer refuses ana@example.com'. While it runs, app.forget('c-1') destroys K1 and registerCustomer({ customerId: 'c-1', email: 'ana@again.example' }) creates K2. The letter is sealed under K2 and app.deadLetters.list() shows 'mailer refuses ana@example.com' for a forgotten person."
+    source: "fixed in #244"
+  - name: pr-318
+    base: cb984e47b647e3896a251ff1448509699e083be1
+    head: a23c237f15671ba627e1082de34afb92e7276f80
+    expected_findings:
+      - file: packages/core/src/kernel/shared/restores.ts
+        line: 419
+        severity: important
+        summary: "settled() records the handled restore in two rows, RESTORE_HANDLED_AT (the newest position) and RESTORE_HANDLED (handledMark of the count and that position), each with its own get and compareAndSet. Two instances settling at once, as two that both found the same in-place restore at start (handling = foundAtStart > 0), can each win one row, leaving a position and a hash that never match; standsWhereHandled is then false for good, and an operator's declaration of that same restore counts another."
+        failure_scenario: "After `bounda restore`, instances A and B both start with handling for restore 4. A writes RESTORE_HANDLED_AT 200; B's reconciliation appends a forgetting again (head 201) and B writes RESTORE_HANDLED_AT 201 and RESTORE_HANDLED hash(4, 201); A then writes RESTORE_HANDLED hash(4, 200). With the database still at 201, `bounda restored` finds no match and counts restore 5."
+    source: "fixed in #321"
+  - name: pr-356
+    base: ab31398a88ffe7c10d157bbfea1e6836f74c8a62
+    head: 85df8b539b8fabd5dde731ae207a6ed9ed59827c
+    expected_findings:
+      - file: packages/core/src/kernel/personal-data/ledger-prune.ts
+        line: 371
+        severity: important
+        summary: "This PR makes the reconciliation read the forget ledger by landing (readLanded), and adds a by-landing branch to oldestUnapplied. But pruneTenantForgetLedger never takes it: the `pruning` object it passes to appliedBefore holds only read, fence and prune. With no readLanded, the prune walks the ledger by time from readFromOf(FORGET_LEDGER_CURSOR), and the reconciliation still advances that cursor to the newest forgottenAt it read. An entry that lands after the database last read, timed before that cursor minus FORGET_LEDGER_REREAD_MS (the late-landing write this PR exists to read), is never checked by leftAsIs. Once it is older than keepFor, `bounda forget-ledger prune` removes it before the database applies it. Pass readLanded (and visibilityDelayMs) through `pruning`."
+        failure_scenario: "keepFor 30d. On Dec 1 10:00 the database's reconciliation reads Ana's forgetting, so forget-ledger:applied is Dec 1 10:00. The ledger then takes, late, Cy's forgetting timed Nov 30 10:00 (a write given up for the timeout), which the database lacks. The app is stopped. On Jan 5, `bounda forget-ledger prune` reads by time from Dec 1 09:45 and never looks at Cy's entry. It finds nothing unapplied and removes everything before Dec 6, Cy's entry included. The next start reads by landing past its cursor, finds nothing, and Cy's data stays."
+    source: "fixed in #367"
+  - name: pr-19
+    base: d50496fa9e6c5fb9769882d13310e70099920c6e
+    head: 2e38e522640ce4fc042727bd4dbb956613c0dea7
+    expected_findings:
+      - file: packages/cli/src/run.ts
+        line: 108
+        severity: important
+        summary: "`generate --watch` runs the first `runGenerate`, prints 'watching app/ for changes', and only then calls `watchProject`, whose `fs.watch` starts after the line is out. A module saved while the first run is going (it infers state with TypeScript, seconds) or right after the line appears produces no event, so it is not regenerated until some other file changes, and anything waiting on the line to start editing races the watcher."
+        failure_scenario: "`bounda generate --watch`; the first run takes 3 s; at 1 s the developer saves app/domain/order/order-shipped.ts. No watcher exists yet, so the event is lost: order-shipped has no +types and is missing from .bounda/registry.ts until another file is saved."
+    source: "fixed in #75"
+  - name: pr-18
+    base: aa3e322b7e01a9563647eedffb27d6a268b3b958
+    head: d50496fa9e6c5fb9769882d13310e70099920c6e
+    expected_findings:
+      - file: packages/cli/src/generate/state/infer.ts
+        line: 135
+        severity: important
+        summary: "Inference reads every `apply` with `state` typed as `core.UnknownState` (Record<string, unknown>), so a field an `apply` computes from the previous state, e.g. `count: state.count + 1`, is an error type in that pass and prints as `any`. `collectFields` records it as is, the union with other events' types collapses to `any`, and the validation type-check of .bounda/types.ts accepts `any` with no warning, so the inferred State silently loses the field's type."
+        failure_scenario: "order-placed's apply sets `reminders: 0`; reminder-sent's apply returns `{ ...state, reminders: state.reminders + 1 }`. OrderState comes out as `readonly reminders?: any | number`, i.e. any, with no warning, so `state.reminders.toFixd()` in a handler compiles."
+      - file: packages/cli/src/generate/state/infer.ts
+        line: 65
+        severity: important
+        summary: "`renderState` joins each event's printed type with ' | ' as plain text. A function type printed by one event joined with another event's type loses the parentheses a union needs: `() => void` and `null` become `() => void | null`, a function returning `void | null`, so the State type claims the field is always a function."
+        failure_scenario: "order-placed's apply sets `onExpire: null`, order-scheduled's sets `onExpire: (): void => undefined`. OrderState gets `readonly onExpire?: () => void | null`; `if (state.onExpire !== undefined) state.onExpire()` compiles and throws 'state.onExpire is not a function' after order-placed."
+      - file: packages/cli/src/generate/generate.ts
+        line: 74
+        severity: important
+        summary: "`generate` runs `removeOrphans` only after `discoverProject` succeeds, and `removeOrphans` deletes stale +types files but never the module folder they leave. A deleted read model, or a command or process directory, whose folder still holds its generated +types is taken for a module that breaks the conventions, `discoverProject` throws `ConventionError`, and the cleanup never runs, so every later generate fails until the folder is deleted by hand."
+        failure_scenario: "The user deletes app/read/order-summary/view.ts and its projections (or `git rm -r` with +types untracked); app/read/order-summary/+types/view.ts stays. The next `generate()` fails with 'a read model needs a view.ts with its fields' at discovery, line 74 is never reached, and the app cannot regenerate until the folder is removed manually."
+    source: "fixed in #194, #195, #205"
+  - name: pr-28
+    base: 8ab2aad05573b42c195a260ca3d8d66649673d05
+    head: 31003ee37ade72530576d0e469ae9b0981cca97e
+    expected_findings:
+      - file: packages/react-router/src/vite.ts
+        line: 139
+        severity: important
+        summary: "The plugin serves `@bounda-dev/react-router/app` only through `resolveId`, but when the package is installed from a registry it sits in node_modules and Vite's server environment externalises it (nothing puts it in `resolve.noExternal`), so the SSR import is left to Node, never reaches `resolveId`, and loads the real `app.ts`, whose top level throws the 'served by the bounda() Vite plugin' error. It only works in this repo because a workspace link is never externalised."
+        failure_scenario: "A project outside the monorepo installs @bounda-dev/react-router from npm and adds `bounda()` to vite.config.ts as documented; `react-router dev`, GET /users: the route's loader imports `@bounda-dev/react-router/app`, Node loads dist/app.js, `missing()` throws, and every request answers 500 although the plugin is configured."
+    source: "fixed in #38"
+  - name: pr-58
+    base: 78f9b01e3c22f3d8813e7c34dd5c540d40040a48
+    head: 01642b89190f08b2bfc2ece7d8a088c6ee807763
+    expected_findings:
+      - file: packages/cli/src/run.ts
+        line: 147
+        severity: important
+        summary: "`withApp` calls `boot` without a logger, so it gets `createConsoleLogger()`, whose info entries go to `console.info`, i.e. stdout. `createApp` logs 'bounda app created' at info on every boot, so `dead-letters list --json` writes a log line on stdout before the JSON it prints there, and its output cannot be piped or parsed."
+        failure_scenario: "`bounda dead-letters list --json | jq length` receives `[bounda] info bounda app created {\"role\":\"all\",...}` followed by the array; jq fails with a parse error on the first line."
+    source: "fixed in #243"
+  - name: pr-33
+    base: f4c08facb9728a8d6e8e21b2d0d3ff7595d4dd2f
+    head: b8f00588822cf2790071d04134e2add74bfa36f6
+    expected_findings: []
+  - name: pr-152
+    base: efcd4fb405e6f7c1b1af1838eb8b6f14bb0bf3c5
+    head: fc92bad1b3025625760629fcb78e9029b035bb1a
+    expected_findings: []
+  - name: pr-88
+    base: 5d8106639732d8bc43e9282b0a17a4b197c999ba
+    head: 5d6fd80c1ec9472adede204067b943a4fe73f3cf
+    expected_findings: []
+  - name: pr-184
+    base: 330ada1c71caa5b80d65c62cd9515a92ee6b9f0b
+    head: f116eb29b1566643a3a431d8982808c1482c02b4
+    expected_findings: []
+  - name: pr-167
+    base: 21e40b66557273154cf1afaec711a840d086002f
+    head: 6af2897fe02c354bcde84f6d676bd201eb4001c2
+    expected_findings: []
+  - name: pr-199
+    base: c5214306c1f66b2701163391661193430382033c
+    head: 1162dcd46b35c9a690438a618c0a9dec59e8447d
+    expected_findings: []
+  - name: pr-180
+    base: 1926a9e58837892b2931b920043b4ce218fd9af6
+    head: c67395822a4a095c9b6b3d22eea9e854d86d865b
     expected_findings: []
