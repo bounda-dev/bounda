@@ -1,439 +1,264 @@
-# Changes that shipped to main, each reviewed as the pull request it was. A case with expected
-# findings holds the defects later fixes proved it brought in; a case without is a pull request
-# no fix has traced a defect to, which measures noise. split: test cases are held out: never
-# tune REVIEW.md on them. Read by run.sh and by `claude code-review eval`.
 cases:
-  - name: pr-6-add-the-dispatcher-projections-and-policies
+  - name: pr-6
     base: 6c997f9cb8d5f53091f39021d0a578591d8ad596
     head: 3812639c541d0dd51bec755277c89940729b53ff
-    source: "fixed in #101, #115, #123"
-    split: test
     expected_findings:
       - file: packages/core/src/kernel/policy/runner.ts
         line: 64
         severity: important
-        summary: >-
-          When a policy gives up on an event, its dead letter is added under a fresh random id
-          (ids.next()) and only then is the inbox claim completed, with no check for a letter already
-          filed, so if completing the claim fails (or the process dies between the two writes) the
-          claim stays open and a later delivery files a second dead letter for the same policy and
-          event.
-        failure_scenario: >-
-          A policy fails on its last attempt; deadLetters.add succeeds, then ledger.complete throws
-          (database blip); on the next delivery the claim is not completed, the runner gives up again
-          (after re-running the handler, before #118; directly, after it) and adds another letter with
-          a new id, so the operator sees two letters for one failure and replaying both runs the
-          handler twice.
+        summary: "When a policy gives up on an event, its dead letter is added under a fresh random id (ids.next()) and only then is the inbox claim completed, with no check for a letter already filed, so if completing the claim fails (or the process dies between the two writes) the claim stays open and a later delivery files a second dead letter for the same policy and event."
+        failure_scenario: "A policy fails on its last attempt; deadLetters.add succeeds, then ledger.complete throws (database blip); on the next delivery the claim is not completed, the runner gives up again (after re-running the handler, before #118; directly, after it) and adds another letter with a new id, so the operator sees two letters for one failure and replaying both runs the handler twice."
       - file: packages/core/src/kernel/policy/runner.ts
         line: 101
         severity: important
-        summary: >-
-          When tryClaim fails because another instance holds the event's inbox claim, the policy
-          subscriber returns 'done', so the dispatcher's checkpoint moves past the event and, if the
-          claim holder dies, the event is never delivered again (the lease then serves no purpose).
-        failure_scenario: >-
-          Two workers run the same policy; worker A claims event E and crashes mid-handler. Worker B
-          reaches E, tryClaim returns null, it reports 'done' and advances the checkpoint; after A's
-          lease lapses nothing redelivers E, so the policy never runs for it, breaking at-least-once
-          delivery.
+        summary: "When tryClaim fails because another instance holds the event's inbox claim, the policy subscriber returns 'done', so the dispatcher's checkpoint moves past the event and, if the claim holder dies, the event is never delivered again (the lease then serves no purpose)."
+        failure_scenario: "Two workers run the same policy; worker A claims event E and crashes mid-handler. Worker B reaches E, tryClaim returns null, it reports 'done' and advances the checkpoint; after A's lease lapses nothing redelivers E, so the policy never runs for it, breaking at-least-once delivery."
       - file: packages/core/src/kernel/policy/runner.ts
         line: 147
         severity: important
-        summary: >-
-          When a policy's run of one event in the batch returns 'hold', the loop still runs that
-          policy on its later events in the same batch, so they overtake the held event, contradicting
-          the documented promise that holding keeps events ordered.
-        failure_scenario: >-
-          Batch [e1, e2] both handled by policy P; P fails retriably on e1 and returns 'hold', but the
-          loop goes on to run P on e2, which succeeds and is marked succeeded in the inbox; e1 is
-          retried on a later pass, so P handled e2 before e1.
-  - name: pr-7-add-processes-and-the-scheduled-command-worker
+        summary: "When a policy's run of one event in the batch returns 'hold', the loop still runs that policy on its later events in the same batch, so they overtake the held event, contradicting the documented promise that holding keeps events ordered."
+        failure_scenario: "Batch [e1, e2] both handled by policy P; P fails retriably on e1 and returns 'hold', but the loop goes on to run P on e2, which succeeds and is marked succeeded in the inbox; e1 is retried on a later pass, so P handled e2 before e1."
+    source: "fixed in #101, #115, #123"
+  - name: pr-7
     base: 3812639c541d0dd51bec755277c89940729b53ff
     head: 959e79514263588b81ab1ee0b7c6ce9de02cf123
-    source: "fixed in #110"
-    split: test
     expected_findings:
       - file: packages/core/src/kernel/scheduler/worker.ts
         line: 139
         severity: important
-        summary: >-
-          The worker re-dispatches a delayed command's stored payload through pipeline.dispatch, which
-          validates it again, but the pipeline stored the already-parsed schema output, so schema
-          transforms and defaults are applied twice (and an output that is not valid input fails).
-        failure_scenario: >-
-          A command whose zod schema has a non-idempotent transform (e.g. append a suffix, or string
-          -> Date) is dispatched with delay; the pipeline stores validatePayload's output, and when it
-          comes due the worker dispatches that output and validatePayload runs the transform again, so
-          the handler sees a doubly transformed payload or the command fails validation.
-  - name: pr-57-rebuild-a-read-model-without-taking-it-offline
+        summary: "The worker re-dispatches a delayed command's stored payload through pipeline.dispatch, which validates it again, but the pipeline stored the already-parsed schema output, so schema transforms and defaults are applied twice (and an output that is not valid input fails)."
+        failure_scenario: "A command whose zod schema has a non-idempotent transform (e.g. append a suffix, or string -> Date) is dispatched with delay; the pipeline stores validatePayload's output, and when it comes due the worker dispatches that output and validatePayload runs the transform again, so the handler sees a doubly transformed payload or the command fails validation."
+    source: "fixed in #110"
+  - name: pr-57
     base: 43f0f96a197b145c8660202f953e4581b4fa2b81
     head: 78f9b01e3c22f3d8813e7c34dd5c540d40040a48
-    source: "fixed in #466, #91"
     expected_findings:
       - file: packages/core/src/memory/index.ts
         line: 51
         severity: important
-        summary: >-
-          memory()'s live(name, fields) returns the table it already holds for a read model whatever
-          `fields` now are, so reopening a read model whose view changed neither evolves the table nor
-          refuses the change, unlike the SQLite/PostgreSQL adapters, which add new columns or throw
-          'needs a rebuild' for a removed field or changed type.
-        failure_scenario: >-
-          On one memory() adapter, a read model is opened and filled, then opened again with a view
-          that removes a field or changes its type: SQLite refuses with INVALID_CONFIGURATION ('needs
-          a rebuild: run `bounda rebuild ...`'), but memory silently returns the old table, so tests
-          pass where production would refuse to start (and, once memory tables became column-typed in
-          #175, it also keeps the old columns and drops a newly added field from every write).
+        summary: "memory()'s live(name, fields) returns the table it already holds for a read model whatever `fields` now are, so reopening a read model whose view changed neither evolves the table nor refuses the change, unlike the SQLite/PostgreSQL adapters, which add new columns or throw 'needs a rebuild' for a removed field or changed type."
+        failure_scenario: "On one memory() adapter, a read model is opened and filled, then opened again with a view that removes a field or changes its type: SQLite refuses with INVALID_CONFIGURATION ('needs a rebuild: run `bounda rebuild ...`'), but memory silently returns the old table, so tests pass where production would refuse to start (and, once memory tables became column-typed in #175, it also keeps the old columns and drops a newly added field from every write)."
       - file: packages/adapter-sqlite/src/read-model.ts
         line: 104
         severity: important
-        summary: >-
-          Every rebuild of a read model uses the same fixed shadow table `<table>__rebuild` and starts
-          by dropping and recreating it, with no lock or generation between rebuilds, so two rebuilds
-          of the same read model run at once clobber each other.
-        failure_scenario: >-
-          Two `bounda rebuild <read-model>` runs (or an app rebuild and a CLI one) overlap: the second
-          drops the shadow the first is filling, and whichever commits first swaps in a table holding
-          the other's half-written rows, then the other writes into or swaps a table that is gone.
-  - name: pr-114-park-the-events-of-a-failed-process-until-its-failure-is
+        summary: "Every rebuild of a read model uses the same fixed shadow table `<table>__rebuild` and starts by dropping and recreating it, with no lock or generation between rebuilds, so two rebuilds of the same read model run at once clobber each other."
+        failure_scenario: "Two `bounda rebuild <read-model>` runs (or an app rebuild and a CLI one) overlap: the second drops the shadow the first is filling, and whichever commits first swaps in a table holding the other's half-written rows, then the other writes into or swaps a table that is gone."
+    source: "fixed in #466, #91"
+  - name: pr-114
     base: 6c504e1d7d5a082209a389986f8464955c237cf8
     head: c21ab252947864897fbf5fea0c4ffbacbbbb5566
-    source: "fixed in #481"
     expected_findings:
       - file: packages/core/src/kernel/process/runner.ts
         line: 873
         severity: important
-        summary: >-
-          An event reaching a failed process instance is parked (parkUntilLanded/park) without taking
-          or checking the event's inbox claim, and replaying the failure drains parked events and runs
-          their handlers with no claim, so an event whose claim another delivery holds can have its
-          handler run twice at the same time.
-        failure_scenario: >-
-          Delivery A claims event E on a started instance and is running E's handler; meanwhile the
-          instance fails (a deadline's or another event's give-up). Delivery B of E on another worker
-          loads the failed instance and parks E without looking at A's pending claim; retrying the
-          failure's dead letter then drains E and runs its handler while A is still running it.
-  - name: pr-127-one-transaction-over-the-write-side-stores
+        summary: "An event reaching a failed process instance is parked (parkUntilLanded/park) without taking or checking the event's inbox claim, and replaying the failure drains parked events and runs their handlers with no claim, so an event whose claim another delivery holds can have its handler run twice at the same time."
+        failure_scenario: "Delivery A claims event E on a started instance and is running E's handler; meanwhile the instance fails (a deadline's or another event's give-up). Delivery B of E on another worker loads the failed instance and parks E without looking at A's pending claim; retrying the failure's dead letter then drains E and runs its handler while A is still running it."
+    source: "fixed in #481"
+  - name: pr-127
     base: 29a89ea0eca57cbaba6b9c408ff05b6969e23bf5
     head: 0f7fdb6c336b302b14b2ed6a156fa072053bc5ef
-    source: "fixed in #144"
-    split: test
     expected_findings:
       - file: packages/core/src/memory/transaction.ts
         line: 91
         severity: important
-        summary: >-
-          The memory transact snapshots the whole inbox-ledger, dead-letter and scheduler maps before
-          flushing and, on failure, restores them wholesale. Commits are not serialized and await
-          between snapshot and restore, so a failed commit also wipes writes another transaction
-          committed meanwhile.
-        failure_scenario: >-
-          T2 snapshots and flushes its writes, then awaits. T1 then flushes and commits its inbox
-          completion or scheduled command. When T2's appendAll fails on a stale version, T2 restores
-          its earlier snapshot and T1's committed ledger and scheduler writes vanish, though T1's
-          events were appended.
-  - name: pr-128-run-a-policy-attempt-as-a-unit-of-work
+        summary: "The memory transact snapshots the whole inbox-ledger, dead-letter and scheduler maps before flushing and, on failure, restores them wholesale. Commits are not serialized and await between snapshot and restore, so a failed commit also wipes writes another transaction committed meanwhile."
+        failure_scenario: "T2 snapshots and flushes its writes, then awaits. T1 then flushes and commits its inbox completion or scheduled command. When T2's appendAll fails on a stale version, T2 restores its earlier snapshot and T1's committed ledger and scheduler writes vanish, though T1's events were appended."
+    source: "fixed in #144"
+  - name: pr-128
     base: 0f7fdb6c336b302b14b2ed6a156fa072053bc5ef
     head: ba8539dfc4bfacfd13b85d215c29c0f4f7b3a3b9
-    source: "fixed in #155"
-    split: test
     expected_findings:
       - file: packages/core/src/kernel/command/reaction-commands.ts
         line: 95
         severity: important
-        summary: >-
-          A policy's commands now write into the attempt's unit of work, which commitAttempt commits
-          once right after the handler returns, but the reaction's dispatch only refuses commands
-          after an abandon, never after the run has finished, so a command the handler dispatches
-          later (from a timer or a promise it did not await) is staged into a unit already committed
-          (or committing) and resolves as if decided while its events are never written.
-        failure_scenario: >-
-          A policy handler calls commands.shipOrder(...) inside a setTimeout (or without awaiting it)
-          and returns; the attempt commits its unit and completes the claim; the late dispatch then
-          stages ShipOrder's events into the committed unit's in-memory staged store and resolves
-          successfully, so the order is never shipped and nothing reports it.
-  - name: pr-129-run-a-process-step-as-a-unit-of-work
+        summary: "A policy's commands now write into the attempt's unit of work, which commitAttempt commits once right after the handler returns, but the reaction's dispatch only refuses commands after an abandon, never after the run has finished, so a command the handler dispatches later (from a timer or a promise it did not await) is staged into a unit already committed (or committing) and resolves as if decided while its events are never written."
+        failure_scenario: "A policy handler calls commands.shipOrder(...) inside a setTimeout (or without awaiting it) and returns; the attempt commits its unit and completes the claim; the late dispatch then stages ShipOrder's events into the committed unit's in-memory staged store and resolves successfully, so the order is never shipped and nothing reports it."
+    source: "fixed in #155"
+  - name: pr-129
     base: ba8539dfc4bfacfd13b85d215c29c0f4f7b3a3b9
     head: 13578e8e622b335f2313ef8207cc3b2455ac935e
-    source: "fixed in #471, #477"
     expected_findings:
       - file: packages/core/src/kernel/process/deliver-event.ts
         line: 202
         severity: important
-        summary: >-
-          In handle(), `parked` is set by a run of the step and never reset when runAttempt ends in a
-          committed give-up, so a give-up's 'done' outcome is logged as 'process event parked behind a
-          failure' although only the dead letter was written.
-        failure_scenario: >-
-          An event routed to a started instance finds it failed when the step runs and stages a park
-          (parked=true), but every commit loses to a moved instance until the concurrency reruns are
-          spent (or a rerun's handler throws terminally); runAttempt commits the give-up and returns
-          'done', and the delivery logs a park that never happened.
+        summary: "In handle(), `parked` is set by a run of the step and never reset when runAttempt ends in a committed give-up, so a give-up's 'done' outcome is logged as 'process event parked behind a failure' although only the dead letter was written."
+        failure_scenario: "An event routed to a started instance finds it failed when the step runs and stages a park (parked=true), but every commit loses to a moved instance until the concurrency reruns are spent (or a rerun's handler throws terminally); runAttempt commits the give-up and returns 'done', and the delivery logs a park that never happened."
       - file: packages/core/src/kernel/process/deliver-event.ts
         line: 259
         severity: important
-        summary: >-
-          handleEvent routes an event for a non-started (e.g. failed) instance to the unclaimed
-          `step(unit, ..., 1)`, but step reloads the instance in its unit and, if it is `started` by
-          then (resumed meanwhile), runs the process handler without holding the inbox claim.
-        failure_scenario: >-
-          The instance is failed when handleEvent loads it, so the event skips `handle` (the claimed
-          path); a dead-letter retry commits ProcessResumed before the step's unit loads the instance;
-          step sees status 'started', the event unhandled, and runs the handler with attempt 1 and no
-          claim, while another delivery that took the claim runs the same handler at the same time.
-  - name: pr-147-move-the-test-clock-to-pending-retries-in-rununtilidle
+        summary: "handleEvent routes an event for a non-started (e.g. failed) instance to the unclaimed `step(unit, ..., 1)`, but step reloads the instance in its unit and, if it is `started` by then (resumed meanwhile), runs the process handler without holding the inbox claim."
+        failure_scenario: "The instance is failed when handleEvent loads it, so the event skips `handle` (the claimed path); a dead-letter retry commits ProcessResumed before the step's unit loads the instance; step sees status 'started', the event unhandled, and runs the handler with attempt 1 and no claim, while another delivery that took the claim runs the same handler at the same time."
+    source: "fixed in #471, #477"
+  - name: pr-147
     base: f157238971c16e76ffbcde8eba42636521f2c35f
     head: 7282de63001e1512955bf1b3f24a39f283d2d793
-    source: "fixed in #150"
     expected_findings:
       - file: packages/core/src/kernel/shared/pending-retries.ts
         line: 43
         severity: important
-        summary: >-
-          pendingRetries keeps every reported retry time in a set pruned only when the clock passes
-          it, so a retry made moot (its deadline moved, its instance ended, its command rescheduled)
-          still makes runUntilIdle in createTestApp move the clock to it and run whatever falls due on
-          the way.
-        failure_scenario: >-
-          In a test app a process deadline fails and reports a retry at T+backoff; the process then
-          moves the deadline (or the held event's instance ends) so nothing will retry at that time;
-          runUntilIdle, once idle, still advances the fixed clock to T+backoff, running scheduled
-          commands and deadlines the test never advanced to.
-  - name: pr-151-declare-a-command-s-rejections-and-answer-them-as-values-in
+        summary: "pendingRetries keeps every reported retry time in a set pruned only when the clock passes it, so a retry made moot (its deadline moved, its instance ended, its command rescheduled) still makes runUntilIdle in createTestApp move the clock to it and run whatever falls due on the way."
+        failure_scenario: "In a test app a process deadline fails and reports a retry at T+backoff; the process then moves the deadline (or the held event's instance ends) so nothing will retry at that time; runUntilIdle, once idle, still advances the fixed clock to T+backoff, running scheduled commands and deadlines the test never advanced to."
+    source: "fixed in #150"
+  - name: pr-151
     base: b25962545049b962fabecfe75a342f0bafd71966
     head: efcd4fb405e6f7c1b1af1838eb8b6f14bb0bf3c5
-    source: "fixed in #171"
-    split: test
     expected_findings:
       - file: packages/core/src/kernel/command/pipeline.ts
         line: 286
         severity: important
-        summary: >-
-          A DomainError the handler did not create with its own `reject` (not in `issued`) is rethrown
-          unchanged. app.commands' caller therefore cannot tell it from this command's declared
-          rejection, so it is not really treated as a failure of the command.
-        failure_scenario: >-
-          A handler awaits another app's command, which rejects, and lets its DomainError propagate.
-          app.commands throws that DomainError as is, so the template's failure() and the Cloudflare
-          createWorker answer a 409 with a `rejected` code this command never declared, instead of an
-          error/500.
-  - name: pr-250-seal-in-place-what-was-written-before-the-personal-data
+        summary: "A DomainError the handler did not create with its own `reject` (not in `issued`) is rethrown unchanged. app.commands' caller therefore cannot tell it from this command's declared rejection, so it is not really treated as a failure of the command."
+        failure_scenario: "A handler awaits another app's command, which rejects, and lets its DomainError propagate. app.commands throws that DomainError as is, so the template's failure() and the Cloudflare createWorker answer a 409 with a `rejected` code this command never declared, instead of an error/500."
+    source: "fixed in #171"
+  - name: pr-250
     base: eac5efb5158d9c80467727bc9bdbc835d3003366
     head: a31be8c636fdf90a1187c7ebdd0b45f7a117a084
-    source: "fixed in #465"
     expected_findings:
       - file: packages/core/src/memory/transaction.ts
         line: 318
         severity: important
-        summary: >-
-          The memory transaction's commit now runs eventStore.reseal after eventStore.appendAll; if
-          reseal throws (its payload has no JSON form, e.g. a BigInt), the commit fails after its
-          events are already written, and the failure path gives the reserved positions back while
-          those events stay in their streams.
-        failure_scenario: >-
-          A transaction appends order:2 and reseals position 1 with a payload holding a BigInt; toJson
-          throws inside reseal after appendAll wrote order:2; the transaction rejects and releases its
-          reserved position, so the next append takes the same position and overwrites order:2's event
-          in the log, whereas SQLite and PostgreSQL roll the whole commit back.
-  - name: pr-251-hold-personal-keys-only-as-non-extractable-cryptokeys
+        summary: "The memory transaction's commit now runs eventStore.reseal after eventStore.appendAll; if reseal throws (its payload has no JSON form, e.g. a BigInt), the commit fails after its events are already written, and the failure path gives the reserved positions back while those events stay in their streams."
+        failure_scenario: "A transaction appends order:2 and reseals position 1 with a payload holding a BigInt; toJson throws inside reseal after appendAll wrote order:2; the transaction rejects and releases its reserved position, so the next append takes the same position and overwrites order:2's event in the log, whereas SQLite and PostgreSQL roll the whole commit back."
+    source: "fixed in #465"
+  - name: pr-251
     base: a31be8c636fdf90a1187c7ebdd0b45f7a117a084
     head: dad9d1310628a8e491a8aab376b4bf13ace78751
-    source: "fixed in #393"
     expected_findings:
       - file: packages/core/src/kernel/personal-data/reseal-batches.ts
         line: 147
         severity: important
-        summary: >-
-          #251 turns `wrapping.over(keys).get` into a plain store read (unwrapping moves to the new
-          `held`/`open`) and migrates the other callers, but the reseal backfill still calls
-          `outside.get(person)` before each person's transaction precisely to unwrap the key ahead, so
-          that read no longer unwraps and the unwrap (a remote key-wrapper call) now happens inside
-          the storage transaction.
-        failure_scenario: >-
-          Backfilling a person's records with a remote key wrapper: the pre-read only fetches the
-          wrapped row, so the first seal inside storage.transact unwraps the key, calling the key
-          service while holding the transaction (the append lock on PostgreSQL), stalling every other
-          writer for that round trip.
-  - name: pr-279-close-what-the-backfill-of-personal-data-left-out
+        summary: "#251 turns `wrapping.over(keys).get` into a plain store read (unwrapping moves to the new `held`/`open`) and migrates the other callers, but the reseal backfill still calls `outside.get(person)` before each person's transaction precisely to unwrap the key ahead, so that read no longer unwraps and the unwrap (a remote key-wrapper call) now happens inside the storage transaction."
+        failure_scenario: "Backfilling a person's records with a remote key wrapper: the pre-read only fetches the wrapped row, so the first seal inside storage.transact unwraps the key, calling the key service while holding the transaction (the append lock on PostgreSQL), stalling every other writer for that round trip."
+    source: "fixed in #393"
+  - name: pr-279
     base: 1eec5c5158483f731db826e49bb8ca7a7bbb63bc
     head: 9a7985258beac1875c66ec39b19f3843f9b6bbaf
-    source: "fixed in #444"
     expected_findings:
       - file: packages/core/src/kernel/personal-data/backfill.ts
         line: 438
         severity: important
-        summary: >-
-          rewind() removes the `rewrite` note as soon as it moves the walk's position back, before the
-          walk has met and rewritten the noted event again, while status() reports caughtUp as `stores
-          > 0 && rewrite === 0`, so the backfill reads caught up during the walk back.
-        failure_scenario: >-
-          Events were left in an older shape while another instance ran (note set, stores row still >
-          0). Once it stops, a pass rewinds and deletes the note; until the walk rewrites that event
-          (or forever if the instance stops right there) status() and getLag report caughtUp: true and
-          nextDueAt() returns null, so a Durable Object is never woken to finish the walk.
-  - name: pr-294-restore-read-models-in-another-database-strict-reads-under-a
+        summary: "rewind() removes the `rewrite` note as soon as it moves the walk's position back, before the walk has met and rewritten the noted event again, while status() reports caughtUp as `stores > 0 && rewrite === 0`, so the backfill reads caught up during the walk back."
+        failure_scenario: "Events were left in an older shape while another instance ran (note set, stores row still > 0). Once it stops, a pass rewinds and deletes the note; until the walk rewrites that event (or forever if the instance stops right there) status() and getLag report caughtUp: true and nextDueAt() returns null, so a Durable Object is never woken to finish the walk."
+    source: "fixed in #444"
+  - name: pr-294
     base: 7b8d68c329b99f310f0ba88c5429c547be1dc62e
     head: 89edf09194391a8214480bc872cf101531b2fd48
-    source: "fixed in #485"
     expected_findings:
       - file: packages/core/src/kernel/read-model/read-model-databases.ts
         line: 136
         severity: important
-        summary: >-
-          The after-read check (vouchAfter -> readModelDatabases.vouch(name, { fresh: true })) only
-          compares the read model database's current checkpoint and stream mark with what this
-          instance last verified, so a database of its own that was put back from a copy and then
-          projected forward again to the same checkpoint before the check looks unchanged (an ABA),
-          and the read is handed out although it may have read the restored copy.
-        failure_scenario: >-
-          A read model lives in a database of its own; a person is forgotten and projected, then that
-          database is restored from an older copy that still holds the person's row. A query starts
-          and reads the copy; before its after-check runs, another instance (or a catch-up) projects
-          the database back to the same checkpoint with the same event mark, so the fresh compare
-          passes and the query returns the forgotten person's data instead of READ_MODEL_RESTORING.
-  - name: pr-416-name-in-each-restriction-event-what-it-lifts-and-calls-off
+        summary: "The after-read check (vouchAfter -> readModelDatabases.vouch(name, { fresh: true })) only compares the read model database's current checkpoint and stream mark with what this instance last verified, so a database of its own that was put back from a copy and then projected forward again to the same checkpoint before the check looks unchanged (an ABA), and the read is handed out although it may have read the restored copy."
+        failure_scenario: "A read model lives in a database of its own; a person is forgotten and projected, then that database is restored from an older copy that still holds the person's row. A query starts and reads the copy; before its after-check runs, another instance (or a catch-up) projects the database back to the same checkpoint with the same event mark, so the fresh compare passes and the query returns the forgotten person's data instead of READ_MODEL_RESTORING."
+    source: "fixed in #485"
+  - name: pr-416
     base: 773ed05d384f3e3eae84da1147c1a90ceb0a8646
     head: 30ac470f9d20134f242f1be96a0e56e09752dd9b
-    source: "fixed in #429"
     expected_findings:
       - file: packages/core/src/kernel/personal-data/named-categories.ts
         line: 22
         severity: important
-        summary: >-
-          The new `lifts` field of ProcessingRestrictionLifted / ProcessingRestrictionLiftAnnounced
-          names a category per lifted restriction (`lifts[].category`), but `categoriesNamedBy` (and
-          the SQL catalogue fill `namedIn` in adapter/sql/personal-categories.ts, which mirrors it)
-          still reads only `categories`, `retained`, `expired`, `restrictions[].categories` and
-          `recipients[]`, so the categories a lift names are never recorded in the category catalogue
-          nor checked against the code's declared categories.
-        failure_scenario: >-
-          unrestrict(person, { grounds }) with no categories lifts a restriction of category
-          'invoices': the event has categories: null and lifts: [{ category: 'invoices' }]. Appending
-          it records no category, and when the forget ledger commits that lift again on a restored
-          copy, categoriesOfEntry returns [] so nothing is recorded and the start does not wait for
-          code that declares 'invoices'.
-  - name: pr-418-reconcile-a-person-s-restrictions-by-what-their-changes-say
+        summary: "The new `lifts` field of ProcessingRestrictionLifted / ProcessingRestrictionLiftAnnounced names a category per lifted restriction (`lifts[].category`), but `categoriesNamedBy` (and the SQL catalogue fill `namedIn` in adapter/sql/personal-categories.ts, which mirrors it) still reads only `categories`, `retained`, `expired`, `restrictions[].categories` and `recipients[]`, so the categories a lift names are never recorded in the category catalogue nor checked against the code's declared categories."
+        failure_scenario: "unrestrict(person, { grounds }) with no categories lifts a restriction of category 'invoices': the event has categories: null and lifts: [{ category: 'invoices' }]. Appending it records no category, and when the forget ledger commits that lift again on a restored copy, categoriesOfEntry returns [] so nothing is recorded and the start does not wait for code that declares 'invoices'."
+    source: "fixed in #429"
+  - name: pr-418
     base: b58f5256290e2cc8f974849965f124c7bb2a82d9
     head: 2bb73163c413843b37c93606c195d8296f16b4ce
-    source: "fixed in #443"
     expected_findings:
       - file: packages/core/src/kernel/personal-data/reconciliation.ts
         line: 1227
         severity: important
-        summary: >-
-          The reconciliation defers restrictions known only as asked until every store is read,
-          because each calls off the lift announcements it finds standing, but then commits them
-          'whatever store failed' (and even when a lift announcement of the same person was left in
-          this pass, young or waiting for newer code), so the restriction can commit before a lift it
-          should call off and that lift later stands.
-        failure_scenario: >-
-          On a restored copy, the ledger in force holds a restriction asked (commit never read) and
-          another store that fails to answer in this pass (or a lift left waiting) holds the person's
-          lift announcement that the restriction had called off; the pass commits the restriction
-          anyway, the lift is committed in a later pass after it, is not called off, and when due
-          lifts the person's earlier restriction although the live database kept them restricted.
-  - name: pr-421-guard-stored-events-with-captured-samples
+        summary: "The reconciliation defers restrictions known only as asked until every store is read, because each calls off the lift announcements it finds standing, but then commits them 'whatever store failed' (and even when a lift announcement of the same person was left in this pass, young or waiting for newer code), so the restriction can commit before a lift it should call off and that lift later stands."
+        failure_scenario: "On a restored copy, the ledger in force holds a restriction asked (commit never read) and another store that fails to answer in this pass (or a lift left waiting) holds the person's lift announcement that the restriction had called off; the pass commits the restriction anyway, the lift is committed in a later pass after it, is not called off, and when due lifts the person's earlier restriction although the live database kept them restricted."
+    source: "fixed in #443"
+  - name: pr-421
     base: 6d3859528d9c117bc18d3d3bab111462ef1c728e
     head: b1fd97d9b20c0b9da94f27f0f5a09e954f3d18a0
-    source: "fixed in #424, #440"
     expected_findings:
       - file: packages/core/src/kernel/samples/capture.ts
         line: 115
         severity: important
-        summary: >-
-          captureStoredSamples only nulls values the store holds sealed (redactor's isSealed check),
-          so values that today's personal marks cover but that are still in the clear awaiting the
-          backfill (written before the field was marked personal, or carried by upcasts into a now-
-          personal field) go into the committed samples file in the clear, and the person such a
-          record names is not stood in for.
-        failure_scenario: >-
-          An event stored before its `email` field was marked personal and not yet reached by the
-          backfill is captured: the redactor sees a plain string, not a sealed envelope, so the
-          samples file the user commits holds the real email; since the event's `person` was null when
-          written, the person id in it is kept verbatim too.
+        summary: "captureStoredSamples only nulls values the store holds sealed (redactor's isSealed check), so values that today's personal marks cover but that are still in the clear awaiting the backfill (written before the field was marked personal, or carried by upcasts into a now- personal field) go into the committed samples file in the clear, and the person such a record names is not stood in for."
+        failure_scenario: "An event stored before its `email` field was marked personal and not yet reached by the backfill is captured: the redactor sees a plain string, not a sealed envelope, so the samples file the user commits holds the real email; since the event's `person` was null when written, the person id in it is kept verbatim too."
       - file: packages/core/src/kernel/samples/capture.ts
         line: 152
         severity: important
-        summary: >-
-          Scheduled-command samples take the person ids to stand in for only from `entry.persons`,
-          which lists only the owners of sealed fields, so a command whose marks name a person but
-          which seals nothing keeps that person id in the clear in the samples file.
-        failure_scenario: >-
-          A delayed command whose marks name `customerId` as its person but mark no field personal is
-          stored with `persons` empty; the capture redacts its payload with persons=[], so the real
-          customer id appears verbatim in the committed samples, whereas an event in the same
-          situation has its `person` replaced by a stand-in.
-  - name: pr-469-rebuild-the-read-models-that-projected-what-the-backfill
+        summary: "Scheduled-command samples take the person ids to stand in for only from `entry.persons`, which lists only the owners of sealed fields, so a command whose marks name a person but which seals nothing keeps that person id in the clear in the samples file."
+        failure_scenario: "A delayed command whose marks name `customerId` as its person but mark no field personal is stored with `persons` empty; the capture redacts its payload with persons=[], so the real customer id appears verbatim in the committed samples, whereas an event in the same situation has its `person` replaced by a stand-in."
+    source: "fixed in #424, #440"
+  - name: pr-469
     base: 7d5706fdc65934ae8870548062a365edc96fa799
     head: ebf175efb1391fab1b5531def191b2c528537269
-    source: "fixed in #473"
     expected_findings:
       - file: packages/core/src/kernel/read-model/settled-scrubs.ts
         line: 73
         severity: important
-        summary: >-
-          Seals for good are identified by a running count of settlings stored in the stream's
-          checkpoints, so when the stream alone goes back to a copy and is sealed again as many times,
-          the count returns to the value a read model's table (in a database of its own) was filled
-          at, and neither leftBehind (`count > from.settled`) nor a running instance's pass
-          (`passed.count !== count`) tells the new seals from the old.
-        failure_scenario: >-
-          A read model in its own database is filled after one seal for good (count 1) while still
-          holding another field in the clear; the stream database is restored to a copy from before
-          that seal, and code (e.g. without the read model) seals from the copy once more, reaching
-          count 1 again for the newly sealed type. The table is not rebuilt and keeps serving the now-
-          sealed personal value (e.g. an email) in the clear, both on a fresh instance and on one that
-          served it before.
-  - name: pr-116-deliver-policies-and-processes-in-order-through-one-helper
+        summary: "Seals for good are identified by a running count of settlings stored in the stream's checkpoints, so when the stream alone goes back to a copy and is sealed again as many times, the count returns to the value a read model's table (in a database of its own) was filled at, and neither leftBehind (`count > from.settled`) nor a running instance's pass (`passed.count !== count`) tells the new seals from the old."
+        failure_scenario: "A read model in its own database is filled after one seal for good (count 1) while still holding another field in the clear; the stream database is restored to a copy from before that seal, and code (e.g. without the read model) seals from the copy once more, reaching count 1 again for the newly sealed type. The table is not rebuilt and keeps serving the now- sealed personal value (e.g. an email) in the clear, both on a fresh instance and on one that served it before."
+    source: "fixed in #473"
+  - name: pr-116
     base: 1ac519f844e31179013c013610f6688faa49b79c
     head: 1c7878ba5eae0d701947d72ecbb240581246eb27
-    source: "no known bug"
-    split: test
     expected_findings: []
-  - name: pr-122-remember-in-the-inbox-claim-that-a-reaction-gave-up
+  - name: pr-122
     base: 75bdaca63cef394f20cba9248487e673fd381d2a
     head: 65985a301be2b9e738c05149dbe7618e4536f5d9
-    source: "no known bug"
     expected_findings: []
-  - name: pr-150-move-the-test-clock-only-to-retries-that-still-wait
+  - name: pr-150
     base: d5223671137dbf3ce4f49c29bfec4058864d7cae
     head: b25962545049b962fabecfe75a342f0bafd71966
-    source: "no known bug"
     expected_findings: []
-  - name: pr-176-lead-a-process-deadline-to-the-step-that-set-it
+  - name: pr-176
     base: f0a6b0a7100ddb3fe645499eeef14772dd29f672
     head: 6819eae9fb9f2f4788e93dbaab1f6024e6e053e6
-    source: "no known bug"
-    split: test
     expected_findings: []
-  - name: pr-246-order-read-models-alike-on-every-database-and-type-their
+  - name: pr-246
     base: 8c5db7f420249b7581718825397ccdb8b077107d
     head: dc1bff1bc7325ceac479d0681fb780abe396f295
-    source: "no known bug"
-    split: test
     expected_findings: []
-  - name: pr-278-seal-remembered-answers-whole-under-the-persons-they-name
+  - name: pr-278
     base: 832b57f251c93eaf09e62e59b219041a3cc15939
     head: 1eec5c5158483f731db826e49bb8ca7a7bbb63bc
-    source: "no known bug"
     expected_findings: []
-  - name: pr-305-page-hand-written-sql-exactly-under-a-restriction-of
+  - name: pr-305
     base: ad7a558ea4c426291e5e4d056cdd6e66c95b239e
     head: e0cd8425bf3e3b549bf8fb3e57a33d1dbd973772
-    source: "no known bug"
     expected_findings: []
-  - name: pr-319-batch-the-replay-and-the-read-model-rebuild-and-export-every
+  - name: pr-319
     base: a23c237f15671ba627e1082de34afb92e7276f80
     head: 31af3c176f9edb80b5e05d46648f32c878b9e48b
-    source: "no known bug"
     expected_findings: []
-  - name: pr-385-typed-upcaster-chain-upcast-context-and-seeded-test-history
+  - name: pr-385
     base: fe2864c29a3fd16c38f2a5c417f5e6c714c9668b
     head: c17bc17694aee5321a1ff1e3b61b17f229c693b7
-    source: "no known bug"
     expected_findings: []
-  - name: pr-401-give-each-module-of-the-app-s-assembly-one-concept
+  - name: pr-401
     base: 06beae218ce8b97646d4c429a8738bf62976a496
     head: 85215c40fcf418bfdcdb143823ab2a6598bcc08e
-    source: "no known bug"
+    expected_findings: []
+  - name: pr-301
+    base: 5f03bd5e39234b2f237a70cdf23f62c4ef7ee969
+    head: 06bf84ba4833297f490c2cb0fb568390948e08eb
+    expected_findings: []
+  - name: pr-350
+    base: d68453856b9092e8e012df490c1023696ae7ead6
+    head: 78c43e4f1b1215b352c08dd60bfa403dca267be6
+    expected_findings: []
+  - name: pr-322
+    base: 422440588e8dee9251077936b60d008f43c04cbb
+    head: 3b66793e6963fcdcb8a78dc8f38f0515536c27be
+    expected_findings: []
+  - name: pr-286
+    base: 0145627017affafcfcbb4779feb202297db5e7a9
+    head: 49fc06023655dbd1ba0c45a5ebd2256bb3539a85
+    expected_findings: []
+  - name: pr-292
+    base: 3a370daf39145a97908664d6e7d422c8cc25051d
+    head: b8e3aeaf19a9d7cf047ee5c94386548d0cea2f5c
+    expected_findings: []
+  - name: pr-309
+    base: 76c1697985fb19f138e7b2991c41e9da2e584b84
+    head: 348f3a9d9764a6599e17c7ba2b13296a906eabc6
+    expected_findings: []
+  - name: pr-333
+    base: 4efdea685d129f04db21c954a453ddf95fa5f9c8
+    head: e787a49bc161d84676be423d5df934688676fca0
     expected_findings: []
