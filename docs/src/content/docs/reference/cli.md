@@ -594,7 +594,8 @@ on each record the fields a restriction covers.
 
 Prints what the project declares that keeps personal data for less than the tenant's database
 [accepted](/guides/personal-data/#changing-the-declaration): a shorter retention, an erasure
-exemption dropped, or a `legal-obligation` basis left; and, under each, what accepting it destroys:
+exemption dropped, a `legal-obligation` basis left, or a field [moved to a
+category](/guides/personal-data/#changing-a-category) that keeps less; and, under each, what accepting it destroys:
 how many persons' data now, how many of them each recipient is told of, and how many more are
 [restricted](/guides/personal-data/#restricting-processing), whose data goes once the restriction is
 lifted. Nothing is destroyed for it until `--apply` accepts it, and this destroys nothing
