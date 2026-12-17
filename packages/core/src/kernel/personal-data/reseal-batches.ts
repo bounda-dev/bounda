@@ -468,7 +468,6 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const holding = createHoldingOpen({
           transaction,
           open: keys.open,
-          choose: (category) => keys.event(plan.person, category, event.position),
         });
         const hold = async (): Promise<void> => {
           held = addHeld(held, { position: event.position, at: await heldAt(transaction) });
@@ -633,7 +632,6 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const holding = createHoldingOpen({
           transaction,
           open: keys.open,
-          choose: (category) => keys.payload(plan.person, category, entry.scheduledAt ?? null),
         });
         const opened = await plan.opened(holding.open);
         if (holding.held()) {
@@ -845,7 +843,6 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       const holding = createHoldingOpen({
         transaction,
         open: keys.open,
-        choose: (category) => keys.payload(payload.person, category, letter.firstFailedAt),
       });
       const opened = await payload.opened(holding.open);
       if (holding.held()) onHeld({ position: STORES_ONLY, at: await heldAt(transaction) });

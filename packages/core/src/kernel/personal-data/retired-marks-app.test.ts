@@ -979,7 +979,12 @@ const deploys = (adapter: () => Adapter, clock = createFixedClock(START)) => ({
   },
 });
 
-const walked = (app: BoundaApp) => app.runUntilIdle();
+// An operator accepts at once what the marks moved to a category that keeps less, which the walk
+// then moves.
+const walked = async (app: BoundaApp) => {
+  await app.acceptPersonalDataChanges();
+  await app.runUntilIdle();
+};
 
 const sealedLast = async (adapter: Adapter) =>
   (
@@ -1107,7 +1112,7 @@ describe.each(adapters)(
 
       // That walk catches up alone once the start read the marks to name its own walk by.
       const { app } = await start(adapter, "retired", clock, {
-        storage: afterFirstMarksRead(adapter, () => invoices.app.runUntilIdle()),
+        storage: afterFirstMarksRead(adapter, () => walked(invoices.app)),
       });
       expect(await sealedLast(adapter)).toEqual([false, false, true]);
       await app.runUntilIdle();

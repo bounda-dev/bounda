@@ -93,21 +93,18 @@ export interface KeepingOfFunction {
   ): Promise<Keeping>;
 }
 
-// The category each one holds values of a field the code marks for: the first the database
-// accepted the field's values in, for every category it accepted them in since and the one this
-// code marks it in. Those values are kept as long as that first one keeps them, until they are
-// accepted where they are. A field the code does not mark, as of a retired type, moves no more.
+// The categories a field the code marks may still have values in, but the one it marks it in: a
+// move the database has yet to accept leaves them there, kept as long as that one keeps them too,
+// so they go only once both let them. A field the code does not mark, as of a retired type, moves
+// no more.
 const linksOf = (
   declaration: AcceptedDeclaration | null,
   categories: PersonalCategories,
 ): ReadonlyMap<string, ReadonlySet<string>> => {
   const links = new Map<string, Set<string>>();
   for (const [id, { category: own }] of categories.fields) {
-    const field = acceptedFieldOf(declaration, id);
-    const [first] = field?.categories ?? [];
-    if (field === undefined || first === undefined) continue;
-    for (const other of new Set([...field.categories, own])) {
-      if (other !== first) links.set(other, (links.get(other) ?? new Set()).add(first));
+    for (const other of acceptedFieldOf(declaration, id)?.categories ?? []) {
+      if (other !== own) links.set(other, (links.get(other) ?? new Set()).add(own));
     }
   }
   return links;
@@ -321,13 +318,6 @@ export interface DeclarationAcceptance {
    */
   stored(events: readonly StoredEvent[]): Promise<void>;
   /**
-   * Once every value of the fields this code marks is in the category it marks it in, as a walk of
-   * the store that left none where it was finds with no instance on other marks running: a field
-   * that category keeps as long as every other it may have been in is accepted there alone. Never
-   * rejects.
-   */
-  moved(): Promise<void>;
-  /**
    * What waits for `accept`: the categories in the order they are declared, then the fields moved.
    */
   changes(): Promise<readonly PersonalDataChange[]>;
@@ -526,14 +516,22 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
             replaced.set(name, { ...settled, acceptedAt });
           }
         }
-        // A field's values may be in the category the code marks it in at once, and stay in any
-        // other until they have moved or an operator accepts: only one no data is held of goes.
+        // A field's values stay in a category that keeps more than the one the code marks it in,
+        // until an operator accepts their move: only one no data is held of goes. To one that
+        // keeps as much, they move with nothing to accept.
+        const ruleIn = (name: string): AcceptedCategory | undefined =>
+          replaced.get(name) ?? acceptedOf(accepted, name);
         for (const [id, { category: own }] of fields) {
           const known = replacedFields.get(id) ?? acceptedFieldOf(accepted, id);
-          const next =
-            known === undefined
-              ? [own]
-              : [...new Set([...known.categories.filter((name) => holds(name)), own])];
+          const category = categories.of(own);
+          const others = (known?.categories ?? []).filter(
+            (name) =>
+              name !== own &&
+              holds(name) &&
+              category !== undefined &&
+              changeOf(category, ruleIn(name)) !== null,
+          );
+          const next = [...others, own];
           if (known === undefined || !sameCategories(known.categories, next)) {
             replacedFields.set(id, { categories: next, acceptedAt });
           }
@@ -613,41 +611,6 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       } catch (error) {
         settled = false;
         logger.error("the personal data declaration could not be checked again", { error });
-      }
-    },
-    moved: async () => {
-      // Moved to a category that keeps as much, which nobody needs to accept.
-      const settledIn = (accepted: AcceptedDeclaration | null): readonly string[] =>
-        fields
-          .filter(([id, { category: own }]) => {
-            const field = acceptedFieldOf(accepted, id);
-            const category = categories.of(own);
-            return (
-              field !== undefined &&
-              category !== undefined &&
-              field.categories.includes(own) &&
-              !solelyIn(field, own) &&
-              field.categories.every(
-                (name) => name === own || changeOf(category, acceptedOf(accepted, name)) === null,
-              )
-            );
-          })
-          .map(([id]) => id);
-      try {
-        if (settledIn(await storage.acceptedDeclaration.get()).length === 0) return;
-        await replace(async (_, accepted) => {
-          const acceptedAt = new Date(
-            Math.max(clock.now().getTime(), latestOf(accepted) + 1),
-          ).toISOString();
-          return {
-            categories: {},
-            fields: Object.fromEntries(
-              settledIn(accepted).map((id) => [id, { categories: [ownOf(id)], acceptedAt }]),
-            ),
-          };
-        });
-      } catch (error) {
-        logger.error("the personal data fields moved could not be settled", { error });
       }
     },
     changes: async () => changesIn(await storage.acceptedDeclaration.get()),

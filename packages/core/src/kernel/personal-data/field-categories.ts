@@ -3,10 +3,8 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 
-/**
- * A field the code marks personal: the category its values are sealed in, and how an operator
- * reads it, `customer.CustomerRegistered.email`.
- */
+// A field the code marks personal: the category its values are sealed in, and how an operator
+// reads it, `customer.CustomerRegistered.email`.
 export interface DeclaredField {
   readonly name: string;
   readonly category: string;
@@ -21,11 +19,8 @@ export interface DeclaredFieldsFunction {
   (args: DeclaredFieldsArgs): ReadonlyMap<string, DeclaredField>;
 }
 
-/**
- * Every field the events, commands and process states of the code mark personal, by an id that no
- * rename of the event, command, aggregate or process changes, as the marks' fingerprint names
- * them. A retired type has no marks of today, and is left out.
- */
+// Every field the code marks personal, by an id no rename of the event, command, aggregate or
+// process changes, as the marks' fingerprint names them. A retired type has no marks of today.
 export const declaredFields: DeclaredFieldsFunction = ({ aggregates, processes }) => {
   const fields = new Map<string, DeclaredField>();
   const add = (id: string, name: string, marks: PersonalMarks | null): void => {

@@ -104,20 +104,22 @@ export const previewChanges: PreviewChangesFunction = async ({
     ended(declared, category, lastActiveAt) && !ended(inForce, category, lastActiveAt);
 
   // What the worker would forget of the person for one change, `[]` for nothing: for fields moved,
-  // also what a walk left where it was for a person whose key of the category they moved to was
-  // forgotten, as a whole.
+  // the values left in the category they come from, once they go to one whose key of the person was
+  // forgotten, or is due.
   const forgetsFor = (
     { category: changed, moved }: PersonalDataChange,
     row: StoredPerson | null,
     keys: readonly HeldPersonalKey[],
   ): readonly string[] => {
-    if (
-      moved !== null &&
-      (row?.forgottenAt ?? null) !== null &&
-      keys.some(({ category }) => category === moved.from) &&
-      !keys.some(({ category }) => category === changed)
-    ) {
-      return [moved.from];
+    if (moved !== null) {
+      if (!keys.some(({ category }) => category === moved.from)) return [];
+      const into = keys.find(({ category }) => category === changed);
+      const goes =
+        into === undefined
+          ? (row?.forgottenAt ?? null) !== null ||
+            ended(declared, changed, row?.lastActiveAt ?? null)
+          : ended(declared, changed, into.lastActiveAt);
+      return goes ? [moved.from] : [];
     }
     if (
       changed === DEFAULT_PERSONAL_CATEGORY &&

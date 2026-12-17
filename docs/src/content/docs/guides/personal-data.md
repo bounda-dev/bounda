@@ -418,8 +418,9 @@ await app.as("ops-ana").acceptPersonalDataChanges();
 ```
 
 - **The count is of the next passes.** It leaves out whose data goes later, as their retention ends
-  or they are forgotten. For a field moved, it counts too whoever was forgotten as a whole while the
-  move left their values where they were. It reads every person the database holds, so call it before accepting, not
+  or they are forgotten. For a field moved, it counts whoever loses its values once they move: whose
+  key of the category they go to was forgotten, or is past its retention. It reads every person the
+  database holds, so call it before accepting, not
   on every request; and while `behind` is above `0` the worker has that many events to read before it
   knows when each person was last active, so the numbers may change.
 - **Accepting destroys nothing itself.** The worker's next passes do, as they would for any
@@ -465,7 +466,13 @@ event, process state, scheduled command and dead letter that holds it: the marks
 worker walks the stream again, opens each value sealed under a category its field is no longer in
 and seals it under the right one, as the forgettings since it was written say, a category kept or
 forgotten included. From then on forgetting the old category no longer reaches the value, and
-forgetting the new one does.
+forgetting the new one does. A [remembered answer](#remembered-answers) sealed under the earlier
+marks, which may quote it, is erased, and a snapshot of its stream is dropped and folded again. A
+value no key opens any more, its
+person forgotten in its old category, stays as it is: it was forgotten already. Going back to
+earlier marks walks the stream again too. An event of a [retired
+type](/guides/changing-events/#retiring-an-event-type) has no marks of today to move to: what it
+holds sealed stays in the category it was sealed under.
 
 A move to a category that keeps less, `invoices` kept 6 years by law to `contact` kept 30 days on
 consent, destroys nothing until you [accept it](#changing-the-declaration), as a shorter retention
@@ -476,23 +483,18 @@ declared to keep less than the database accepted; nothing is destroyed for it un
   contact  takes customer.InvoiceIssued.address from invoices: kept 30d instead of 6y, no longer kept past a forgetting on request, an objection or the tenant's (in force since 2026-03-01T00:00:00.000Z)
 ```
 
-- **Until you accept it, the category it moved to keeps what both keep.** The values the walk seals
-  in `contact` go when `invoices` would let them go too: the retention waits for the later end, and
-  a forgetting keeps what either exempts, for every value of `contact`, since one key holds them all.
-- **A person forgotten before the move keeps what was kept.** A value whose new category's key the
-  person no longer holds, forgotten there while its old category kept it, stays sealed where it was.
-  Once you accept the move, the worker walks back to it and seals it as the forgetting says: gone.
-- **A move to a category that keeps as much needs nothing.** Once the walk has moved every value and
-  no instance of the earlier code runs, the database takes the field in its new category alone.
+- **Until you accept it, the values stay where they were.** The walk leaves the address sealed in
+  `invoices`, which lets it go only once `contact` would too: the retention waits for the later end,
+  and a forgetting keeps what either exempts. What `contact` holds of its own follows `contact`
+  alone, as do the values written since under the new marks.
+- **Once you accept it, the values move.** The worker walks back to them and seals them in
+  `contact`, as a forgetting or a retention there since says: a person forgotten in `contact`, or
+  past its 30 days, loses them.
+- **A move to a category that keeps as much needs nothing.** The database takes the field in its
+  new category at once.
 - **The same holds for any move**: into or out of the default category, out of a [retired
   one](#retiring-a-category), or to a category that replaces one retired with it. An instance of the
-  earlier code still running keeps the field where its code marks it, under both. A [remembered answer](#remembered-answers) sealed under the earlier
-marks, which may quote it, is erased, and a snapshot of its stream is dropped and folded again. A
-value no key opens any more, its
-person forgotten in its old category, stays as it is: it was forgotten already. Going back to
-earlier marks walks the stream again too. An event of a [retired
-type](/guides/changing-events/#retiring-an-event-type) has no marks of today to move to: what it
-holds sealed stays in the category it was sealed under.
+  earlier code still running keeps writing the field where its code marks it.
 
 A category a deploy adds is one the previous code does not know while the deploy rolls across
 instances, so it cannot tell whether the new code keeps a key given in it. The store records every
@@ -552,10 +554,10 @@ export const categories = {
   every person whose data existed then, so a forgetting and the end of its retention keep telling
   the port to erase it. A port recorded as receiving it is told as any recorded one is.
 - **What moved out of it.** A field moved from it to a category in use is sealed anew there by the
-  [backfill](#marking-a-field-later), as for any move, and waits to be
-  [accepted](#changing-a-category) when that category keeps less: once the walk catches up, what the
-  retired category holds is what a forgetting kept, what a move that waits left there, and what
-  events of [retired types](/guides/changing-events/#retiring-an-event-type) sealed in it.
+  [backfill](#marking-a-field-later), as for any move, once [accepted](#changing-a-category) when
+  that category keeps less: once the walk catches up, what the retired category holds is what a
+  forgetting kept, what a move that waits left there, and what events of [retired
+  types](/guides/changing-events/#retiring-an-event-type) sealed in it.
 
 The entry stays in the file for good, as a retired event type's module does. The store records every
 category a key was given in and every category a write it holds names, [as

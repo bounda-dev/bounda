@@ -187,15 +187,21 @@ describe.each(adapters)("a field moved to another category, on %s", (_name, adap
     await before.runUntilIdle();
     await before.stop();
 
+    const storage = await adapter.createStorage();
+    const emails = async () =>
+      (await storage.eventStore.readAll({ afterPosition: 0, limit: 10 }))
+        .filter(({ type }) => type === "CustomerRegistered")
+        .map(({ payload }) => (payload as { email: SealedValue }).email.$personal.category);
     const marketing = await start(adapter, "marketing");
     await marketing.runUntilIdle();
-    const storage = await adapter.createStorage();
-    const events = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
-    const emails = events
-      .filter(({ type }) => type === "CustomerRegistered")
-      .map(({ payload }) => (payload as { email: SealedValue }).email.$personal.category);
-    expect(emails).toEqual(["marketing", undefined]);
+    // The default category keeps without end what marketing keeps 2 years: the move waits.
+    expect(await emails()).toEqual([undefined, undefined]);
+    await marketing.acceptPersonalDataChanges();
     await marketing.stop();
+    const accepted = await start(adapter, "marketing");
+    await accepted.runUntilIdle();
+    expect(await emails()).toEqual(["marketing", undefined]);
+    await accepted.stop();
 
     const back = await start(adapter, undefined);
     await back.runUntilIdle();

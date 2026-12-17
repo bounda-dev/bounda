@@ -178,7 +178,7 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     ]);
 
     await app.acceptPersonalDataChanges();
-    await app.runUntilIdle();
+    await pass(1);
     expect(await address()).toBeNull();
     expect(await app.personalDataChanges()).toEqual([]);
   });
@@ -275,18 +275,25 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     expect((await app.previewPersonalDataChanges()).changes).toMatchObject([{ persons: 1 }]);
   });
 
-  it("accepts in the category it moved to alone, once every value moved there, a move to one that keeps as much", async () => {
-    const { adapter, app, pass, address } = await moved(
-      { address: "contact" },
-      { address: "invoices" },
-    );
-    // Until the instance on the earlier marks is gone, its values may land in contact still.
-    expect(await acceptedFor(adapter)).toEqual(["contact", "invoices"]);
-    await pass(1);
+  it("accepts a move to a category that keeps as much at once, and keeps nothing where it came from past a forgetting", async () => {
+    const { adapter, app, address } = await moved({ address: "contact" }, { address: "invoices" });
     expect(await acceptedFor(adapter)).toEqual(["invoices"]);
     await app.forget("c-1");
     expect(await address()).toBe("invoices");
     // Contact, which the address left, keeps nothing past the forgetting.
+    const keys = await (await adapter.createStorage()).personalKeys.list("c-1");
+    expect(keys.map(({ category }) => category)).toEqual(["invoices"]);
+  });
+
+  it("forgets at a forgetting what the category moved to holds of its own, keeping the moved values where they were", async () => {
+    const { adapter, app, order, address } = await moved(
+      { address: "invoices" },
+      { address: "contact" },
+    );
+    await order("c-1");
+    await app.forget("c-1");
+    await app.runUntilIdle();
+    expect(await address()).toBe("invoices");
     const keys = await (await adapter.createStorage()).personalKeys.list("c-1");
     expect(keys.map(({ category }) => category)).toEqual(["invoices"]);
   });
@@ -415,6 +422,80 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     await pass(1);
     expect(await address()).not.toBeNull();
     expect(await app.personalDataChanges()).toHaveLength(1);
+  });
+
+  it("moves what it left where it was after a walk that stopped before noting it", async () => {
+    const adapter = adapterOf();
+    const before = await started(adapter, { address: "invoices" });
+    await before.order("c-1");
+    await before.app.forget("c-1");
+    await before.app.stop();
+    const fault = { armed: true };
+    const failing: Adapter = {
+      ...adapter,
+      createStorage: async (...args) => {
+        const opened = await adapter.createStorage(...args);
+        return {
+          ...opened,
+          transact: (work) =>
+            opened.transact((transaction) =>
+              work({
+                ...transaction,
+                checkpointStore: {
+                  ...transaction.checkpointStore,
+                  set: (row, position) => {
+                    if (fault.armed && row.endsWith(":waiting")) {
+                      fault.armed = false;
+                      return Promise.reject(new Error("the process stopped"));
+                    }
+                    return transaction.checkpointStore.set(row, position);
+                  },
+                },
+              }),
+            ),
+        };
+      },
+    };
+    const { app, pass, address } = await started(
+      failing,
+      { address: "contact" },
+      before.clock,
+      ledgerFor(adapter),
+    );
+    await app.runUntilIdle();
+    expect(fault.armed).toBe(false);
+    await pass(1);
+    expect(await address()).not.toBeNull();
+
+    await app.acceptPersonalDataChanges();
+    await pass(1);
+    expect(await address()).toBeNull();
+  });
+
+  it("records no walk sealed every value under the new marks while one waits where it was", async () => {
+    const { adapter, app, pass } = await moved(
+      { address: "invoices" },
+      { address: "contact" },
+      async ({ app: old }) => {
+        await old.forget("c-1");
+      },
+    );
+    const sealed = async () =>
+      (
+        await (
+          await adapter.createStorage()
+        ).eventStore.marksOf({
+          aggregateType: "customer",
+          type: "Ordered",
+        })
+      ).map(({ sealedThrough }) => sealedThrough !== null);
+    // Past the lease of the earlier code, the walk catches up alone.
+    await pass(1);
+    expect(await sealed()).toEqual([true, false]);
+
+    await app.acceptPersonalDataChanges();
+    await pass(1);
+    expect(await sealed()).toEqual([false, true]);
   });
 
   it("moves what it left where it was once an instance of the same code accepts the move", async () => {

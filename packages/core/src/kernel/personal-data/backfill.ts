@@ -178,9 +178,6 @@ export interface CreatePersonalDataBackfillArgs {
   // Told once a transaction sealed values for good, which the read models that projected them in
   // the clear are rebuilt for: this instance's reads of them wait for it at once.
   readonly sealedForGood?: () => void;
-  // Called once a walk caught up with no instance on other marks running and left no value where
-  // it was for its move to wait: every value of a field is in the category the code marks it in.
-  readonly moved?: () => Promise<void>;
 }
 
 export interface CreatePersonalDataBackfillFunction {
@@ -305,7 +302,6 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   tracer,
   settle,
   sealedForGood,
-  moved,
 }) => {
   const { checkpointStore } = storage;
   const rows = rowsOf(marks);
@@ -661,8 +657,10 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       newer === undefined
         ? last
         : (events.findLast((event) => event.position < newer.event.position)?.position ?? position);
-    if (!(await checkpointStore.compareAndSet(rows.position, position, through))) return "moved";
+    // Noted before the position moves past it: a crash between the two leaves a note, never a
+    // value no walk comes back to.
     await noteHeld(sealed.held, through);
+    if (!(await checkpointStore.compareAndSet(rows.position, position, through))) return "moved";
     await walkedTo(through);
     warnOf(sealed, position, through);
     tally = {
@@ -849,10 +847,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       if (!others) report();
     }
     caughtUp = !others && (await checkpointStore.get(rows.rewrite)) === 0;
-    if (caughtUp) {
-      await recordSealed(listed);
-      if ((await checkpointStore.get(rows.waiting)) === 0) await moved?.();
-    }
+    // Not while a value waits where it was: these marks do not say where every value is.
+    if (caughtUp && (await checkpointStore.get(rows.waiting)) === 0) await recordSealed(listed);
     restUntil = at + BACKFILL_FOLLOW_INTERVAL_MS;
     await releaseHold();
     await removeStale(at, listed);

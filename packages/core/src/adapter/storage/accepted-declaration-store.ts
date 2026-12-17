@@ -31,9 +31,8 @@ export interface AcceptedCategory {
  */
 export interface AcceptedField {
   /**
-   * The categories its values may be sealed in: the one accepted first, and those code marked it in
-   * since, until an operator accepts one alone or the values have all moved to one that keeps as
-   * much.
+   * The categories its values may be sealed in: those a move to a category that keeps less left
+   * them in, until an operator accepts it, then the one the code marks it in.
    */
   readonly categories: readonly string[];
   /**
@@ -49,7 +48,8 @@ export interface AcceptedField {
 export interface AcceptedDeclaration {
   readonly categories: Readonly<Record<string, AcceptedCategory>>;
   /**
-   * By the id `declaredFields` gives; absent from a declaration put before fields were.
+   * By an id no rename of its event, command, aggregate or process changes; absent from a
+   * declaration put before fields were.
    */
   readonly fields?: Readonly<Record<string, AcceptedField>>;
 }

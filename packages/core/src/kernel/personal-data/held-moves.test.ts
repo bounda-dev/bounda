@@ -4,7 +4,6 @@ import { memory } from "../../memory/index.ts";
 import { createDisposableKey, seal } from "./crypto.ts";
 import { readDeclarationLedger } from "./declaration-ledger.ts";
 import { addHeld, createHoldingOpen } from "./held-moves.ts";
-import type { ChosenKey } from "./resealing.ts";
 
 const AT = "2026-03-01T00:00:00.000Z";
 
@@ -14,36 +13,30 @@ const declared = (categories: readonly string[]): AcceptedDeclaration => ({
 });
 
 describe("opening what a reseal moves while its move waits", () => {
-  const holding = async (categories: readonly string[], discarded: boolean) => {
+  const holding = async (categories: readonly string[]) => {
     const key = await createDisposableKey();
     const sealed = await seal({ key, person: "c-1", category: "invoices", value: "1 Main St" });
-    const chosen: string[] = [];
     const open = createHoldingOpen({
       transaction: {
         acceptedDeclaration: { get: async () => declared(categories), put: async () => {} },
       },
       open: async () => ({ value: "1 Main St" }),
-      choose: async (category): Promise<ChosenKey> => {
-        chosen.push(category);
-        return { key, discarded };
-      },
     });
-    return { open, sealed, chosen };
+    return { open, sealed };
   };
 
-  it("leaves where it is a value whose new category's key the person no longer holds", async () => {
-    const { open, sealed, chosen } = await holding(["invoices", "contact"], true);
+  it("leaves where it is a value whose move the database has yet to accept", async () => {
+    const { open, sealed } = await holding(["invoices", "contact"]);
     expect(await open.open(sealed, "contact")).toBeNull();
     expect(open.held()).toBe(true);
-    expect(chosen).toEqual(["contact"]);
   });
 
   it.each([
-    ["the person holds the new category's key", ["invoices", "contact"], false, "contact"],
-    ["the move is accepted", ["contact"], true, "contact"],
-    ["it stays in its category", ["invoices", "contact"], true, "invoices"],
-  ] as const)("opens it when %s", async (_when, categories, discarded, into) => {
-    const { open, sealed } = await holding(categories, discarded);
+    ["the move is accepted", ["contact"], "contact"],
+    ["it stays in its category", ["invoices", "contact"], "invoices"],
+    ["it is not told where it goes", ["invoices", "contact"], undefined],
+  ] as const)("opens it when %s", async (_when, categories, into) => {
+    const { open, sealed } = await holding(categories);
     expect(await open.open(sealed, into)).toEqual({ value: "1 Main St" });
     expect(open.held()).toBe(false);
   });
