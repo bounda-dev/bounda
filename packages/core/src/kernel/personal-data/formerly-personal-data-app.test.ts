@@ -720,7 +720,11 @@ const deployed = async (
 ) => {
   const started = await start(store, registry);
   await act?.(started.app);
-  if (walk) await started.app.runUntilIdle();
+  // An operator accepts what a deploy moves to a category that keeps less, as the walk waits for.
+  if (walk) {
+    await started.app.acceptPersonalDataChanges();
+    await started.app.runUntilIdle();
+  }
   await started.stop();
 };
 

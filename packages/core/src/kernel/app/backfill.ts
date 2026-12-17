@@ -12,6 +12,7 @@ import {
   createPersonalDataBackfill,
   type PersonalDataBackfill,
 } from "../personal-data/backfill.ts";
+import type { PersonalCategories } from "../personal-data/categories.ts";
 import type { ForgetLedgerSettling } from "../personal-data/reconciliation.ts";
 import type { PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
@@ -68,6 +69,7 @@ export interface CreateBackfillArgs {
   readonly marks: string | null;
   readonly reconciliation: Pick<ForgetLedgerSettling, "settle"> | undefined;
   readonly settledScrubs: Pick<SettledScrubs, "sealed">;
+  readonly categories: PersonalCategories;
   readonly aggregates: AggregatesRuntime;
   readonly processes: ProcessesRuntime;
   readonly storage: AppStorage;
@@ -91,6 +93,7 @@ export const createBackfill: CreateBackfillFunction = ({
   marks,
   reconciliation,
   settledScrubs,
+  categories,
   aggregates,
   processes: processDefinitions,
   storage,
@@ -122,6 +125,7 @@ export const createBackfill: CreateBackfillFunction = ({
         logger,
         errorText,
         sealedForGood: () => settledScrubs.sealed(),
+        categories,
         ...(reconciliation === undefined
           ? {}
           : {

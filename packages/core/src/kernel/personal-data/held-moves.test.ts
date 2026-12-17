@@ -1,35 +1,71 @@
 import { describe, expect, it } from "vitest";
 import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
+import { parseRetention } from "../../contracts/duration.ts";
 import { memory } from "../../memory/index.ts";
+import type { PersonalDataModule } from "../../modules/personal-data.ts";
+import { buildPersonalCategories } from "./categories.ts";
 import { createDisposableKey, seal } from "./crypto.ts";
 import { readDeclarationLedger } from "./declaration-ledger.ts";
 import { addHeld, createHoldingOpen } from "./held-moves.ts";
 
 const AT = "2026-03-01T00:00:00.000Z";
 
-const declared = (categories: readonly string[]): AcceptedDeclaration => ({
-  categories: {},
-  fields: { "event:customer.Ordered:address": { categories, acceptedAt: AT } },
+const FIELD = "event:customer.Ordered:address";
+const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
+
+// The address is marked in contact, kept 30 days, and the database accepted invoices, kept 6 years
+// by law, and the address in `categories`.
+const declared = (categories: readonly string[] | null): AcceptedDeclaration => ({
+  categories: {
+    invoices: {
+      retention: parseRetention("6y"),
+      survivesRequest: true,
+      survivesObjection: true,
+      survivesTenant: false,
+      acceptedAt: AT,
+    },
+  },
+  ...(categories === null ? {} : { fields: { [FIELD]: { categories, acceptedAt: AT } } }),
+});
+
+const marking = buildPersonalCategories({
+  module: {
+    automatedDecisions: {},
+    categories: {
+      invoices: { basis: "legal-obligation", retention: "6y", ...said },
+      contact: { basis: "consent", retention: "30d", ...said },
+    },
+  } as unknown as PersonalDataModule,
+  retention: null,
+  fields: new Map([[FIELD, { name: "customer.Ordered.address", category: "contact" }]]),
 });
 
 describe("opening what a reseal moves while its move waits", () => {
-  const holding = async (categories: readonly string[]) => {
+  const holding = async (categories: readonly string[] | null) => {
     const key = await createDisposableKey();
     const sealed = await seal({ key, person: "c-1", category: "invoices", value: "1 Main St" });
     const open = createHoldingOpen({
       transaction: {
         acceptedDeclaration: { get: async () => declared(categories), put: async () => {} },
       },
+      categories: marking,
       open: async () => ({ value: "1 Main St" }),
     });
     return { open, sealed };
   };
 
-  it("leaves where it is a value whose move the database has yet to accept", async () => {
-    const { open, sealed } = await holding(["invoices", "contact"]);
-    expect(await open.open(sealed, "contact")).toBeNull();
-    expect(open.held()).toBe(true);
-  });
+  it.each([
+    ["the database has its field in both", ["invoices", "contact"]],
+    ["earlier code took its field back to where it was", ["invoices"]],
+    ["the database knows nothing of its field yet", null],
+  ] as const)(
+    "leaves where it is a value moved to a category that keeps less while %s",
+    async (_while, categories) => {
+      const { open, sealed } = await holding(categories);
+      expect(await open.open(sealed, "contact")).toBeNull();
+      expect(open.held()).toBe(true);
+    },
+  );
 
   it.each([
     ["the move is accepted", ["contact"], "contact"],

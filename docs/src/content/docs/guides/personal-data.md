@@ -494,7 +494,15 @@ declared to keep less than the database accepted; nothing is destroyed for it un
   new category at once.
 - **The same holds for any move**: into or out of the default category, out of a [retired
   one](#retiring-a-category), or to a category that replaces one retired with it. An instance of the
-  earlier code still running keeps writing the field where its code marks it.
+  earlier code still running keeps writing the field where its code marks it, and one that starts
+  again takes nothing back of what waits.
+- **A field renamed in the same deploy waits too.** A field an event, a command or a process state
+  gains while it loses one the database accepted is taken to hold what that one held, as an
+  [upcast](/guides/changing-events/) may have renamed it: its move waits, and is listed under its new
+  name.
+- **A read model's column does not move with the field.** It is sealed in the category the read
+  model marks it in, which a forgetting goes by while the move waits, and a rebuild projects it again
+  from the event.
 
 A category a deploy adds is one the previous code does not know while the deploy rolls across
 instances, so it cannot tell whether the new code keeps a key given in it. The store records every

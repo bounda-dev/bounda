@@ -1,5 +1,7 @@
 import type { StorageTransaction } from "../../adapter/adapter.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { waitingMovesOf } from "./accepted-declaration.ts";
+import type { PersonalCategories } from "./categories.ts";
 import { categoryOf, isSealed } from "./crypto.ts";
 import { latestOf } from "./declaration-ledger.ts";
 import type { OpenSealedFunction } from "./resealing.ts";
@@ -30,6 +32,8 @@ export interface HoldingOpen {
 
 export interface HoldingOpenArgs {
   readonly transaction: Pick<StorageTransaction, "acceptedDeclaration">;
+  // `null` holds nothing, as for a store no app runs on.
+  readonly categories: PersonalCategories | null;
   readonly open: OpenSealedFunction;
 }
 
@@ -37,37 +41,33 @@ export interface CreateHoldingOpenFunction {
   (args: HoldingOpenArgs): HoldingOpen;
 }
 
-// Each pair of categories some field's values may be in, as the database accepted it: read once a
-// transaction, whose reseals of one person all ask.
-const pairsIn = new WeakMap<object, Promise<ReadonlySet<string>>>();
+// The moves that wait, read once a transaction, whose reseals of one person all ask.
+const waitingIn = new WeakMap<object, Promise<ReadonlySet<string>>>();
 
-const pairsOf = (
+const waitingOf = (
   transaction: Pick<StorageTransaction, "acceptedDeclaration">,
+  categories: PersonalCategories | null,
 ): Promise<ReadonlySet<string>> => {
-  const known = pairsIn.get(transaction);
+  if (categories === null) return Promise.resolve(new Set());
+  const known = waitingIn.get(transaction);
   if (known !== undefined) return known;
   const read = transaction.acceptedDeclaration
     .get()
-    .then(
-      (declaration) =>
-        new Set(
-          Object.values(declaration?.fields ?? {}).flatMap(({ categories }) =>
-            categories.flatMap((one) => categories.map((other) => JSON.stringify([one, other]))),
-          ),
-        ),
-    );
-  pairsIn.set(transaction, read);
+    .then((declaration) => waitingMovesOf(declaration, categories));
+  waitingIn.set(transaction, read);
   return read;
 };
 
-export const createHoldingOpen: CreateHoldingOpenFunction = ({ transaction, open }) => {
+export const createHoldingOpen: CreateHoldingOpenFunction = ({ transaction, categories, open }) => {
   let held = false;
   return {
     open: async (sealed, into) => {
       const opened = await open(sealed);
       const from = categoryOf(sealed);
       if (opened === null || into === undefined || from === into) return opened;
-      if (!(await pairsOf(transaction)).has(JSON.stringify([from, into]))) return opened;
+      if (!(await waitingOf(transaction, categories)).has(JSON.stringify([from, into]))) {
+        return opened;
+      }
       held = true;
       return null;
     },
@@ -78,6 +78,7 @@ export const createHoldingOpen: CreateHoldingOpenFunction = ({ transaction, open
 export interface HoldsRewriteFunction {
   (
     transaction: Pick<StorageTransaction, "acceptedDeclaration">,
+    categories: PersonalCategories | null,
     stored: unknown,
     into: readonly string[],
   ): Promise<boolean>;
@@ -86,9 +87,9 @@ export interface HoldsRewriteFunction {
 // Whether a payload stored in an older shape holds a value that rewriting it in its current one,
 // sealing in `into`, would move where the database has yet to accept: its fields may have been
 // renamed since, so any value of it counts.
-export const holdsRewrite: HoldsRewriteFunction = async (transaction, stored, into) => {
+export const holdsRewrite: HoldsRewriteFunction = async (transaction, categories, stored, into) => {
   if (!isRecord(stored)) return false;
-  const pairs = await pairsOf(transaction);
+  const pairs = await waitingOf(transaction, categories);
   return Object.values(stored).some(
     (value) =>
       isSealed(value) &&

@@ -278,6 +278,47 @@ const changeOf = (
       };
 };
 
+export interface WaitingMovesOfFunction {
+  (declaration: AcceptedDeclaration | null, categories: PersonalCategories): ReadonlySet<string>;
+}
+
+// Each move of a value, `[from, into]` as JSON, that waits for an operator: to a category that keeps
+// less than one some field the code marks in it may have values in, as long as the database has not
+// accepted that field in it alone. A field it knows nothing of yet may have values anywhere.
+export const waitingMovesOf: WaitingMovesOfFunction = (declaration, categories) => {
+  const waiting = new Set<string>();
+  for (const [id, { category: into }] of categories.fields) {
+    const field = acceptedFieldOf(declaration, id);
+    const category = categories.of(into);
+    if (solelyIn(field, into) || category === undefined) continue;
+    for (const from of field?.categories ?? Object.keys(declaration?.categories ?? {})) {
+      if (from !== into && changeOf(category, acceptedOf(declaration, from)) !== null) {
+        waiting.add(JSON.stringify([from, into]));
+      }
+    }
+  }
+  return waiting;
+};
+
+// Where the database accepted the values of a field it knows nothing of: in those of the fields of
+// the same event, command or process the code no longer marks, which an upcast may have renamed it
+// from.
+const inheritedOf = (
+  declaration: AcceptedDeclaration | null,
+  categories: PersonalCategories,
+  id: string,
+): AcceptedField | undefined => {
+  const owner = id.slice(0, id.lastIndexOf(":") + 1);
+  const left = Object.entries(declaration?.fields ?? {}).filter(
+    ([other]) => other.startsWith(owner) && !categories.fields.has(other),
+  );
+  if (left.length === 0) return undefined;
+  return {
+    categories: [...new Set(left.flatMap(([, { categories: held }]) => held))],
+    acceptedAt: left[0]?.[1].acceptedAt as string,
+  };
+};
+
 const sameRule = (one: CategoryRule, other: CategoryRule): boolean =>
   one.survivesRequest === other.survivesRequest &&
   one.survivesObjection === other.survivesObjection &&
@@ -522,7 +563,10 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         const ruleIn = (name: string): AcceptedCategory | undefined =>
           replaced.get(name) ?? acceptedOf(accepted, name);
         for (const [id, { category: own }] of fields) {
-          const known = replacedFields.get(id) ?? acceptedFieldOf(accepted, id);
+          const known =
+            replacedFields.get(id) ??
+            acceptedFieldOf(accepted, id) ??
+            inheritedOf(accepted, categories, id);
           const category = categories.of(own);
           const others = (known?.categories ?? []).filter(
             (name) =>

@@ -26,6 +26,7 @@ import { recordSealedForGood } from "../read-model/settled-scrubs.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { openAnswer } from "./answers.ts";
 import type { AtRestSealer } from "./at-rest.ts";
+import type { PersonalCategories } from "./categories.ts";
 import {
   type CommandRewrite,
   type CommandRewritePlan,
@@ -181,6 +182,8 @@ export interface CreateResealBatchesArgs {
   readonly recordsActivity: boolean;
   // Told once a transaction that sealed values for good committed.
   readonly sealedForGood?: () => void;
+  // What the code declares, which tells the moves that wait for an operator; none without.
+  readonly categories?: PersonalCategories;
 }
 
 export interface CreateResealBatchesFunction {
@@ -329,6 +332,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   logger,
   recordsActivity,
   sealedForGood,
+  categories = null,
 }) => {
   // The answers found sealed under these marks, by key and expiry, which a record put again
   // after it expired changes: each is opened once, and forgotten once it expires.
@@ -358,6 +362,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       holding.held() ||
       holdsRewrite(
         transaction,
+        categories,
         held,
         marks.fields.map((field) => fieldCategory(marks, field)),
       )
@@ -479,6 +484,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       for (const { event, plan } of items) {
         const holding = createHoldingOpen({
           transaction,
+          categories,
           open: keys.open,
         });
         const hold = async (): Promise<void> => {
@@ -643,6 +649,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       for (const { entry, plan } of items) {
         const holding = createHoldingOpen({
           transaction,
+          categories,
           open: keys.open,
         });
         const opened = await plan.opened(holding.open);
@@ -673,6 +680,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         if (
           await holdsRewrite(
             transaction,
+            categories,
             entry.command.payload,
             plan.sealing.map(({ category }) => category),
           )
@@ -864,6 +872,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       rewrite !== null &&
       !(await holdsRewrite(
         transaction,
+        categories,
         letter.payload,
         rewrite.sealing.map(({ category }) => category),
       ));
@@ -880,6 +889,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     if (payloadAsRead && payload !== null) {
       const holding = createHoldingOpen({
         transaction,
+        categories,
         open: keys.open,
       });
       const opened = await payload.opened(holding.open);

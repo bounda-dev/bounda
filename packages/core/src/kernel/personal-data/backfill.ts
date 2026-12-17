@@ -17,6 +17,7 @@ import { createLease, LEASE_MS, type Lease } from "../shared/lease.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
 import type { AtRestSealer } from "./at-rest.ts";
+import type { PersonalCategories } from "./categories.ts";
 import { latestOf } from "./declaration-ledger.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { addHeld, type HeldMoves } from "./held-moves.ts";
@@ -178,6 +179,7 @@ export interface CreatePersonalDataBackfillArgs {
   // Told once a transaction sealed values for good, which the read models that projected them in
   // the clear are rebuilt for: this instance's reads of them wait for it at once.
   readonly sealedForGood?: () => void;
+  readonly categories?: PersonalCategories;
 }
 
 export interface CreatePersonalDataBackfillFunction {
@@ -302,6 +304,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   tracer,
   settle,
   sealedForGood,
+  categories,
 }) => {
   const { checkpointStore } = storage;
   const rows = rowsOf(marks);
@@ -347,6 +350,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     logger,
     recordsActivity,
     ...(sealedForGood === undefined ? {} : { sealedForGood }),
+    ...(categories === undefined ? {} : { categories }),
   });
 
   // Pages by offset, renewing the lease before each page and stopping, `null`, once another
