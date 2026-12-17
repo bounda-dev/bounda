@@ -4,6 +4,7 @@ import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
 import type { RetentionInput } from "../../contracts/duration.ts";
+import { ValidationError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
 import type { PersonalDataForgottenPayload } from "../../modules/bounda-events.ts";
@@ -36,7 +37,9 @@ const categoriesOf = (retired: boolean) => ({
 // The category the address is marked in, `undefined` for the default one.
 type Address = "invoices" | "contact" | undefined;
 
-const registryOf = (address: Address, retired: boolean): Registry =>
+// The address of a reminder, which always fails, is stored as given in version 1 and trimmed by
+// an upcast in version 2.
+const registryOf = (address: Address, retired: boolean, remind: 1 | 2): Registry =>
   stamped({
     personalData: { automatedDecisions: {}, categories: categoriesOf(retired) },
     aggregates: {
@@ -65,6 +68,33 @@ const registryOf = (address: Address, retired: boolean): Registry =>
               ],
             },
           },
+          remind: {
+            module: {
+              payload: ({ z, notPersonal, personal }: CommandPayloadArgs) =>
+                z.object({
+                  customerId: notPersonal(z.string()),
+                  address:
+                    address === undefined
+                      ? personal(z.string())
+                      : personal(z.string(), { category: address as never }),
+                }),
+              handler: () => {
+                throw new ValidationError("nobody is home", []);
+              },
+            },
+            ...(remind === 2
+              ? {
+                  upcasts: {
+                    upcasts: [
+                      (payload: { customerId: string; address: unknown }) => ({
+                        ...payload,
+                        address: `${payload.address}`.trim(),
+                      }),
+                    ],
+                  },
+                }
+              : {}),
+          },
         },
         policies: {},
         processes: {},
@@ -86,17 +116,19 @@ interface Deploy {
   readonly retention?: RetentionInput;
   // Whether `invoices` is retired.
   readonly retired?: boolean;
+  // The version of the reminder.
+  readonly remind?: 1 | 2;
 }
 
 const started = async (
   adapter: Adapter,
-  { address: marked, retention, retired = false }: Deploy,
+  { address: marked, retention, retired = false, remind: version = 1 }: Deploy,
   clock: FixedClock = createFixedClock(START),
   store: Adapter = ledgerFor(adapter),
 ) => {
   starts += 1;
   const app = await createApp({
-    registry: registryOf(marked, retired),
+    registry: registryOf(marked, retired, version),
     config: {
       storage: adapter,
       runtime: {
@@ -135,7 +167,33 @@ const started = async (
     (await app.events.read({ limit: 1000 }))
       .filter((event) => event.type === "PersonalDataForgotten")
       .map((event) => event.payload as PersonalDataForgottenPayload);
-  return { app, clock, order, pass, address, forgotten };
+  const remind = async (delay: string): Promise<void> => {
+    await (
+      app.commands as unknown as Record<
+        string,
+        (payload: object, options: object) => Promise<unknown>
+      >
+    ).remind?.({ customerId: "c-1", address: " 1 Main St " }, { delay });
+  };
+  // The reminder's address as stored, scheduled or dead lettered: the category it is sealed in,
+  // `null` once no key opens it, and the version of its shape.
+  const reminded = async () => {
+    const storage = await adapter.createStorage();
+    const [scheduled] = await storage.scheduler.list();
+    const [letter] = await storage.deadLetterStore.list();
+    const stored = scheduled ?? letter;
+    if (stored === undefined) return null;
+    const payload = (scheduled === undefined ? letter?.payload : scheduled.command.payload) as {
+      readonly address: Sealed;
+    };
+    const { $personal: sealed } = payload.address;
+    const keys = await storage.personalKeys.list(sealed.person);
+    return {
+      category: keys.some(({ key }) => key.fingerprint === sealed.key) ? sealed.category : null,
+      schemaVersion: stored.schemaVersion ?? 1,
+    };
+  };
+  return { app, clock, order, pass, address, forgotten, remind, reminded };
 };
 
 // The categories the database accepted the address's values in.
@@ -171,7 +229,10 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     expect(await app.personalDataChanges()).toEqual([
       expect.objectContaining({
         category: "contact",
-        moved: { from: "invoices", fields: ["customer.Ordered.address"] },
+        moved: {
+          from: "invoices",
+          fields: ["customer.Ordered.address", "customer.Remind.address"],
+        },
         retention: { accepted: "6y", declared: "30d" },
         erasedBy: ["requested", "objection", "tenant"],
       }),
@@ -497,6 +558,31 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     await pass(1);
     expect(await sealed()).toEqual([false, true]);
   });
+
+  it.each([
+    ["scheduled, stored in an older shape", 2, "90d", 0],
+    ["dead lettered, stored in an older shape", 2, "1d", 2],
+    ["dead lettered", 1, "1d", 2],
+  ] as const)(
+    "keeps a reminder's moved address where it was until the move is accepted, %s",
+    async (_shape, remind, delay, ran) => {
+      const adapter = adapterOf();
+      const before = await started(adapter, { address: "invoices" });
+      await before.order("c-1");
+      await before.remind(delay);
+      await before.pass(ran);
+      await before.app.stop();
+      before.clock.set(new Date(before.clock.now().getTime() + DAY));
+      const after = await started(adapter, { address: "contact", remind }, before.clock);
+      await after.app.runUntilIdle();
+      await after.pass(31);
+      expect(await after.reminded()).toEqual({ category: "invoices", schemaVersion: 1 });
+
+      await after.app.acceptPersonalDataChanges();
+      await after.pass(1);
+      expect((await after.reminded())?.category).not.toBe("invoices");
+    },
+  );
 
   it("moves what it left where it was once an instance of the same code accepts the move", async () => {
     const adapter = adapterOf();

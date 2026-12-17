@@ -1,5 +1,6 @@
 import type { StorageTransaction } from "../../adapter/adapter.ts";
-import { categoryOf } from "./crypto.ts";
+import { isRecord } from "../shared/merge-fields.ts";
+import { categoryOf, isSealed } from "./crypto.ts";
 import { latestOf } from "./declaration-ledger.ts";
 import type { OpenSealedFunction } from "./resealing.ts";
 
@@ -72,6 +73,31 @@ export const createHoldingOpen: CreateHoldingOpenFunction = ({ transaction, open
     },
     held: () => held,
   };
+};
+
+export interface HoldsRewriteFunction {
+  (
+    transaction: Pick<StorageTransaction, "acceptedDeclaration">,
+    stored: unknown,
+    into: readonly string[],
+  ): Promise<boolean>;
+}
+
+// Whether a payload stored in an older shape holds a value that rewriting it in its current one,
+// sealing in `into`, would move where the database has yet to accept: its fields may have been
+// renamed since, so any value of it counts.
+export const holdsRewrite: HoldsRewriteFunction = async (transaction, stored, into) => {
+  if (!isRecord(stored)) return false;
+  const pairs = await pairsOf(transaction);
+  return Object.values(stored).some(
+    (value) =>
+      isSealed(value) &&
+      into.some(
+        (category) =>
+          category !== categoryOf(value) &&
+          pairs.has(JSON.stringify([categoryOf(value), category])),
+      ),
+  );
 };
 
 export interface HeldAtFunction {

@@ -44,6 +44,7 @@ import {
   type HeldMoves,
   type HoldingOpen,
   heldAt,
+  holdsRewrite,
 } from "./held-moves.ts";
 import { fieldCategory } from "./marks.ts";
 import { personOfEvent } from "./persons.ts";
@@ -336,7 +337,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
 
   // Whether the event, as stored, holds a value its marks of today move to another category whose
   // move waits, as `holding` tells it.
-  const holdsMoveIn = async (event: StoredEvent, holding: HoldingOpen): Promise<boolean> => {
+  const holdsMoveIn = async (
+    event: StoredEvent,
+    holding: HoldingOpen,
+    transaction: Pick<StorageTransaction, "acceptedDeclaration">,
+  ): Promise<boolean> => {
     const process = processOfStream(event.aggregateType);
     const marks =
       process === null
@@ -349,7 +354,14 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       const value = held[field];
       if (isSealed(value)) await holding.open(value, fieldCategory(marks, field));
     }
-    return holding.held();
+    return (
+      holding.held() ||
+      holdsRewrite(
+        transaction,
+        held,
+        marks.fields.map((field) => fieldCategory(marks, field)),
+      )
+    );
   };
 
   // Each person's records go in a transaction of their own, with every key they hold unwrapped
@@ -473,7 +485,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           held = addHeld(held, { position: event.position, at: await heldAt(transaction) });
         };
         // Rewritten in its current shape, an event is sealed anew whole.
-        if (plan.schemaVersion !== undefined && (await holdsMoveIn(event, holding))) {
+        if (plan.schemaVersion !== undefined && (await holdsMoveIn(event, holding, transaction))) {
           await hold();
           continue;
         }
@@ -655,7 +667,20 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     });
     const rewrote = await perPerson(rewrites, async (items, transaction, keys) => {
       let discarded = 0;
+      let resealed = 0;
+      let held: HeldMoves | null = null;
       for (const { entry, rewrite: plan } of items) {
+        if (
+          await holdsRewrite(
+            transaction,
+            entry.command.payload,
+            plan.sealing.map(({ category }) => category),
+          )
+        ) {
+          held = addHeld(held, { position: STORES_ONLY, at: await heldAt(transaction) });
+          continue;
+        }
+        resealed += 1;
         const written = await rewriteCommand(plan, (person, category) =>
           keys.payload(person, category, entry.scheduledAt ?? null),
         );
@@ -668,7 +693,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           schemaVersion: { from: entry.schemaVersion, to: plan.schemaVersion },
         });
       }
-      return { ...NOTHING_SEALED, resealed: items.length, discarded };
+      return { ...NOTHING_SEALED, resealed, discarded, held };
     });
     return addSealed(
       addSealed(sealed, { ...rewrote, left: rewrote.left + left }),
@@ -821,7 +846,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     transaction: StorageTransaction,
     keys: ResealKeys,
     onHeld: (held: HeldMoves) => void,
-  ): Promise<boolean | null> => {
+  ): Promise<boolean | null | "held"> => {
     // The plan read the letter before this transaction: what was written since, a text a redaction
     // sealed for good, is kept as it is now, never written over with what was read.
     const now = await transaction.deadLetterStore.get(letter.id);
@@ -831,7 +856,20 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     if (!payloadAsRead && !textAsRead) return null;
     let { person, errorMessage, errorStack, payload: stored, persons } = now;
     let discarded = false;
-    if (payloadAsRead && rewrite !== null) {
+    // Whether it writes anything but what a move that waits leaves as it is.
+    let changed = false;
+    let held = false;
+    const rewriting =
+      payloadAsRead &&
+      rewrite !== null &&
+      !(await holdsRewrite(
+        transaction,
+        letter.payload,
+        rewrite.sealing.map(({ category }) => category),
+      ));
+    if (payloadAsRead && rewrite !== null && !rewriting) held = true;
+    if (rewriting) {
+      changed = true;
       const written = await rewriteCommand(rewrite, (of, category) =>
         keys.payload(of, category, letter.firstFailedAt),
       );
@@ -845,8 +883,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         open: keys.open,
       });
       const opened = await payload.opened(holding.open);
-      if (holding.held()) onHeld({ position: STORES_ONLY, at: await heldAt(transaction) });
+      held ||= holding.held();
       if (opened !== null) {
+        changed = true;
         const chosen = await chosenFor(opened.categories, (category) =>
           keys.payload(payload.person, category, letter.firstFailedAt),
         );
@@ -856,7 +895,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         persons = personsAfter(persons, payload.person, sealed, opened.movedFrom);
       }
     }
+    if (held) onHeld({ position: STORES_ONLY, at: await heldAt(transaction) });
     if (textAsRead && text) {
+      changed = true;
       const { keys: under, discarded: thrownAway } = await keys.errorText(
         named,
         letter.lastFailedAt,
@@ -868,6 +909,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       if (errorStack !== undefined) errorStack = await sealUnderAll(under, named, errorStack);
     }
     const sealedForState = textAsRead ? statePerson : null;
+    if (held && !changed && sealedForState === null) return "held";
     if (sealedForState !== null) {
       const { keys: under, discarded: thrownAway } = await keys.errorText(
         sealedForState,
@@ -888,7 +930,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       ...(errorStack === undefined ? {} : { errorStack }),
       ...(stored === undefined ? {} : { payload: stored }),
       ...(persons === undefined ? {} : { persons }),
-      ...(payloadAsRead && rewrite !== null ? { schemaVersion: rewrite.schemaVersion } : {}),
+      ...(rewriting ? { schemaVersion: rewrite.schemaVersion } : {}),
     });
     return discarded;
   };
@@ -936,17 +978,19 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const sealed = await perPerson(owned, async (items, transaction, keys) => {
       let discarded = 0;
       let unwritten = 0;
+      let kept = 0;
       let held: HeldMoves | null = null;
       for (const plan of items) {
         const written = await resealLetter(plan, transaction, keys, (more) => {
           held = addHeld(held, more);
         });
         if (written === null) unwritten += 1;
+        else if (written === "held") kept += 1;
         else if (written) discarded += 1;
       }
       return {
         ...NOTHING_SEALED,
-        resealed: items.length - unwritten,
+        resealed: items.length - unwritten - kept,
         discarded,
         left: unwritten,
         held,
