@@ -55,6 +55,7 @@ cases:
         failure_scenario: "Delivery A claims event E on a started instance and is running E's handler; meanwhile the instance fails (a deadline's or another event's give-up). Delivery B of E on another worker loads the failed instance and parks E without looking at A's pending claim; retrying the failure's dead letter then drains E and runs its handler while A is still running it."
     source: "fixed in #481"
   - name: pr-127
+    split: test
     base: 29a89ea0eca57cbaba6b9c408ff05b6969e23bf5
     head: 0f7fdb6c336b302b14b2ed6a156fa072053bc5ef
     expected_findings:
@@ -65,6 +66,7 @@ cases:
         failure_scenario: "T2 snapshots and flushes its writes, then awaits. T1 then flushes and commits its inbox completion or scheduled command. When T2's appendAll fails on a stale version, T2 restores its earlier snapshot and T1's committed ledger and scheduler writes vanish, though T1's events were appended."
     source: "fixed in #144"
   - name: pr-128
+    split: test
     base: 0f7fdb6c336b302b14b2ed6a156fa072053bc5ef
     head: ba8539dfc4bfacfd13b85d215c29c0f4f7b3a3b9
     expected_findings:
@@ -90,6 +92,7 @@ cases:
         failure_scenario: "The instance is failed when handleEvent loads it, so the event skips `handle` (the claimed path); a dead-letter retry commits ProcessResumed before the step's unit loads the instance; step sees status 'started', the event unhandled, and runs the handler with attempt 1 and no claim, while another delivery that took the claim runs the same handler at the same time."
     source: "fixed in #471, #477"
   - name: pr-147
+    split: test
     base: f157238971c16e76ffbcde8eba42636521f2c35f
     head: 7282de63001e1512955bf1b3f24a39f283d2d793
     expected_findings:
@@ -165,6 +168,7 @@ cases:
         failure_scenario: "unrestrict(person, { grounds }) with no categories lifts a restriction of category 'invoices': the event has categories: null and lifts: [{ category: 'invoices' }]. Appending it records no category, and when the forget ledger commits that lift again on a restored copy, categoriesOfEntry returns [] so nothing is recorded and the start does not wait for code that declares 'invoices'."
     source: "fixed in #429"
   - name: pr-418
+    split: test
     base: b58f5256290e2cc8f974849965f124c7bb2a82d9
     head: 2bb73163c413843b37c93606c195d8296f16b4ce
     expected_findings:
@@ -175,6 +179,7 @@ cases:
         failure_scenario: "On a restored copy, the ledger in force holds a restriction asked (commit never read) and another store that fails to answer in this pass (or a lift left waiting) holds the person's lift announcement that the restriction had called off; the pass commits the restriction anyway, the lift is committed in a later pass after it, is not called off, and when due lifts the person's earlier restriction although the live database kept them restricted."
     source: "fixed in #443"
   - name: pr-421
+    split: test
     base: 6d3859528d9c117bc18d3d3bab111462ef1c728e
     head: b1fd97d9b20c0b9da94f27f0f5a09e954f3d18a0
     expected_findings:
@@ -208,10 +213,12 @@ cases:
     head: 65985a301be2b9e738c05149dbe7618e4536f5d9
     expected_findings: []
   - name: pr-150
+    split: test
     base: d5223671137dbf3ce4f49c29bfec4058864d7cae
     head: b25962545049b962fabecfe75a342f0bafd71966
     expected_findings: []
   - name: pr-176
+    split: test
     base: f0a6b0a7100ddb3fe645499eeef14772dd29f672
     head: 6819eae9fb9f2f4788e93dbaab1f6024e6e053e6
     expected_findings: []
@@ -220,10 +227,12 @@ cases:
     head: dc1bff1bc7325ceac479d0681fb780abe396f295
     expected_findings: []
   - name: pr-278
+    split: test
     base: 832b57f251c93eaf09e62e59b219041a3cc15939
     head: 1eec5c5158483f731db826e49bb8ca7a7bbb63bc
     expected_findings: []
   - name: pr-305
+    split: test
     base: ad7a558ea4c426291e5e4d056cdd6e66c95b239e
     head: e0cd8425bf3e3b549bf8fb3e57a33d1dbd973772
     expected_findings: []
@@ -236,10 +245,12 @@ cases:
     head: c17bc17694aee5321a1ff1e3b61b17f229c693b7
     expected_findings: []
   - name: pr-401
+    split: test
     base: 06beae218ce8b97646d4c429a8738bf62976a496
     head: 85215c40fcf418bfdcdb143823ab2a6598bcc08e
     expected_findings: []
   - name: pr-301
+    split: test
     base: 5f03bd5e39234b2f237a70cdf23f62c4ef7ee969
     head: 06bf84ba4833297f490c2cb0fb568390948e08eb
     expected_findings: []
@@ -269,6 +280,7 @@ cases:
     expected_findings: []
 
   - name: pr-87
+    split: test
     base: f9c89432dfa74750de5d463705cde2ef4ef5bda6
     head: 2083e683267573b8a4f2efea7c0908f3866f87b4
     expected_findings:
@@ -279,6 +291,7 @@ cases:
         failure_scenario: "Release A pauses a rebuild of orderSummary at position 500 (rebuild:orderSummary:<A's fingerprint> = 500, rows in bounda_order_summary__rebuild). Release B runs `bounda rebuild orderSummary`: the open drops bounda_order_summary__rebuild and creates it empty, then the process is killed before the loop removes A's progress. Rolled back to A, the next rebuild resumes at 500 on the empty shadow and swaps in a table without the rows of events 1 to 500."
     source: "fixed in #483"
   - name: pr-212
+    split: test
     base: 5c4c3570a5e10f2218453fb14eada5824c87e550
     head: 85b68d2170d8d4db6bf5656d259b591185eb672f
     expected_findings:
@@ -299,6 +312,7 @@ cases:
         failure_scenario: "A policy on CustomerRegistered for c-1 reads ana@example.com under key K1 and its mailer throws 'mailer refuses ana@example.com'. While it runs, app.forget('c-1') destroys K1 and registerCustomer({ customerId: 'c-1', email: 'ana@again.example' }) creates K2. The letter is sealed under K2 and app.deadLetters.list() shows 'mailer refuses ana@example.com' for a forgotten person."
     source: "fixed in #244"
   - name: pr-318
+    split: test
     base: cb984e47b647e3896a251ff1448509699e083be1
     head: a23c237f15671ba627e1082de34afb92e7276f80
     expected_findings:
@@ -319,6 +333,7 @@ cases:
         failure_scenario: "keepFor 30d. On Dec 1 10:00 the database's reconciliation reads Ana's forgetting, so forget-ledger:applied is Dec 1 10:00. The ledger then takes, late, Cy's forgetting timed Nov 30 10:00 (a write given up for the timeout), which the database lacks. The app is stopped. On Jan 5, `bounda forget-ledger prune` reads by time from Dec 1 09:45 and never looks at Cy's entry. It finds nothing unapplied and removes everything before Dec 6, Cy's entry included. The next start reads by landing past its cursor, finds nothing, and Cy's data stays."
     source: "fixed in #367"
   - name: pr-19
+    split: test
     base: d50496fa9e6c5fb9769882d13310e70099920c6e
     head: 2e38e522640ce4fc042727bd4dbb956613c0dea7
     expected_findings:
@@ -373,10 +388,12 @@ cases:
     head: b8f00588822cf2790071d04134e2add74bfa36f6
     expected_findings: []
   - name: pr-152
+    split: test
     base: efcd4fb405e6f7c1b1af1838eb8b6f14bb0bf3c5
     head: fc92bad1b3025625760629fcb78e9029b035bb1a
     expected_findings: []
   - name: pr-88
+    split: test
     base: 5d8106639732d8bc43e9282b0a17a4b197c999ba
     head: 5d6fd80c1ec9472adede204067b943a4fe73f3cf
     expected_findings: []
