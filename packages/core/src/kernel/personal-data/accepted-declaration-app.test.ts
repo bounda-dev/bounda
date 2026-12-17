@@ -284,6 +284,85 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
     expect(await heldBy(adapter)).toContain("orders");
   });
 
+  // A database whose copy, from while 30d was accepted, lacks the 6y accepted since, and which,
+  // while `locked`, takes no declaration.
+  const lockable = async () => {
+    const adapter = adapterOf();
+    const shorter: Deploy = { orders: { ...BY_CONTRACT.orders, retention: "30d" } };
+    const first = await started(adapter, shorter);
+    await first.order("c-1");
+    const storage = await adapter.createStorage();
+    const copy = (await storage.acceptedDeclaration.get()) as AcceptedDeclaration;
+    const longer = await started(adapter, BY_CONTRACT, first.clock);
+    for (const { app } of [first, longer]) await app.stop();
+    const lock = { locked: false };
+    const locking: Adapter = {
+      ...adapter,
+      createStorage: async (...args) => {
+        const opened = await adapter.createStorage(...args);
+        return {
+          ...opened,
+          transact: (work) =>
+            opened.transact((transaction) =>
+              work({
+                ...transaction,
+                acceptedDeclaration: {
+                  ...transaction.acceptedDeclaration,
+                  put: (declaration) =>
+                    lock.locked
+                      ? Promise.reject(new Error("the database is locked"))
+                      : transaction.acceptedDeclaration.put(declaration),
+                },
+              }),
+            ),
+        };
+      },
+    };
+    const restore = () =>
+      adapter
+        .createStorage()
+        .then((opened) =>
+          opened.transact((transaction) => transaction.acceptedDeclaration.put(copy)),
+        );
+    const start = () => started(locking, shorter, first.clock, ledgerFor(adapter));
+    return { adapter, lock, restore, start };
+  };
+
+  it("destroys nothing after a restore under a running app until the database takes what was accepted since", async () => {
+    const { adapter, lock, restore, start } = await lockable();
+    const { app, pass } = await start();
+    expect(await app.personalDataChanges()).toHaveLength(1);
+    await restore();
+    lock.locked = true;
+    await app.restored();
+    await pass(31);
+    expect(await heldBy(adapter)).toContain("orders");
+    await expect(app.forget("c-1")).rejects.toThrow("the database is locked");
+
+    lock.locked = false;
+    await pass(1);
+    expect(await app.personalDataChanges()).toHaveLength(1);
+    expect(await heldBy(adapter)).toContain("orders");
+  });
+
+  it("destroys nothing once a tenant frozen at the start thaws until the database takes what was accepted", async () => {
+    const { adapter, lock, restore, start } = await lockable();
+    await restore();
+    const { fence } = await adapter.createStorage();
+    await fence.set({ state: "frozen", tenant: "default", since: START.toISOString() });
+    const { app, pass } = await start();
+    lock.locked = true;
+    await app.unfreezeTenant(app.tenant).catch(() => undefined);
+    await pass(31);
+    expect(await heldBy(adapter)).toContain("orders");
+    await expect(app.forget("c-1")).rejects.toThrow("the database is locked");
+
+    lock.locked = false;
+    await pass(1);
+    expect(await app.personalDataChanges()).toHaveLength(1);
+    expect(await heldBy(adapter)).toContain("orders");
+  });
+
   it("waits again once the earlier code stores data of a category everyone was forgotten in", async () => {
     const adapter = adapterOf();
     const earlier = await started(adapter, BY_CONTRACT);

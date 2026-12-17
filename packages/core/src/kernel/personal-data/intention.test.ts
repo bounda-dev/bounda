@@ -415,7 +415,7 @@ describe("the intentions of forgetting", () => {
         scope: WHOLE,
         keys: storage.personalKeys,
       }),
-    ).rejects.toMatchObject({ code: "FORGET_LEDGER_UNAVAILABLE", cause: down });
+    ).rejects.toBe(down);
     expect(appended).toEqual([]);
   });
 

@@ -434,8 +434,8 @@ await app.as("ops-ana").acceptPersonalDataChanges();
 - **A restore does not bring an earlier one back.** The forget ledger keeps every declaration
   accepted, by you or by a start, so a copy of the database takes the last one as it starts: what you
   accepted is not asked again, and what earlier code widened since waits again. While that cannot be
-  read of the ledger, nothing is destroyed: an app does not start, and one that runs rejects a
-  `forget` and leaves the retention for later. What you accept is
+  read of the ledger, or the database cannot take it, nothing is destroyed: an app does not start,
+  and one that runs rejects a `forget` and leaves the retention for later. What you accept is
   recorded there first: when the ledger does not take it, the call rejects with
   [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) and nothing is accepted. Without a ledger,
   [what the copy accepted](/reference/limitations/) is in force.

@@ -125,6 +125,9 @@ dead letter with `errorType: "retriable_exhausted"`.
   could not be read for what it [commits first](/guides/personal-data/#restrictions-and-restores):
   nothing was changed, and `refusal` is `null`. The worker's lift of an announcement come due meets
   it the same way and waits, spending none of its attempts, until every store answers.
+  Thrown too by `forget` and `forgetTenant` while the ledger could not be read for the [personal data
+  declaration accepted](/guides/personal-data/#changing-the-declaration) since a restore: nothing was
+  forgotten, and trying again is safe.
   Thrown too by `applyAgain` and `forgetAgain` (`bounda forget-ledger apply`, `bounda forget
   --from`) when the ledger could not be reconciled first or did not take the record of an entry
   applied again by hand, with a message that says so: what was applied before is held, so applying

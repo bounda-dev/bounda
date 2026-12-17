@@ -86,7 +86,7 @@ describe("errors", () => {
     expect(error.name).toBe("ForgetLedgerUnavailableError");
     expect(error.cause).toBe(cause);
     expect(error.message).toBe(
-      "The forget ledger did not take the intention, or could not be read before a lift: nothing is forgotten, restricted, redacted or disclosed that it has not recorded, nor lifted before it is read, so nothing was changed; try again",
+      "The forget ledger did not take the intention, or could not be read before a lift or for the personal data declaration accepted since: nothing is forgotten, restricted, redacted or disclosed that it has not recorded, nor lifted before it is read, so nothing was changed; try again",
     );
     expect(new ForgetLedgerUnavailableError(cause, "forgetting").message).toBe(error.message);
   });
