@@ -513,6 +513,18 @@ export interface RetireTenantKeysAccess extends AccessRecord<CallOutcome> {
 }
 
 /**
+ * A call of `acceptPersonalDataChanges`: the categories whose declaration it accepted, which keep
+ * less than before, so their data is destroyed as declared from then on. `detail` is `null` for a
+ * call refused or failed.
+ */
+export interface AcceptPersonalDataChangesAccess extends AccessRecord<CallOutcome> {
+  readonly operation: "acceptPersonalDataChanges";
+  readonly detail: {
+    readonly categories: readonly string[];
+  } | null;
+}
+
+/**
  * Keys a reseal destroyed, `actor` `null`: the persons' keys it replaced, once everything sealed
  * under them is sealed again, and then the database's previous key, once the last answer filed
  * under it expired. One record each.
@@ -571,6 +583,7 @@ export type PersonalDataAccess =
   | DeadLettersPurgeAccess
   | SubscriberFailuresPurgeAccess
   | RetireTenantKeysAccess
+  | AcceptPersonalDataChangesAccess
   | ResealAccess
   | ForgetLedgerClearAccess;
 
@@ -592,9 +605,9 @@ export interface OnPersonalDataAccessArgs {
  * rejects, or as it is refused before it reads; for an export also before it hands anything out.
  * Called too once per call that changes it, `forget`, `restrict`, `unrestrict`, `redact`,
  * `forgetTenant`, `forgetAgain`, `applyAgain`, `removeStaleTenantKeys`, `removeKeyCopies`,
- * `retireTenantKeys`, `pruneTenantForgetLedger`, after it changed it or as it is refused, and once
- * per change the runtime makes on its own, as each `clearForgetLedger`. Never sampled. The operation
- * waits for it and rejects with what it throws, handing nothing out, since data handed out
+ * `retireTenantKeys`, `acceptPersonalDataChanges`, `pruneTenantForgetLedger`, after it changed it
+ * or as it is refused, and once per change the runtime makes on its own, as each
+ * `clearForgetLedger`. Never sampled. The operation waits for it and rejects with what it throws, handing nothing out, since data handed out
  * unrecorded defeats the log. A change is done by then: the record it fails to take goes to the
  * app's logger at `error` instead, and work of the runtime goes on. Without `bounda.audit.ts`, each
  * record goes to the app's logger at `info`.

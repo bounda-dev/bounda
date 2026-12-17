@@ -1,4 +1,5 @@
 import type {
+  AcceptPersonalDataChangesAccess,
   AccessOutcome,
   AfterOptions,
   Registry as AnyRegistry,
@@ -948,6 +949,7 @@ describe("personal data", () => {
       | "purgeDeadLetters"
       | "purgeSubscriberFailures"
       | "retireTenantKeys"
+      | "acceptPersonalDataChanges"
       | "reseal"
       | "clearForgetLedger"
     >();
@@ -1128,6 +1130,10 @@ describe("personal data", () => {
       readonly files: number;
     } | null>();
     expectTypeOf<RetireTenantKeysAccess["outcome"]>().toEqualTypeOf<CallOutcome>();
+    expectTypeOf<AcceptPersonalDataChangesAccess["detail"]>().toEqualTypeOf<{
+      readonly categories: readonly string[];
+    } | null>();
+    expectTypeOf<AcceptPersonalDataChangesAccess["outcome"]>().toEqualTypeOf<CallOutcome>();
     expectTypeOf<ResealAccess["detail"]>().toEqualTypeOf<{
       readonly personKeys: number;
       readonly databaseKeys: number;

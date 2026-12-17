@@ -614,6 +614,43 @@ describe("a Bounda Durable Object", () => {
     expect(btoa(String.fromCharCode(...tag))).toBe(row?.fingerprint);
   });
 
+  it("lists and accepts what its code keeps for less than it accepted, arming its alarm at once", async () => {
+    const stub = env.WRAPPED_STORE.get(env.WRAPPED_STORE.newUniqueId());
+    const store = connect<typeof quietRegistry>(stub);
+    await store.commands.placeOrder({ orderId: "o-1", total: 42, customer: "ada", note: "ring" });
+    expect(await store.personalDataChanges()).toEqual([]);
+    // As earlier code that kept the category past a forgetting left it.
+    await runInDurableObject(stub as unknown as DurableObjectStub, (_i, state) =>
+      state.storage.sql.exec(
+        `UPDATE bounda_accepted_declaration SET "declaration" = json_set("declaration", '$.categories.default.survivesRequest', json('true'))`,
+      ),
+    );
+    const waiting = [
+      {
+        category: "default",
+        acceptedAt: expect.any(String),
+        retention: null,
+        erasedBy: ["requested"],
+      },
+    ];
+    expect(await store.personalDataChanges()).toEqual(waiting);
+    expect((await store.status()).personalDataChanges).toEqual(waiting);
+    const before = Date.now();
+    const { accepted, alarm } = await runInDurableObject(
+      stub as unknown as DurableObjectStub,
+      async (object, state) => ({
+        accepted: await (object as InstanceType<typeof WrappedStore>).acceptPersonalDataChanges(
+          "ops-1",
+        ),
+        alarm: await state.storage.getAlarm(),
+      }),
+    );
+    expect(accepted).toEqual({ ok: true, value: waiting });
+    expect(alarm).toBeGreaterThanOrEqual(before);
+    expect(alarm).toBeLessThanOrEqual(Date.now());
+    expect(await store.acceptPersonalDataChanges()).toEqual([]);
+  });
+
   it("forgets its tenant: the key goes from KV, and the object serves nothing more", async () => {
     const id = env.WRAPPED_STORE.newUniqueId();
     const stub = env.WRAPPED_STORE.get(id);
@@ -985,7 +1022,7 @@ describe("a Bounda Durable Object", () => {
     outage.projection = false;
     const status = await store.status();
     expect(status.schema).toEqual([
-      { database: "storage", scope: "storage", version: 19, latest: 19 },
+      { database: "storage", scope: "storage", version: 20, latest: 20 },
       { database: "storage", scope: "checkpoints", version: 6, latest: 6 },
     ]);
     expect(status.subscriberFailures).toContainEqual(

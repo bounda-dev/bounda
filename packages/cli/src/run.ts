@@ -14,6 +14,7 @@ import {
   type Logger,
   listForgetLedgerTenants,
   listStrandedForgetLedgerEntries,
+  listTenants,
   MAX_ACTOR_LENGTH,
   migrateTables,
   type PrunedTenantForgetLedger,
@@ -48,6 +49,7 @@ import type { Config, ErrorText, ProjectConfig } from "@bounda-dev/core/config";
 import { boot, createConsoleLogger, loadProject } from "@bounda-dev/core/node";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { formatLetter, formatRetried } from "./dead-letter-output.ts";
+import { formatPersonalDataChange } from "./declaration-output.ts";
 import { formatTenantExportCounts, writeToFile, writeToOutput } from "./export-output.ts";
 import { parseForgetList, parseSince, readForgotten, type Since } from "./forgotten.ts";
 import { AUDIT_FILE, PERSONAL_DATA_FILE } from "./generate/discover.ts";
@@ -1039,6 +1041,76 @@ const runRetireTenantKeys = (
     return EXIT_OK;
   });
 
+interface PersonalDataChangesOptions extends ActingOptions {
+  readonly apply: boolean;
+  readonly allTenants: boolean;
+}
+
+// What one tenant's database has waiting, or accepted just now.
+const printChanges = async (
+  app: App,
+  options: PersonalDataChangesOptions,
+  stdout: Output,
+): Promise<number> => {
+  const client = actingAs(app, options);
+  const changes = await (options.apply
+    ? client.acceptPersonalDataChanges()
+    : client.personalDataChanges());
+  const at = options.allTenants ? `${app.tenant}: ` : "";
+  if (changes.length === 0) {
+    line(stdout, `${at}nothing waits: the database accepted the personal data declared`);
+    return EXIT_OK;
+  }
+  line(
+    stdout,
+    options.apply
+      ? `${at}accepted; the worker destroys what is no longer kept from now on, for good`
+      : `${at}declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply`,
+  );
+  for (const change of changes) line(stdout, `  ${formatPersonalDataChange(change)}`);
+  return EXIT_OK;
+};
+
+// Each tenant through its own configuration and database; one that fails leaves the others to go
+// on.
+const runPersonalDataChanges = async (
+  options: PersonalDataChangesOptions,
+  cwd: string,
+  stdout: Output,
+  stderr: Output,
+): Promise<number> => {
+  const one = (tenant: string | undefined) =>
+    withApp(tenant === undefined ? options : { ...options, tenant }, cwd, stderr, (app) =>
+      printChanges(app, options, stdout),
+    );
+  if (!options.allTenants) return one(undefined);
+  const project = await loadOutsideItsHost(options, cwd, logTo(stderr), stderr);
+  if (project === undefined) return EXIT_FAILURE;
+  const errorText = resolveErrorText(errorTextArgs(options, project.config));
+  try {
+    const { tenants, failed, unreached } = await listTenants({
+      config: project.projectConfig,
+      env: process.env,
+      tenants: await project.tenants(),
+      ...(project.tenant === undefined ? {} : { tenant: project.tenant }),
+    });
+    for (const { tenant, error } of [...failed, ...unreached]) {
+      const { errorName, errorMessage } = errorFields({ error, errorText });
+      line(stderr, `error: ${tenant}'s key could not be read: ${errorMessage ?? errorName}`);
+    }
+    if (tenants.length === 0) line(stdout, "no tenant holds personal data");
+    let exitCode = failed.length + unreached.length === 0 ? EXIT_OK : EXIT_FAILURE;
+    for (const tenant of tenants) {
+      if ((await one(tenant)) === EXIT_OK) continue;
+      line(stderr, `error: ${tenant}: ${options.apply ? "nothing was accepted" : "not read"}`);
+      exitCode = EXIT_FAILURE;
+    }
+    return exitCode;
+  } catch (error) {
+    return failed(stderr, error, errorText);
+  }
+};
+
 const runRestored = (
   options: ProjectOptions & { readonly again?: boolean },
   cwd: string,
@@ -1856,7 +1928,9 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
 
   const personalData = program
     .command("personal-data")
-    .description("describe the personal data the app processes, and export a person's");
+    .description(
+      "describe the personal data the app processes, export a person's, and accept a declaration that keeps less",
+    );
   projectOptions(
     personalData
       .command("inventory")
@@ -1886,6 +1960,26 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
       ),
   ).action(async (personId: string, options: ExportOptions) => {
     exitCode = await runExport(personId, options, cwd, stdout, stderr);
+  });
+
+  actingOptions(
+    personalData
+      .command("changes")
+      .description(
+        "print what the project declares that keeps personal data for less than the tenant's database accepted, which destroys nothing until --apply accepts it",
+      )
+      .option(
+        "--apply",
+        "accept it, once every instance runs the new declaration: the worker then destroys, for good, what is no longer kept",
+        false,
+      )
+      .option(
+        "--all-tenants",
+        "every tenant that holds personal data, each through its own configuration",
+        false,
+      ),
+  ).action(async (options: PersonalDataChangesOptions) => {
+    exitCode = await runPersonalDataChanges(options, cwd, stdout, stderr);
   });
 
   const forgetLedger = program

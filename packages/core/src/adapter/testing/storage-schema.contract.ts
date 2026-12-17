@@ -84,8 +84,8 @@ const FORGET_LEDGER_LATEST = 18;
 
 // PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 19,
-  postgresql: 20,
+  sqlite: 20,
+  postgresql: 21,
 };
 
 // The storage migration that adds the counts of forgotten persons by recipient, and the one after,
@@ -127,6 +127,11 @@ const COMMAND_VERSIONS: Readonly<Record<StorageSchemaContractArgs["dialect"], nu
 const RESTRICTIONS_BY_CHANGE: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
   sqlite: 19,
   postgresql: 20,
+};
+// The one that adds the personal data declaration the database accepted.
+const ACCEPTED_DECLARATION: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
+  sqlite: 20,
+  postgresql: 21,
 };
 
 const latestOf = (dialect: StorageSchemaContractArgs["dialect"]) => [
@@ -736,6 +741,27 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         ).toHaveLength(1);
       });
       expect(await shapeOf(target, dialect)).toEqual(shape);
+    });
+
+    it("adds, at its own version, the table of the declaration it accepted, empty, keeping everything else", async () => {
+      const target = await create();
+      await opened(target.adapter, (storage) => storage.checkpointStore.set("projection:x", 3));
+      const shape = await shapeOf(target, dialect);
+      // As the version before left the tables.
+      await target.execute(
+        `DROP TABLE "${storageTableNameFor({ prefix: target.prefix, table: "acceptedDeclaration" })}"`,
+      );
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${ACCEPTED_DECLARATION[dialect]}`,
+      );
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.checkpointStore.get("projection:x")).toBe(3);
+        expect(await storage.acceptedDeclaration.get()).toBeNull();
+      });
+      expect(await shapeOf(target, dialect)).toEqual(shape);
+      expect((await versionsOf(target)).map(({ scope, version }) => ({ scope, version }))).toEqual(
+        latestOf(dialect),
+      );
     });
 
     it("adds, at its own version, the table of the names of lineages, empty, keeping everything else", async () => {

@@ -6,6 +6,7 @@ import {
   deferWrites,
 } from "../adapter/deferred-writes.ts";
 import { createStagedEventStore, type StagedBatch } from "../adapter/staged-event-store.ts";
+import type { AcceptedDeclarationStore } from "../adapter/storage/accepted-declaration-store.ts";
 import type { CheckpointStore } from "../adapter/storage/checkpoint-store.ts";
 import type { DeadLetterStore } from "../adapter/storage/dead-letter-store.ts";
 import type { IdempotencyStore } from "../adapter/storage/idempotency-store.ts";
@@ -20,6 +21,10 @@ import type { RecipientStore } from "../adapter/storage/recipient-store.ts";
 import type { Scheduler } from "../adapter/storage/scheduler.ts";
 import type { SnapshotStore } from "../adapter/storage/snapshot-store.ts";
 import type { SubscriberFailureStore } from "../adapter/storage/subscriber-failure-store.ts";
+import {
+  ACCEPTED_DECLARATION_SCOPE,
+  type MemoryAcceptedDeclarationStore,
+} from "./accepted-declaration-store.ts";
 import type { StoreEntries, WithEntries } from "./entries.ts";
 import type { MemoryEventStore } from "./event-store.ts";
 import { blankPerson } from "./person-store.ts";
@@ -38,6 +43,7 @@ export interface CreateMemoryStorageTransactionArgs {
   readonly recipients: KeptRecipientStore;
   readonly checkpointStore: CheckpointStore;
   readonly subscriberFailures: WithEntries<SubscriberFailureStore, string>;
+  readonly acceptedDeclaration: MemoryAcceptedDeclarationStore;
   readonly entries: {
     readonly inboxLedger: StoreEntries<ClaimKey>;
     readonly deadLetterStore: StoreEntries<string>;
@@ -71,6 +77,7 @@ type CreateUndoLogArgs = Omit<
   | "recipients"
   | "checkpointStore"
   | "subscriberFailures"
+  | "acceptedDeclaration"
   | "unrecordCategory"
   | "writers"
 >;
@@ -399,6 +406,16 @@ const trackedSubscriberFailures = (
   };
 };
 
+// Written at once and put back when the transaction fails, as a failure is.
+const trackedDeclaration = (
+  { store, entries }: MemoryAcceptedDeclarationStore,
+  undos: Undos,
+): AcceptedDeclarationStore => ({
+  get: () => store.get(),
+  put: (declaration) =>
+    trackedBy(undos)(entries, ACCEPTED_DECLARATION_SCOPE, () => store.put(declaration)),
+});
+
 const createUndoLog = ({
   inboxLedger,
   deadLetterStore,
@@ -466,7 +483,8 @@ const createUndoLog = ({
  * synchronous run, all or none of it, so no reader sees one stream appended without the others,
  * nor an event written meanwhile past a position still reserved. A failed transaction appends nothing,
  * gives its positions back and puts back each entry it changed, unless someone changed it since;
- * its personal keys, its recipients' rows, its subscribers' last failures, and the scheduled
+ * its personal keys, its recipients' rows, its subscribers' last failures, the declaration it
+ * accepts, and the scheduled
  * commands and dead letters it forgets, are written at once and put back the same way, and the
  * snapshots it forgets are gone at once, for good, as a cache can be.
  * `tryClaim`, `claimDue`, both `renew`, both `purge` and writes made on the stores themselves do not
@@ -480,6 +498,7 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
   recipients,
   checkpointStore,
   subscriberFailures,
+  acceptedDeclaration,
   unrecordCategory,
   writers,
   ...live
@@ -522,6 +541,7 @@ export const createMemoryStorageTransaction: CreateMemoryStorageTransactionFunct
         recipients: trackedRecipients(recipients, atOnce),
         snapshotStore,
         subscriberFailures: trackedSubscriberFailures(subscriberFailures, atOnce),
+        acceptedDeclaration: trackedDeclaration(acceptedDeclaration, atOnce),
       });
       const log = createUndoLog(live);
       try {

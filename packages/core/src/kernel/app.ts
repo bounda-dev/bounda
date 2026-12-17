@@ -6,7 +6,11 @@ import { resolveConfig } from "../config/schema.ts";
 import type { Config, ResolvedConfig, RuntimeRole } from "../config/types.ts";
 import { type Clock, systemClock } from "../contracts/clock.ts";
 import type { CommandRejection, DispatchResult, StoredDispatch } from "../contracts/command.ts";
-import { ConfigurationError, TenantForgottenError } from "../contracts/errors.ts";
+import {
+  ConfigurationError,
+  ForgetLedgerUnavailableError,
+  TenantForgottenError,
+} from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import { type IdGenerator, uuidV7IdGenerator } from "../contracts/ids.ts";
 import { type Logger, silentLogger } from "../contracts/logger.ts";
@@ -81,6 +85,11 @@ import { withEventGuard } from "./events/guarded-storage.ts";
 import { type StreamNames, streamNamesOf, withLineage } from "./events/stream-lineage.ts";
 import { forgottenApp } from "./forgotten-app.ts";
 import { createHostLog } from "./host-log.ts";
+import {
+  createDeclarationAcceptance,
+  type DeclarationAcceptance,
+  type PersonalDataChange,
+} from "./personal-data/accepted-declaration.ts";
 import { createAccessLog } from "./personal-data/access.ts";
 import type { AppliedAgain, ApplyAgainOptions } from "./personal-data/applied-again.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
@@ -108,6 +117,7 @@ import {
   withForgetLedgerInForce,
 } from "./personal-data/ledger-in-force.ts";
 import { marksPersonalData, marksPersonalFields } from "./personal-data/marks.ts";
+import { createNewKeys } from "./personal-data/new-keys.ts";
 import type { ForgetAgainEntry } from "./personal-data/reconciliation.ts";
 import { withoutWithdrawalIds } from "./personal-data/redaction-withdrawal.ts";
 import { walkFingerprint } from "./personal-data/resealing.ts";
@@ -383,7 +393,8 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * is removed too, as `removeKeyCopies` does, and `keyCopies` says what was left. Calling it again resolves to the same forgetting,
    * and tries the copies left again. Rejects with `ValidationError`, forgetting
    * nothing, when `tenant` is not the app's, or while a person holds a key of a category whose
-   * basis is `legal-obligation`, unless `despiteLegalObligations`; with `ConfigurationError` in an
+   * basis is `legal-obligation`, or was until a change that still waits (see
+   * `personalDataChanges`), unless `despiteLegalObligations`; with `ConfigurationError` in an
    * app without keys. Recorded in the access log as `forget` is, with how many copies it removed.
    */
   forgetTenant(tenant: string, options?: ForgetTenantOptions): Promise<TenantForgottenResult>;
@@ -454,6 +465,24 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * time every instance takes to wrap under it, and while a reseal keeps the keys it replaced.
    */
   retireTenantKeys(): Promise<readonly string[]>;
+  /**
+   * What `bounda.personal-data.ts`, or `runtime.personalData.retention`, declares that keeps
+   * personal data for less than the database accepted, a shorter retention or an erasure exemption
+   * removed, by category: until `acceptPersonalDataChanges` nothing is destroyed that what it
+   * accepted keeps, neither by the retention nor by a forgetting. Empty when nothing waits. A
+   * declaration that keeps as much or more is accepted by itself when the app starts, as is one of
+   * a category no data is held of. Writes nothing.
+   */
+  personalDataChanges(): Promise<readonly PersonalDataChange[]>;
+  /**
+   * Accepts what `personalDataChanges` lists, and resolves to it: from then on the worker destroys
+   * what the declaration no longer keeps, at once and for good. Call it once every instance runs
+   * the new declaration: one that starts on the earlier one has it wait again. Recorded in the
+   * access log, and in the forget ledger first, so a restore from an earlier backup does not ask
+   * again; rejects with `ForgetLedgerUnavailableError`, accepting nothing, when the ledger takes no
+   * write, and with `TenantFrozenError` while the tenant is frozen.
+   */
+  acceptPersonalDataChanges(): Promise<readonly PersonalDataChange[]>;
   /**
    * The same client, acting as `actor`: who does what it does, for the audit trail the event
    * store keeps. Every command it dispatches carries the actor in its metadata, and so does every
@@ -1129,6 +1158,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       keepForMs,
       clock,
     });
+    // Built once the declaration is, before anything of a person is stored or forgotten.
+    let acceptance: DeclarationAcceptance | null = null;
+    const declarationCurrent = async (): Promise<void> => acceptance?.current();
+    const newKeys = createNewKeys();
     const intentions = createForgetIntentions({
       ledger: forgetLedger?.store ?? null,
       categories: adapted.personalKeys,
@@ -1137,6 +1170,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       logger,
       // Read when an intention is written, by then the watch below exists.
       reached: () => restores.reached(),
+      declarationCurrent,
       ...(formerLedgers === null ? {} : { formers: () => formerLedgers.opened() }),
     });
     const unreadLedgerCategoriesAtStart = unreadCategoriesAtStart({
@@ -1167,6 +1201,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const committed = async (events: readonly StoredEvent[]): Promise<void> => {
       for (const event of events) restores.saw(event);
       await copies?.copy(events);
+      await acceptance?.stored(events);
     };
     // The declarations of recipients the starts on a frozen tenant could not write, as every read
     // sees them until they are: the tenant key record's once the key hierarchy is open.
@@ -1241,7 +1276,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     fenceRefused = fences.refused;
     const thaw = createThaw({ frozenAtStart, logger });
     const keyed = hierarchy?.wrapping ?? keylessWrapping();
-    const wrapping = watching === undefined ? keyed : witnessedWrapping(keyed, watching);
+    const wrapping = newKeys.over(
+      watching === undefined ? keyed : witnessedWrapping(keyed, watching),
+    );
     // Opened at once, never inside a transaction: none of a forgotten tenant, whose key is gone.
     const databaseKey =
       hierarchy === null || hierarchy.tenantKeys.forgotten() !== null
@@ -1287,6 +1324,20 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         thaw,
         clock,
       });
+    const accepting = createDeclarationAcceptance({
+      storage: adapted,
+      categories: personalCategories,
+      ledger: forgetLedger?.store ?? null,
+      ...(formerLedgers === null ? {} : { formers: () => formerLedgers.opened() }),
+      newKeys,
+      clock,
+      logger,
+    });
+    // Before the reconciliation, which forgets again by what was accepted.
+    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
+      await thaw.unlessFrozen(() => accepting.settle());
+    }
+    acceptance = accepting;
     // One list per `runUntilIdle` under way.
     const observers = new Set<CommandRejection[]>();
     const recordRejection = createHostLog({
@@ -1561,6 +1612,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       intentions,
       wrapping,
       recordAccess,
+      declarationCurrent,
       config,
       ids,
       clock,
@@ -1602,6 +1654,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       retentionDue,
       redactions,
       recordAccess,
+      // It names the ledger's own error itself, which its reconciliation met.
+      declarationCurrent: () =>
+        declarationCurrent().catch((error: unknown) => {
+          throw error instanceof ForgetLedgerUnavailableError ? error.cause : error;
+        }),
       config,
       ids,
       clock,
@@ -1808,6 +1865,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         await databaseKey?.refresh().catch((error: unknown) => {
           logger.error("the database's key could not be read again", { error });
         });
+        // Before the reconciliation the restore brings: the copy takes what was accepted since from
+        // the ledger, and nothing is forgotten while it cannot, which the settle logs.
+        if (!tenantForgotten()) await accepting.settle().catch(() => undefined);
       },
       reactive: following.map((subscriber) => subscriber.name),
       standing: dispatcher.positionOf,
@@ -1867,6 +1927,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         rotation,
         tenant: hierarchy === null ? undefined : () => hierarchy.tenantKeys.status(),
         retention,
+        personalDataChanges: accepting.changes,
         letterRetention,
         failureRetention,
         // A record that does not answer is the tenant's status to report: the declarations are
@@ -1954,6 +2015,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       written,
       opened: adapted,
       categories: personalCategories,
+      declarationCurrent,
       fileEncryptions,
       forgettingRecord,
       tenantForgetting,
@@ -1996,6 +2058,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       categories: personalCategories,
       recipients,
       pendingDeclarations,
+      acceptance: accepting,
       exportsAs: createExports({
         storage,
         opened: adapted,

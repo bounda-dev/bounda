@@ -3391,6 +3391,7 @@ describe("bounda samples capture", () => {
       [["rebuild", "orders"], throughConnect],
       [["dead-letters", "list"], throughConnect],
       [["forget", "person-1"], throughConnect],
+      [["personal-data", "changes"], throughConnect],
       [["restrict", "person-1", "--ground", "accuracy-contested"], throughConnect],
       [["forget-tenant", "acme", "--yes"], throughConnect],
       [["forget", "--from", "forgotten.jsonl"], noCall],

@@ -1011,6 +1011,50 @@ describe("createRetentionSweep", () => {
     expect(await forgottenFor()).toEqual([["c-1", "retention"]]);
   });
 
+  it("forgets no one while what the database accepted may be out of date, and tries again later", async () => {
+    const {
+      record,
+      touch,
+      forgottenFor,
+      advance,
+      clock,
+      storage,
+      ids,
+      logger,
+      categories,
+      entries,
+    } = await setUp();
+    let current = false;
+    const sweep = createRetentionSweep({
+      recipients: NO_RECIPIENTS,
+      storage,
+      intentions: withoutLedger({ ids, clock }),
+      categories,
+      ids,
+      clock,
+      logger,
+      concurrencyRetries: 1,
+      batchSize: 2,
+      declarationCurrent: async () => {
+        if (!current) throw new Error("the ledger is down");
+      },
+    });
+    await touch("c-1");
+    await record();
+    advance(31);
+    expect(await sweep.sweep(clock.now())).toBe(0);
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        fields: expect.objectContaining({ errorMessage: "the ledger is down" }),
+      }),
+    );
+    current = true;
+    clock.set(new Date(clock.now().getTime() + HOLD_MS));
+    expect(await sweep.sweep(clock.now())).toBe(1);
+    expect(await forgottenFor()).toEqual([["c-1", "retention"]]);
+  });
+
   it("forgets at most a sweep's limit in one pass, least recently active first", async () => {
     const { sweep, record, touch, forgottenFor, advance, clock } = await setUp();
     const persons = Array.from({ length: RETENTION_SWEEP_LIMIT + 1 }, (_, n) => `c-${n}`);

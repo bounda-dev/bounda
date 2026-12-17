@@ -9,6 +9,7 @@ import type {
 } from "@bounda-dev/core";
 import { isUnreadable } from "@bounda-dev/core";
 import { DEFAULT_PERSONAL_CATEGORY } from "@bounda-dev/core/adapter";
+import { formatPersonalDataChange } from "./declaration-output.ts";
 import { formatTransfer } from "./transfer-output.ts";
 
 export interface FormatStatusArgs {
@@ -236,6 +237,16 @@ const retentionOf = ({ retention }: AppStatus): string[] => {
   ];
 };
 
+// Only while a category waits, as nothing else needs the operator.
+const changesOf = ({ personalDataChanges: changes }: AppStatus): string[] => {
+  if (isUnreadable(changes)) return [`personal data changes: ${UNREADABLE}`];
+  if (changes.length === 0) return [];
+  return [
+    "personal data changes: destroying nothing until bounda personal-data changes --apply accepts them",
+    ...changes.map((change) => `  ${formatPersonalDataChange(change)}`),
+  ];
+};
+
 const purgeOf = ({ deadLetterRetention: purge }: AppStatus): string => {
   if (purge === null)
     return "none kept but the notices of the forgetting, the tenant was forgotten";
@@ -321,6 +332,7 @@ export const formatStatus: FormatStatusFunction = (args) => {
     `key rotation: ${rotationOf(status)}`,
     ...resealOf(status),
     ...retentionOf(status),
+    ...changesOf(status),
     `dead letter retention: ${purgeOf(status)}`,
     `subscriber failure retention: ${failurePurgeOf(status)}`,
     ...(isUnreadable(status.recipients)

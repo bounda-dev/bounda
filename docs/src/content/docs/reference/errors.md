@@ -125,10 +125,16 @@ dead letter with `errorType: "retriable_exhausted"`.
   could not be read for what it [commits first](/guides/personal-data/#restrictions-and-restores):
   nothing was changed, and `refusal` is `null`. The worker's lift of an announcement come due meets
   it the same way and waits, spending none of its attempts, until every store answers.
+  Thrown too by `forget` and `forgetTenant` while the ledger could not be read for the [personal data
+  declaration accepted](/guides/personal-data/#changing-the-declaration) since a restore: nothing was
+  forgotten, and trying again is safe.
   Thrown too by `applyAgain` and `forgetAgain` (`bounda forget-ledger apply`, `bounda forget
   --from`) when the ledger could not be reconciled first or did not take the record of an entry
   applied again by hand, with a message that says so: what was applied before is held, so applying
-  the same list again is safe. Thrown too by `redact`, with `refusal` set to why the redaction was
+  the same list again is safe. Thrown too by `acceptPersonalDataChanges` (`bounda personal-data
+  changes --apply`) when the ledger did not take what it [accepts](/guides/personal-data/#changing-the-declaration):
+  nothing was accepted, and trying again is safe. A write that reached the ledger after the wait for
+  it ended is accepted by the next start of the same code. Thrown too by `redact`, with `refusal` set to why the redaction was
   refused, when its transaction refused it after the ledger took its intention and the ledger, offered
   it a few times, did not take its withdrawal: nothing was redacted, and the redaction stays refused
   while the database stands, but a reconciliation after a restore from a backup taken before the

@@ -249,6 +249,11 @@ export interface CreateForgetIntentionsArgs {
    * one that rejects leaves it out.
    */
   readonly reached?: () => Promise<LedgerReached>;
+  /**
+   * Run before each intention of a forgetting: rejects, and so does the forgetting, while what the
+   * database accepted of the declaration may be out of date.
+   */
+  readonly declarationCurrent?: () => Promise<void>;
   // The former stores as the reconciliation opens them, which `asked` reads after the ledger in
   // force; none when omitted.
   readonly formers?: () => Promise<{
@@ -273,6 +278,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
   clock,
   logger,
   reached,
+  declarationCurrent,
   formers,
 }) => {
   const append = async (entries: () => Promise<readonly ForgetLedgerEntry[]>): Promise<void> => {
@@ -302,6 +308,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
     append(async () => [{ ...entry, committed: false, ...(await stood()) }]);
   return {
     intend: async ({ personId, reason, scope, ends, keys, actor }) => {
+      await declarationCurrent?.();
       const eventId = ids.next();
       const forgottenAt = clock.now().toISOString();
       if (ledger === null) return { eventId, forgottenAt, reason };

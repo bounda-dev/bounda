@@ -151,6 +151,30 @@ export interface InspectTenantKeysFunction {
   (args: TenantKeyStoresArgs): Promise<TenantKeysInspection>;
 }
 
+/**
+ * The tenants a project serves, as `listTenants` finds them.
+ */
+export interface ListedTenants {
+  /**
+   * Every tenant, none forgotten, whose key the store its own configuration names holds, in
+   * code-point order.
+   */
+  readonly tenants: readonly string[];
+  /**
+   * The tenants whose record could not be read, in code-point order.
+   */
+  readonly failed: readonly FailedTenantKey[];
+  /**
+   * The tenants reached whose configuration or stores could not be read: a store only they name
+   * may hold more.
+   */
+  readonly unreached: readonly UnreachedTenant[];
+}
+
+export interface ListTenantsFunction {
+  (args: TenantKeyStoresArgs): Promise<ListedTenants>;
+}
+
 export interface RemoveStaleTenantKeysArgs extends TenantKeyStoresArgs {
   /**
    * The tenants whose copies to remove; every tenant's without it.
@@ -514,6 +538,37 @@ export const inspectTenantKeys: InspectTenantKeysFunction = async (args) => {
     underPreviousMaster: [...under].sort(codePointOrder),
     stale: byTenant(stale),
     failed: byTenant([...failed].map(([tenant, error]) => ({ tenant, error }))),
+    unreached: walked.unreached,
+  };
+};
+
+/**
+ * Lists every tenant that holds personal data, writing nothing, for work to do on each, such as
+ * `bounda personal-data changes --all-tenants`: an app of a tenant that marks any keeps a key for
+ * it. Reaches the tenants as `inspectTenantKeys` does, and rejects as it does.
+ */
+export const listTenants: ListTenantsFunction = async (args) => {
+  const walked = await walk(args);
+  const tenants: string[] = [];
+  const failed: FailedTenantKey[] = [];
+  try {
+    for (const reached of walked.keyStores) {
+      for (const { tenant, stale } of ownedIn(reached, walked)) {
+        if (stale) continue;
+        try {
+          const record = await (await walked.open(reached.source, reached.storage)).get(tenant);
+          if (record !== null && record.forgotten === null) tenants.push(tenant);
+        } catch (error) {
+          failed.push({ tenant, error });
+        }
+      }
+    }
+  } finally {
+    await walked.close();
+  }
+  return {
+    tenants: [...new Set(tenants)].sort(codePointOrder),
+    failed: byTenant(failed),
     unreached: walked.unreached,
   };
 };

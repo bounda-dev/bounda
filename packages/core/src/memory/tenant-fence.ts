@@ -67,6 +67,7 @@ export const FENCED_WRITES = {
   ],
   snapshotStore: ["put", "remove", "forget", "clear"],
   subscriberFailures: ["record", "resolve", "reseal", "remove", "clear"],
+  acceptedDeclaration: ["put"],
   indexKeys: ["add", "rewrap", "supersede", "dropPrevious", "replace", "clear"],
   checkpointStore: ["set", "compareAndSet", "remove"],
   table: ["upsert", "insert", "update", "delete"],

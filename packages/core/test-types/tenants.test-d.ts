@@ -27,12 +27,14 @@ import {
   type Logger,
   listForgetLedgerTenants,
   listStrandedForgetLedgerEntries,
+  listTenants,
   listTenantsUnderPreviousMaster,
   listTenantsWithKeyCopies,
   migrateTables,
   type NamedTenantKeys,
   type NotifiedRecipient,
   type PersonalCategoryName,
+  type PersonalDataChange,
   type PrunedTenantForgetLedger,
   type PruneTenantForgetLedgerArgs,
   pruneTenantForgetLedger,
@@ -171,8 +173,34 @@ describe("the tenant's client calls", () => {
     expectTypeOf<BoundaClient["retireTenantKeys"]>().toEqualTypeOf<
       () => Promise<readonly string[]>
     >();
+    expectTypeOf(listTenants).parameters.toEqualTypeOf<[TenantKeyStoresArgs]>();
+    expectTypeOf(listTenants).returns.toEqualTypeOf<
+      Promise<{
+        readonly tenants: readonly string[];
+        readonly failed: readonly FailedTenantKey[];
+        readonly unreached: readonly UnreachedTenant[];
+      }>
+    >();
     expectTypeOf(DEFAULT_TENANT).toEqualTypeOf<string>();
     expectTypeOf(TENANT_CHECK_INTERVAL_MS).toEqualTypeOf<number>();
+  });
+
+  it("lists and accepts on every client what the declaration keeps for less", () => {
+    expectTypeOf<BoundaClient["personalDataChanges"]>().toEqualTypeOf<
+      () => Promise<readonly PersonalDataChange[]>
+    >();
+    expectTypeOf<BoundaClient["acceptPersonalDataChanges"]>().toEqualTypeOf<
+      () => Promise<readonly PersonalDataChange[]>
+    >();
+    expectTypeOf<PersonalDataChange>().toEqualTypeOf<{
+      readonly category: string;
+      readonly acceptedAt: string;
+      readonly retention: { readonly accepted: string | null; readonly declared: string } | null;
+      readonly erasedBy: readonly ("requested" | "objection" | "tenant")[];
+    }>();
+    expectTypeOf<AppStatus["personalDataChanges"]>().toEqualTypeOf<
+      readonly PersonalDataChange[] | UnreadableStatus
+    >();
   });
 
   it("freeze and unfreeze the tenant on every client, every write refused meanwhile", () => {

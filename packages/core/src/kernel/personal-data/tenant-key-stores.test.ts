@@ -25,6 +25,7 @@ import { masterKey } from "./master-key.ts";
 import { defineTenantKeyStore, type TenantKeySource } from "./tenant-key-source.ts";
 import {
   inspectTenantKeys,
+  listTenants,
   listTenantsWithKeyCopies,
   moveFormerTenantKey,
   removeKeyCopiesOf,
@@ -113,6 +114,56 @@ const unused = resolveConfig({ storage: memory() });
 const put = async (store: TenantKeyStore, tenant: string, held: TenantKeyRecord) => {
   expect(await store.put(tenant, held, null)).toBe(true);
 };
+
+describe("listTenants", () => {
+  it("lists every tenant its own store holds the key of, once, in code-point order, leaving out those forgotten and moved away, and closes the stores", async () => {
+    const [one, two] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
+    await put(one, "globex", record([version("g-1")]));
+    await put(one, "Zeta", record([version("z-1")]));
+    await put(one, "umbrella", forgotten());
+    // Left by a move, beside the record in the store its configuration names now.
+    await put(one, "initech", record([version("i-1")]));
+    await put(two, "initech", record([version("i-1")]));
+    // Still only in the store it has yet to move from.
+    await put(one, "wayne", record([version("w-1")]));
+    const closed: string[] = [];
+    const [oneKeys, twoKeys] = [sourceOf(one, closed, "one"), sourceOf(two, closed, "two")];
+    const before = [one.rows(), two.rows()];
+    expect(
+      await listTenants({
+        config: placed(oneKeys, { initech: twoKeys, wayne: twoKeys }),
+        env,
+        tenants: ["initech", "unused"],
+      }),
+    ).toEqual({ tenants: ["Zeta", "globex", "initech"], failed: [], unreached: [] });
+    expect([one.rows(), two.rows()]).toEqual(before);
+    expect(closed).toEqual(expect.arrayContaining(["one", "two"]));
+  });
+
+  it("names the tenants it could not read or reach, beside the others", async () => {
+    const store = createMemoryTenantKeyStore();
+    await put(store, "acme", record([version("a-1")]));
+    await put(store, "globex", record([version("g-1")]));
+    const unreadable = new Error("unreadable");
+    const lost = new Error("no configuration");
+    const keys = defineTenantKeyStore(() => ({
+      ...store,
+      get: async (tenant) => {
+        if (tenant === "acme") throw unreadable;
+        return store.get(tenant);
+      },
+    }));
+    const config: ProjectConfig = ({ tenant }) => {
+      if (tenant === "lost") throw lost;
+      return { storage: memory(), runtime: { personalData: { tenantKeys: keys } } };
+    };
+    expect(await listTenants({ config, env, tenants: ["lost"] })).toEqual({
+      tenants: ["globex"],
+      failed: [{ tenant: "acme", error: unreadable }],
+      unreached: [{ tenant: "lost", error: lost }],
+    });
+  });
+});
 
 describe("inspectTenantKeys", () => {
   it("reads every store once, writing nothing, and names the tenants under a previous master key, each under its own", async () => {

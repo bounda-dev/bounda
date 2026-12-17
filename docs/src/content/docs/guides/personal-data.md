@@ -211,6 +211,9 @@ key, and each category is forgotten on its own:
   as a whole.
 - Each category is forgotten after its own [retention](#each-category-for-its-own-time).
 
+A later edit that keeps a category for less destroys nothing until you [accept
+it](#changing-the-declaration).
+
 A category an exemption of article 17(3) applies to outlives a `forget` while its retention,
 counted from the person's last activity, has not run out: erasure does not apply to what that
 exemption needs. Bounda reads the exemptions from the declaration:
@@ -361,14 +364,88 @@ Each of these does not compile, and the app refuses to start on it: special data
 `archiving-research-or-statistics` without a purpose of article 89(1); and a category an exemption
 keeps past a forgetting that is processed for `direct-marketing`, which an objection must stop.
 
+### Changing the declaration
+
+A category's retention, basis, condition or claim can change at any time, and so can
+[`runtime.personalData.retention`](#inactivity), the default category's. What keeps data for longer
+applies at once, to everyone. What keeps it for less destroys nothing until you accept it, since a
+key destroyed never comes back: a typo in a retention, or a basis edited in a refactor, would take
+with it what the law asks you to keep.
+
+Each database keeps the declaration it last accepted, in `bounda_accepted_declaration`. While the
+code declares something else, data is destroyed only when both allow it: the retention waits for the
+later of the two ends, and a forgetting, one the [forget ledger](#what-the-runtime-does-with-it)
+applies again after a restore included, keeps what either exempts. A start compares them, category
+by category:
+
+| The change | What happens |
+| --- | --- |
+| Keeps as long or longer, under as many exemptions | accepted by the start |
+| Of a category nobody holds a key in, or of the default one before any event is stored | accepted by the start, and waits once an instance of the previous code, still running, stores some |
+| A shorter retention, such as `6y` to `30d` | waits |
+| An [exemption](#categories) dropped, such as `legal-obligation` to `contract`, that keeps the category past a forgetting, an [objection](#after-an-objection) or [the tenant's](#forgetting-a-tenant) | waits |
+| Keeps longer in one way and for less in another | the longer part is accepted by the start, and the rest waits |
+
+Months against days are compared by their shortest and longest, so `1mo` to `30d` waits too. A start
+that leaves something waiting logs a warning that names the categories, and
+[`bounda status`](/reference/cli/#bounda-status) lists them. See what waits, and accept it:
+
+```bash
+bounda personal-data changes
+bounda personal-data changes --apply --actor ops-ana
+```
+
+```
+declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply
+  invoices  kept 30d instead of 6y, no longer kept past a forgetting on request, an objection or the tenant's (in force since 2026-03-01T00:00:00.000Z)
+```
+
+`app.personalDataChanges()` and `app.acceptPersonalDataChanges()` do the same from code, on every
+client, so a Worker can answer them too:
+
+```ts
+const waiting = await app.personalDataChanges();
+// [{ category: "invoices", acceptedAt: "2026-03-01T00:00:00.000Z",
+//    retention: { accepted: "6y", declared: "30d" },
+//    erasedBy: ["requested", "objection", "tenant"] }]
+await app.as("ops-ana").acceptPersonalDataChanges();
+```
+
+- **Accepting destroys nothing itself.** The worker's next passes do, as they would for any
+  retention that ended: each key goes with a `PersonalDataForgotten`, with `reason: "retention"`,
+  and the recipients of what it held are told. What a forgetting kept goes named in `expired`. A
+  [restricted](#restricting-processing) person is left alone until the restriction is lifted.
+- **Accept once the new code runs everywhere.** An instance of the previous code goes on keeping what
+  it declares, and one that starts after you accepted makes the database accept its longer
+  declaration again, so the change waits once more. Nothing is lost either way.
+- **Each database accepts on its own.** `--all-tenants` goes through every tenant that holds
+  personal data. A [frozen](#freezing-a-tenant) tenant accepts nothing, and rejects with
+  `TENANT_FROZEN`.
+- **A restore does not bring an earlier one back.** The forget ledger keeps every declaration
+  accepted, by you or by a start, so a copy of the database takes the last one as it starts: what you
+  accepted is not asked again, and what earlier code widened since waits again. While that cannot be
+  read of the ledger, or the database cannot take it, nothing is destroyed: an app does not start,
+  and one that runs rejects a `forget` and leaves the retention for later. What you accept is
+  recorded there first: when the ledger does not take it, the call rejects with
+  [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) and nothing is accepted. Without a ledger,
+  [what the copy accepted](/reference/limitations/) is in force.
+- **Make an objection again once accepted.** One [upheld](#after-an-objection) while the change waits
+  keeps what the accepted declaration exempts, until its retention ends. After accepting, call
+  `forget` with `objection: true` again for whoever objected meanwhile.
+- **A field's category is not part of it.** This compares what each category declares, not which one
+  a field is in: a field [moved to a category](#changing-a-category) that keeps less follows it once
+  the backfill has sealed it there, with nothing to accept.
+- **What people are told follows what is kept.** The [export](#exporting-a-persons-data) describes
+  each category as the code declares it, and its `keptUntil` and `restrictedUntil` say when the
+  runtime forgets what it holds, under both.
+- **Forgetting the tenant asks too.** [`forgetTenant`](#forgetting-a-tenant) refuses while a category
+  that left `legal-obligation` waits, as it does before the change, unless `despiteLegalObligations`
+  says otherwise.
+
 ### Changing a category
 
-A category's retention can change at any time: the sweep reads it as it runs, so a longer or a
-shorter one applies at once to every person, what a forgetting kept included. So does a basis, a
-condition or a claim: a key a forgetting kept is destroyed by the next pass of the worker once no
-[exemption](#categories) keeps its category any more, with a `PersonalDataForgotten` that names it
-in `expired`, since nothing allows keeping it any more. A category no field is marked in any more
-is [retired](#retiring-a-category), not removed from the file.
+A category no field is marked in any more is [retired](#retiring-a-category), not removed from the
+file.
 
 A field moved to another category, or out of a category into the default one or back, is sealed
 anew under the person's key of its new category by the [backfill](#marking-a-field-later), in every
@@ -1985,6 +2062,7 @@ the runtime makes on its own:
 | `pruneForgetLedger`: [`pruneTenantForgetLedger`](#keeping-the-ledger-short), as `bounda forget-ledger prune` runs it, the prune of the app's periodic reconciliation past `keepFor`, and the prune of the keeper of `@bounda-dev/cloudflare` on its alarm, `actor` `null` for both | 0 | `{ before, entries, named, former }`: no entry older than `before` is left, `entries` is how many it removed, `named` whether the store is the one the configuration names, and `former` whether it names it among `formerForgetLedgers`, as the app's periodic reconciliation prunes each it reads; the runtime's prunes are recorded only when they removed an entry, one record a store |
 | `expireForgetLedger`: the entries of a ledger of your own that erases them on its own, [without `prune`](#keeping-the-ledger-short), each recorded as it is written, since no code runs when the store erases it, `actor` `null`, an intention and its committed copy each | 0 | `{ entries, expiresFrom, expiresUntil }`: how many it gave an expiration, and when the first and the last of them go, as `keepFor` sets them; `failed` when a write rejected once it may have landed, with what it was writing |
 | `clearForgetLedger`, `actor` `null`: the runtime's clear of a [forgotten tenant](#forgetting-a-tenant)'s entries and marks from a forget ledger's store once every recipient is told, one record a store, the ledger in force included | 0 | `{ namedBy, former }`: the tenant whose configuration names the store, the forgotten one for the ledger in force, and whether it names it among `formerForgetLedgers`; `ok` once the store holds nothing of the tenant, `failed`, with `detail` `null`, when the clear failed, tried again 30 seconds later |
+| `acceptPersonalDataChanges`, as [`bounda personal-data changes --apply`](#changing-the-declaration) runs it | 0 | `{ categories }`: those whose change of declaration it accepted |
 | `purgeDeadLetters`, `actor` `null`: a pass of the [retention of dead letters](/guides/dead-letters/#keeping-resolved-letters) that removed any | 0 | `{ letters }`, how many it removed, resolved ones past the retention and held ones no restriction keeps any longer |
 | `purgeSubscriberFailures`, `actor` `null`: a pass of the [retention of subscriber failures](/reference/configuration/#subscriber-failures) that removed any | 0 | `{ failures }`, how many it removed |
 | `removeStaleTenantKeys`, and the app's own `removeKeyCopies`, `actor` `null`, as a start and `createWorker`'s `scheduled` run it: one record a copy of a tenant's key it judged, given to the hook with the copy's tenant | 0 | `{ namedBy, former, despiteLostKeys, despiteForgetting, moved, named, lost, retired }`: the tenant whose configuration names the store that held the copy, among its `formerTenantKeys` when `former`, whether the copy, the tenant's only record, was `moved` into the store its configuration names first, `failed` when it was and then left, and, once removed, what the store the tenant's configuration names held, `forgotten`, `anew` (a live record, the copy holding the tenant's forgetting), `holds` or `differs`, and how many versions of its key and keys of its files went with the copy that it neither holds nor retired, `lost`, and that it retired, `retired`, each `{ versions, files }` |
@@ -2699,9 +2777,10 @@ retention, not restricted and not forgotten since, a bounded batch of them each 
 transaction of its own. One instance sweeps at a time, under a lease kept in `bounda_checkpoints`
 that the others leave alone until it lapses, two minutes after the holder last renewed it; an
 instance that stalled past its lease stops at the next person, and the one that took it over goes
-on. The deadline is worked out at sweep time from the setting, so changing it
-applies at once, to everyone, and turning it on applies it to the history: whoever was already
-inactive for that long is forgotten in the first passes. A person named by an event the subscriber has not recorded yet is
+on. The deadline is worked out at sweep time from the setting, so a longer one applies at once, to
+everyone; a shorter one, or turning it on over a history, destroys nothing until you [accept
+it](#changing-the-declaration), and whoever was already inactive for that long is forgotten in the
+passes after that. A person named by an event the subscriber has not recorded yet is
 left for a later pass, read in the transaction that forgets them, so nobody is forgotten for an
 activity the row does not show yet, nor twice when a lease changes hands mid-way; an event stored in
 a transaction running beside it may still be forgotten with them, as one a command stores while
@@ -3762,7 +3841,8 @@ tenant holds a key a legal obligation keeps (see [Categories](#categories)), it 
 data must stay: [hand it back](#handing-a-tenant-back) first, then pass
 `{ despiteLegalObligations: true }`. The other
 exemptions of article 17(3) do not stop it: they let the controller keep data, without requiring it
-to. It resolves to
+to. A category the code took off `legal-obligation` stops it the same way until you [accept the
+change](#changing-the-declaration). It resolves to
 `{ tenant, forgottenAt, eventId, keyCopies }`; `bounda forget-tenant <tenant> --yes` does the same
 from a terminal.
 

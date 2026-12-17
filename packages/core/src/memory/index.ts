@@ -32,6 +32,7 @@ import { RebuildSupersededError } from "../contracts/errors.ts";
 import type { Logger } from "../contracts/logger.ts";
 import { createEphemeralKeys } from "../kernel/personal-data/ephemeral-keys.ts";
 import type { FieldsRecord } from "../modules/view.ts";
+import { createMemoryAcceptedDeclarationStore } from "./accepted-declaration-store.ts";
 import { createMemoryCheckpointStore } from "./checkpoint-store.ts";
 import { createKeptDeadLetterStore } from "./dead-letter-store.ts";
 import { createMemoryEventNotifier } from "./event-notifier.ts";
@@ -266,6 +267,7 @@ export const memory: MemoryFunction = (options = {}) => {
       });
       const indexKeys = createMemoryIndexKeyStore();
       const tenancy = createMemoryTenancyStore();
+      const acceptedDeclaration = createMemoryAcceptedDeclarationStore();
       const recipients = createKeptRecipientStore();
       const events = createMemoryEventStore({
         onAppend: notifier.notify,
@@ -355,6 +357,11 @@ export const memory: MemoryFunction = (options = {}) => {
             key: ["category"],
             rows: personalKeys.categoryRows(),
           }),
+          storageTable({
+            table: "acceptedDeclaration",
+            key: ["scope"],
+            rows: acceptedDeclaration.rows(),
+          }),
           storageTable({ table: "indexKeys", key: ["scope"], rows: indexKeys.rows() }),
           storageTable({ table: "tenancy", key: ["scope"], rows: tenancy.rows() }),
           storageTable({
@@ -396,6 +403,7 @@ export const memory: MemoryFunction = (options = {}) => {
         checkpointStore: checkpoints,
         snapshotStore,
         subscriberFailures: subscriberFailures.store,
+        acceptedDeclaration: acceptedDeclaration.store,
         indexKeys,
       };
       const transact = createMemoryStorageTransaction({
@@ -405,6 +413,7 @@ export const memory: MemoryFunction = (options = {}) => {
         recipients,
         checkpointStore: checkpoints,
         subscriberFailures,
+        acceptedDeclaration,
         entries: {
           inboxLedger: inboxLedger.entries,
           deadLetterStore: deadLetterStore.entries,
@@ -428,6 +437,11 @@ export const memory: MemoryFunction = (options = {}) => {
         subscriberFailures: fence.guard(
           raw.subscriberFailures,
           FENCED_WRITES.subscriberFailures,
+          pass,
+        ),
+        acceptedDeclaration: fence.guard(
+          raw.acceptedDeclaration,
+          FENCED_WRITES.acceptedDeclaration,
           pass,
         ),
         indexKeys: fence.guard(raw.indexKeys, FENCED_WRITES.indexKeys, pass),

@@ -198,6 +198,7 @@ const database = ({
       },
       lastPosition: async () => position,
     },
+    acceptedDeclaration: { get: async () => null },
     personalKeys: {
       list: async (asked: string) => (asked === "p-1" ? keys : []),
       find: async (asked: string, fingerprint: string) =>

@@ -3,7 +3,8 @@ import type { StoredPerson } from "../../adapter/storage/person-store.ts";
 import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.ts";
 import { testPersonalKey } from "../../adapter/testing/fixtures.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
-import { buildPersonalCategories } from "./categories.ts";
+import { keepingOf } from "./accepted-declaration.ts";
+import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 import { personalDataInformation } from "./information.ts";
 
 const said = { purposes: ["Serve the person"], sources: ["data-subject"] } as const;
@@ -37,6 +38,15 @@ const categories = buildPersonalCategories({
   retention: { months: 0, ms: 20 * 86_400_000 },
 });
 
+// What a database that accepted nothing else keeps of them.
+const declaredBy = (declared: PersonalCategories) =>
+  keepingOf(
+    { acceptedDeclaration: { get: async () => null, put: async () => undefined } },
+    declared,
+  );
+
+const keeping = await declaredBy(categories);
+
 const key = (
   category: string,
   lastActiveAt: string | null,
@@ -64,6 +74,7 @@ describe("personalDataInformation", () => {
   it("tells each category's basis, purposes, sources and retention, and whether the person holds data of it", () => {
     const { categories: told } = personalDataInformation({
       categories,
+      keeping,
       keys: [key("profile", null)],
       person: null,
     });
@@ -100,6 +111,7 @@ describe("personalDataInformation", () => {
   it("tells until when each category is kept unless they are active again, the whole person going first", () => {
     const { categories: told } = personalDataInformation({
       categories,
+      keeping,
       keys: [
         key("default", "2026-01-01T00:00:00.000Z"),
         key("profile", "2026-01-01T00:00:00.000Z"),
@@ -122,10 +134,10 @@ describe("personalDataInformation", () => {
     expect(told.fraud?.keptUntil).toBe("2026-01-21T00:00:00.000Z");
   });
 
-  it("tells no end while nothing forgets them: without activity, retention or keys in force", () => {
+  it("tells no end while nothing forgets them: without activity, retention or keys in force", async () => {
     const keys = [key("profile", "2026-01-01T00:00:00.000Z")];
     const told = (args: Partial<Parameters<typeof personalDataInformation>[0]>) =>
-      personalDataInformation({ categories, keys, person: null, ...args }).categories;
+      personalDataInformation({ categories, keeping, keys, person: null, ...args }).categories;
     expect(told({}).profile?.keptUntil).toBe("2026-01-31T00:00:00.000Z");
     // Restricted, the same end, which the retention waits on until the restriction is lifted.
     expect(
@@ -148,6 +160,7 @@ describe("personalDataInformation", () => {
     expect(
       personalDataInformation({
         categories: noRetention,
+        keeping: await declaredBy(noRetention),
         keys: [key("default", "2026-01-01T00:00:00.000Z", "2026-01-05T00:00:00.000Z")],
         person: person("2026-01-01T00:00:00.000Z"),
       }).categories.default,
@@ -157,6 +170,7 @@ describe("personalDataInformation", () => {
   it("tells until when what forgettings kept stays, the latest of them", () => {
     const { categories: told } = personalDataInformation({
       categories,
+      keeping,
       keys: [
         key("invoices", "2026-01-01T00:00:00.000Z", "2026-01-02T00:00:00.000Z"),
         key("invoices", "2026-02-01T00:00:00.000Z", "2026-02-02T00:00:00.000Z"),
@@ -173,6 +187,7 @@ describe("personalDataInformation", () => {
   it("tells each right with the categories it reaches, by their basis, and the decisions on what they hold", () => {
     const { rights, automatedDecisions } = personalDataInformation({
       categories,
+      keeping,
       keys: [key("profile", null), key("fraud", null)],
       person: null,
     });
@@ -197,7 +212,7 @@ describe("personalDataInformation", () => {
     ]);
   });
 
-  it("tells the special categories of data and the criminal data of each category, and lets explicit consent be withdrawn and its data be carried, whatever the basis", () => {
+  it("tells the special categories of data and the criminal data of each category, and lets explicit consent be withdrawn and its data be carried, whatever the basis", async () => {
     const special = buildPersonalCategories({
       module: {
         categories: {
@@ -236,6 +251,7 @@ describe("personalDataInformation", () => {
     });
     const told = personalDataInformation({
       categories: special,
+      keeping: await declaredBy(special),
       keys: [key("care", null)],
       person: null,
     });
@@ -271,7 +287,7 @@ describe("personalDataInformation", () => {
     ]);
   });
 
-  it("tells the purposes the GDPR has rules for and the exemptions that keep a category past erasure, and the objections each purpose opens", () => {
+  it("tells the purposes the GDPR has rules for and the exemptions that keep a category past erasure, and the objections each purpose opens", async () => {
     const special = (condition: string) => ({ kinds: ["health"], condition });
     const purposed = buildPersonalCategories({
       module: {
@@ -310,7 +326,12 @@ describe("personalDataInformation", () => {
       } as unknown as PersonalDataModule,
       retention: null,
     });
-    const told = personalDataInformation({ categories: purposed, keys: [], person: null });
+    const told = personalDataInformation({
+      categories: purposed,
+      keeping: await declaredBy(purposed),
+      keys: [],
+      person: null,
+    });
     expect(told.categories.news).toMatchObject({
       processedFor: ["direct-marketing"],
       retired: false,
@@ -356,7 +377,7 @@ describe("personalDataInformation", () => {
     ]);
   });
 
-  it("leaves out the rights that reach none of the app's categories, and decisions on what they do not hold", () => {
+  it("leaves out the rights that reach none of the app's categories, and decisions on what they do not hold", async () => {
     const plain = buildPersonalCategories({
       module: {
         categories: { invoices: { basis: "legal-obligation", retention: "6y", ...said } },
@@ -368,6 +389,7 @@ describe("personalDataInformation", () => {
     });
     const { rights, automatedDecisions } = personalDataInformation({
       categories: plain,
+      keeping: await declaredBy(plain),
       keys: [],
       person: null,
     });

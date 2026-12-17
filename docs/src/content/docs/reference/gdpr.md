@@ -47,7 +47,10 @@ else, in a port's own store, a log, a file, another service, is the app's to ans
   default, and the record of processing flags each field left in it, by name. A category the app no
   longer collects anything in is [retired](/guides/personal-data/#retiring-a-category), keeping its
   declaration, never dropped: what it holds goes after its retention all the same, and a start
-  refuses a store that recorded a category the app neither declares nor retires. What the runtime keeps of
+  refuses a store that recorded a category the app neither declares nor retires. A declaration edited
+  to keep less destroys nothing until you
+  [accept it](/guides/personal-data/#changing-the-declaration), so accept a shortened retention
+  promptly: until then data is kept for the longer one. What the runtime keeps of
   its own work goes too: remembered answers after `runtime.commands.idempotencyKeyLifetime`, a
   subscriber's last failure once it is resolved, or its subscriber gone, for
   [`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures), 30 days
@@ -387,7 +390,8 @@ What a copy kept in the clear is in the [limitations](/reference/limitations/).
 controller must be able to show that each request was honoured, and without undue delay, 5(2)
 and 17(1), and that the time limits its record of processing envisages for erasure, 30(1)(f), are
 kept: a call of `forget`, from a client, the CLI or a policy or process; each forgetting the
-retention commits; `forgetTenant`; a hand application of the forget ledger, `forgetAgain` and
+retention commits; `forgetTenant`; each declaration accepted that keeps data for less,
+`acceptPersonalDataChanges`; a hand application of the forget ledger, `forgetAgain` and
 `applyAgain`, entries reached in another tenant's store included, refused while the ledger cannot
 be reconciled first, and each reconciliation that commits forgettings again after a restore, the
 one a record of a hand application tells on a copy taken before it included; each

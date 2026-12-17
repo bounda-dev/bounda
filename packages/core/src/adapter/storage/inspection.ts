@@ -18,6 +18,7 @@ export type InspectedStore =
   | "indexKeys"
   | "supersededKeys"
   | "personalCategories"
+  | "acceptedDeclaration"
   | "tenancy"
   | "tenantFence"
   | "persons"
@@ -54,6 +55,7 @@ export const STORAGE_STORES: readonly Exclude<InspectedStore, "readModel">[] = [
   "indexKeys",
   "supersededKeys",
   "personalCategories",
+  "acceptedDeclaration",
   "tenancy",
   "tenantFence",
   "persons",

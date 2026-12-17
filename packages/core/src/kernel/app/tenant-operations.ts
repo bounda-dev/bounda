@@ -13,6 +13,7 @@ import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { RetireTenantKeysAccess } from "../../modules/audit.ts";
 import type { RotateTenantKeyOptions, TenantKeyVersions } from "../app.ts";
+import { keepingOf } from "../personal-data/accepted-declaration.ts";
 import type { ChangeReport } from "../personal-data/access.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
 import type { FileEncryptions } from "../personal-data/file-encryption.ts";
@@ -46,10 +47,12 @@ import type { RestoreSettlement } from "./restore-settlement.ts";
 export interface CreateTenantOperationsArgs {
   readonly tenant: string;
   readonly hierarchy: KeyHierarchy | null;
-  readonly written: Pick<Storage, "personalKeys">;
+  readonly written: Pick<Storage, "personalKeys" | "acceptedDeclaration">;
   // The database as the adapter opened it, which the thaw writes the held declarations to.
   readonly opened: Storage;
   readonly categories: PersonalCategories;
+  // Rejects while what the database accepted of the declaration may be out of date.
+  readonly declarationCurrent: () => Promise<void>;
   readonly fileEncryptions: FileEncryptions;
   readonly forgettingRecord: Pick<ForgettingRecord, "claimant" | "own">;
   readonly tenantForgetting: Pick<ForgettingSettlement, "settle">;
@@ -100,6 +103,7 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
   written,
   opened: adapted,
   categories: personalCategories,
+  declarationCurrent,
   fileEncryptions,
   forgettingRecord,
   tenantForgetting: { settle: settleForgotten },
@@ -156,15 +160,24 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
       // Newer code declares it, and may keep its keys whatever this call says.
       const ahead = categories.find((category) => personalCategories.ahead(category));
       if (ahead !== undefined) throw runtimeText(new CategoryAheadError(ahead));
-      const held = categories.filter((category) =>
-        personalCategories.all.some(
-          ({ name, basis }) => name === category && basis === "legal-obligation",
-        ),
+      await declarationCurrent();
+      const keeping = await keepingOf(written, personalCategories);
+      const byLaw = categories.filter(keeping.survivesTenant);
+      const held = byLaw.filter(
+        (category) => personalCategories.of(category)?.basis === "legal-obligation",
       );
       if (held.length > 0 && !despiteLegalObligations) {
         throw runtimeText(
           new ValidationError(
             `Tenant ${tenantId}'s persons hold keys a legal obligation keeps (${held.join(", ")}): hand the data back first, then forget the tenant with despiteLegalObligations`,
+            [{ path: ["despiteLegalObligations"], message: "Expected true to destroy them too" }],
+          ),
+        );
+      }
+      if (byLaw.length > 0 && !despiteLegalObligations) {
+        throw runtimeText(
+          new ValidationError(
+            `Tenant ${tenantId}'s persons hold keys a legal obligation keeps under the personal data declaration its database accepted, though not under this code's (${byLaw.join(", ")}): accept the change first, as bounda personal-data changes --apply does, or forget the tenant with despiteLegalObligations`,
             [{ path: ["despiteLegalObligations"], message: "Expected true to destroy them too" }],
           ),
         );

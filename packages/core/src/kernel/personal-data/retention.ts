@@ -10,7 +10,7 @@ import type {
 } from "../../adapter/storage/person-store.ts";
 import type { DueKey, PersonalKeyStore } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { type Retention, retentionEnd, retentionStart } from "../../contracts/duration.ts";
+import type { Retention } from "../../contracts/duration.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -22,6 +22,7 @@ import type { Subscriber } from "../dispatch/delivery.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { createLease } from "../shared/lease.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
+import { type Keeping, keepingOf } from "./accepted-declaration.ts";
 import type { RecordAccess } from "./access.ts";
 import { isActivity } from "./activity.ts";
 import { formatRetention, type PersonalCategories, type PersonalCategory } from "./categories.ts";
@@ -55,7 +56,8 @@ export const RETENTION_LEASE = "personal-data:retention:lease";
 export interface CategoryRetentionStatus {
   readonly category: string;
   /**
-   * As `bounda.personal-data.ts` writes it, `"30d"` or `"6y"`.
+   * As `bounda.personal-data.ts` writes it, `"30d"` or `"6y"`: a shorter one than the database
+   * accepted destroys nothing before the accepted one does, until `acceptPersonalDataChanges`.
    */
   readonly retention: string;
   readonly due: number;
@@ -121,10 +123,13 @@ export interface RetentionDueOfFunction {
   (args: RetentionDueArgs): RetentionDueFunction;
 }
 
-const isPast = (lastActiveAt: string | null, retention: Retention | null, now: Date): boolean =>
-  lastActiveAt !== null &&
-  retention !== null &&
-  retentionEnd(Date.parse(lastActiveAt), retention) <= now.getTime();
+const isPast = (
+  keeping: Keeping,
+  category: string,
+  lastActiveAt: string | null,
+  now: Date,
+): boolean =>
+  lastActiveAt !== null && keeping.endOf(category, Date.parse(lastActiveAt)) <= now.getTime();
 
 /**
  * Whether the retention would forget at `now` the person as a whole, past the app's retention, or
@@ -135,13 +140,12 @@ export const retentionDueOf: RetentionDueOfFunction =
   ({ categories, batchSize, checkpoints }) =>
   async (stores, personId, now, keys) => {
     const row = await stores.persons.get(personId);
+    const keeping = await keepingOf(stores, categories);
     const past =
       keys === null
-        ? isIdle(row) && isPast(row.lastActiveAt, categories.default.retention, now)
+        ? isIdle(row) && isPast(keeping, categories.default.name, row.lastActiveAt, now)
         : (row?.restrictedSince ?? null) === null &&
-          keys.every(({ category, lastActiveAt }) =>
-            isPast(lastActiveAt, categories.of(category)?.retention ?? null, now),
-          );
+          keys.every(({ category, lastActiveAt }) => isPast(keeping, category, lastActiveAt, now));
     if (!past) return false;
     const through = await checkpoints.get(RETENTION_SUBSCRIBER);
     return rowIsCurrent(stores.eventStore, personId, through, batchSize);
@@ -253,6 +257,11 @@ export interface CreateRetentionSweepArgs {
    * Where each forgetting is recorded; nowhere without it, as in a test of the sweep alone.
    */
   readonly recordAccess?: RecordAccess;
+  /**
+   * Rejects while what the database accepted of the declaration may be out of date: the sweep
+   * then waits.
+   */
+  readonly declarationCurrent?: () => Promise<void>;
 }
 
 export interface CreateRetentionSweepFunction {
@@ -266,7 +275,10 @@ type IdlePerson = StoredPerson & { readonly lastActiveAt: string };
 type RetainedKey = DueKey & { readonly retainedSince: string };
 
 // Where a forgetting is checked: on the store before its intention, and again in its transaction.
-type CheckedStores = Pick<StorageTransaction, "persons" | "personalKeys" | "eventStore">;
+type CheckedStores = Pick<
+  StorageTransaction,
+  "persons" | "personalKeys" | "eventStore" | "acceptedDeclaration"
+>;
 
 interface Swept {
   readonly forgotten: number;
@@ -278,8 +290,8 @@ interface Swept {
 // What a list of things to forget is read through: persons idle past the app's retention, or the
 // keys of one category idle past its own.
 interface Sweepable<Due> {
-  // The latest last activity due at `at`; every one is when omitted.
-  activeBefore(at: number): Date | undefined;
+  // The latest last activity due at `at`; every one is when omitted, and none ever when `null`.
+  activeBefore(at: number): Date | undefined | null;
   // When one listed comes due.
   deadlineOf(due: Due): number;
   list(args: {
@@ -327,6 +339,7 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
   batchSize,
   forgotten: onForgotten,
   recordAccess,
+  declarationCurrent,
 }) => {
   // Resolves `undone` for one whose record is behind, or who was given a key since the intention,
   // left for a later pass, and `skipped` for one restricted, or forgotten by another instance,
@@ -393,9 +406,21 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
     return "forgotten";
   };
 
-  const persons = (retention: Retention): Sweepable<IdlePerson> => ({
-    activeBefore: (at) => new Date(retentionStart(at, retention)),
-    deadlineOf: ({ lastActiveAt }) => retentionEnd(Date.parse(lastActiveAt), retention),
+  const activeBeforeIn = (keeping: Keeping, category: string, at: number): Date | null => {
+    const start = keeping.startOf(category, at);
+    return start === null ? null : new Date(start);
+  };
+  // Read again in the transaction, as code that keeps it for longer may have started since.
+  const stillPast = async (
+    stores: CheckedStores,
+    category: string,
+    lastActiveAt: string,
+  ): Promise<boolean> =>
+    isPast(await keepingOf(stores, categories), category, lastActiveAt, clock.now());
+
+  const persons = (keeping: Keeping, category: string): Sweepable<IdlePerson> => ({
+    activeBefore: (at) => activeBeforeIn(keeping, category, at),
+    deadlineOf: ({ lastActiveAt }) => keeping.endOf(category, Date.parse(lastActiveAt)),
     list: (args) => storage.persons.listIdle(args) as Promise<readonly IdlePerson[]>,
     count: (activeBefore) => storage.persons.countIdle({ activeBefore }),
     nextHoldEnd: (after) => storage.persons.nextHoldEnd(after),
@@ -405,7 +430,12 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
         person.person,
         { kind: "whole" },
         async (transaction) => {
-          if (!isIdle(await transaction.persons.get(person.person))) return "skipped";
+          if (
+            !isIdle(await transaction.persons.get(person.person)) ||
+            !(await stillPast(transaction, category, person.lastActiveAt))
+          ) {
+            return "skipped";
+          }
           return (await rowIsCurrent(transaction.eventStore, person.person, through, batchSize))
             ? "go"
             : "undone";
@@ -416,15 +446,13 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
     describe: (person) => ({ personId: person.person }),
   });
 
-  const keysOf = (category: PersonalCategory & { readonly retention: Retention }) =>
+  const keysOf = (keeping: Keeping, category: string) =>
     ({
-      activeBefore: (at) => new Date(retentionStart(at, category.retention)),
-      deadlineOf: ({ lastActiveAt }) => retentionEnd(Date.parse(lastActiveAt), category.retention),
-      list: (args) => storage.personalKeys.listDue({ ...args, category: category.name }),
-      count: (activeBefore) =>
-        storage.personalKeys.countDue({ category: category.name, activeBefore }),
-      nextHoldEnd: (after) =>
-        storage.personalKeys.nextDueHoldEnd({ category: category.name, after }),
+      activeBefore: (at) => activeBeforeIn(keeping, category, at),
+      deadlineOf: ({ lastActiveAt }) => keeping.endOf(category, Date.parse(lastActiveAt)),
+      list: (args) => storage.personalKeys.listDue({ ...args, category }),
+      count: (activeBefore) => storage.personalKeys.countDue({ category, activeBefore }),
+      nextHoldEnd: (after) => storage.personalKeys.nextDueHoldEnd({ category, after }),
       holdOf: (due) => due.hold,
       forget: (due, through) =>
         forgetting(
@@ -435,7 +463,11 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
               transaction.persons.get(due.person),
               transaction.personalKeys.find(due.person, due.fingerprint),
             ]);
-            if ((row?.restrictedSince ?? null) !== null || key?.lastActiveAt !== due.lastActiveAt) {
+            if (
+              (row?.restrictedSince ?? null) !== null ||
+              key?.lastActiveAt !== due.lastActiveAt ||
+              !(await stillPast(transaction, category, due.lastActiveAt))
+            ) {
               return "skipped";
             }
             if (key.retainedSince !== null) return "go";
@@ -450,49 +482,48 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
       describe: (due) => ({ personId: due.person, category: due.category }),
     }) satisfies Sweepable<DueKey>;
 
-  // What a forgetting kept that no erasure exemption keeps any more, as a category whose
-  // declaration changed or that the app no longer declares, goes at once; a category only newer
-  // code declares, recorded since the start, waits for that code.
-  const exempt = categories.declared
-    .filter(({ exemptions }) => exemptions.length > 0)
-    .map(({ name }) => name);
-  const spared = async (): Promise<readonly string[]> => [
-    ...exempt,
-    ...(await storage.personalKeys.recordedCategories()).filter((name) => categories.ahead(name)),
-  ];
-  const keptBeyond: Sweepable<RetainedKey> = {
-    activeBefore: () => undefined,
-    deadlineOf: ({ retainedSince }) => Date.parse(retainedSince),
-    list: async ({ releasedBy, limit }) =>
-      storage.personalKeys.listRetained({ except: await spared(), releasedBy, limit }) as Promise<
-        readonly RetainedKey[]
-      >,
-    count: async () => storage.personalKeys.countRetained({ except: await spared() }),
-    nextHoldEnd: async (after) =>
-      storage.personalKeys.nextRetainedHoldEnd({ except: await spared(), after }),
-    holdOf: (due) => due.hold,
-    forget: (due) =>
-      forgetting(
-        due.person,
-        { kind: "keys", fingerprints: [due.fingerprint] },
-        async (transaction) => {
-          const [row, key] = await Promise.all([
-            transaction.persons.get(due.person),
-            transaction.personalKeys.find(due.person, due.fingerprint),
-          ]);
-          return (row?.restrictedSince ?? null) !== null ||
-            key === null ||
-            key.retainedSince === null ||
-            exempt.includes(key.category) ||
-            categories.ahead(key.category)
-            ? "skipped"
-            : "go";
-        },
-        false,
-      ),
-    hold: (due, hold) =>
-      storage.personalKeys.holdDue(due.person, due.fingerprint, due.lastActiveAt, hold),
-    describe: (due) => ({ personId: due.person, category: due.category }),
+  // What a forgetting kept that no erasure exemption keeps any more, as a category whose changed
+  // declaration was accepted or that the app no longer declares, goes at once; a category only
+  // newer code declares, recorded since the start, waits for that code.
+  const keptBeyond = (keeping: Keeping): Sweepable<RetainedKey> => {
+    const spared = async (): Promise<readonly string[]> => [
+      ...keeping.outliving,
+      ...(await storage.personalKeys.recordedCategories()).filter((name) => categories.ahead(name)),
+    ];
+    return {
+      activeBefore: () => undefined,
+      deadlineOf: ({ retainedSince }) => Date.parse(retainedSince),
+      list: async ({ releasedBy, limit }) =>
+        storage.personalKeys.listRetained({ except: await spared(), releasedBy, limit }) as Promise<
+          readonly RetainedKey[]
+        >,
+      count: async () => storage.personalKeys.countRetained({ except: await spared() }),
+      nextHoldEnd: async (after) =>
+        storage.personalKeys.nextRetainedHoldEnd({ except: await spared(), after }),
+      holdOf: (due) => due.hold,
+      forget: (due) =>
+        forgetting(
+          due.person,
+          { kind: "keys", fingerprints: [due.fingerprint] },
+          async (transaction) => {
+            const [row, key] = await Promise.all([
+              transaction.persons.get(due.person),
+              transaction.personalKeys.find(due.person, due.fingerprint),
+            ]);
+            return (row?.restrictedSince ?? null) !== null ||
+              key === null ||
+              key.retainedSince === null ||
+              (await keepingOf(transaction, categories)).keeps(key.category, "requested") ||
+              categories.ahead(key.category)
+              ? "skipped"
+              : "go";
+          },
+          false,
+        ),
+      hold: (due, hold) =>
+        storage.personalKeys.holdDue(due.person, due.fingerprint, due.lastActiveAt, hold),
+      describe: (due) => ({ personId: due.person, category: due.category }),
+    };
   };
 
   // When the store itself fails a pass, so no record can keep the wait, the sweep stops in this
@@ -568,8 +599,10 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
     through: () => Promise<number>,
   ): Promise<Swept> => {
     const at = now.getTime();
+    const activeBefore = sweepable.activeBefore(at);
+    if (activeBefore === null) return { forgotten: 0, kept: true, lost: false };
     const due = await sweepable.list({
-      activeBefore: sweepable.activeBefore(at),
+      activeBefore,
       releasedBy: now,
       limit: RETENTION_SWEEP_LIMIT,
     });
@@ -595,10 +628,11 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
       ? {}
       : {
           status: async (now: Date) => {
-            const [due, [first]] = await Promise.all([
-              sweepable.count(sweepable.activeBefore(now.getTime())),
-              sweepable.list({ limit: 1 }),
-            ]);
+            const activeBefore = sweepable.activeBefore(now.getTime());
+            const [due, [first]] =
+              activeBefore === null
+                ? [0, []]
+                : await Promise.all([sweepable.count(activeBefore), sweepable.list({ limit: 1 })]);
             return {
               category: category.name,
               retention: formatRetention(category.retention),
@@ -610,17 +644,21 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
         }),
   });
 
-  // The default category's retention is the app's, which forgets persons as a whole.
-  const runners: readonly Runner[] = [
-    ...categories.all.flatMap((category) => {
-      const { retention } = category;
-      if (retention === null) return [];
-      return category.basis === null
-        ? [runnerOf(persons(retention), { ...category, retention })]
-        : [runnerOf(keysOf({ ...category, retention }), { ...category, retention })];
-    }),
-    runnerOf(keptBeyond),
-  ];
+  // The default category's retention is the app's, which forgets persons as a whole. Read anew for
+  // each pass, as another instance may accept a declaration, or start on one that keeps more.
+  const runnersNow = async (): Promise<readonly Runner[]> => {
+    const keeping = await keepingOf(storage, categories);
+    return [
+      ...categories.all.flatMap((category) => {
+        const { name, retention } = category;
+        if (retention === null) return [];
+        return category.basis === null
+          ? [runnerOf(persons(keeping, name), { ...category, retention })]
+          : [runnerOf(keysOf(keeping, name), { ...category, retention })];
+      }),
+      runnerOf(keptBeyond(keeping)),
+    ];
+  };
 
   const sweep = async (now: Date): Promise<number> => {
     const at = now.getTime();
@@ -633,7 +671,7 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
     };
     let forgotten = 0;
     let kept = true;
-    for (const runner of runners) {
+    for (const runner of await runnersNow()) {
       const swept = await runner.sweep(now, through);
       forgotten += swept.forgotten;
       kept &&= swept.kept;
@@ -648,6 +686,7 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
   // the hold's end is named alone, so in the rare case of a retention lengthened since, a host
   // wakes once too early, finds the hold over, and from then on reads the deadline of those free.
   const nextDueOf = async <Due>(sweepable: Sweepable<Due>, now: Date): Promise<number> => {
+    if (sweepable.activeBefore(now.getTime()) === null) return Number.POSITIVE_INFINITY;
     const deadlineOf = (due: Due | undefined): number =>
       due === undefined ? Number.POSITIVE_INFINITY : sweepable.deadlineOf(due);
     const [first] = await sweepable.list({ limit: 1 });
@@ -666,6 +705,7 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
       const at = now.getTime();
       if (pause.isPaused(at)) return 0;
       try {
+        await declarationCurrent?.();
         return await sweep(now);
       } catch (error) {
         pause.pause(at);
@@ -675,6 +715,7 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
     },
     nextDueAt: async () => {
       const now = clock.now();
+      const runners = await runnersNow();
       const next = Math.min(...(await Promise.all(runners.map((runner) => runner.nextDue(now)))));
       return next === Number.POSITIVE_INFINITY
         ? null
@@ -682,9 +723,10 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
     },
     status: async () => {
       const now = clock.now();
+      const [runners, keeping] = await Promise.all([runnersNow(), keepingOf(storage, categories)]);
       const [statuses, beyond] = await Promise.all([
         Promise.all(runners.flatMap(({ status }) => (status === undefined ? [] : [status(now)]))),
-        keptBeyond.count(undefined),
+        keptBeyond(keeping).count(undefined),
       ]);
       return { categories: statuses, keptBeyond: beyond };
     },

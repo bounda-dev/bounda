@@ -16,6 +16,7 @@ import {
 import type { Storage } from "@bounda-dev/core/adapter";
 import { DEFAULT_TABLE_PREFIX, tableNameFor } from "@bounda-dev/core/adapter/sql";
 import {
+  acceptedDeclarationStoreContract,
   accessLogContract,
   checkpointStoreContract,
   contractFields,
@@ -85,6 +86,7 @@ describe("sqlite adapter in memory", () => {
   tenantFenceContract({ create: async () => sqlite({ memory: true }) });
   tenantKeyStoreContract({ create: () => sqlite({ memory: true }).createTenantKeyStore() });
   subscriberFailureStoreContract({ create: openStorage });
+  acceptedDeclarationStoreContract({ create: openStorage });
   tableContract({
     create: async () =>
       (
@@ -458,6 +460,7 @@ describe("sqlite adapter on a file", () => {
       ["storage", 17],
       ["storage", 18],
       ["storage", 19],
+      ["storage", 20],
     ]);
   });
 
@@ -517,6 +520,7 @@ describe("sqlite adapter on a file", () => {
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'app_%' ORDER BY name",
     );
     expect(tables.rows.map((row) => row.name)).toEqual([
+      "app_accepted_declaration",
       "app_checkpoints",
       "app_dead_letters",
       "app_disclosures",

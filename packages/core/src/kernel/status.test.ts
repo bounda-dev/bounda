@@ -206,6 +206,7 @@ describe("readAppStatus", () => {
       forgottenTenant: down("the forgotten tenant's ledger"),
       frozenTenant: down("the fence"),
       retention: { status: down("the persons") },
+      personalDataChanges: down("the accepted declaration"),
       recipients: down("the recipients"),
     });
     expect(status).toEqual({
@@ -226,6 +227,7 @@ describe("readAppStatus", () => {
       frozenTenant: { unreadable: true },
       keyRotation: { unreadable: true },
       retention: { unreadable: true },
+      personalDataChanges: { unreadable: true },
       deadLetterRetention: null,
       subscriberFailureRetention: null,
       recipients: { unreadable: true },
@@ -287,6 +289,13 @@ describe("readAppStatus", () => {
         [
           "error",
           "a part of the status could not be read",
+          "personalDataChanges",
+          undefined,
+          "the accepted declaration is down",
+        ],
+        [
+          "error",
+          "a part of the status could not be read",
           "keyRotation",
           undefined,
           "the keys is down",
@@ -328,7 +337,7 @@ describe("readAppStatus", () => {
         ],
       ]),
     );
-    expect(entries).toHaveLength(12);
+    expect(entries).toHaveLength(13);
     expect(unreadableParts(status)).toEqual([
       "schema (readModels.reports)",
       "restoresFound",
@@ -341,6 +350,7 @@ describe("readAppStatus", () => {
       "frozenTenant",
       "keyRotation",
       "retention",
+      "personalDataChanges",
       "recipients",
     ]);
   });
@@ -392,6 +402,7 @@ describe("unreadableParts", () => {
       frozenTenant: null,
       keyRotation: null,
       retention: null,
+      personalDataChanges: [],
       deadLetterRetention: null,
       subscriberFailureRetention: null,
       recipients: [],

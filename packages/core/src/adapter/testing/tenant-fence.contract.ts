@@ -85,6 +85,7 @@ const writesOf = (storage: Storage): readonly (readonly [string, () => Promise<u
     () =>
       storage.inboxLedger.tryClaim({ handler: "h", eventId: "e-9", now: at(1), leaseMs: 60_000 }),
   ],
+  ["acceptedDeclaration.put", () => storage.acceptedDeclaration.put({ categories: {} })],
   ["deadLetterStore.add", () => storage.deadLetterStore.add(testDeadLetter("l-2"))],
   [
     "deadLetterStore.updateStatus",
@@ -206,6 +207,7 @@ const stateOf = async (storage: Storage) => ({
   person: await storage.persons.get("c-1"),
   disclosures: await storage.recipients.disclosures("c-1"),
   declared: await storage.recipients.declared(),
+  accepted: await storage.acceptedDeclaration.get(),
 });
 
 /**

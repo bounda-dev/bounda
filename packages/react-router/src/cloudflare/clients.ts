@@ -60,6 +60,8 @@ const lazyStub = (stubOf: () => Promise<BoundaStub>): BoundaStub => ({
   unfreezeTenant: async (...args) => (await stubOf()).unfreezeTenant(...args),
   rotateTenantKey: async (...args) => (await stubOf()).rotateTenantKey(...args),
   retireTenantKeys: async (...args) => (await stubOf()).retireTenantKeys(...args),
+  personalDataChanges: async (...args) => (await stubOf()).personalDataChanges(...args),
+  acceptPersonalDataChanges: async (...args) => (await stubOf()).acceptPersonalDataChanges(...args),
 });
 
 export const cloudflareClients: CloudflareClientsFunction = <R extends Registry>({

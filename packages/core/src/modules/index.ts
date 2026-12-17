@@ -9,6 +9,7 @@ export type {
   UnknownState,
 } from "./aggregate.ts";
 export type {
+  AcceptPersonalDataChangesAccess,
   AccessOutcome,
   AppliedAgainCounts,
   ApplyAgainAccess,

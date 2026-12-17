@@ -1,6 +1,7 @@
 import { ConfigurationError } from "@bounda-dev/core";
 import type { SchemaScopeName, SchemaVersion } from "@bounda-dev/core/adapter";
 import {
+  acceptedDeclarationTableStatement,
   eventMarksTableStatement,
   eventTypesTableStatement,
   fillEventTypesStatement,
@@ -466,6 +467,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       tables.personalCategories,
       tables.eventMarks,
       tables.lineageNames,
+      tables.acceptedDeclaration,
     ],
     statements: [
       ...latestStorageTablesStatements(tables),
@@ -481,6 +483,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       }),
       eventMarksTableStatement({ dialect: postgresqlDialect, table: tables.eventMarks }),
       lineageNamesTableStatement({ dialect: postgresqlDialect, table: tables.lineageNames }),
+      acceptedDeclarationTableStatement(tables.acceptedDeclaration),
     ],
   },
   migrations: [
@@ -597,6 +600,10 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       },
     },
     { version: 20, migrate: (tx) => keyRestrictionsByChange(tx, schema, tables) },
+    {
+      version: 21,
+      migrate: (tx) => tx.run(acceptedDeclarationTableStatement(tables.acceptedDeclaration), []),
+    },
   ],
 });
 

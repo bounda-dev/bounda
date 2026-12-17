@@ -1,5 +1,6 @@
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { SchemaScopeName } from "../adapter.ts";
+import { acceptedDeclarationTableStatement } from "../sql/accepted-declaration-store.ts";
 import type { SqlDatabase, SqlTransaction } from "../sql/database.ts";
 import { instancesOfEarlierLetters, resolvedAtOfEarlierLetters } from "../sql/dead-letters.ts";
 import { sqliteDialect } from "../sql/dialect.ts";
@@ -437,6 +438,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
       tables.personalCategories,
       tables.eventMarks,
       tables.lineageNames,
+      tables.acceptedDeclaration,
     ],
     statements: [
       ...latestStorageTablesStatements(tables),
@@ -452,6 +454,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
       }),
       eventMarksTableStatement({ dialect: sqliteDialect, table: tables.eventMarks }),
       lineageNamesTableStatement({ dialect: sqliteDialect, table: tables.lineageNames }),
+      acceptedDeclarationTableStatement(tables.acceptedDeclaration),
     ],
   },
   migrations: [
@@ -548,6 +551,10 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
     },
     { version: 18, migrate: (tx) => keepCommandVersions(tx, tables) },
     { version: 19, migrate: (tx) => keyRestrictionsByChange(tx, tables) },
+    {
+      version: 20,
+      migrate: (tx) => tx.run(acceptedDeclarationTableStatement(tables.acceptedDeclaration), []),
+    },
   ],
 });
 

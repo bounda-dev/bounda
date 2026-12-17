@@ -451,6 +451,7 @@ const sealed = stamped({
 const categorized = stamped({
   aggregates: {
     customer: {
+      stateFingerprint: "restore-contract-categorized",
       state: { initialState: {} },
       events: {
         customerBilled: {
@@ -512,6 +513,18 @@ const categorized = stamped({
     },
   },
 } as unknown as Registry);
+
+// The same once nobody keeps the tax id by law any more, so a forgetting would reach it.
+const unexempted = {
+  ...categorized,
+  personalData: {
+    ...categorized.personalData,
+    categories: {
+      ...categorized.personalData?.categories,
+      invoices: { ...categorized.personalData?.categories.invoices, basis: "contract" },
+    },
+  },
+} as unknown as Registry;
 
 const billOf = (person: string) => ({
   newsletter: `${person}.newsletter@example.com`,
@@ -3091,6 +3104,91 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         await expectForgotten(openedAs(restored.config.storage), "bob", {
           values: [bob.newsletter, bob.name],
         });
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    const taxIdOf = async ({ app }: Started, person: string): Promise<unknown> =>
+      (await app.exportPersonalData(person)).events[0]?.data.taxId;
+
+    it(
+      "applies again a forgetting made under a declaration nobody accepted as the one accepted has it, destroying nothing more",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const open = (storage: Adapter, chosen: Registry) =>
+          start(storage, target.forgetLedger, BEFORE_ROTATION, clock, { registry: chosen });
+        const first = await open(target.storage, categorized);
+        await first.commands.billCustomer?.({ customerId: "ana", ...billOf("ana") });
+        await target.backUp();
+        await first.app.stop();
+        const redeployed = await open(target.storage, unexempted);
+        await redeployed.app.forget("ana");
+        await redeployed.app.runUntilIdle();
+        await redeployed.app.stop();
+
+        const restored = await open(await target.restore(), unexempted);
+        await restored.app.runUntilIdle();
+        expect(await restored.app.personalDataChanges()).toMatchObject([{ category: "invoices" }]);
+        expect(await taxIdOf(restored, "ana")).toBe(billOf("ana").taxId);
+        await restored.app.acceptPersonalDataChanges();
+        await restored.app.runUntilIdle();
+        expect(await taxIdOf(restored, "ana")).toBeNull();
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "does not ask again for what was accepted after the copy was taken",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const open = (storage: Adapter, chosen: Registry) =>
+          start(storage, target.forgetLedger, BEFORE_ROTATION, clock, { registry: chosen });
+        const first = await open(target.storage, categorized);
+        await first.commands.billCustomer?.({ customerId: "ana", ...billOf("ana") });
+        await target.backUp();
+        await first.app.stop();
+        clock.advance(60_000);
+        const redeployed = await open(target.storage, unexempted);
+        await redeployed.app.acceptPersonalDataChanges();
+        await redeployed.app.forget("ana");
+        await redeployed.app.runUntilIdle();
+        expect(await taxIdOf(redeployed, "ana")).toBeNull();
+        await redeployed.app.stop();
+
+        const restored = await open(await target.restore(), unexempted);
+        await restored.app.runUntilIdle();
+        expect(await restored.app.personalDataChanges()).toEqual([]);
+        expect(await taxIdOf(restored, "ana")).toBeNull();
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it.skipIf(!hot)(
+      "takes again under a running app what was accepted after the copy was taken",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const open = (storage: Adapter, chosen: Registry) =>
+          start(storage, target.forgetLedger, BEFORE_ROTATION, clock, { registry: chosen });
+        const first = await open(target.storage, categorized);
+        await first.commands.billCustomer?.({ customerId: "ana", ...billOf("ana") });
+        await first.app.stop();
+        const redeployed = await open(target.storage, unexempted);
+        await redeployed.app.runUntilIdle();
+        await target.backUp();
+        clock.advance(60_000);
+        await redeployed.app.acceptPersonalDataChanges();
+        await redeployed.app.forget("ana");
+        await redeployed.app.runUntilIdle();
+
+        await target.restore(openedAs(redeployed.app.config.storage));
+        clock.advance(GENERATION_INTERVAL_MS);
+        await redeployed.app.runUntilIdle();
+        expect(await redeployed.app.personalDataChanges()).toEqual([]);
+        await redeployed.app.runUntilIdle();
+        expect(await taxIdOf(redeployed, "ana")).toBeNull();
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

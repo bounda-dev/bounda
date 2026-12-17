@@ -11,10 +11,10 @@ import type { CausationContext } from "../../contracts/metadata.ts";
 import type { CallOutcome, ForgetAccess } from "../../modules/audit.ts";
 import type { ForgetOptions, RestrictionBasis } from "../../modules/personal-data.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { keepingOf } from "../personal-data/accepted-declaration.ts";
 import { checked, type RecordAccess } from "../personal-data/access.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
 import {
-  endsKeptOf,
   forgetReasonOf,
   forgetScopeOf,
   forgettingDetail,
@@ -285,7 +285,7 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
           personId,
           reason,
           scope,
-          ends: endsKeptOf(personalCategories, reason),
+          ends: (await keepingOf(storage, personalCategories)).ends(reason),
           keys: storage.personalKeys,
           actor: context.actor,
         });

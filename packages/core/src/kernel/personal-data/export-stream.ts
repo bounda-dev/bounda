@@ -38,6 +38,7 @@ import type { RecipientsRuntime } from "../recipients/build.ts";
 import { PersonalDataChangedError } from "../recipients/gate.ts";
 import { recipientsOf } from "../recipients/listing.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { keepingOf } from "./accepted-declaration.ts";
 import { openAnswer } from "./answers.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { commandAsHeld } from "./command-shapes.ts";
@@ -344,6 +345,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   const restrictions = processingRestrictionsOf(await storage.persons.restrictions(personId));
   const information = personalDataInformation({
     categories,
+    keeping: await keepingOf(storage, categories),
     keys: await storage.personalKeys.list(personId),
     person: await storage.persons.get(personId),
   });
