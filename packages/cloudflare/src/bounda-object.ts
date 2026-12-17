@@ -23,6 +23,7 @@ import {
   type ListDeadLettersArgs,
   type Logger,
   NotFoundError,
+  type PersonalDataChange,
   type PersonalDataExport,
   type PersonalDataExportOptions,
   type PersonRecipient,
@@ -255,6 +256,16 @@ export interface BoundaObjectMethods {
    * Retires the older versions of the tenant's key, as `BoundaClient.retireTenantKeys` does.
    */
   retireTenantKeys(actor?: string): Promise<RpcOutcome<readonly string[]>>;
+  /**
+   * What the code declares that keeps personal data for less than the object accepted, as
+   * `BoundaClient.personalDataChanges` lists it.
+   */
+  personalDataChanges(actor?: string): Promise<RpcOutcome<readonly PersonalDataChange[]>>;
+  /**
+   * Accepts it, as `BoundaClient.acceptPersonalDataChanges` does, and arms the alarm, which
+   * destroys what is no longer kept.
+   */
+  acceptPersonalDataChanges(actor?: string): Promise<RpcOutcome<readonly PersonalDataChange[]>>;
   /**
    * Captures redacted samples of what the object's store holds, as
    * `BoundaApp.captureStoredSamples` does, and answers the text of the samples file
@@ -712,6 +723,18 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
 
     retireTenantKeys(actor?: string): Promise<RpcOutcome<readonly string[]>> {
       return settle(async () => (await this.#as(actor)).retireTenantKeys());
+    }
+
+    personalDataChanges(actor?: string): Promise<RpcOutcome<readonly PersonalDataChange[]>> {
+      return settle(async () => (await this.#as(actor)).personalDataChanges());
+    }
+
+    acceptPersonalDataChanges(actor?: string): Promise<RpcOutcome<readonly PersonalDataChange[]>> {
+      return settle(async () => {
+        const accepted = await (await this.#as(actor)).acceptPersonalDataChanges();
+        await this.#rearm(false, true);
+        return accepted;
+      });
     }
 
     captureStoredSamples(options?: CaptureStoredSamplesOptions): Promise<RpcOutcome<string>> {

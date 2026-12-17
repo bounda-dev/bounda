@@ -98,6 +98,14 @@ export const recordingStub = (): {
         forgets.push(["retireTenantKeys", ...args]);
         return answer();
       },
+      personalDataChanges: async (...args) => {
+        forgets.push(["personalDataChanges", ...args]);
+        return answer();
+      },
+      acceptPersonalDataChanges: async (...args) => {
+        forgets.push(["acceptPersonalDataChanges", ...args]);
+        return answer();
+      },
       unrestrict: async (...args) => {
         forgets.push(["unrestrict", ...args]);
         return answer();

@@ -66,6 +66,8 @@ export const storeNamespace = (): FakeStoreNamespace => {
       unfreezeTenant: record("unfreezeTenant"),
       rotateTenantKey: record("rotateTenantKey"),
       retireTenantKeys: record("retireTenantKeys"),
+      personalDataChanges: record("personalDataChanges"),
+      acceptPersonalDataChanges: record("acceptPersonalDataChanges"),
     };
   };
   return {

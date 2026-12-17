@@ -386,6 +386,8 @@ export const forgottenApp = <R extends Registry>({
         unfreezeTenant: reject,
         rotateTenantKey: reject,
         retireTenantKeys: reject,
+        personalDataChanges: reject,
+        acceptPersonalDataChanges: reject,
         as: (next) => {
           checkActor(next);
           return clientOf(next);

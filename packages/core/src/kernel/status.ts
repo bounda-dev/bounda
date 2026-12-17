@@ -14,6 +14,7 @@ import type {
   SubscriberFailureRetention,
   SubscriberFailureRetentionStatus,
 } from "./dispatch/failure-retention.ts";
+import type { PersonalDataChange } from "./personal-data/accepted-declaration.ts";
 import { sharesStorage } from "./personal-data/forget-ledger.ts";
 import type {
   ForgetLedgerReconciliation,
@@ -116,6 +117,12 @@ export interface AppStatus {
    * more.
    */
   readonly retention: RetentionStatus | null | UnreadableStatus;
+  /**
+   * The categories whose declaration keeps less than the database accepted: nothing is destroyed
+   * for it until `acceptPersonalDataChanges`. Empty when none waits, and once the tenant is
+   * forgotten.
+   */
+  readonly personalDataChanges: readonly PersonalDataChange[] | UnreadableStatus;
   /**
    * The purge of resolved dead letters past `runtime.deadLetters.retention`, and the failed ones
    * no handler the app runs would retry; `null` once the tenant is forgotten.
@@ -222,6 +229,7 @@ export interface ReadAppStatusArgs {
   readonly forgottenTenant?: (() => Promise<ForgottenTenantStatus>) | undefined;
   readonly frozenTenant?: (() => Promise<FrozenTenantStatus | null>) | undefined;
   readonly retention?: Pick<RetentionSweep, "status"> | undefined;
+  readonly personalDataChanges?: (() => Promise<readonly PersonalDataChange[]>) | undefined;
   readonly letterRetention?: Pick<DeadLetterRetention, "status"> | undefined;
   readonly failureRetention?: Pick<SubscriberFailureRetention, "status"> | undefined;
   readonly recipients?: (() => Promise<readonly RecipientStatus[]>) | undefined;
@@ -317,6 +325,7 @@ export const readAppStatus: ReadAppStatusFunction = async ({
   forgottenTenant,
   frozenTenant,
   retention,
+  personalDataChanges,
   letterRetention,
   failureRetention,
   recipients,
@@ -342,6 +351,7 @@ export const readAppStatus: ReadAppStatusFunction = async ({
     forgotten,
     frozen,
     retained,
+    waiting,
     purged,
     expired,
     told,
@@ -372,6 +382,7 @@ export const readAppStatus: ReadAppStatusFunction = async ({
     readable("forgottenTenant", async () => (await forgottenTenant?.()) ?? null),
     readable("frozenTenant", async () => (await frozenTenant?.()) ?? null),
     readable("retention", async () => (await retention?.status()) ?? null),
+    readable("personalDataChanges", async () => (await personalDataChanges?.()) ?? []),
     letterRetention?.status() ?? null,
     failureRetention?.status() ?? null,
     readable("recipients", async () => (await recipients?.()) ?? []),
@@ -414,6 +425,7 @@ export const readAppStatus: ReadAppStatusFunction = async ({
     frozenTenant: frozen,
     keyRotation,
     retention: retained,
+    personalDataChanges: waiting,
     deadLetterRetention: purged,
     subscriberFailureRetention: expired,
     recipients: told,
@@ -447,6 +459,7 @@ const PARTS = [
   "frozenTenant",
   "keyRotation",
   "retention",
+  "personalDataChanges",
   "deadLetterRetention",
   "subscriberFailureRetention",
   "recipients",

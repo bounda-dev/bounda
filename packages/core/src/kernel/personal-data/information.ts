@@ -3,8 +3,8 @@ import {
   DEFAULT_PERSONAL_CATEGORY,
   type HeldPersonalKey,
 } from "../../adapter/storage/personal-key-store.ts";
-import { type Retention, retentionEnd } from "../../contracts/duration.ts";
 import type { LegalBasis, SpecificPurpose } from "../../modules/personal-data.ts";
+import type { Keeping } from "./accepted-declaration.ts";
 import {
   formatRetention,
   type PersonalCategories,
@@ -22,6 +22,10 @@ import {
 export interface PersonalDataInformationArgs {
   readonly categories: PersonalCategories;
   /**
+   * What says until when: a declaration the database has not accepted ends nothing sooner.
+   */
+  readonly keeping: Pick<Keeping, "endOf" | "keeps">;
+  /**
    * The person's keys, in force and kept.
    */
   readonly keys: readonly HeldPersonalKey[];
@@ -33,9 +37,6 @@ export interface PersonalDataInformationFunction {
     args: PersonalDataInformationArgs,
   ): Pick<PersonalDataExport, "categories" | "rights" | "automatedDecisions">;
 }
-
-const endOf = (at: string | null, retention: Retention | null): number | null =>
-  at === null || retention === null ? null : retentionEnd(Date.parse(at), retention);
 
 const instant = (ms: number | null): string | null =>
   ms === null ? null : new Date(ms).toISOString();
@@ -68,27 +69,32 @@ const processedFor =
 
 export const personalDataInformation: PersonalDataInformationFunction = ({
   categories,
+  keeping,
   keys,
   person,
 }) => {
+  const endOf = (category: string, at: string | null): number | null => {
+    const end = at === null ? Number.POSITIVE_INFINITY : keeping.endOf(category, Date.parse(at));
+    return Number.isFinite(end) ? end : null;
+  };
   // The default category's retention forgets the person as a whole, from their last activity.
-  const whole = endOf(person?.lastActiveAt ?? null, categories.default.retention);
+  const whole = endOf(DEFAULT_PERSONAL_CATEGORY, person?.lastActiveAt ?? null);
   const exported: Record<string, ExportedCategory> = {};
   for (const category of categories.all) {
     const { name, basis, purposes, sources, retention, special, criminal, exemptions } = category;
     const theirs = keys.filter(({ category }) => category === name);
     const live = theirs.filter(({ retainedSince }) => retainedSince === null);
     const kept = theirs.flatMap(({ retainedSince, lastActiveAt }) => {
-      const end = retainedSince === null ? null : endOf(lastActiveAt, retention);
+      const end = retainedSince === null ? null : endOf(name, lastActiveAt);
       return end === null ? [] : [end];
     });
-    const own = earliest(live.map(({ lastActiveAt }) => endOf(lastActiveAt, retention)));
+    const own = earliest(live.map(({ lastActiveAt }) => endOf(name, lastActiveAt)));
     // A forgetting as a whole keeps what an exemption of article 17(3) spares until its own
     // retention ends.
     const until =
       name === DEFAULT_PERSONAL_CATEGORY
         ? whole
-        : exemptions.length > 0
+        : keeping.keeps(name, "requested")
           ? own
           : earliest([own, whole]);
     exported[name] = {

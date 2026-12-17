@@ -19,6 +19,7 @@ import {
 import type { SchemaScopeName, Storage } from "@bounda-dev/core/adapter";
 import { type SqlExecutor, tableNameFor } from "@bounda-dev/core/adapter/sql";
 import {
+  acceptedDeclarationStoreContract,
   accessLogContract,
   checkpointStoreContract,
   contractFields,
@@ -260,6 +261,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
     },
   });
   subscriberFailureStoreContract({ create: openStorage });
+  acceptedDeclarationStoreContract({ create: openStorage });
   forgetLedgerContract({
     create: async () => {
       await closeOpened();
@@ -1144,6 +1146,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
       WHERE table_schema = ${schema} ORDER BY table_name
     `;
     expect(tables.map((row) => String(row.table_name).replace(/^t[a-z0-9]+_\d+_/, ""))).toEqual([
+      "accepted_declaration",
       "checkpoints",
       "dead_letters",
       "disclosures",
@@ -1444,6 +1447,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
         WHERE "schemaname" = current_schema() AND starts_with("tablename", ${prefix})
         ORDER BY "indexname"`;
       expect(indexes.map(({ indexdef }) => indexdef.replaceAll(prefix, ""))).toEqual([
+        "CREATE UNIQUE INDEX accepted_declaration_pkey ON public.accepted_declaration USING btree (scope)",
         "CREATE UNIQUE INDEX checkpoints_pkey ON public.checkpoints USING btree (subscriber)",
         'CREATE INDEX dead_letters_id_bytes_idx ON public.dead_letters USING btree (id COLLATE "C")',
         "CREATE INDEX dead_letters_listing_idx ON public.dead_letters USING btree (status, first_failed_at, id)",

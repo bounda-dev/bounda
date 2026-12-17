@@ -8,6 +8,7 @@ import type {
   StorageTransaction,
 } from "../adapter.ts";
 import type { Placement } from "../adapter-definition.ts";
+import { createSqlAcceptedDeclarationStore } from "../sql/accepted-declaration-store.ts";
 import { createSqlCheckpointStore } from "../sql/checkpoint-store.ts";
 import type { SqlDatabase, SqlTransaction } from "../sql/database.ts";
 import { sqliteDialect } from "../sql/dialect.ts";
@@ -278,6 +279,11 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
             db: database,
             table: tables.subscriberFailures,
             restrictions: tables.restrictions,
+            dialect: sqliteDialect,
+          }),
+          acceptedDeclaration: createSqlAcceptedDeclarationStore({
+            db: database,
+            table: tables.acceptedDeclaration,
             dialect: sqliteDialect,
           }),
         });

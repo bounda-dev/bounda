@@ -28,7 +28,8 @@ instead: `defineConfig(({ tenant }) => ({ storage: postgresql({ url, schema: ten
 for code of your own. See [tenants](/guides/personal-data/#tenants). Such a project may also
 export `tenants`, a list of the tenants it serves or a function that resolves to one, which
 commands that go through every tenant reach beside those its stores list, as
-[`bounda forget-ledger prune --all-tenants`](/guides/personal-data/#keeping-the-ledger-short)
+[`bounda forget-ledger prune --all-tenants`](/guides/personal-data/#keeping-the-ledger-short),
+[`bounda personal-data changes --all-tenants`](/reference/cli/#bounda-personal-data-changes),
 [`bounda tenant-key rewrap-master`](/guides/personal-data/#rotating-the-master-key),
 [`status` and `remove-stale`](/guides/personal-data/#moving-a-tenants-key-to-another-store) do, and
 so does `forgetTenant` in an app `boot()` creates, which removes the copies of the tenant's key
@@ -297,8 +298,9 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   [categories](/guides/personal-data/#categories). Without either, nobody is forgotten for
   inactivity and nothing is recorded for it. A
   person with any restriction is left alone until it is lifted; one active again after
-  being forgotten starts a new clock. Turning it on applies it to the history: whoever was already
-  inactive for that long is forgotten in the first passes. It is app-wide and has no override per aggregate: a person's
+  being forgotten starts a new clock. Turning it on over a history, or shortening it, destroys
+  nothing until you [accept it](/guides/personal-data/#changing-the-declaration): whoever was already
+  inactive for that long is forgotten in the first passes after that. It is app-wide and has no override per aggregate: a person's
   events span aggregates, so their inactivity is one clock, not one per aggregate. See
   [retention](/guides/personal-data/#retention).
 - **`personalData.keyWrapper`**, required when the registry marks a field `personal`, except over

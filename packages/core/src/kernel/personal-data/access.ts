@@ -38,6 +38,7 @@ const CHANGES: ReadonlySet<Operation> = new Set<Operation>([
   "purgeDeadLetters",
   "purgeSubscriberFailures",
   "retireTenantKeys",
+  "acceptPersonalDataChanges",
   "reseal",
   "clearForgetLedger",
 ]);

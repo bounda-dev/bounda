@@ -1,3 +1,4 @@
+export { acceptedDeclarationStoreContract } from "./accepted-declaration-store.contract.ts";
 export type {
   AccessLogContractArgs,
   AccessLogContractFunction,

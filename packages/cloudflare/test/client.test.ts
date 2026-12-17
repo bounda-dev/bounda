@@ -105,6 +105,8 @@ describe("connect", () => {
     await user.restrict("c-1", { ground: "accuracy-contested" });
     await user.unrestrict("c-1", { notice: "given" });
     await user.redact("c-1", { events: [redacted] });
+    await user.personalDataChanges();
+    await user.acceptPersonalDataChanges();
     await user.exportPersonalData("c-1");
     await user.deadLetters.list({ status: "failed" });
     await user.deadLetters.retry("l-1");
@@ -123,6 +125,8 @@ describe("connect", () => {
         ["restrict", "c-1", "eventual", "user-1", { ground: "accuracy-contested" }],
         ["unrestrict", "c-1", "eventual", "user-1", { notice: "given" }],
         ["redact", "c-1", "eventual", "user-1", { events: [redacted] }],
+        ["personalDataChanges", "user-1"],
+        ["acceptPersonalDataChanges", "user-1"],
       ],
       exports: [["c-1", "user-1", undefined]],
       deadLetters: [

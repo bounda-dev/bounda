@@ -319,12 +319,15 @@ const UNAVAILABLE_MESSAGES = {
     "The forget ledger did not take the intention, or could not be read before a lift: nothing is forgotten, restricted, redacted or disclosed that it has not recorded, nor lifted before it is read, so nothing was changed; try again",
   "by hand":
     "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded: nothing more was applied, what was applied before is held, try again",
+  declaration:
+    "The forget ledger did not take the acceptance of the personal data declaration, which a restore from an earlier backup would otherwise undo: nothing was accepted, so nothing is destroyed for it yet; try again",
 } as const;
 
 /**
  * Thrown by `forget`, and by every other forgetting, restriction, redaction and disclosure, when the
  * forget ledger did not take its intention, and by `unrestrict` when the ledger could not be read
  * for what it commits first: nothing was changed, and calling again tries again.
+ * Thrown too by `acceptPersonalDataChanges`, which then accepts nothing.
  * Thrown too by `applyAgain` and `forgetAgain`, which apply nothing by hand the ledger could not be
  * reconciled first for, or does not record: what they applied before is held, so applying the same
  * list again is safe. Thrown too by `redact`, with `refusal` set, when its transaction refused the
@@ -342,16 +345,17 @@ export class ForgetLedgerUnavailableError extends BoundaError {
   readonly refusal: string | null;
 
   /**
-   * `"by hand"` for what `applyAgain` and `forgetAgain` refuse, whose message says so.
+   * `"by hand"` for what `applyAgain` and `forgetAgain` refuse, and `"declaration"` for what
+   * `acceptPersonalDataChanges` does, whose messages say so.
    */
-  constructor(cause: unknown, refused?: "forgetting" | "by hand");
+  constructor(cause: unknown, refused?: "forgetting" | "by hand" | "declaration");
   /**
    * A redaction refused, with the message of the refusal, whose withdrawal the ledger did not take.
    */
   constructor(cause: unknown, refused: "refusal", refusal: string);
   constructor(
     cause: unknown,
-    refused: "forgetting" | "by hand" | "refusal" = "forgetting",
+    refused: "forgetting" | "by hand" | "declaration" | "refusal" = "forgetting",
     refusal?: string,
   ) {
     super(

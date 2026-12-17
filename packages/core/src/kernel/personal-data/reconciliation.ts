@@ -29,12 +29,12 @@ import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
+import { type Keeping, keepingOf } from "./accepted-declaration.ts";
 import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
 import { appliedEntryOf, entryAgain } from "./applied-record.ts";
 import { type AppliedTally, appliedTally } from "./applied-tally.ts";
 import type { PersonalCategories } from "./categories.ts";
 import {
-  endsKeptOf,
   type ForgetScope,
   type Forgotten,
   forgetWithin,
@@ -163,7 +163,7 @@ export interface ForgetAgainEntry {
  */
 export interface RetentionDueFunction {
   (
-    stores: Pick<StorageTransaction, "persons" | "eventStore">,
+    stores: Pick<StorageTransaction, "persons" | "eventStore" | "acceptedDeclaration">,
     personId: string,
     now: Date,
     keys: readonly HeldPersonalKey[] | null,
@@ -173,7 +173,10 @@ export interface RetentionDueFunction {
 export const NEVER_DUE: RetentionDueFunction = async () => false;
 
 export interface ForgetAgainArgs {
-  readonly storage: Pick<Storage, "transact" | "eventStore" | "personalKeys" | "persons">;
+  readonly storage: Pick<
+    Storage,
+    "transact" | "eventStore" | "personalKeys" | "persons" | "acceptedDeclaration"
+  >;
   readonly intentions: ForgetIntentions;
   readonly ids: IdGenerator;
   readonly clock: Clock;
@@ -204,6 +207,7 @@ export interface CoverageOfFunction {
   (
     entry: Pick<ForgetAgainEntry, "categories" | "reason">,
     categories: PersonalCategories,
+    keeping: Pick<Keeping, "ends">,
   ): EntryCoverage | null;
 }
 
@@ -212,12 +216,13 @@ export interface CoverageOfFunction {
 export const coverageOf: CoverageOfFunction = (
   { categories: asked = null, reason },
   categories,
+  keeping,
 ) => {
   const known = asked?.filter((category) => categories.of(category) !== undefined) ?? null;
   if (known !== null && known.length === 0) return null;
   return {
     scope: known === null ? { kind: "whole" } : { kind: "categories", categories: known },
-    ends: endsKeptOf(categories, reason),
+    ends: keeping.ends(reason),
   };
 };
 
@@ -238,23 +243,28 @@ export const namedKeysOf: NamedKeysOfFunction = ({ scope, ends }, held, fingerpr
 
 export interface DueKeysOfArgs {
   readonly entry: ForgetAgainEntry;
-  readonly coverage: EntryCoverage;
+  readonly categories: PersonalCategories;
   readonly retentionDue: RetentionDueFunction;
   readonly clock: Pick<Clock, "now">;
 }
 
-type DueStores = Pick<StorageTransaction, "eventStore" | "personalKeys" | "persons">;
+type DueStores = Pick<
+  StorageTransaction,
+  "eventStore" | "personalKeys" | "persons" | "acceptedDeclaration"
+>;
 
 export interface DueKeysOfFunction {
   (args: DueKeysOfArgs): (stores: DueStores) => Promise<readonly HeldPersonalKey[] | null>;
 }
 
 // The keys in force the entry covers and names, as the stores given hold them, `null` when the
-// forgetting is not due: the stores hold its event, the person holds no such key, or, for one the
+// forgetting is not due: it covers no category the app has, the stores hold its event, the person holds no such key, or, for one the
 // retention made, the retention would not forget them now.
 export const dueKeysOf: DueKeysOfFunction =
-  ({ entry, coverage, retentionDue, clock }) =>
+  ({ entry, categories, retentionDue, clock }) =>
   async (stores) => {
+    const coverage = coverageOf(entry, categories, await keepingOf(stores, categories));
+    if (coverage === null) return null;
     const { personId, eventId, reason, fingerprints } = entry;
     if (eventId !== undefined) {
       const applied = await stores.eventStore.readOne({
@@ -349,10 +359,9 @@ export const forgetAgain: ForgetAgainFunction = async ({
   // Newer code forgot a category this code does not know yet: only that code can forget it again.
   const ahead = asked?.find((category) => categories.ahead(category));
   if (ahead !== undefined) throw new CategoryAheadError(ahead);
-  const coverage = coverageOf(entry, categories);
-  if (coverage === null) return null;
-  const { scope: asScope } = coverage;
-  const dueKeys = dueKeysOf({ entry, coverage, retentionDue, clock });
+  const asScope = coverageOf(entry, categories, await keepingOf(storage, categories))?.scope;
+  if (asScope === undefined) return null;
+  const dueKeys = dueKeysOf({ entry, categories, retentionDue, clock });
   // A category's retention destroys the keys it found due, whatever their category's basis.
   const scopeOf = (covered: readonly HeldPersonalKey[]): ForgetScope =>
     reason === "retention" && asScope.kind !== "whole"
@@ -384,7 +393,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
           personId,
           reason: reason ?? "requested",
           scope: scopeOf(due),
-          ends: endsKeptOf(categories, reason),
+          ends: (await keepingOf(storage, categories)).ends(reason),
           keys: storage.personalKeys,
           actor: by,
         });

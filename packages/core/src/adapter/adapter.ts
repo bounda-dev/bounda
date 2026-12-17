@@ -4,6 +4,7 @@ import type { KeyWrapperDefinition } from "../kernel/personal-data/key-wrapper.t
 import type { TenantKeyStoreDefinition } from "../kernel/personal-data/tenant-key-source.ts";
 import type { FieldsRecord } from "../modules/view.ts";
 import type { AdapterDefinition } from "./adapter-definition.ts";
+import type { AcceptedDeclarationStore } from "./storage/accepted-declaration-store.ts";
 import type { CheckpointStore } from "./storage/checkpoint-store.ts";
 import type { DeadLetterStore } from "./storage/dead-letter-store.ts";
 import type { EncryptedFile, FileEncryption } from "./storage/encrypted-file.ts";
@@ -63,6 +64,11 @@ export interface StorageTransaction {
    * transaction that reads whom it names, so no other transaction moves that between the two.
    */
   readonly subscriberFailures: SubscriberFailureStore;
+  /**
+   * The personal data declaration the database accepted, read by every transaction that destroys
+   * personal data and written by the one that accepts another.
+   */
+  readonly acceptedDeclaration: AcceptedDeclarationStore;
 }
 
 /**
@@ -91,6 +97,10 @@ export interface Storage {
    * outside it.
    */
   readonly subscriberFailures: SubscriberFailureStore;
+  /**
+   * The personal data declaration the database accepted, written through `transact`.
+   */
+  readonly acceptedDeclaration: AcceptedDeclarationStore;
   /**
    * The database's own key, wrapped under the tenant's: the blind indexes of every read model are
    * computed under it, and snapshots and remembered answers sealed. Read when the app starts.

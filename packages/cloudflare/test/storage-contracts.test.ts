@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { silentLogger } from "@bounda-dev/core";
 import type { Adapter } from "@bounda-dev/core/adapter";
 import {
+  acceptedDeclarationStoreContract,
   type ContractRow,
   checkpointStoreContract,
   contractFields,
@@ -77,6 +78,7 @@ describe("the Durable Object adapter", () => {
   tenantFenceContract({ create: freshAdapter, concurrent: false });
   inspectionContract({ create: freshAdapter });
   subscriberFailureStoreContract({ create: freshStorage });
+  acceptedDeclarationStoreContract({ create: freshStorage });
   forgetLedgerContract({
     create: async () => {
       const adapter = await freshAdapter();

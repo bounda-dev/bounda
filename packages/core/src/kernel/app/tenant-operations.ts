@@ -13,6 +13,7 @@ import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { RetireTenantKeysAccess } from "../../modules/audit.ts";
 import type { RotateTenantKeyOptions, TenantKeyVersions } from "../app.ts";
+import type { DeclarationAcceptance } from "../personal-data/accepted-declaration.ts";
 import type { ChangeReport } from "../personal-data/access.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
 import type { FileEncryptions } from "../personal-data/file-encryption.ts";
@@ -50,6 +51,7 @@ export interface CreateTenantOperationsArgs {
   // The database as the adapter opened it, which the thaw writes the held declarations to.
   readonly opened: Storage;
   readonly categories: PersonalCategories;
+  readonly acceptance: Pick<DeclarationAcceptance, "changes">;
   readonly fileEncryptions: FileEncryptions;
   readonly forgettingRecord: Pick<ForgettingRecord, "claimant" | "own">;
   readonly tenantForgetting: Pick<ForgettingSettlement, "settle">;
@@ -100,6 +102,7 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
   written,
   opened: adapted,
   categories: personalCategories,
+  acceptance,
   fileEncryptions,
   forgettingRecord,
   tenantForgetting: { settle: settleForgotten },
@@ -165,6 +168,17 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
         throw runtimeText(
           new ValidationError(
             `Tenant ${tenantId}'s persons hold keys a legal obligation keeps (${held.join(", ")}): hand the data back first, then forget the tenant with despiteLegalObligations`,
+            [{ path: ["despiteLegalObligations"], message: "Expected true to destroy them too" }],
+          ),
+        );
+      }
+      const waiting = (await acceptance.changes())
+        .filter(({ category, erasedBy }) => erasedBy.length > 0 && categories.includes(category))
+        .map(({ category }) => category);
+      if (waiting.length > 0 && !despiteLegalObligations) {
+        throw runtimeText(
+          new ValidationError(
+            `Tenant ${tenantId}'s persons hold keys the personal data declaration its database accepted keeps past a forgetting, and this code's does not (${waiting.join(", ")}): accept the change first, as bounda personal-data changes --apply does, or forget the tenant with despiteLegalObligations`,
             [{ path: ["despiteLegalObligations"], message: "Expected true to destroy them too" }],
           ),
         );

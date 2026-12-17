@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import type { Storage } from "../adapter.ts";
+import type { AcceptedDeclaration } from "../storage/accepted-declaration-store.ts";
+
+export interface AcceptedDeclarationStoreContractArgs {
+  /**
+   * A storage over a fresh, empty database.
+   */
+  readonly create: () => Promise<Storage>;
+}
+
+export interface AcceptedDeclarationStoreContractFunction {
+  (args: AcceptedDeclarationStoreContractArgs): void;
+}
+
+const ACCEPTED: AcceptedDeclaration = {
+  categories: {
+    orders: {
+      retention: { months: 72, ms: 0 },
+      survivesRequest: true,
+      survivesObjection: true,
+      acceptedAt: "2026-01-01T00:00:00.000Z",
+    },
+    default: {
+      retention: null,
+      survivesRequest: false,
+      survivesObjection: false,
+      acceptedAt: "2026-01-02T00:00:00.000Z",
+    },
+  },
+};
+
+/**
+ * What every adapter keeps of the personal data declaration its database accepted.
+ */
+export const acceptedDeclarationStoreContract: AcceptedDeclarationStoreContractFunction = ({
+  create,
+}) => {
+  describe("accepted declaration store contract", () => {
+    const opened = async (work: (storage: Storage) => Promise<void>): Promise<void> => {
+      const storage = await create();
+      try {
+        await work(storage);
+      } finally {
+        await storage.close();
+      }
+    };
+
+    it("holds none at first, and then the last one put, whole", () =>
+      opened(async (storage) => {
+        expect(await storage.acceptedDeclaration.get()).toBeNull();
+        await storage.transact((transaction) => transaction.acceptedDeclaration.put(ACCEPTED));
+        expect(await storage.acceptedDeclaration.get()).toEqual(ACCEPTED);
+        const { default: kept } = ACCEPTED.categories;
+        const next = { categories: { default: kept } } as AcceptedDeclaration;
+        await storage.transact((transaction) => transaction.acceptedDeclaration.put(next));
+        expect(await storage.acceptedDeclaration.get()).toEqual(next);
+      }));
+
+    it("gives back what newer code put and this code does not know", () =>
+      opened(async (storage) => {
+        const newer = { ...ACCEPTED, laws: { tax: "2026-01-01" } };
+        await storage.transact((transaction) => transaction.acceptedDeclaration.put(newer));
+        expect(await storage.acceptedDeclaration.get()).toEqual(newer);
+      }));
+
+    it("reads its own write inside a transaction, and keeps nothing of one that fails", () =>
+      opened(async (storage) => {
+        const failure = new Error("the work failed");
+        for (const before of [null, ACCEPTED]) {
+          if (before !== null) {
+            await storage.transact((transaction) => transaction.acceptedDeclaration.put(before));
+          }
+          await expect(
+            storage.transact(async (transaction) => {
+              await transaction.acceptedDeclaration.put({ categories: {} });
+              expect(await transaction.acceptedDeclaration.get()).toEqual({ categories: {} });
+              throw failure;
+            }),
+          ).rejects.toBe(failure);
+          expect(await storage.acceptedDeclaration.get()).toEqual(before);
+        }
+      }));
+  });
+};

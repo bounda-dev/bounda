@@ -7,6 +7,7 @@ import {
   type StorageTransaction,
 } from "@bounda-dev/core/adapter";
 import {
+  createSqlAcceptedDeclarationStore,
   createSqlCheckpointStore,
   createSqlForgetLedger,
   createSqlIndexKeyStore,
@@ -211,6 +212,11 @@ export const postgresql: PostgresqlFunction = (options) => {
             db: database,
             table: tables.subscriberFailures,
             restrictions: tables.restrictions,
+            dialect: postgresqlDialect,
+          }),
+          acceptedDeclaration: createSqlAcceptedDeclarationStore({
+            db: database,
+            table: tables.acceptedDeclaration,
             dialect: postgresqlDialect,
           }),
         });

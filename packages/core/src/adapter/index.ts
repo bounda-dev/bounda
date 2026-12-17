@@ -37,6 +37,11 @@ export { checkPlacement } from "./placement.ts";
 export type { RebuildFencing, RebuildFencingFunction } from "./rebuild-fencing.ts";
 export { rebuildFencing } from "./rebuild-fencing.ts";
 export type {
+  AcceptedCategory,
+  AcceptedDeclaration,
+  AcceptedDeclarationStore,
+} from "./storage/accepted-declaration-store.ts";
+export type {
   CheckAppendArgs,
   CheckAppendedEventsFunction,
   CheckAppendFunction,

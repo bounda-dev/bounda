@@ -1,7 +1,6 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
-import { type Retention, retentionEnd } from "../../contracts/duration.ts";
 import { CategoryAheadError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
@@ -14,7 +13,7 @@ import {
   type PersonalDataForgottenPayload,
   type PersonalDataForgottenReason,
 } from "../../modules/bounda-events.ts";
-import type { ErasureExemption, ForgetOptions } from "../../modules/personal-data.ts";
+import type { ForgetOptions } from "../../modules/personal-data.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
 import { addressed } from "../recipients/addressing.ts";
 import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
@@ -22,21 +21,15 @@ import { forgottenFrom } from "../recipients/forgotten.ts";
 import { recipientsOf } from "../recipients/listing.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { appendSystemEvent } from "../system-events.ts";
+import { type Keeping, keepingOf } from "./accepted-declaration.ts";
 import type { ChangeReport } from "./access.ts";
 import { lastActivity } from "./activity.ts";
 import {
   checkCategoryNames,
-  objectable,
   type PersonalCategories,
-  type PersonalCategory,
   type StoredCategoryName,
 } from "./categories.ts";
-import {
-  coveredBy,
-  type EndsKeptFunction,
-  type ForgetIntention,
-  type ForgetIntentions,
-} from "./intention.ts";
+import { coveredBy, type ForgetIntention, type ForgetIntentions } from "./intention.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 
 /**
@@ -86,53 +79,17 @@ export interface HeldForgetting {
   readonly held: StoredEvent;
 }
 
-// What an upheld objection leaves to keep: data an obligation of law requires, and what legal
-// claims need, which article 21(1) spares; the other exemptions rest on the very processing the
-// person objected to.
-const SURVIVE_OBJECTION: readonly ErasureExemption[] = ["legal-obligation", "legal-claims"];
-
-interface KeepsFunction {
-  (category: PersonalCategory, reason: PersonalDataForgottenReason): boolean;
-}
-
-// Whether a forgetting for `reason` keeps the category's keys in force, under an exemption of
-// article 17(3).
-const keeps: KeepsFunction = (category, reason) =>
-  reason === "objection" && objectable(category)
-    ? category.exemptions.some((exemption) => SURVIVE_OBJECTION.includes(exemption))
-    : category.exemptions.length > 0;
-
-export interface EndsKeptOfFunction {
-  (
-    categories: PersonalCategories,
-    reason: PersonalDataForgottenReason | undefined,
-  ): EndsKeptFunction;
-}
-
-/**
- * What an earlier forgetting kept that a forgetting for `reason` ends: after an objection, what no
- * exemption it spares keeps of a category it reaches.
- */
-export const endsKeptOf: EndsKeptOfFunction = (categories, reason) => (name) => {
-  const category = categories.of(name);
-  return (
-    reason === "objection" &&
-    category !== undefined &&
-    objectable(category) &&
-    !keeps(category, reason)
-  );
-};
-
 // A key in force of a category an erasure exemption keeps outlives a request while its retention
 // runs from the person's last activity, read past what the retention recorded so it is never cut
 // short; a person never seen active is taken as active now.
 const keptUntil = async (
   args: ForgetWithinArgs,
-  retention: Retention,
+  keeping: Keeping,
+  category: string,
   activity: () => Promise<string | null>,
 ): Promise<{ readonly lastActiveAt: string; readonly until: number }> => {
   const lastActiveAt = (await activity()) ?? args.clock.now().toISOString();
-  return { lastActiveAt, until: retentionEnd(Date.parse(lastActiveAt), retention) };
+  return { lastActiveAt, until: keeping.endOf(category, Date.parse(lastActiveAt)) };
 };
 
 /**
@@ -173,12 +130,13 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
     if (applied !== null) return { held: applied };
   }
   const now = clock.now();
+  const keeping = await keepingOf(transaction, categories);
   // A key the scope covers that the intention does not name was given to the person after it: a
   // caller that checked the intention already keeps it.
   const covered = coveredBy(
     scope,
     await transaction.personalKeys.list(personId),
-    endsKeptOf(categories, intention.reason),
+    keeping.ends(intention.reason),
   );
   const asked = covered.filter(
     ({ key }) => fingerprints === undefined || fingerprints.includes(key.fingerprint),
@@ -216,9 +174,8 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
   const expired = new Set<string>();
   let destroyed = 0;
   for (const { category, key, retainedSince } of asked) {
-    const declared = categories.of(category);
-    if (scope.kind !== "keys" && declared?.retention != null && keeps(declared, intention.reason)) {
-      const kept = await keptUntil(args, declared.retention, lastActive);
+    if (scope.kind !== "keys" && keeping.keeps(category, intention.reason)) {
+      const kept = await keptUntil(args, keeping, category, lastActive);
       if (kept.until > now.getTime()) {
         await transaction.personalKeys.retain(personId, key.fingerprint, {
           since: now.toISOString(),
@@ -299,7 +256,10 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
 };
 
 export interface ForgetIntendedArgs {
-  readonly storage: Pick<Storage, "transact" | "personalKeys" | "eventStore">;
+  readonly storage: Pick<
+    Storage,
+    "transact" | "personalKeys" | "eventStore" | "acceptedDeclaration"
+  >;
   readonly intentions: ForgetIntentions;
   readonly ids: IdGenerator;
   readonly clock: Clock;
@@ -337,11 +297,12 @@ export const forgetIntended: ForgetIntendedFunction = async ({
   context,
 }) => {
   for (;;) {
+    const keeping = await keepingOf(storage, categories);
     const intention = await intentions.intend({
       personId,
       reason,
       scope,
-      ends: endsKeptOf(categories, reason),
+      ends: keeping.ends(reason),
       keys: storage.personalKeys,
       actor: context.actor,
     });

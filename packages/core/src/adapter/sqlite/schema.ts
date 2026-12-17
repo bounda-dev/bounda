@@ -15,6 +15,7 @@ export interface StorageTables {
   readonly indexKeys: string;
   readonly supersededKeys: string;
   readonly personalCategories: string;
+  readonly acceptedDeclaration: string;
   readonly tenancy: string;
   readonly tenantFence: string;
   readonly persons: string;
@@ -49,6 +50,9 @@ export const storageTablesFor: StorageTablesForFunction = (prefix) => ({
   indexKeys: quoteIdentifier(storageTableNameFor({ prefix, table: "indexKeys" })),
   supersededKeys: quoteIdentifier(storageTableNameFor({ prefix, table: "supersededKeys" })),
   personalCategories: quoteIdentifier(storageTableNameFor({ prefix, table: "personalCategories" })),
+  acceptedDeclaration: quoteIdentifier(
+    storageTableNameFor({ prefix, table: "acceptedDeclaration" }),
+  ),
   tenancy: quoteIdentifier(storageTableNameFor({ prefix, table: "tenancy" })),
   tenantFence: quoteIdentifier(storageTableNameFor({ prefix, table: "tenantFence" })),
   persons: quoteIdentifier(storageTableNameFor({ prefix, table: "persons" })),

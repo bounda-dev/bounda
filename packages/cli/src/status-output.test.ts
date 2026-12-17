@@ -72,6 +72,20 @@ const status: AppStatus = {
     ],
     keptBeyond: 1,
   },
+  personalDataChanges: [
+    {
+      category: "invoices",
+      acceptedAt: "2026-04-01T00:00:00.000Z",
+      retention: { accepted: "10y", declared: "6y" },
+      erasedBy: ["objection"],
+    },
+    {
+      category: "default",
+      acceptedAt: "2026-04-01T00:00:00.000Z",
+      retention: { accepted: null, declared: "30d" },
+      erasedBy: [],
+    },
+  ],
   deadLetterRetention: { retentionMs: 90_000, nextDueAt: null, held: 0, withoutHandler: 0 },
   subscriberFailureRetention: {
     retentionMs: 2_592_000_000,
@@ -150,6 +164,9 @@ describe("formatStatus", () => {
       "  default  30d, 1 person past it, next due 2026-05-03T00:00:00.000Z",
       "  invoices  6y, 2 keys past it, next due never",
       "  1 key kept past a forgetting that no erasure exemption keeps",
+      "personal data changes: destroying nothing until bounda personal-data changes --apply accepts them",
+      "  invoices  kept 6y instead of 10y, no longer kept past an objection (in force since 2026-04-01T00:00:00.000Z)",
+      "  default  kept 30d, where it was kept without end (in force since 2026-04-01T00:00:00.000Z)",
       "dead letter retention: 90s, next purge when a letter is resolved",
       "subscriber failure retention: 30d, next purge 2026-05-04T00:00:00.000Z; 2 failures past it kept while a person it is sealed under is restricted",
       "recipients",
@@ -210,6 +227,7 @@ describe("formatStatus", () => {
         reseal: null,
       },
       retention: null,
+      personalDataChanges: [],
       deadLetterRetention: null,
       subscriberFailureRetention: null,
       recipients: [],
@@ -390,6 +408,7 @@ describe("formatStatus of a status with parts that could not be read", () => {
     frozenTenant: UNREADABLE,
     keyRotation: UNREADABLE,
     retention: UNREADABLE,
+    personalDataChanges: UNREADABLE,
     deadLetterRetention: { retentionMs: 90_000, unreadable: true },
     subscriberFailureRetention: { retentionMs: 90_000, unreadable: true },
     recipients: UNREADABLE,
@@ -413,6 +432,7 @@ describe("formatStatus of a status with parts that could not be read", () => {
       "frozen tenant: its store could not be read, see the logs",
       "key rotation: its store could not be read, see the logs",
       "retention: its store could not be read, see the logs",
+      "personal data changes: its store could not be read, see the logs",
       "dead letter retention: 90s, its store could not be read, see the logs",
       "subscriber failure retention: 90s, its store could not be read, see the logs",
       "recipients: its store could not be read, see the logs",
@@ -532,6 +552,7 @@ describe("formatStatus of the parts it reads", () => {
       formatStatus({
         status: {
           ...status,
+          personalDataChanges: [],
           retention: {
             categories: Array.from({ length: categories }, (_, index) => ({
               category: `c-${index}`,

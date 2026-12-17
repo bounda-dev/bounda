@@ -54,7 +54,8 @@ the same way.
 ## Who runs a command
 
 `--actor <id>` names who runs a command that acts or reads personal data: `rebuild`,
-`dead-letters list`, `retry` and `discard`, `status`, `personal-data export` and `forget`. The command acts as that id, as
+`dead-letters list`, `retry` and `discard`, `status`, `personal-data export` and `changes`, and
+`forget`. The command acts as that id, as
 [`client.as(actor)`](/concepts/ids-causation-and-correlation/#who-acts) does in code: the events it
 writes carry it in their metadata, its log lines name it, and so does every access log record it
 causes.
@@ -96,7 +97,7 @@ bounda status --tenant acme
 Each tenant's store lives in its [Durable Object](/adapters/cloudflare/), which only the object
 opens. `bounda generate` and `bounda personal-data inventory` read a Cloudflare project as any
 other. The commands that start the app on its store, `rebuild`, `dead-letters`, `status`,
-`personal-data export`, `forget`, `recipients`, `restrict`, `unrestrict`, `redact`,
+`personal-data export` and `changes`, `forget`, `recipients`, `restrict`, `unrestrict`, `redact`,
 `freeze-tenant`, `unfreeze-tenant`, `export-tenant`, `forget-tenant`, `tenant-key rotate` and
 `retire`, exit with `2` there, saying so: call the same operation from a Worker through
 `connect(tenantStub({ config, env, tenant }))`, as [the HTTP API](/adapters/cloudflare/#the-http-api)
@@ -392,6 +393,9 @@ recipients
   one for each category of `bounda.personal-data.ts`, which [forgets its
   keys](/guides/personal-data/#each-category-for-its-own-time), with how many are past it now and
   when the next comes due, and the keys a forgetting kept that no erasure exemption keeps any more.
+- `personal data changes`, only while the code declares that it keeps personal data for less than the
+  database [accepted](/guides/personal-data/#changing-the-declaration): what waits, as
+  [`bounda personal-data changes`](#bounda-personal-data-changes) prints it.
 - every [recipient](/guides/personal-data/#recipients), as [`bounda recipients`](#bounda-recipients)
   prints them.
 
@@ -585,6 +589,47 @@ keep (see [After an objection](/guides/personal-data/#after-an-objection)), and 
 objection` to what it prints. A category the app does not have fails with
 `VALIDATION_FAILED` and nothing is forgotten. The export lists the person's restrictions, and marks
 on each record the fields a restriction covers.
+
+## `bounda personal-data changes`
+
+Prints what the project declares that keeps personal data for less than the tenant's database
+[accepted](/guides/personal-data/#changing-the-declaration): a shorter retention, or an erasure
+exemption dropped. Nothing is destroyed for it until `--apply` accepts it, and this destroys nothing
+itself. It boots the project as `bounda dead-letters` does, so it accepts what any start accepts by
+itself.
+
+```bash
+bounda personal-data changes
+bounda personal-data changes --all-tenants
+bounda personal-data changes --apply --actor ops-ana
+```
+
+```
+declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply
+  invoices  kept 30d instead of 6y (in force since 2026-03-01T00:00:00.000Z)
+```
+
+With `--apply` it accepts them, prints them after `accepted; the worker destroys what is no longer
+kept from now on, for good`, and records it in the [access
+log](/guides/personal-data/#erasures-restrictions-and-redactions) as `acceptPersonalDataChanges`.
+Run it once the new declaration runs on every instance. With nothing waiting it prints `nothing
+waits: the database accepted the personal data declared`.
+
+With `--all-tenants` each line starts with the tenant, and one that fails is named on standard error
+while the rest go on. The tenants are those whose key the [tenant key
+store](/guides/personal-data/#the-tenant-key-store) of their own configuration holds, so one that has
+not started since its key [moved to another
+store](/guides/personal-data/#moving-a-tenants-key-to-another-store) is left out, as a forgotten one
+is.
+
+| Option | Meaning |
+| --- | --- |
+| `--apply` | Accept what waits: the worker then destroys, for good, what is no longer kept |
+| `--all-tenants` | Every tenant that holds personal data, each through its own configuration |
+| `--root`, `--config`, `--registry`, `--error-text`, `--actor`, `--tenant` | As for `bounda rebuild` |
+
+Exit codes: `0` printed or accepted, something waiting or not, `1` bad arguments, `2` the project
+could not be loaded, a tenant could not be reached, or the call was refused or failed.
 
 ## `bounda personal-data inventory`
 
@@ -1303,6 +1348,8 @@ It throws `ConventionError` when the layout breaks a convention; `formatConventi
 `withEncryptedFiles` opens; `bounda restored` is `app.restored()`. `bounda dead-letters` is `app.deadLetters` on a booted app,
 or `app.as(actor).deadLetters`, `bounda personal-data export` is
 `personalDataExportJson(await app.as(actor).streamPersonalData(person))`,
+`bounda personal-data changes` is `app.personalDataChanges()` and, with `--apply`,
+`app.as(actor).acceptPersonalDataChanges()`, on the tenants `listTenants` finds for `--all-tenants`,
 `bounda forget <person>` is `app.as(actor).forget(person, { categories, objection })`,
 `bounda forget --from` is `app.forgetAgain(entries, { actor })`, `bounda export-tenant` is
 `tenantExportJsonLines(await app.as(actor).exportTenant(tenant))`, `bounda freeze-tenant` and

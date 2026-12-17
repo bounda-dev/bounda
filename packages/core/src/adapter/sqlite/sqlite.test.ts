@@ -21,6 +21,7 @@ import {
   testDeadLetter,
 } from "../testing/fixtures.ts";
 import {
+  acceptedDeclarationStoreContract,
   accessLogContract,
   type ContractRow,
   checkpointStoreContract,
@@ -221,6 +222,7 @@ describe("the SQLite stores on node:sqlite", () => {
   });
   inspectionContract({ create: async () => nodeSqlite().adapter });
   subscriberFailureStoreContract({ create: storage });
+  acceptedDeclarationStoreContract({ create: storage });
   forgetLedgerContract({
     create: async () => {
       const { adapter } = nodeSqlite();
@@ -657,6 +659,7 @@ describe("createSqliteAdapter", () => {
       logger: silentLogger,
     });
     expect(tableNames(db, "app_")).toEqual([
+      "app_accepted_declaration",
       "app_checkpoints",
       "app_dead_letters",
       "app_disclosures",

@@ -1,3 +1,11 @@
+export type {
+  CreateSqlAcceptedDeclarationStoreArgs,
+  CreateSqlAcceptedDeclarationStoreFunction,
+} from "./accepted-declaration-store.ts";
+export {
+  acceptedDeclarationTableStatement,
+  createSqlAcceptedDeclarationStore,
+} from "./accepted-declaration-store.ts";
 export type { CheckSqlAppendArgs, CheckSqlAppendFunction } from "./append-checks.ts";
 export { checkSqlAppend } from "./append-checks.ts";
 export type {

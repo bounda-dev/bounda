@@ -23,6 +23,9 @@ export type UnitStores = Pick<
   | "reads"
 >;
 
+// What a step before the commit reads of the store.
+type BeforeCommitStores = Pick<Storage, "personalKeys" | "acceptedDeclaration">;
+
 /**
  * What one attempt of a reaction changes in the store, held back until `commit`: the events its
  * commands produce, staged per stream and visible to its own loads, and the writes to the other
@@ -36,7 +39,12 @@ export type UnitStores = Pick<
 export interface UnitOfWork
   extends Omit<
     StorageTransaction,
-    "personalKeys" | "snapshotStore" | "recipients" | "checkpointStore" | "subscriberFailures"
+    | "personalKeys"
+    | "snapshotStore"
+    | "recipients"
+    | "checkpointStore"
+    | "subscriberFailures"
+    | "acceptedDeclaration"
   > {
   commit(): Promise<void>;
   /**
@@ -44,7 +52,7 @@ export interface UnitOfWork
    * outside the store first, as recording a forgetting's intention does: what it throws fails the
    * commit, and nothing is written. Never for a unit that does not commit.
    */
-  beforeCommit(step: (storage: Pick<Storage, "personalKeys">) => Promise<void>): void;
+  beforeCommit(step: (storage: BeforeCommitStores) => Promise<void>): void;
   /**
    * Runs `write` on the commit's transaction, after the unit's events and other writes, in the
    * order given: for a write that needs what the transaction's stores answer, as forgetting a
@@ -79,7 +87,7 @@ export interface CreateUnitOfWorkFunction {
 export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
   const staged = createStagedEventStore(storage.eventStore);
   const { stores, flush, pending } = deferWrites(storage);
-  const beforeCommit: ((storage: Pick<Storage, "personalKeys">) => Promise<void>)[] = [];
+  const beforeCommit: ((storage: BeforeCommitStores) => Promise<void>)[] = [];
   const atCommit: ((transaction: StorageTransaction) => Promise<void>)[] = [];
   const committed: (() => unknown)[] = [];
   const read: KeyedPerson[] = [];

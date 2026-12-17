@@ -81,6 +81,10 @@ import { withEventGuard } from "./events/guarded-storage.ts";
 import { type StreamNames, streamNamesOf, withLineage } from "./events/stream-lineage.ts";
 import { forgottenApp } from "./forgotten-app.ts";
 import { createHostLog } from "./host-log.ts";
+import {
+  createDeclarationAcceptance,
+  type PersonalDataChange,
+} from "./personal-data/accepted-declaration.ts";
 import { createAccessLog } from "./personal-data/access.ts";
 import type { AppliedAgain, ApplyAgainOptions } from "./personal-data/applied-again.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
@@ -383,7 +387,8 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * is removed too, as `removeKeyCopies` does, and `keyCopies` says what was left. Calling it again resolves to the same forgetting,
    * and tries the copies left again. Rejects with `ValidationError`, forgetting
    * nothing, when `tenant` is not the app's, or while a person holds a key of a category whose
-   * basis is `legal-obligation`, unless `despiteLegalObligations`; with `ConfigurationError` in an
+   * basis is `legal-obligation`, or that only the accepted declaration still keeps past a
+   * forgetting (see `personalDataChanges`), unless `despiteLegalObligations`; with `ConfigurationError` in an
    * app without keys. Recorded in the access log as `forget` is, with how many copies it removed.
    */
   forgetTenant(tenant: string, options?: ForgetTenantOptions): Promise<TenantForgottenResult>;
@@ -454,6 +459,24 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * time every instance takes to wrap under it, and while a reseal keeps the keys it replaced.
    */
   retireTenantKeys(): Promise<readonly string[]>;
+  /**
+   * What `bounda.personal-data.ts`, or `runtime.personalData.retention`, declares that keeps
+   * personal data for less than the database accepted, a shorter retention or an erasure exemption
+   * removed, by category: until `acceptPersonalDataChanges` nothing is destroyed that what it
+   * accepted keeps, neither by the retention nor by a forgetting. Empty when nothing waits. A
+   * declaration that keeps as much or more is accepted by itself when the app starts, as is one of
+   * a category no data is held of. Writes nothing.
+   */
+  personalDataChanges(): Promise<readonly PersonalDataChange[]>;
+  /**
+   * Accepts what `personalDataChanges` lists, and resolves to it: from then on the worker destroys
+   * what the declaration no longer keeps, at once and for good. Call it once every instance runs
+   * the new declaration: one that starts on the earlier one has it wait again. Recorded in the
+   * access log, and in the forget ledger first, so a restore from an earlier backup does not ask
+   * again; rejects with `ForgetLedgerUnavailableError`, accepting nothing, when the ledger takes no
+   * write, and with `TenantFrozenError` while the tenant is frozen.
+   */
+  acceptPersonalDataChanges(): Promise<readonly PersonalDataChange[]>;
   /**
    * The same client, acting as `actor`: who does what it does, for the audit trail the event
    * store keeps. Every command it dispatches carries the actor in its metadata, and so does every
@@ -1287,6 +1310,18 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         thaw,
         clock,
       });
+    const acceptance = createDeclarationAcceptance({
+      storage: adapted,
+      categories: personalCategories,
+      ledger: forgetLedger?.store ?? null,
+      ...(formerLedgers === null ? {} : { formers: () => formerLedgers.opened() }),
+      clock,
+      logger,
+    });
+    // Before the reconciliation, which forgets again by what was accepted.
+    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
+      await thaw.unlessFrozen(() => acceptance.settle());
+    }
     // One list per `runUntilIdle` under way.
     const observers = new Set<CommandRejection[]>();
     const recordRejection = createHostLog({
@@ -1808,6 +1843,13 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         await databaseKey?.refresh().catch((error: unknown) => {
           logger.error("the database's key could not be read again", { error });
         });
+        // Before the reconciliation the restore brings: a copy from before an acceptance takes it
+        // from the ledger, and keeps what it accepted until then when it cannot.
+        if (!tenantForgotten()) {
+          await acceptance.settle().catch((error: unknown) => {
+            logger.error("the personal data declaration could not be accepted again", { error });
+          });
+        }
       },
       reactive: following.map((subscriber) => subscriber.name),
       standing: dispatcher.positionOf,
@@ -1867,6 +1909,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         rotation,
         tenant: hierarchy === null ? undefined : () => hierarchy.tenantKeys.status(),
         retention,
+        personalDataChanges: acceptance.changes,
         letterRetention,
         failureRetention,
         // A record that does not answer is the tenant's status to report: the declarations are
@@ -1954,6 +1997,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       written,
       opened: adapted,
       categories: personalCategories,
+      acceptance,
       fileEncryptions,
       forgettingRecord,
       tenantForgetting,
@@ -1996,6 +2040,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       categories: personalCategories,
       recipients,
       pendingDeclarations,
+      acceptance,
       exportsAs: createExports({
         storage,
         opened: adapted,

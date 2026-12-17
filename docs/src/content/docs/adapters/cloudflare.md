@@ -237,8 +237,10 @@ root, for two apps on one namespace.
 The object answers `freezeTenant` and `unfreezeTenant`, which
 [freeze](/guides/personal-data/#freezing-a-tenant) it, its alarm unarmed until the freeze is
 lifted, `exportTenant`, which [hands the tenant back](/guides/personal-data/#handing-a-tenant-back)
-before it is forgotten, `forgetTenant`, `rotateTenantKey`, its `reseal` included, and
-`retireTenantKeys` through its stub, and `connect(stub)` types them; once forgotten, every call
+before it is forgotten, `forgetTenant`, `rotateTenantKey`, its `reseal` included,
+`retireTenantKeys`, and `personalDataChanges` and `acceptPersonalDataChanges`, which show and
+[accept](/guides/personal-data/#changing-the-declaration) a declaration that keeps less, through its
+stub, and `connect(stub)` types them; once forgotten, every call
 rejects with `TenantForgottenError`, which `createWorker` answers with `410`. Once its recipients
 are told, the object empties its storage with `deleteAll()` and holds nothing but the forgetting;
 Cloudflare keeps the storage's point-in-time history for

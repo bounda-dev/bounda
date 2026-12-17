@@ -1,0 +1,47 @@
+import type { Retention } from "../../contracts/duration.ts";
+
+/**
+ * What decides when the data of a category is destroyed, as the database accepted it.
+ */
+export interface AcceptedCategory {
+  /**
+   * How long it is kept past the person's last activity, `null` without end.
+   */
+  readonly retention: Retention | null;
+  /**
+   * Whether it outlives a forgetting the person asked for.
+   */
+  readonly survivesRequest: boolean;
+  /**
+   * Whether it outlives a forgetting after an objection.
+   */
+  readonly survivesObjection: boolean;
+  /**
+   * When the database took this in, as an ISO timestamp.
+   */
+  readonly acceptedAt: string;
+}
+
+/**
+ * The personal data declaration the database accepted, by category, the default one included.
+ */
+export interface AcceptedDeclaration {
+  readonly categories: Readonly<Record<string, AcceptedCategory>>;
+}
+
+/**
+ * The declaration the database accepted, which one the code declares since never destroys more
+ * than until an operator accepts it.
+ */
+export interface AcceptedDeclarationStore {
+  /**
+   * The declaration as it was put, `null` before the first: a field only newer code knows comes
+   * back with the rest.
+   */
+  get(): Promise<AcceptedDeclaration | null>;
+  /**
+   * Replaces the declaration whole. Called inside the transaction that read the one it replaces,
+   * so of two instances writing at once neither undoes the other.
+   */
+  put(declaration: AcceptedDeclaration): Promise<void>;
+}

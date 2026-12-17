@@ -71,6 +71,7 @@ const READS: Readonly<Record<string, readonly string[]>> = {
   ],
   snapshotStore: ["get", "rows"],
   subscriberFailures: ["get", "list", "rows"],
+  acceptedDeclaration: ["get"],
   indexKeys: ["get", "previous", "rows"],
   checkpointStore: ["get", "list", "rows"],
 };

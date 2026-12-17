@@ -28,6 +28,11 @@ get today. Each item says why, so nobody discovers it the hard way:
   lands before then lands. An app without `runtime.personalData.tenantKeys` and without personal
   data keeps no such record, so a copy taken before a freeze takes writes again until the next
   `freezeTenant`. Restore with `bounda restore`.
+- **A declaration accepted in a copy is in force in it.** A database restored from a backup holds the
+  personal data declaration it had accepted then. Deploy a retention of `30d`, change it to `6y`, then
+  back to `30d`, which waits: restored from a copy of the first `30d`, the database accepted it, and
+  applies it without [asking](/guides/personal-data/#changing-the-declaration). Before you restore a
+  copy from before a declaration that keeps more, deploy the declaration you want in force.
 - **Ledger entries no app reads.** A ledger moved without its entries leaves them in the store it
   left, which the app's reconciliation reads only while the configuration names it among
   `formerForgetLedgers`, from the cursor the database keeps of it: an entry there from before that

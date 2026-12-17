@@ -4,7 +4,11 @@ import type { Clock } from "../../contracts/clock.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { checkActor } from "../../contracts/metadata.ts";
-import type { CallOutcome, RetireTenantKeysAccess } from "../../modules/audit.ts";
+import type {
+  AcceptPersonalDataChangesAccess,
+  CallOutcome,
+  RetireTenantKeysAccess,
+} from "../../modules/audit.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
 import type { CommandsFacade, QueriesFacade, Registry } from "../../modules/registry.ts";
 import type { LetterNames } from "../aggregate/lineage.ts";
@@ -21,6 +25,7 @@ import {
 import type { AppStorage } from "../events/app-event-store.ts";
 import type { GlobalStream } from "../events/global-stream.ts";
 import { type RecordHostRejection, recordedRejections } from "../host-log.ts";
+import type { DeclarationAcceptance } from "../personal-data/accepted-declaration.ts";
 import {
   checked,
   type RecordAccess,
@@ -75,6 +80,7 @@ export interface CreateClientArgs {
   readonly categories: PersonalCategories;
   readonly recipients: RecipientsRuntime;
   readonly pendingDeclarations: PendingRecipients;
+  readonly acceptance: Pick<DeclarationAcceptance, "changes" | "accept">;
   readonly exportsAs: (actor: string | undefined) => Exports;
   readonly tenantOperations: Omit<TenantOperations, "named">;
   readonly forgettingRecord: Pick<ForgettingRecord, "recordOwn">;
@@ -122,6 +128,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
   categories: personalCategories,
   recipients,
   pendingDeclarations,
+  acceptance,
   exportsAs,
   tenantOperations: {
     forget: forgetThisTenant,
@@ -460,6 +467,43 @@ export const createClient: CreateClientFunction = <R extends Registry>({
               (report) => retireTenantKeys(report),
             ),
         }),
+      personalDataChanges: () =>
+        tracedOperation({
+          tracer: appTracer,
+          errorText,
+          operation: "personalDataChanges",
+          actor,
+          run: acceptance.changes,
+        }),
+      acceptPersonalDataChanges: () =>
+        tracedOperation({
+          tracer: appTracer,
+          errorText,
+          operation: "acceptPersonalDataChanges",
+          actor,
+          run: () =>
+            recordedChange(
+              (
+                outcome,
+                error,
+                detail: NonNullable<AcceptPersonalDataChangesAccess["detail"]> | null,
+              ) =>
+                recordAccess({
+                  operation: "acceptPersonalDataChanges",
+                  detail,
+                  actor,
+                  persons: [],
+                  personCount: 0,
+                  outcome,
+                  error,
+                }),
+              async (report) => {
+                const accepted = await acceptance.accept(report.changing);
+                report.changed({ categories: accepted.map(({ category }) => category) });
+                return accepted;
+              },
+            ),
+        }),
       as: (next) => {
         checkActor(next);
         return clientAs(next);
@@ -503,6 +547,8 @@ export const createClient: CreateClientFunction = <R extends Registry>({
       unfreezeTenant: (name) => gate.unfreezeTenant(name),
       rotateTenantKey: (options) => gate.rotateTenantKey(options),
       retireTenantKeys: () => gate.retireTenantKeys(),
+      personalDataChanges: () => gate.personalDataChanges(),
+      acceptPersonalDataChanges: () => gate.acceptPersonalDataChanges(),
       as: (next) => {
         live.as(next);
         return clientOf(next);

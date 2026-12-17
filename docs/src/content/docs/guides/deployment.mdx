@@ -307,6 +307,9 @@ event types tells each instance which events it can read
   never forgets keys the new code gave in it, refusing a forget with `SCHEMA_AHEAD` and holding
   its reactions and retention until the new code runs
   ([changing a category](/guides/personal-data/#changing-a-category)).
+- A deploy whose declaration keeps personal data for less destroys nothing more than the one before
+  it. Once it runs on every instance, [accept it](/guides/personal-data/#changing-the-declaration)
+  with `bounda personal-data changes --apply`.
 - A deploy that [retires an event type](/guides/changing-events/#retiring-an-event-type) comes
   after one that ran with its module: every start records what each type marks personal, and a
   retired type's values are sealed by those marks, so a start that finds none recorded is refused.

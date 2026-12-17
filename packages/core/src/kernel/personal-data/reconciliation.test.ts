@@ -1960,14 +1960,16 @@ describe("what the reconciliation commits again", () => {
 });
 
 describe("coverageOf", () => {
+  const KEEPING = { ends: () => () => false };
+
   it("covers the person as a whole, or the categories asked the app has, and nothing when it has none of them", () => {
-    expect(coverageOf({}, NO_CATEGORIES)?.scope).toEqual({ kind: "whole" });
-    expect(coverageOf({ categories: ["default", "gone"] }, NO_CATEGORIES)?.scope).toEqual({
+    expect(coverageOf({}, NO_CATEGORIES, KEEPING)?.scope).toEqual({ kind: "whole" });
+    expect(coverageOf({ categories: ["default", "gone"] }, NO_CATEGORIES, KEEPING)?.scope).toEqual({
       kind: "categories",
       categories: ["default"],
     });
-    expect(coverageOf({ categories: ["gone"] }, NO_CATEGORIES)).toBeNull();
-    expect(coverageOf({ categories: [] }, NO_CATEGORIES)).toBeNull();
+    expect(coverageOf({ categories: ["gone"] }, NO_CATEGORIES, KEEPING)).toBeNull();
+    expect(coverageOf({ categories: [] }, NO_CATEGORIES, KEEPING)).toBeNull();
   });
 });
 

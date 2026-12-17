@@ -37,6 +37,7 @@ import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { recipientsOfPage } from "../recipients/listing.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { keepingOf } from "./accepted-declaration.ts";
 import { openAnswer } from "./answers.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { type CommandAsHeld, commandAsHeld } from "./command-shapes.ts";
@@ -287,9 +288,10 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
     forgetLedger:
       ledger === null ? null : await storage.checkpointStore.get(FORGET_LEDGER_SUBSCRIBER),
   };
+  const keeping = await keepingOf(storage, categories);
   const appCategories: Record<string, TenantExportCategory> = {};
   for (const [name, category] of Object.entries(
-    personalDataInformation({ categories, keys: [], person: null }).categories,
+    personalDataInformation({ categories, keeping, keys: [], person: null }).categories,
   )) {
     const {
       held: _held,
@@ -467,6 +469,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
         rows.delete(personId);
         const information = personalDataInformation({
           categories,
+          keeping,
           keys: keys.get(personId) ?? [],
           person,
         });
