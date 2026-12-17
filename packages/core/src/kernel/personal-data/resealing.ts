@@ -423,10 +423,11 @@ export interface OpenedReseal<Value> {
 }
 
 /**
- * Opens a sealed value, `null` when no key the person holds opens it any more.
+ * Opens a sealed value, `null` when no key the person holds opens it any more, or, for a value
+ * moving `into` another category, when it stays where it is.
  */
 export interface OpenSealedFunction {
-  (sealed: SealedValue): Promise<{ readonly value: unknown } | null>;
+  (sealed: SealedValue, into?: string): Promise<{ readonly value: unknown } | null>;
 }
 
 /**
@@ -483,13 +484,14 @@ const openMoved = async (
   clear: readonly string[],
   moved: readonly string[],
   open: OpenSealedFunction,
+  marks: PersonalMarks,
 ): Promise<Opened> => {
   const opened: Record<string, unknown> = { ...fields };
   const pending = [...clear];
   const from = new Set<string>();
   for (const field of moved) {
     const sealed = fields[field] as SealedValue;
-    const value = await open(sealed);
+    const value = await open(sealed, fieldCategory(marks, field));
     if (value === null) continue;
     opened[field] = value.value;
     pending.push(field);
@@ -528,7 +530,7 @@ export const planPayloadReseal: PlanPayloadResealFunction = ({ marks, payload, a
   return {
     person,
     opened: async (open) => {
-      const { fields, pending, movedFrom } = await openMoved(payload, clear, moved, open);
+      const { fields, pending, movedFrom } = await openMoved(payload, clear, moved, open, marks);
       if (pending.length === 0) return null;
       return {
         categories: categoriesOf(marks, pending),
@@ -576,7 +578,7 @@ const planned = <Value>(
   return {
     person,
     opened: async (open) => {
-      const opened = await openMoved(fields, clear, moved, open);
+      const opened = await openMoved(fields, clear, moved, open, marks);
       if (opened.pending.length === 0 && event.person !== null) return null;
       return {
         categories: categoriesOf(marks, opened.pending),

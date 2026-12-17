@@ -28,6 +28,7 @@ import {
 } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import type { DeclaredField } from "./field-categories.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
 
 /**
@@ -105,6 +106,10 @@ export interface PersonalCategories {
    * The automated decisions `bounda.personal-data.ts` declares, in its order.
    */
   readonly decisions: readonly DeclaredDecision[];
+  /**
+   * The fields the code marks personal, by id, as `declaredFields` gives them.
+   */
+  readonly fields: ReadonlyMap<string, DeclaredField>;
 }
 
 export interface BuildPersonalCategoriesArgs {
@@ -118,6 +123,10 @@ export interface BuildPersonalCategoriesArgs {
    * retire; without them, none is ahead.
    */
   readonly recorded?: readonly string[];
+  /**
+   * The fields the code marks personal, as `declaredFields` gives them; none without.
+   */
+  readonly fields?: ReadonlyMap<string, DeclaredField>;
 }
 
 export interface BuildPersonalCategoriesFunction {
@@ -440,6 +449,7 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
   module,
   retention,
   recorded,
+  fields = new Map(),
 }) => {
   const declared = declaredIn(module);
   const fallback: PersonalCategory = {
@@ -464,6 +474,7 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
     of: (name) => byName.get(name),
     ahead: (name) => atStart !== undefined && !byName.has(name) && !atStart.has(name),
     decisions: decisionsIn(module, byName),
+    fields,
   };
 };
 

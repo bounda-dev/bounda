@@ -128,6 +128,7 @@ describe("what a declaration keeps for less than the database accepted", () => {
         acceptedAt: START,
         retention: { accepted: null, declared: "30d" },
         erasedBy: [],
+        moved: null,
       },
     ]);
     await acceptance.accept();

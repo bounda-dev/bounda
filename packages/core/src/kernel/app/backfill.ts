@@ -5,6 +5,7 @@ import type { Logger } from "../../contracts/logger.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
+import type { DeclarationAcceptance } from "../personal-data/accepted-declaration.ts";
 import {
   type CreateBackfillLeaseArgs,
   type CreatePersonalDataBackfillArgs,
@@ -68,6 +69,7 @@ export interface CreateBackfillArgs {
   readonly marks: string | null;
   readonly reconciliation: Pick<ForgetLedgerSettling, "settle"> | undefined;
   readonly settledScrubs: Pick<SettledScrubs, "sealed">;
+  readonly acceptance: Pick<DeclarationAcceptance, "moved">;
   readonly aggregates: AggregatesRuntime;
   readonly processes: ProcessesRuntime;
   readonly storage: AppStorage;
@@ -91,6 +93,7 @@ export const createBackfill: CreateBackfillFunction = ({
   marks,
   reconciliation,
   settledScrubs,
+  acceptance,
   aggregates,
   processes: processDefinitions,
   storage,
@@ -122,6 +125,7 @@ export const createBackfill: CreateBackfillFunction = ({
         logger,
         errorText,
         sealedForGood: () => settledScrubs.sealed(),
+        moved: () => acceptance.moved(),
         ...(reconciliation === undefined
           ? {}
           : {

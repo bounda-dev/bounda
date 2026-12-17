@@ -38,6 +38,14 @@ import { isSealed, type PersonalKey } from "./crypto.ts";
 import { isEarlierAnswer } from "./earlier-answers.ts";
 import { sealUnderAll } from "./errors.ts";
 import { envelopesIn } from "./event-store.ts";
+import {
+  addHeld,
+  createHoldingOpen,
+  type HeldMoves,
+  type HoldingOpen,
+  heldAt,
+} from "./held-moves.ts";
+import { fieldCategory } from "./marks.ts";
 import { personOfEvent } from "./persons.ts";
 import { lifecycleStateOf, statePersonOf } from "./process-state.ts";
 import {
@@ -75,6 +83,8 @@ export interface Sealed {
   readonly discardedTypes: ReadonlySet<string>;
   readonly unsealableTypes: ReadonlySet<string>;
   readonly unread: readonly UnreadEvent[];
+  // Values left where they are, as their move waits.
+  readonly held: HeldMoves | null;
 }
 
 export const NOTHING_SEALED: Sealed = {
@@ -85,6 +95,7 @@ export const NOTHING_SEALED: Sealed = {
   discardedTypes: new Set(),
   unsealableTypes: new Set(),
   unread: [],
+  held: null,
 };
 
 export interface AddSealedFunction {
@@ -99,6 +110,7 @@ export const addSealed: AddSealedFunction = (a, b) => ({
   discardedTypes: new Set([...a.discardedTypes, ...b.discardedTypes]),
   unsealableTypes: new Set([...a.unsealableTypes, ...b.unsealableTypes]),
   unread: [...a.unread, ...b.unread],
+  held: addHeld(a.held, b.held),
 });
 
 export interface ResealBatches {
@@ -197,6 +209,9 @@ interface LetterPlan {
 }
 
 const qualified = (event: StoredEvent): string => `${event.aggregateType}.${event.type}`;
+
+// Where a value a stored command or a dead letter holds is left: past every event.
+const STORES_ONLY = Number.POSITIVE_INFINITY;
 
 // What of a letter its reseal writes again, compared as read twice from one store.
 const payloadHeld = ({ payload, schemaVersion }: StoredDeadLetter): string =>
@@ -319,6 +334,24 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   const current = new Map<string, number>();
   const outside = wrapping.over(storage.personalKeys);
 
+  // Whether the event, as stored, holds a value its marks of today move to another category whose
+  // move waits, as `holding` tells it.
+  const holdsMoveIn = async (event: StoredEvent, holding: HoldingOpen): Promise<boolean> => {
+    const process = processOfStream(event.aggregateType);
+    const marks =
+      process === null
+        ? aggregates.byName[event.aggregateType]?.eventsByType[event.type]?.personal
+        : processes.byName[process]?.personal;
+    const held =
+      process === null ? event.payload : isRecord(event.payload) ? event.payload.state : undefined;
+    if (marks === undefined || marks === null || !isRecord(held)) return false;
+    for (const field of marks.fields) {
+      const value = held[field];
+      if (isSealed(value)) await holding.open(value, fieldCategory(marks, field));
+    }
+    return holding.held();
+  };
+
   // Each person's records go in a transaction of their own, with every key they hold unwrapped
   // beforehand, those a reseal superseded too: a store that runs its transactions one at a time,
   // behind the append lock on PostgreSQL, waits on one person's seals at most, never on a remote
@@ -430,8 +463,23 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       const discardedTypes = new Set<string>();
       const resealed = [];
       const unreadOfPerson: UnreadEvent[] = [];
+      let held: HeldMoves | null = null;
       for (const { event, plan } of items) {
-        const opened = await openedOrUnread(plan, keys.open);
+        const holding = createHoldingOpen({
+          transaction,
+          open: keys.open,
+          choose: (category) => keys.event(plan.person, category, event.position),
+        });
+        const hold = async (): Promise<void> => {
+          held = addHeld(held, { position: event.position, at: await heldAt(transaction) });
+        };
+        // Rewritten in its current shape, an event is sealed anew whole.
+        if (plan.schemaVersion !== undefined && (await holdsMoveIn(event, holding))) {
+          await hold();
+          continue;
+        }
+        const opened = await openedOrUnread(plan, holding.open);
+        if (holding.held()) await hold();
         if (opened !== null && "unread" in opened) {
           unreadOfPerson.push({ event, error: opened.unread });
           continue;
@@ -496,6 +544,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         left: left.size,
         discardedTypes,
         unread: unreadOfPerson,
+        held,
       };
     });
     return addSealed(
@@ -579,8 +628,17 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const sealed = await perPerson(owned, async (items, transaction, keys) => {
       let discarded = 0;
       let resealed = 0;
+      let held: HeldMoves | null = null;
       for (const { entry, plan } of items) {
-        const opened = await plan.opened(keys.open);
+        const holding = createHoldingOpen({
+          transaction,
+          open: keys.open,
+          choose: (category) => keys.payload(plan.person, category, entry.scheduledAt ?? null),
+        });
+        const opened = await plan.opened(holding.open);
+        if (holding.held()) {
+          held = addHeld(held, { position: STORES_ONLY, at: await heldAt(transaction) });
+        }
         if (opened === null) continue;
         const chosen = await chosenFor(opened.categories, (category) =>
           keys.payload(plan.person, category, entry.scheduledAt ?? null),
@@ -595,7 +653,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         });
         resealed += 1;
       }
-      return { ...NOTHING_SEALED, resealed, discarded };
+      return { ...NOTHING_SEALED, resealed, discarded, held };
     });
     const rewrote = await perPerson(rewrites, async (items, transaction, keys) => {
       let discarded = 0;
@@ -764,6 +822,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     { letter, person: named, payload, rewrite, text, statePerson }: LetterPlan,
     transaction: StorageTransaction,
     keys: ResealKeys,
+    onHeld: (held: HeldMoves) => void,
   ): Promise<boolean | null> => {
     // The plan read the letter before this transaction: what was written since, a text a redaction
     // sealed for good, is kept as it is now, never written over with what was read.
@@ -783,7 +842,13 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       persons = mergedPersons(persons ?? [], written.sealedFor);
     }
     if (payloadAsRead && payload !== null) {
-      const opened = await payload.opened(keys.open);
+      const holding = createHoldingOpen({
+        transaction,
+        open: keys.open,
+        choose: (category) => keys.payload(payload.person, category, letter.firstFailedAt),
+      });
+      const opened = await payload.opened(holding.open);
+      if (holding.held()) onHeld({ position: STORES_ONLY, at: await heldAt(transaction) });
       if (opened !== null) {
         const chosen = await chosenFor(opened.categories, (category) =>
           keys.payload(payload.person, category, letter.firstFailedAt),
@@ -874,12 +939,21 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const sealed = await perPerson(owned, async (items, transaction, keys) => {
       let discarded = 0;
       let unwritten = 0;
+      let held: HeldMoves | null = null;
       for (const plan of items) {
-        const written = await resealLetter(plan, transaction, keys);
+        const written = await resealLetter(plan, transaction, keys, (more) => {
+          held = addHeld(held, more);
+        });
         if (written === null) unwritten += 1;
         else if (written) discarded += 1;
       }
-      return { ...NOTHING_SEALED, resealed: items.length - unwritten, discarded, left: unwritten };
+      return {
+        ...NOTHING_SEALED,
+        resealed: items.length - unwritten,
+        discarded,
+        left: unwritten,
+        held,
+      };
     });
     return addSealed(
       { ...sealed, left: sealed.left + left },

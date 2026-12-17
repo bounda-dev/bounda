@@ -1,8 +1,10 @@
 import type {
   AcceptedCategory,
   AcceptedDeclaration,
+  AcceptedField,
 } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
+import { digest } from "../read-model/fingerprint.ts";
 
 type Rule = Omit<AcceptedCategory, "acceptedAt">;
 
@@ -13,6 +15,11 @@ type Rule = Omit<AcceptedCategory, "acceptedAt">;
 const CHANGES = "personal-data:declaration";
 const begunAt = (at: number): string => `${CHANGES}:${at}`;
 const ruleAt = (at: number, category: string): string => `${CHANGES}:${at}:${category}`;
+// A field's categories, one mark each, numbered from `0`: what a mark holds is a number, so each
+// names its category by a digest, which the reader tells among the names it knows.
+const fieldAt = (at: number, field: string, nth: number): string =>
+  `${CHANGES}:${at}:field:${field}:${nth}`;
+const named = (category: string): number => Number.parseInt(digest(category).slice(0, 12), 16);
 
 const WITHOUT_END = 0;
 const IN_MONTHS = 1;
@@ -73,6 +80,13 @@ export interface DeclarationLedger {
    */
   rules(categories: readonly string[]): Promise<ReadonlyMap<string, AcceptedCategory>>;
   /**
+   * Where the latest declaration they hold has each of `fields`, of the categories `known` names.
+   */
+  fields(
+    fields: readonly string[],
+    known: readonly string[],
+  ): Promise<ReadonlyMap<string, AcceptedField>>;
+  /**
    * Records the declaration in the ledger in force, whole or not at all, unless it holds one as
    * late.
    */
@@ -100,7 +114,9 @@ export interface ReadDeclarationLedgerFunction {
 export const latestOf = (accepted: AcceptedDeclaration | null): number =>
   Math.max(
     0,
-    ...Object.values(accepted?.categories ?? {}).map(({ acceptedAt }) => Date.parse(acceptedAt)),
+    ...[...Object.values(accepted?.categories ?? {}), ...Object.values(accepted?.fields ?? {})].map(
+      ({ acceptedAt }) => Date.parse(acceptedAt),
+    ),
   );
 
 const latestIn = async (store: MarkStore): Promise<number> =>
@@ -137,6 +153,24 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       }
       return rules;
     },
+    fields: async (fields, known) => {
+      const read = new Map<string, AcceptedField>();
+      if (store === null || latest === 0) return read;
+      const byDigest = new Map(known.map((category) => [named(category), category]));
+      for (const field of fields) {
+        const categories: string[] = [];
+        let acceptedAt: string | undefined;
+        for (let nth = 0; ; nth += 1) {
+          const [mark] = await store.readMark(fieldAt(latest, field, nth));
+          if (mark === undefined) break;
+          acceptedAt = mark.raisedAt;
+          const category = byDigest.get(mark.value);
+          if (category !== undefined) categories.push(category);
+        }
+        if (acceptedAt !== undefined) read.set(field, { categories, acceptedAt });
+      }
+      return read;
+    },
     record: async (declaration) => {
       let at = latestOf(declaration);
       if (ledger === null || at <= inForce) return;
@@ -148,6 +182,14 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
           value: encoded(rule),
           raisedAt: rule.acceptedAt,
         });
+      }
+      for (const [field, { categories, acceptedAt }] of Object.entries(declaration.fields ?? {})) {
+        for (const [nth, category] of categories.entries()) {
+          await ledger.raiseMark(fieldAt(at, field, nth), {
+            value: named(category),
+            raisedAt: acceptedAt,
+          });
+        }
       }
       await ledger.raiseMark(CHANGES, { value: at, raisedAt });
       inForce = at;
