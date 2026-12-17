@@ -394,6 +394,31 @@ describe("the intentions of forgetting", () => {
     expect(appended.at(-1)).not.toHaveProperty("reached");
   });
 
+  it("record no forgetting while what the database accepted of the declaration may be out of date", async () => {
+    const appended: ForgetLedgerEntry[] = [];
+    const storage = await memory().createStorage();
+    const down = new Error("the ledger is down");
+    const intentions = createForgetIntentions({
+      categories: storage.personalKeys,
+      ledger: recordingLedger(async (entries) => {
+        appended.push(...entries);
+      }),
+      ids: createSequentialIdGenerator(),
+      clock: createFixedClock(NOW),
+      logger: createRecordingLogger().logger,
+      declarationCurrent: () => Promise.reject(down),
+    });
+    await expect(
+      intentions.intend({
+        personId: "c-1",
+        reason: "requested",
+        scope: WHOLE,
+        keys: storage.personalKeys,
+      }),
+    ).rejects.toMatchObject({ code: "FORGET_LEDGER_UNAVAILABLE", cause: down });
+    expect(appended).toEqual([]);
+  });
+
   it("keep an intention without where the database stood when it cannot be read, and say so", async () => {
     const appended: ForgetLedgerEntry[] = [];
     const { logger, entries } = createRecordingLogger();

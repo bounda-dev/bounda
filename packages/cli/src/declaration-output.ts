@@ -7,7 +7,11 @@ export interface FormatPersonalDataChangeFunction {
 const ERASED_BY: Readonly<Record<PersonalDataChange["erasedBy"][number], string>> = {
   requested: "a forgetting on request",
   objection: "an objection",
+  tenant: "the tenant's",
 };
+
+const listed = (names: readonly string[]): string =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
 
 /**
  * What one category keeps for less than the database accepted, as `bounda personal-data changes`
@@ -29,5 +33,5 @@ export const formatPersonalDataChange: FormatPersonalDataChangeFunction = ({
         ]),
     ...(erasedBy.length === 0
       ? []
-      : [`no longer kept past ${erasedBy.map((by) => ERASED_BY[by]).join(" or ")}`]),
+      : [`no longer kept past ${listed(erasedBy.map((by) => ERASED_BY[by]))}`]),
   ].join(", ")} (in force since ${acceptedAt})`;

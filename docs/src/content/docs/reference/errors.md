@@ -130,7 +130,8 @@ dead letter with `errorType: "retriable_exhausted"`.
   applied again by hand, with a message that says so: what was applied before is held, so applying
   the same list again is safe. Thrown too by `acceptPersonalDataChanges` (`bounda personal-data
   changes --apply`) when the ledger did not take what it [accepts](/guides/personal-data/#changing-the-declaration):
-  nothing was accepted, and trying again is safe. Thrown too by `redact`, with `refusal` set to why the redaction was
+  nothing was accepted, and trying again is safe. A write that reached the ledger after the wait for
+  it ended is accepted by the next start of the same code. Thrown too by `redact`, with `refusal` set to why the redaction was
   refused, when its transaction refused it after the ledger took its intention and the ledger, offered
   it a few times, did not take its withdrawal: nothing was redacted, and the redaction stays refused
   while the database stands, but a reconciliation after a restore from a backup taken before the

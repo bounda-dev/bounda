@@ -36,6 +36,7 @@ export interface CreateLedgerReconciliationArgs {
   readonly retentionDue: RetentionDueFunction;
   readonly redactions: Redactions;
   readonly recordAccess: RecordAccess;
+  readonly declarationCurrent: () => Promise<void>;
   readonly config: ResolvedConfig;
   readonly ids: IdGenerator;
   readonly clock: Clock;
@@ -61,6 +62,7 @@ export const createLedgerReconciliation: CreateLedgerReconciliationFunction = ({
   retentionDue,
   redactions,
   recordAccess,
+  declarationCurrent,
   config,
   ids,
   clock,
@@ -102,6 +104,7 @@ export const createLedgerReconciliation: CreateLedgerReconciliationFunction = ({
                     }),
                 }),
             intentions,
+            declarationCurrent,
             retentionDue,
             storage: written,
             ids,

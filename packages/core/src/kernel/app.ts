@@ -83,6 +83,7 @@ import { forgottenApp } from "./forgotten-app.ts";
 import { createHostLog } from "./host-log.ts";
 import {
   createDeclarationAcceptance,
+  type DeclarationAcceptance,
   type PersonalDataChange,
 } from "./personal-data/accepted-declaration.ts";
 import { createAccessLog } from "./personal-data/access.ts";
@@ -112,6 +113,7 @@ import {
   withForgetLedgerInForce,
 } from "./personal-data/ledger-in-force.ts";
 import { marksPersonalData, marksPersonalFields } from "./personal-data/marks.ts";
+import { createNewKeys } from "./personal-data/new-keys.ts";
 import type { ForgetAgainEntry } from "./personal-data/reconciliation.ts";
 import { withoutWithdrawalIds } from "./personal-data/redaction-withdrawal.ts";
 import { walkFingerprint } from "./personal-data/resealing.ts";
@@ -387,8 +389,8 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * is removed too, as `removeKeyCopies` does, and `keyCopies` says what was left. Calling it again resolves to the same forgetting,
    * and tries the copies left again. Rejects with `ValidationError`, forgetting
    * nothing, when `tenant` is not the app's, or while a person holds a key of a category whose
-   * basis is `legal-obligation`, or that only the accepted declaration still keeps past a
-   * forgetting (see `personalDataChanges`), unless `despiteLegalObligations`; with `ConfigurationError` in an
+   * basis is `legal-obligation`, or was until a change that still waits (see
+   * `personalDataChanges`), unless `despiteLegalObligations`; with `ConfigurationError` in an
    * app without keys. Recorded in the access log as `forget` is, with how many copies it removed.
    */
   forgetTenant(tenant: string, options?: ForgetTenantOptions): Promise<TenantForgottenResult>;
@@ -1152,6 +1154,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       keepForMs,
       clock,
     });
+    // Built once the declaration is, before anything of a person is stored or forgotten.
+    let acceptance: DeclarationAcceptance | null = null;
+    const declarationCurrent = async (): Promise<void> => acceptance?.current();
+    const newKeys = createNewKeys();
     const intentions = createForgetIntentions({
       ledger: forgetLedger?.store ?? null,
       categories: adapted.personalKeys,
@@ -1160,6 +1166,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       logger,
       // Read when an intention is written, by then the watch below exists.
       reached: () => restores.reached(),
+      declarationCurrent,
       ...(formerLedgers === null ? {} : { formers: () => formerLedgers.opened() }),
     });
     const unreadLedgerCategoriesAtStart = unreadCategoriesAtStart({
@@ -1190,6 +1197,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const committed = async (events: readonly StoredEvent[]): Promise<void> => {
       for (const event of events) restores.saw(event);
       await copies?.copy(events);
+      await acceptance?.stored(events);
     };
     // The declarations of recipients the starts on a frozen tenant could not write, as every read
     // sees them until they are: the tenant key record's once the key hierarchy is open.
@@ -1264,7 +1272,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     fenceRefused = fences.refused;
     const thaw = createThaw({ frozenAtStart, logger });
     const keyed = hierarchy?.wrapping ?? keylessWrapping();
-    const wrapping = watching === undefined ? keyed : witnessedWrapping(keyed, watching);
+    const wrapping = newKeys.over(
+      watching === undefined ? keyed : witnessedWrapping(keyed, watching),
+    );
     // Opened at once, never inside a transaction: none of a forgotten tenant, whose key is gone.
     const databaseKey =
       hierarchy === null || hierarchy.tenantKeys.forgotten() !== null
@@ -1310,18 +1320,20 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         thaw,
         clock,
       });
-    const acceptance = createDeclarationAcceptance({
+    const accepting = createDeclarationAcceptance({
       storage: adapted,
       categories: personalCategories,
       ledger: forgetLedger?.store ?? null,
       ...(formerLedgers === null ? {} : { formers: () => formerLedgers.opened() }),
+      newKeys,
       clock,
       logger,
     });
     // Before the reconciliation, which forgets again by what was accepted.
     if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
-      await thaw.unlessFrozen(() => acceptance.settle());
+      await thaw.unlessFrozen(() => accepting.settle());
     }
+    acceptance = accepting;
     // One list per `runUntilIdle` under way.
     const observers = new Set<CommandRejection[]>();
     const recordRejection = createHostLog({
@@ -1596,6 +1608,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       intentions,
       wrapping,
       recordAccess,
+      declarationCurrent,
       config,
       ids,
       clock,
@@ -1637,6 +1650,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       retentionDue,
       redactions,
       recordAccess,
+      declarationCurrent,
       config,
       ids,
       clock,
@@ -1843,10 +1857,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         await databaseKey?.refresh().catch((error: unknown) => {
           logger.error("the database's key could not be read again", { error });
         });
-        // Before the reconciliation the restore brings: a copy from before an acceptance takes it
-        // from the ledger, and keeps what it accepted until then when it cannot.
+        // Before the reconciliation the restore brings: the copy takes what was accepted since from
+        // the ledger, and nothing is forgotten while it cannot.
         if (!tenantForgotten()) {
-          await acceptance.settle().catch((error: unknown) => {
+          await accepting.settle().catch((error: unknown) => {
             logger.error("the personal data declaration could not be accepted again", { error });
           });
         }
@@ -1909,7 +1923,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         rotation,
         tenant: hierarchy === null ? undefined : () => hierarchy.tenantKeys.status(),
         retention,
-        personalDataChanges: acceptance.changes,
+        personalDataChanges: accepting.changes,
         letterRetention,
         failureRetention,
         // A record that does not answer is the tenant's status to report: the declarations are
@@ -1997,7 +2011,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       written,
       opened: adapted,
       categories: personalCategories,
-      acceptance,
+      declarationCurrent,
       fileEncryptions,
       forgettingRecord,
       tenantForgetting,
@@ -2040,7 +2054,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       categories: personalCategories,
       recipients,
       pendingDeclarations,
-      acceptance,
+      acceptance: accepting,
       exportsAs: createExports({
         storage,
         opened: adapted,

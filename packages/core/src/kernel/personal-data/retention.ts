@@ -257,6 +257,11 @@ export interface CreateRetentionSweepArgs {
    * Where each forgetting is recorded; nowhere without it, as in a test of the sweep alone.
    */
   readonly recordAccess?: RecordAccess;
+  /**
+   * Rejects while what the database accepted of the declaration may be out of date: the sweep
+   * then waits.
+   */
+  readonly declarationCurrent?: () => Promise<void>;
 }
 
 export interface CreateRetentionSweepFunction {
@@ -334,6 +339,7 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
   batchSize,
   forgotten: onForgotten,
   recordAccess,
+  declarationCurrent,
 }) => {
   // Resolves `undone` for one whose record is behind, or who was given a key since the intention,
   // left for a later pass, and `skipped` for one restricted, or forgotten by another instance,
@@ -699,6 +705,7 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
       const at = now.getTime();
       if (pause.isPaused(at)) return 0;
       try {
+        await declarationCurrent?.();
         return await sweep(now);
       } catch (error) {
         pause.pause(at);

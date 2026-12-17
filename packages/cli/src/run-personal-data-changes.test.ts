@@ -7,7 +7,7 @@ import { EXIT_FAILURE, EXIT_OK, runCli } from "./run.ts";
 const fixture = resolve(import.meta.dirname, "fixtures/rebuild-project");
 const CONFIG = "prune-ledgers.config.ts";
 const AT = "\\d{4}-\\d{2}-\\d{2}T[\\d:.]+Z";
-const LISTED = `  invoices {2}kept 30d instead of 6y, no longer kept past a forgetting on request or an objection \\(in force since ${AT}\\)\n`;
+const LISTED = `  invoices {2}kept 30d instead of 6y, no longer kept past a forgetting on request, an objection or the tenant's \\(in force since ${AT}\\)\n`;
 
 const cli = async (argv: readonly string[]) => {
   const out: string[] = [];

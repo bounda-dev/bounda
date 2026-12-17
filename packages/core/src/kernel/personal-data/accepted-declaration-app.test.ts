@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
 import type { RetentionInput } from "../../contracts/duration.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
@@ -86,6 +87,7 @@ const started = async (
   adapter: Adapter,
   deploy: Deploy,
   clock: FixedClock = createFixedClock(START),
+  store: Adapter = ledgerFor(adapter),
 ) => {
   starts += 1;
   const app = await createApp({
@@ -95,7 +97,7 @@ const started = async (
       runtime: {
         personalData: {
           ...(deploy.retention === undefined ? {} : { retention: deploy.retention }),
-          forgetLedger: { store: ledgerFor(adapter) },
+          forgetLedger: { store },
         },
       },
     },
@@ -182,7 +184,7 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
     const { adapter, app } = await redeployed(BY_LAW, official, async ({ app: old }) => {
       await old.forget("c-1");
     });
-    expect(await app.personalDataChanges()).toMatchObject([{ erasedBy: ["objection"] }]);
+    expect(await app.personalDataChanges()).toMatchObject([{ erasedBy: ["objection", "tenant"] }]);
     await app.forget("c-1", { objection: true });
     expect(await heldBy(adapter)).toEqual(["orders"]);
 
@@ -217,7 +219,7 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
     expect(await again.app.personalDataChanges()).toEqual([
       {
         category: "orders",
-        acceptedAt: START.toISOString(),
+        acceptedAt: new Date(START.getTime() + 1).toISOString(),
         retention: { accepted: "10y", declared: "30d" },
         erasedBy: [],
       },
@@ -237,11 +239,88 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
     expect(await heldBy(adapter)).toEqual(["default"]);
   });
 
+  it("destroys nothing after a restore until the ledger says what was accepted since", async () => {
+    const adapter = adapterOf();
+    const first = await started(adapter, { orders: { ...BY_CONTRACT.orders, retention: "30d" } });
+    await first.order("c-1");
+    const storage = await adapter.createStorage();
+    const copy = (await storage.acceptedDeclaration.get()) as AcceptedDeclaration;
+    const longer = await started(adapter, BY_CONTRACT, first.clock);
+    for (const { app } of [first, longer]) await app.stop();
+    await storage.transact((transaction) => transaction.acceptedDeclaration.put(copy));
+
+    let down = true;
+    const kept = ledgerFor(adapter);
+    const ledger: Adapter = {
+      ...kept,
+      createForgetLedger: async (args) => {
+        const opened = await kept.createForgetLedger(args);
+        return {
+          ...opened,
+          readMark: (name) =>
+            down && name.startsWith("personal-data:declaration")
+              ? Promise.reject(new Error("the ledger is down"))
+              : opened.readMark(name),
+        };
+      },
+    };
+    const again = () =>
+      started(
+        adapter,
+        { orders: { ...BY_CONTRACT.orders, retention: "30d" } },
+        first.clock,
+        ledger,
+      );
+    first.clock.set(new Date(first.clock.now().getTime() + 31 * DAY));
+    await expect(again()).rejects.toMatchObject({ code: "FORGET_LEDGER_UNRECONCILED" });
+    expect(await heldBy(adapter)).toContain("orders");
+
+    down = false;
+    const { app, pass } = await again();
+    await pass(1);
+    expect(await app.personalDataChanges()).toMatchObject([
+      { category: "orders", retention: { accepted: "6y", declared: "30d" } },
+    ]);
+    expect(await heldBy(adapter)).toContain("orders");
+  });
+
+  it("waits again once the earlier code stores data of a category everyone was forgotten in", async () => {
+    const adapter = adapterOf();
+    const earlier = await started(adapter, BY_CONTRACT);
+    await earlier.order("c-1");
+    await earlier.app.forget("c-1");
+    const { app } = await started(
+      adapter,
+      { orders: { ...BY_CONTRACT.orders, retention: "30d" } },
+      earlier.clock,
+    );
+    expect(await app.personalDataChanges()).toEqual([]);
+    await earlier.order("c-2");
+    expect(await app.personalDataChanges()).toHaveLength(1);
+  });
+
+  it.each<readonly [string, Deploy, Deploy]>([
+    ["a category's", { ...BY_LAW }, SHORTER],
+    ["the app's", BY_LAW, { ...BY_LAW, retention: "30d" }],
+  ])(
+    "waits with %s retention that found no data once the earlier code, still running, stores some",
+    async (_, first, second) => {
+      const adapter = adapterOf();
+      const earlier = await started(adapter, first);
+      const { app, pass } = await started(adapter, second, earlier.clock);
+      expect(await app.personalDataChanges()).toEqual([]);
+      await earlier.order("c-1");
+      expect(await app.personalDataChanges()).toHaveLength(1);
+      await pass(31);
+      expect([...(await heldBy(adapter))].sort()).toEqual(["default", "orders"]);
+    },
+  );
+
   it("keeps the longer of both retentions and every exemption while a change keeps less of one and more of the other", async () => {
     const mixed: Deploy = { orders: { basis: "contract", retention: "10y" } };
     const { adapter, app, pass, forgotten } = await redeployed(BY_LAW, mixed);
     expect(await app.personalDataChanges()).toMatchObject([
-      { category: "orders", retention: null, erasedBy: ["requested", "objection"] },
+      { category: "orders", retention: null, erasedBy: ["requested", "objection", "tenant"] },
     ]);
     await app.forget("c-1");
     await pass(7 * 366);
@@ -292,10 +371,33 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
   it("refuses to forget the tenant while the accepted declaration keeps data this one does not, unless told to", async () => {
     const { adapter, app } = await redeployed(BY_LAW, BY_CONTRACT);
     await expect(app.forgetTenant(app.tenant)).rejects.toThrow(
-      /personal data declaration its database accepted keeps past a forgetting.*\(orders\)/,
+      /legal obligation keeps under the personal data declaration its database accepted.*\(orders\)/,
     );
     expect(await heldBy(adapter)).toContain("orders");
     await app.acceptPersonalDataChanges();
+    await expect(app.forgetTenant(app.tenant)).resolves.toMatchObject({ tenant: app.tenant });
+  });
+
+  it("waits for a category that leaves the obligation of law for another exemption, as only the tenant's forgetting tells them apart", async () => {
+    const research: Deploy = {
+      orders: {
+        basis: "contract",
+        retention: "6y",
+        processedFor: ["archiving-in-the-public-interest"],
+        erasureExemption: "archiving-research-or-statistics",
+      },
+    };
+    const { app } = await redeployed(BY_LAW, research);
+    expect(await app.personalDataChanges()).toMatchObject([
+      { retention: null, erasedBy: ["tenant"] },
+    ]);
+    await expect(app.forgetTenant(app.tenant)).rejects.toThrow(/despiteLegalObligations/);
+  });
+
+  it("forgets the tenant while a category that no law ever kept waits", async () => {
+    const official: Deploy = { orders: { basis: "public-task", retention: "6y" } };
+    const { app } = await redeployed(official, BY_CONTRACT);
+    expect(await app.personalDataChanges()).toHaveLength(1);
     await expect(app.forgetTenant(app.tenant)).resolves.toMatchObject({ tenant: app.tenant });
   });
 
@@ -317,7 +419,7 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
         category: "orders",
         acceptedAt: START.toISOString(),
         retention: null,
-        erasedBy: ["requested", "objection"],
+        erasedBy: ["requested", "objection", "tenant"],
       },
     ];
     expect(await app.personalDataChanges()).toEqual(waiting);

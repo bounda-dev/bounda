@@ -381,9 +381,9 @@ by category:
 | The change | What happens |
 | --- | --- |
 | Keeps as long or longer, under as many exemptions | accepted by the start |
-| Of a category the database never gave a key in, or of the default one before any event is stored | accepted by the start |
+| Of a category nobody holds a key in, or of the default one before any event is stored | accepted by the start, and waits once an instance of the previous code, still running, stores some |
 | A shorter retention, such as `6y` to `30d` | waits |
-| An [exemption](#categories) dropped, such as `legal-obligation` to `contract`, that keeps the category past a forgetting or an [objection](#after-an-objection) | waits |
+| An [exemption](#categories) dropped, such as `legal-obligation` to `contract`, that keeps the category past a forgetting, an [objection](#after-an-objection) or [the tenant's](#forgetting-a-tenant) | waits |
 | Keeps longer in one way and for less in another | the longer part is accepted by the start, and the rest waits |
 
 Months against days are compared by their shortest and longest, so `1mo` to `30d` waits too. A start
@@ -397,7 +397,7 @@ bounda personal-data changes --apply --actor ops-ana
 
 ```
 declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply
-  invoices  kept 30d instead of 6y, no longer kept past a forgetting on request or an objection (in force since 2026-03-01T00:00:00.000Z)
+  invoices  kept 30d instead of 6y, no longer kept past a forgetting on request, an objection or the tenant's (in force since 2026-03-01T00:00:00.000Z)
 ```
 
 `app.personalDataChanges()` and `app.acceptPersonalDataChanges()` do the same from code, on every
@@ -406,7 +406,8 @@ client, so a Worker can answer them too:
 ```ts
 const waiting = await app.personalDataChanges();
 // [{ category: "invoices", acceptedAt: "2026-03-01T00:00:00.000Z",
-//    retention: { accepted: "6y", declared: "30d" }, erasedBy: ["requested", "objection"] }]
+//    retention: { accepted: "6y", declared: "30d" },
+//    erasedBy: ["requested", "objection", "tenant"] }]
 await app.as("ops-ana").acceptPersonalDataChanges();
 ```
 
@@ -420,15 +421,26 @@ await app.as("ops-ana").acceptPersonalDataChanges();
 - **Each database accepts on its own.** `--all-tenants` goes through every tenant that holds
   personal data. A [frozen](#freezing-a-tenant) tenant accepts nothing, and rejects with
   `TENANT_FROZEN`.
-- **A restore does not ask again.** What you accept is recorded in the forget ledger first, so a copy
-  taken before it accepts it as it starts. When the ledger does not take it, the call rejects with
-  [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) and nothing is accepted.
+- **A restore does not bring an earlier one back.** The forget ledger keeps every declaration
+  accepted, by you or by a start, so a copy of the database takes the last one as it starts: what you
+  accepted is not asked again, and what earlier code widened since waits again. While that cannot be
+  read of the ledger, nothing is destroyed: an app does not start, and one that runs rejects a
+  `forget` and leaves the retention for later. What you accept is
+  recorded there first: when the ledger does not take it, the call rejects with
+  [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) and nothing is accepted. Without a ledger,
+  [what the copy accepted](/reference/limitations/) is in force.
+- **Make an objection again once accepted.** One [upheld](#after-an-objection) while the change waits
+  keeps what the accepted declaration exempts, until its retention ends. After accepting, call
+  `forget` with `objection: true` again for whoever objected meanwhile.
+- **A field's category is not part of it.** This compares what each category declares, not which one
+  a field is in: a field [moved to a category](#changing-a-category) that keeps less follows it once
+  the backfill has sealed it there, with nothing to accept.
 - **What people are told follows what is kept.** The [export](#exporting-a-persons-data) describes
   each category as the code declares it, and its `keptUntil` and `restrictedUntil` say when the
   runtime forgets what it holds, under both.
 - **Forgetting the tenant asks too.** [`forgetTenant`](#forgetting-a-tenant) refuses while a category
-  that lost its exemption waits, as it does for a legal obligation, unless
-  `despiteLegalObligations` says otherwise.
+  that left `legal-obligation` waits, as it does before the change, unless `despiteLegalObligations`
+  says otherwise.
 
 ### Changing a category
 
@@ -3829,7 +3841,7 @@ tenant holds a key a legal obligation keeps (see [Categories](#categories)), it 
 data must stay: [hand it back](#handing-a-tenant-back) first, then pass
 `{ despiteLegalObligations: true }`. The other
 exemptions of article 17(3) do not stop it: they let the controller keep data, without requiring it
-to. A category whose exemption the code dropped stops it the same way until you [accept the
+to. A category the code took off `legal-obligation` stops it the same way until you [accept the
 change](#changing-the-declaration). It resolves to
 `{ tenant, forgottenAt, eventId, keyCopies }`; `bounda forget-tenant <tenant> --yes` does the same
 from a terminal.

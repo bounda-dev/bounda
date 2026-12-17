@@ -28,6 +28,7 @@ export interface CreateRetentionArgs {
   readonly intentions: ForgetIntentions;
   readonly wrapping: Pick<PersonalKeyWrapping, "drop">;
   readonly recordAccess: RecordAccess;
+  readonly declarationCurrent: () => Promise<void>;
   readonly config: ResolvedConfig;
   readonly ids: IdGenerator;
   readonly clock: Clock;
@@ -54,6 +55,7 @@ export const createRetention: CreateRetentionFunction = ({
   intentions,
   wrapping,
   recordAccess,
+  declarationCurrent,
   config,
   ids,
   clock,
@@ -76,6 +78,7 @@ export const createRetention: CreateRetentionFunction = ({
           batchSize: config.runtime.dispatcher.batchSize,
           forgotten: wrapping.drop,
           recordAccess,
+          declarationCurrent,
         })
       : undefined;
   const retentionDue = appRetentionDue({

@@ -17,6 +17,10 @@ export interface AcceptedCategory {
    */
   readonly survivesObjection: boolean;
   /**
+   * Whether forgetting the tenant destroys it only when told to, as an obligation of law keeps it.
+   */
+  readonly survivesTenant: boolean;
+  /**
    * When the database took this in, as an ISO timestamp.
    */
   readonly acceptedAt: string;

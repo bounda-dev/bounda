@@ -3,12 +3,12 @@ import type {
   AcceptedCategory,
   AcceptedDeclaration,
 } from "../../adapter/storage/accepted-declaration-store.ts";
-import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import { fenceError, isFenceError } from "../../adapter/storage/tenant-fence.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { type Retention, retentionEnd, retentionStart } from "../../contracts/duration.ts";
 import { ForgetLedgerUnavailableError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
 import type { ErasureExemption } from "../../modules/personal-data.ts";
@@ -18,7 +18,14 @@ import {
   type PersonalCategories,
   type PersonalCategory,
 } from "./categories.ts";
+import {
+  type DeclarationLedger,
+  latestOf,
+  type ReadDeclarationLedgerArgs,
+  readDeclarationLedger,
+} from "./declaration-ledger.ts";
 import type { EndsKeptFunction } from "./intention.ts";
+import type { NewKeys } from "./new-keys.ts";
 
 type CategoryRule = Omit<AcceptedCategory, "acceptedAt">;
 
@@ -28,11 +35,16 @@ type CategoryRule = Omit<AcceptedCategory, "acceptedAt">;
 const SURVIVE_OBJECTION: readonly ErasureExemption[] = ["legal-obligation", "legal-claims"];
 
 const ruleOf = (category: PersonalCategory): CategoryRule => ({
-  retention: category.retention,
+  // Whole, as the forget ledger keeps it: `"1.1d"` is no whole number of milliseconds.
+  retention:
+    category.retention === null
+      ? null
+      : { ...category.retention, ms: Math.ceil(category.retention.ms) },
   survivesRequest: category.exemptions.length > 0,
   survivesObjection: objectable(category)
     ? category.exemptions.some((exemption) => SURVIVE_OBJECTION.includes(exemption))
     : category.exemptions.length > 0,
+  survivesTenant: category.basis === "legal-obligation",
 });
 
 /**
@@ -51,6 +63,11 @@ export interface Keeping {
    * exemption it spares keeps of a category it reaches.
    */
   ends(reason: PersonalDataForgottenReason | undefined): EndsKeptFunction;
+  /**
+   * Whether forgetting the tenant destroys the category only when told to, as an obligation of law
+   * keeps it.
+   */
+  survivesTenant(category: string): boolean;
   /**
    * The categories a forgetting on request keeps.
    */
@@ -95,6 +112,7 @@ export const keepingOf: KeepingOfFunction = async ({ acceptedDeclaration }, cate
         !keeps(name, reason)
       );
     },
+    survivesTenant: (name) => rulesOf(name).some((rule) => rule.survivesTenant),
     outliving: [...new Set([...categories.all.map(({ name }) => name), ...accepted.keys()])].filter(
       (name) => keeps(name, "requested"),
     ),
@@ -151,10 +169,11 @@ export interface PersonalDataChange {
    */
   readonly retention: { readonly accepted: string | null; readonly declared: string } | null;
   /**
-   * The forgettings the category would no longer outlive, as its erasure exemptions changed, which
-   * also ends what earlier ones kept: those a person requests, those after an objection, or none.
+   * The forgettings the category would no longer outlive, as its erasure exemptions changed: those
+   * a person requests, which also ends what earlier forgettings kept, those after an objection, the
+   * tenant's, which no longer asks for `despiteLegalObligations`, or none.
    */
-  readonly erasedBy: readonly ("requested" | "objection")[];
+  readonly erasedBy: readonly ("requested" | "objection" | "tenant")[];
 }
 
 // A category may go by a name every object has, as `constructor`.
@@ -182,6 +201,7 @@ const changeOf = (
   const erasedBy = [
     ...(accepted.survivesRequest && !declared.survivesRequest ? (["requested"] as const) : []),
     ...(accepted.survivesObjection && !declared.survivesObjection ? (["objection"] as const) : []),
+    ...(accepted.survivesTenant && !declared.survivesTenant ? (["tenant"] as const) : []),
   ];
   return retention === null && erasedBy.length === 0
     ? null
@@ -196,29 +216,41 @@ const changeOf = (
 const sameRule = (one: CategoryRule, other: CategoryRule): boolean =>
   one.survivesRequest === other.survivesRequest &&
   one.survivesObjection === other.survivesObjection &&
+  one.survivesTenant === other.survivesTenant &&
   one.retention?.months === other.retention?.months &&
   one.retention?.ms === other.retention?.ms;
 
-// The mark an operator's acceptance of a rule raises in the forget ledger, whose value is when: a
-// copy of the database from before it, restored, finds there that the rule was accepted since.
-const markOf = (category: PersonalCategory): string => {
-  const { retention, survivesRequest, survivesObjection } = ruleOf(category);
-  const kept = retention === null ? "none" : `${retention.months}mo+${retention.ms}ms`;
-  const survives = [
-    ...(survivesRequest ? ["requested"] : []),
-    ...(survivesObjection ? ["objection"] : []),
-  ];
-  return `personal-data:accepted:${category.name}:${kept}:${survives.join("+")}`;
-};
+// What keeps as much as either, until the code or an operator's acceptance settles on one: of two
+// retentions neither of which always lasts as long as the other, the one in force.
+const widest = (known: CategoryRule, declared: CategoryRule): CategoryRule => ({
+  retention: lastsAsLong(declared.retention, known.retention)
+    ? declared.retention
+    : known.retention,
+  survivesRequest: known.survivesRequest || declared.survivesRequest,
+  survivesObjection: known.survivesObjection || declared.survivesObjection,
+  survivesTenant: known.survivesTenant || declared.survivesTenant,
+});
 
 export interface DeclarationAcceptance {
   /**
-   * Takes in what the code declares: at once, what keeps as much as the database accepted or more,
-   * what changes a category no data is held of, and what an operator accepted before the database
-   * went back to a copy; the rest waits. What the start does, and a restore found while the app
-   * runs.
+   * Takes in what the code declares: at once, what keeps as much as the database accepted or more
+   * and what changes a category no data is held of; the rest waits. First, what the forget ledger
+   * holds accepted since, as a database that went back to a copy lacks it. What the start does, and
+   * a restore found while the app runs.
    */
   settle(): Promise<void>;
+  /**
+   * Settles again when the ledger could not be read the last time, and rejects with why while it
+   * still cannot: the database may have gone back to a copy that accepted less, so nothing is
+   * destroyed before.
+   */
+  current(): Promise<void>;
+  /**
+   * Once this instance stored data under a key it made: settles again if it keeps the data for
+   * longer than the database accepted, as other code may have started while none was held. Never
+   * rejects.
+   */
+  stored(events: readonly StoredEvent[]): Promise<void>;
   /**
    * What waits for `accept`, in the order the categories are declared.
    */
@@ -231,23 +263,16 @@ export interface DeclarationAcceptance {
   accept(changing?: () => void): Promise<readonly PersonalDataChange[]>;
 }
 
-export interface CreateDeclarationAcceptanceArgs {
+export interface CreateDeclarationAcceptanceArgs extends ReadDeclarationLedgerArgs {
   /**
    * The database as the adapter opened it.
    */
   readonly storage: Pick<Storage, "transact" | "acceptedDeclaration" | "fence">;
   readonly categories: PersonalCategories;
   /**
-   * The forget ledger in force, `null` without one.
+   * The keys this instance made that no event it stored was sealed under yet.
    */
-  readonly ledger: Pick<ForgetLedger, "readMark" | "raiseMark"> | null;
-  /**
-   * The stores the ledger was kept in before.
-   */
-  readonly formers?: () => Promise<{
-    readonly ledgers: readonly { readonly ledger: Pick<ForgetLedger, "readMark"> }[];
-    readonly failure: { readonly error: unknown } | null;
-  }>;
+  readonly newKeys: Pick<NewKeys, "storedIn">;
   readonly clock: Pick<Clock, "now">;
   readonly logger: Logger;
 }
@@ -261,6 +286,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
   categories,
   ledger,
   formers,
+  newKeys,
   clock,
   logger,
 }) => {
@@ -274,37 +300,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       }),
     );
 
-  // When an operator last accepted each rule that waits, as the ledgers say, `null` when they
-  // could not be read: those rules wait on, as nothing is lost by asking again.
-  const acceptedInLedgers = async (
-    waiting: readonly PersonalCategory[],
-  ): Promise<ReadonlyMap<string, number> | null> => {
-    const found = new Map<string, number>();
-    if (waiting.length === 0) return found;
-    try {
-      const opened = (await formers?.()) ?? { ledgers: [], failure: null };
-      if (opened.failure !== null) throw opened.failure.error;
-      const stores = [
-        ...(ledger === null ? [] : [ledger]),
-        ...opened.ledgers.map((former) => former.ledger),
-      ];
-      for (const category of waiting) {
-        for (const store of stores) {
-          for (const { value } of await store.readMark(markOf(category))) {
-            found.set(category.name, Math.max(value, found.get(category.name) ?? 0));
-          }
-        }
-      }
-      return found;
-    } catch (error) {
-      logger.error("what was accepted of the personal data declaration could not be read again", {
-        error,
-      });
-      return null;
-    }
-  };
-
-  // Replaces the rules `next` changes, leaving those of categories only other code declares.
+  // Replaces the rules `next` gives, leaving every other as it is.
   const replace = async (
     next: (
       transaction: StorageTransaction,
@@ -321,63 +317,114 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       });
     });
 
-  return {
-    settle: async () => {
-      const current = await storage.acceptedDeclaration.get();
-      const differing = categories.all.filter((category) => {
-        const accepted = acceptedOf(current, category.name);
-        return accepted === undefined || !sameRule(accepted, ruleOf(category));
+  // What the database holds and the ledger does not: never in the way of a start, whose next tries
+  // again.
+  const recordIn = async (held: DeclarationLedger): Promise<void> => {
+    const accepted = await storage.acceptedDeclaration.get();
+    await held.record(accepted ?? { categories: {} }).catch((error: unknown) => {
+      logger.error("the forget ledger did not take the personal data declaration accepted", {
+        error,
       });
-      if (differing.length === 0) return;
-      const waiting = changesIn(current);
-      const confirmed = await acceptedInLedgers(differing.filter(({ name }) => waiting.has(name)));
+    });
+  };
+
+  const declared = categories.all.map((category) => ({
+    category,
+    name: category.name,
+    rule: ruleOf(category),
+  }));
+
+  // Why the ledger could not be read the last time, `null` once it was.
+  let unread: { readonly error: unknown } | null = null;
+  let warnedOf = "";
+  const settle = async (): Promise<void> => {
+    const current = await storage.acceptedDeclaration.get();
+    let held: DeclarationLedger;
+    let since: ReadonlyMap<string, AcceptedCategory> = new Map();
+    try {
+      held = await readDeclarationLedger({ ledger, formers });
+      if (held.latest > latestOf(current)) {
+        since = await held.rules([
+          ...new Set([
+            ...declared.map(({ name }) => name),
+            ...Object.keys(current?.categories ?? {}),
+          ]),
+        ]);
+      }
+    } catch (error) {
+      unread = { error };
+      logger.error(
+        "what was accepted of the personal data declaration could not be read of the forget ledger: no personal data is destroyed until it is",
+        { error },
+      );
+      return;
+    }
+    const differs = declared.some(({ name, rule }) => {
+      const known = since.get(name) ?? acceptedOf(current, name);
+      return known === undefined || !sameRule(known, rule);
+    });
+    if (since.size > 0 || differs) {
       await replace(async ({ personalKeys, eventStore }, accepted) => {
-        const held = await personalKeys.categories();
-        const now = clock.now().toISOString();
-        const replaced: Record<string, AcceptedCategory> = {};
-        for (const category of differing) {
-          const { name } = category;
-          const declared = ruleOf(category);
-          const known = acceptedOf(accepted, name);
-          const since = known === undefined ? 0 : Date.parse(known.acceptedAt);
-          const again = confirmed?.get(name) ?? 0;
+        // Another instance may have taken it meanwhile, and gone on from there.
+        const replaced = new Map(held.latest > latestOf(accepted) ? since : []);
+        // Past every other, as the clock of the instance that accepted one may run ahead: of two
+        // declarations, the one accepted last is in force.
+        const acceptedAt = new Date(
+          Math.max(clock.now().getTime(), latestOf(accepted) + 1, held.latest + 1),
+        ).toISOString();
+        const holding = await personalKeys.categories();
+        for (const { category, name, rule } of declared) {
+          const known = replaced.get(name) ?? acceptedOf(accepted, name);
           // Inactivity past the app's own retention forgets a person as a whole, one who holds no
           // key too, whom any event may name.
           const holds =
             name === DEFAULT_PERSONAL_CATEGORY
               ? (await eventStore.lastPosition()) > 0
-              : held.includes(name);
-          if (known === undefined || !holds || changeOf(category, known) === null) {
-            if (known === undefined || !sameRule(known, declared)) {
-              replaced[name] = { ...declared, acceptedAt: now };
-            }
-          } else if (again > since) {
-            replaced[name] = { ...declared, acceptedAt: new Date(again).toISOString() };
-          } else {
-            const widest: CategoryRule = {
-              retention: lastsAsLong(declared.retention, known.retention)
-                ? declared.retention
-                : known.retention,
-              survivesRequest: known.survivesRequest || declared.survivesRequest,
-              survivesObjection: known.survivesObjection || declared.survivesObjection,
-            };
-            // A ledger not read may hold an acceptance later than what is in force.
-            if (!sameRule(known, widest)) {
-              replaced[name] = {
-                ...widest,
-                acceptedAt: confirmed === null ? known.acceptedAt : now,
-              };
-            }
+              : holding.includes(name);
+          const settled =
+            known === undefined || !holds || changeOf(category, known) === null
+              ? rule
+              : widest(known, rule);
+          if (known === undefined || !sameRule(known, settled)) {
+            replaced.set(name, { ...settled, acceptedAt });
           }
         }
-        return replaced;
+        return Object.fromEntries(replaced);
       });
-      const left = [...changesIn(await storage.acceptedDeclaration.get()).keys()];
-      if (left.length > 0) {
-        logger.warn(
-          "the personal data declaration keeps less than what the database accepted: nothing is destroyed for it until an operator accepts it, as bounda personal-data changes --apply does",
-          { categories: left },
-        );
+    }
+    unread = null;
+    await recordIn(held);
+    const left = [...changesIn(await storage.acceptedDeclaration.get()).keys()];
+    if (left.length > 0 && warnedOf !== left.join()) {
+      logger.warn(
+        "the personal data declaration keeps less than what the database accepted: nothing is destroyed for it until an operator accepts it, as bounda personal-data changes --apply does",
+        { categories: left },
+      );
+    }
+    warnedOf = left.join();
+  };
+
+  const current = async (): Promise<void> => {
+    if (unread !== null) await settle();
+    if (unread !== null) throw unread.error;
+  };
+
+  // Whether the database would accept something of what this instance declares by itself.
+  const keepsMore = (accepted: AcceptedDeclaration | null): boolean =>
+    declared.some(({ name, rule }) => {
+      const known = acceptedOf(accepted, name);
+      return known === undefined || !sameRule(known, widest(known, rule));
+    });
+
+  return {
+    settle,
+    current,
+    stored: async (events) => {
+      if (!newKeys.storedIn(events)) return;
+      try {
+        if (keepsMore(await storage.acceptedDeclaration.get())) await settle();
+      } catch (error) {
+        logger.error("the personal data declaration could not be checked again", { error });
       }
     },
     changes: async () => [...changesIn(await storage.acceptedDeclaration.get()).values()],
@@ -385,42 +432,60 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       // Told before the ledger hears of it, which a fence may not cover.
       const fence = await storage.fence.read();
       if (fence.state !== "open") throw fenceError(fence);
-      const current = await storage.acceptedDeclaration.get();
-      const waiting = changesIn(current);
-      if (waiting.size === 0) return [];
-      // Past whatever is in force was accepted at, whatever the clock says, as the ledger's mark
-      // counts only then.
-      const at = Math.max(
-        clock.now().getTime(),
-        ...[...waiting.values()].map(({ acceptedAt }) => Date.parse(acceptedAt) + 1),
-      );
-      const acceptedAt = new Date(at).toISOString();
-      const accepting = categories.all.filter(({ name }) => waiting.has(name));
-      changing?.();
-      if (ledger !== null) {
+      const recorded = async <T>(work: () => Promise<T>): Promise<T> => {
         try {
-          for (const category of accepting) {
-            await ledger.raiseMark(markOf(category), { value: at, raisedAt: acceptedAt });
-          }
+          return await work();
         } catch (error) {
           if (isFenceError(error)) throw error;
           throw new ForgetLedgerUnavailableError(error, "declaration");
         }
-      }
-      // Only what was listed: a category that code keeping it for longer widened meanwhile waits on.
-      let taken: ReadonlySet<string> = new Set();
+      };
+      if (unread !== null) await settle();
+      const listed = await storage.acceptedDeclaration.get();
+      const waiting = changesIn(listed);
+      if (unread !== null) throw new ForgetLedgerUnavailableError(unread.error, "declaration");
+      if (listed === null || waiting.size === 0) return [];
+      const held = await recorded(() => readDeclarationLedger({ ledger, formers }));
+      const accepting = declared.filter(({ name }) => waiting.has(name));
+      const at = Math.max(clock.now().getTime(), latestOf(listed) + 1, held.latest + 1);
+      const acceptingAt = (time: number): Readonly<Record<string, AcceptedCategory>> =>
+        Object.fromEntries(
+          accepting.map(({ name, rule }) => [
+            name,
+            { ...rule, acceptedAt: new Date(time).toISOString() },
+          ]),
+        );
+      changing?.();
+      await recorded(() =>
+        held.record({ ...listed, categories: { ...listed.categories, ...acceptingAt(at) } }),
+      );
+      // Only what was listed: a category that code keeping it for longer widened meanwhile waits
+      // on. Accepted past what the ledger just took, which lacks what changed meanwhile.
+      let taken: readonly string[] = [];
       await replace(async (_, accepted) => {
-        const unmoved = accepting.filter((category) => {
-          const listed = acceptedOf(current, category.name) as AcceptedCategory;
-          const known = acceptedOf(accepted, category.name) as AcceptedCategory;
-          return sameRule(known, listed) || sameRule(known, ruleOf(category));
-        });
-        taken = new Set(unmoved.map(({ name }) => name));
+        const known = (name: string) => acceptedOf(accepted, name) as AcceptedCategory;
+        taken = accepting
+          .filter(
+            ({ name, rule }) =>
+              sameRule(known(name), rule) ||
+              sameRule(known(name), acceptedOf(listed, name) as AcceptedCategory),
+          )
+          .map(({ name }) => name);
+        const latest = latestOf(accepted);
+        const unchanged = latest === latestOf(listed);
+        const time = unchanged ? at : Math.max(latest, at) + 1;
+        const rules = acceptingAt(time);
         return Object.fromEntries(
-          unmoved.map((category) => [category.name, { ...ruleOf(category), acceptedAt }]),
+          accepting.map(({ name }) => [
+            name,
+            taken.includes(name)
+              ? (rules[name] as AcceptedCategory)
+              : { ...known(name), acceptedAt: new Date(time).toISOString() },
+          ]),
         );
       });
-      const done = [...waiting.values()].filter(({ category }) => taken.has(category));
+      await recordIn(held);
+      const done = [...waiting.values()].filter(({ category }) => taken.includes(category));
       logger.info("personal data declaration accepted", {
         categories: done.map(({ category }) => category),
       });

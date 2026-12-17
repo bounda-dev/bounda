@@ -593,8 +593,8 @@ on each record the fields a restriction covers.
 ## `bounda personal-data changes`
 
 Prints what the project declares that keeps personal data for less than the tenant's database
-[accepted](/guides/personal-data/#changing-the-declaration): a shorter retention, or an erasure
-exemption dropped. Nothing is destroyed for it until `--apply` accepts it, and this destroys nothing
+[accepted](/guides/personal-data/#changing-the-declaration): a shorter retention, an erasure
+exemption dropped, or a `legal-obligation` basis left. Nothing is destroyed for it until `--apply` accepts it, and this destroys nothing
 itself. It boots the project as `bounda dead-letters` does, so it accepts what any start accepts by
 itself.
 

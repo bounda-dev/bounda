@@ -1,0 +1,156 @@
+import type {
+  AcceptedCategory,
+  AcceptedDeclaration,
+} from "../../adapter/storage/accepted-declaration-store.ts";
+import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
+
+type Rule = Omit<AcceptedCategory, "acceptedAt">;
+
+// What a forget ledger holds of the declarations the database accepted, in marks, whose values are
+// numbers. Each change is kept whole, every category's rule under the change's time, so the latest
+// one alone says what was accepted last. `CHANGES` takes its time once the rest is there: one the
+// ledger took part of reads as never accepted, and no other change takes its time.
+const CHANGES = "personal-data:declaration";
+const begunAt = (at: number): string => `${CHANGES}:${at}`;
+const ruleAt = (at: number, category: string): string => `${CHANGES}:${at}:${category}`;
+
+const WITHOUT_END = 0;
+const IN_MONTHS = 1;
+const IN_MS = 2;
+// The kind of the retention and the three exemptions, below its amount.
+const FLAGS = 32;
+
+const encoded = ({
+  retention,
+  survivesRequest,
+  survivesObjection,
+  survivesTenant,
+}: Rule): number => {
+  // A retention no mark can hold lasts for thousands of years.
+  const amount = retention === null ? 0 : retention.months || retention.ms;
+  const endless = retention === null || !Number.isSafeInteger((amount + 1) * FLAGS);
+  const kind = endless ? WITHOUT_END : retention.months > 0 ? IN_MONTHS : IN_MS;
+  return (
+    (endless ? 0 : amount * FLAGS) +
+    kind +
+    (survivesRequest ? 4 : 0) +
+    (survivesObjection ? 8 : 0) +
+    (survivesTenant ? 16 : 0)
+  );
+};
+
+const decoded = (value: number): Rule => {
+  const flags = value % FLAGS;
+  const amount = (value - flags) / FLAGS;
+  const kind = flags % 4;
+  return {
+    retention:
+      kind === WITHOUT_END
+        ? null
+        : { months: kind === IN_MONTHS ? amount : 0, ms: kind === IN_MONTHS ? 0 : amount },
+    survivesRequest: (flags & 4) !== 0,
+    survivesObjection: (flags & 8) !== 0,
+    survivesTenant: (flags & 16) !== 0,
+  };
+};
+
+type MarkStore = Pick<ForgetLedger, "readMark" | "raiseMark">;
+
+export interface FormerDeclarationLedgersFunction {
+  (): Promise<{
+    readonly ledgers: readonly { readonly ledger: MarkStore }[];
+    readonly failure: { readonly error: unknown } | null;
+  }>;
+}
+
+export interface DeclarationLedger {
+  /**
+   * When the latest declaration they hold was accepted, in milliseconds, `0` without one.
+   */
+  readonly latest: number;
+  /**
+   * The rule the latest declaration they hold has of each of `categories`.
+   */
+  rules(categories: readonly string[]): Promise<ReadonlyMap<string, AcceptedCategory>>;
+  /**
+   * Records the declaration in the ledger in force, whole or not at all, unless it holds one as
+   * late.
+   */
+  record(declaration: AcceptedDeclaration): Promise<void>;
+}
+
+export interface ReadDeclarationLedgerArgs {
+  /**
+   * The forget ledger in force, `null` without one.
+   */
+  readonly ledger: MarkStore | null;
+  /**
+   * The stores the ledger was kept in before.
+   */
+  readonly formers?: FormerDeclarationLedgersFunction | undefined;
+}
+
+export interface ReadDeclarationLedgerFunction {
+  (args: ReadDeclarationLedgerArgs): Promise<DeclarationLedger>;
+}
+
+/**
+ * When the latest of the declaration's categories was accepted, in milliseconds.
+ */
+export const latestOf = (accepted: AcceptedDeclaration | null): number =>
+  Math.max(
+    0,
+    ...Object.values(accepted?.categories ?? {}).map(({ acceptedAt }) => Date.parse(acceptedAt)),
+  );
+
+const latestIn = async (store: MarkStore): Promise<number> =>
+  (await store.readMark(CHANGES))[0]?.value ?? 0;
+
+/**
+ * Reads when the forget ledgers last took a declaration: the rules themselves are read only by
+ * `rules`, as the database holds them too unless it went back to a copy.
+ */
+export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ ledger, formers }) => {
+  let inForce = ledger === null ? 0 : await latestIn(ledger);
+  let last = { store: ledger, at: inForce };
+  // A former store takes none once the ledger in force holds one, so one that is down then is not
+  // waited for.
+  if (inForce === 0 && formers !== undefined) {
+    const opened = await formers();
+    if (opened.failure !== null) throw opened.failure.error;
+    for (const { ledger: store } of opened.ledgers) {
+      const at = await latestIn(store);
+      if (at > last.at) last = { store, at };
+    }
+  }
+  const { store, at: latest } = last;
+  return {
+    latest,
+    rules: async (categories) => {
+      const rules = new Map<string, AcceptedCategory>();
+      if (store === null || latest === 0) return rules;
+      for (const category of categories) {
+        const [mark] = await store.readMark(ruleAt(latest, category));
+        if (mark !== undefined) {
+          rules.set(category, { ...decoded(mark.value), acceptedAt: mark.raisedAt });
+        }
+      }
+      return rules;
+    },
+    record: async (declaration) => {
+      let at = latestOf(declaration);
+      if (ledger === null || at <= inForce) return;
+      while ((await ledger.readMark(begunAt(at))).length > 0) at += 1;
+      const raisedAt = new Date(at).toISOString();
+      await ledger.raiseMark(begunAt(at), { value: 1, raisedAt });
+      for (const [category, rule] of Object.entries(declaration.categories)) {
+        await ledger.raiseMark(ruleAt(at, category), {
+          value: encoded(rule),
+          raisedAt: rule.acceptedAt,
+        });
+      }
+      await ledger.raiseMark(CHANGES, { value: at, raisedAt });
+      inForce = at;
+    },
+  };
+};

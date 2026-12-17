@@ -258,8 +258,8 @@ export interface DueKeysOfFunction {
 }
 
 // The keys in force the entry covers and names, as the stores given hold them, `null` when the
-// forgetting is not due: it covers no category the app has, the stores hold its event, the person holds no such key, or, for one the
-// retention made, the retention would not forget them now.
+// forgetting is not due: it covers no category the app has, the stores hold its event, the person
+// holds no such key, or, for one the retention made, the retention would not forget them now.
 export const dueKeysOf: DueKeysOfFunction =
   ({ entry, categories, retentionDue, clock }) =>
   async (stores) => {
@@ -799,6 +799,11 @@ export interface CreateForgetLedgerReconciliationArgs {
    * What a redaction the ledger holds is committed again with; its entries are skipped without.
    */
   readonly redactions?: Redactions | undefined;
+  /**
+   * Rejects while what the database accepted of the declaration may be out of date, which a
+   * forgetting applied again goes by.
+   */
+  readonly declarationCurrent?: () => Promise<void>;
 }
 
 // What no row reads as, and what a store that cannot say counts as: a hold that ended long ago,
@@ -843,6 +848,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   forgotten: onForgotten,
   redactions,
   recordAccess,
+  declarationCurrent,
 }) => {
   const { checkpointStore } = storage;
   // The ledger in force, and where the database reads its store from.
@@ -1001,6 +1007,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // takes that entry again: by landing, the cursor stays where the first one left landed, and by
   // time, the grace is shorter than the stretch read again.
   const run = async (at: number, graced = !restoredSince): Promise<PassResult> => {
+    await declarationCurrent?.();
     const tally = appliedTally();
     let result: Awaited<ReturnType<typeof pass>>;
     try {

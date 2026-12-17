@@ -72,6 +72,7 @@ const at = (
     storage,
     ledger,
     categories,
+    newKeys: { storedIn: () => true },
     clock: createFixedClock(new Date(now)),
     logger: createRecordingLogger().logger,
     ...rest,
@@ -160,7 +161,7 @@ describe("what a declaration keeps for less than the database accepted", () => {
         survivesObjection: true,
         acceptedAt: LATER,
       },
-      other: { retention: { months: 12, ms: 0 }, acceptedAt: START },
+      other: { retention: { months: 12, ms: 0 }, acceptedAt: "2026-03-01T00:00:00.001Z" },
     });
   });
 
@@ -195,9 +196,9 @@ describe("accepting it", () => {
     };
     const acceptance = at(declaring(), { ...database, ledger });
     expect(await acceptance.accept(() => told.push("changing"))).toHaveLength(1);
-    expect(told).toEqual(["changing", "mark"]);
+    expect(told).toEqual(["changing", "mark", "mark", "mark", "mark"]);
     expect(await acceptance.accept(() => told.push("changing"))).toEqual([]);
-    expect(told).toHaveLength(2);
+    expect(told).toHaveLength(5);
   });
 
   it("accepts nothing when the ledger does not take it", async () => {
@@ -258,7 +259,8 @@ describe("accepting it", () => {
   });
 
   it("counts what a former ledger holds, and waits while one cannot be read", async () => {
-    const database = await waiting();
+    // A copy of the database from before the acceptance, and the ledger it has moved to since.
+    const database = { ...(await waiting()), ledger: (await opened()).ledger };
     const before = (await waiting()).ledger;
     const elsewhere = await waiting();
     await at(declaring(), { ...elsewhere, ledger: before }, { now: LATER }).accept();
@@ -283,18 +285,20 @@ describe("accepting it", () => {
     expect(await read.changes()).toEqual([]);
   });
 
-  it("keeps when the rule in force was accepted while a ledger cannot be read, for what it holds to count later", async () => {
-    const database = await waiting();
-    const changed = declaring({ retention: "2y" });
+  it("records no declaration of a database without one while a ledger cannot be read, which may hold one it lacks", async () => {
+    const { storage, ledger } = await opened();
     const unreadable = {
-      ...database.ledger,
+      ...ledger,
       readMark: () => Promise.reject(new Error("the ledger is down")),
     };
-    await at(changed, { ...database, ledger: unreadable }, { now: LATER }).settle();
-    expect((await database.storage.acceptedDeclaration.get())?.categories.orders).toMatchObject({
-      retention: { months: 24, ms: 0 },
-      acceptedAt: START,
-    });
+    await at(declaring(), { storage, ledger: unreadable }).settle();
+    const held = (await storage.acceptedDeclaration.get())?.categories ?? {};
+    expect(Object.keys(held)).toEqual([]);
+    await at(declaring(), { storage, ledger }).settle();
+    expect(Object.keys((await storage.acceptedDeclaration.get())?.categories ?? {})).toEqual([
+      DEFAULT_PERSONAL_CATEGORY,
+      "orders",
+    ]);
   });
 
   it("goes past a time in force later than the clock's", async () => {
@@ -306,23 +310,47 @@ describe("accepting it", () => {
     );
   });
 
-  it("leaves waiting what other code came to keep for longer meanwhile", async () => {
+  it("does not count an acceptance made before the database accepted more by a clock that runs behind", async () => {
     const database = await waiting();
-    const ledger: ForgetLedger = {
-      ...database.ledger,
-      raiseMark: async (name, mark) => {
-        await at(declaring({ basis: "legal-obligation", retention: "6y" }), database, {
-          now: LATER,
-        }).settle();
-        return database.ledger.raiseMark(name, mark);
-      },
-    };
-    const acceptance = at(declaring(), { ...database, ledger });
-    expect(await acceptance.accept()).toEqual([]);
-    expect(await acceptance.changes()).toMatchObject([
-      { retention: { accepted: "6y", declared: "1y" }, erasedBy: ["requested", "objection"] },
-    ]);
+    await at(declaring(), database, { now: LATER }).accept();
+    await at(declaring({ retention: "2y" }), database).settle();
+    const acceptance = at(declaring(), database, { now: "2026-05-01T00:00:00.000Z" });
+    await acceptance.settle();
+    expect(await acceptance.changes()).toHaveLength(1);
   });
+
+  it.each([
+    ["later", LATER],
+    ["earlier", START],
+  ])(
+    "leaves waiting what other code came to keep for longer meanwhile, by a clock that says %s",
+    async (_, meanwhile) => {
+      const database = await waiting();
+      const ledger: ForgetLedger = {
+        ...database.ledger,
+        raiseMark: async (name, mark) => {
+          await at(declaring({ basis: "legal-obligation", retention: "6y" }), database, {
+            now: meanwhile,
+          }).settle();
+          return database.ledger.raiseMark(name, mark);
+        },
+      };
+      const acceptance = at(
+        declaring(),
+        { ...database, ledger },
+        { now: "2026-03-02T00:00:00.000Z" },
+      );
+      expect(await acceptance.accept()).toEqual([]);
+      expect(await acceptance.changes()).toMatchObject([
+        {
+          retention: { accepted: "6y", declared: "1y" },
+          erasedBy: ["requested", "objection", "tenant"],
+        },
+      ]);
+      await acceptance.settle();
+      expect(await acceptance.changes()).toHaveLength(1);
+    },
+  );
 
   it("resolves to what two calls at once accepted, each whole", async () => {
     const database = await waiting();
@@ -331,6 +359,281 @@ describe("accepting it", () => {
     expect(first).toHaveLength(1);
     expect(second.length).toBeLessThanOrEqual(1);
     expect(await one.changes()).toEqual([]);
+  });
+});
+
+describe("what the forget ledger holds of it", () => {
+  const BY_LAW = declaring({ basis: "legal-obligation", retention: "6y" });
+  const SHORT = declaring({ basis: "legal-obligation", retention: "30d" });
+
+  // The database as a copy taken now puts it back.
+  const copyOf = async ({ storage }: { readonly storage: Storage }) => {
+    const copy = await storage.acceptedDeclaration.get();
+    return () =>
+      storage.transact((transaction) =>
+        transaction.acceptedDeclaration.put(copy ?? { categories: {} }),
+      );
+  };
+  const days = (count: number): { readonly now: string } => ({
+    now: new Date(Date.parse(START) + count * 86_400_000).toISOString(),
+  });
+
+  it("asks again in a copy from before a declaration accepted and then widened again", async () => {
+    const database = await opened();
+    const restore = await copyOf(database);
+    await at(BY_LAW, database).settle();
+    const later = await copyOf(database);
+    await at(SHORT, database, days(1)).accept();
+    await at(BY_LAW, database, days(2)).settle();
+    for (const back of [restore, later]) {
+      await back();
+      const acceptance = at(SHORT, database, days(3));
+      await acceptance.settle();
+      expect(await acceptance.changes()).toMatchObject([
+        { acceptedAt: days(2).now, retention: { accepted: "6y", declared: "30d" } },
+      ]);
+    }
+  });
+
+  it("counts the start of earlier code over a copy from before an acceptance, which then waits again", async () => {
+    const database = await opened();
+    await at(BY_LAW, database).settle();
+    const restore = await copyOf(database);
+    await at(SHORT, database, days(1)).accept();
+    await restore();
+    await at(BY_LAW, database, days(2)).settle();
+    const acceptance = at(SHORT, database, days(200));
+    await acceptance.settle();
+    expect(await acceptance.changes()).toHaveLength(1);
+  });
+
+  it("takes back what the copy lacks of a category this code does not declare, and what keeps more", async () => {
+    const database = await opened(["orders", "other"]);
+    await at(declaring({ name: "other" }), database).settle();
+    const restore = await copyOf(database);
+    await at(declaring({ name: "other", retention: "9y" }), database, days(1)).settle();
+    await restore();
+    await at(BY_LAW, database, days(2)).settle();
+    expect((await database.storage.acceptedDeclaration.get())?.categories).toMatchObject({
+      other: { retention: { months: 108, ms: 0 }, acceptedAt: days(1).now },
+      orders: { retention: { months: 72, ms: 0 }, acceptedAt: days(2).now },
+    });
+  });
+
+  it.each(["1.1d", "6y", "90m"] as const)(
+    "gives back a retention of %s as it was",
+    async (retention) => {
+      const database = await opened();
+      const declared = declaring({ basis: "public-task", retention });
+      await at(declared, database).settle();
+      const held = (await database.storage.acceptedDeclaration.get())?.categories;
+      await database.storage.transact((transaction) =>
+        transaction.acceptedDeclaration.put({ categories: {} }),
+      );
+      await at(declared, database, days(2)).settle();
+      expect((await database.storage.acceptedDeclaration.get())?.categories).toMatchObject(
+        held as object,
+      );
+    },
+  );
+
+  it("holds a retention longer than a mark can say as one without end", async () => {
+    const database = await opened();
+    await at(declaring({ retention: Number.MAX_SAFE_INTEGER }), database).settle();
+    await database.storage.transact((transaction) =>
+      transaction.acceptedDeclaration.put({ categories: {} }),
+    );
+    const acceptance = at(declaring(), database, days(1));
+    await acceptance.settle();
+    expect(await acceptance.changes()).toMatchObject([
+      { retention: { accepted: null, declared: "1y" } },
+    ]);
+  });
+
+  // The raise after which the ledger takes no more of an acceptance.
+  it.each([1, 2, 3, 4, 5])(
+    "holds an acceptance whole or not at all, failing at its raise %s, though a later change takes its time",
+    async (failing) => {
+      const database = await opened();
+      const restoreFirst = await copyOf(database);
+      await at(declaring({ app: "6y", retention: "6y" }), database).settle();
+      const narrow = declaring({ app: "30d", retention: "30d" });
+      let raised = 0;
+      const ledger: ForgetLedger = {
+        ...database.ledger,
+        raiseMark: async (name, mark) => {
+          raised += 1;
+          if (raised === failing) throw new Error("the ledger is down");
+          return database.ledger.raiseMark(name, mark);
+        },
+      };
+      const restore = await copyOf(database);
+      const accepting = at(narrow, { ...database, ledger }, days(1));
+      if (failing === 5) await accepting.accept();
+      else {
+        await expect(accepting.accept()).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
+      }
+      expect(raised).toBe(Math.min(failing, 4));
+      if (failing === 5) return;
+      // A change accepted at the same time, and a copy from before it.
+      await at(declaring({ app: "6y", name: "other" }), database, days(1)).settle();
+      for (const back of [restore, restoreFirst]) {
+        await back();
+        const acceptance = at(narrow, database, days(3));
+        await acceptance.settle();
+        expect((await acceptance.changes()).map(({ category }) => category)).toEqual([
+          DEFAULT_PERSONAL_CATEGORY,
+          "orders",
+        ]);
+      }
+    },
+  );
+
+  it("does not count an acceptance the database never took once earlier code started since", async () => {
+    const database = await opened();
+    await at(BY_LAW, database).settle();
+    const storage: Storage = {
+      ...database.storage,
+      transact: () => Promise.reject(new Error("the process stopped")),
+    };
+    await expect(at(SHORT, { ...database, storage }, days(1)).accept()).rejects.toThrow();
+    await at(BY_LAW, database, days(2)).settle();
+    const acceptance = at(SHORT, database, days(90));
+    await acceptance.settle();
+    expect(await acceptance.changes()).toHaveLength(1);
+  });
+
+  it("takes at the next start what it could not take at one, which goes on", async () => {
+    const database = await opened();
+    const restore = await copyOf(database);
+    const { logger, entries } = createRecordingLogger();
+    const ledger: ForgetLedger = {
+      ...database.ledger,
+      raiseMark: () => Promise.reject(new Error("the ledger is down")),
+    };
+    await at(BY_LAW, { ...database, ledger }, { logger }).settle();
+    expect(entries).toEqual([expect.objectContaining({ level: "error" })]);
+    await at(BY_LAW, database, days(1)).settle();
+    await restore();
+    const acceptance = at(SHORT, database, days(2));
+    await acceptance.settle();
+    expect(await acceptance.changes()).toHaveLength(1);
+  });
+
+  it("reads the same from a ledger that keeps the highest value of a mark alone", async () => {
+    const { storage, ledger: kept } = await opened();
+    const { pruneMarks: _, ...rest } = kept;
+    const ledger: ForgetLedger = {
+      ...rest,
+      readMark: async (name) => (await kept.readMark(name)).slice(0, 1),
+    };
+    await at(BY_LAW, { storage, ledger }).settle();
+    const restore = await copyOf({ storage });
+    await at(SHORT, { storage, ledger }, days(1)).accept();
+    await at(declaring({ name: "other" }), { storage, ledger }, days(2)).settle();
+    await restore();
+    const acceptance = at(SHORT, { storage, ledger }, days(3));
+    await acceptance.settle();
+    expect(await acceptance.changes()).toEqual([]);
+  });
+});
+
+describe("a ledger that cannot be read at a start", () => {
+  const broken = async () => {
+    const database = await opened();
+    let down = true;
+    const ledger: ForgetLedger = {
+      ...database.ledger,
+      readMark: (name) =>
+        down ? Promise.reject(new Error("the ledger is down")) : database.ledger.readMark(name),
+    };
+    return {
+      ...database,
+      ledger,
+      answers: () => {
+        down = false;
+      },
+    };
+  };
+
+  it("leaves the database as it was, and rejects whoever would destroy something, until it answers", async () => {
+    const database = await broken();
+    await at(declaring({ retention: "6y" }), {
+      ...database,
+      ledger: { ...database.ledger, readMark: async () => [] },
+    }).settle();
+    const before = await database.storage.acceptedDeclaration.get();
+    const { logger, entries } = createRecordingLogger();
+    const acceptance = at(declaring({ retention: "9y" }), database, { logger, now: LATER });
+    await expect(acceptance.current()).resolves.toBeUndefined();
+    await acceptance.settle();
+    expect(entries).toEqual([
+      expect.objectContaining({
+        level: "error",
+        message: expect.stringContaining("no personal data is destroyed until it is"),
+      }),
+    ]);
+    expect(await database.storage.acceptedDeclaration.get()).toEqual(before);
+    await expect(acceptance.current()).rejects.toThrow("the ledger is down");
+    await expect(acceptance.accept()).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
+
+    database.answers();
+    await acceptance.current();
+    expect((await database.storage.acceptedDeclaration.get())?.categories.orders).toMatchObject({
+      retention: { months: 108, ms: 0 },
+    });
+  });
+
+  it("does not wait for a former store once the ledger in force holds one", async () => {
+    const database = await opened();
+    const formers = () =>
+      Promise.resolve({ ledgers: [], failure: { error: new Error("the former one is gone") } });
+    const first = at(declaring(), database, { formers });
+    await first.settle();
+    await expect(first.current()).rejects.toThrow("the former one is gone");
+    await at(declaring(), database).settle();
+    await expect(first.current()).resolves.toBeUndefined();
+  });
+});
+
+describe("a category this instance first stores data of", () => {
+  it("is kept as it declares, though other code found none held meanwhile", async () => {
+    const database = await opened([]);
+    const earlier = at(declaring({ retention: "6y" }), database);
+    await earlier.settle();
+    const next = at(declaring({ retention: "30d" }), database);
+    await next.settle();
+    expect(await next.changes()).toEqual([]);
+    await database.storage.personalKeys.add("c-1", "orders", testPersonalKey("orders"));
+    await at(declaring({ retention: "6y" }), database, {
+      newKeys: { storedIn: () => false },
+    }).stored([]);
+    expect(await next.changes()).toEqual([]);
+    await earlier.stored([]);
+    expect(await next.changes()).toMatchObject([
+      { retention: { accepted: "6y", declared: "30d" } },
+    ]);
+  });
+
+  it("reads the ledger only when it keeps the data for longer than the database accepted", async () => {
+    const database = await opened();
+    await at(declaring({ retention: "6y" }), database).settle();
+    const ledger = {
+      ...database.ledger,
+      readMark: () => Promise.reject(new Error("the ledger is down")),
+    };
+    const { logger, entries } = createRecordingLogger();
+    await at(declaring({ retention: "30d" }), { ...database, ledger }, { logger }).stored([]);
+    expect(entries).toEqual([]);
+    const storage: Storage = {
+      ...database.storage,
+      acceptedDeclaration: {
+        ...database.storage.acceptedDeclaration,
+        get: () => Promise.reject(new Error("the database is down")),
+      },
+    };
+    await at(declaring(), { ...database, storage }, { logger }).stored([]);
+    expect(entries).toEqual([expect.objectContaining({ level: "error" })]);
   });
 });
 

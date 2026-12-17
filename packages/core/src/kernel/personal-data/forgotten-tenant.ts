@@ -42,8 +42,8 @@ export interface ForgetTenantOptions {
    * Destroys the keys of categories whose basis is `legal-obligation` with the rest, kept past a
    * forgetting or in force: the law that keeps them is then the controller's to answer for, as
    * when the data was handed back first. Without it, a tenant whose persons hold such a key is
-   * refused with `ValidationError` and nothing is forgotten. So are the categories whose erasure
-   * exemptions a change of the declaration dropped and `acceptPersonalDataChanges` has yet to accept.
+   * refused with `ValidationError` and nothing is forgotten. So is one that holds a key of a
+   * category a change of the declaration took off that basis, until `acceptPersonalDataChanges`.
    */
   readonly despiteLegalObligations?: boolean;
 }

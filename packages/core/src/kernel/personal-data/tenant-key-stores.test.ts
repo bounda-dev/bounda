@@ -153,9 +153,9 @@ describe("listTenants", () => {
         return store.get(tenant);
       },
     }));
-    const config: ProjectConfig = (args) => {
-      if (args.tenant === "lost") throw lost;
-      return placed(keys, {})(args);
+    const config: ProjectConfig = ({ tenant }) => {
+      if (tenant === "lost") throw lost;
+      return { storage: memory(), runtime: { personalData: { tenantKeys: keys } } };
     };
     expect(await listTenants({ config, env, tenants: ["lost"] })).toEqual({
       tenants: ["globex"],
