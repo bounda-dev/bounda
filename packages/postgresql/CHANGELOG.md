@@ -1,5 +1,39 @@
 # @bounda-dev/postgresql
 
+## 0.7.0
+
+### Minor Changes
+
+- 86be267: The forget ledger keeps who asked for each change of restrictions, in a new `actor` field of its entries (an eighteenth version of the ledger's SQL table, with an `actor` column). A restriction that a lift or the reconciliation commits after its call died, and a change of restrictions committed again after a restore or applied again by hand, now name that actor in `metadata.actor` instead of nobody, or the `--actor` of `bounda forget-ledger apply`. A ledger of your own keeps the field as appended; an older Bounda reading it leaves the entry for this version.
+
+### Patch Changes
+
+- fc00851: A read model rebuild that starts from a fresh shadow now forgets, in the same step, the progress of every other rebuild of that read model, and keeps its own at 0. While two versions of the code rebuilt the same read model, as in a rolling deploy, a rebuild one version had paused could resume on the fresh shadow the other had just opened, as if that shadow still held the events it had projected, and put in place a table without them until the next rebuild. Such a rebuild now starts again from a fresh shadow. `rebuildFencing` names the prefix of the progress checkpoints, `progress`, under which an adapter's `rebuildReadModel` leaves only the new rebuild's progress when it opens a fresh shadow.
+- Updated dependencies [d64f990]
+- Updated dependencies [ebf175e]
+- Updated dependencies [4787c0b]
+- Updated dependencies [5de0436]
+- Updated dependencies [0b3fd5f]
+- Updated dependencies [62dcf39]
+- Updated dependencies [86be267]
+- Updated dependencies [b9dab19]
+- Updated dependencies [63cd365]
+- Updated dependencies [39a1cb3]
+- Updated dependencies [2561663]
+- Updated dependencies [8ef4f85]
+- Updated dependencies [bf8ee04]
+- Updated dependencies [fc00851]
+- Updated dependencies [540f7ce]
+- Updated dependencies [ec4e78a]
+- Updated dependencies [be343b1]
+- Updated dependencies [aa32b27]
+- Updated dependencies [32b015b]
+- Updated dependencies [d7edb58]
+- Updated dependencies [df6d95d]
+- Updated dependencies [bb7c36c]
+- Updated dependencies [b981e09]
+  - @bounda-dev/core@0.7.0
+
 ## 0.6.1
 
 ### Patch Changes
