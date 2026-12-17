@@ -1,4 +1,4 @@
-import type { PersonalDataChange } from "@bounda-dev/core";
+import type { PersonalDataChange, PersonalDataChangePreview } from "@bounda-dev/core";
 
 export interface FormatPersonalDataChangeFunction {
   (change: PersonalDataChange): string;
@@ -35,3 +35,23 @@ export const formatPersonalDataChange: FormatPersonalDataChangeFunction = ({
       ? []
       : [`no longer kept past ${listed(erasedBy.map((by) => ERASED_BY[by]))}`]),
   ].join(", ")} (in force since ${acceptedAt})`;
+
+export interface FormatPreviewFunction {
+  (change: PersonalDataChangePreview): string;
+}
+
+const counted = (count: number, one: string): string => `${count} ${one}${count === 1 ? "" : "s"}`;
+
+/**
+ * What accepting one change destroys, as `bounda personal-data changes` prints it under the change.
+ */
+export const formatPreview: FormatPreviewFunction = ({ persons, restricted, recipients }) => {
+  const now = persons === 0 ? "no one's data now" : `the data of ${counted(persons, "person")} now`;
+  const told = recipients.map(({ port, persons: of }) => `${port} of ${of}`).join(", ");
+  return [
+    `once accepted, destroys ${now}${told === "" ? "" : `, telling ${told}`}`,
+    ...(restricted === 0
+      ? []
+      : [`that of ${counted(restricted, "restricted person")} once their restriction is lifted`]),
+  ].join("; ");
+};

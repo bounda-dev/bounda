@@ -49,7 +49,7 @@ import type { Config, ErrorText, ProjectConfig } from "@bounda-dev/core/config";
 import { boot, createConsoleLogger, loadProject } from "@bounda-dev/core/node";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { formatLetter, formatRetried } from "./dead-letter-output.ts";
-import { formatPersonalDataChange } from "./declaration-output.ts";
+import { formatPersonalDataChange, formatPreview } from "./declaration-output.ts";
 import { formatTenantExportCounts, writeToFile, writeToOutput } from "./export-output.ts";
 import { parseForgetList, parseSince, readForgotten, type Since } from "./forgotten.ts";
 import { AUDIT_FILE, PERSONAL_DATA_FILE } from "./generate/discover.ts";
@@ -1053,9 +1053,9 @@ const printChanges = async (
   stdout: Output,
 ): Promise<number> => {
   const client = actingAs(app, options);
-  const changes = await (options.apply
-    ? client.acceptPersonalDataChanges()
-    : client.personalDataChanges());
+  const { changes, behind } = options.apply
+    ? { changes: await client.acceptPersonalDataChanges(), behind: 0 }
+    : await client.previewPersonalDataChanges();
   const at = options.allTenants ? `${app.tenant}: ` : "";
   if (changes.length === 0) {
     line(stdout, `${at}nothing waits: the database accepted the personal data declared`);
@@ -1067,7 +1067,16 @@ const printChanges = async (
       ? `${at}accepted; the worker destroys what is no longer kept from now on, for good`
       : `${at}declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply`,
   );
-  for (const change of changes) line(stdout, `  ${formatPersonalDataChange(change)}`);
+  for (const change of changes) {
+    line(stdout, `  ${formatPersonalDataChange(change)}`);
+    if ("persons" in change) line(stdout, `    ${formatPreview(change)}`);
+  }
+  if (behind > 0) {
+    line(
+      stdout,
+      `  the worker is ${behind} ${behind === 1 ? "event" : "events"} behind in recording when each person was last active: the numbers may change until it catches up`,
+    );
+  }
   return EXIT_OK;
 };
 

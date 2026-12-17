@@ -91,8 +91,11 @@ export interface KeepingOfFunction {
   ): Promise<Keeping>;
 }
 
-export const keepingOf: KeepingOfFunction = async ({ acceptedDeclaration }, categories) => {
-  const accepted = new Map(Object.entries((await acceptedDeclaration.get())?.categories ?? {}));
+const keepingUnder = (
+  declaration: AcceptedDeclaration | null,
+  categories: PersonalCategories,
+): Keeping => {
+  const accepted = new Map(Object.entries(declaration?.categories ?? {}));
   const rulesOf = (name: string): readonly CategoryRule[] =>
     [categories.of(name)]
       .flatMap((category) => (category === undefined ? [] : [ruleOf(category)]))
@@ -135,6 +138,19 @@ export const keepingOf: KeepingOfFunction = async ({ acceptedDeclaration }, cate
     },
   };
 };
+
+export const keepingOf: KeepingOfFunction = async ({ acceptedDeclaration }, categories) =>
+  keepingUnder(await acceptedDeclaration.get(), categories);
+
+export interface DeclaredKeepingFunction {
+  (categories: PersonalCategories): Keeping;
+}
+
+/**
+ * What the code declares alone keeps, as once everything that waits is accepted.
+ */
+export const declaredKeeping: DeclaredKeepingFunction = (categories) =>
+  keepingUnder(null, categories);
 
 const DAY_MS = 86_400_000;
 

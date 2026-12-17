@@ -15,6 +15,7 @@ import {
   type IncludeRestrictedOptions,
   type ListDeadLettersArgs,
   type PersonalDataChange,
+  type PersonalDataChangesPreview,
   type PersonalDataExport,
   type PersonalDataExportOptions,
   type PersonalDataExportPart,
@@ -117,6 +118,7 @@ export interface BoundaStub {
   rotateTenantKey(actor?: string, options?: RotateTenantKeyOptions): PromiseLike<unknown>;
   retireTenantKeys(actor?: string): PromiseLike<unknown>;
   personalDataChanges(actor?: string): PromiseLike<unknown>;
+  previewPersonalDataChanges(actor?: string): PromiseLike<unknown>;
   acceptPersonalDataChanges(actor?: string): PromiseLike<unknown>;
 }
 
@@ -235,6 +237,8 @@ export const connect: ConnectFunction = <R extends Registry = AppRegistry>(
     retireTenantKeys: () => unwrap<readonly string[]>(stub.retireTenantKeys(actor)),
     personalDataChanges: () =>
       unwrap<readonly PersonalDataChange[]>(stub.personalDataChanges(actor)),
+    previewPersonalDataChanges: () =>
+      unwrap<PersonalDataChangesPreview>(stub.previewPersonalDataChanges(actor)),
     acceptPersonalDataChanges: () =>
       unwrap<readonly PersonalDataChange[]>(stub.acceptPersonalDataChanges(actor)),
     as: (next) => {

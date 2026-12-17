@@ -39,7 +39,7 @@ const tenantOf = (name: string): string => {
 };
 
 // A member of the tenant whose tax id the law keeps, as the previous deploy declared it.
-const invoiced = async (tenant: string): Promise<void> => {
+const invoiced = async (tenant: string, { forgotten = false } = {}): Promise<void> => {
   const app = await createApp({
     ...(await loadProject({
       root: fixture,
@@ -55,6 +55,10 @@ const invoiced = async (tenant: string): Promise<void> => {
     (payload: { memberId: string; taxId: string }) => Promise<unknown>
   >;
   await commands.join?.({ memberId: "m-1", taxId: "ES-12345678Z" });
+  if (forgotten) {
+    await app.forget("m-1");
+    await app.runUntilIdle();
+  }
   await app.stop();
 };
 
@@ -71,7 +75,7 @@ describe("bounda personal-data changes", () => {
       expect(listed.code).toBe(EXIT_OK);
       expect(listed.stdout).toMatch(
         new RegExp(
-          `^declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply\n${LISTED}$`,
+          `^declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply\n${LISTED} {4}once accepted, destroys no one's data now\n {2}the worker is \\d+ events? behind in recording when each person was last active: the numbers may change until it catches up\n$`,
         ),
       );
     }
@@ -106,6 +110,15 @@ describe("bounda personal-data changes", () => {
       code: EXIT_OK,
       stdout: "nothing waits: the database accepted the personal data declared\n",
     });
+  });
+
+  it("prints how many persons' data accepting it destroys", async () => {
+    const tenant = tenantOf("forgotten");
+    await invoiced(tenant, { forgotten: true });
+    const listed = await changes("--tenant", tenant);
+    expect(listed.stdout).toMatch(
+      new RegExp(`\n${LISTED} {4}once accepted, destroys the data of 1 person now\n$`),
+    );
   });
 
   it("goes through every tenant that holds personal data, past one that fails", async () => {
