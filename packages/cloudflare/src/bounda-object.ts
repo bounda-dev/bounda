@@ -24,6 +24,7 @@ import {
   type Logger,
   NotFoundError,
   type PersonalDataChange,
+  type PersonalDataChangesPreview,
   type PersonalDataExport,
   type PersonalDataExportOptions,
   type PersonRecipient,
@@ -261,6 +262,11 @@ export interface BoundaObjectMethods {
    * `BoundaClient.personalDataChanges` lists it.
    */
   personalDataChanges(actor?: string): Promise<RpcOutcome<readonly PersonalDataChange[]>>;
+  /**
+   * The same with what accepting it would destroy now, as `BoundaClient.previewPersonalDataChanges`
+   * counts it.
+   */
+  previewPersonalDataChanges(actor?: string): Promise<RpcOutcome<PersonalDataChangesPreview>>;
   /**
    * Accepts it, as `BoundaClient.acceptPersonalDataChanges` does, and arms the alarm, which
    * destroys what is no longer kept.
@@ -727,6 +733,10 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
 
     personalDataChanges(actor?: string): Promise<RpcOutcome<readonly PersonalDataChange[]>> {
       return settle(async () => (await this.#as(actor)).personalDataChanges());
+    }
+
+    previewPersonalDataChanges(actor?: string): Promise<RpcOutcome<PersonalDataChangesPreview>> {
+      return settle(async () => (await this.#as(actor)).previewPersonalDataChanges());
     }
 
     acceptPersonalDataChanges(actor?: string): Promise<RpcOutcome<readonly PersonalDataChange[]>> {

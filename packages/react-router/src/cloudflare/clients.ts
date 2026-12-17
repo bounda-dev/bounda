@@ -61,6 +61,8 @@ const lazyStub = (stubOf: () => Promise<BoundaStub>): BoundaStub => ({
   rotateTenantKey: async (...args) => (await stubOf()).rotateTenantKey(...args),
   retireTenantKeys: async (...args) => (await stubOf()).retireTenantKeys(...args),
   personalDataChanges: async (...args) => (await stubOf()).personalDataChanges(...args),
+  previewPersonalDataChanges: async (...args) =>
+    (await stubOf()).previewPersonalDataChanges(...args),
   acceptPersonalDataChanges: async (...args) => (await stubOf()).acceptPersonalDataChanges(...args),
 });
 

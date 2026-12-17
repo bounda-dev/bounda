@@ -35,6 +35,7 @@ import {
   type NotifiedRecipient,
   type PersonalCategoryName,
   type PersonalDataChange,
+  type PersonalDataChangesPreview,
   type PrunedTenantForgetLedger,
   type PruneTenantForgetLedgerArgs,
   pruneTenantForgetLedger,
@@ -192,6 +193,18 @@ describe("the tenant's client calls", () => {
     expectTypeOf<BoundaClient["acceptPersonalDataChanges"]>().toEqualTypeOf<
       () => Promise<readonly PersonalDataChange[]>
     >();
+    expectTypeOf<BoundaClient["previewPersonalDataChanges"]>().toEqualTypeOf<
+      () => Promise<PersonalDataChangesPreview>
+    >();
+    expectTypeOf<PersonalDataChangesPreview["changes"][number]>().toExtend<PersonalDataChange>();
+    expectTypeOf<
+      Omit<PersonalDataChangesPreview["changes"][number], keyof PersonalDataChange>
+    >().toEqualTypeOf<{
+      readonly persons: number;
+      readonly restricted: number;
+      readonly recipients: readonly { readonly port: string; readonly persons: number }[];
+    }>();
+    expectTypeOf<PersonalDataChangesPreview["behind"]>().toEqualTypeOf<number>();
     expectTypeOf<PersonalDataChange>().toEqualTypeOf<{
       readonly category: string;
       readonly acceptedAt: string;

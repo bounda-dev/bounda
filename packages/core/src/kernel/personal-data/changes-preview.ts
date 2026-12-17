@@ -1,0 +1,205 @@
+import type { Storage } from "../../adapter/adapter.ts";
+import { codePointOrder } from "../../adapter/sql/order.ts";
+import type { StoredPerson } from "../../adapter/storage/person-store.ts";
+import {
+  DEFAULT_PERSONAL_CATEGORY,
+  type HeldPersonalKey,
+} from "../../adapter/storage/personal-key-store.ts";
+import type { Clock } from "../../contracts/clock.ts";
+import { presumedOfMany } from "../recipients/addressing.ts";
+import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
+import {
+  type DeclarationAcceptance,
+  declaredKeeping,
+  type Keeping,
+  keepingOf,
+  type PersonalDataChange,
+} from "./accepted-declaration.ts";
+import type { PersonalCategories } from "./categories.ts";
+import { mergedIds } from "./merged-ids.ts";
+
+/**
+ * A change that waits, with what accepting it would have the worker destroy in its next passes.
+ * What it destroys later, as the retention of others ends or they are forgotten, is not counted.
+ */
+export interface PersonalDataChangePreview extends PersonalDataChange {
+  /**
+   * How many persons the worker would forget the category of. For `default`, whose retention is
+   * `runtime.personalData.retention`, those it would forget as a whole.
+   */
+  readonly persons: number;
+  /**
+   * How many more it would once the restriction of their processing is lifted.
+   */
+  readonly restricted: number;
+  /**
+   * The recipients it would tell of the erasure of those `persons`, by port, with how many each is
+   * told of. Empty when no one received their data.
+   */
+  readonly recipients: readonly { readonly port: string; readonly persons: number }[];
+}
+
+export interface PersonalDataChangesPreview {
+  /**
+   * What waits for `acceptPersonalDataChanges`, as `personalDataChanges` lists it.
+   */
+  readonly changes: readonly PersonalDataChangePreview[];
+  /**
+   * How many events the worker has yet to read for when each person was last active: the counts by
+   * retention are exact at `0`. `0` too when nothing waits.
+   */
+  readonly behind: number;
+}
+
+export interface PreviewChangesArgs {
+  readonly storage: Pick<
+    Storage,
+    "acceptedDeclaration" | "persons" | "personalKeys" | "recipients" | "eventStore"
+  >;
+  readonly acceptance: Pick<DeclarationAcceptance, "changes">;
+  readonly categories: PersonalCategories;
+  readonly recipients: RecipientsRuntime;
+  readonly clock: Pick<Clock, "now">;
+  /**
+   * How far the record of each person's last activity is behind the stream.
+   */
+  readonly behind: () => Promise<number>;
+  readonly batchSize: number;
+}
+
+export interface PreviewChangesFunction {
+  (args: PreviewChangesArgs): Promise<PersonalDataChangesPreview>;
+}
+
+interface Tally {
+  persons: number;
+  restricted: number;
+  readonly ports: Map<string, number>;
+}
+
+/**
+ * Compares, for each person, what the database keeps of them now with what the declaration alone
+ * would, as the retention's sweep decides both. Reads every person a page at a time, writing
+ * nothing.
+ */
+export const previewChanges: PreviewChangesFunction = async ({
+  storage,
+  acceptance,
+  categories,
+  recipients,
+  clock,
+  behind,
+  batchSize,
+}) => {
+  const waiting = await acceptance.changes();
+  if (waiting.length === 0) return { changes: [], behind: 0 };
+  // Before the persons, so a worker that catches up meanwhile never has stale counts pass for exact.
+  const unread = await behind();
+  const now = clock.now().getTime();
+  const inForce = await keepingOf(storage, categories);
+  const declared = declaredKeeping(categories);
+  const ended = (keeping: Keeping, category: string, lastActiveAt: string | null): boolean =>
+    lastActiveAt !== null && keeping.endOf(category, Date.parse(lastActiveAt)) <= now;
+  const ends = (category: string, lastActiveAt: string | null): boolean =>
+    ended(declared, category, lastActiveAt) && !ended(inForce, category, lastActiveAt);
+
+  // What the worker would forget of the person for the change of one category, `[]` for nothing.
+  const forgetsFor = (
+    changed: string,
+    row: StoredPerson | null,
+    keys: readonly HeldPersonalKey[],
+  ): readonly string[] => {
+    if (
+      changed === DEFAULT_PERSONAL_CATEGORY &&
+      row !== null &&
+      row.forgottenAt === null &&
+      ends(changed, row.lastActiveAt)
+    ) {
+      const kept = keys.filter(
+        ({ category, lastActiveAt }) =>
+          declared.keeps(category, "retention") && !ended(declared, category, lastActiveAt),
+      );
+      return categories.all
+        .map(({ name }) => name)
+        .filter((name) => !kept.some(({ category }) => category === name));
+    }
+    const goes = keys.some(
+      ({ category, retainedSince, lastActiveAt }) =>
+        category === changed &&
+        ((category !== DEFAULT_PERSONAL_CATEGORY && ends(category, lastActiveAt)) ||
+          (retainedSince !== null &&
+            inForce.keeps(category, "requested") &&
+            !declared.keeps(category, "requested"))),
+    );
+    return goes ? [changed] : [];
+  };
+
+  const tallies = new Map<string, Tally>(
+    waiting.map(({ category }) => [category, { persons: 0, restricted: 0, ports: new Map() }]),
+  );
+  const told = await storage.recipients.declared();
+  const portOf = currentPort(recipients);
+  const rows = new Map<string, StoredPerson>();
+  const pages = mergedIds(
+    [
+      async (after) => {
+        const page = await storage.persons.scan({ after, limit: batchSize });
+        for (const row of page) rows.set(row.person, row);
+        return page.map(({ person }) => person);
+      },
+      (after) => storage.personalKeys.persons({ after, limit: batchSize }),
+    ],
+    batchSize,
+  );
+  for await (const page of pages) {
+    const keys = await storage.personalKeys.listMany(page);
+    const forgotten: { readonly person: string; readonly tally: Tally; readonly of: string[] }[] =
+      [];
+    for (const person of page) {
+      // A row is read before its person comes out of the merge.
+      const row = rows.get(person) ?? null;
+      rows.delete(person);
+      for (const [category, tally] of tallies) {
+        const of = forgetsFor(category, row, keys.get(person) ?? []);
+        if (of.length === 0) continue;
+        if ((row?.restrictedSince ?? null) !== null) {
+          tally.restricted += 1;
+          continue;
+        }
+        tally.persons += 1;
+        forgotten.push({ person, tally, of: [...of] });
+      }
+    }
+    if (forgotten.length === 0) continue;
+    const persons = [...new Set(forgotten.map(({ person }) => person))];
+    const [disclosures, presumed] = await Promise.all([
+      storage.recipients.disclosuresOfMany(persons),
+      presumedOfMany(storage, persons, told, portOf),
+    ]);
+    for (const { person, tally, of } of forgotten) {
+      const ports = new Set([
+        ...(disclosures.get(person) ?? [])
+          .filter(({ category }) => of.includes(category))
+          .map(({ port }) => portOf(port)),
+        ...[...(presumed.get(person) ?? [])]
+          .filter(([, held]) => of.some((category) => held.has(category)))
+          .map(([port]) => port),
+      ]);
+      for (const port of ports) tally.ports.set(port, (tally.ports.get(port) ?? 0) + 1);
+    }
+  }
+  return {
+    changes: waiting.map((change) => {
+      const { persons, restricted, ports } = tallies.get(change.category) as Tally;
+      return {
+        ...change,
+        persons,
+        restricted,
+        recipients: [...ports]
+          .map(([port, count]) => ({ port, persons: count }))
+          .sort((one, other) => codePointOrder(one.port, other.port)),
+      };
+    }),
+    behind: unread,
+  };
+};

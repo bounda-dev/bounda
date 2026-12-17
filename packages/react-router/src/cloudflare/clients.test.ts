@@ -124,6 +124,7 @@ describe("cloudflareClients", () => {
     await client.rotateTenantKey({ reseal: true });
     await client.retireTenantKeys();
     await client.personalDataChanges();
+    await client.previewPersonalDataChanges();
     await client.acceptPersonalDataChanges();
     expect(store.calls).toEqual([
       ["acme", "lag"],
@@ -150,6 +151,7 @@ describe("cloudflareClients", () => {
       ["acme", "rotateTenantKey", undefined, { reseal: true }],
       ["acme", "retireTenantKeys", undefined],
       ["acme", "personalDataChanges", undefined],
+      ["acme", "previewPersonalDataChanges", undefined],
       ["acme", "acceptPersonalDataChanges", undefined],
     ]);
   });

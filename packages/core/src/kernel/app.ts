@@ -93,6 +93,10 @@ import {
 import { createAccessLog } from "./personal-data/access.ts";
 import type { AppliedAgain, ApplyAgainOptions } from "./personal-data/applied-again.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
+import {
+  type PersonalDataChangesPreview,
+  previewChanges,
+} from "./personal-data/changes-preview.ts";
 import { checkClassification } from "./personal-data/classification.ts";
 import { logClearFields } from "./personal-data/clear-fields.ts";
 import { createCommittedCopies } from "./personal-data/committed-copies.ts";
@@ -122,6 +126,7 @@ import type { ForgetAgainEntry } from "./personal-data/reconciliation.ts";
 import { withoutWithdrawalIds } from "./personal-data/redaction-withdrawal.ts";
 import { walkFingerprint } from "./personal-data/resealing.ts";
 import { restrictedPersonsHosts } from "./personal-data/restricted-persons.ts";
+import { RETENTION_SUBSCRIBER } from "./personal-data/retention.ts";
 import { withStoredMarks } from "./personal-data/stored-marks.ts";
 import type { TenantExportPart } from "./personal-data/tenant-export.ts";
 import {
@@ -474,6 +479,13 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * a category no data is held of. Writes nothing.
    */
   personalDataChanges(): Promise<readonly PersonalDataChange[]>;
+  /**
+   * The same list, each change with what accepting it would have the worker destroy in its next
+   * passes: how many persons' data, how many more once their restriction is lifted, and how many of
+   * them each recipient would be told of. Reads every person the database holds data of, a page at a
+   * time: call it before accepting, not on every request. Writes nothing.
+   */
+  previewPersonalDataChanges(): Promise<PersonalDataChangesPreview>;
   /**
    * Accepts what `personalDataChanges` lists, and resolves to it: from then on the worker destroys
    * what the declaration no longer keeps, at once and for good. Call it once every instance runs
@@ -2059,6 +2071,19 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       recipients,
       pendingDeclarations,
       acceptance: accepting,
+      previewChanges: () =>
+        previewChanges({
+          storage: written,
+          acceptance: accepting,
+          categories: personalCategories,
+          recipients,
+          clock,
+          behind: async () => {
+            const head = await written.eventStore.lastPosition();
+            return Math.max(0, head - (await dispatcher.positionOf(RETENTION_SUBSCRIBER)));
+          },
+          batchSize: config.runtime.dispatcher.batchSize,
+        }),
       exportsAs: createExports({
         storage,
         opened: adapted,

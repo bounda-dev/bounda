@@ -3131,6 +3131,10 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         await restored.app.runUntilIdle();
         expect(await restored.app.personalDataChanges()).toMatchObject([{ category: "invoices" }]);
         expect(await taxIdOf(restored, "ana")).toBe(billOf("ana").taxId);
+        expect(await restored.app.previewPersonalDataChanges()).toMatchObject({
+          changes: [{ category: "invoices", persons: 1, restricted: 0, recipients: [] }],
+          behind: 0,
+        });
         await restored.app.acceptPersonalDataChanges();
         await restored.app.runUntilIdle();
         expect(await taxIdOf(restored, "ana")).toBeNull();

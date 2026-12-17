@@ -34,6 +34,7 @@ import {
   recordedChange,
 } from "../personal-data/access.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
+import type { PersonalDataChangesPreview } from "../personal-data/changes-preview.ts";
 import { collectPersonalDataExport } from "../personal-data/export.ts";
 import { forgetPersonalData } from "../personal-data/forget.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
@@ -81,6 +82,7 @@ export interface CreateClientArgs {
   readonly recipients: RecipientsRuntime;
   readonly pendingDeclarations: PendingRecipients;
   readonly acceptance: Pick<DeclarationAcceptance, "changes" | "accept">;
+  readonly previewChanges: () => Promise<PersonalDataChangesPreview>;
   readonly exportsAs: (actor: string | undefined) => Exports;
   readonly tenantOperations: Omit<TenantOperations, "named">;
   readonly forgettingRecord: Pick<ForgettingRecord, "recordOwn">;
@@ -129,6 +131,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
   recipients,
   pendingDeclarations,
   acceptance,
+  previewChanges,
   exportsAs,
   tenantOperations: {
     forget: forgetThisTenant,
@@ -475,6 +478,14 @@ export const createClient: CreateClientFunction = <R extends Registry>({
           actor,
           run: acceptance.changes,
         }),
+      previewPersonalDataChanges: () =>
+        tracedOperation({
+          tracer: appTracer,
+          errorText,
+          operation: "previewPersonalDataChanges",
+          actor,
+          run: previewChanges,
+        }),
       acceptPersonalDataChanges: () =>
         tracedOperation({
           tracer: appTracer,
@@ -548,6 +559,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
       rotateTenantKey: (options) => gate.rotateTenantKey(options),
       retireTenantKeys: () => gate.retireTenantKeys(),
       personalDataChanges: () => gate.personalDataChanges(),
+      previewPersonalDataChanges: () => gate.previewPersonalDataChanges(),
       acceptPersonalDataChanges: () => gate.acceptPersonalDataChanges(),
       as: (next) => {
         live.as(next);

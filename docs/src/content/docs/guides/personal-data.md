@@ -388,7 +388,8 @@ by category:
 
 Months against days are compared by their shortest and longest, so `1mo` to `30d` waits too. A start
 that leaves something waiting logs a warning that names the categories, and
-[`bounda status`](/reference/cli/#bounda-status) lists them. See what waits, and accept it:
+[`bounda status`](/reference/cli/#bounda-status) lists them. See what waits and whose data it would
+destroy, writing nothing, and accept it:
 
 ```bash
 bounda personal-data changes
@@ -398,19 +399,28 @@ bounda personal-data changes --apply --actor ops-ana
 ```
 declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply
   invoices  kept 30d instead of 6y, no longer kept past a forgetting on request, an objection or the tenant's (in force since 2026-03-01T00:00:00.000Z)
+    once accepted, destroys the data of 12 persons now, telling customer.billing of 9; that of 2 restricted persons once their restriction is lifted
 ```
 
-`app.personalDataChanges()` and `app.acceptPersonalDataChanges()` do the same from code, on every
-client, so a Worker can answer them too:
+`app.personalDataChanges()`, `app.previewPersonalDataChanges()`, which counts, and
+`app.acceptPersonalDataChanges()` do the same from code, on every client, so a Worker can answer
+them too:
 
 ```ts
 const waiting = await app.personalDataChanges();
 // [{ category: "invoices", acceptedAt: "2026-03-01T00:00:00.000Z",
 //    retention: { accepted: "6y", declared: "30d" },
 //    erasedBy: ["requested", "objection", "tenant"] }]
+const { changes, behind } = await app.previewPersonalDataChanges();
+// [{ ...waiting[0], persons: 12, restricted: 2,
+//    recipients: [{ port: "customer.billing", persons: 9 }] }]
 await app.as("ops-ana").acceptPersonalDataChanges();
 ```
 
+- **The count is of the next passes.** It leaves out whose data goes later, as their retention ends
+  or they are forgotten. It reads every person the database holds, so call it before accepting, not
+  on every request; and while `behind` is above `0` the worker has that many events to read before it
+  knows when each person was last active, so the numbers may change.
 - **Accepting destroys nothing itself.** The worker's next passes do, as they would for any
   retention that ended: each key goes with a `PersonalDataForgotten`, with `reason: "retention"`,
   and the recipients of what it held are told. What a forgetting kept goes named in `expired`. A

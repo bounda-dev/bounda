@@ -594,7 +594,10 @@ on each record the fields a restriction covers.
 
 Prints what the project declares that keeps personal data for less than the tenant's database
 [accepted](/guides/personal-data/#changing-the-declaration): a shorter retention, an erasure
-exemption dropped, or a `legal-obligation` basis left. Nothing is destroyed for it until `--apply` accepts it, and this destroys nothing
+exemption dropped, or a `legal-obligation` basis left; and, under each, what accepting it destroys:
+how many persons' data now, how many of them each recipient is told of, and how many more are
+[restricted](/guides/personal-data/#restricting-processing), whose data goes once the restriction is
+lifted. Nothing is destroyed for it until `--apply` accepts it, and this destroys nothing
 itself. It boots the project as `bounda dead-letters` does, so it accepts what any start accepts by
 itself.
 
@@ -607,7 +610,11 @@ bounda personal-data changes --apply --actor ops-ana
 ```
 declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply
   invoices  kept 30d instead of 6y (in force since 2026-03-01T00:00:00.000Z)
+    once accepted, destroys the data of 12 persons now, telling customer.billing of 9; that of 2 restricted persons once their restriction is lifted
 ```
+
+Counting reads every person the database holds. When the worker has not recorded yet when each
+person was last active, a last line says by how many events it is behind.
 
 With `--apply` it accepts them, prints them after `accepted; the worker destroys what is no longer
 kept from now on, for good`, and records it in the [access
@@ -1348,7 +1355,7 @@ It throws `ConventionError` when the layout breaks a convention; `formatConventi
 `withEncryptedFiles` opens; `bounda restored` is `app.restored()`. `bounda dead-letters` is `app.deadLetters` on a booted app,
 or `app.as(actor).deadLetters`, `bounda personal-data export` is
 `personalDataExportJson(await app.as(actor).streamPersonalData(person))`,
-`bounda personal-data changes` is `app.personalDataChanges()` and, with `--apply`,
+`bounda personal-data changes` is `app.previewPersonalDataChanges()` and, with `--apply`,
 `app.as(actor).acceptPersonalDataChanges()`, on the tenants `listTenants` finds for `--all-tenants`,
 `bounda forget <person>` is `app.as(actor).forget(person, { categories, objection })`,
 `bounda forget --from` is `app.forgetAgain(entries, { actor })`, `bounda export-tenant` is

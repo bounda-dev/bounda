@@ -102,6 +102,10 @@ export const recordingStub = (): {
         forgets.push(["personalDataChanges", ...args]);
         return answer();
       },
+      previewPersonalDataChanges: async (...args) => {
+        forgets.push(["previewPersonalDataChanges", ...args]);
+        return answer();
+      },
       acceptPersonalDataChanges: async (...args) => {
         forgets.push(["acceptPersonalDataChanges", ...args]);
         return answer();

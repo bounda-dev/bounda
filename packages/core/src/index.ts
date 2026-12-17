@@ -75,6 +75,10 @@ export { migrateTables } from "./kernel/migrate.ts";
 export type { PersonalDataChange } from "./kernel/personal-data/accepted-declaration.ts";
 export type { AppliedAgain, ApplyAgainOptions } from "./kernel/personal-data/applied-again.ts";
 export type {
+  PersonalDataChangePreview,
+  PersonalDataChangesPreview,
+} from "./kernel/personal-data/changes-preview.ts";
+export type {
   WithEncryptedFilesArgs,
   WithEncryptedFilesFunction,
 } from "./kernel/personal-data/encrypted-files.ts";
