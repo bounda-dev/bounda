@@ -316,7 +316,7 @@ export class RestoreUnreconciledError extends BoundaError {
 
 const UNAVAILABLE_MESSAGES = {
   forgetting:
-    "The forget ledger did not take the intention, or could not be read before a lift: nothing is forgotten, restricted, redacted or disclosed that it has not recorded, nor lifted before it is read, so nothing was changed; try again",
+    "The forget ledger did not take the intention, or could not be read before a lift or for the personal data declaration accepted since: nothing is forgotten, restricted, redacted or disclosed that it has not recorded, nor lifted before it is read, so nothing was changed; try again",
   "by hand":
     "The forget ledger could not be reconciled first, or did not take the record of what is applied again by hand, which is applied only once recorded: nothing more was applied, what was applied before is held, try again",
   declaration:
@@ -325,8 +325,9 @@ const UNAVAILABLE_MESSAGES = {
 
 /**
  * Thrown by `forget`, and by every other forgetting, restriction, redaction and disclosure, when the
- * forget ledger did not take its intention, and by `unrestrict` when the ledger could not be read
- * for what it commits first: nothing was changed, and calling again tries again.
+ * forget ledger did not take its intention, by a forgetting when the ledger could not be read for
+ * the personal data declaration accepted since, and by `unrestrict` when it could not be read for
+ * what it commits first: nothing was changed, and calling again tries again.
  * Thrown too by `acceptPersonalDataChanges`, which then accepts nothing.
  * Thrown too by `applyAgain` and `forgetAgain`, which apply nothing by hand the ledger could not be
  * reconciled first for, or does not record: what they applied before is held, so applying the same

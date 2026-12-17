@@ -281,20 +281,17 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
   declarationCurrent,
   formers,
 }) => {
-  const unlessUnavailable = async (work: () => Promise<void>): Promise<void> => {
+  const append = async (entries: () => Promise<readonly ForgetLedgerEntry[]>): Promise<void> => {
+    if (ledger === null) return;
+    const appended = await entries();
+    await categories.recordCategories(appended.flatMap(categoriesOfEntry));
     try {
-      await work();
+      await ledger.append(appended);
     } catch (error) {
       // The tenant takes no write: what the ledger refused, the database refuses too.
       if (isFenceError(error)) throw error;
       throw new ForgetLedgerUnavailableError(error);
     }
-  };
-  const append = async (entries: () => Promise<readonly ForgetLedgerEntry[]>): Promise<void> => {
-    if (ledger === null) return;
-    const appended = await entries();
-    await categories.recordCategories(appended.flatMap(categoriesOfEntry));
-    await unlessUnavailable(() => ledger.append(appended));
   };
   // Without where the database stood, the entry tells no restore its commit missed, and misleads
   // none: the append that follows meets the same ledger, and fails as a ledger that is down does.
@@ -311,7 +308,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
     append(async () => [{ ...entry, committed: false, ...(await stood()) }]);
   return {
     intend: async ({ personId, reason, scope, ends, keys, actor }) => {
-      await unlessUnavailable(async () => declarationCurrent?.());
+      await declarationCurrent?.();
       const eventId = ids.next();
       const forgottenAt = clock.now().toISOString();
       if (ledger === null) return { eventId, forgottenAt, reason };

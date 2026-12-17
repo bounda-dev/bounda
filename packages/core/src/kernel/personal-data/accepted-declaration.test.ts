@@ -80,6 +80,17 @@ const at = (
 
 const LATER = "2026-04-01T00:00:00.000Z";
 
+const copyOf = async ({ storage }: { readonly storage: Storage }) => {
+  const copy = await storage.acceptedDeclaration.get();
+  return () =>
+    storage.transact((transaction) =>
+      transaction.acceptedDeclaration.put(copy ?? { categories: {} }),
+    );
+};
+const days = (count: number): { readonly now: string } => ({
+  now: new Date(Date.parse(START) + count * 86_400_000).toISOString(),
+});
+
 describe("what a declaration keeps for less than the database accepted", () => {
   it.each<readonly [RetentionInput, RetentionInput, boolean]>([
     ["2y", "1y", true],
@@ -231,13 +242,15 @@ describe("accepting it", () => {
   it("holds once the ledger took it, though the process stopped before the database did", async () => {
     const database = await waiting();
     const stopped = new Error("the process stopped");
+    let stopping = false;
     const storage: Storage = {
       ...database.storage,
-      transact: () => Promise.reject(stopped),
+      transact: (work) => (stopping ? Promise.reject(stopped) : database.storage.transact(work)),
     };
-    await expect(at(declaring(), { ...database, storage }, { now: LATER }).accept()).rejects.toBe(
-      stopped,
-    );
+    const acceptance = at(declaring(), { ...database, storage }, { now: LATER });
+    await acceptance.settle();
+    stopping = true;
+    await expect(acceptance.accept()).rejects.toBe(stopped);
     const restarted = at(declaring(), database, { now: "2026-05-01T00:00:00.000Z" });
     expect(await restarted.changes()).toHaveLength(1);
     await restarted.settle();
@@ -367,17 +380,6 @@ describe("what the forget ledger holds of it", () => {
   const SHORT = declaring({ basis: "legal-obligation", retention: "30d" });
 
   // The database as a copy taken now puts it back.
-  const copyOf = async ({ storage }: { readonly storage: Storage }) => {
-    const copy = await storage.acceptedDeclaration.get();
-    return () =>
-      storage.transact((transaction) =>
-        transaction.acceptedDeclaration.put(copy ?? { categories: {} }),
-      );
-  };
-  const days = (count: number): { readonly now: string } => ({
-    now: new Date(Date.parse(START) + count * 86_400_000).toISOString(),
-  });
-
   it("asks again in a copy from before a declaration accepted and then widened again", async () => {
     const database = await opened();
     const restore = await copyOf(database);
@@ -565,7 +567,6 @@ describe("a ledger that cannot be read at a start", () => {
     const before = await database.storage.acceptedDeclaration.get();
     const { logger, entries } = createRecordingLogger();
     const acceptance = at(declaring({ retention: "9y" }), database, { logger, now: LATER });
-    await expect(acceptance.current()).resolves.toBeUndefined();
     await acceptance.settle();
     expect(entries).toEqual([
       expect.objectContaining({
@@ -574,7 +575,10 @@ describe("a ledger that cannot be read at a start", () => {
       }),
     ]);
     expect(await database.storage.acceptedDeclaration.get()).toEqual(before);
-    await expect(acceptance.current()).rejects.toThrow("the ledger is down");
+    await expect(acceptance.current()).rejects.toMatchObject({
+      code: "FORGET_LEDGER_UNAVAILABLE",
+      cause: new Error("the ledger is down"),
+    });
     await expect(acceptance.accept()).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
 
     database.answers();
@@ -590,9 +594,100 @@ describe("a ledger that cannot be read at a start", () => {
       Promise.resolve({ ledgers: [], failure: { error: new Error("the former one is gone") } });
     const first = at(declaring(), database, { formers });
     await first.settle();
-    await expect(first.current()).rejects.toThrow("the former one is gone");
+    await expect(first.current()).rejects.toMatchObject({
+      cause: new Error("the former one is gone"),
+    });
     await at(declaring(), database).settle();
     await expect(first.current()).resolves.toBeUndefined();
+  });
+});
+
+describe("a database that fails as it settles", () => {
+  // A copy from while 30d was accepted, restored once 6y was, and code that declares 30d again.
+  const restored = async () => {
+    const database = await opened();
+    const shorter = declaring({ retention: "30d" });
+    await at(shorter, database).settle();
+    const restore = await copyOf(database);
+    await at(declaring({ retention: "6y" }), database, days(1)).settle();
+    const failing = { read: false, write: false };
+    const down = new Error("the database is locked");
+    const storage: typeof database.storage = {
+      ...database.storage,
+      acceptedDeclaration: {
+        get: () =>
+          failing.read ? Promise.reject(down) : database.storage.acceptedDeclaration.get(),
+      } as typeof database.storage.acceptedDeclaration,
+      transact: (work) => (failing.write ? Promise.reject(down) : database.storage.transact(work)),
+    };
+    const { logger, entries } = createRecordingLogger();
+    const acceptance = at(shorter, { ...database, storage }, { ...days(2), logger });
+    await acceptance.settle();
+    expect(await acceptance.changes()).toHaveLength(1);
+    await acceptance.current();
+    await restore();
+    entries.length = 0;
+    const keptDays = async () =>
+      (await keepingOf(database.storage, shorter)).endOf("orders", 0) / 86_400_000;
+    return { acceptance, failing, down, entries, keptDays };
+  };
+
+  it.each(["read", "write"] as const)(
+    "rejects whoever would destroy something after a restore while it takes no %s, until it settles",
+    async (which) => {
+      const { acceptance, failing, down, entries, keptDays } = await restored();
+      failing[which] = true;
+      await expect(acceptance.settle()).rejects.toBe(down);
+      expect(entries).toEqual([
+        {
+          level: "error",
+          message: expect.stringContaining("the database could not take in"),
+          fields: expect.objectContaining({ errorMessage: "the database is locked" }),
+        },
+      ]);
+      expect(await keptDays()).toBe(30);
+      await expect(acceptance.current()).rejects.toBe(down);
+      await expect(acceptance.accept()).rejects.toBe(down);
+
+      failing[which] = false;
+      await acceptance.current();
+      expect(await keptDays()).toBeGreaterThan(6 * 365);
+    },
+  );
+
+  it("is not settled by one begun before that finishes after", async () => {
+    const { acceptance, failing, down } = await restored();
+    // Each reads the database first, before anything it waits for.
+    const earlier = acceptance.settle();
+    failing.read = true;
+    const later = acceptance.settle();
+    failing.read = false;
+    await expect(later).rejects.toBe(down);
+    await earlier;
+    failing.read = true;
+    await expect(acceptance.current()).rejects.toBe(down);
+    failing.read = false;
+    await expect(acceptance.current()).resolves.toBeUndefined();
+  });
+
+  it("settles first whoever would destroy something before any settle, as the thaw of a frozen start", async () => {
+    const database = await opened();
+    await at(declaring({ retention: "30d" }), database).settle();
+    const longer = declaring({ retention: "6y" });
+    await at(longer, database, days(1)).current();
+    expect(
+      (await database.storage.acceptedDeclaration.get())?.categories.orders?.retention,
+    ).toMatchObject({ months: 72 });
+  });
+
+  it("settles again once it could not check what this instance stored", async () => {
+    const { acceptance, failing, down } = await restored();
+    await acceptance.settle();
+    failing.read = true;
+    await acceptance.stored([]);
+    await expect(acceptance.current()).rejects.toBe(down);
+    failing.read = false;
+    await expect(acceptance.current()).resolves.toBeUndefined();
   });
 });
 

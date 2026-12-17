@@ -6,7 +6,11 @@ import { resolveConfig } from "../config/schema.ts";
 import type { Config, ResolvedConfig, RuntimeRole } from "../config/types.ts";
 import { type Clock, systemClock } from "../contracts/clock.ts";
 import type { CommandRejection, DispatchResult, StoredDispatch } from "../contracts/command.ts";
-import { ConfigurationError, TenantForgottenError } from "../contracts/errors.ts";
+import {
+  ConfigurationError,
+  ForgetLedgerUnavailableError,
+  TenantForgottenError,
+} from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
 import { type IdGenerator, uuidV7IdGenerator } from "../contracts/ids.ts";
 import { type Logger, silentLogger } from "../contracts/logger.ts";
@@ -1650,7 +1654,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       retentionDue,
       redactions,
       recordAccess,
-      declarationCurrent,
+      // It names the ledger's own error itself, which its reconciliation met.
+      declarationCurrent: () =>
+        declarationCurrent().catch((error: unknown) => {
+          throw error instanceof ForgetLedgerUnavailableError ? error.cause : error;
+        }),
       config,
       ids,
       clock,
@@ -1858,12 +1866,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           logger.error("the database's key could not be read again", { error });
         });
         // Before the reconciliation the restore brings: the copy takes what was accepted since from
-        // the ledger, and nothing is forgotten while it cannot.
-        if (!tenantForgotten()) {
-          await accepting.settle().catch((error: unknown) => {
-            logger.error("the personal data declaration could not be accepted again", { error });
-          });
-        }
+        // the ledger, and nothing is forgotten while it cannot, which the settle logs.
+        if (!tenantForgotten()) await accepting.settle().catch(() => undefined);
       },
       reactive: following.map((subscriber) => subscriber.name),
       standing: dispatcher.positionOf,

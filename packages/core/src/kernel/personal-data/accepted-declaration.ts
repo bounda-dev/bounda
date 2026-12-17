@@ -240,9 +240,10 @@ export interface DeclarationAcceptance {
    */
   settle(): Promise<void>;
   /**
-   * Settles again when the ledger could not be read the last time, and rejects with why while it
-   * still cannot: the database may have gone back to a copy that accepted less, so nothing is
-   * destroyed before.
+   * Settles again unless the last settle finished, and rejects while one does not: with
+   * `ForgetLedgerUnavailableError` when the ledger could not be read, with the database's own error
+   * otherwise. The database may have gone back to a copy that accepted less, so nothing is destroyed
+   * before.
    */
   current(): Promise<void>;
   /**
@@ -334,31 +335,28 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     rule: ruleOf(category),
   }));
 
-  // Why the ledger could not be read the last time, `null` once it was.
-  let unread: { readonly error: unknown } | null = null;
-  let warnedOf = "";
-  const settle = async (): Promise<void> => {
-    const current = await storage.acceptedDeclaration.get();
-    let held: DeclarationLedger;
-    let since: ReadonlyMap<string, AcceptedCategory> = new Map();
+  const fromLedger = async <T>(read: () => Promise<T>): Promise<T> => {
     try {
-      held = await readDeclarationLedger({ ledger, formers });
-      if (held.latest > latestOf(current)) {
-        since = await held.rules([
-          ...new Set([
-            ...declared.map(({ name }) => name),
-            ...Object.keys(current?.categories ?? {}),
-          ]),
-        ]);
-      }
+      return await read();
     } catch (error) {
-      unread = { error };
-      logger.error(
-        "what was accepted of the personal data declaration could not be read of the forget ledger: no personal data is destroyed until it is",
-        { error },
-      );
-      return;
+      throw new ForgetLedgerUnavailableError(error);
     }
+  };
+  let warnedOf = "";
+  const takeIn = async (): Promise<void> => {
+    const current = await storage.acceptedDeclaration.get();
+    const held = await fromLedger(() => readDeclarationLedger({ ledger, formers }));
+    const since: ReadonlyMap<string, AcceptedCategory> =
+      held.latest > latestOf(current)
+        ? await fromLedger(() =>
+            held.rules([
+              ...new Set([
+                ...declared.map(({ name }) => name),
+                ...Object.keys(current?.categories ?? {}),
+              ]),
+            ]),
+          )
+        : new Map();
     const differs = declared.some(({ name, rule }) => {
       const known = since.get(name) ?? acceptedOf(current, name);
       return known === undefined || !sameRule(known, rule);
@@ -392,7 +390,6 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         return Object.fromEntries(replaced);
       });
     }
-    unread = null;
     await recordIn(held);
     const left = [...changesIn(await storage.acceptedDeclaration.get()).keys()];
     if (left.length > 0 && warnedOf !== left.join()) {
@@ -404,9 +401,37 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     warnedOf = left.join();
   };
 
+  // Whether the last settle begun finished: one that failed, or that the start of a frozen tenant
+  // left for its thaw, did not. One begun earlier proves nothing, as a restore may have come since.
+  let settled = false;
+  let begun = 0;
+  const finish = async (): Promise<void> => {
+    settled = false;
+    begun += 1;
+    const mine = begun;
+    await takeIn();
+    if (mine === begun) settled = true;
+  };
+  const settle = async (): Promise<void> => {
+    try {
+      await finish();
+    } catch (error) {
+      if (error instanceof ForgetLedgerUnavailableError) {
+        logger.error(
+          "what was accepted of the personal data declaration could not be read of the forget ledger: no personal data is destroyed until it is",
+          { error: error.cause },
+        );
+        return;
+      }
+      logger.error(
+        "the database could not take in the personal data declaration: no personal data is destroyed until it does",
+        { error },
+      );
+      throw error;
+    }
+  };
   const current = async (): Promise<void> => {
-    if (unread !== null) await settle();
-    if (unread !== null) throw unread.error;
+    if (!settled) await finish();
   };
 
   // Whether the database would accept something of what this instance declares by itself.
@@ -424,6 +449,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       try {
         if (keepsMore(await storage.acceptedDeclaration.get())) await settle();
       } catch (error) {
+        settled = false;
         logger.error("the personal data declaration could not be checked again", { error });
       }
     },
@@ -440,10 +466,13 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           throw new ForgetLedgerUnavailableError(error, "declaration");
         }
       };
-      if (unread !== null) await settle();
+      await current().catch((error: unknown) => {
+        throw error instanceof ForgetLedgerUnavailableError
+          ? new ForgetLedgerUnavailableError(error.cause, "declaration")
+          : error;
+      });
       const listed = await storage.acceptedDeclaration.get();
       const waiting = changesIn(listed);
-      if (unread !== null) throw new ForgetLedgerUnavailableError(unread.error, "declaration");
       if (listed === null || waiting.size === 0) return [];
       const held = await recorded(() => readDeclarationLedger({ ledger, formers }));
       const accepting = declared.filter(({ name }) => waiting.has(name));
