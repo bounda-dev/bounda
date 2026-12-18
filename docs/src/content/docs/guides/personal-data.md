@@ -2467,7 +2467,8 @@ person's stream: while that stream holds an event a newer Bounda wrote, a forget
 lift or redaction of the person that would tell one fails with
 [`SCHEMA_AHEAD`](/reference/errors/#codes), writing nothing, and what the worker would tell it
 waits, giving up nothing, until that code runs. An implementation chosen later is presumed to hold
-nothing, since all it is sent is recorded, and the first one stays presumed. When the first one's
+nothing, since all it is sent is recorded, and the first one stays presumed, but for [a restore
+that loses its declaration](#disclosures-and-restores). When the first one's
 `recipient` is `null`, no one is. If another implementation sent personal data before the port was
 declared, deploy the declaration with that one chosen first.
 
@@ -2537,7 +2538,10 @@ the ledger cannot read for any other reason still fails the read.
 
 The next version, the twenty-second on SQLite and the twenty-third on PostgreSQL, keeps each port's
 declaration under the implementation chosen then. The migration starts that table again empty too, so
-the first start after it presumes the implementation it chooses to hold what the store held.
+the first start after it presumes the implementation it chooses to hold what the store held, and
+tells its recipient, presumed, of every forgetting, restriction, lift and redaction the store
+recorded, those it was told of before included, each under a new `idempotencyKey`. Make that start
+with the implementation that received the data chosen.
 
 ### Disclosures and restores
 
@@ -2547,6 +2551,12 @@ are then, so a restore that loses it records it again at the next
 reconciliation, with the transfer the ledger kept, unless a forgetting of that category came after
 it. One the ledger does not take fails the call to the port with
 [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) before the port is reached.
+
+The ledger does not keep which implementation a port was first declared with. So a copy taken before
+that declaration loses who is [presumed](#recipients-declared-late-renamed-or-removed) to hold what
+no disclosure recorded: the first start on it presumes the implementation chosen now, and one
+presumed before is told only of what the ledger says it was disclosed. If the configuration chose
+another since, start the restored app once with the first one chosen.
 
 ### Telling the person
 
