@@ -787,10 +787,10 @@ const discoverPort = async (
   for (const module of listing.modules) {
     const implementation = join(directory, `${module}.ts`);
     if (!checkName(context, implementation, module, "Implementation")) continue;
-    const recipient = runtimeExportsOf(await readFile(implementation, "utf8")).includes(
-      RECIPIENT_EXPORT,
-    );
-    if (sends && !recipient) {
+    const exports = readExports(await readFile(implementation, "utf8"));
+    const recipient = exports.names.has(RECIPIENT_EXPORT);
+    // `export * from` may export it: `.bounda/types.ts` tells.
+    if (sends && !recipient && !exports.reExportsAll) {
       context.problems.add(
         implementation,
         `exports no "${RECIPIENT_EXPORT}", and its port sends personal data: export const ${RECIPIENT_EXPORT}, who receives it, or null when nothing leaves the app through it`,

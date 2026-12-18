@@ -2451,7 +2451,10 @@ store recorded before it was declared, a batch of events per pass, while its lat
 person's stream: while that stream holds an event a newer Bounda wrote, a forgetting, restriction,
 lift or redaction of the person that would tell one fails with
 [`SCHEMA_AHEAD`](/reference/errors/#codes), writing nothing, and what the worker would tell it
-waits, giving up nothing, until that code runs.
+waits, giving up nothing, until that code runs. The presumption is the port's, not the
+implementation's: once the configuration chooses another, it is that one's recipient that is presumed
+to hold the data, and nobody when its `recipient` is `null`, whichever the data may have gone
+through.
 
 A port renamed keeps what its recipient holds when the new one lists the old key, `"<aggregate or
 read model>.<port>"`, in `sendsPersonalData.formerly`: the app moves its disclosures to the new port when it

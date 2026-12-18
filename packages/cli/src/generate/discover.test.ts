@@ -1751,6 +1751,14 @@ describe("discoverProject convention problems", () => {
         "app/domain/order/infrastructure/mailer/mailchimp.ts",
         "const recipient = {};\nexport { recipient };\nexport const create = () => ({});\n",
       ],
+      [
+        "app/domain/order/infrastructure/mailer/resend.ts",
+        'const headers = { Accept: "*/*" };\nexport const recipient = {};\n/** Builds it. */\nexport const create = () => headers;\n',
+      ],
+      [
+        "app/domain/order/infrastructure/mailer/shared.ts",
+        'export * from "../../../../mailers/shared.ts";\n',
+      ],
       "app/domain/order/infrastructure/mailer/memory.ts",
       ["app/domain/order/sms.ts", "export interface Sms {}\n"],
       "app/domain/order/infrastructure/sms/fake.ts",
