@@ -204,6 +204,21 @@ describe("buildRecipients", () => {
     }
   });
 
+  it("refuses a field a recipient does not have, and says which are the port's", () => {
+    refusedThrough(
+      through({ name: "Brevo", kind: "processor", country: "FR", categories: ["contact"] }),
+      "recipient.categories is the port's: say it in its sendsPersonalData, and remove it here",
+    );
+    refusedThrough(
+      through({ name: "Brevo", kind: "processor", country: "FR", formerly: ["customer.crm"] }),
+      "recipient.formerly is the port's: say it in its sendsPersonalData, and remove it here",
+    );
+    refusedThrough(
+      through({ name: "Brevo", kind: "processor", country: "FR", city: "Paris" }),
+      'recipient has no field "city": it takes "name", "kind", "country", "safeguard", "adequacyScope"',
+    );
+  });
+
   it("refuses an implementation, chosen or not, that does not say who receives what its port sends", () => {
     refusedThrough(
       { default: {} },

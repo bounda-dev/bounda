@@ -10,10 +10,12 @@ import {
   type PartialAdequacy,
   RECIPIENT_HANDLERS,
   RECIPIENT_KINDS,
+  type RecipientDeclaration,
   type RecipientHandlerName,
   type RecipientKind,
   type RecipientModule,
   type RecipientTransfer,
+  type SendsPersonalData,
   TRANSFER_SAFEGUARDS,
   type TransferSafeguard,
 } from "../../modules/recipient.ts";
@@ -148,6 +150,32 @@ const checkTransfer = (
   }
 };
 
+const RECIPIENT_FIELDS: Readonly<Record<keyof RecipientDeclaration, true>> = {
+  name: true,
+  kind: true,
+  country: true,
+  safeguard: true,
+  adequacyScope: true,
+};
+const PORT_FIELDS: Readonly<Record<keyof SendsPersonalData, true>> = {
+  categories: true,
+  formerly: true,
+};
+
+const checkFields = (
+  recipient: Readonly<Record<string, unknown>>,
+  fail: (message: string) => never,
+): void => {
+  for (const field of Object.keys(recipient)) {
+    if (Object.hasOwn(RECIPIENT_FIELDS, field)) continue;
+    fail(
+      Object.hasOwn(PORT_FIELDS, field)
+        ? `recipient.${field} is the port's: say it in its sendsPersonalData, and remove it here`
+        : `recipient has no field ${JSON.stringify(field)}: it takes ${listed(Object.keys(RECIPIENT_FIELDS))}`,
+    );
+  }
+};
+
 export interface ImplementationRecipientsArgs {
   // `"<aggregate or read model>.<port>"`.
   readonly port: string;
@@ -161,9 +189,9 @@ export interface ImplementationRecipientsFunction {
 /**
  * Who receives what a port that sends personal data sends through each of its implementations,
  * `null` for one nothing leaves the app through. Throws `ConfigurationError` for an implementation
- * that does not say, or whose declaration lacks a name, a kind, an ISO country, the safeguard a
- * country outside the European Economic Area takes, or the `adequacyScope` a partial adequacy
- * decision takes and only it.
+ * that does not say, or whose declaration has a field it does not take, or lacks a name, a kind, an
+ * ISO country, the safeguard a country outside the European Economic Area takes, or the
+ * `adequacyScope` a partial adequacy decision takes and only it.
  */
 export const implementationRecipients: ImplementationRecipientsFunction = ({
   port,
@@ -186,6 +214,7 @@ export const implementationRecipients: ImplementationRecipientsFunction = ({
       if (!isRecord(declared)) {
         return fail("recipient must be an object, { name, kind, country }, or null");
       }
+      checkFields(declared, fail);
       const { name, kind, country, safeguard } = declared;
       if (typeof name !== "string" || name.trim() === "") {
         return fail("recipient.name must name who receives the data");

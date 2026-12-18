@@ -79,7 +79,7 @@ const LATEST = [
 ];
 
 const CHECKPOINTS_LATEST = 6;
-const FORGET_LEDGER_LATEST = 18;
+const FORGET_LEDGER_LATEST = 19;
 
 // PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
@@ -1438,6 +1438,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         { scope: "forget-ledger", version: 16 },
         { scope: "forget-ledger", version: 17 },
         { scope: "forget-ledger", version: 18 },
+        { scope: "forget-ledger", version: 19 },
       ]);
     });
 
@@ -1847,6 +1848,58 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           await other.close?.();
         }
       }
+    });
+
+    it("removes every disclosure written before disclosures kept the implementation, at the nineteenth version, and leaves every other entry, one it cannot read included", async () => {
+      const target = await create();
+      const table = quoteIdentifier(
+        storageTableNameFor({ prefix: target.prefix, table: "forgetLedger" }),
+      );
+      const read = async (tenant: string) => {
+        const ledger = await target.adapter.createForgetLedger({ tenant });
+        try {
+          return (await ledger.read({ limit: 10 })).map(({ eventId }) => eventId);
+        } finally {
+          await ledger.close?.();
+        }
+      };
+      await read("t-1");
+      const before = {
+        port: "customer.mailer",
+        // Escaped as JSON keeps it, so it is no key.
+        recipient: 'Mailchimp, "implementation": none',
+        kind: "processor",
+        country: "FR",
+        transfer: null,
+        category: "contact",
+      };
+      const { transfer: _, ...older } = before;
+      const rows: readonly (readonly [string, string, string | null])[] = [
+        ["t-1", "e-1", JSON.stringify(before)],
+        ["t-1", "e-2", JSON.stringify({ ...before, implementation: "mailchimp" })],
+        ["t-1", "e-3", JSON.stringify(older)],
+        ["t-1", "e-4", null],
+        ["t-2", "e-1", JSON.stringify(before)],
+        ["t-3", "e-1", "not json"],
+        ["t-4", "e-1", JSON.stringify({ ...before, implementation: 1 })],
+      ];
+      await target.execute(
+        `INSERT INTO ${table} ("tenant", "event_id", "person", "forgotten_at", "disclosure") VALUES ${rows
+          .map(
+            ([tenant, eventId, disclosure]) =>
+              `('${tenant}', '${eventId}', 'p-1', '2026-01-01T00:00:01.000Z', ${disclosure === null ? "NULL" : `'${disclosure}'`})`,
+          )
+          .join(", ")}`,
+      );
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'forget-ledger' AND "version" >= 19`,
+      );
+      expect(await read("t-1")).toEqual(["e-2", "e-4"]);
+      expect(await read("t-2")).toEqual([]);
+      await expect(read("t-3")).rejects.toThrow();
+      await expect(read("t-4")).rejects.toThrow(
+        "The forget ledger's entry e-1 holds a disclosure it cannot read",
+      );
     });
 
     // An open fence is no row; of two raised, the ninth version keeps the forgotten one, or of the

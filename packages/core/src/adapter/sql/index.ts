@@ -99,6 +99,7 @@ export {
   forgetLedgerDisclosureStatement,
   forgetLedgerFenceStatement,
   forgetLedgerFenceTableFor,
+  forgetLedgerImplementationStatement,
   forgetLedgerLandedStatements,
   forgetLedgerLandingTableFor,
   forgetLedgerLatestSchema,

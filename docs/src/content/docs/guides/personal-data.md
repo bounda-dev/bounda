@@ -2391,7 +2391,8 @@ module exports `sendsPersonalData` and lacks one of them, or while a method of t
 something other than a promise, naming the port and the event, and the app refuses to start on the
 same, on `sendsPersonalData` without categories the app has, and on an implementation, chosen or not,
 without a `recipient`, or with one that lacks a name, a kind, an ISO country, the safeguard of a
-transfer or the `adequacyScope` of a partial adequacy decision.
+transfer or the `adequacyScope` of a partial adequacy decision, or that has any other field, such as
+the `categories` or the `formerly` of the port's `sendsPersonalData`.
 
 ### What was disclosed
 
@@ -2497,9 +2498,9 @@ export](#handing-a-tenant-back).
 The storage's twenty-first version on SQLite, its twenty-second on PostgreSQL, keeps the
 implementation with each disclosure and each count of [forgotten persons](#handing-a-tenant-back).
 What a database recorded before it cannot say which one that was, so the migration starts both
-tables again empty. A forget ledger entry of a disclosure written before is not migrated: reading it
-fails, naming its event, as it does for any disclosure the ledger cannot read, and the entry is
-yours to remove.
+tables again empty. A forget ledger's entries of disclosures written before go the same way: the
+nineteenth version of its tables removes them. No other entry is touched, and one whose disclosure
+the ledger cannot read for any other reason still fails the read.
 
 ### Disclosures and restores
 
@@ -4180,7 +4181,8 @@ disclosure's `transfer` as it was appended, never derived again, which `ledgerDi
 `@bounda-dev/core/adapter` reads back, and `null` for one it cannot read, one stored before
 disclosures kept their transfer included, whose transfer nothing derives, which must never be read
 as an entry without a disclosure, a forgetting of the person as a whole: a ledger fails the read
-rather than leave it out; its `read` returns
+rather than leave it out, but for the entries of disclosures stored before they kept their
+`implementation`, which a ledger of your own removes; its `read` returns
 entries in the order of their time, then of their event's id, both compared by code point, and `byForgetLedgerOrder` from
 `@bounda-dev/core/adapter` sorts them so, and, given a `personId`, only that person's entries, which a
 lift reads for the restrictions asked of the person: a ledger that ignores it is read whole instead,

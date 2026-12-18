@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
+import {
+  DEFAULT_TABLE_PREFIX,
+  quoteIdentifier,
+  schemaMigrationsTableFor,
+  storageTableNameFor,
+} from "../../adapter/sql/index.ts";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import type { ForgetLedgerEntry, LedgerDisclosure } from "../../adapter/storage/forget-ledger.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ConfigurationError, PROCESSING_RESTRICTED } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
@@ -12,6 +20,7 @@ import { createTestApp, standInFor } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { personalDataInventory } from "../personal-data/inventory.ts";
+import { DEFAULT_TENANT } from "../personal-data/tenant-keys.ts";
 
 const START = new Date("2026-03-01T00:00:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -142,11 +151,22 @@ let starts = 0;
 const commandsOf = (app: Pick<BoundaApp, "commands">) =>
   app.commands as unknown as Record<string, (payload: unknown) => Promise<unknown>>;
 
-const start = async (mailer: MailerName, adapter: Adapter = memory(), day = 0) => {
+const start = async (
+  mailer: MailerName,
+  adapter: Adapter = memory(),
+  day = 0,
+  ledger?: Adapter,
+) => {
   starts += 1;
   const accesses: PersonalDataAccess[] = [];
   const { registry, sent } = registryWith(accesses);
-  const config = { storage: adapter, ports: { customer: { mailer } } } as never;
+  const config = {
+    storage: adapter,
+    ports: { customer: { mailer } },
+    ...(ledger === undefined
+      ? {}
+      : { runtime: { personalData: { forgetLedger: { store: ledger } } } }),
+  } as never;
   const app = await createApp({
     registry,
     config,
@@ -300,6 +320,72 @@ describe("the recipient of the implementation chosen", () => {
       expect(started.sent).toEqual([]);
       expect(started.disclosed()).toEqual([]);
       await started.app.stop();
+    }
+  });
+});
+
+describe("a forget ledger's disclosure written before disclosures kept the implementation", () => {
+  const entriesOf = async (adapter: Adapter) => {
+    const ledger = await adapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+    return { ledger, entries: await ledger.read({ limit: 10 }) };
+  };
+  const unnamed = ({ disclosure, ...entry }: ForgetLedgerEntry): ForgetLedgerEntry => {
+    if (disclosure === undefined) throw new Error("The entry records no disclosure");
+    const { implementation: _, ...before } = disclosure;
+    return { ...entry, disclosure: before as LedgerDisclosure };
+  };
+  const inMemory = () => {
+    const adapter = memory();
+    return {
+      adapter,
+      age: async () => {
+        const { ledger, entries } = await entriesOf(adapter);
+        await ledger.append(
+          entries.map((entry) => ({ ...unnamed(entry), eventId: `${entry.eventId}-before` })),
+        );
+      },
+      left: async () => {},
+    };
+  };
+  const onSqlite = () => {
+    const { adapter, db } = createNodeSqliteAdapter();
+    const table = quoteIdentifier(
+      storageTableNameFor({ prefix: DEFAULT_TABLE_PREFIX, table: "forgetLedger" }),
+    );
+    return {
+      adapter,
+      age: async () => {
+        db.exec(`UPDATE ${table} SET "disclosure" = json_remove("disclosure", '$.implementation')`);
+        db.exec(
+          `DELETE FROM ${schemaMigrationsTableFor(DEFAULT_TABLE_PREFIX)} WHERE "scope" = 'forget-ledger' AND "version" >= 19`,
+        );
+      },
+      left: async () => {
+        expect((await entriesOf(adapter)).entries).toEqual([]);
+      },
+    };
+  };
+
+  it.each([
+    ["in memory", inMemory],
+    ["on SQLite", onSqlite],
+  ] as const)("stops no start, and records nothing again, %s", async (_, create) => {
+    for (const mailer of ["mailchimp", "brevo", "memory"] as const) {
+      const { adapter: ledger, age, left } = create();
+      const before = await start("mailchimp", memory(), 0, ledger);
+      await before.register("c-1");
+      await before.welcome("c-1");
+      await before.app.stop();
+      expect((await entriesOf(ledger)).entries).toHaveLength(1);
+      await age();
+      const storage = memory();
+      const after = await start(mailer, storage, 1, ledger);
+      await after.register("c-1");
+      expect((await after.app.getLag()).forgetLedger).toMatchObject({ reconciled: true });
+      const listed = await after.app.recipientsOf("c-1");
+      expect(listed.filter(({ implementation }) => implementation === undefined)).toEqual([]);
+      await left();
+      await after.app.stop();
     }
   });
 });

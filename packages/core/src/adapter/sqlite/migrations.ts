@@ -20,6 +20,7 @@ import {
   forgetLedgerDisclosureStatement,
   forgetLedgerFenceStatement,
   forgetLedgerFenceTableFor,
+  forgetLedgerImplementationStatement,
   forgetLedgerLandedStatements,
   forgetLedgerLatestSchema,
   forgetLedgerMarksStatement,
@@ -675,6 +676,7 @@ export const sqliteForgetLedgerScope: SqliteForgetLedgerScopeFunction = (table) 
         await tx.run(forgetLedgerActorStatement(table, sqliteDialect), []);
       },
     },
+    { version: 19, migrate: (tx) => tx.run(forgetLedgerImplementationStatement(table), []) },
   ],
 });
 

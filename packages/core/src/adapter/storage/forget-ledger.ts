@@ -461,9 +461,9 @@ const isText = (value: unknown): value is string => typeof value === "string";
 
 /**
  * A disclosure a ledger stored, read back: one as `LedgerDisclosure` has it, its transfer and any
- * partial adequacy decision as they were kept. `null` for anything else, an entry without its
- * `implementation` or `transfer` included, which a ledger must not read as an entry without a disclosure: that would be
- * a forgetting of the person as a whole.
+ * partial adequacy decision as they were kept. `null` for anything else, which a ledger must not
+ * read as an entry without a disclosure: that would be a forgetting of the person as a whole. One
+ * without its `implementation` was written before disclosures kept it: remove the entry.
  */
 export const ledgerDisclosureOf: LedgerDisclosureOfFunction = (stored) => {
   if (typeof stored !== "object" || stored === null) return null;

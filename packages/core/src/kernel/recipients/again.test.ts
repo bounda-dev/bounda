@@ -130,6 +130,12 @@ describe("disclosureHeld", () => {
     expect(disclosureHeld(under("customer.crm"), of(adequacy), renamed)).toBe(false);
   });
 
+  it("holds one that names no implementation, as a ledger of the app's own kept it before disclosures did", () => {
+    const { implementation: _, ...unnamed } = of(null);
+    expect(disclosureHeld([], unnamed as LedgerDisclosure, same)).toBe(true);
+    expect(disclosureHeld([], of(null), same)).toBe(false);
+  });
+
   it("holds none of another port, recipient, kind, country or category", () => {
     for (const other of [
       { port: "customer.crm" },

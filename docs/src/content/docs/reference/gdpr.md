@@ -722,7 +722,8 @@ declarations; the disclosures recorded hold the ones it made. A
 disclosure the store recorded before Bounda kept its transfer takes the one its country and
 safeguard name as Bounda reads them, once, as the database is migrated, and keeps it from then on.
 A forget ledger entry without its transfer takes none: `ledgerDisclosureOf` reads it back as
-`null`, and the ledger fails the read.
+`null`, and the ledger fails the read. One written before disclosures kept their implementation is
+removed as the ledger's tables are migrated.
 
 Every database and store declares where it keeps its data, a country in lower case or an area such
 as the EU (`DataLocation`): `location: "eu"` on

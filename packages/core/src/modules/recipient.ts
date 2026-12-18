@@ -737,17 +737,23 @@ export type NotifiesRecipient<Name extends string, Module, Port> = Module extend
     : `Port ${Name} sends personal data, so it exports ${MissingHandler<Module>}, which tells its recipient of ${(typeof RECIPIENT_HANDLERS)[MissingHandler<Module>]}`
   : true;
 
+type UnknownField<Declared> = Declared extends unknown
+  ? Extract<Exclude<keyof Declared, keyof RecipientDeclaration>, string>
+  : never;
+
 /**
  * `true` when the module `Module` of `Name`, an implementation of a port that sends personal data
- * by `"<aggregate or read model>.<port>.<implementation>"`, says who receives it, or `null` for
- * nobody; otherwise a message saying what to add, which the generator's `.bounda/types.ts` fails to
- * compile on.
+ * by `"<aggregate or read model>.<port>.<implementation>"`, says who receives it and nothing else,
+ * or `null` for nobody; otherwise a message saying what to change, which the generator's
+ * `.bounda/types.ts` fails to compile on.
  */
 export type NamesRecipient<Name extends string, Module> = Module extends {
   readonly recipient: infer Declared;
 }
   ? [Declared] extends [RecipientDeclaration | null]
-    ? true
+    ? [UnknownField<Declared>] extends [never]
+      ? true
+      : `Implementation ${Name}: recipient has no field ${UnknownField<Declared>}; type it with satisfies Port.Recipient`
     : `Implementation ${Name}: recipient does not say who receives the data; type it with satisfies Port.Recipient`
   : `Implementation ${Name} is of a port that sends personal data, so it exports recipient: who receives it, or null when nothing leaves the app through it`;
 

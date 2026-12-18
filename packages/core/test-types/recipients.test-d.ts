@@ -188,6 +188,21 @@ describe("recipients", () => {
         Implementation & { recipient: { name: string; kind: "processor"; country: "US" } }
       >
     >().toEqualTypeOf<"Implementation order.mailer.http: recipient does not say who receives the data; type it with satisfies Port.Recipient">();
+    const moved = {
+      name: "Brevo",
+      kind: "processor",
+      country: "FR",
+      categories: ["contact"],
+    } as const;
+    expectTypeOf<
+      NamesRecipient<"order.mailer.brevo", Implementation & { recipient: typeof moved }>
+    >().toEqualTypeOf<"Implementation order.mailer.brevo: recipient has no field categories; type it with satisfies Port.Recipient">();
+    expectTypeOf<
+      NamesRecipient<"order.mailer.brevo", Implementation & { recipient: typeof moved | null }>
+    >().toEqualTypeOf<"Implementation order.mailer.brevo: recipient has no field categories; type it with satisfies Port.Recipient">();
+    expectTypeOf<
+      NamesRecipient<"order.mailer.brevo", { recipient: RecipientDeclaration | null }>
+    >().toEqualTypeOf<true>();
   });
 
   it("takes in a test a double standing in for an implementation of the port, and no other", () => {
