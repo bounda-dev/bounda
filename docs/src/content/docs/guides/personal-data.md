@@ -1869,7 +1869,8 @@ mark the event's field too, in the same category.
 A sealed column is never sorted (`orderBy` refuses it) nor filtered by range. `.index()` or
 `.unique()` gives it a blind index instead, `<column>__index`: an HMAC-SHA256 of the value under
 the database's index key, apart for each read model and column, so `where` matches it by equality,
-`ne` or `in`, and `.unique()` holds on it.
+`ne` or `in`, and `.unique()` holds on it. A value written under a key no one keeps has none:
+nothing finds it by a value it no longer reads, and it holds no place among unique ones.
 
 ```ts
 // app/read/customer-directory/queries/by-email.ts

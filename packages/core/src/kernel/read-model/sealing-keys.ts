@@ -10,12 +10,11 @@ import type { CategoryKey, PersonalKeys } from "../personal-data/wrapped-keys.ts
 export interface SealingKeys {
   // The key a value of the person in the category is written under while `event` is projected:
   // the one the event was opened under, so a value read from an event of a key a forgetting kept
-  // stays under it; else the one in force; else the latest a forgetting kept. Once a forgetting
-  // recorded after the event has forgotten or kept the category, the key in force is one given
-  // since, and never it: the value goes under the key that forgetting kept, or a disposable one. A
-  // value an event keeps readable in another category would otherwise read again, on a rebuild,
-  // under the key the person was given on coming back. A row that names no person is written
-  // under a disposable key.
+  // stays under it; else what the first forgetting recorded after the event to cover the category
+  // left of it, the key it kept or a disposable one, and never a key given since, under which a
+  // rebuild would show again what an event keeps readable in another category; else the one in
+  // force; else the latest a forgetting kept. A row that names no person is written under a
+  // disposable key.
   forWrite(
     person: string | null,
     category: string,

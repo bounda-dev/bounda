@@ -108,7 +108,10 @@ const registry = stamped({
         fields: ({ f }: FieldsArgs) => ({
           invoiceId: f.string().primaryKey().notPersonal(),
           customerId: f.string().index().person(),
-          address: f.string().personal({ category: "contact" as never }),
+          address: f
+            .string()
+            .index()
+            .personal({ category: "contact" as never }),
         }),
       },
       projections: {
@@ -146,6 +149,16 @@ const registry = stamped({
               where: { customerId: query.payload.customerId },
               orderBy: { field: "invoiceId", direction: "asc" },
             }),
+        },
+        deliveriesAt: {
+          payload: ({ z }: PayloadArgs) => z.object({ address: z.string() }),
+          handler: ({
+            query,
+            table,
+          }: {
+            query: { payload: { address: string } };
+            table: Table<DeliveryRow>;
+          }) => table.findMany({ where: { address: query.payload.address } }),
         },
       },
     },
@@ -210,6 +223,7 @@ const setUp = async (adapter: Adapter) => {
     await app.runUntilIdle();
   };
   const deliveries = () => queries.deliveriesOf?.({ customerId: "ana" });
+  const deliveriesAt = (address: string) => queries.deliveriesAt?.({ address });
   // From then on the clock moves on every read, as a real one does between a forgetting asked for
   // and its keys kept.
   const tick = () => {
@@ -219,7 +233,7 @@ const setUp = async (adapter: Adapter) => {
       return now();
     };
   };
-  return { app, queries, register, invoice, deliveries, tick };
+  return { app, queries, register, invoice, deliveries, deliveriesAt, tick };
 };
 
 const OLD = { invoiceId: "i-1", customerId: "ana", address: "1 Old St" };
@@ -229,13 +243,15 @@ describe.each(adapters)(
   "a column in another category than the event's field, %s",
   (_, adapterOf) => {
     it("stays forgotten through a rebuild once the person holds a key of its category again", async () => {
-      const { app, register, invoice, deliveries } = await setUp(adapterOf());
+      const { app, register, invoice, deliveries, deliveriesAt } = await setUp(adapterOf());
       await register("ana");
       await invoice("ana", "i-1", "1 Old St");
       expect(await deliveries()).toEqual([OLD]);
+      expect(await deliveriesAt("1 Old St")).toEqual([OLD]);
       await app.forget("ana");
       await app.runUntilIdle();
       expect(await deliveries()).toEqual([{ ...OLD, address: null }]);
+      expect(await deliveriesAt("1 Old St")).toEqual([]);
       // Back, with a key of the column's category the forgetting never covered.
       await register("ana");
       await invoice("ana", "i-2", "2 New St");
@@ -243,6 +259,19 @@ describe.each(adapters)(
       // The event still opens, kept by law: its copy went with the category it was kept in.
       await app.rebuildReadModel("deliveries");
       expect(await deliveries()).toEqual([{ ...OLD, address: null }, NEW]);
+      // Nor does its blind index find the row by the value it no longer reads.
+      expect(await deliveriesAt("1 Old St")).toEqual([]);
+      expect(await deliveriesAt("2 New St")).toEqual([NEW]);
+    });
+
+    it("leaves no blind index of the value through a rebuild while the person holds no key", async () => {
+      const { app, invoice, deliveries, deliveriesAt } = await setUp(adapterOf());
+      await invoice("ana", "i-1", "1 Old St");
+      await app.forget("ana");
+      await app.runUntilIdle();
+      await app.rebuildReadModel("deliveries");
+      expect(await deliveries()).toEqual([{ ...OLD, address: null }]);
+      expect(await deliveriesAt("1 Old St")).toEqual([]);
     });
 
     it("stays forgotten through a rebuild after a consent withdrawn and given again", async () => {

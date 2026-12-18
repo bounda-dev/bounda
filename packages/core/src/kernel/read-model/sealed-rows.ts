@@ -130,9 +130,9 @@ export interface SealedValuesFunction {
 const isBlank = (value: unknown): boolean => value === undefined || value === null;
 
 // `values` as the adapter stores them: each sealed field as the JSON of its envelope, under the key
-// `SealingKeys.forWrite` gives, with its blind index; each personal field's key field. A blank
-// sealed field that may be left out stays blank; one that may not is sealed as `null`, so it reads
-// as `null` and the column keeps a value. Throws `ConfigurationError` for a personal value of a
+// `SealingKeys.forWrite` gives, with its blind index when the person holds that key; each personal
+// field's key field. A blank sealed field that may be left out stays blank; one that may not is
+// sealed as `null`, so it reads as `null` and the column keeps a value. Throws `ConfigurationError` for a personal value of a
 // row that names no person.
 export const sealedValues: SealedValuesFunction = async ({ context, values, person, whole }) => {
   const stored: Row = { ...values };
@@ -163,7 +163,11 @@ export const sealedValues: SealedValuesFunction = async ({ context, values, pers
     });
     stored[field.field] = JSON.stringify(envelope);
     if (field.indexField !== null) {
-      stored[field.indexField] = isBlank(value) ? null : await indexOf({ context, field, value });
+      // Under a key no one keeps the value is never read again, so nothing finds it either: an
+      // index would tell a forgotten value apart, and hold its place among unique ones.
+      const read =
+        !isBlank(value) && (await context.keys.forOpen(person ?? "", key.fingerprint)) !== null;
+      stored[field.indexField] = read ? await indexOf({ context, field, value }) : null;
     }
   }
   return stored;
