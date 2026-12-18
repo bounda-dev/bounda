@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
+import type { PersonalDataForgottenPayload } from "../../modules/bounda-events.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { appStorage } from "../events/app-event-store.ts";
 import { createDisposableKey, type PersonalKey } from "../personal-data/crypto.ts";
+import type { Forgetting } from "../personal-data/forgettings.ts";
 import type { CategoryKey } from "../personal-data/wrapped-keys.ts";
 import { batchPersons } from "../projection/runner.ts";
-import { eachPerson, testWrapping } from "../test-support.ts";
+import { eachPerson, sealingKeysOf, testWrapping } from "../test-support.ts";
 import { createSealingKeyRing, KeysMissingError } from "./sealing-keys.ts";
 
 const key = async (retained = false): Promise<PersonalKey> => ({
@@ -141,7 +144,7 @@ describe("the key an event opened under", () => {
     });
     const newer = await storage.personalKeys.create("ana", "default");
     const bo = await storage.personalKeys.create("bo", "default");
-    const ring = createSealingKeyRing({ keys: storage.personalKeys, fetching: true });
+    const ring = createSealingKeyRing({ keys: sealingKeysOf(storage), fetching: true });
     expect((await ring.forWrite("ana", "default", event)).fingerprint).toBe(first.fingerprint);
     expect((await ring.forWrite("ana", "default", null)).fingerprint).toBe(newer.fingerprint);
     expect((await ring.forWrite("bo", "default", event)).fingerprint).toBe(bo.fingerprint);
@@ -149,6 +152,245 @@ describe("the key an event opened under", () => {
     expect(await ring.kept("ana", "invoices")).toBe(false);
     expect(await ring.kept("bo", "default")).toBe(false);
     expect(batchPersons([event, event])).toEqual(["ana"]);
+  });
+});
+
+describe("a forgetting recorded after the event", () => {
+  const at = (position: number): StoredEvent => ({
+    ...pendingEvent({ aggregateId: "ana", version: 1 }),
+    position,
+  });
+  const JANUARY = "2026-01-01T00:00:00.000Z";
+  const FEBRUARY = "2026-02-01T00:00:00.000Z";
+  interface Did {
+    readonly whole?: boolean;
+    readonly forgot?: readonly string[];
+    readonly kept?: readonly string[];
+    // The keys it covered; left out, as one recorded before fingerprints.
+    readonly named?: readonly PersonalKey[];
+    readonly at?: string;
+  }
+  const forgetting = (position: number, did: Did): Forgetting => ({
+    position,
+    timestamp: did.at ?? JANUARY,
+    payload: {
+      personId: "ana",
+      reason: "requested",
+      whole: did.whole ?? false,
+      categories: did.forgot ?? [],
+      retained: did.kept ?? [],
+      expired: [],
+      ...(did.named === undefined
+        ? {}
+        : { fingerprints: did.named.map(({ fingerprint }) => fingerprint) }),
+      cancelledCommands: [],
+      removedDeadLetters: [],
+    } as unknown as PersonalDataForgottenPayload,
+  });
+
+  it("writes under a key no one keeps what the event gave a category it forgot, never under the key in force given since", async () => {
+    const inForce = await key();
+    const ring = createSealingKeyRing({
+      keys: eachPerson(
+        () => [held("contact", inForce), held("profile", inForce)],
+        () => [forgetting(5, { forgot: ["contact"] })],
+      ),
+      fetching: true,
+    });
+    const gone = await ring.forWrite("ana", "contact", at(4));
+    expect(gone).not.toBe(inForce);
+    // One such key for all the person writes so.
+    expect(await ring.forWrite("ana", "contact", at(1))).toBe(gone);
+    // The forgetting itself, and what came after it, are written under the key in force.
+    expect(await ring.forWrite("ana", "contact", at(5))).toBe(inForce);
+    expect(await ring.forWrite("ana", "contact", at(6))).toBe(inForce);
+    expect(await ring.forWrite("ana", "contact", null)).toBe(inForce);
+    // A category it did not cover is as it was.
+    expect(await ring.forWrite("ana", "profile", at(4))).toBe(inForce);
+  });
+
+  it("forgets every category it did not keep when it forgot the person as a whole, and all of them when recorded before categories", async () => {
+    const inForce = await key();
+    const kept = await key(true);
+    const whole = createSealingKeyRing({
+      keys: eachPerson(
+        () => [held("contact", inForce), held("invoices", kept, JANUARY)],
+        () => [forgetting(5, { whole: true, kept: ["invoices"], named: [kept] })],
+      ),
+      fetching: true,
+    });
+    expect(await whole.forWrite("ana", "contact", at(4))).not.toBe(inForce);
+    expect(await whole.forWrite("ana", "invoices", at(4))).toBe(kept);
+    const older = createSealingKeyRing({
+      keys: eachPerson(
+        () => [held("invoices", inForce)],
+        () => [{ position: 5, timestamp: JANUARY, payload: null }],
+      ),
+      fetching: true,
+    });
+    expect(await older.forWrite("ana", "invoices", at(4))).not.toBe(inForce);
+    expect(await older.forWrite("ana", "invoices", at(6))).toBe(inForce);
+  });
+
+  it("writes under the key the first one to cover the category names among those it kept, whenever each was kept", async () => {
+    const first = await key(true);
+    const second = await key(true);
+    const inForce = await key();
+    // A clock that does not move between them, as a test's: only the names tell the keys apart.
+    const ring = createSealingKeyRing({
+      keys: eachPerson(
+        () => [
+          held("invoices", inForce),
+          held("invoices", second, JANUARY),
+          held("invoices", first, JANUARY),
+        ],
+        () => [
+          forgetting(3, { forgot: ["contact"], named: [] }),
+          forgetting(5, { kept: ["invoices"], named: [first] }),
+          forgetting(9, { kept: ["invoices"], named: [second] }),
+        ],
+      ),
+      fetching: true,
+    });
+    expect(await ring.forWrite("ana", "invoices", at(1))).toBe(first);
+    expect(await ring.forWrite("ana", "invoices", at(4))).toBe(first);
+    expect(await ring.forWrite("ana", "invoices", at(5))).toBe(second);
+    expect(await ring.forWrite("ana", "invoices", at(8))).toBe(second);
+    expect(await ring.forWrite("ana", "invoices", at(9))).toBe(inForce);
+  });
+
+  it("writes under the key it kept though it was kept after the forgetting was asked for", async () => {
+    const kept = await key(true);
+    const ring = createSealingKeyRing({
+      keys: eachPerson(
+        () => [held("invoices", kept, "2026-01-01T00:00:00.250Z")],
+        () => [forgetting(5, { kept: ["invoices"], named: [kept], at: JANUARY })],
+      ),
+      fetching: true,
+    });
+    expect(await ring.forWrite("ana", "invoices", at(4))).toBe(kept);
+  });
+
+  it("writes under a key no one keeps once the key it kept is gone, never under one a later forgetting kept", async () => {
+    const first = await key(true);
+    const second = await key(true);
+    const inForce = await key();
+    const ring = createSealingKeyRing({
+      keys: eachPerson(
+        () => [held("invoices", inForce), held("invoices", second, FEBRUARY)],
+        () => [
+          forgetting(5, { kept: ["invoices"], named: [first], at: JANUARY }),
+          forgetting(9, { kept: ["invoices"], named: [second], at: FEBRUARY }),
+        ],
+      ),
+      fetching: true,
+    });
+    const gone = await ring.forWrite("ana", "invoices", at(4));
+    expect([inForce, second]).not.toContain(gone);
+    expect(await ring.forWrite("ana", "invoices", at(8))).toBe(second);
+  });
+
+  it("writes under the last key kept before the next forgetting of the category when the one it kept is not named: replaced by a reseal, or kept by an earlier one", async () => {
+    const replaced = await key(true);
+    const resealed = await key(true);
+    const second = await key(true);
+    const reseal = createSealingKeyRing({
+      keys: eachPerson(
+        () => [
+          held("invoices", second, FEBRUARY),
+          held("invoices", resealed, "2026-01-01T00:00:00.250Z"),
+        ],
+        () => [
+          forgetting(5, { kept: ["invoices"], named: [replaced], at: JANUARY }),
+          forgetting(9, { kept: ["invoices"], named: [second], at: FEBRUARY }),
+        ],
+      ),
+      fetching: true,
+    });
+    expect(await reseal.forWrite("ana", "invoices", at(4))).toBe(resealed);
+    // The person held no key in force when the second came: the first one's stood.
+    const earlier = await key(true);
+    const standing = createSealingKeyRing({
+      keys: eachPerson(
+        () => [held("invoices", earlier, JANUARY)],
+        () => [
+          forgetting(2, { kept: ["invoices"], named: [earlier], at: JANUARY }),
+          forgetting(5, { whole: true, kept: ["invoices"], named: [], at: FEBRUARY }),
+        ],
+      ),
+      fetching: true,
+    });
+    expect(await standing.forWrite("ana", "invoices", at(3))).toBe(earlier);
+    // One recorded before fingerprints names none either.
+    const unnamed = createSealingKeyRing({
+      keys: eachPerson(
+        () => [held("invoices", earlier, JANUARY), held("invoices", second, FEBRUARY)],
+        () => [forgetting(5, { kept: ["invoices"], at: JANUARY })],
+      ),
+      fetching: true,
+    });
+    expect(await unnamed.forWrite("ana", "invoices", at(4))).toBe(second);
+  });
+
+  it("reads the forgettings of the persons who hold a key with their keys, once, when it does not fetch on its own", async () => {
+    const inForce = await key();
+    const read: string[] = [];
+    const source = eachPerson(
+      (person) => (person === "cy" ? [] : [held("contact", inForce)]),
+      () => [forgetting(5, { forgot: ["contact"] })],
+    );
+    const ring = createSealingKeyRing({
+      keys: {
+        ...source,
+        heldAllOf: async (persons) => {
+          read.push(`keys:${persons.join()}`);
+          return new Map(
+            [...(await source.heldAllOf(persons))].filter(([, own]) => own.length > 0),
+          );
+        },
+        forgettingsOf: (persons) => {
+          read.push(`forgettings:${persons.join()}`);
+          return source.forgettingsOf(persons);
+        },
+      },
+      fetching: false,
+    });
+    await ring.fetch(["ana", "cy"]);
+    await ring.fetch(["ana"]);
+    expect(read).toEqual(["keys:ana,cy", "forgettings:ana"]);
+    expect(await ring.forWrite("ana", "contact", at(4))).not.toBe(inForce);
+    expect(await ring.forWrite("ana", "contact", at(6))).toBe(inForce);
+    expect(read).toHaveLength(2);
+    await ring.fetch(["cy"]);
+    await ring.fetch([]);
+    expect(read).toHaveLength(2);
+  });
+
+  it("reads them only to write what an event gave, when it fetches on its own", async () => {
+    const inForce = await key();
+    const read: string[][] = [];
+    const source = eachPerson(
+      (person) => (person === "cy" ? [] : [held("contact", inForce)]),
+      () => [forgetting(5, { forgot: ["contact"] })],
+    );
+    const ring = createSealingKeyRing({
+      keys: {
+        ...source,
+        forgettingsOf: (persons) => {
+          read.push([...persons]);
+          return source.forgettingsOf(persons);
+        },
+      },
+      fetching: true,
+    });
+    await ring.fetch(["ana"]);
+    expect(await ring.forOpen("ana", inForce.fingerprint)).toBe(inForce);
+    expect(await ring.forWrite("ana", "contact", null)).toBe(inForce);
+    await ring.forWrite("cy", "contact", at(4));
+    expect(read).toEqual([]);
+    expect(await ring.forWrite("ana", "contact", at(4))).not.toBe(inForce);
+    expect(await ring.forWrite("ana", "contact", at(6))).toBe(inForce);
+    expect(read).toEqual([["ana"]]);
   });
 });
 
@@ -193,6 +435,7 @@ describe("a ring's reads", () => {
             persons.filter((p) => p !== "cy").map((p) => [p, [held("invoices", inForce)]]),
           );
         },
+        forgettingsOf: async () => new Map(),
       },
       fetching: false,
     });

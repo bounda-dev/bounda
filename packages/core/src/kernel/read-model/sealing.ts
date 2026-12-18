@@ -1,18 +1,21 @@
+import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { Scheduler } from "../../adapter/storage/scheduler.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import type { DatabaseKey } from "../personal-data/blind-index.ts";
+import { forgettingsAmong } from "../personal-data/forgettings.ts";
 import { type RedactionScrubPayload, redactionScrubKey } from "../personal-data/redaction.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 import { projectionSubscriberName, type SealingSource, withKeys } from "../projection/runner.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
 import type { SealedLayout } from "./sealed-rows.ts";
 import { layoutDigest, settledMark, settlePage } from "./sealed-settle.ts";
+import type { SealingKeySource } from "./sealing-keys.ts";
 import { tableIndexer } from "./table-indexer.ts";
 
-export interface OpenReadModelSealingArgs {
+export interface OpenReadModelSealingArgs extends SealingKeySourceArgs {
   readonly layouts: readonly SealedLayout[];
-  readonly keys: Pick<PersonalKeys, "heldAllOf" | "discarded">;
   /**
    * `null` in an app without keys.
    */
@@ -23,6 +26,28 @@ export interface OpenReadModelSealingArgs {
    */
   readonly scheduler: Pick<Scheduler, "get">;
 }
+
+export interface SealingKeySourceArgs {
+  readonly keys: Pick<PersonalKeys, "heldAllOf" | "discarded">;
+  // Where each person's forgettings are read, from their own stream.
+  readonly eventStore: Pick<EventStore, "loadMany">;
+}
+
+export interface SealingKeySourceFunction {
+  (args: SealingKeySourceArgs): SealingKeySource;
+}
+
+export const sealingKeySource: SealingKeySourceFunction = ({ keys, eventStore }) => ({
+  heldAllOf: (persons) => keys.heldAllOf(persons),
+  discarded: (person) => keys.discarded(person),
+  forgettingsOf: async (persons) => {
+    const streams = await eventStore.loadMany({
+      aggregateType: BOUNDA_AGGREGATE,
+      aggregateIds: persons,
+    });
+    return new Map([...streams].map(([person, events]) => [person, forgettingsAmong(events)]));
+  },
+});
 
 const indexerOf = (databaseKey: Pick<DatabaseKey, "indexer"> | null): DatabaseKey["indexer"] => {
   if (databaseKey === null) {
@@ -42,10 +67,11 @@ export interface OpenReadModelSealingFunction {
 export const openReadModelSealing: OpenReadModelSealingFunction = async ({
   layouts,
   keys,
+  eventStore,
   databaseKey,
   scheduler,
 }) => ({
-  keys,
+  keys: sealingKeySource({ keys, eventStore }),
   indexer: layouts.some(({ indexed }) => indexed) ? indexerOf(databaseKey) : null,
   redactions: async (eventId) => {
     const entry = await scheduler.get(redactionScrubKey(eventId));

@@ -377,6 +377,7 @@ describe("settleReadModels", () => {
       openReadModelSealing({
         layouts: [layout],
         keys: eachPerson(() => []),
+        eventStore: { loadMany: async () => new Map() },
         databaseKey,
         scheduler,
       });

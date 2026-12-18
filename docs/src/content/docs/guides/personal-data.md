@@ -1856,11 +1856,15 @@ the rows of a forgotten person still projects the event and deletes them.
 
 Which key a value goes in under is the runtime's to say: the one the event being projected was
 opened under for that person and category, so a rebuild puts every row under the key it was first
-written under; else the one the person holds; else the last a forgetting kept. A row with a
-personal value and no person in its `person` column is refused with `ConfigurationError`. A value
-of a person who holds no key in its category, because the event carried no personal data of theirs
-in it, is written under a key no one keeps and reads as `null`: mark the event's field too, in the
-same category.
+written under; else the one the person holds; else the last a forgetting kept. A forgetting
+recorded after the event comes before the last two: once one has forgotten the column's category
+the value is written under a key no one keeps, and once one has kept it, under the key it kept,
+whatever key the person has been given since. So a column in another category than the field it
+copies stays forgotten, or restricted, through a rebuild after the person is back, though the
+event still opens. A row with a personal value and no person in its `person` column is refused
+with `ConfigurationError`. A value of a person who holds no key in its category, because the event
+carried no personal data of theirs in it, is written under a key no one keeps and reads as `null`:
+mark the event's field too, in the same category.
 
 A sealed column is never sorted (`orderBy` refuses it) nor filtered by range. `.index()` or
 `.unique()` gives it a blind index instead, `<column>__index`: an HMAC-SHA256 of the value under

@@ -35,6 +35,7 @@ import {
   TENANT_KEY_ALGORITHM,
   TENANT_KEY_USAGES,
 } from "./personal-data/crypto.ts";
+import type { Forgetting } from "./personal-data/forgettings.ts";
 import { createForgetIntentions, type ForgetIntentions } from "./personal-data/intention.ts";
 import { buildKeyWrapper, type CryptoKeyWrapper } from "./personal-data/key-wrapper.ts";
 import { FORGET_LEDGER_STORE_MARK, landedRowIn, landedRowOf } from "./personal-data/landing.ts";
@@ -50,6 +51,8 @@ import {
 } from "./personal-data/wrapped-keys.ts";
 import { createPorts, type ModulePorts } from "./ports/ports.ts";
 import type { SealingSource } from "./projection/runner.ts";
+import { sealingKeySource } from "./read-model/sealing.ts";
+import type { SealingKeySource } from "./read-model/sealing-keys.ts";
 import { guardedLogger } from "./shared/guarded-logger.ts";
 import { tracer } from "./telemetry.ts";
 
@@ -777,21 +780,42 @@ export const withoutLedger = ({ ids, clock }: WithoutLedgerArgs): ForgetIntentio
  * personal fields runs on.
  */
 export const keylessSealing: SealingSource = {
-  keys: { heldAllOf: async () => new Map(), discarded: () => createDisposableKey() },
+  keys: {
+    heldAllOf: async () => new Map(),
+    discarded: () => createDisposableKey(),
+    forgettingsOf: async () => new Map(),
+  },
   indexer: null,
   redactions: async () => [],
 };
 
-export interface EachPersonFunction {
-  (
-    keysOf: (person: string) => readonly CategoryKey[] | Promise<readonly CategoryKey[]>,
-  ): Pick<PersonalKeys, "heldAllOf" | "discarded">;
+export interface SealingKeysOfFunction {
+  (storage: {
+    readonly personalKeys: Pick<PersonalKeys, "heldAllOf" | "discarded">;
+    readonly eventStore: Pick<EventStore, "loadMany">;
+  }): SealingKeySource;
 }
 
 /**
- * Keys read for several persons at once, from what `keysOf` gives each.
+ * What read models seal with on a storage: its keys and the forgettings its events hold.
  */
-export const eachPerson: EachPersonFunction = (keysOf) => ({
+export const sealingKeysOf: SealingKeysOfFunction = ({ personalKeys, eventStore }) =>
+  sealingKeySource({ keys: personalKeys, eventStore });
+
+export interface EachPersonFunction {
+  (
+    keysOf: (person: string) => readonly CategoryKey[] | Promise<readonly CategoryKey[]>,
+    forgettingsOf?: (person: string) => readonly Forgetting[],
+  ): SealingKeySource;
+}
+
+/**
+ * Keys read for several persons at once, from what `keysOf` gives each, and their forgettings from
+ * what `forgettingsOf` does, none without it.
+ */
+export const eachPerson: EachPersonFunction = (keysOf, forgettingsOf = () => []) => ({
+  forgettingsOf: async (persons) =>
+    new Map(persons.map((person) => [person, forgettingsOf(person)])),
   heldAllOf: async (persons) =>
     new Map(
       await Promise.all(persons.map(async (person) => [person, await keysOf(person)] as const)),

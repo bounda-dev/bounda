@@ -7,11 +7,7 @@ import {
   type StoredPersonalKey,
 } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
-import {
-  BOUNDA_AGGREGATE,
-  PERSONAL_DATA_FORGOTTEN_EVENT,
-  type PersonalDataForgottenPayload,
-} from "../../modules/bounda-events.ts";
+import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import { contextOf } from "../aggregate/as-stored.ts";
 import { everyAggregate, isRetiredType } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime, ShapeRuntime } from "../aggregate/runtime.ts";
@@ -33,6 +29,7 @@ import {
   seal,
   unseal,
 } from "./crypto.ts";
+import { coverOf, type Forgetting, forgettingsAmong } from "./forgettings.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import { type RedactedFeeds, redactedFeeds, undeclaredIn } from "./older-shapes.ts";
 import { lifecycleStateOf, sealState, statePersonOf } from "./process-state.ts";
@@ -227,25 +224,6 @@ export interface CreateResealKeysFunction {
   (args: CreateResealKeysArgs): ResealKeys;
 }
 
-interface Forgetting {
-  readonly position: number;
-  readonly timestamp: string;
-  // `null` for one recorded before categories, which forgot every category.
-  readonly payload: PersonalDataForgottenPayload | null;
-}
-
-// What a forgetting did to a category: forgot it, kept it, or nothing. An end of what an earlier
-// one kept forgets only what that one kept, which the retention ends again on its own.
-const coverOf = (forgetting: Forgetting, category: string): "forgot" | "retained" | null => {
-  const { payload } = forgetting;
-  if (payload === null || !Array.isArray(payload.categories)) return "forgot";
-  const retained: readonly string[] = payload.retained;
-  const forgot: readonly string[] = payload.categories;
-  if (retained.includes(category)) return "retained";
-  // A forgetting as a whole forgot every category it did not keep, one declared since included.
-  return payload.whole !== false || forgot.includes(category) ? "forgot" : null;
-};
-
 const cached = <Value>() => {
   const values = new Map<string, Promise<Value>>();
   return (id: string, read: () => Promise<Value>): Promise<Value> => {
@@ -280,15 +258,7 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
         aggregateType: BOUNDA_AGGREGATE,
         aggregateId: person,
       });
-      return events
-        .filter((event) => event.type === PERSONAL_DATA_FORGOTTEN_EVENT)
-        .map((event) => ({
-          position: event.position,
-          timestamp: event.timestamp,
-          payload: isRecord(event.payload)
-            ? (event.payload as unknown as PersonalDataForgottenPayload)
-            : null,
-        }));
+      return forgettingsAmong(events);
     });
 
   // The last forgetting that forgot or kept the category, and what it did.
