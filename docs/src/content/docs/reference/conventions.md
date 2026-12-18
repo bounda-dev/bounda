@@ -35,8 +35,8 @@ Names are kebab-case. `<x>` is a name you choose.
 | `app/domain/<aggregate>/<event>.ts` | `payload` (optional), and `begin` for the event that opens the aggregate or `evolve`, or both; nothing else at run time |
 | `app/domain/<aggregate>/<event>.ts`, retired | `retired = true` and nothing else: an event type the domain no longer records, whose stored events are read as stored and skipped by every fold (see [retiring an event type](/guides/changing-events/#retiring-an-event-type)) |
 | `app/domain/<aggregate>/<event>.upcast.ts` | next to its event, `upcasts`, `formerly`, `merged`, or any of them together. `upcasts`, oldest version first: a tuple, declared with `satisfies Event.Upcasts` or `as const` and no annotation, of upcasters that each take the payload and, optionally, [the event's context](/guides/changing-events/#what-an-upcaster-knows-about-the-event) (see [what the types check](/guides/changing-events/#what-the-types-check)). `formerly`, the names the type itself was stored under before, oldest first: an array of string literals (see [renaming an event type](/guides/changing-events/#renaming-an-event-type)). `merged`, every name the types merged into it were stored under, in any order: an array of string literals (see [merging event types](/guides/changing-events/#merging-event-types)). Next to a retired event, `formerly` and `merged` alone |
-| `app/domain/<aggregate>/<port>.ts` | `interface <Port>`, named after the file; it is a port because `infrastructure/<port>/` exists. For a port that sends personal data out, `recipient`, `satisfies Port.Recipient`, and the six handlers that tell it: `onPersonalDataForgotten`, `onProcessingRestricted`, `onProcessingRestrictionLiftAnnounced`, `onProcessingRestrictionLifted`, `onPersonalDataRedacted` and `onTenantForgotten` (see [Recipients](/guides/personal-data/#recipients)). For a port whose calls answer what can hold text, `returnsPersonalData`, `satisfies Port.ReturnsPersonalData`: whose personal data each call returns, or `false` (see [personal data a port returns](/guides/calling-the-outside-world/#personal-data-a-port-returns)) |
-| `app/domain/<aggregate>/infrastructure/<port>/<implementation>.ts` | `export default ... satisfies <Port>`, or `create`, typed as `CreateImplementation<Port>` |
+| `app/domain/<aggregate>/<port>.ts` | `interface <Port>`, named after the file; it is a port because `infrastructure/<port>/` exists. For a port that sends personal data out, `sendsPersonalData`, `satisfies Port.SendsPersonalData`, and the six handlers that tell whoever received it: `onPersonalDataForgotten`, `onProcessingRestricted`, `onProcessingRestrictionLiftAnnounced`, `onProcessingRestrictionLifted`, `onPersonalDataRedacted` and `onTenantForgotten` (see [Recipients](/guides/personal-data/#recipients)). For a port whose calls answer what can hold text, `returnsPersonalData`, `satisfies Port.ReturnsPersonalData`: whose personal data each call returns, or `false` (see [personal data a port returns](/guides/calling-the-outside-world/#personal-data-a-port-returns)) |
+| `app/domain/<aggregate>/infrastructure/<port>/<implementation>.ts` | `export default ... satisfies <Port>`, or `create`, typed as `CreateImplementation<Port>`. For a port that sends personal data out, `recipient`, who receives it, `satisfies Port.Recipient` from the port's `+types`, or `null` when nothing leaves the app through it |
 | `app/domain/<aggregate>/commands/<command>.ts` | `payload` (optional), `rejections` (optional), `handler` |
 | `app/domain/<aggregate>/commands/<command>.upcast.ts` | next to its command, `upcasts`, `formerly`, or both, and nothing else. `upcasts`, oldest version first: a tuple, declared with `satisfies Command.Upcasts` or `as const` and no annotation, of upcasters that each take the stored payload and, optionally, a `CommandUpcastContext`, the last returning the payload as the command's caller gives it. `formerly`, the names the command was stored under before, oldest first: an array of string literals (see [scheduled commands](/guides/changing-events/#scheduled-commands)) |
 | `app/domain/<aggregate>/policies/<action>-on-<event>.ts` | `handler`; `on`, `delay` and `restricted`, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway), optional. `on` is a string literal or an array of them: the event types it reacts to, as they are named now |
@@ -54,7 +54,7 @@ Names are kebab-case. `<x>` is a name you choose.
 | `app/read/<read-model>/projections/bounda/personal-data-forgotten.ts` | `project`. A projection of `PersonalDataForgotten`, this one or another of `projections/bounda/` whose `on` names it, is required once the view keeps a field in the clear with `.personal({ clear: true })`, or a projection of the read model sees a field marked `personal` and the view marks no field `.personal()`; this file counts only when it is handed `PersonalDataForgotten`, so an `on` that leaves it out does not |
 | `app/read/<read-model>/projections/bounda/processing-restricted.ts`, `processing-restriction-lift-announced.ts`, `processing-restriction-lifted.ts` | `project`, optional |
 | `app/read/<read-model>/queries/<query>.ts` | `payload` (optional), `repository` (optional), `handler` |
-| `app/read/<read-model>/<port>.ts`, `infrastructure/<port>/<implementation>.ts` | as in an aggregate, `recipient`, its handlers and `returnsPersonalData` included; only the queries' `handler` receives them |
+| `app/read/<read-model>/<port>.ts`, `infrastructure/<port>/<implementation>.ts` | as in an aggregate, `sendsPersonalData`, its handlers, `recipient` and `returnsPersonalData` included; only the queries' `handler` receives them |
 
 A policy, a projection or a process handler named after a name an event type had before, one its
 `formerly` lists, reacts to the event it became, under its own name: renaming an event type leaves
@@ -124,7 +124,10 @@ does files that start with `_` or `.`, tests (`*.test.ts`, `*.test-d.ts`), decla
   names of one event: `order-created.ts` next to `order-placed.ts` once `OrderCreated` is in the
   `formerly` of `OrderPlaced`. Each would react to every event twice, so keep one; an `on` reacts
   twice on purpose. Boot refuses the same;
-- a port's module that exports a recipient's handler and no `recipient`;
+- a port's module that exports a recipient's handler and no `sendsPersonalData`, or that exports
+  `recipient` itself, which its implementations do;
+- an implementation of a port that sends personal data that exports no `recipient`, and one of any
+  other port that does;
 - a port whose module does not export an interface or a type alias named after it, a port
   directory with no implementation or with subdirectories, an implementation with no port, and a
   port named after an event of its aggregate or after a reserved name: `command`, `state`,
@@ -179,11 +182,12 @@ declare, or decides on special data on a condition other than `explicit-consent`
 category that `personal({ category })`, `.personal({ category })` or `forget` names and the file
 does not declare does not compile where it is written, nor does one it retired in `personal` or
 `.personal`. `<Owner>Recipients` fails to compile while a
-port's module declares a `recipient` and lacks one of its six handlers, naming the port and the
-event it tells, or while a method of the port answers something other than a promise; a
-`recipient` whose country is outside the European Economic Area and names no safeguard, or one
-inside that names one, a kind the GDPR does not name, a country that is no ISO 3166-1 code or a
-category the app does not declare does not compile at its `satisfies Port.Recipient`. See
+port's module exports `sendsPersonalData` and lacks one of the six handlers, naming the port and the
+event it tells, or while a method of the port answers something other than a promise, or one of its
+implementations exports no `recipient`. A category the app does not declare does not compile at
+the port's `satisfies Port.SendsPersonalData`, and a `recipient` whose country is outside the European Economic Area and names no safeguard, or one
+inside that names one, a kind the GDPR does not name, or a country that is no ISO 3166-1 code
+does not compile at its `satisfies Port.Recipient`. See
 [Personal data in read models](/guides/personal-data/#personal-data-in-read-models).
 
 ## What boot refuses
@@ -265,10 +269,11 @@ Some rules need the modules themselves, so the app checks them when it is create
   key, or names a field like the columns the runtime keeps beside personal ones, ending in `__key`
   or `__index`;
 - a `bounda.audit.ts` that does not export `onPersonalDataAccess` and `onHostRejection` as functions;
-- a port that declares a `recipient` without a name, a kind the GDPR names, an ISO 3166-1 country,
-  the safeguard a transfer out of the European Economic Area rests on (and none within it) or
-  categories the app has, or without one of its six handlers; one that has no implementation; a
-  `recipient.formerly` key that is not `"<aggregate or read model>.<port>"`, that is a port of the
+- a port whose `sendsPersonalData` names no categories the app has, or without one of the six
+  handlers; one that has no implementation, or one, chosen or not, that exports no `recipient`, or
+  one without a name, a kind the GDPR names, an ISO 3166-1 country, or the safeguard a transfer out
+  of the European Economic Area rests on (and none within it); an implementation that exports
+  `recipient` for a port that sends no personal data; a `sendsPersonalData.formerly` key that is not `"<aggregate or read model>.<port>"`, that is a port of the
   app, or that two ports name;
 - a port whose `returnsPersonalData` is neither `false` nor an object, declares a call without a
   `persons` function, with a `personsOnError` that is no function, or with categories the app does
@@ -286,7 +291,7 @@ Some rules need the modules themselves, so the app checks them when it is create
   a `profiling` that is true or false, or a ground article 22(2) names, `measures` that are not in
   words, or one on special data whose condition is neither `explicit-consent` nor
   `substantial-public-interest`, or that gives no `measures`; a `retired` that is not `true`; a
-  field marked personal, a decision, a recipient or a port's `returnsPersonalData` in a category the
+  field marked personal, a decision, or a port's `sendsPersonalData` or `returnsPersonalData` in a category the
   file does not declare, or in one it retired;
 - a `payload`, `repository`, process `state` or `correlate` export that is not a function;
 - a configuration that names a port, an implementation, an aggregate or a read model that does
@@ -316,8 +321,8 @@ and not failed on:
 | --- | --- |
 | `.bounda/registry.ts` | Every module, grouped as the runtime needs it, with what the generator read of each `on`, `formerly` and `merged` as `literals` on every aggregate and read model, `{}` where there is nothing to record, which the start holds the modules to, and `bounda.audit.ts` as `audit` and `bounda.personal-data.ts` as `personalData` when there are. `boot()` imports it |
 | `.bounda/register.d.ts` | Registers the registry type, the type of the `ports` section, the names of the categories of personal data, in use and retired, as `personalCategories` and `retiredPersonalCategories`, and those of the read models that project `PersonalDataForgotten` as `forgettingReadModels`, with `@bounda-dev/core/register`, so `boot()` and `BoundaApp` are typed for the project without a type argument, `defineConfig` checks the implementation names and asks for a forget ledger as the start does, and `personal({ category })` and `forget` check the categories |
-| `.bounda/types.ts` | The state, events, ports, commands, rows and queries maps the `+types` build on, how each read model stores its fields (`<ReadModel>FieldTypes`, which decides what its table filters each field by), one `<ReadModel>Forgetting` check per read model, one `<Aggregate>Classification` and one `<ReadModel>Classification` check per aggregate and read model, one `<Owner>Recipients` check per aggregate or read model whose ports declare recipients, one `<Owner>PortReturns` check per aggregate or read model with ports, `PersonalCategory`, the names `bounda.personal-data.ts` declares in use, `RetiredPersonalCategory`, those it retired, both `never` without the file, its `PersonalDataDeclaration` check, `ForgettingReadModel`, the read models a projection of which is handed `PersonalDataForgotten` by the values of its `on` the generator read, `never` without one, and the contracts the files at the project root import, which have no `+types`: `PersonalData` (`Categories`, `AutomatedDecisions`) and `Audit` (`OnPersonalDataAccess`, `OnHostRejection`), each when its file exists |
-| `app/**/+types/<name>.ts` | The argument types each module under `app/` imports; a port's: `Port.ReturnsPersonalData`, and, when it declares a `recipient`, `Port.Recipient` and its handlers' arguments. An implementation has none: it imports its port |
+| `.bounda/types.ts` | The state, events, ports, commands, rows and queries maps the `+types` build on, how each read model stores its fields (`<ReadModel>FieldTypes`, which decides what its table filters each field by), one `<ReadModel>Forgetting` check per read model, one `<Aggregate>Classification` and one `<ReadModel>Classification` check per aggregate and read model, one `<Owner>Recipients` check per aggregate or read model whose ports send personal data, their implementations included, one `<Owner>PortReturns` check per aggregate or read model with ports, `PersonalCategory`, the names `bounda.personal-data.ts` declares in use, `RetiredPersonalCategory`, those it retired, both `never` without the file, its `PersonalDataDeclaration` check, `ForgettingReadModel`, the read models a projection of which is handed `PersonalDataForgotten` by the values of its `on` the generator read, `never` without one, and the contracts the files at the project root import, which have no `+types`: `PersonalData` (`Categories`, `AutomatedDecisions`) and `Audit` (`OnPersonalDataAccess`, `OnHostRejection`), each when its file exists |
+| `app/**/+types/<name>.ts` | The argument types each module under `app/` imports; a port's: `Port.ReturnsPersonalData`, and, when it exports `sendsPersonalData`, `Port.SendsPersonalData`, its handlers' arguments and `Port.Recipient`, for its implementations. An implementation has none of its own: it imports its port, and its port's `Port.Recipient` |
 
 They are derived from your code, so they are not versioned. `tsconfig.json` must include them as
 `.bounda/**/*` (TypeScript skips a bare `.bounda` entry because the directory starts with a dot);

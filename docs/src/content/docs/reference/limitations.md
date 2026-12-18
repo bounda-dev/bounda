@@ -126,9 +126,10 @@ is what is not sealed:
 - **The global stream.** `app.events.read()` hands out events as stored, personal fields
   encrypted, so it opens nothing and is not recorded; what decrypts them, such as a projection,
   is the runtime's own work.
-- **What a port that declares no recipient sends out.** A port that declares a
-  [recipient](/guides/personal-data/#recipients) has each disclosure recorded, as `disclosure`;
-  one that declares none is, to Bounda, a port that sends no personal data out.
+- **What a port that does not say it sends personal data sends out.** A port that exports
+  [`sendsPersonalData`](/guides/personal-data/#recipients) has each disclosure recorded, as
+  `disclosure`; one that does not is, to Bounda, a port that sends none out, and so is an
+  implementation whose `recipient` is `null`.
 - **A change whose process dies before its record.** A [forgetting, a restriction, a redaction,
   a prune, a purge, keys destroyed, or an entry a ledger of your own will erase on its
   own](/guides/personal-data/#erasures-restrictions-and-redactions) is recorded once it commits,

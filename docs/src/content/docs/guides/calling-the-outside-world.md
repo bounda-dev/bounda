@@ -112,8 +112,10 @@ A few rules keep it correct:
 
 A port that hands a person's data to a provider, a mailing list, a CRM, an index, makes the provider
 a recipient of it, and the GDPR asks that it be told when the data is erased, restricted or
-corrected. The port declares it in its own module, with the handlers that tell it, and the runtime
-records whose data each call hands it and tells it when it has to know: see
+corrected. The port says in its own module what it sends, `sendsPersonalData`, with the handlers that
+tell whoever received it, and each implementation who that is, `recipient`, or `null` when nothing
+leaves the app through it. The runtime records whose data each call hands to whom, and tells the
+recipient when it has to know: see
 [Recipients](/guides/personal-data/#recipients).
 
 ## Personal data a port returns

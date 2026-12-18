@@ -1191,7 +1191,8 @@ else: a release that changes what a section holds, or adds one, numbers a new ve
 without it was written before Bounda numbered the format. Version 2 lists each recipient disclosed
 data with the transfer [kept with the disclosure](#what-a-disclosure-keeps), once under each
 transfer, where version 1 derived it as the export was written. Version 3 says of each category
-whether it is [`retired`](#retiring-a-category).
+whether it is [`retired`](#retiring-a-category). Version 4 names the `implementation` of the port
+each recipient receives the data through.
 
 The export says everything article 15(1) of the GDPR asks besides the data, from what the app
 declares, so nothing has to be written by hand next to it:
@@ -1997,8 +1998,8 @@ itself too:
 | `exportPersonalData` and `streamPersonalData`, as each starts and as it ends | the person, and with `includeWithheld`, after them, everyone else whose data the values it opened in spite of [article 15(4)](#someone-elses-data) may quote | `{ exportId, redactions, events, scheduledCommands, deadLetters, subscriberFailures, answers, readModelRows, recipients, withheld, includeWithheld }`: the export's id, the same in both records, how many of each it handed out by then, before it failed or was cancelled for one that did, how many of those held a value back under article 15(4), or opened it with `includeWithheld`, and whether it was asked for with it |
 | `exportTenant`, as it starts and as it ends | the first persons it handed out, `MAX_ACCESS_PERSONS` at most, none at its start, and `personCount` all of them so far | `{ exportId, persons, recipients, forgottenRecipients, events, scheduledCommands, deadLetters, subscriberFailures, answers, readModelRows, forgetLedgerEntries }`: the export's id, the same in both records and in its header, and how many parts of each kind it handed out by then |
 | `recipientsOf` | the person | `{ recipients }`, how many; `null` when it failed |
-| `disclosure`, a call to a [recipient's](#recipients) port | those whose data of the recipient's categories the work read | `{ recipient, handler, categories }`: the port, the command, policy, process or query, and the categories recorded as disclosed |
-| `recipientNotice` | no one: `personCount` is 1, the person `eventId` is about, 0 for a forgotten tenant | `{ recipient, event, eventId, categories, superseded }`: whom it told of what, ids and categories alone |
+| `disclosure`, a call to a [recipient's](#recipients) port | those whose data of the recipient's categories the work read | `{ recipient, handler, categories }`: the port with the implementation the data went through, such as `customer.mailer.mailchimp`, the command, policy, process or query, and the categories recorded as disclosed |
+| `recipientNotice` | no one: `personCount` is 1, the person `eventId` is about, 0 for a forgotten tenant | `{ recipient, event, eventId, categories, superseded }`: the port whose handler told of what, ids and categories alone |
 | `deadLetters.list` | those the letters name | `{ letters }`, how many |
 | `deadLetters.get`, `retry`, `discard` | those the letter names | `{ letter }`, its id |
 | `subscriberFailures.list` | those the failures' events name | `{ failures }`, how many |
@@ -2240,7 +2241,12 @@ The GDPR calls whoever receives a person's data a recipient, and asks three thin
 controller about them: to tell each one of a rectification, an erasure or a restriction of the data
 it received (article 19), to tell the person who they are when asked (article 19 and article
 15(1)(c)), and to say where a transfer out of the European Economic Area goes and on what it rests
-(articles 44 to 49). A port says it is a recipient in its own module, next to its interface:
+(articles 44 to 49).
+
+Two modules say it. The **port** says what leaves: `sendsPersonalData`, the categories of personal
+data its calls send, next to its interface, with the handlers that tell whoever received it. Each
+**implementation** says who receives it: `recipient`, since the same port may reach one provider in
+production, another after a change and nobody in memory.
 
 ```ts
 // app/domain/customer/mailer.ts
@@ -2253,13 +2259,7 @@ export interface Mailer {
   resume(args: { personId: string; idempotencyKey: string }): Promise<void>;
 }
 
-export const recipient = {
-  name: "Mailchimp",
-  kind: "processor",
-  country: "US",
-  safeguard: "standard-contractual-clauses",
-  categories: ["contact"],
-} satisfies Port.Recipient;
+export const sendsPersonalData = { categories: ["contact"] } satisfies Port.SendsPersonalData;
 
 export const onPersonalDataForgotten = ({
   event,
@@ -2301,16 +2301,56 @@ export const onTenantForgotten = async ({ persons, mailer }: Port.OnTenantForgot
 };
 ```
 
-`recipient` names who receives the data, as the person is told; its `kind`, a `processor` that
-processes it on the app's behalf (article 28), a `joint-controller` (article 26) or a `third-party`
-with purposes of its own (article 4(10)); its `country`, as an ISO 3166-1 alpha-2 code; and the
-[categories](#categories) of personal data the port sends it. A country outside the European
+```ts
+// app/domain/customer/infrastructure/mailer/mailchimp.ts
+import type { CreateImplementation } from "@bounda-dev/core";
+import type { Port } from "../../+types/mailer";
+import type { Mailer } from "../../mailer.ts";
+
+export const recipient = {
+  name: "Mailchimp",
+  kind: "processor",
+  country: "US",
+  safeguard: "standard-contractual-clauses",
+} satisfies Port.Recipient;
+
+export const create: CreateImplementation<Mailer> = ({ env }) => mailchimpWith(env.MAILCHIMP_KEY);
+```
+
+```ts
+// app/domain/customer/infrastructure/mailer/memory.ts
+import type { Mailer } from "../../mailer.ts";
+
+// Nothing leaves the app through it.
+export const recipient = null;
+
+export default {
+  welcome: async () => {},
+  erase: async () => {},
+  suppress: async () => {},
+  resume: async () => {},
+} satisfies Mailer;
+```
+
+`sendsPersonalData` names the [categories](#categories) the port sends, whichever implementation
+sends them. `recipient` names who receives them, as the person is told; its `kind`, a `processor` that
+processes the data on the app's behalf (article 28), a `joint-controller` (article 26) or a
+`third-party` with purposes of its own (article 4(10)); and its `country`, as an ISO 3166-1 alpha-2
+code. A country outside the European
 Economic Area takes the `safeguard` its transfer rests on: `adequacy` (article 45),
 `standard-contractual-clauses` (article 46(2)(c)), `binding-corporate-rules` (article 47),
 `code-of-conduct`, `certification` (article 46(2)(e) and (f)) or `derogation` (article 49), and
 `adequacy` only for a country of `ADEQUATE_COUNTRIES`, those with an adequacy decision; one inside,
 the Åland Islands (`AX`) and the outermost regions of France (`GF`, `GP`, `MF`, `MQ`, `RE`, `YT`)
-included, takes none. A port of a read model may declare one too, for what its queries hand it.
+included, takes none. A port of a read model may send personal data too, what its queries hand it.
+
+Every implementation of a port that sends personal data exports `recipient`, and none of any other
+port does: `bounda generate` refuses the file that does not, naming it. `null` says that nothing
+leaves the app through it, as through one that keeps what it is sent in memory or writes it to the
+app's own log, and makes nobody a recipient: its calls record no disclosure. It is your word, as the
+rest is; the calls themselves are still held to [what a call is refused for](#what-was-disclosed).
+A change of the implementation the [configuration](/reference/configuration/) chooses is so a change
+of recipient, with no other edit.
 
 The decisions for Canada and the United States cover some recipients alone: the Canadian one those
 subject to PIPEDA, the American one organisations on the Data Privacy Framework List
@@ -2325,8 +2365,7 @@ export const recipient = {
   country: "US",
   safeguard: "adequacy",
   adequacyScope: "data-privacy-framework",
-  categories: ["profile"],
-} as const satisfies Port.Recipient;
+} satisfies Port.Recipient;
 ```
 
 The types refuse `adequacy` there without it, another country's scope, and an `adequacyScope`
@@ -2336,7 +2375,8 @@ and what to verify. The
 name the decision next to the transfer, with its condition, which stays yours to keep true: why is
 in [partial adequacy decisions](/reference/configuration/#partial-adequacy-decisions).
 
-Five of the six handlers tell the recipient of one event of the person's stream `bounda:<personId>`:
+The six handlers are the port's, the same for every implementation, and are handed the
+implementation the configuration chooses. Five of them tell the recipient of one event of the person's stream `bounda:<personId>`:
 a [forgetting](#forgetting-a-person), a [restriction](#restricting-processing), the announcement of
 its lift, which article 18(3) asks be made before it, the lift, and a
 [redaction](#correcting-a-persons-data). The sixth, `onTenantForgotten`, tells it the whole tenant
@@ -2347,19 +2387,22 @@ obligation keeps](#categories) instead, which the recipient restricts rather tha
 `idempotencyKey` and `signal`, as a policy's; and the port, under its name. A handler that has
 nothing to do with an event, as one whose provider has no notion of an announced lift, says so by
 doing nothing: the generator types every handler, `.bounda/types.ts` fails to compile while the
-module declares a `recipient` and lacks one of them, or while a method of the port answers
+module exports `sendsPersonalData` and lacks one of them, or while a method of the port answers
 something other than a promise, naming the port and the event, and the app refuses to start on the
-same, and on a declaration without a name, a kind, an ISO country, the safeguard of a transfer, the
-`adequacyScope` of a partial adequacy decision, or categories the app has.
+same, on `sendsPersonalData` without categories the app has, and on an implementation, chosen or not,
+without a `recipient`, or with one that lacks a name, a kind, an ISO country, the safeguard of a
+transfer or the `adequacyScope` of a partial adequacy decision.
 
 ### What was disclosed
 
 A recipient is told only of what it received. Each call a command, a policy, a process step or a
-query makes to a recipient's port first records, in its own transaction, as disclosed to it the
-data of the recipient's categories the run had read: the person, the port, the recipient as
-declared then, with its country and safeguard, and the category, ids and names alone, never a
-value. What the run read of other categories is not recorded: the declaration is the app's word for
-what the port sends. A run that read nothing of anyone's, or only the ids, discloses nothing.
+query makes to a port that sends personal data first records, in its own transaction, as disclosed
+to the recipient of the implementation chosen the data of the port's categories the run had read:
+the person, the port, the implementation, by its file name, the recipient as it declares it then,
+with its country and safeguard, and the category, ids and names alone, never a value. What the run
+read of other categories is not recorded: `sendsPersonalData` is the app's word for what the port
+sends. A run that read nothing of anyone's, or only the ids, discloses nothing, nor does any call
+through an implementation whose `recipient` is `null`, which the checks below hold all the same.
 
 The same transaction refuses the call, before the port is reached, when the person's stream moved
 past what the run read: a forgetting, a restriction, a lift or a redaction committed after the read
@@ -2378,7 +2421,8 @@ names it, or refused, never handed over unseen.
 Each of the six events names, in `recipients`, the recipients to tell, read in its own transaction
 from what was disclosed: every port that received data of the person in a category the event
 touches, with those categories, `retained` and `presumed`. The event is the outbox. A subscriber of
-its own, `recipients`, hands each one to the port's handler, once at least and in the order of the
+its own, `recipients`, hands each one to the port's handler, with the implementation the
+configuration chooses now, whichever the data went through, once at least and in the order of the
 person's events, with the timeout, retries and back-off of the policies of the port's aggregate,
 [`policies.timeout` and `policies.retry`](/reference/configuration/#policies); a handler that keeps failing is filed as a
 [dead letter](/guides/dead-letters/) of kind `recipient`, its handler the port, which
@@ -2397,7 +2441,7 @@ of a restriction outlives the person's forgetting, and retrying it afterwards ch
 ### Recipients declared late, renamed or removed
 
 A port declared after the store already held events may have sent data no one recorded. Its
-recipient is presumed to hold every category its declarations ever named, one the code names no
+recipient, that of the implementation chosen, is presumed to hold every category its declarations ever named, one the code names no
 more or retired included, of every person whose data existed then: each event of theirs names it
 with `presumed: true`, until a forgetting told it to erase them since, which one told before a
 restore presumed it again does not do; and
@@ -2410,7 +2454,7 @@ lift or redaction of the person that would tell one fails with
 waits, giving up nothing, until that code runs.
 
 A port renamed keeps what its recipient holds when the new one lists the old key, `"<aggregate or
-read model>.<port>"`, in `recipient.formerly`: the app moves its disclosures to the new port when it
+read model>.<port>"`, in `sendsPersonalData.formerly`: the app moves its disclosures to the new port when it
 starts, an event that named the old one tells the new one, and a forgetting that told the old one
 counts for the new one. Renamed to a port the app declares already, the two are one recipient,
 presumed to hold what either was: each event recorded after the rename, a forgetting of the tenant
@@ -2421,9 +2465,9 @@ presumes nothing. What the old one was still to be told of what
 came before it was declared is told first, under the old key, of what its own declaration presumes
 among the categories each event touches, with an `idempotencyKey` of that key's, and the store
 joins the two declarations once neither has anything left to be told. Keep the old key in
-`recipient.formerly` until then: a start refuses, with a `ConfigurationError`, a port still to be
+`sendsPersonalData.formerly` until then: a start refuses, with a `ConfigurationError`, a port still to be
 told of what came before it was declared that no port of the app declares or names in
-`recipient.formerly`, as its catch-up would never run. `bounda status` says which ports are still
+`sendsPersonalData.formerly`, as its catch-up would never run. `bounda status` says which ports are still
 catching up. A port whose recipient holds data and
 that the app no longer declares is logged at start; whatever it should be told of is filed at once
 as a dead letter with `ConfigurationError`, for an operator to declare it again, or to tell the
@@ -2431,40 +2475,34 @@ recipient by hand and discard the letter.
 
 ### What a disclosure keeps
 
-Each disclosure of a category of a person to a recipient is recorded with the recipient's identity
-then, its name, kind and country, and the transfer it rested on then: out of the European Economic
+Each disclosure of a category of a person to a recipient is recorded with the implementation it went
+through, by its file name, the recipient's identity then, its name, kind and country, and the
+transfer it rested on then: out of the European Economic
 Area, its safeguard, the article of the GDPR it rests on, the regime the data went to and any
 partial adequacy decision. A later disclosure under the same identity and transfer moves only the
-last time of the one recorded; one under another, the recipient moved to another country, its
+last time of the one recorded; one under another, through another implementation, the recipient moved
+to another country, its
 declaration resting on another safeguard, or a decision adopted for its country since, is recorded
 beside it, from its own first time, so every transfer the person's data went through stays on the
 record. Each is kept as it was: a change of the lists, a country that leaves or joins the area, an
 article renumbered, a decision amended or struck down, leaves what each past disclosure rested on.
-So `recipientsOf`, the export and the tenant's export list a recipient once under each identity and
-transfer, each under what allowed it when it was made, with its first and last time (articles 15(2)
+So `recipientsOf`, the export and the tenant's export list a recipient once under each
+implementation, identity and transfer, each under what allowed it when it was made, with its first and last time (articles 15(2)
 and 30(1)(e)), and a forgetting counts the person under each of them for the [tenant's
 export](#handing-a-tenant-back).
 
-A database written before disclosures kept their transfer held the safeguard alone, and their
-exports took the rest from the lists of the version that read them. The storage's thirteenth
-version on SQLite, its fourteenth on PostgreSQL, gives each disclosure kept so, and each count of
-[forgotten persons](#handing-a-tenant-back), the transfer its country and safeguard name in the
-lists of the version that migrates it, what its exports showed until then, once, and keeps it from
-then on. A row whose country or safeguard no version of Bounda records fails the migration, which
-leaves the tables as they were, rather than lose it: correct or remove it, then start again.
-The storage's fourteenth version on SQLite, its fifteenth on PostgreSQL, tells the disclosures kept
-until then apart by the recipient's identity and transfer too, each as it was; before it, each
-person, port, recipient and category kept one.
-
-A forget ledger entry written before disclosures kept their transfer is not migrated: reading it
+The storage's twenty-first version on SQLite, its twenty-second on PostgreSQL, keeps the
+implementation with each disclosure and each count of [forgotten persons](#handing-a-tenant-back).
+What a database recorded before it cannot say which one that was, so the migration starts both
+tables again empty. A forget ledger entry of a disclosure written before is not migrated: reading it
 fails, naming its event, as it does for any disclosure the ledger cannot read, and the entry is
-yours to correct or remove.
+yours to remove.
 
 ### Disclosures and restores
 
-The first disclosure of each category of a person to a recipient under each identity and transfer
-goes to the [forget ledger](#backups) before the port is called, with the recipient's identity and
-the transfer it rests on then, so a restore that loses it records it again at the next
+The first disclosure of each category of a person to a recipient under each implementation, identity
+and transfer goes to the [forget ledger](#backups) before the port is called, with all three as they
+are then, so a restore that loses it records it again at the next
 reconciliation, with the transfer the ledger kept, unless a forgetting of that category came after
 it. One the ledger does not take fails the call to the port with
 [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) before the port is reached.
@@ -2473,17 +2511,18 @@ it. One the ledger does not take fails the call to the port with
 
 `recipientsOf(personId)` on every `BoundaClient` lists the recipients of the person's data, as the
 person may ask (article 19): those disclosed data of theirs, with the identity the port declared
-then and when it was first and last recorded; those presumed to hold it; and those declared for a
-category the person has data of that received none yet and may (article 15(1)(c) asks for those
-too). Each one with its `port`, `name`, `kind`, `country`, `transfer`, the `safeguard` of one out of
+then and when it was first and last recorded; those presumed to hold it; and, of each port, the one
+its chosen implementation declares now, for a category the person has data of that it received none
+of yet and may (article 15(1)(c) asks for those too). Each one with its `port`, its
+`implementation`, `name`, `kind`, `country`, `transfer`, the `safeguard` of one out of
 the European Economic Area, the `article` it rests on, the `regime` the data goes to and the
 `partialAdequacy` it rests on, if any, or `null`: for one disclosed data, the transfer [kept with
 the disclosure](#what-a-disclosure-keeps), so a recipient comes once under each identity and
 transfer its disclosures of the person were recorded with; for one presumed or declared, the
 transfer its declaration names now. Then
 its `status`, `disclosed`, `presumed` or `declared`, the
-`categories` concerned with their basis, and `declared`, `false` for a port the app no longer
-declares. The [export](#exporting-a-persons-data) lists the same as `recipients`. Each call is
+`categories` concerned with their basis, and `declared`, `false` for a port or an implementation
+the app no longer has. The [export](#exporting-a-persons-data) lists the same as `recipients`. Each call is
 recorded in the access log, as `recipientsOf`. From the command line:
 
 ```sh
@@ -2491,8 +2530,8 @@ bounda recipients c-42
 bounda recipients
 ```
 
-The first prints the person's as JSON; the second, every recipient, how many persons were disclosed
-to it, whether it is still being told what came before it, and its failed notices (see
+The first prints the person's as JSON; the second, every port that sends personal data, who receives
+it now, how many persons were disclosed through it, whether its recipient is still being told what came before it, and its failed notices (see
 [the CLI reference](/reference/cli/#bounda-recipients)).
 
 ## Restricting processing
@@ -2919,7 +2958,8 @@ format, `PERSONAL_DATA_INVENTORY_VERSION`, which a release that changes what a l
 one, raises, and which a record printed before Bounda numbered the format lacks. Version 2 adds the
 fields left unmarked and what an export holds back of each record, and names each field without a
 basis in a finding of its own. Version 3 says of each category whether it is
-[`retired`](#retiring-a-category). The record lists:
+[`retired`](#retiring-a-category). Version 4 names the `implementation` that declares each recipient,
+and whether it is the one `chosen`. The record lists:
 
 - each [category](#categories), with its basis, the [special categories of data and the criminal
   data](#special-categories-and-criminal-data) it holds, with their condition or authority, its
@@ -2942,8 +2982,9 @@ basis in a finding of its own. Version 3 says of each category whether it is
   is kept out of `storage`'s: the legal regime it goes to, its safeguard and the article it rests
   on, and on a [partial adequacy decision](/reference/configuration/#partial-adequacy-decisions),
   the decision, whom it covers and what to verify of the provider;
-- each [recipient](#recipients): its port, name, kind, country, the transfer when it is out of the
-  European Economic Area, with the regime, the safeguard and its article, and on a partial adequacy
+- each [recipient](#recipients) an implementation declares, the one the configuration chooses for each
+  port first and the others apart, since data may have gone through them while they were chosen: its
+  port, implementation, name, kind, country, the transfer when it is out of the European Economic Area, with the regime, the safeguard and its article, and on a partial adequacy
   decision, the decision, whom it covers and what to verify of the recipient, and the categories it
   receives;
 - what the runtime keeps about persons besides those fields: their keys, their activity and
@@ -3773,10 +3814,10 @@ then hands out, in this order:
 
 | Part | What it holds |
 | --- | --- |
-| `header` | `format` (`"bounda.tenant-export"`) and `version` (`11`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `bounda.personal-data.ts` declares it, whether [`retired`](#retiring-a-category) included, with the `ports` whose `returnsPersonalData` says they return its data, the `transfers`, the stores kept in another jurisdiction as a person's export lists them, and every read model, in the order their rows come |
+| `header` | `format` (`"bounda.tenant-export"`) and `version` (`12`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `bounda.personal-data.ts` declares it, whether [`retired`](#retiring-a-category) included, with the `ports` whose `returnsPersonalData` says they return its data, the `transfers`, the stores kept in another jurisdiction as a person's export lists them, and every read model, in the order their rows come |
 | `person` | each person who holds a key, in force or kept, or whom the runtime keeps a record of, a restriction or, under a [retention](#retention), their activity, once, by id: `lastActiveAt`, `forgottenAt`, the categories they hold data of with `keptUntil` and `restrictedUntil`, their `restrictions`, and the [recipients](#recipients) of their data, as their own export lists them |
-| `recipient` | each recipient of the tenant's data, the `person` parts' recipients summed: one per port, identity it had then, its `country` and `transfer` included, and status, the categories concerned, the earliest and latest disclosure, and how many `persons` list it so; and each recipient the app declares that no person lists under its identity now, `declared`, for none |
-| `forgottenRecipient` | each recipient that persons since [forgotten](#forgetting-a-person) were listed with, one per port, identity it had then, its `country` and `transfer` included, and status, `disclosed` or `presumed`: how many `persons` forgettings took off it whole, and each category taken off it with its `basis` and how many `persons`; never whom, nor when |
+| `recipient` | each recipient of the tenant's data, the `person` parts' recipients summed: one per port, implementation, identity it had then, its `country` and `transfer` included, and status, the categories concerned, the earliest and latest disclosure, and how many `persons` list it so; and each recipient the app declares that no person lists under its identity now, `declared`, for none |
+| `forgottenRecipient` | each recipient that persons since [forgotten](#forgetting-a-person) were listed with, one per port, implementation, identity it had then, its `country` and `transfer` included, and status, `disclosed` or `presumed`: how many `persons` forgettings took off it whole, and each category taken off it with its `basis` and how many `persons`; never whom, nor when |
 | `event` | every event of the stream up to the header's `position`, as the handlers read it today: upcast, its whole `payload` opened, with its `metadata` and the `person` it names; `categories` names the category of each personal field, the one its envelope names for a value the store holds sealed and else the one its marks give, `restricted` the fields the controller may only keep, each by the restrictions of the person its envelope names in that category, and `redacted` the fields a [redaction](#correcting-a-persons-data) sealed for good |
 | `scheduledCommand` | every command waiting to run, under its command's current name, its payload opened in the [shape its command takes now](#in-a-commands-payload), with the `persons` it names; `categories` names the category of each personal field as an event's record does, by its envelope for a value held sealed |
 | `deadLetter` | every [dead letter](/guides/dead-letters/), whatever its status, its error's text and payload opened, a scheduled command's under its current name and in its current shape, without the `schemaVersion` it was stored in, its payload's `categories` named as a scheduled command's |
@@ -3837,9 +3878,8 @@ and the [host log](#refused-requests) are not the runtime's to hand back: they w
 `tenantExportJsonLines(parts)` writes it as [JSON Lines](https://jsonlines.org/), one part per line,
 each a `{ kind, ... }` as the table names it: a format anything reads a line at a time, documented
 by these types (`TenantExportPart` and those it names). `readTenantExport(body)` reads such a file
-back, a part at a time, and checks it is whole: a header of this format and version first, or of
-version 10, which the release before wrote and which it reads as version 11, every part in its
-place, and last an `end` that counts what came before it. It throws at the first thing
+back, a part at a time, and checks it is whole: a header of this format and version first, every part
+in its place, and last an `end` that counts what came before it. It throws at the first thing
 out of place, so reaching its end without a throw means the file holds the whole export.
 
 The tenant is frozen, so the export is one cut of every store: the stream up to the header's

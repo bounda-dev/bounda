@@ -48,12 +48,14 @@ routes import. Nothing in the app knows how Bounda boots.
 the email sender:
 
 ```ts
+const emailSenders = ["console", "memory", "postmark"] as const;
+const emailSender = emailSenders.find((name) => name === process.env.EMAIL_SENDER) ?? "console";
 const url = process.env.DATABASE_URL;
 
 export default defineConfig({
   storage: url === undefined ? sqlite({ path: "./data/onboarding.db" }) : postgresql({ url }),
   ports: {
-    user: { emailSender: process.env.EMAIL_SENDER === "memory" ? "memory" : "console" },
+    user: { emailSender },
   },
 });
 ```
@@ -72,6 +74,9 @@ the app's logger, once, when the app starts:
 import type { CreateImplementation } from "@bounda-dev/core";
 import type { EmailSender } from "../../email-sender.ts";
 
+// The log stays with the app: nobody else receives what it says.
+export const recipient = null;
+
 export const create: CreateImplementation<EmailSender> = ({ env, logger }) => {
   const from = env.EMAIL_FROM ?? "welcome@onboarding.localhost";
   return {
@@ -86,12 +91,16 @@ export const create: CreateImplementation<EmailSender> = ({ env, logger }) => {
 };
 ```
 
-**A port that is a recipient.** The email provider receives the user's address and name, so
-`email-sender.ts` declares it, `Postmark`, a processor in the United States on standard
-contractual clauses, and exports the handlers that tell it when a user is forgotten, restricted,
-lifted or corrected: forgetting a user erases the contact the provider keeps under their id. The
-runtime records whose data each email handed it, and `recipientsOf` lists it for a user who asks
-who has their data (see [Recipients](/guides/personal-data/#recipients)).
+**A port that sends personal data.** An email carries the user's address and name, so
+`email-sender.ts` says it sends the `account` category and exports the handlers that tell whoever
+received it when a user is forgotten, restricted, lifted or corrected. Who that is depends on the
+implementation: `console` and `memory` export `recipient = null`, since nothing leaves the app
+through them, and `postmark`, with `EMAIL_SENDER=postmark` and its tokens in the environment, declares
+Postmark, a processor in the United States on standard contractual clauses. The runtime then records
+whose data each email handed it, and `recipientsOf` lists it for a user who asks who has their data
+(see [Recipients](/guides/personal-data/#recipients)). Postmark knows people by address alone and
+the app can no longer read a forgotten user's, so every message carries the user's id in its
+metadata, and the address to remove is found by it, for as long as Postmark keeps the message.
 
 **A delayed effect.** The policy exports `delay`, read from `WELCOME_EMAIL_DELAY`, so the runtime
 runs it a minute after `UserRegistered` was stored, with an `idempotencyKey` that survives its

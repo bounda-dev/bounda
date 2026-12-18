@@ -296,7 +296,7 @@ ports it told, as the proof that article 19 was honoured. A processor that hands
 the controller where the data it processed went, 28(3)(g), and the controller's own record of
 processing names the recipients and the transfers, 30(1)(d) and (e), whether the persons are still
 there or not. So, in the transaction of the forgetting, Bounda adds to a count kept by recipient,
-under the identity the recipient had, its port, name, kind, country and safeguard, and under whether
+under the identity the recipient had, its port, implementation, name, kind, country and safeguard, and under whether
 the data was recorded as disclosed or presumed: one for each category the forgetting took the person
 off that recipient for, and one for the person once nothing of theirs is left with it.
 [`exportTenant`](/guides/personal-data/#handing-a-tenant-back) hands the counts back as
@@ -457,9 +457,10 @@ Left to the app: deciding a ground applies, and the message that tells the perso
 
 ## Notification to recipients (article 19)
 
-A port that sends personal data out declares its [recipient](/guides/personal-data/#recipients):
-its name, its kind, its country and the categories it receives. Bounda records what each call
-discloses to it, and tells it of every forgetting, restriction, announced lift, lift and
+A port that sends personal data out declares the categories it sends, and each of its implementations
+the [recipient](/guides/personal-data/#recipients): its name, its kind and its country, or that
+nothing leaves the app through it. Bounda records what each call discloses to the recipient of the
+implementation chosen, and tells it of every forgetting, restriction, announced lift, lift and
 redaction that touches data it received, through handlers the port module must export, once at
 least and in order, with a [dead letter](/guides/dead-letters/) when it keeps failing. A port
 declared late is presumed to hold what existed before, in every category any of its declarations
@@ -474,8 +475,10 @@ reads, until the thaw writes it.
 list a person's recipients, as 19 lets them ask. Each recipient told is recorded in the access log
 by the id of the event it was told of, which ties it to the record of the change, naming no one.
 
-Left to the app: what each handler does at the recipient, and whatever a port sends out without
-declaring a recipient, which Bounda takes to be no personal data. Whether telling a recipient is
+Left to the app: what each handler does at the recipient, whatever a port sends out without
+declaring it, which Bounda takes to be no personal data, and telling the recipient of an earlier
+implementation once the configuration chooses another, since the notices go through the one chosen
+now. Whether telling a recipient is
 "impossible or involves disproportionate effort" is a judgement Bounda does not make: every
 recipient that received the data is told.
 
@@ -561,7 +564,7 @@ purpose, and so what is collected at all, stays the controller's design.
 
 ## Controllers and processors (articles 26 to 29)
 
-A recipient's `kind` is a `processor` (article 28), a `joint-controller` (article 26) or a
+A recipient, which each implementation of a port declares, has a `kind`: a `processor` (article 28), a `joint-controller` (article 26) or a
 `third-party`, and the record of processing lists it. The contracts themselves, the processing
 agreement of 28(3) and the arrangement of 26, are the controller's, as is naming a representative
 in the Union, article 27, which the record leaves to fill in.
@@ -595,8 +598,8 @@ from the app's modules and configuration, opening no database: the categories wi
 special categories of data and the criminal data they hold, with their condition or authority, their
 purposes and those the GDPR has rules for, their sources and retention, and the exemptions of 17(3)
 that keep them past erasure, each retired one marked so; the automated decisions; every event, command, process state and
-read model that holds personal data, whose, how it is kept and where its copies go; the recipients,
-with their country and the regime, safeguard and article of a transfer; what the runtime keeps about persons and for how long, the dead
+read model that holds personal data, whose, how it is kept and where its copies go; the recipients
+each implementation of a port declares, those not chosen apart, with their country and the regime, safeguard and article of a transfer; what the runtime keeps about persons and for how long, the dead
 letters, the subscribers' last failures and the remembered answers among it, with what an export
 holds back of them under 15(4), in the JSON too; the keys,
 the master key, the tenant key store and the forget ledger; where each database and store keeps them, as its
@@ -708,7 +711,7 @@ database [keeps each disclosure](/guides/personal-data/#what-a-disclosure-keeps)
 when it was recorded, its safeguard, article, regime and partial decision as they were that day,
 and keeps every transfer apart: a later disclosure to the recipient under another identity or
 transfer, another country, another safeguard, or a decision adopted since, is recorded beside the
-first, so the person is told of every transfer their data went through, 15(2), each with when it
+first, as is one through another implementation, so the person is told of every transfer their data went through, 15(2), each with when it
 was first and last made. `recipientsOf`, the export and a tenant's export hand them over so, as do
 the counts of forgotten persons: a transfer is lawful or not when it is made, article 44, so a
 country that later leaves or joins the European Economic Area, an article renumbered, or a decision
