@@ -225,8 +225,28 @@ describe("recipients", () => {
         }),
       },
     } satisfies TestPorts);
+    void ({
+      order: {
+        mailer: [
+          standInFor("postmark", double),
+          standInFor("memory", {
+            send: async (to) => {
+              expectTypeOf(to).toEqualTypeOf<string>();
+            },
+          }),
+        ],
+      },
+    } satisfies TestPorts);
     // @ts-expect-error the port has no such implementation
     void ({ order: { mailer: standInFor("brevo", double) } } satisfies TestPorts);
+    const unknown = [standInFor("postmark", double), standInFor("brevo", double)] as const;
+    // @ts-expect-error nor one among several
+    void ({ order: { mailer: unknown } } satisfies TestPorts);
+    const lacking = [standInFor("postmark", double), standInFor("memory", {})] as const;
+    // @ts-expect-error each double of several has the port's method
+    void ({ order: { mailer: lacking } } satisfies TestPorts);
+    // @ts-expect-error a list names the implementation the app sends through
+    void ({ order: { mailer: [] } } satisfies TestPorts);
     // @ts-expect-error the double lacks the port's method
     void ({ order: { mailer: standInFor("postmark", {}) } } satisfies TestPorts);
     // @ts-expect-error a port that sends no personal data has no recipient to stand in for

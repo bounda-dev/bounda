@@ -463,9 +463,35 @@ await app.runUntilIdle();
 expect(told).toEqual(["c-1"]);
 ```
 
+To test that a person whose data went to one provider, and to another since, has both told, give a
+list: a stand-in for each, the first the one the app sends through now. Open the test app on an
+adapter another one wrote to, `mailchimp` and `brevo` being doubles like the one above:
+
+```ts
+import { createTestApp, memory, standInFor } from "@bounda-dev/core/testing";
+
+const adapter = memory();
+const before = await createTestApp({
+  registry,
+  adapter,
+  ports: { customer: { mailer: standInFor("mailchimp", mailchimp) } },
+});
+await before.app.commands.registerCustomer({ customerId: "c-1", email: "ana@example.com" });
+await before.app.runUntilIdle();
+await before.app.stop();
+
+const { app } = await createTestApp({
+  registry,
+  adapter,
+  ports: { customer: { mailer: [standInFor("brevo", brevo), standInFor("mailchimp", mailchimp)] } },
+});
+await app.forget("c-1"); // told through mailchimp, whose double received the data
+await app.runUntilIdle();
+```
+
 A test app never builds an implementation the test did not give it, so it tells none: a notice for
-data that went through another one, as when a database is opened again with another double, is filed
-as a dead letter that says which `standInFor` to pass.
+data that went through another one is filed as a dead letter, and `runUntilIdle()` throws, saying
+which `standInFor` to pass.
 
 A handler that throws is retried, its back-off moved through by `runUntilIdle()`, and filed as a
 dead letter of kind `recipient` once its attempts run out, which the test retries with

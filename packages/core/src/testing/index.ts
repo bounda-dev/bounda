@@ -33,7 +33,8 @@ export type CreateTestAppArgs<R extends Registry> = {
   /**
    * What each port of each aggregate or read model receives, `{ order: { notifier: spy } }`: a double, handed
    * to the handlers as it is and never closed, `standInFor("<implementation>", double)` for one
-   * that receives personal data as that implementation's recipient does, or an implementation's file name, built with this
+   * that receives personal data as that implementation's recipient does, or a list of them, the first
+   * the one the app sends through; or an implementation's file name, built with this
    * app's `env`, clock and logger and closed by `app.stop()`. A port left out has no
    * implementation, even when it has only one, so a test never reaches a provider it did not ask
    * for: reading it throws a `ConfigurationError`, which a command rejects with; once any handler
@@ -237,7 +238,12 @@ export type { EphemeralKeys } from "../adapter/adapter.ts";
 export { createFixedClock, type FixedClock } from "../contracts/clock.ts";
 export { createSequentialIdGenerator } from "../contracts/ids.ts";
 export { silentLogger } from "../contracts/logger.ts";
-export { type StandIn, type StandInForFunction, standInFor } from "../kernel/ports/stand-in.ts";
+export {
+  type StandIn,
+  type StandInForFunction,
+  type StandIns,
+  standInFor,
+} from "../kernel/ports/stand-in.ts";
 export type {
   CheckStoredSamplesArgs,
   CheckStoredSamplesFunction,

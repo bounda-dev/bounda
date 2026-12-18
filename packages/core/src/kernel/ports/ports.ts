@@ -53,8 +53,8 @@ export interface CreatedPorts {
   readonly chosen: Readonly<Record<string, string>>;
   /**
    * One implementation of a port, chosen or not: one the app does not use is built the first time
-   * it is asked for, and again after a `create` that failed. A test app builds none it was not
-   * given: it throws a `ConfigurationError`, which `onMissing` hears first.
+   * it is asked for, and again after a `create` that failed. A test app builds none: it hands out
+   * the double standing in for it, or throws a `ConfigurationError`, which `onMissing` hears first.
    */
   implementation(address: RecipientAddress): Promise<unknown>;
   /**
@@ -158,6 +158,7 @@ export const createPorts: CreatePortsFunction = async (args) => {
   const byAggregate: Record<string, Readonly<Record<string, unknown>>> = {};
   const byReadModel: Record<string, Readonly<Record<string, unknown>>> = {};
   const chosen: Record<string, string> = {};
+  const doubles = new Map<string, ReadonlyMap<string, unknown>>();
   try {
     for (const [owner, choices] of selected) {
       const ports: Record<string, unknown> = {};
@@ -179,6 +180,7 @@ export const createPorts: CreatePortsFunction = async (args) => {
         }
         if ("double" in choice) {
           ports[port] = choice.double;
+          doubles.set(`${owner.name}.${port}`, choice.others);
           continue;
         }
         ports[port] = await build(choice.module, owner.name, port);
@@ -197,8 +199,16 @@ export const createPorts: CreatePortsFunction = async (args) => {
       return { ...byAggregate, ...byReadModel }[name]?.[port];
     }
     if (test !== undefined) {
+      const given = doubles.get(address.port) ?? new Map<string, unknown>();
+      if (given.has(address.implementation)) return given.get(address.implementation);
+      const sending = chosen[address.port];
+      const standIns = [
+        ...(sending === undefined ? [] : [sending]),
+        ...given.keys(),
+        address.implementation,
+      ].map((each) => `standInFor("${each}", <double>)`);
       const error = new ConfigurationError(
-        `Port ${address.port}: this test app was not given its implementation "${address.implementation}", which its recipient is told through. Pass createTestApp ports: { ${name}: { ${port}: standInFor("${address.implementation}", <double>) } }.`,
+        `Port ${address.port}: this test app was not given its implementation "${address.implementation}", which its recipient is told through. Pass createTestApp ports: { ${name}: { ${port}: ${standIns.length === 1 ? standIns[0] : `[${standIns.join(", ")}]`} } }${standIns.length === 1 ? "" : ", the one it sends through first"}.`,
       );
       test.onMissing(error);
       throw error;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -467,15 +468,97 @@ describe("the recipients presumed to hold what existed before their port declare
   });
 });
 
-describe("a test app asked for an implementation it was not given", () => {
-  it("builds none, and says which double to give it", async () => {
+describe("a test app given doubles for several implementations of a port", () => {
+  // c-1 and c-2 sent through Mailchimp, then c-1 through Brevo, and what each double is told.
+  const sentThroughBoth = async () => {
     const { world, adapter } = await sentThroughMailchimp();
-    const given = async (...doubles: unknown[]) => {
+    const second = await start({ world, adapter, mailer: "brevo" });
+    await second.welcome("c-1");
+    await second.app.stop();
+    world.built.length = 0;
+    const double = (provider: string) =>
+      standInFor(provider, { provider: `${provider} double`, send: async () => {} });
+    const testApp = async (mailer: unknown) => {
       const { app } = await createTestApp({
         registry: registryWith(world, ["brevo", "mailchimp", "memory"]),
         adapter,
         now: START,
-        ports: { customer: { mailer: doubles[0] } } as never,
+        ports: { customer: { mailer } } as never,
+      });
+      return app;
+    };
+    return { world, double, testApp };
+  };
+
+  it("sends through the first, and tells each recipient through its own, building none", async () => {
+    const { world, double, testApp } = await sentThroughBoth();
+    const app = await testApp([double("brevo"), double("mailchimp")]);
+    expect(
+      readPart((await app.status()).recipients)
+        .filter(({ declared }) => declared?.chosen === true)
+        .map(({ implementation }) => implementation),
+    ).toEqual(["brevo"]);
+    await app.forget("c-1");
+    await app.runUntilIdle();
+    expect(world.told.map(({ person, through }) => [person, through])).toEqual([
+      ["c-1", "brevo double"],
+      ["c-1", "mailchimp double"],
+    ]);
+    expect(world.built).toEqual([]);
+    await app.stop();
+  });
+
+  it("refuses two for one implementation, one the port does not have, and a double that stands in for none", async () => {
+    const { double, testApp } = await sentThroughBoth();
+    for (const [mailer, message] of [
+      [
+        [double("brevo"), double("brevo")],
+        'createTestApp was given two doubles standing in for "brevo"',
+      ],
+      [[double("brevo"), double("sendgrid")], 'implementation "sendgrid" not found'],
+      [[double("brevo"), { send: async () => {} }], "holds only what standInFor returns"],
+    ] as const) {
+      const refused = testApp(mailer);
+      await expect(refused, message).rejects.toBeInstanceOf(ConfigurationError);
+      await expect(refused).rejects.toThrow(message);
+    }
+  });
+
+  it("names every double to give when one is still missing", async () => {
+    const { testApp, double } = await sentThroughBoth();
+    const app = await testApp([double("memory"), double("brevo")]);
+    await app.forget("c-1");
+    await expect(app.runUntilIdle()).rejects.toThrow(
+      'mailer: [standInFor("memory", <double>), standInFor("brevo", <double>), standInFor("mailchimp", <double>)] } }, the one it sends through first.',
+    );
+    await app.stop();
+  });
+
+  it("names the one to give alone when what the test gave stands in for none", async () => {
+    const { world, adapter } = await sentThroughMailchimp();
+    const { app } = await createTestApp({
+      registry: registryWith(world, ["brevo", "mailchimp", "memory"]),
+      adapter,
+      now: START,
+      ports: { customer: { mailer: { send: async () => {} } } } as never,
+    });
+    await app.forget("c-1");
+    await expect(app.runUntilIdle()).rejects.toThrow(
+      'Pass createTestApp ports: { customer: { mailer: standInFor("mailchimp", <double>) } }.',
+    );
+    await app.stop();
+  });
+});
+
+describe("a test app asked for an implementation it was not given", () => {
+  it("builds none, and says which double to give it", async () => {
+    const { world, adapter } = await sentThroughMailchimp();
+    const given = async (mailer: unknown) => {
+      const { app } = await createTestApp({
+        registry: registryWith(world, ["brevo", "mailchimp", "memory"]),
+        adapter,
+        now: START,
+        ports: { customer: { mailer } } as never,
       });
       return app;
     };
@@ -483,7 +566,7 @@ describe("a test app asked for an implementation it was not given", () => {
     const app = await given(standInFor("brevo", double));
     await app.forget("c-1");
     await expect(app.runUntilIdle()).rejects.toThrow(
-      'Port customer.mailer: this test app was not given its implementation "mailchimp", which its recipient is told through. Pass createTestApp ports: { customer: { mailer: standInFor("mailchimp", <double>) } }.',
+      'Port customer.mailer: this test app was not given its implementation "mailchimp", which its recipient is told through. Pass createTestApp ports: { customer: { mailer: [standInFor("brevo", <double>), standInFor("mailchimp", <double>)] } }, the one it sends through first.',
     );
     await app.stop();
     expect(world.built).toEqual([]);
