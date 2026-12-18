@@ -22,5 +22,4 @@ Standard contractual clauses and the other safeguards of articles 46 to 49 stay 
 - `ADEQUATE_COUNTRIES` holds the countries a decision covers whole, and `PARTIAL_ADEQUACY` the other four, each with the `safeguard` that names it in place of `scope`. `TransferSafeguard` and `StoreSafeguard` gain `data-privacy-framework`, `pipeda`, `appi` and `pipa`, and lose `adequacy`, which only a recorded transfer has.
 - The types `AdequacyScope` and `AdequacyScopeOf` are gone; `PartialSafeguard` and `PartialAdequacyDecision` are new. `AdequateLocation` is every location that takes no safeguard, and no longer those of the four countries.
 - The `partialAdequacy` of a transfer has no `scope`: its `safeguard` says it.
-- A transfer recorded before, in a database or a forget ledger, keeps the `adequacy` it was recorded with. One made from now on under the decision's own name is recorded beside it, as any transfer that changes is.
 - The reference says what each partial decision leaves out, with its article or recital, and what the decisions for the Faroe Islands, Brazil and Israel do not cover.

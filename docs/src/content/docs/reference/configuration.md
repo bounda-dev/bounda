@@ -90,8 +90,8 @@ export default defineConfig({
   (`"ax"`) and the outermost regions of France (`"gf"`, `"gp"`, `"mf"`, `"mq"`, `"re"`, `"yt"`); the
   United States for `"us"`, `"fedramp"` and `"fedramp-high"`; each other country its own; and none
   for `"global"`. Keeping data in `"de"` under a `storage` in `"eu"`, or in `"fedramp"` under one in
-  `"us"`, is no transfer; in `"ch"` under one in `"eu"` it is. Nor is keeping it in the European
-  Economic Area under a `storage` outside it, where chapter V asks for nothing.
+  `"us"`, is no transfer; in `"ch"` under one in `"eu"` it is. Keeping it in the European Economic
+  Area under a `storage` outside it is none either: chapter V asks for nothing there.
 - The location `storage` declares is the app's. The app refuses to start, with `ConfigurationError`,
   and [`bounda personal-data inventory`](/reference/cli/#bounda-personal-data-inventory) to draw the
   record, on a read model in `readModels`, `personalData.keyWrapper`, `personalData.tenantKeys` or
