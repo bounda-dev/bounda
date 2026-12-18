@@ -19,7 +19,7 @@ import { buildReadModels } from "../read-model/build-read-models.ts";
 import { sealedTable } from "../read-model/sealed-table.ts";
 import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
-import { keysOver, testWrapping } from "../test-support.ts";
+import { keysOver, sealingKeysOf, testWrapping } from "../test-support.ts";
 import { sealAnswer } from "./answers.ts";
 import { createAtRestSealer } from "./at-rest.ts";
 import { buildPersonalCategories } from "./categories.ts";
@@ -251,7 +251,7 @@ const setup = async (from: Registry = registry) => {
     return sealedTable({
       context: {
         layout: readModel.layout,
-        keys: createSealingKeyRing({ keys: storage.personalKeys, fetching: true }),
+        keys: createSealingKeyRing({ keys: sealingKeysOf(storage), fetching: true }),
         indexer: null,
         event: () => null,
       },
@@ -270,7 +270,7 @@ const setup = async (from: Registry = registry) => {
       aggregates,
       processes: { byName: {} },
       readModels,
-      sealing: { keys: storage.personalKeys, indexer: null, redactions: async () => [] },
+      sealing: { keys: sealingKeysOf(storage), indexer: null, redactions: async () => [] },
       clock: createFixedClock(),
       batchSize,
       categories,
@@ -292,7 +292,7 @@ const setup = async (from: Registry = registry) => {
       failureUnderCurrentName: async (failure) => failure,
       processes: { byName: {} },
       readModels,
-      sealing: { keys: storage.personalKeys, indexer: null, redactions: async () => [] },
+      sealing: { keys: sealingKeysOf(storage), indexer: null, redactions: async () => [] },
       clock: createFixedClock(),
       batchSize: 2,
       categories,
@@ -1053,7 +1053,7 @@ describe("exportPersonalData", () => {
         aggregates,
         processes: { byName: {} },
         readModels: { ...readModels, byName: { ...readModels.byName, orderNotes: writing } },
-        sealing: { keys: storage.personalKeys, indexer: null, redactions: async () => [] },
+        sealing: { keys: sealingKeysOf(storage), indexer: null, redactions: async () => [] },
         clock: createFixedClock(),
         batchSize: 3,
         categories,
@@ -1106,7 +1106,7 @@ describe("exportPersonalData", () => {
         aggregates,
         processes: { byName: {} },
         readModels: { ...readModels, byName: failing },
-        sealing: { keys: storage.personalKeys, indexer: null, redactions: async () => [] },
+        sealing: { keys: sealingKeysOf(storage), indexer: null, redactions: async () => [] },
         clock: createFixedClock(),
         batchSize: 2,
         categories,
@@ -1229,7 +1229,7 @@ describe("exportPersonalData", () => {
       storage,
       aggregates,
       readModels,
-      sealing: { keys: storage.personalKeys, indexer: null, redactions: async () => [] },
+      sealing: { keys: sealingKeysOf(storage), indexer: null, redactions: async () => [] },
       processes: { byName: {} },
       clock: createFixedClock(),
       batchSize: 2,
@@ -1255,7 +1255,7 @@ describe("exportPersonalData", () => {
       storage,
       aggregates,
       readModels,
-      sealing: { keys: storage.personalKeys, indexer: null, redactions: async () => [] },
+      sealing: { keys: sealingKeysOf(storage), indexer: null, redactions: async () => [] },
       processes: { byName: {} },
       clock: createFixedClock(),
       batchSize: 2,
@@ -1717,7 +1717,7 @@ describe("streamPersonalData's checks", () => {
           ]),
         ),
       },
-      sealing: { keys: reading.personalKeys, indexer: null, redactions: async () => [] },
+      sealing: { keys: sealingKeysOf(reading), indexer: null, redactions: async () => [] },
       clock: createFixedClock(),
       batchSize: 2,
       categories,

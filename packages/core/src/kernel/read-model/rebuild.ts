@@ -520,6 +520,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     const sealing = await openReadModelSealing({
       layouts: [layout],
       keys: personalKeys,
+      eventStore,
       databaseKey: layout.indexed
         ? await openDatabaseKey({ store: storage.indexKeys, wrapping, clock: systemClock })
         : null,

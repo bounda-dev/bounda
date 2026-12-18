@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
+import type { BlindIndexer } from "../personal-data/blind-index.ts";
 import { createDisposableKey, type PersonalKey } from "../personal-data/crypto.ts";
 import { openRow, parseEnvelope, sealedLayoutOf, sealedValues } from "./sealed-rows.ts";
 import type { SealingKeys } from "./sealing-keys.ts";
@@ -228,6 +229,43 @@ describe("sealedValues and openRow", () => {
       hideRetained: false,
     });
     expect(opened).toEqual([{ person: "ana", fingerprint: anaKey.fingerprint }]);
+  });
+
+  it("gives a value its blind index only under a key the person holds, and none to a blank one", async () => {
+    const indexed = sealedLayoutOf({
+      readModel: "customers",
+      fields: {
+        id: f.string().primaryKey(),
+        customerId: f.string().person(),
+        email: f.string().personal().index(),
+      },
+    });
+    const indexer: BlindIndexer = {
+      epoch: "epoch-1",
+      index: async ({ field, value }) => `${field}=${JSON.stringify(value)}`,
+      forTable: async () => indexer,
+      pinned: async () => ({ ...indexer, number: 1 }),
+      indexAll: async (args) => [await indexer.index(args)],
+    };
+    const { keys } = keysOf();
+    const sealed = (person: string, email: string | null, under: SealingKeys) =>
+      sealedValues({
+        context: { layout: indexed, keys: under, indexer, event: () => null },
+        values: { id: "r-1", customerId: person, email },
+        person,
+        whole: true,
+      });
+    expect((await sealed("ana", "ana@example.com", keys)).email__index).toBe(
+      'email="ana@example.com"',
+    );
+    expect((await sealed("ana", null, keys)).email__index).toBeNull();
+    // Written under a key no one keeps, as what an event gave a category since forgotten.
+    const gone = await sealed("ana", "ana@example.com", {
+      ...keys,
+      forWrite: () => createDisposableKey(),
+    });
+    expect(parseEnvelope(gone.email)?.$personal.person).toBe("ana");
+    expect(gone.email__index).toBeNull();
   });
 
   it("reads a date that is no string as it is, and a value that is no envelope or not JSON as null", async () => {

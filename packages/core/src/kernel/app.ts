@@ -1486,6 +1486,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const sealing = await openReadModelSealing({
       layouts: Object.values(readModels.byName).map(({ layout }) => layout),
       keys: storage.personalKeys,
+      eventStore: storage.eventStore,
       databaseKey,
       scheduler: written.scheduler,
     });

@@ -28,7 +28,7 @@ import { sealedTable } from "../read-model/sealed-table.ts";
 import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
 import type { RecipientRuntime, RecipientsRuntime } from "../recipients/build.ts";
 import { recipientsOf } from "../recipients/listing.ts";
-import { called, keysOver, testWrapping } from "../test-support.ts";
+import { called, keysOver, sealingKeysOf, testWrapping } from "../test-support.ts";
 import { sealAnswer } from "./answers.ts";
 import { createAtRestSealer } from "./at-rest.ts";
 import { buildPersonalCategories } from "./categories.ts";
@@ -215,7 +215,7 @@ const setup = async (from: Registry = registry) => {
     return sealedTable({
       context: {
         layout: readModel.layout,
-        keys: createSealingKeyRing({ keys: storage.personalKeys, fetching: true }),
+        keys: createSealingKeyRing({ keys: sealingKeysOf(storage), fetching: true }),
         indexer: null,
         event: () => null,
       },
@@ -259,7 +259,7 @@ const setup = async (from: Registry = registry) => {
         },
       } as never,
       readModels,
-      sealing: { keys: storage.personalKeys, indexer: null, redactions: async () => [] },
+      sealing: { keys: sealingKeysOf(storage), indexer: null, redactions: async () => [] },
       clock: createFixedClock(),
       batchSize,
       categories,

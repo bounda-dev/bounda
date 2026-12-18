@@ -133,6 +133,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
   const sealing = await openReadModelSealing({
     layouts: Object.values(readModels.byName).map(({ layout }) => layout),
     keys: storage.personalKeys,
+    eventStore: storage.eventStore,
     databaseKey: await openDatabaseKey({
       store: storage.indexKeys,
       wrapping: testWrapping(clock),

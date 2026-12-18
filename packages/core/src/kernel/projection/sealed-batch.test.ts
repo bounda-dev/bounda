@@ -401,6 +401,7 @@ describe("the keys of a batch", () => {
           asked.push([...persons]);
           return new Map();
         },
+        forgettingsOf: async () => new Map(),
       },
       events: [],
       run: async (keys) => {

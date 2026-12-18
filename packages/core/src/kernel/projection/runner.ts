@@ -21,7 +21,6 @@ import {
 import type { BlindIndexer } from "../personal-data/blind-index.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
 import { noteReads } from "../personal-data/reads.ts";
-import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 import type { ProjectionRuntime, ReadModelRuntime } from "../read-model/build-read-models.ts";
 import { type Seals, setSeals } from "../read-model/seal-marks.ts";
 import { sealedClient } from "../read-model/sealed-client.ts";
@@ -33,6 +32,7 @@ import { sealedTable } from "../read-model/sealed-table.ts";
 import {
   createSealingKeyRing,
   KeysMissingError,
+  type SealingKeySource,
   type SealingKeys,
 } from "../read-model/sealing-keys.ts";
 import { markedCompareAndSet } from "../read-model/stream-marks.ts";
@@ -275,7 +275,7 @@ interface ProjectionClaim extends CheckpointClaim {
  * What sealing needs from the app: the persons' keys and the database's blind indexes.
  */
 export interface SealingSource {
-  readonly keys: Pick<PersonalKeys, "heldAllOf" | "discarded">;
+  readonly keys: SealingKeySource;
   readonly indexer: BlindIndexer | null;
   /**
    * Where the old values a redaction kept are read, by its event's id.
