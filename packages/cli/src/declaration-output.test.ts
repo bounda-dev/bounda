@@ -29,11 +29,11 @@ describe("formatPreview", () => {
         persons: 12,
         restricted: 2,
         recipients: [
-          { port: "customer.billing", persons: 12 },
-          { port: "customer.crm", persons: 3 },
+          { port: "customer.billing", implementation: "brevo", persons: 12 },
+          { port: "customer.billing", implementation: "mailchimp", persons: 3 },
         ],
       },
-      "once accepted, destroys the data of 12 persons now, telling customer.billing of 12, customer.crm of 3; that of 2 restricted persons once their restriction is lifted",
+      "once accepted, destroys the data of 12 persons now, telling customer.billing.brevo of 12, customer.billing.mailchimp of 3; that of 2 restricted persons once their restriction is lifted",
     ],
   ])("says of %j what accepting it destroys", (counts, text) => {
     expect(formatPreview(preview(counts))).toBe(text);

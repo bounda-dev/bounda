@@ -36,6 +36,7 @@ import {
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { addressed } from "../recipients/addressing.ts";
+import type { CurrentAddressFunction } from "../recipients/build.ts";
 import { causedBy } from "../shared/causation.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
@@ -185,7 +186,7 @@ export interface RedactWithinArgs {
   readonly identity: { readonly id: string; readonly timestamp: string };
   readonly context: CausationContext;
   // The key a port goes by now, of any it had: the recipients told are addressed by it.
-  readonly portOf: (port: string) => string;
+  readonly addressOf: CurrentAddressFunction;
   // Whether an event the store does not hold, of another type or about another person, and a
   // field it cannot reach, are refused with `ValidationError`, as a client asking for them is;
   // skipped otherwise, as a redaction applied again to a copy that predates the event is.
@@ -1392,7 +1393,7 @@ interface Judged<Outcome> {
 // `appliedParts` gives, completes once code that can apply the rest runs. Applied again, a part
 // covers its targets, and a field sealed for good holds nothing to seal.
 export const redactWithin: RedactWithinFunction = async (args) => {
-  const { transaction, ids, clock, personId, identity, context, portOf } = args;
+  const { transaction, ids, clock, personId, identity, context, addressOf } = args;
   const { checkpointStore } = transaction;
   const parts = await appliedParts({
     eventStore: transaction.eventStore,
@@ -1508,7 +1509,11 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     aggregateType: BOUNDA_AGGREGATE,
     aggregateId: personId,
     type: PERSONAL_DATA_REDACTED_EVENT,
-    payload: await addressed(transaction, { type: PERSONAL_DATA_REDACTED_EVENT, payload }, portOf),
+    payload: await addressed(
+      transaction,
+      { type: PERSONAL_DATA_REDACTED_EVENT, payload },
+      addressOf,
+    ),
     context,
     person: personId,
     identity: { id: parts.next, timestamp: identity.timestamp },

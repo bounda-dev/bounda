@@ -1,4 +1,5 @@
 import type { DeadLetterKind } from "../../adapter/storage/dead-letter-store.ts";
+import { recipientAddress } from "../../adapter/storage/recipient-store.ts";
 import type { ResolvedConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
@@ -15,7 +16,7 @@ import type { PoliciesRuntime } from "../policy/build-policies.ts";
 import type { PolicyExecutor } from "../policy/executor.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import type { ProcessRunner } from "../process/runner.ts";
-import type { RecipientsRuntime } from "../recipients/build.ts";
+import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import type { RecipientNotices } from "../recipients/notices.ts";
 
 export interface CreateDeadLetterHandlingArgs {
@@ -82,7 +83,10 @@ export const createDeadLetterHandling: CreateDeadLetterHandlingFunction = ({
     policy: (handler) => policies.byName[handler] !== undefined,
     process: (handler) => processDefinitions.byName[handler] !== undefined,
     scheduled: (handler) => aggregates.commandLineage.has(handler),
-    recipient: (handler) => recipients.byPort[handler] !== undefined,
+    recipient: (handler) => {
+      const { port, implementation } = currentAddress(recipients)(recipientAddress(handler));
+      return recipients.byPort[port]?.implementations.has(implementation) === true;
+    },
   };
   const letterRetention = createDeadLetterRetention({
     store: written.deadLetterStore,

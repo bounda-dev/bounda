@@ -244,7 +244,7 @@ export interface RecipientNoticeAccess extends AccessRecord {
   readonly operation: "recipientNotice";
   readonly detail: {
     /**
-     * The port, `"<aggregate or read model>.<port>"`.
+     * The implementation it is told through, `"<aggregate or read model>.<port>.<implementation>"`.
      */
     readonly recipient: string;
     readonly event: string;

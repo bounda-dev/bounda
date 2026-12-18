@@ -26,7 +26,11 @@ import { type AppStorage, appStorage } from "../events/app-event-store.ts";
 import { buildReadModels } from "../read-model/build-read-models.ts";
 import { sealedTable } from "../read-model/sealed-table.ts";
 import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
-import type { RecipientRuntime, RecipientsRuntime } from "../recipients/build.ts";
+import type {
+  ImplementationRecipient,
+  RecipientRuntime,
+  RecipientsRuntime,
+} from "../recipients/build.ts";
 import { recipientsOf } from "../recipients/listing.ts";
 import { recipientTransferOf } from "../recipients/transfer.ts";
 import { called, keysOver, sealingKeysOf, testWrapping } from "../test-support.ts";
@@ -44,6 +48,14 @@ import {
   streamTenantExport,
   TenantDataChangedError,
 } from "./tenant-export-stream.ts";
+
+// What a port holds of the one implementation it has, which it sends through.
+const through = (recipient: ImplementationRecipient) => ({
+  chosen: recipient.implementation,
+  recipient,
+  implementations: new Map([[recipient.implementation, recipient]]),
+  formerImplementations: new Map(),
+});
 
 const NO_RECIPIENTS: RecipientsRuntime = { all: [], byPort: {}, byOwner: {} };
 
@@ -1244,7 +1256,7 @@ describe("streamTenantExport", () => {
     );
     // A port declared after the persons' data existed, presumed to hold it.
     await storage.recipients.declare(
-      [{ port: "customer.crm", categories: ["default"] }],
+      [{ port: "customer.crm", implementation: "hubspot", categories: ["default"] }],
       1,
       "2026-01-03T00:00:00.000Z",
     );
@@ -1266,14 +1278,13 @@ describe("streamTenantExport", () => {
       port: "customer.crm",
       owner: "customer",
       name: "crm",
-      recipient: {
+      ...through({
         implementation: "hubspot",
         name: "HubSpot",
         kind: "processor",
         country: "US",
         transfer: recipientTransferOf("US", "standard-contractual-clauses"),
-      },
-      implementations: new Set(["hubspot"]),
+      }),
       categories: ["default"],
       // What the listing never reads.
     } as unknown as RecipientRuntime;
@@ -1333,48 +1344,45 @@ describe("streamTenantExport", () => {
       "2026-01-03T00:00:00.000Z",
     );
     await storage.recipients.declare(
-      [{ port: "customer.crm", categories: ["default"] }],
+      [{ port: "customer.crm", implementation: "hubspot", categories: ["default"] }],
       1,
       "2026-01-03T00:00:00.000Z",
     );
     await storage.recipients.presumeThrough(3);
     const crm = {
       port: "customer.crm",
-      recipient: {
+      ...through({
         implementation: "hubspot",
         name: "HubSpot",
         kind: "processor",
         country: "US",
         transfer: recipientTransferOf("US", "binding-corporate-rules"),
-      },
-      implementations: new Set(["hubspot"]),
+      }),
       categories: ["default"],
     } as unknown as RecipientRuntime;
     // Declared for every person, who each hold a key of the default category.
     const ledger = {
       port: "order.ledger",
-      recipient: {
+      ...through({
         implementation: "datev",
         name: "Datev",
         kind: "joint-controller",
         country: "DE",
         transfer: null,
-      },
-      implementations: new Set(["datev"]),
+      }),
       categories: ["invoices", "default"],
     } as unknown as RecipientRuntime;
     // Declared under its identity now for a category no person holds a key of, so no person is
     // listed for it.
     const mailer = {
       port: "customer.mailer",
-      recipient: {
+      ...through({
         implementation: "postmark",
         name: "Postmark",
         kind: "processor",
         country: "CH",
         transfer: recipientTransferOf("CH", "adequacy"),
-      },
-      implementations: new Set(["postmark"]),
+      }),
       categories: ["invoices"],
     } as unknown as RecipientRuntime;
     const runtime: RecipientsRuntime = {

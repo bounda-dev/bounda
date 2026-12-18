@@ -838,8 +838,12 @@ describe("memory adapter", () => {
       );
       await storage.recipients.declare(
         [
-          { port: "order.sms", categories: ["contact"] },
-          { port: "customer.mailer", categories: ["contact", "profile"] },
+          { port: "order.sms", implementation: "mailchimp", categories: ["contact"] },
+          {
+            port: "customer.mailer",
+            implementation: "mailchimp",
+            categories: ["contact", "profile"],
+          },
         ],
         3,
         "2026-03-01T00:00:00.000Z",
@@ -857,6 +861,7 @@ describe("memory adapter", () => {
       expect(tables.find(({ store }) => store === "recipients")?.rows).toEqual([
         {
           port: "customer.mailer",
+          implementation: "mailchimp",
           categories: JSON.stringify(["contact", "profile"]),
           presumed_through: 3,
           caught_up_through: 0,
@@ -864,6 +869,7 @@ describe("memory adapter", () => {
         },
         {
           port: "order.sms",
+          implementation: "mailchimp",
           categories: JSON.stringify(["contact"]),
           presumed_through: 3,
           caught_up_through: 0,

@@ -6,23 +6,29 @@ import {
 } from "../../config/ports.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { ImplementationModule, PortModules } from "../../modules/port.ts";
-import { standInOf } from "./stand-in.ts";
+import { standInsOf } from "./stand-in.ts";
 
 /**
  * What a port gets: an implementation module to build, a test's double to hand out as it is, with
- * the implementation it stands in for, if any, or nothing, with the error that reading it throws,
- * built on each read so its stack shows the reader.
+ * the implementation it stands in for, if any, and the doubles of others beside it, by
+ * implementation; or nothing, with the error that reading it throws, built on each read so its
+ * stack shows the reader.
  */
 export type PortChoice =
   | { readonly module: ImplementationModule<unknown>; readonly implementation: string }
-  | { readonly double: unknown; readonly implementation: string | null }
+  | {
+      readonly double: unknown;
+      readonly implementation: string | null;
+      readonly others: ReadonlyMap<string, unknown>;
+    }
   | { readonly missing: () => ConfigurationError };
 
 export interface SelectTestImplementationsArgs {
   readonly owner: PortOwner;
   readonly implementations: PortModules;
   /**
-   * The owner's entry of `createTestApp`'s `ports`: port to a file name, a double or a stand-in.
+   * The owner's entry of `createTestApp`'s `ports`: port to a file name, a double, or one stand-in
+   * or several.
    */
   readonly chosen: Readonly<Record<string, unknown>> | undefined;
 }
@@ -62,22 +68,39 @@ export const selectTestImplementations: SelectTestImplementationsFunction = ({
           },
         ];
       }
-      const standIn = standInOf(given);
-      if (standIn === undefined && typeof given !== "string") {
-        return [port, { double: given, implementation: null }];
+      const moduleOf = (implementation: string): ImplementationModule<unknown> => {
+        const module = Object.hasOwn(available, implementation)
+          ? available[implementation]
+          : undefined;
+        if (module === undefined)
+          throw implementationNotFound({ owner: label, port, chosen: implementation, options });
+        return module;
+      };
+      if (typeof given === "string") {
+        return [port, { module: moduleOf(given), implementation: given }];
       }
-      const implementation = standIn?.implementation ?? (given as string);
-      const module = Object.hasOwn(available, implementation)
-        ? available[implementation]
-        : undefined;
-      if (module === undefined)
-        throw implementationNotFound({ owner: label, port, chosen: implementation, options });
-      return [
-        port,
-        standIn === undefined
-          ? { module, implementation }
-          : { double: standIn.port, implementation },
-      ];
+      const standIns = standInsOf(given);
+      const [first] = standIns;
+      if (first === undefined) {
+        return [port, { double: given, implementation: null, others: new Map() }];
+      }
+      if (Array.isArray(given) && given.length !== standIns.length) {
+        throw new ConfigurationError(
+          `${label}, port "${port}": a list given to createTestApp holds only what standInFor returns`,
+        );
+      }
+      const doubles = new Map<string, unknown>();
+      for (const { implementation, port: double } of standIns) {
+        moduleOf(implementation);
+        if (doubles.has(implementation)) {
+          throw new ConfigurationError(
+            `${label}, port "${port}": createTestApp was given two doubles standing in for "${implementation}"`,
+          );
+        }
+        doubles.set(implementation, double);
+      }
+      doubles.delete(first.implementation);
+      return [port, { double: first.port, implementation: first.implementation, others: doubles }];
     }),
   );
 };

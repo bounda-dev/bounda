@@ -25,7 +25,7 @@ import {
   PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
 } from "../../modules/bounda-events.ts";
 import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/again.ts";
-import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
+import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
@@ -548,8 +548,8 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
     return "blocked";
   }
   if (entry.disclosure !== undefined) {
-    const portOf = currentPort(recipients);
-    const disclosure = { ...entry.disclosure, port: portOf(entry.disclosure.port) };
+    const addressOf = currentAddress(recipients);
+    const disclosure = addressOf(entry.disclosure);
     if (record) {
       const [{ events }, held] = await Promise.all([
         storage.eventStore.load({ aggregateType: BOUNDA_AGGREGATE, aggregateId: personId }),
@@ -557,7 +557,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       ]);
       if (
         forgottenSince(events, { forgottenAt, disclosure }) ||
-        disclosureHeld(held, entry.disclosure, portOf)
+        disclosureHeld(held, entry.disclosure, addressOf)
       ) {
         return null;
       }
@@ -568,7 +568,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
         storage,
         concurrencyRetries,
         entry: { ...entry, disclosure: entry.disclosure },
-        portOf,
+        addressOf,
       }))
     ) {
       return null;
@@ -596,7 +596,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       concurrencyRetries,
       entry: restricting,
       actor,
-      portOf: currentPort(recipients),
+      addressOf: currentAddress(recipients),
     });
     if (restricted === null) return null;
     logger.info("restriction committed again from the forget ledger", {
@@ -960,7 +960,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       return disclosureHeld(
         await storage.recipients.disclosures(personId),
         disclosure,
-        currentPort(recipients),
+        currentAddress(recipients),
       );
     }
     const held = await storage.eventStore.readOne({

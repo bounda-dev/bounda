@@ -53,6 +53,7 @@ import { supersededKeysTableStatements } from "../sql/personal-key-store.ts";
 import {
   disclosuresTableStatement,
   forgottenRecipientsTableStatement,
+  recipientsTableStatement,
   recipientTablesStatements,
 } from "../sql/recipient-store.ts";
 import type { SqlExecutor } from "../sql/sql-table.ts";
@@ -265,6 +266,19 @@ const keepImplementations = async (tx: SqlTransaction, tables: StorageTables): P
   ]) {
     await tx.run(statement, []);
   }
+};
+
+/**
+ * The twenty-second migration: a declaration is of the implementation the app sends through, in its
+ * primary key. One of a port alone cannot say which it was, so the table starts again empty, and
+ * every start declares its own.
+ */
+const declareImplementations = async (
+  tx: SqlTransaction,
+  { recipients }: StorageTables,
+): Promise<void> => {
+  await tx.run(`DROP TABLE ${recipients}`, []);
+  await tx.run(recipientsTableStatement(recipients), []);
 };
 
 /**
@@ -496,6 +510,7 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
       migrate: (tx) => tx.run(acceptedDeclarationTableStatement(tables.acceptedDeclaration), []),
     },
     { version: 21, migrate: (tx) => keepImplementations(tx, tables) },
+    { version: 22, migrate: (tx) => declareImplementations(tx, tables) },
   ],
 });
 

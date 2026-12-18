@@ -97,9 +97,10 @@ const status: AppStatus = {
   recipients: [
     {
       port: "customer.crm",
+      implementation: "brevo",
       declared: {
+        chosen: true,
         recipient: {
-          implementation: "brevo",
           name: "Brevo",
           kind: "third-party",
           country: "FR",
@@ -113,9 +114,10 @@ const status: AppStatus = {
     },
     {
       port: "customer.mailer",
+      implementation: "mailchimp",
       declared: {
+        chosen: true,
         recipient: {
-          implementation: "mailchimp",
           name: "Mailchimp",
           kind: "processor",
           country: "US",
@@ -133,14 +135,16 @@ const status: AppStatus = {
       failedNotices: 2,
     },
     {
-      port: "customer.printer",
-      declared: { recipient: null, categories: ["contact"] },
+      port: "customer.mailer",
+      implementation: "printer",
+      declared: { chosen: false, recipient: null, categories: ["contact"] },
       persons: 0,
       catchingUp: false,
       failedNotices: 0,
     },
     {
       port: "order.sms",
+      implementation: "twilio",
       declared: null,
       persons: 4,
       catchingUp: false,
@@ -185,13 +189,13 @@ describe("formatStatus", () => {
       "dead letter retention: 90s, next purge when a letter is resolved",
       "subscriber failure retention: 30d, next purge 2026-05-04T00:00:00.000Z; 2 failures past it kept while a person it is sealed under is restricted",
       "recipients",
-      "  customer.crm  Brevo, through brevo, third-party, FR: contact, invoices; 1 person disclosed through it",
+      "  customer.crm.brevo (chosen)  Brevo, third-party, FR: contact, invoices; 1 person disclosed through it",
       "    being told what was recorded before it was declared",
-      "  customer.mailer  Mailchimp, through mailchimp, processor, US, transferred to US under adequacy (article 45), on Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: verify the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other: contact; 3 persons disclosed through it",
-      "    2 notices failed: bounda dead-letters list --kind recipient --handler customer.mailer",
-      "  customer.printer  nothing leaves the app through the implementation chosen: contact; 0 persons disclosed through it",
-      "  order.sms  no longer declared, 4 persons disclosed through it",
-      "    1 notice failed: bounda dead-letters list --kind recipient --handler order.sms",
+      "  customer.mailer.mailchimp (chosen)  Mailchimp, processor, US, transferred to US under adequacy (article 45), on Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: verify the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other: contact; 3 persons disclosed through it",
+      "    2 notices failed: bounda dead-letters list --kind recipient --handler customer.mailer.mailchimp",
+      "  customer.mailer.printer  nothing leaves the app through it: contact; 0 persons disclosed through it",
+      "  order.sms.twilio  no longer in the app, 4 persons disclosed through it",
+      "    1 notice failed: bounda dead-letters list --kind recipient --handler order.sms.twilio",
     ]);
   });
 

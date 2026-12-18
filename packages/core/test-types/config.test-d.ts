@@ -1236,9 +1236,23 @@ describe("location", () => {
       readonly transfer: RecipientTransfer | null;
       readonly categories: readonly string[];
     }>();
-    expectTypeOf<
-      NonNullable<NonNullable<RecipientStatus["declared"]>["recipient"]>["transfer"]
-    >().toEqualTypeOf<RecipientTransfer | null>();
+    expectTypeOf<RecipientStatus>().toEqualTypeOf<{
+      readonly port: string;
+      readonly implementation: string;
+      readonly declared: {
+        readonly chosen: boolean;
+        readonly recipient: {
+          readonly name: string;
+          readonly kind: RecipientKind;
+          readonly country: CountryCode;
+          readonly transfer: RecipientTransfer | null;
+        } | null;
+        readonly categories: readonly string[];
+      } | null;
+      readonly persons: number;
+      readonly catchingUp: boolean;
+      readonly failedNotices: number;
+    }>();
     expectTypeOf<PersonalDataExport["transfers"]>().toEqualTypeOf<readonly ExportedTransfer[]>();
     expectTypeOf<PersonalDataExportHeader["transfers"]>().toEqualTypeOf<
       readonly ExportedTransfer[]

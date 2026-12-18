@@ -1,12 +1,16 @@
 import type { RecipientTransfer } from "../../modules/recipient.ts";
 import {
+  afterRename,
   type DeclaredRecipient,
   type Disclosure,
-  declaredCategories,
+  declaredAfter,
   type ForgottenRecipient,
   type ForgottenRecipientStatus,
   mergedDeclaration,
+  type ReceivedCategories,
   type RecipientStore,
+  recipientKey,
+  renames,
   type StoredDisclosure,
 } from "../storage/recipient-store.ts";
 import { storedTransferOf, transferText } from "../storage/recipient-transfer.ts";
@@ -73,8 +77,12 @@ const storedDisclosure = (row: Readonly<Record<string, unknown>>): StoredDisclos
   lastAt: String(row.last_at),
 });
 
+const DECLARED_COLUMNS = `"port", "implementation", "categories", "presumed_through", "caught_up_through", "declared_at"`;
+
+// The implementation is part of the key, which holds no null: `''` stands for none.
 const declaredRecipient = (row: Readonly<Record<string, unknown>>): DeclaredRecipient => ({
   port: String(row.port),
+  implementation: row.implementation === "" ? null : String(row.implementation),
   categories: JSON.parse(String(row.categories)) as readonly string[],
   presumedThrough: Number(row.presumed_through),
   caughtUpThrough: Number(row.caught_up_through),
@@ -119,7 +127,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
   const declared = async (): Promise<readonly DeclaredRecipient[]> =>
     (
       await db.all(
-        `SELECT "port", "categories", "presumed_through", "caught_up_through", "declared_at" FROM ${recipients} ORDER BY "port"${byCode}`,
+        `SELECT ${DECLARED_COLUMNS} FROM ${recipients} ORDER BY "port"${byCode}, "implementation"${byCode}`,
         [],
       )
     ).map(declaredRecipient);
@@ -200,12 +208,22 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
       }
     },
     declare: async (ports, position, at) => {
-      const held = new Map((await declared()).map((row) => [row.port, row.categories]));
-      for (const { port, categories } of ports) {
-        const named = JSON.stringify(declaredCategories(held.get(port) ?? [], categories));
+      const held = await declared();
+      for (const port of ports) {
+        const row = declaredAfter({ held, declared: port, position, at });
+        if (row === null) continue;
+        const categories = JSON.stringify(row.categories);
         await db.run(
-          `INSERT INTO ${recipients} ("port", "categories", "presumed_through", "caught_up_through", "declared_at") VALUES (${p(1)}, ${p(2)}, ${p(3)}, 0, ${p(4)}) ON CONFLICT ("port") DO UPDATE SET "categories" = ${p(5)}`,
-          [port, named, position, at, named],
+          `INSERT INTO ${recipients} (${DECLARED_COLUMNS}) VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}) ON CONFLICT ("port", "implementation") DO UPDATE SET "categories" = ${p(7)}`,
+          [
+            row.port,
+            row.implementation ?? "",
+            categories,
+            row.presumedThrough,
+            row.caughtUpThrough,
+            row.declaredAt,
+            categories,
+          ],
         );
       }
       return declared();
@@ -213,73 +231,89 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
     declared,
     presumeThrough: async (position) => {
       await db.run(
-        `UPDATE ${recipients} SET "presumed_through" = ${p(1)} WHERE "presumed_through" < ${p(2)}`,
+        `UPDATE ${recipients} SET "presumed_through" = ${p(1)} WHERE "presumed_through" < ${p(2)} AND "implementation" <> ''`,
         [position, position],
       );
     },
-    rename: async (from, to) => {
+    rename: async (rename) => {
+      const { from, to } = rename;
       const later = (column: string, table: string) =>
         `CASE WHEN excluded."${column}" > ${table}."${column}" THEN excluded."${column}" ELSE ${table}."${column}" END`;
       const earlier = (column: string, table: string) =>
         `CASE WHEN excluded."${column}" < ${table}."${column}" THEN excluded."${column}" ELSE ${table}."${column}" END`;
+      // The implementation a moved row is kept under: a whole port's keep theirs.
+      const target = to.implementation === undefined ? [to.port] : [to.port, to.implementation];
+      const kept = to.implementation === undefined ? `"implementation"` : p(2);
+      const source =
+        from.implementation === undefined ? [from.port] : [from.port, from.implementation];
+      const moved = (first: number) =>
+        `"port" = ${p(first)}${from.implementation === undefined ? "" : ` AND "implementation" = ${p(first + 1)}`}`;
       await db.run(
-        `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) SELECT "person", ${p(1)}, "implementation", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer" FROM ${disclosures} WHERE "port" = ${p(2)} ON CONFLICT (${DISCLOSURE_KEY}) DO UPDATE SET "first_at" = ${earlier("first_at", disclosures)}, "last_at" = ${later("last_at", disclosures)}`,
-        [to, from],
+        `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) SELECT "person", ${p(1)}, ${kept}, "recipient", "kind", "country", "category", "first_at", "last_at", "transfer" FROM ${disclosures} WHERE ${moved(target.length + 1)} ON CONFLICT (${DISCLOSURE_KEY}) DO UPDATE SET "first_at" = ${earlier("first_at", disclosures)}, "last_at" = ${later("last_at", disclosures)}`,
+        [...target, ...source],
       );
-      await db.run(`DELETE FROM ${disclosures} WHERE "port" = ${p(1)}`, [from]);
-      const rows = (
-        await db.all(
-          `SELECT "port", "categories", "presumed_through", "caught_up_through", "declared_at" FROM ${recipients} WHERE "port" IN (${p(1)}, ${p(2)})`,
-          [from, to],
-        )
-      ).map(declaredRecipient);
-      const former = rows.find(({ port }) => port === from);
-      const held = rows.find(({ port }) => port === to);
-      if (held === undefined) {
-        await db.run(`UPDATE ${recipients} SET "port" = ${p(1)} WHERE "port" = ${p(2)}`, [
-          to,
-          from,
-        ]);
-      } else if (former !== undefined) {
-        const merged = mergedDeclaration(former, held);
-        if (merged !== null) {
-          // Never back: a `presumeThrough` outside the append lock, or a `caughtUp`, may have moved
-          // the row forward since it was read.
-          const forward = (column: string, held: string, merged: string) =>
-            `CASE WHEN "${column}" > ${held} THEN "${column}" ELSE ${merged} END`;
+      await db.run(`DELETE FROM ${disclosures} WHERE ${moved(1)}`, source);
+      const rows = await declared();
+      for (const former of rows.filter((row) => renames(rename, row))) {
+        const successor = afterRename(rename, former);
+        const here = [former.port, former.implementation ?? ""];
+        const there = [successor.port, successor.implementation ?? ""];
+        const held = rows.find(
+          ({ port, implementation }) =>
+            port === successor.port && implementation === successor.implementation,
+        );
+        if (held === undefined) {
           await db.run(
-            `UPDATE ${recipients} SET "categories" = ${p(1)}, "presumed_through" = ${forward("presumed_through", p(2), p(3))}, "caught_up_through" = ${forward("caught_up_through", p(4), p(5))} WHERE "port" = ${p(6)}`,
-            [
-              JSON.stringify(merged.categories),
-              merged.presumedThrough,
-              merged.presumedThrough,
-              merged.caughtUpThrough,
-              merged.caughtUpThrough,
-              to,
-            ],
+            `UPDATE ${recipients} SET "port" = ${p(1)}, "implementation" = ${p(2)} WHERE "port" = ${p(3)} AND "implementation" = ${p(4)}`,
+            [...there, ...here],
           );
-          await db.run(`DELETE FROM ${recipients} WHERE "port" = ${p(1)}`, [from]);
+          continue;
         }
+        const merged = mergedDeclaration(former, held);
+        if (merged === null) continue;
+        // Never back: a `presumeThrough` outside the append lock, or a `caughtUp`, may have moved
+        // the row forward since it was read.
+        const forward = (column: string, held: string, merged: string) =>
+          `CASE WHEN "${column}" > ${held} THEN "${column}" ELSE ${merged} END`;
+        await db.run(
+          `UPDATE ${recipients} SET "categories" = ${p(1)}, "presumed_through" = ${forward("presumed_through", p(2), p(3))}, "caught_up_through" = ${forward("caught_up_through", p(4), p(5))} WHERE "port" = ${p(6)} AND "implementation" = ${p(7)}`,
+          [
+            JSON.stringify(merged.categories),
+            merged.presumedThrough,
+            merged.presumedThrough,
+            merged.caughtUpThrough,
+            merged.caughtUpThrough,
+            ...there,
+          ],
+        );
+        await db.run(
+          `DELETE FROM ${recipients} WHERE "port" = ${p(1)} AND "implementation" = ${p(2)}`,
+          here,
+        );
       }
       await db.run(
-        `INSERT INTO ${forgotten} (${FORGOTTEN_COLUMNS}) SELECT ${p(1)}, "implementation", "recipient", "kind", "country", "status", "category", "persons", "transfer" FROM ${forgotten} WHERE "port" = ${p(2)} ON CONFLICT (${FORGOTTEN_KEY}) DO UPDATE SET "persons" = ${forgotten}."persons" + excluded."persons"`,
-        [to, from],
+        `INSERT INTO ${forgotten} (${FORGOTTEN_COLUMNS}) SELECT ${p(1)}, ${kept}, "recipient", "kind", "country", "status", "category", "persons", "transfer" FROM ${forgotten} WHERE ${moved(target.length + 1)} ON CONFLICT (${FORGOTTEN_KEY}) DO UPDATE SET "persons" = ${forgotten}."persons" + excluded."persons"`,
+        [...target, ...source],
       );
-      await db.run(`DELETE FROM ${forgotten} WHERE "port" = ${p(1)}`, [from]);
+      await db.run(`DELETE FROM ${forgotten} WHERE ${moved(1)}`, source);
     },
-    caughtUp: async (port, position) => {
+    caughtUp: async ({ port, implementation }, position) => {
       await db.run(
-        `UPDATE ${recipients} SET "caught_up_through" = ${p(1)} WHERE "port" = ${p(2)} AND "caught_up_through" < ${p(3)}`,
-        [position, port, position],
+        `UPDATE ${recipients} SET "caught_up_through" = ${p(1)} WHERE "port" = ${p(2)} AND "implementation" = ${p(3)} AND "caught_up_through" < ${p(4)}`,
+        [position, port, implementation, position],
       );
     },
     summary: async () =>
       (
         await db.all(
-          `SELECT "port", COUNT(DISTINCT "person") AS "persons" FROM ${disclosures} GROUP BY "port" ORDER BY "port"${byCode}`,
+          `SELECT "port", "implementation", COUNT(DISTINCT "person") AS "persons" FROM ${disclosures} GROUP BY "port", "implementation" ORDER BY "port"${byCode}, "implementation"${byCode}`,
           [],
         )
-      ).map((row) => ({ port: String(row.port), persons: Number(row.persons) })),
+      ).map((row) => ({
+        port: String(row.port),
+        implementation: String(row.implementation),
+        persons: Number(row.persons),
+      })),
     countForgotten: async (counts) => {
       for (const counted of counts) {
         await db.run(
@@ -301,23 +335,27 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
     forgottenCounts: async () =>
       (await db.all(`SELECT ${FORGOTTEN_COLUMNS} FROM ${forgotten}`, [])).map(forgottenRecipient),
     received: async () => {
-      const received = new Map<string, string[]>();
+      const received = new Map<string, ReceivedCategories>();
       for (const row of await db.all(
-        `SELECT "port", "category" FROM ${disclosures} GROUP BY "port", "category" ORDER BY "port"${byCode}, "category"${byCode}`,
+        `SELECT "port", "implementation", "category" FROM ${disclosures} GROUP BY "port", "implementation", "category" ORDER BY "port"${byCode}, "implementation"${byCode}, "category"${byCode}`,
         [],
       )) {
-        const port = String(row.port);
-        received.set(port, [...(received.get(port) ?? []), String(row.category)]);
+        const address = { port: String(row.port), implementation: String(row.implementation) };
+        const key = recipientKey(address);
+        received.set(key, {
+          ...address,
+          categories: [...(received.get(key)?.categories ?? []), String(row.category)],
+        });
       }
-      return received;
+      return [...received.values()];
     },
     // The limit is written out: a Durable Object's SQLite binds a number as a real, which LIMIT
     // refuses.
-    personsOf: async ({ port, after, limit }) =>
+    personsOf: async ({ port, implementation, after, limit }) =>
       (
         await db.all(
-          `SELECT "person" FROM ${disclosures} WHERE "port" = ${p(1)}${after === null ? "" : ` AND "person"${byCode} > ${p(2)}`} GROUP BY "person" ORDER BY "person"${byCode} LIMIT ${Math.max(0, Math.trunc(limit))}`,
-          after === null ? [port] : [port, after],
+          `SELECT "person" FROM ${disclosures} WHERE "port" = ${p(1)} AND "implementation" = ${p(2)}${after === null ? "" : ` AND "person"${byCode} > ${p(3)}`} GROUP BY "person" ORDER BY "person"${byCode} LIMIT ${Math.max(0, Math.trunc(limit))}`,
+          after === null ? [port, implementation] : [port, implementation, after],
         )
       ).map((row) => String(row.person)),
   };
@@ -367,6 +405,23 @@ export const disclosuresTableStatement: DisclosuresTableStatementFunction = (
     PRIMARY KEY ("person", "port", "implementation", "recipient", "kind", "country", "transfer", "category")
   )`;
 
+export interface RecipientsTableStatementFunction {
+  (table: string): string;
+}
+
+// As this version keeps it, by port and implementation: the migration that added them makes the
+// table again.
+export const recipientsTableStatement: RecipientsTableStatementFunction = (table) =>
+  `CREATE TABLE IF NOT EXISTS ${table} (
+    "port" TEXT NOT NULL,
+    "implementation" TEXT NOT NULL,
+    "categories" TEXT NOT NULL,
+    "presumed_through" BIGINT NOT NULL,
+    "caught_up_through" BIGINT NOT NULL,
+    "declared_at" TEXT NOT NULL,
+    PRIMARY KEY ("port", "implementation")
+  )`;
+
 export interface RecipientTablesStatementsFunction {
   (tables: { readonly disclosures: string; readonly recipients: string }): readonly string[];
 }
@@ -375,13 +430,4 @@ export interface RecipientTablesStatementsFunction {
 export const recipientTablesStatements: RecipientTablesStatementsFunction = ({
   disclosures,
   recipients,
-}) => [
-  disclosuresTableStatement(disclosures),
-  `CREATE TABLE IF NOT EXISTS ${recipients} (
-    "port" TEXT NOT NULL PRIMARY KEY,
-    "categories" TEXT NOT NULL,
-    "presumed_through" BIGINT NOT NULL,
-    "caught_up_through" BIGINT NOT NULL,
-    "declared_at" TEXT NOT NULL
-  )`,
-];
+}) => [disclosuresTableStatement(disclosures), recipientsTableStatement(recipients)];

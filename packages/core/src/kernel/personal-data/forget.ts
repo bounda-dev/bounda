@@ -16,7 +16,7 @@ import {
 import type { ForgetOptions } from "../../modules/personal-data.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
 import { addressed } from "../recipients/addressing.ts";
-import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
+import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import { forgottenFrom } from "../recipients/forgotten.ts";
 import { recipientsOf } from "../recipients/listing.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
@@ -241,7 +241,7 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
     payload: await addressed(
       transaction,
       { type: PERSONAL_DATA_FORGOTTEN_EVENT, payload },
-      currentPort(args.recipients),
+      currentAddress(args.recipients),
     ),
     context,
     person: personId,

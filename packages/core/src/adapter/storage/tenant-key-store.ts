@@ -1,3 +1,5 @@
+import type { RecipientPort, RecipientRename } from "./recipient-store.ts";
+
 /**
  * One version of a tenant's key as the tenant key store keeps it: its id, which the keys it wraps
  * name, its check value, the key wrapped under the master key `wrappedBy` names, in base64, and
@@ -77,14 +79,14 @@ export interface TenantForgetting {
 
 /**
  * A declaration of the app's recipients that a start could not write to the tenant's database,
- * frozen then: each `from` renamed to its `to`, in order, then `ports` declared with what the
- * stream held through `position` presumed theirs, as of `at`. `id` names it once written, so it is
+ * frozen then: each rename in order, then `ports` declared with what the stream held through
+ * `position`, as of `at`. `id` names it once written, so it is
  * written once.
  */
 export interface PendingRecipientDeclaration {
   readonly id: string;
-  readonly renames: readonly { readonly from: string; readonly to: string }[];
-  readonly ports: readonly { readonly port: string; readonly categories: readonly string[] }[];
+  readonly renames: readonly RecipientRename[];
+  readonly ports: readonly RecipientPort[];
   readonly position: number;
   readonly at: string;
 }

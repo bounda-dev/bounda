@@ -69,7 +69,7 @@ export interface Redactions {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly concurrencyRetries: number;
-  readonly portOf: RedactWithinArgs["portOf"];
+  readonly addressOf: RedactWithinArgs["addressOf"];
   // Whether a forget ledger keeps the intentions, which only a refusal row stops a reconciliation
   // from applying.
   readonly ledgered: boolean;
@@ -216,7 +216,7 @@ export const redactIntended: RedactIntendedFunction = async ({
             identity,
             context,
             strict,
-            portOf: redactions.portOf,
+            addressOf: redactions.addressOf,
             // One the ledger holds already was read there, by a reconciliation that applies it again.
             kept: !record || redactions.ledgered,
             rewrites: redactions.rewrites,

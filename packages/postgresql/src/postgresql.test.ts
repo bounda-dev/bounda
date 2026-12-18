@@ -1485,7 +1485,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
         "CREATE INDEX persons_idle_idx ON public.persons USING btree (last_active_at, person) WHERE ((last_active_at IS NOT NULL) AND (forgotten_at IS NULL) AND (restricted_since IS NULL))",
         'CREATE INDEX persons_person_bytes_idx ON public.persons USING btree (person COLLATE "C")',
         "CREATE UNIQUE INDEX persons_pkey ON public.persons USING btree (person)",
-        "CREATE UNIQUE INDEX recipients_pkey ON public.recipients USING btree (port)",
+        "CREATE UNIQUE INDEX recipients_pkey ON public.recipients USING btree (port, implementation)",
         "CREATE UNIQUE INDEX restricted_persons_pkey ON public.restricted_persons USING btree (person, source, category)",
         "CREATE UNIQUE INDEX restricted_positions_pkey ON public.restricted_positions USING btree (person)",
         "CREATE UNIQUE INDEX restrictions_pkey ON public.restrictions USING btree (person, ground, category, by)",

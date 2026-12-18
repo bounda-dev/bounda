@@ -18,6 +18,7 @@ import {
   PROCESSING_RESTRICTION_LIFTED_EVENT,
 } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { CurrentAddressFunction } from "../recipients/build.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { called } from "../test-support.ts";
 import { buildPersonalCategories } from "./categories.ts";
@@ -108,7 +109,7 @@ const RULES: ReconciliationRules = {
   } as unknown as AggregatesRuntime,
   processes: { byName: {} },
   batchSize: 100,
-  portOf: (port) => port,
+  addressOf: (address) => address,
 };
 
 const prune = (
@@ -1393,10 +1394,9 @@ describe("entries no app of the tenant applies", () => {
   it("lists no disclosure made by a port since renamed that the database holds under either key", async () => {
     const disclosed = entry("1", 5, { disclosure: DISCLOSURE, committed: false });
     const ledger = await landedLedgerWith([disclosed]);
-    const renamed = {
-      ...RULES,
-      portOf: (port: string) => (port === "mailer" ? "newsletter" : port),
-    };
+    const addressOf: CurrentAddressFunction = (address) =>
+      address.port === "mailer" ? { ...address, port: "newsletter" } : address;
+    const renamed = { ...RULES, addressOf };
     const under = (port: string) =>
       database({
         disclosures: [{ ...{ person: "p-1", ...DISCLOSURE, port }, firstAt: at(5), lastAt: at(5) }],

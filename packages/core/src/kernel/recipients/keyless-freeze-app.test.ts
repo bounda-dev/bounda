@@ -106,10 +106,13 @@ const heldBy = async (adapter: Adapter) => {
   const storage = await adapter.createStorage();
   try {
     return {
-      declared: (await storage.recipients.declared()).map(({ port, categories }) => ({
-        port,
-        categories: [...categories].sort(),
-      })),
+      declared: (await storage.recipients.declared()).map(
+        ({ port, implementation, categories }) => ({
+          port,
+          implementation,
+          categories: [...categories].sort(),
+        }),
+      ),
       recorded: [...(await storage.personalKeys.recordedCategories())].sort(),
     };
   } finally {
@@ -131,7 +134,7 @@ describe("a start on a frozen tenant with no tenant key store", () => {
     const adapter = await frozenAfterV1();
     const before = await heldBy(adapter);
     expect(before).toEqual({
-      declared: [{ port: "customer.mailer", categories: ["contact"] }],
+      declared: [{ port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] }],
       recorded: ["contact"],
     });
     const v2: Code = {
@@ -141,7 +144,7 @@ describe("a start on a frozen tenant with no tenant key store", () => {
     const refused = await startOn(adapter, v2).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(ConfigurationError);
     expect((refused as Error).message).toBe(
-      "Tenant default is frozen, and this start declares recipients its database does not hold yet (ports customer.crm, customer.mailer; categories invoices): with no runtime.personalData.tenantKeys, the declaration has nowhere every instance reads to wait for the thaw. Start this code once the tenant is unfrozen, or set runtime.personalData.keyWrapper and runtime.personalData.tenantKeys",
+      "Tenant default is frozen, and this start declares recipients its database does not hold yet (customer.crm.brevo, customer.mailer.mailchimp; categories invoices): with no runtime.personalData.tenantKeys, the declaration has nowhere every instance reads to wait for the thaw. Start this code once the tenant is unfrozen, or set runtime.personalData.keyWrapper and runtime.personalData.tenantKeys",
     );
     expect(await heldBy(adapter)).toEqual(before);
     // The code whose declaration the database holds starts, and a deploy that drops the category
@@ -156,8 +159,12 @@ describe("a start on a frozen tenant with no tenant key store", () => {
     await thawed.stop();
     expect(await heldBy(adapter)).toEqual({
       declared: [
-        { port: "customer.crm", categories: ["contact"] },
-        { port: "customer.mailer", categories: ["contact", "invoices"] },
+        { port: "customer.crm", implementation: "brevo", categories: ["contact"] },
+        {
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          categories: ["contact", "invoices"],
+        },
       ],
       recorded: ["contact", "invoices"],
     });
@@ -174,7 +181,7 @@ describe("a start on a frozen tenant with no tenant key store", () => {
       recipients: { newsletter: { ...MAILER, formerly: ["customer.mailer"] } },
     };
     await expect(startOn(adapter, renamed)).rejects.toThrow(
-      "this start declares recipients its database does not hold yet (ports customer.mailer, customer.newsletter)",
+      "this start declares recipients its database does not hold yet (customer.mailer.mailchimp, customer.newsletter.mailchimp)",
     );
     const thaw = await startOn(adapter, V1);
     await thaw.unfreezeTenant("default");
@@ -185,7 +192,7 @@ describe("a start on a frozen tenant with no tenant key store", () => {
     const frozen = await startOn(adapter, renamed);
     await frozen.stop();
     expect((await heldBy(adapter)).declared).toEqual([
-      { port: "customer.newsletter", categories: ["contact"] },
+      { port: "customer.newsletter", implementation: "mailchimp", categories: ["contact"] },
     ]);
   });
 });

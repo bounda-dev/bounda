@@ -291,4 +291,114 @@ describe("createPorts", () => {
       'Read model "orderSummary", port "rates": choose an implementation with ports.orderSummary.rates.',
     );
   });
+
+  describe("implementation", () => {
+    const address = (implementation: string, port = "customer.mailer") => ({
+      port,
+      implementation,
+    });
+
+    // A mailer sent through one provider, the other built by a `create` that counts its calls.
+    const mailers = (
+      other: () => unknown,
+      closed: string[] = [],
+    ): Parameters<typeof registryOf>[0] => ({
+      customer: aggregate({
+        mailer: {
+          brevo: closing("brevo", closed).live,
+          mailchimp: { create: async () => other() },
+          memory: { default: "in memory" },
+        },
+      }),
+    });
+
+    it("is the one built already for the one chosen, and one built once, when first asked for, for another", async () => {
+      const other = vi.fn(() => ({ name: "mailchimp" }));
+      const ports = await build(registryOf(mailers(other)), { customer: { mailer: "brevo" } });
+      expect(await ports.implementation(address("brevo"))).toBe(ports.byAggregate.customer?.mailer);
+      expect(await ports.implementation(address("memory"))).toBe("in memory");
+      expect(other).not.toHaveBeenCalled();
+      const [first, second] = await Promise.all([
+        ports.implementation(address("mailchimp")),
+        ports.implementation(address("mailchimp")),
+      ]);
+      expect(first).toEqual({ name: "mailchimp" });
+      expect(second).toBe(first);
+      expect(other).toHaveBeenCalledTimes(1);
+    });
+
+    it("builds again what failed to be built, when asked again", async () => {
+      let down = true;
+      const other = vi.fn(() => {
+        if (down) throw new Error("no credentials");
+        return "mailchimp";
+      });
+      const ports = await build(registryOf(mailers(other)), { customer: { mailer: "brevo" } });
+      await expect(ports.implementation(address("mailchimp"))).rejects.toThrow("no credentials");
+      down = false;
+      expect(await ports.implementation(address("mailchimp"))).toBe("mailchimp");
+      expect(await ports.implementation(address("mailchimp"))).toBe("mailchimp");
+      expect(other).toHaveBeenCalledTimes(2);
+    });
+
+    it("closes what was built so with the rest, once, and at once what is built after", async () => {
+      const closed: string[] = [];
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let slow = false;
+      const registry = registryOf({
+        customer: aggregate({
+          mailer: {
+            ...{ brevo: closing("brevo", closed).live },
+            mailchimp: closing("mailchimp", closed).live,
+            sendgrid: {
+              create: async () => {
+                slow = true;
+                await gate;
+                return closing("sendgrid", closed).live.create();
+              },
+            },
+          },
+        }),
+      });
+      const ports = await build(registry, { customer: { mailer: "brevo" } });
+      await ports.implementation(address("mailchimp"));
+      const late = ports.implementation(address("sendgrid"));
+      await vi.waitFor(() => expect(slow).toBe(true));
+      await ports.dispose();
+      expect(closed).toEqual(["mailchimp", "brevo"]);
+      release();
+      await late;
+      expect(closed).toEqual(["mailchimp", "brevo", "sendgrid"]);
+      await ports.dispose();
+      expect(closed).toHaveLength(3);
+    });
+
+    it("builds a read model's, and refuses one the port does not have", async () => {
+      const ports = await createPorts({
+        registry: {
+          aggregates: {},
+          readModels: {
+            customers: {
+              ports: { ads: { google: { default: "google" }, meta: { default: "meta" } } },
+            },
+          },
+        } as unknown as Registry,
+        config: { customers: { ads: "google" } },
+        env: {},
+        tenant: DEFAULT_TENANT,
+        logger: silentLogger,
+        clock,
+      });
+      expect(await ports.implementation(address("google", "customers.ads"))).toBe("google");
+      expect(await ports.implementation(address("meta", "customers.ads"))).toBe("meta");
+      for (const port of ["customers.ads", "customers.gone", "order.ads"]) {
+        await expect(ports.implementation(address("tiktok", port))).rejects.toThrow(
+          new ConfigurationError(`Port ${port} has no implementation "tiktok"`),
+        );
+      }
+    });
+  });
 });

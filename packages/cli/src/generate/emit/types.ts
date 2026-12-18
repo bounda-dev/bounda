@@ -303,8 +303,8 @@ const emitPortsConfig = (model: ProjectModel): string => {
 
 /**
  * Everything is optional, since a test only passes the ports it exercises, and each port takes a
- * double of its interface as well as an implementation name, and one that sends personal data a
- * double standing in for an implementation.
+ * double of its interface as well as an implementation name, and one that sends personal data
+ * doubles standing in for its implementations.
  */
 const emitTestPorts = (model: ProjectModel): string => {
   const owners = portsOwners(model);
@@ -320,7 +320,7 @@ const emitTestPorts = (model: ProjectModel): string => {
           port.implementations.map((implementation) => implementation.name),
         );
         const type = `${portsTypeName(owner.name)}["${port.key}"]`;
-        return `    readonly ${port.key}?: ${names} | ${type}${port.sends ? ` | core.StandIn<${names}, ${type}>` : ""};`;
+        return `    readonly ${port.key}?: ${names} | ${type}${port.sends ? ` | core.StandIns<${names}, ${type}>` : ""};`;
       }),
       "  };",
     ]),

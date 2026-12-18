@@ -70,7 +70,7 @@ export type TestPorts = {
     readonly auditLog?: "memory" | OrderPorts["auditLog"];
     readonly contacts?: "memory" | OrderPorts["contacts"];
     readonly inventory?: "fake" | "http" | "memory" | OrderPorts["inventory"];
-    readonly mailer?: "memory" | "postmark" | OrderPorts["mailer"] | core.StandIn<"memory" | "postmark", OrderPorts["mailer"]>;
+    readonly mailer?: "memory" | "postmark" | OrderPorts["mailer"] | core.StandIns<"memory" | "postmark", OrderPorts["mailer"]>;
     readonly reminders?: "fake" | OrderPorts["reminders"];
   };
   readonly orderSummary?: {

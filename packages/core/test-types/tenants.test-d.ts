@@ -83,6 +83,7 @@ import type {
   ListTenantKeysArgs,
   OpenEncryptedFileArgs,
   PendingRecipientDeclaration,
+  RecipientRename,
   RetiredFileKey,
   RetiredTenantKey,
   StoredFileKey,
@@ -202,7 +203,11 @@ describe("the tenant's client calls", () => {
     >().toEqualTypeOf<{
       readonly persons: number;
       readonly restricted: number;
-      readonly recipients: readonly { readonly port: string; readonly persons: number }[];
+      readonly recipients: readonly {
+        readonly port: string;
+        readonly implementation: string;
+        readonly persons: number;
+      }[];
     }>();
     expectTypeOf<PersonalDataChangesPreview["behind"]>().toEqualTypeOf<number>();
     expectTypeOf<PersonalDataChange>().toEqualTypeOf<{
@@ -442,10 +447,18 @@ describe("the tenant key store", () => {
     expectTypeOf<TenantKeyStore["storeId"]>().toEqualTypeOf<unknown>();
     expectTypeOf<PendingRecipientDeclaration>().toEqualTypeOf<{
       readonly id: string;
-      readonly renames: readonly { readonly from: string; readonly to: string }[];
-      readonly ports: readonly { readonly port: string; readonly categories: readonly string[] }[];
+      readonly renames: readonly RecipientRename[];
+      readonly ports: readonly {
+        readonly port: string;
+        readonly implementation: string | null;
+        readonly categories: readonly string[];
+      }[];
       readonly position: number;
       readonly at: string;
+    }>();
+    expectTypeOf<RecipientRename>().toEqualTypeOf<{
+      readonly from: { readonly port: string; readonly implementation?: string };
+      readonly to: { readonly port: string; readonly implementation?: string };
     }>();
     expectTypeOf<StoredFileKey>().toEqualTypeOf<{
       readonly database: string;

@@ -1927,10 +1927,10 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
     program
       .command("recipients")
       .description(
-        "print every port that sends personal data, who receives it, how many persons were disclosed through it and its failed notices; with a person, print as JSON the recipients of their data, recorded in the access log",
+        "print every implementation of the ports that send personal data, who receives it, how many persons were disclosed through it and its failed notices; with a person, print as JSON the recipients of their data, recorded in the access log",
       )
       .argument("[person]", "the id of the person whose recipients to print")
-      .option("--json", "print every port as JSON", false),
+      .option("--json", "print every implementation as JSON", false),
   ).action(async (personId: string | undefined, options: RecipientsOptions) => {
     exitCode = await runRecipients(personId, options, cwd, stdout, stderr);
   });

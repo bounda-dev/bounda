@@ -1590,7 +1590,7 @@ describe("a redaction of events whose targets name other schema versions than th
         context: { correlationId: "c", causationId: "c", depth: 0 } as never,
         strict: false,
         kept: true,
-        portOf: (port) => port,
+        addressOf: (address) => address,
         rewrites: async () => true,
       }),
     );
@@ -1641,7 +1641,7 @@ describe("a redaction of events whose targets name other schema versions than th
         context: { correlationId: "c", causationId: "c", depth: 0 } as never,
         strict: false,
         kept: true,
-        portOf: (port) => port,
+        addressOf: (address) => address,
         rewrites: async () => true,
       }),
     );
@@ -1676,7 +1676,7 @@ describe("a redaction of events whose targets name other schema versions than th
         context: { correlationId: "c", causationId: "c", depth: 0 } as never,
         strict: false,
         kept: true,
-        portOf: (port) => port,
+        addressOf: (address) => address,
         rewrites: async () => true,
       }),
     );
@@ -1715,7 +1715,7 @@ describe("a redaction of events whose targets name other schema versions than th
           context: { correlationId: "c", causationId: "c", depth: 0 } as never,
           strict: false,
           kept: true,
-          portOf: (port) => port,
+          addressOf: (address) => address,
           rewrites: async () => false,
         }),
       );
@@ -1767,7 +1767,7 @@ describe("a redaction of events whose targets name other schema versions than th
             context: { correlationId: "c", causationId: "c", depth: 0 } as never,
             strict: false,
             kept: true,
-            portOf: (port) => port,
+            addressOf: (address) => address,
             rewrites: async () => true,
           }),
         );
@@ -1819,7 +1819,7 @@ describe("a redaction of events whose targets name other schema versions than th
             context: { correlationId: "c", causationId: "c", depth: 0 } as never,
             strict: false,
             kept: true,
-            portOf: (port) => port,
+            addressOf: (address) => address,
             rewrites: async () => true,
           }),
         );
@@ -1856,7 +1856,7 @@ describe("a redaction of events whose targets name other schema versions than th
             context: { correlationId: "c", causationId: "c", depth: 0 } as never,
             strict: false,
             kept: true,
-            portOf: (port) => port,
+            addressOf: (address) => address,
             rewrites: async () => true,
           }),
         );
@@ -1904,7 +1904,7 @@ describe("a redaction of events whose targets name other schema versions than th
             context: { correlationId: "c", causationId: "c", depth: 0 } as never,
             strict: false,
             kept,
-            portOf: (port) => port,
+            addressOf: (address) => address,
             rewrites: async () => false,
           }),
         )
@@ -1988,7 +1988,7 @@ describe("a redaction of events whose targets name other schema versions than th
           context: { correlationId: "c", causationId: "c", depth: 0 } as never,
           strict: false,
           kept: true,
-          portOf: (port) => port,
+          addressOf: (address) => address,
           rewrites: async () => true,
         }),
       );
@@ -2122,7 +2122,7 @@ describe("a redaction of events whose targets name other schema versions than th
           context: { correlationId: "c", causationId: "c", depth: 0 } as never,
           strict: false,
           kept: true,
-          portOf: (port) => port,
+          addressOf: (address) => address,
           rewrites: async () => true,
         }),
       );
@@ -2156,7 +2156,7 @@ describe("a redaction of events whose targets name other schema versions than th
         context: { correlationId: "c", causationId: "c", depth: 0 } as never,
         strict: false,
         kept: true,
-        portOf: (port) => port,
+        addressOf: (address) => address,
         rewrites: async () => true,
       }),
     );

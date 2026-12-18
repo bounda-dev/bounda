@@ -217,6 +217,10 @@ moment than the other.
   category of a person to a [recipient](/guides/personal-data/#recipients), under each
   implementation, identity and transfer, the ledger holds, unless
   a forgetting of that category came after it: a later forgetting tells that recipient.
+- **Who is presumed to hold data no disclosure recorded is lost with a copy taken before the port was
+  declared.** The first start on it presumes the implementation chosen then, not the one the port was
+  first declared with: [start once with that one chosen](/guides/personal-data/#disclosures-and-restores)
+  if the configuration has changed since.
 - **Whoever was forgotten before the copy stays forgotten,** once: the copy holds their forgetting.
   Someone who registered after the copy is gone with it, and their entry in the ledger finds no
   key to remove.

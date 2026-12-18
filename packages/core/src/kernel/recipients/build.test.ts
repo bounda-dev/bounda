@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import type { RecipientAddress } from "../../adapter/storage/recipient-store.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { RecipientDeclaration } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildPersonalCategories } from "../personal-data/categories.ts";
-import { buildRecipients } from "./build.ts";
+import { buildRecipients, currentAddress, declaredPorts, recipientRenames } from "./build.ts";
 
 const categories = buildPersonalCategories({
   module: {
@@ -85,8 +86,8 @@ const registryWith = (
   }) as unknown as Registry;
 
 const CREATED = {
-  byAggregate: { customer: { mailer: "mailer port", crm: "crm port" } },
-  byReadModel: { customers: { audience: "audience port" } },
+  implementation: async ({ port, implementation }: RecipientAddress) =>
+    `${implementation} of ${port}`,
   chosen: {
     "customer.mailer": "mailchimp",
     "customer.crm": "memory",
@@ -121,7 +122,7 @@ describe("buildRecipients", () => {
     sendsPersonalData: { categories: ["contact"], formerly: ["customer.newsletter"] },
   };
 
-  it("holds each port that sends personal data by its key, by owner and by former key, with the recipient of the implementation chosen, its name trimmed", () => {
+  it("holds each port that sends personal data by its key, by owner and by former key, with the recipient of the implementation chosen, its name trimmed", async () => {
     const recipients = built({ mailer: RENAMED });
     const mailer = recipients.byPort["customer.mailer"];
     expect(mailer).toMatchObject({
@@ -140,16 +141,17 @@ describe("buildRecipients", () => {
           partialAdequacy: null,
         },
       },
-      implementations: new Set(["mailchimp", "memory"]),
       categories: ["contact"],
       formerly: ["customer.newsletter"],
     });
-    expect(mailer?.implementation()).toBe("mailer port");
+    expect(mailer?.chosen).toBe("mailchimp");
+    expect([...(mailer?.implementations.keys() ?? [])]).toEqual(["mailchimp", "memory"]);
+    expect(mailer?.implementations.get("memory")).toBeNull();
+    expect(await mailer?.implementation("memory")).toBe("memory of customer.mailer");
     expect(recipients.byPort["customers.audience"]).toMatchObject({
       recipient: { implementation: "ads", name: "Audience", transfer: null },
       formerly: [],
     });
-    expect(recipients.byPort["customers.audience"]?.implementation()).toBe("audience port");
     expect(recipients.byPort["customer.newsletter"]).toBe(mailer);
     expect(recipients.byOwner.customer?.mailer).toBe(mailer);
     expect(recipients.all.map(({ port }) => port)).toEqual([
@@ -185,9 +187,9 @@ describe("buildRecipients", () => {
     for (const chosen of ["memory", undefined]) {
       const { byPort } = built({ mailer: CONTACT }, undefined, { "customer.mailer": chosen });
       expect(byPort["customer.mailer"]).toMatchObject({
+        chosen: chosen ?? null,
         recipient: null,
         categories: ["contact"],
-        implementations: new Set(["mailchimp", "memory"]),
       });
     }
   });
@@ -204,18 +206,14 @@ describe("buildRecipients", () => {
     }
   });
 
-  it("refuses a field a recipient does not have, and says which are the port's", () => {
+  it("refuses a field a recipient does not have, and says the categories are the port's", () => {
     refusedThrough(
       through({ name: "Brevo", kind: "processor", country: "FR", categories: ["contact"] }),
       "recipient.categories is the port's: say it in its sendsPersonalData, and remove it here",
     );
     refusedThrough(
-      through({ name: "Brevo", kind: "processor", country: "FR", formerly: ["customer.crm"] }),
-      "recipient.formerly is the port's: say it in its sendsPersonalData, and remove it here",
-    );
-    refusedThrough(
       through({ name: "Brevo", kind: "processor", country: "FR", city: "Paris" }),
-      'recipient has no field "city": it takes "name", "kind", "country", "safeguard", "adequacyScope"',
+      'recipient has no field "city": it takes "name", "kind", "country", "safeguard", "adequacyScope", "formerly"',
     );
   });
 
@@ -290,6 +288,68 @@ describe("buildRecipients", () => {
     );
   });
 
+  it("holds what each former name of an implementation is now, and where an address is after the port's renames and its own", () => {
+    const recipients = built(
+      { mailer: RENAMED },
+      {
+        mailer: {
+          "mailchimp-us": through({ ...MAILCHIMP, formerly: ["mailchimp", "mandrill"] }),
+          memory: through(null),
+        },
+      },
+      { "customer.mailer": "mailchimp-us" },
+    );
+    const addressOf = currentAddress(recipients);
+    const now = { port: "customer.mailer", implementation: "mailchimp-us" };
+    for (const port of ["customer.mailer", "customer.newsletter"]) {
+      for (const implementation of ["mailchimp", "mandrill", "mailchimp-us"]) {
+        expect(addressOf({ port, implementation })).toEqual(now);
+      }
+      expect(addressOf({ port, implementation: "brevo" })).toEqual({
+        port: "customer.mailer",
+        implementation: "brevo",
+      });
+    }
+    const unknown = { port: "order.mailer", implementation: "mailchimp" };
+    expect(addressOf(unknown)).toBe(unknown);
+    expect(recipientRenames(recipients)).toEqual([
+      { from: { port: "customer.newsletter" }, to: { port: "customer.mailer" } },
+      { from: { port: "customer.mailer", implementation: "mailchimp" }, to: now },
+      { from: { port: "customer.mailer", implementation: "mandrill" }, to: now },
+    ]);
+    expect(declaredPorts(recipients)).toEqual([
+      { ...now, categories: ["contact"] },
+      { port: "customers.audience", implementation: "ads", categories: ["contact"] },
+    ]);
+  });
+
+  it("declares a port with no implementation when nothing leaves the app through the one chosen", () => {
+    expect(
+      declaredPorts(built({ mailer: CONTACT }, undefined, { "customer.mailer": "memory" })),
+    ).toContainEqual({ port: "customer.mailer", implementation: null, categories: ["contact"] });
+  });
+
+  it("refuses former names of an implementation that are no list of file names, one the port has, or one that two name", () => {
+    for (const formerly of [[7], ["mailchimp", "Mail_Chimp"], ["customer.mailer"], "mandrill"]) {
+      refusedThrough(
+        through({ ...MAILCHIMP, formerly }),
+        'recipient.formerly must list file names such as "mailchimp", the implementation\'s before a rename',
+      );
+    }
+    for (const former of ["mailchimp", "brevo"]) {
+      refusedThrough(
+        through({ ...MAILCHIMP, formerly: [former] }),
+        `recipient.formerly names ${former}, which is an implementation of the port`,
+      );
+    }
+    const former = through({ ...MAILCHIMP, formerly: ["mandrill"] });
+    refused(
+      { mailer: CONTACT },
+      'Port customer.mailer, implementation "mailchimp": recipient.formerly names mandrill, which is formerly brevo too',
+      { mailer: { brevo: former, mailchimp: former } },
+    );
+  });
+
   it("refuses a port that sends personal data and the owner does not have, with or without any port", () => {
     refused(
       { ghost: CONTACT },
@@ -310,7 +370,7 @@ describe("buildRecipients", () => {
           readModels: {},
         } as unknown as Registry,
         categories,
-        ports: { byAggregate: {}, byReadModel: {}, chosen: {} },
+        ports: { chosen: {}, implementation: async () => undefined },
       }),
     ).toThrow("Port customer.ghost: it sends personal data and has no implementation");
   });

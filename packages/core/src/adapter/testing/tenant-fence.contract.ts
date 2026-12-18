@@ -133,7 +133,12 @@ const writesOf = (storage: Storage): readonly (readonly [string, () => Promise<u
   ["recipients.disclose", () => storage.recipients.disclose([disclosure], AT)],
   [
     "recipients.declare",
-    () => storage.recipients.declare([{ port: "customer.crm", categories: ["contact"] }], 1, AT),
+    () =>
+      storage.recipients.declare(
+        [{ port: "customer.crm", implementation: "mailchimp", categories: ["contact"] }],
+        1,
+        AT,
+      ),
   ],
   [
     "snapshotStore.put",

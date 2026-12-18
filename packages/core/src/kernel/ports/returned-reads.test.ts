@@ -730,7 +730,7 @@ describe("a recipient's handler", () => {
     await app.forget("bea");
     await app.runUntilIdle();
     const letters = await storage.deadLetterStore.list({});
-    const told = letters.find(({ handler }) => handler === "member.notifier");
+    const told = letters.find(({ handler }) => handler === "member.notifier.postmark");
     expect(told).toMatchObject({ readPersons: ["zoe"] });
     expect(JSON.stringify(told)).not.toContain("Zoe Ruiz");
     await app.stop();

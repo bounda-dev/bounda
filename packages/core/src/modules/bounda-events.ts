@@ -109,9 +109,9 @@ export interface PersonalDataForgottenPayload {
   readonly cancelledCommands: readonly CancelledCommand[];
   readonly removedDeadLetters: readonly RemovedDeadLetter[];
   /**
-   * The recipients to tell of it (article 19): every port whose recipient was disclosed data of
-   * the person, or may have been, in a category the change touches, as the store recorded it when
-   * the event committed; absent when there is none to tell.
+   * The recipients to tell of it (article 19): that of every implementation data of the person went
+   * through, or may have, in a category the change touches, as the store recorded it when the event
+   * committed; absent when there is none to tell.
    */
   readonly recipients?: readonly NotifiedRecipient[];
 }
@@ -176,9 +176,9 @@ export interface ProcessingRestrictedPayload {
    */
   readonly restrictions: readonly ProcessingRestriction[];
   /**
-   * The recipients to tell of it (article 19): every port whose recipient was disclosed data of
-   * the person, or may have been, in a category the change touches, as the store recorded it when
-   * the event committed; absent when there is none to tell.
+   * The recipients to tell of it (article 19): that of every implementation data of the person went
+   * through, or may have, in a category the change touches, as the store recorded it when the event
+   * committed; absent when there is none to tell.
    */
   readonly recipients?: readonly NotifiedRecipient[];
 }
@@ -214,9 +214,9 @@ export interface ProcessingRestrictionLiftAnnouncedPayload {
    */
   readonly replaces: readonly string[];
   /**
-   * The recipients to tell of it (article 19): every port whose recipient was disclosed data of
-   * the person, or may have been, in a category the change touches, as the store recorded it when
-   * the event committed; absent when there is none to tell.
+   * The recipients to tell of it (article 19): that of every implementation data of the person went
+   * through, or may have, in a category the change touches, as the store recorded it when the event
+   * committed; absent when there is none to tell.
    */
   readonly recipients?: readonly NotifiedRecipient[];
 }
@@ -245,9 +245,9 @@ export interface ProcessingRestrictionLiftedPayload {
    */
   readonly restrictions: readonly ProcessingRestriction[];
   /**
-   * The recipients to tell of it (article 19): every port whose recipient was disclosed data of
-   * the person, or may have been, in a category the change touches, as the store recorded it when
-   * the event committed; absent when there is none to tell.
+   * The recipients to tell of it (article 19): that of every implementation data of the person went
+   * through, or may have, in a category the change touches, as the store recorded it when the event
+   * committed; absent when there is none to tell.
    */
   readonly recipients?: readonly NotifiedRecipient[];
 }
@@ -333,9 +333,9 @@ export interface PersonalDataRedactedPayload {
    */
   readonly removedDeadLetters: readonly RemovedDeadLetter[];
   /**
-   * The recipients to tell of it (article 19): every port whose recipient was disclosed data of
-   * the person, or may have been, in a category the change touches, as the store recorded it when
-   * the event committed; absent when there is none to tell.
+   * The recipients to tell of it (article 19): that of every implementation data of the person went
+   * through, or may have, in a category the change touches, as the store recorded it when the event
+   * committed; absent when there is none to tell.
    */
   readonly recipients?: readonly NotifiedRecipient[];
 }
@@ -361,9 +361,9 @@ export interface TenantForgottenPayload {
    */
   readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
   /**
-   * The recipients to tell of it (article 19): every port whose recipient was disclosed data of
-   * any of the tenant's persons, or may have been, as the store recorded it when the event
-   * committed; absent when there is none to tell.
+   * The recipients to tell of it (article 19): that of every implementation data of any of the
+   * tenant's persons went through, or may have, as the store recorded it when the event committed;
+   * absent when there is none to tell.
    */
   readonly recipients?: readonly NotifiedRecipient[];
 }

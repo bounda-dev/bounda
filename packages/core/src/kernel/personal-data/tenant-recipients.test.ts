@@ -242,7 +242,8 @@ const counted = (overrides: Partial<ForgottenRecipient> = {}): ForgottenRecipien
 
 const mailer = {
   port: "customer.mailer",
-  implementations: new Set(["postmark"]),
+  implementations: new Map([["postmark", null]]),
+  formerImplementations: new Map([["mailchimp", "postmark"]]),
 } as unknown as RecipientRuntime;
 
 const forgottenOf = (
@@ -303,12 +304,12 @@ describe("forgottenRecipients", () => {
     ]);
   });
 
-  it("sums under the port a former key names now, and tells one no longer declared", () => {
+  it("sums under the port and the implementation former names are now, and tells one no longer declared", () => {
     expect(
       forgottenOf(
         [
           counted(),
-          counted({ port: "customer.newsletter", persons: 2 }),
+          counted({ port: "customer.newsletter", implementation: "mailchimp", persons: 2 }),
           counted({ port: "customer.gone" }),
         ],
         { "customer.mailer": mailer, "customer.newsletter": mailer },

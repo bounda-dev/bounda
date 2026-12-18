@@ -56,6 +56,7 @@ import type { DelayedPolicies } from "../policy/delayed.ts";
 import { PROCESS_DEADLINE_COMMAND, type ProcessDeadlinePayload } from "../process/deadlines.ts";
 import type { ProcessDeadlines } from "../process/deliver-deadline.ts";
 import { PROCESSES_SUBSCRIBER } from "../process/runner.ts";
+import type { CurrentAddressFunction } from "../recipients/build.ts";
 import type { RecipientCatchUp } from "../recipients/notices.ts";
 import { createMutex } from "../shared/mutex.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
@@ -151,7 +152,7 @@ export interface CreateScheduledCommandWorkerArgs {
   // The app's categories: a change the lift commits first that names another waits for newer code.
   readonly categories: CategoryNames;
   // The key a port goes by now, of any it had: the recipients a lift tells are addressed by it.
-  readonly portOf: (port: string) => string;
+  readonly addressOf: CurrentAddressFunction;
   /**
    * Where the lift of an announced restriction is recorded once it committed.
    */
@@ -288,7 +289,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
   reconciliation,
   intentions,
   categories,
-  portOf,
+  addressOf,
   backfill,
   recipientCatchUp,
   redactionScrubs,
@@ -646,7 +647,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             concurrencyRetries: config.runtime.commands.concurrencyRetries,
             categories,
             intentions,
-            portOf,
+            addressOf,
             personId: entry.command.aggregateId,
             payload: entry.command.payload as LiftRestrictionPayload,
             context: entry.context,

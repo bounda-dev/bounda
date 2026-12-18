@@ -770,7 +770,7 @@ describe("redact, in detail", () => {
             context: { correlationId: "c", causationId: "c", depth: 0 } as never,
             strict: true,
             kept,
-            portOf: (port) => port,
+            addressOf: (address) => address,
             rewrites: async () => false,
           }),
         );

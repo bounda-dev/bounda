@@ -58,12 +58,16 @@ const forgotten = (port: string, category: string | null, persons: number): Forg
 const PENDING: PendingRecipientDeclaration = {
   id: "d-1",
   renames: [
-    { from: "customer.mailer", to: "customer.newsletter" },
-    { from: "customer.gone", to: "customer.newsletter" },
+    { from: { port: "customer.mailer" }, to: { port: "customer.newsletter" } },
+    { from: { port: "customer.gone" }, to: { port: "customer.newsletter" } },
   ],
   ports: [
-    { port: "customer.newsletter", categories: ["contact", "profile"] },
-    { port: "customer.crm", categories: ["contact"] },
+    {
+      port: "customer.newsletter",
+      implementation: "mailchimp",
+      categories: ["contact", "profile"],
+    },
+    { port: "customer.crm", implementation: "mailchimp", categories: ["contact"] },
   ],
   position: 9,
   at: "2026-03-02T00:00:00.000Z",
@@ -80,17 +84,17 @@ const stores = async (): Promise<readonly [RecipientStore, RecipientStore]> => {
   const pair = [createKeptRecipientStore().store, createKeptRecipientStore().store] as const;
   for (const store of pair) {
     await store.declare(
-      [{ port: "customer.mailer", categories: ["contact"] }],
+      [{ port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] }],
       3,
       "2026-03-01T00:00:00.000Z",
     );
     await store.declare(
-      [{ port: "customer.newsletter", categories: ["contact"] }],
+      [{ port: "customer.newsletter", implementation: "mailchimp", categories: ["contact"] }],
       5,
       "2026-03-01T00:00:00.000Z",
     );
-    await store.caughtUp("customer.mailer", 3);
-    await store.caughtUp("customer.newsletter", 5);
+    await store.caughtUp({ port: "customer.mailer", implementation: "mailchimp" }, 3);
+    await store.caughtUp({ port: "customer.newsletter", implementation: "mailchimp" }, 5);
     await store.disclose(
       [
         disclosure("p-1", "customer.mailer", "contact"),
@@ -147,10 +151,15 @@ const readAll = async (store: RecipientStore) => ({
   ),
   persons: await Promise.all(
     ["customer.newsletter", "customer.mailer", "customer.gone", "customer.crm"].map((port) =>
-      store.personsOf({ port, after: null, limit: 10 }),
+      store.personsOf({ port, implementation: "mailchimp", after: null, limit: 10 }),
     ),
   ),
-  paged: await store.personsOf({ port: "customer.newsletter", after: "p-1", limit: 1 }),
+  paged: await store.personsOf({
+    port: "customer.newsletter",
+    implementation: "mailchimp",
+    after: "p-1",
+    limit: 1,
+  }),
 });
 
 describe("writeDeclaration", () => {
@@ -172,27 +181,29 @@ describe("writeDeclaration", () => {
 describe("declarationChanges", () => {
   const heldIn = async (store: RecipientStore, recorded: readonly string[]) => ({
     declared: await store.declared(),
-    holding: [
-      ...(await store.summary()).map(({ port }) => port),
-      ...(await store.forgottenCounts()).map(({ port }) => port),
-    ],
+    holding: [...(await store.summary()), ...(await store.forgottenCounts())],
     recorded,
   });
 
   it("names every port whose declaration, disclosures or counts writing it changes, and every category it records, and nothing once it is written", async () => {
     const [store] = await stores();
     expect(declarationChanges(await heldIn(store, ["contact"]), PENDING)).toEqual({
-      ports: ["customer.crm", "customer.gone", "customer.mailer", "customer.newsletter"],
+      recipients: [
+        "customer.crm.mailchimp",
+        "customer.gone.mailchimp",
+        "customer.mailer.mailchimp",
+        "customer.newsletter.mailchimp",
+      ],
       categories: ["profile"],
     });
     await writeDeclaration(alone(store), PENDING);
     expect(declarationChanges(await heldIn(store, ["contact", "profile"]), PENDING)).toEqual({
-      ports: [],
+      recipients: [],
       categories: [],
     });
     // A category a written declaration names that the store did not record is recorded again.
     expect(declarationChanges(await heldIn(store, ["contact"]), PENDING)).toEqual({
-      ports: [],
+      recipients: [],
       categories: ["profile"],
     });
   });
@@ -203,13 +214,15 @@ describe("declarationChanges", () => {
     await writeDeclaration(alone(store), PENDING);
     const held = await heldIn(store, ["contact", "profile"]);
     expect(held.declared.map(({ port }) => port)).toContain("customer.mailer");
-    expect(declarationChanges(held, PENDING)).toEqual({ ports: [], categories: [] });
+    expect(declarationChanges(held, PENDING)).toEqual({ recipients: [], categories: [] });
     expect(
       declarationChanges(held, {
         ...PENDING,
-        ports: [{ port: "customer.newsletter", categories: ["contact"] }],
+        ports: [
+          { port: "customer.newsletter", implementation: "mailchimp", categories: ["contact"] },
+        ],
       }),
-    ).toEqual({ ports: [], categories: [] });
+    ).toEqual({ recipients: [], categories: [] });
   });
   it("names the port a rename joins another to when the join moves only how far it is presumed, or caught up", async () => {
     const joined = async (
@@ -218,25 +231,33 @@ describe("declarationChanges", () => {
     ) => {
       const { store } = createKeptRecipientStore();
       await store.declare(
-        [{ port: "customer.mailer", categories: ["contact"] }],
+        [{ port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] }],
         former.presumed,
         "t",
       );
-      await store.caughtUp("customer.mailer", former.caught);
+      await store.caughtUp({ port: "customer.mailer", implementation: "mailchimp" }, former.caught);
       await store.declare(
-        [{ port: "customer.newsletter", categories: ["contact"] }],
+        [{ port: "customer.newsletter", implementation: "mailchimp", categories: ["contact"] }],
         held.presumed,
         "t",
       );
-      await store.caughtUp("customer.newsletter", held.caught);
+      await store.caughtUp(
+        { port: "customer.newsletter", implementation: "mailchimp" },
+        held.caught,
+      );
       return declarationChanges(await heldIn(store, ["contact"]), {
-        renames: [{ from: "customer.mailer", to: "customer.newsletter" }],
-        ports: [{ port: "customer.newsletter", categories: ["contact"] }],
+        renames: [{ from: { port: "customer.mailer" }, to: { port: "customer.newsletter" } }],
+        ports: [
+          { port: "customer.newsletter", implementation: "mailchimp", categories: ["contact"] },
+        ],
         position: 9,
         at: "t",
       });
     };
-    const both = { ports: ["customer.mailer", "customer.newsletter"], categories: [] };
+    const both = {
+      recipients: ["customer.mailer.mailchimp", "customer.newsletter.mailchimp"],
+      categories: [],
+    };
     expect(await joined({ presumed: 7, caught: 7 }, { presumed: 5, caught: 9 })).toEqual(both);
     expect(await joined({ presumed: 3, caught: 9 }, { presumed: 5, caught: 5 })).toEqual(both);
   });
@@ -250,8 +271,12 @@ describe("refuseUnheldDeclaration", () => {
     const { store } = createKeptRecipientStore();
     await store.declare(
       [
-        { port: "customer.newsletter", categories: ["contact", "profile"] },
-        { port: "customer.crm", categories: ["contact"] },
+        {
+          port: "customer.newsletter",
+          implementation: "mailchimp",
+          categories: ["contact", "profile"],
+        },
+        { port: "customer.crm", implementation: "mailchimp", categories: ["contact"] },
       ],
       5,
       "t",
@@ -260,7 +285,7 @@ describe("refuseUnheldDeclaration", () => {
     await store.countForgotten([forgotten("customer.gone", null, 1)]);
     await expect(refused(store, ["contact", "profile"])).rejects.toEqual(
       new ConfigurationError(
-        "Tenant acme is frozen, and this start declares recipients its database does not hold yet (ports customer.gone, customer.mailer): with no runtime.personalData.tenantKeys, the declaration has nowhere every instance reads to wait for the thaw. Start this code once the tenant is unfrozen, or set runtime.personalData.keyWrapper and runtime.personalData.tenantKeys",
+        "Tenant acme is frozen, and this start declares recipients its database does not hold yet (customer.gone.mailchimp, customer.mailer.mailchimp): with no runtime.personalData.tenantKeys, the declaration has nowhere every instance reads to wait for the thaw. Start this code once the tenant is unfrozen, or set runtime.personalData.keyWrapper and runtime.personalData.tenantKeys",
       ),
     );
   });
@@ -268,14 +293,26 @@ describe("refuseUnheldDeclaration", () => {
   it("refuses categories the store has not recorded alone, naming them in order, and takes a declaration that changes nothing", async () => {
     const { store } = createKeptRecipientStore();
     await store.declare(
-      [{ port: "customer.newsletter", categories: ["profile", "contact"] }],
+      [
+        {
+          port: "customer.newsletter",
+          implementation: "mailchimp",
+          categories: ["profile", "contact"],
+        },
+      ],
       5,
       "t",
     );
     const pending = {
       ...PENDING,
       renames: [],
-      ports: [{ port: "customer.newsletter", categories: ["profile", "contact"] }],
+      ports: [
+        {
+          port: "customer.newsletter",
+          implementation: "mailchimp",
+          categories: ["profile", "contact"],
+        },
+      ],
     };
     await expect(refused(store, [], pending)).rejects.toThrow(
       "does not hold yet (categories contact, profile):",
@@ -315,10 +352,10 @@ describe("the recipients a pending declaration reads", () => {
     const [pending, written] = await stores();
     const LATER: PendingRecipientDeclaration = {
       id: "d-2",
-      renames: [{ from: "customer.newsletter", to: "customer.letters" }],
+      renames: [{ from: { port: "customer.newsletter" }, to: { port: "customer.letters" } }],
       ports: [
-        { port: "customer.letters", categories: ["contact"] },
-        { port: "customer.crm", categories: ["contact", "profile"] },
+        { port: "customer.letters", implementation: "mailchimp", categories: ["contact"] },
+        { port: "customer.crm", implementation: "mailchimp", categories: ["contact", "profile"] },
       ],
       position: 9,
       at: "2026-03-03T00:00:00.000Z",
@@ -330,10 +367,18 @@ describe("the recipients a pending declaration reads", () => {
     expect(
       await pendingRecipientsStore(pending, async () => [PENDING, LATER]).personsOf({
         port: "customer.letters",
+        implementation: "mailchimp",
         after: null,
         limit: 10,
       }),
-    ).toEqual(await written.personsOf({ port: "customer.letters", after: null, limit: 10 }));
+    ).toEqual(
+      await written.personsOf({
+        port: "customer.letters",
+        implementation: "mailchimp",
+        after: null,
+        limit: 10,
+      }),
+    );
     expect((await written.declared()).map(({ port, categories }) => [port, categories])).toEqual([
       ["customer.crm", ["contact", "profile"]],
       ["customer.letters", ["contact", "profile"]],
@@ -345,8 +390,12 @@ describe("the recipients a pending declaration reads", () => {
     for (const store of [pending, written]) {
       await store.declare(
         [
-          { port: "customer.mailer", categories: ["contact", "loyalty"] },
-          { port: "customer.crm", categories: ["contact", "history"] },
+          {
+            port: "customer.mailer",
+            implementation: "mailchimp",
+            categories: ["contact", "loyalty"],
+          },
+          { port: "customer.crm", implementation: "mailchimp", categories: ["contact", "history"] },
         ],
         3,
         "2026-03-01T00:00:00.000Z",
@@ -394,8 +443,8 @@ describe("the recipients a pending declaration reads", () => {
     for (const store of pair) {
       await store.declare(
         [
-          { port: "！", categories: ["！"] },
-          { port: "customer.x", categories: ["contact"] },
+          { port: "！", implementation: "mailchimp", categories: ["！"] },
+          { port: "customer.x", implementation: "mailchimp", categories: ["contact"] },
         ],
         1,
         "2026-03-01T00:00:00.000Z",
@@ -412,8 +461,8 @@ describe("the recipients a pending declaration reads", () => {
     const [pending, written] = pair;
     const declaration: PendingRecipientDeclaration = {
       id: "d-1",
-      renames: [{ from: "customer.x", to: "\u{1F600}" }],
-      ports: [{ port: "\u{1F600}", categories: ["contact"] }],
+      renames: [{ from: { port: "customer.x" }, to: { port: "\u{1F600}" } }],
+      ports: [{ port: "\u{1F600}", implementation: "mailchimp", categories: ["contact"] }],
       position: 1,
       at: "2026-03-02T00:00:00.000Z",
     };
@@ -421,15 +470,13 @@ describe("the recipients a pending declaration reads", () => {
     const read = pendingRecipientsStore(pending, async () => [declaration]);
     expect(await read.declared()).toEqual(await written.declared());
     expect(await read.disclosures("p-1")).toEqual(await written.disclosures("p-1"));
-    expect([...(await read.received())]).toEqual([...(await written.received())]);
+    expect(await read.received()).toEqual(await written.received());
     expect(await read.summary()).toEqual(await written.summary());
     expect((await written.declared()).map(({ port }) => port)).toEqual(["！", "\u{1F600}"]);
-    expect(await written.received()).toEqual(
-      new Map([
-        ["！", ["！"]],
-        ["\u{1F600}", ["！", "\u{1F600}"]],
-      ]),
-    );
+    expect(await written.received()).toEqual([
+      { port: "！", implementation: "mailchimp", categories: ["！"] },
+      { port: "\u{1F600}", implementation: "mailchimp", categories: ["！", "\u{1F600}"] },
+    ]);
   });
 
   it("list the persons of a port and of those renamed to it by code point, a page at a time", async () => {
@@ -447,6 +494,7 @@ describe("the recipients a pending declaration reads", () => {
     do {
       const page: readonly string[] = await pending.personsOf({
         port: "customer.newsletter",
+        implementation: "mailchimp",
         after,
         limit: 1,
       });
@@ -476,10 +524,10 @@ describe("the recipients a pending declaration reads", () => {
     };
     const summary = await pendingRecipientsStore(counting, async () => [PENDING]).summary();
     expect(summary).toEqual([
-      { port: "customer.crm", persons: 1 },
-      { port: "customer.mz", persons: 1 },
-      { port: "customer.newsletter", persons: 1_004 },
-      { port: "customer.zeta", persons: 1 },
+      { port: "customer.crm", implementation: "mailchimp", persons: 1 },
+      { port: "customer.mz", implementation: "mailchimp", persons: 1 },
+      { port: "customer.newsletter", implementation: "mailchimp", persons: 1_004 },
+      { port: "customer.zeta", implementation: "mailchimp", persons: 1 },
     ]);
     // Only the ports a rename merges are listed again.
     expect([...new Set(listed)].sort()).toEqual([
@@ -500,7 +548,7 @@ const declaration = (
 ): PendingRecipientDeclaration => ({
   id,
   renames: [],
-  ports: [{ port: "customer.crm", categories }],
+  ports: [{ port: "customer.crm", implementation: "mailchimp", categories }],
   position: 4,
   at,
 });
@@ -639,7 +687,10 @@ describe("writePendingRecipients", () => {
     const first = localPendingRecipients();
     await first.add(held[0] as PendingRecipientDeclaration);
     await writePendingRecipients({ storage, pending: first, clock, wait: false });
-    await storage.recipients.rename("customer.crm", "customer.kept");
+    await storage.recipients.rename({
+      from: { port: "customer.crm" },
+      to: { port: "customer.kept" },
+    });
     // The first written, then renamed: it declares the port no more.
     expect(
       await categoriesOf(

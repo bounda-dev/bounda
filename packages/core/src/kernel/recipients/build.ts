@@ -1,3 +1,8 @@
+import type {
+  RecipientAddress,
+  RecipientPort,
+  RecipientRename,
+} from "../../adapter/storage/recipient-store.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { formerlyOf } from "../../modules/lineage.ts";
 import type { PortModules } from "../../modules/port.ts";
@@ -15,7 +20,6 @@ import {
   type RecipientKind,
   type RecipientModule,
   type RecipientTransfer,
-  type SendsPersonalData,
   TRANSFER_SAFEGUARDS,
   type TransferSafeguard,
 } from "../../modules/recipient.ts";
@@ -49,22 +53,31 @@ export interface RecipientRuntime {
    */
   readonly name: string;
   /**
+   * The implementation it sends through now; `null` for a port a test gave a double of its own, or
+   * left out.
+   */
+  readonly chosen: string | null;
+  /**
    * Who receives what it sends now, through the implementation chosen: `null` when nothing leaves
    * the app through it.
    */
   readonly recipient: ImplementationRecipient | null;
   /**
-   * Every implementation the app has of it, chosen or not.
+   * Who receives what goes through each implementation the app has of it, chosen or not.
    */
-  readonly implementations: ReadonlySet<string>;
+  readonly implementations: ReadonlyMap<string, ImplementationRecipient | null>;
+  /**
+   * The implementation each earlier file name is now.
+   */
+  readonly formerImplementations: ReadonlyMap<string, string>;
   readonly categories: readonly string[];
   readonly formerly: readonly string[];
   readonly handlers: Readonly<Record<RecipientHandlerName, (args: never) => unknown>>;
   /**
-   * The port's implementation, read when a handler runs: a test app's port left out throws only
-   * then.
+   * The implementation of that name, built when a handler first needs it unless the app sends
+   * through it: a test app throws for one the test did not give.
    */
-  readonly implementation: () => unknown;
+  readonly implementation: (name: string) => Promise<unknown>;
 }
 
 export interface RecipientsRuntime {
@@ -79,21 +92,62 @@ export interface RecipientsRuntime {
   readonly byOwner: Readonly<Record<string, Readonly<Record<string, RecipientRuntime>>>>;
 }
 
-export interface CurrentPortFunction {
-  (recipients: RecipientsRuntime): (port: string) => string;
+export interface CurrentAddressFunction {
+  <Address extends RecipientAddress>(address: Address): Address;
 }
 
-// The key a port goes by now, of a key it had before a rename: the one it was given otherwise.
-export const currentPort: CurrentPortFunction = (recipients) => (port) =>
-  recipients.byPort[port]?.port ?? port;
+export interface CurrentAddressOfFunction {
+  (recipients: Pick<RecipientsRuntime, "byPort">): CurrentAddressFunction;
+}
+
+// Where what was sent through an address is now, once its port or its implementation was renamed:
+// the one it was given otherwise.
+export const currentAddress: CurrentAddressOfFunction = (recipients) => (address) => {
+  const recipient = recipients.byPort[address.port];
+  if (recipient === undefined) return address;
+  const { port, formerImplementations } = recipient;
+  const implementation =
+    formerImplementations.get(address.implementation) ?? address.implementation;
+  return { ...address, port, implementation };
+};
+
+export interface RecipientRenamesFunction {
+  (recipients: RecipientsRuntime): readonly RecipientRename[];
+}
+
+// The renames a start makes in its database: the ports' first, so an implementation's is of its
+// port's name now.
+export const recipientRenames: RecipientRenamesFunction = ({ all }) => [
+  ...all.flatMap(({ port, formerly }) =>
+    formerly.map((former) => ({ from: { port: former }, to: { port } })),
+  ),
+  ...all.flatMap(({ port, formerImplementations }) =>
+    [...formerImplementations].map(([former, implementation]) => ({
+      from: { port, implementation: former },
+      to: { port, implementation },
+    })),
+  ),
+];
 
 // The recipients of an app that declares none.
 export const NO_RECIPIENTS: RecipientsRuntime = { all: [], byPort: {}, byOwner: {} };
 
+export interface DeclaredPortsFunction {
+  (recipients: RecipientsRuntime): readonly RecipientPort[];
+}
+
+// What a start declares: each port with the implementation chosen, if anyone receives through it.
+export const declaredPorts: DeclaredPortsFunction = ({ all }) =>
+  all.map(({ port, recipient, categories }) => ({
+    port,
+    implementation: recipient?.implementation ?? null,
+    categories,
+  }));
+
 export interface BuildRecipientsArgs {
   readonly registry: Registry;
   readonly categories: PersonalCategories;
-  readonly ports: Pick<CreatedPorts, "byAggregate" | "byReadModel" | "chosen">;
+  readonly ports: Pick<CreatedPorts, "chosen" | "implementation">;
 }
 
 export interface BuildRecipientsFunction {
@@ -105,6 +159,7 @@ const EEA: ReadonlySet<string> = new Set(EEA_COUNTRIES);
 const ADEQUATE: ReadonlySet<string> = new Set(ADEQUATE_COUNTRIES);
 const PARTIAL: ReadonlyMap<unknown, PartialAdequacy> = new Map(Object.entries(PARTIAL_ADEQUACY));
 const PORT_KEY = /^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$/;
+const FILE_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -156,9 +211,6 @@ const RECIPIENT_FIELDS: Readonly<Record<keyof RecipientDeclaration, true>> = {
   country: true,
   safeguard: true,
   adequacyScope: true,
-};
-const PORT_FIELDS: Readonly<Record<keyof SendsPersonalData, true>> = {
-  categories: true,
   formerly: true,
 };
 
@@ -169,8 +221,8 @@ const checkFields = (
   for (const field of Object.keys(recipient)) {
     if (Object.hasOwn(RECIPIENT_FIELDS, field)) continue;
     fail(
-      Object.hasOwn(PORT_FIELDS, field)
-        ? `recipient.${field} is the port's: say it in its sendsPersonalData, and remove it here`
+      field === "categories"
+        ? "recipient.categories is the port's: say it in its sendsPersonalData, and remove it here"
         : `recipient has no field ${JSON.stringify(field)}: it takes ${listed(Object.keys(RECIPIENT_FIELDS))}`,
     );
   }
@@ -239,6 +291,37 @@ export const implementationRecipients: ImplementationRecipientsFunction = ({
     }),
   );
 
+// The implementation each earlier file name a `recipient.formerly` lists is now.
+const formerImplementationsOf = (
+  port: string,
+  implementations: PortModules[string],
+): ReadonlyMap<string, string> => {
+  const former = new Map<string, string>();
+  for (const [implementation, { recipient }] of Object.entries(implementations)) {
+    const named: unknown = isRecord(recipient) ? recipient.formerly : undefined;
+    if (named === undefined) continue;
+    const fail = (message: string): never => {
+      throw new ConfigurationError(`Port ${port}, implementation "${implementation}": ${message}`);
+    };
+    if (!Array.isArray(named) || named.some((name) => !FILE_NAME.test(String(name)))) {
+      return fail(
+        'recipient.formerly must list file names such as "mailchimp", the implementation\'s before a rename',
+      );
+    }
+    for (const name of named as readonly string[]) {
+      if (Object.hasOwn(implementations, name)) {
+        fail(`recipient.formerly names ${name}, which is an implementation of the port`);
+      }
+      const claimed = former.get(name);
+      if (claimed !== undefined) {
+        fail(`recipient.formerly names ${name}, which is formerly ${claimed} too`);
+      }
+      former.set(name, implementation);
+    }
+  }
+  return former;
+};
+
 const checked = (
   port: string,
   module: RecipientModule,
@@ -301,22 +384,19 @@ const checked = (
  * Checks every port of the registry that sends personal data, and who receives it through each
  * implementation, as `implementationRecipients` does. Throws `ConfigurationError` too for a port
  * that names categories the app lacks, lacks a handler or has no implementation; for a former key
- * that is a port now or that two ports claim; and for an implementation that names a recipient of a
- * port that sends nothing.
+ * that is a port now or that two ports claim, and a former file name alike; and for an
+ * implementation that names a recipient of a port that sends nothing.
  */
 export const buildRecipients: BuildRecipientsFunction = ({ registry, categories, ports }) => {
   const all: RecipientRuntime[] = [];
   // With the names each aggregate had: its ports had those keys under them.
   const owners = [
     ...Object.entries(registry.aggregates).map(
-      ([owner, entry]) =>
-        [owner, entry, ports.byAggregate[owner] ?? {}, formerlyOf(entry.state)] as const,
+      ([owner, entry]) => [owner, entry, formerlyOf(entry.state)] as const,
     ),
-    ...Object.entries(registry.readModels).map(
-      ([owner, entry]) => [owner, entry, ports.byReadModel[owner] ?? {}, []] as const,
-    ),
+    ...Object.entries(registry.readModels).map(([owner, entry]) => [owner, entry, []] as const),
   ];
-  for (const [owner, entry, implementations, formerNames] of owners) {
+  for (const [owner, entry, formerNames] of owners) {
     for (const [name, module] of Object.entries(entry.recipients ?? {})) {
       const port = `${owner}.${name}`;
       if (entry.ports?.[name] === undefined) {
@@ -325,19 +405,22 @@ export const buildRecipients: BuildRecipientsFunction = ({ registry, categories,
         );
       }
       const declared = checked(port, module, categories);
-      const received = implementationRecipients({ port, implementations: entry.ports[name] });
-      const chosen = ports.chosen[port];
+      const modules = entry.ports[name];
+      const implementations = implementationRecipients({ port, implementations: modules });
+      const chosen = ports.chosen[port] ?? null;
       all.push({
         port,
         owner,
         name,
-        recipient: chosen === undefined ? null : (received.get(chosen) ?? null),
-        implementations: new Set(received.keys()),
+        chosen,
+        recipient: chosen === null ? null : (implementations.get(chosen) ?? null),
+        implementations,
+        formerImplementations: formerImplementationsOf(port, modules),
         ...declared,
         formerly: [
           ...new Set([...declared.formerly, ...formerNames.map((former) => `${former}.${name}`)]),
         ],
-        implementation: () => implementations[name],
+        implementation: (implementation) => ports.implementation({ port, implementation }),
       });
     }
   }

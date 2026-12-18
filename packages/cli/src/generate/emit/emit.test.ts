@@ -1300,7 +1300,7 @@ describe("emitProject with a port that sends personal data", () => {
     );
     expect(types.content).toContain(
       [
-        '    readonly mailer?: "memory" | "smtp" | OrderPorts["mailer"] | core.StandIn<"memory" | "smtp", OrderPorts["mailer"]>;',
+        '    readonly mailer?: "memory" | "smtp" | OrderPorts["mailer"] | core.StandIns<"memory" | "smtp", OrderPorts["mailer"]>;',
         '    readonly sms?: "fake" | OrderPorts["sms"];',
       ].join("\n"),
     );

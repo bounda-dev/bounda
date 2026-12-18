@@ -284,7 +284,7 @@ bounda dead-letters discard <id>
 | --- | --- | --- |
 | `--kind <kind>` | `list` | `policy`, `process`, `scheduled` or `recipient` |
 | `--status <status>` | `list` | `failed` (default), `retried` or `discarded` |
-| `--handler <name>` | `list` | The policy or process name as the letter records it, e.g. `order.notifyOnOrderPlaced`, the scheduled command's type, e.g. `PlaceOrder`, which takes too the letters filed under any [former name](/guides/changing-events/#scheduled-commands) of the command, or the port of a [recipient](/guides/personal-data/#recipients), e.g. `customer.mailer` |
+| `--handler <name>` | `list` | The policy or process name as the letter records it, e.g. `order.notifyOnOrderPlaced`, the scheduled command's type, e.g. `PlaceOrder`, which takes too the letters filed under any [former name](/guides/changing-events/#scheduled-commands) of the command, or the port and implementation of a [recipient](/guides/personal-data/#recipients), e.g. `customer.mailer.mailchimp` |
 | `--limit <n>` | `list` | At most this many letters: a whole number, 0 or more |
 | `--json` | `list` | Print the letters as JSON |
 | `--root`, `--config`, `--registry`, `--error-text` | all | As for `bounda rebuild` |
@@ -346,8 +346,8 @@ retention
 dead letter retention: 30d, next purge 2026-11-20T08:00:00.000Z
 subscriber failure retention: 30d, next purge when a failure is resolved
 recipients
-  customer.mailer  Mailchimp, through mailchimp, processor, US, transferred to US under standard-contractual-clauses (article 46(2)(c)): contact; 812 persons disclosed through it
-    2 notices failed: bounda dead-letters list --kind recipient --handler customer.mailer
+  customer.mailer.mailchimp (chosen)  Mailchimp, processor, US, transferred to US under standard-contractual-clauses (article 46(2)(c)): contact; 812 persons disclosed through it
+    2 notices failed: bounda dead-letters list --kind recipient --handler customer.mailer.mailchimp
 ```
 
 - `tables`: each scope of Bounda's tables, in each database the configuration names (`storage`,
@@ -611,7 +611,7 @@ bounda personal-data changes --apply --actor ops-ana
 ```
 declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply
   invoices  kept 30d instead of 6y (in force since 2026-03-01T00:00:00.000Z)
-    once accepted, destroys the data of 12 persons now, telling customer.billing of 9; that of 2 restricted persons once their restriction is lifted
+    once accepted, destroys the data of 12 persons now, telling customer.billing.stripe of 9; that of 2 restricted persons once their restriction is lifted
 ```
 
 Counting reads every person the database holds. When the worker has not recorded yet when each
@@ -729,8 +729,8 @@ personal data that declares no location, so the record cannot say whether it is 
 
 ## `bounda recipients`
 
-Lists the recipients of personal data: every port that sends some, with who receives it through the
-implementation the configuration chooses, and every one the store remembers data went through. With a person, prints as JSON what `app.recipientsOf` answers, the
+Lists the recipients of personal data: every implementation of the ports that send some, with who
+receives it, and every one the store remembers data went through. With a person, prints as JSON what `app.recipientsOf` answers, the
 recipients of their data as they may ask for them (article 19), a recipient once under each
 implementation and transfer their data went to it under (article 15(2)); it is recorded in the access log,
 as `recipientsOf`, with `--actor`. It boots the project as `bounda dead-letters` does.
@@ -743,29 +743,32 @@ bounda recipients c-42 --actor ops-ana
 
 ```
 recipients
-  customer.crm  Brevo, through brevo, third-party, FR: contact, invoices; 37 persons disclosed through it
+  customer.crm.brevo (chosen)  Brevo, third-party, FR: contact, invoices; 37 persons disclosed through it
     being told what was recorded before it was declared
-  customer.mailer  Mailchimp, through mailchimp, processor, US, transferred to US under standard-contractual-clauses (article 46(2)(c)): contact; 812 persons disclosed through it
-    2 notices failed: bounda dead-letters list --kind recipient --handler customer.mailer
-  customer.printer  nothing leaves the app through the implementation chosen: contact; 0 persons disclosed through it
-  order.sms  no longer declared, 4 persons disclosed through it
+  customer.mailer.mailchimp (chosen)  Mailchimp, processor, US, transferred to US under standard-contractual-clauses (article 46(2)(c)): contact; 812 persons disclosed through it
+    2 notices failed: bounda dead-letters list --kind recipient --handler customer.mailer.mailchimp
+  customer.mailer.memory  nothing leaves the app through it: contact; 0 persons disclosed through it
+  order.sms.twilio  no longer in the app, 4 persons disclosed through it
 ```
 
-Each line names the port, its recipient as the implementation chosen declares it now, with its kind,
+Each line names the port and the implementation, the one the configuration chooses marked
+`(chosen)`, its recipient as it declares it now, with its kind,
 country, the transfer out of the European Economic Area, by the legal regime it goes to, its safeguard
 and the article it rests on, and the categories the port sends, and how
-many persons the store recorded as disclosed through the port, whichever implementation it was, each
+many persons the store recorded as disclosed through the implementation, each
 once however many transfers; under it, whether the worker is still telling
 it, presumed, what was recorded before it was declared, and how many of its notices wait as failed
-[dead letters](#bounda-dead-letters). A port the app no longer declares says so: its notices wait as
-dead letters until it is declared again or an operator tells its recipient and discards them. With
+[dead letters](#bounda-dead-letters). One the app no longer has says so: its notices wait as
+dead letters until its file is added again, it is named in the
+[`formerly`](/guides/personal-data/#recipients-declared-late-renamed-or-removed) of what took it over
+or an operator tells its recipient and discards them. With
 no such port it prints `recipients: no port sends personal data`. Exit codes: `0` listed, `1` bad arguments, `2`
 the project could not be loaded, or the recipients could not be read, which it says on stderr and
 logs.
 
 | Option | Meaning |
 | --- | --- |
-| `--json` | Print every port as JSON, as `app.status()` lists them under `recipients` |
+| `--json` | Print every implementation as JSON, as `app.status()` lists them under `recipients` |
 | `--root`, `--config`, `--registry`, `--error-text` | As for `bounda rebuild` |
 | `--actor <id>` | Who lists a person's recipients, named in the access log |
 

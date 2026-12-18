@@ -48,7 +48,9 @@ const counted = (count: number, one: string): string => `${count} ${one}${count 
  */
 export const formatPreview: FormatPreviewFunction = ({ persons, restricted, recipients }) => {
   const now = persons === 0 ? "no one's data now" : `the data of ${counted(persons, "person")} now`;
-  const told = recipients.map(({ port, persons: of }) => `${port} of ${of}`).join(", ");
+  const told = recipients
+    .map(({ port, implementation, persons: of }) => `${port}.${implementation} of ${of}`)
+    .join(", ");
   return [
     `once accepted, destroys ${now}${told === "" ? "" : `, telling ${told}`}`,
     ...(restricted === 0

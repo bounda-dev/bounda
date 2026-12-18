@@ -1,4 +1,5 @@
 import { adapterStoreOf } from "../../kernel/personal-data/forget-ledger.ts";
+import type { RenamedRecipient } from "../storage/recipient-store.ts";
 import type {
   PendingRecipientDeclaration,
   RetiredFileKey,
@@ -160,6 +161,21 @@ const retiredOf = (
     : { retiredFiles: listOf(parsed.retiredFiles, "retiredFiles").map(retiredFileOf) }),
 });
 
+const renamedRecipientOf = (value: unknown): RenamedRecipient => {
+  const { port, implementation } = value as Record<string, unknown>;
+  return {
+    port: textOf(port, "port"),
+    ...(implementation === undefined
+      ? {}
+      : { implementation: textOf(implementation, "implementation") }),
+  };
+};
+
+const renamedRecipientText = ({ port, implementation }: RenamedRecipient): RenamedRecipient => ({
+  port,
+  ...(implementation === undefined ? {} : { implementation }),
+});
+
 const pendingDeclarationOf = (value: unknown): PendingRecipientDeclaration => {
   const declaration = value as Record<string, unknown>;
   if (typeof declaration.position !== "number") {
@@ -169,12 +185,13 @@ const pendingDeclarationOf = (value: unknown): PendingRecipientDeclaration => {
     id: textOf(declaration.id, "id"),
     renames: listOf(declaration.renames, "renames").map((rename) => {
       const { from, to } = rename as Record<string, unknown>;
-      return { from: textOf(from, "from"), to: textOf(to, "to") };
+      return { from: renamedRecipientOf(from), to: renamedRecipientOf(to) };
     }),
     ports: listOf(declaration.ports, "ports").map((declared) => {
-      const { port, categories } = declared as Record<string, unknown>;
+      const { port, implementation, categories } = declared as Record<string, unknown>;
       return {
         port: textOf(port, "port"),
+        implementation: implementation === null ? null : textOf(implementation, "implementation"),
         categories: listOf(categories, "categories").map((name) => textOf(name, "categories")),
       };
     }),
@@ -198,8 +215,15 @@ const pendingDeclarationText = ({
   at,
 }: PendingRecipientDeclaration) => ({
   id,
-  renames: renames.map(({ from, to }) => ({ from, to })),
-  ports: ports.map(({ port, categories }) => ({ port, categories: [...categories] })),
+  renames: renames.map(({ from, to }) => ({
+    from: renamedRecipientText(from),
+    to: renamedRecipientText(to),
+  })),
+  ports: ports.map(({ port, implementation, categories }) => ({
+    port,
+    implementation,
+    categories: [...categories],
+  })),
   position,
   at,
 });

@@ -22,6 +22,7 @@ import type {
   RestrictOptions,
   UnrestrictOptions,
 } from "../../modules/personal-data.ts";
+import type { CurrentAddressFunction } from "../recipients/build.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { withCommittedEvents } from "../shared/committed-events.ts";
 import { unrecordedCategories } from "../test-support.ts";
@@ -466,7 +467,7 @@ const instanceOf = (
         return asked;
       },
     },
-    portOf: (port: string) => port,
+    addressOf: ((address) => address) as CurrentAddressFunction,
   };
   const answering = async (
     asked: Asked,
@@ -556,7 +557,7 @@ const again = (storage: Storage, { clock }: Instance, entry: LedgerEntry) =>
     clock,
     concurrencyRetries: 2,
     entry,
-    portOf: (port) => port,
+    addressOf: (address) => address,
   });
 
 // The ledger as its reconciliation reads it, in its order: every restriction asked, as its

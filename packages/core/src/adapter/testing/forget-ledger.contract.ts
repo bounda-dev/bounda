@@ -1046,7 +1046,12 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
         });
       const storage = await memory().createStorage();
       expect(
-        await discloseLeftAgain({ storage, left, concurrencyRetries: 3, portOf: (port) => port }),
+        await discloseLeftAgain({
+          storage,
+          left,
+          concurrencyRetries: 3,
+          addressOf: (address) => address,
+        }),
       ).toBeNull();
       expect((await storage.recipients.disclosures("c-1")).map(({ port }) => port)).toEqual([
         "customer.crm",

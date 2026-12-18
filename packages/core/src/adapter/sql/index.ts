@@ -203,6 +203,7 @@ export {
   createSqlRecipientStore,
   disclosuresTableStatement,
   forgottenRecipientsTableStatement,
+  recipientsTableStatement,
   recipientTablesStatements,
 } from "./recipient-store.ts";
 export type { HoldsResealedFromFunction } from "./resealed-from.ts";

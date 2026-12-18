@@ -5,9 +5,10 @@ import {
   DEFAULT_PERSONAL_CATEGORY,
   type HeldPersonalKey,
 } from "../../adapter/storage/personal-key-store.ts";
+import { recipientAddress, recipientKey } from "../../adapter/storage/recipient-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { presumedOfMany } from "../recipients/addressing.ts";
-import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
+import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import {
   type DeclarationAcceptance,
   declaredKeeping,
@@ -33,10 +34,14 @@ export interface PersonalDataChangePreview extends PersonalDataChange {
    */
   readonly restricted: number;
   /**
-   * The recipients it would tell of the erasure of those `persons`, by port, with how many each is
-   * told of. Empty when no one received their data.
+   * The recipients it would tell of the erasure of those `persons`, by port and implementation,
+   * with how many each is told of. Empty when no one received their data.
    */
-  readonly recipients: readonly { readonly port: string; readonly persons: number }[];
+  readonly recipients: readonly {
+    readonly port: string;
+    readonly implementation: string;
+    readonly persons: number;
+  }[];
 }
 
 export interface PersonalDataChangesPreview {
@@ -74,7 +79,8 @@ export interface PreviewChangesFunction {
 interface Tally {
   persons: number;
   restricted: number;
-  readonly ports: Map<string, number>;
+  // By the `recipientKey` of each recipient.
+  readonly told: Map<string, number>;
 }
 
 /**
@@ -148,10 +154,10 @@ export const previewChanges: PreviewChangesFunction = async ({
 
   const tallies = waiting.map((change): readonly [PersonalDataChange, Tally] => [
     change,
-    { persons: 0, restricted: 0, ports: new Map() },
+    { persons: 0, restricted: 0, told: new Map() },
   ]);
-  const told = await storage.recipients.declared();
-  const portOf = currentPort(recipients);
+  const declaredRecipients = await storage.recipients.declared();
+  const addressOf = currentAddress(recipients);
   const rows = new Map<string, StoredPerson>();
   const pages = mergedIds(
     [
@@ -187,29 +193,29 @@ export const previewChanges: PreviewChangesFunction = async ({
     const persons = [...new Set(forgotten.map(({ person }) => person))];
     const [disclosures, presumed] = await Promise.all([
       storage.recipients.disclosuresOfMany(persons),
-      presumedOfMany(storage, persons, told, portOf),
+      presumedOfMany(storage, persons, declaredRecipients, addressOf),
     ]);
     for (const { person, tally, of } of forgotten) {
-      const ports = new Set([
+      const told = new Set([
         ...(disclosures.get(person) ?? [])
           .filter(({ category }) => of.includes(category))
-          .map(({ port }) => portOf(port)),
+          .map((disclosure) => recipientKey(addressOf(disclosure))),
         ...[...(presumed.get(person) ?? [])]
           .filter(([, held]) => of.some((category) => held.has(category)))
-          .map(([port]) => port),
+          .map(([key]) => key),
       ]);
-      for (const port of ports) tally.ports.set(port, (tally.ports.get(port) ?? 0) + 1);
+      for (const key of told) tally.told.set(key, (tally.told.get(key) ?? 0) + 1);
     }
   }
   return {
-    changes: tallies.map(([change, { persons, restricted, ports }]) => {
+    changes: tallies.map(([change, { persons, restricted, told }]) => {
       return {
         ...change,
         persons,
         restricted,
-        recipients: [...ports]
-          .map(([port, count]) => ({ port, persons: count }))
-          .sort((one, other) => codePointOrder(one.port, other.port)),
+        recipients: [...told]
+          .sort(([one], [other]) => codePointOrder(one, other))
+          .map(([key, count]) => ({ ...recipientAddress(key), persons: count })),
       };
     }),
     behind: unread,

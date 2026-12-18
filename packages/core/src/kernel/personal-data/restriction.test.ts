@@ -21,6 +21,7 @@ import type {
   RestrictOptions,
   UnrestrictOptions,
 } from "../../modules/personal-data.ts";
+import type { CurrentAddressFunction } from "../recipients/build.ts";
 import { createRecordingLogger, unrecordedCategories } from "../test-support.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
@@ -96,7 +97,7 @@ const setup = async (
     personId,
     categories: known,
     intentions,
-    portOf: (port: string) => port,
+    addressOf: ((address) => address) as CurrentAddressFunction,
   });
   return {
     storage: live,
@@ -342,7 +343,7 @@ describe("restrictProcessing", () => {
             clock,
             concurrencyRetries: 1,
             entry,
-            portOf: (port) => port,
+            addressOf: (address) => address,
           });
           throw frozen;
         },
@@ -388,7 +389,7 @@ describe("restrictProcessing", () => {
       clock: lifting.clock,
       concurrencyRetries: 1,
       entry,
-      portOf: (port) => port,
+      addressOf: (address) => address,
     });
     expect(await live.persons.restrictions("c-1")).toEqual([
       expect.objectContaining({ ground: "accuracy-contested", by: "id-3" }),
@@ -443,7 +444,7 @@ describe("restrictProcessing", () => {
       personId: "c-1",
       categories,
       intentions: { asked: async () => [held, lacked, announced] as AskedRestriction[] },
-      portOf: (port) => port,
+      addressOf: (address) => address,
       options: { notice: "given" },
       report: {
         changing: () => {
@@ -524,7 +525,7 @@ describe("restrictProcessing", () => {
               clock: copy.clock,
               concurrencyRetries: 2,
               entry,
-              portOf: (port) => port,
+              addressOf: (address) => address,
             });
             await other;
           }
@@ -542,7 +543,7 @@ describe("restrictProcessing", () => {
       personId: "c-1",
       categories,
       intentions: { asked: async () => [entry] },
-      portOf: (port) => port,
+      addressOf: (address) => address,
       options: { notice: "given" },
       report: {
         changing: () => {
@@ -611,7 +612,7 @@ describe("restrictProcessing", () => {
           clock,
           logger: silentLogger,
         }),
-        portOf: (port) => port,
+        addressOf: (address) => address,
         options: { ground: "legal-claims", notice: "given" },
       });
       await expect(lifting).rejects.toEqual(
@@ -1048,7 +1049,7 @@ describe("a restriction asked while another change commits", () => {
       clock,
       concurrencyRetries: 1,
       entry: { ...entry, committed: false } as Parameters<typeof restrictAgain>[0]["entry"],
-      portOf: (port) => port,
+      addressOf: (address) => address,
     });
 
   it("leaves no intention behind for the reconciliation to restrict the person by, once a lift dated before it took what it committed", async () => {
@@ -1217,7 +1218,7 @@ describe("unrestrictProcessing", () => {
         categories,
         concurrencyRetries: 2,
         intentions,
-        portOf: (port) => port,
+        addressOf: (address) => address,
         personId: "c-1",
         payload: entry?.command.payload as never,
         context: {
@@ -1267,7 +1268,7 @@ describe("unrestrictProcessing", () => {
         categories,
         concurrencyRetries: 2,
         intentions,
-        portOf: (port) => port,
+        addressOf: (address) => address,
         personId: "c-1",
         payload: entry?.command.payload as never,
         context: { correlationId: "c", causationId: "c", depth: 0, actor: "officer-1" },
@@ -1449,7 +1450,7 @@ describe("unrestrictProcessing", () => {
           categories,
           concurrencyRetries: 2,
           intentions,
-          portOf: (port) => port,
+          addressOf: (address) => address,
           personId: "c-1",
           payload: entry.command.payload as never,
           context: { correlationId: "c", causationId: "c", depth: 0 },
@@ -1506,7 +1507,7 @@ describe("unrestrictProcessing", () => {
         categories,
         concurrencyRetries: 2,
         intentions,
-        portOf: (port) => port,
+        addressOf: (address) => address,
         personId: "c-1",
         payload: entry.command.payload as never,
         context: { correlationId: "c", causationId: "c", depth: 0 },
@@ -1758,7 +1759,7 @@ describe("restrictAgain", () => {
       clock: createFixedClock(),
       concurrencyRetries: 1,
       entry,
-      portOf: (port) => port,
+      addressOf: (address) => address,
     });
   const restrictedEntry = (eventId: string, at: string) => ({
     personId: "c-1",
@@ -1841,7 +1842,7 @@ describe("restrictAgain", () => {
         concurrencyRetries: 1,
         entry,
         actor: "ops-ana",
-        portOf: (port) => port,
+        addressOf: (address) => address,
       });
     const asked = await byHand({
       ...intention(restrictedEntry("e-1", T1)),
@@ -2087,7 +2088,7 @@ describe("restrictAgain", () => {
         categories,
         concurrencyRetries: 2,
         intentions,
-        portOf: (port) => port,
+        addressOf: (address) => address,
         personId: "c-1",
         payload: command.payload as never,
         context,

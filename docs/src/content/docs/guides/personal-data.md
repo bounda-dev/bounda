@@ -399,7 +399,7 @@ bounda personal-data changes --apply --actor ops-ana
 ```
 declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply
   invoices  kept 30d instead of 6y, no longer kept past a forgetting on request, an objection or the tenant's (in force since 2026-03-01T00:00:00.000Z)
-    once accepted, destroys the data of 12 persons now, telling customer.billing of 9; that of 2 restricted persons once their restriction is lifted
+    once accepted, destroys the data of 12 persons now, telling customer.billing.stripe of 9; that of 2 restricted persons once their restriction is lifted
 ```
 
 `app.personalDataChanges()`, `app.previewPersonalDataChanges()`, which counts, and
@@ -1999,7 +1999,7 @@ itself too:
 | `exportTenant`, as it starts and as it ends | the first persons it handed out, `MAX_ACCESS_PERSONS` at most, none at its start, and `personCount` all of them so far | `{ exportId, persons, recipients, forgottenRecipients, events, scheduledCommands, deadLetters, subscriberFailures, answers, readModelRows, forgetLedgerEntries }`: the export's id, the same in both records and in its header, and how many parts of each kind it handed out by then |
 | `recipientsOf` | the person | `{ recipients }`, how many; `null` when it failed |
 | `disclosure`, a call to a [recipient's](#recipients) port | those whose data of the recipient's categories the work read | `{ recipient, handler, categories }`: the port with the implementation the data went through, such as `customer.mailer.mailchimp`, the command, policy, process or query, and the categories recorded as disclosed |
-| `recipientNotice` | no one: `personCount` is 1, the person `eventId` is about, 0 for a forgotten tenant | `{ recipient, event, eventId, categories, superseded }`: the port whose handler told of what, ids and categories alone |
+| `recipientNotice` | no one: `personCount` is 1, the person `eventId` is about, 0 for a forgotten tenant | `{ recipient, event, eventId, categories, superseded }`: the port with the implementation whose recipient was told, of what, ids and categories alone |
 | `deadLetters.list` | those the letters name | `{ letters }`, how many |
 | `deadLetters.get`, `retry`, `discard` | those the letter names | `{ letter }`, its id |
 | `subscriberFailures.list` | those the failures' events name | `{ failures }`, how many |
@@ -2350,7 +2350,9 @@ leaves the app through it, as through one that keeps what it is sent in memory o
 app's own log, and makes nobody a recipient: its calls record no disclosure. It is your word, as the
 rest is; the calls themselves are still held to [what a call is refused for](#what-was-disclosed).
 A change of the implementation the [configuration](/reference/configuration/) chooses is so a change
-of recipient, with no other edit.
+of recipient, with no other edit: the new one is told of what it receives from then on, and the
+earlier one [keeps being told](#who-is-told-and-how) of what it received, so keep its file while it
+holds someone's data.
 
 The decisions for Canada and the United States cover some recipients alone: the Canadian one those
 subject to PIPEDA, the American one organisations on the Data Privacy Framework List
@@ -2376,7 +2378,8 @@ name the decision next to the transfer, with its condition, which stays yours to
 in [partial adequacy decisions](/reference/configuration/#partial-adequacy-decisions).
 
 The six handlers are the port's, the same for every implementation, and are handed the
-implementation the configuration chooses. Five of them tell the recipient of one event of the person's stream `bounda:<personId>`:
+implementation the data went through. Five of them tell its recipient of one event of the person's
+stream `bounda:<personId>`:
 a [forgetting](#forgetting-a-person), a [restriction](#restricting-processing), the announcement of
 its lift, which article 18(3) asks be made before it, the lift, and a
 [redaction](#correcting-a-persons-data). The sixth, `onTenantForgotten`, tells it the whole tenant
@@ -2392,7 +2395,7 @@ something other than a promise, naming the port and the event, and the app refus
 same, on `sendsPersonalData` without categories the app has, and on an implementation, chosen or not,
 without a `recipient`, or with one that lacks a name, a kind, an ISO country, the safeguard of a
 transfer or the `adequacyScope` of a partial adequacy decision, or that has any other field, such as
-the `categories` or the `formerly` of the port's `sendsPersonalData`.
+the `categories` of the port's `sendsPersonalData`.
 
 ### What was disclosed
 
@@ -2420,15 +2423,25 @@ names it, or refused, never handed over unseen.
 ### Who is told, and how
 
 Each of the six events names, in `recipients`, the recipients to tell, read in its own transaction
-from what was disclosed: every port that received data of the person in a category the event
-touches, with those categories, `retained` and `presumed`. The event is the outbox. A subscriber of
-its own, `recipients`, hands each one to the port's handler, with the implementation the
-configuration chooses now, whichever the data went through, once at least and in the order of the
+from what was disclosed: every `port` and `implementation` that data of the person in a category the
+event touches went through, with those categories, `retained` and `presumed`. The event is the
+outbox. A subscriber of its own, `recipients`, hands each one to the port's handler, with the
+implementation the data went through, once at least and in the order of the
 person's events, with the timeout, retries and back-off of the policies of the port's aggregate,
 [`policies.timeout` and `policies.retry`](/reference/configuration/#policies); a handler that keeps failing is filed as a
-[dead letter](/guides/dead-letters/) of kind `recipient`, its handler the port, which
+[dead letter](/guides/dead-letters/) of kind `recipient`, its handler the port and the
+implementation, `customer.mailer.mailchimp`, which
 `app.deadLetters.retry` tells again and `discard` closes once the recipient was told by hand. A
-recipient whose notice waits for a retry is handed none of its later ones meanwhile. Each notice
+recipient whose notice waits for a retry is handed none of its later ones meanwhile; the others are.
+
+So a person whose data went to Mailchimp, and to Brevo once the configuration chose it, has both
+told, each through its own implementation. The one the configuration no longer chooses is built, as
+at start, the first time a notice needs it, within the handler's time, and closed when the app
+stops: it keeps needing what its `create` reads, such as `MAILCHIMP_KEY`, and one that cannot be
+built is retried, then filed, as a handler that fails. `bounda status` says how many persons' data
+went through each and how many of its notices failed, so an implementation's file, and its
+credentials, can go once both are none; but for one [presumed](#recipients-declared-late-renamed-or-removed)
+to hold what no disclosure recorded, which counts no one. Each notice
 handed out is recorded in the [access log](#who-opened-what), as `recipientNotice`. A forgetting
 removes the disclosures it forgot: its event keeps whom it told, and, in the same transaction, a
 count by recipient keeps how many persons it took off each and of what, with no one named, which
@@ -2441,8 +2454,9 @@ of a restriction outlives the person's forgetting, and retrying it afterwards ch
 
 ### Recipients declared late, renamed or removed
 
-A port declared after the store already held events may have sent data no one recorded. Its
-recipient, that of the implementation chosen, is presumed to hold every category its declarations ever named, one the code names no
+A port declared after the store already held events may have sent data no one recorded. The
+recipient of the implementation the configuration chose then is presumed to hold every category the
+port's declarations ever named, one the code names no
 more or retired included, of every person whose data existed then: each event of theirs names it
 with `presumed: true`, until a forgetting told it to erase them since, which one told before a
 restore presumed it again does not do; and
@@ -2452,30 +2466,50 @@ store recorded before it was declared, a batch of events per pass, while its lat
 person's stream: while that stream holds an event a newer Bounda wrote, a forgetting, restriction,
 lift or redaction of the person that would tell one fails with
 [`SCHEMA_AHEAD`](/reference/errors/#codes), writing nothing, and what the worker would tell it
-waits, giving up nothing, until that code runs. The presumption is the port's, not the
-implementation's: once the configuration chooses another, it is that one's recipient that is presumed
-to hold the data, and nobody when its `recipient` is `null`, whichever the data may have gone
-through.
+waits, giving up nothing, until that code runs. An implementation chosen later is presumed to hold
+nothing, since all it is sent is recorded, and the first one stays presumed, but for [a restore
+that loses its declaration](#disclosures-and-restores). When the first one's
+`recipient` is `null`, no one is. If another implementation sent personal data before the port was
+declared, deploy the declaration with that one chosen first.
 
-A port renamed keeps what its recipient holds when the new one lists the old key, `"<aggregate or
-read model>.<port>"`, in `sendsPersonalData.formerly`: the app moves its disclosures to the new port when it
+A port renamed keeps what its recipients hold when the new one lists the old key, `"<aggregate or
+read model>.<port>"`, in `sendsPersonalData.formerly`, and an implementation whose file is renamed
+when its `recipient` lists the old file name in `formerly`:
+
+```ts
+// app/domain/customer/infrastructure/mailer/mandrill.ts, mailchimp.ts until now
+export const recipient = {
+  name: "Mailchimp",
+  kind: "processor",
+  country: "US",
+  safeguard: "standard-contractual-clauses",
+  formerly: ["mailchimp"],
+} satisfies Port.Recipient;
+```
+
+The app moves the disclosures to the new name when it
 starts, an event that named the old one tells the new one, and a forgetting that told the old one
-counts for the new one. Renamed to a port the app declares already, the two are one recipient,
+counts for the new one. Renamed to one the app declared already, the two are one recipient,
 presumed to hold what either was: each event recorded after the rename, a forgetting of the tenant
-included, tells it once, under the key it goes by now, of the categories the event touches that
-were disclosed to it under either key, or that either declaration presumes it holds. A declaration
+included, tells it once, under the name it goes by now, of the categories the event touches that
+were disclosed to it under either name, or that either declaration presumes it holds. A declaration
 presumes only what the store held of a person when it was made, so one made before any event
 presumes nothing. What the old one was still to be told of what
-came before it was declared is told first, under the old key, of what its own declaration presumes
-among the categories each event touches, with an `idempotencyKey` of that key's, and the store
+came before it was declared is told first, under the old name, of what its own declaration presumes
+among the categories each event touches, with an `idempotencyKey` of that name's, and the store
 joins the two declarations once neither has anything left to be told. Keep the old key in
 `sendsPersonalData.formerly` until then: a start refuses, with a `ConfigurationError`, a port still to be
 told of what came before it was declared that no port of the app declares or names in
-`sendsPersonalData.formerly`, as its catch-up would never run. `bounda status` says which ports are still
-catching up. A port whose recipient holds data and
-that the app no longer declares is logged at start; whatever it should be told of is filed at once
-as a dead letter with `ConfigurationError`, for an operator to declare it again, or to tell the
-recipient by hand and discard the letter.
+`sendsPersonalData.formerly`, as its catch-up would never run. `bounda status` says which are still
+catching up.
+
+A port the app no longer declares, or an implementation whose file it no longer has, whose recipient
+holds data is logged at start; whatever it should be told of is filed at once
+as a dead letter with `ConfigurationError`, for an operator to add it again, or name it in the
+`formerly` of what took it over, and retry the letter, or to tell the
+recipient by hand and discard it. In a rolling deploy that adds an implementation or renames its
+file, an instance of the previous code files such letters too, of what it is told meanwhile: retry
+them once it has stopped.
 
 ### What a disclosure keeps
 
@@ -2502,6 +2536,13 @@ tables again empty. A forget ledger's entries of disclosures written before go t
 nineteenth version of its tables removes them. No other entry is touched, and one whose disclosure
 the ledger cannot read for any other reason still fails the read.
 
+The next version, the twenty-second on SQLite and the twenty-third on PostgreSQL, keeps each port's
+declaration under the implementation chosen then. The migration starts that table again empty too, so
+the first start after it presumes the implementation it chooses to hold what the store held, and
+tells its recipient, presumed, of every forgetting, restriction, lift and redaction the store
+recorded, those it was told of before included, each under a new `idempotencyKey`. Make that start
+with the implementation that received the data chosen.
+
 ### Disclosures and restores
 
 The first disclosure of each category of a person to a recipient under each implementation, identity
@@ -2510,6 +2551,12 @@ are then, so a restore that loses it records it again at the next
 reconciliation, with the transfer the ledger kept, unless a forgetting of that category came after
 it. One the ledger does not take fails the call to the port with
 [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) before the port is reached.
+
+The ledger does not keep which implementation a port was first declared with. So a copy taken before
+that declaration loses who is [presumed](#recipients-declared-late-renamed-or-removed) to hold what
+no disclosure recorded: the first start on it presumes the implementation chosen now, and one
+presumed before is told only of what the ledger says it was disclosed. If the configuration chose
+another since, start the restored app once with the first one chosen.
 
 ### Telling the person
 
@@ -2534,8 +2581,9 @@ bounda recipients c-42
 bounda recipients
 ```
 
-The first prints the person's as JSON; the second, every port that sends personal data, who receives
-it now, how many persons were disclosed through it, whether its recipient is still being told what came before it, and its failed notices (see
+The first prints the person's as JSON; the second, every implementation of the ports that send
+personal data, who receives what goes through it, how many persons were disclosed through it, whether
+its recipient is still being told what came before it, and its failed notices (see
 [the CLI reference](/reference/cli/#bounda-recipients)).
 
 ## Restricting processing
@@ -3862,8 +3910,8 @@ allowed it then; version 7 derived the transfer as the export was written. Each 
 to each and of which categories, so the controller's record of where its data went stays whole once
 the persons are gone. A person forgotten in part counts under the categories forgotten, and under
 `persons` once nothing a recipient was listed with of theirs is left; one forgotten again with
-nothing left counts no more. A port no longer declared counts what was recorded as disclosed to it,
-not what it was only presumed to hold, which has no identity left. The counts hold no person and no
+nothing left counts no more. A port or an implementation the app no longer has counts what was
+recorded as disclosed to it, not what it was only presumed to hold, which has no identity left. The counts hold no person and no
 time: the earliest or latest disclosure of a forgotten person is that person's own, which the
 forgetting erased (see [the GDPR reference](/reference/gdpr/#erasure-article-17)). With a [forget
 ledger](#the-forget-ledger), the first disclosure of each category of a person to a recipient under
@@ -3964,7 +4012,7 @@ It runs in this order, every step safe to run again:
    it holds past what the database applied are recorded again first, as a reconciliation would, and
    those every store a [move of the ledger](#moving-the-ledger) left behind holds, read whole, so
    a recipient the database lost is told too; a store left behind that cannot be read is logged,
-   and every recipient the app declares is told, `presumed`. The recipients a start on the tenant
+   and every recipient the app ever sent through is told, `presumed`. The recipients a start on the tenant
    [frozen](#freezing-a-tenant) declared, which the tenant key store's record holds until the thaw,
    are among them, whichever instance forgets it, and their declaration is written then.
 4. Every person's key, the database's key, every snapshot, every remembered answer, every
@@ -4015,7 +4063,8 @@ tenant runs steps 2 and 3 again, so a forgetting cut short by a crash finishes, 
 restored from a copy taken before it is forgotten again, `TenantForgotten` included, with the id
 and time the record keeps. Its recipients are read from the copy, with the disclosures the ledger
 holds past what the copy applied; an app without a ledger, or whose ledger cannot be read then,
-cannot tell what the copy lost, so every recipient the app declares is told, `presumed`, and the
+cannot tell what the copy lost, so every recipient the copy declares, the implementations chosen
+earlier included, and those of the ones chosen now are told, `presumed`, and the
 error is logged:
 
 ```
@@ -4052,7 +4101,8 @@ bring the tenant's key back.
 ### Telling the recipients
 
 A recipient's port module exports `onTenantForgotten`, beside its other handlers, and receives the
-event and `persons()`, which lists in pages the ids of the persons whose data its port disclosed:
+event and `persons()`, which lists in pages the ids of the persons whose data went through the
+implementation it is handed, once for each implementation that received some:
 erase every one of them. With `presumed`, the port was declared after data existed, so it may
 hold data no disclosure recorded, sent by a version of the port from before its declaration: erase
 whatever it holds of the tenant, not only the persons listed.

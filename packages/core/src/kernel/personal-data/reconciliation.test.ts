@@ -3523,7 +3523,7 @@ describe("a restriction applied by hand whose lift announced a former store hold
       clock,
       concurrencyRetries: 3,
       entry: restricted,
-      portOf: (port) => port,
+      addressOf: (address) => address,
     });
     const ledger = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
     for (const each of inForce) await ledger.append([each]);
@@ -3617,7 +3617,7 @@ describe("a restriction applied by hand whose lift announced a former store hold
         concurrencyRetries: 3,
         categories: NO_CATEGORIES,
         intentions: { asked: async () => [] },
-        portOf: (port) => port,
+        addressOf: (address) => address,
         personId: "p",
         payload: lift.command.payload as LiftRestrictionPayload,
         context: { correlationId: "lift", causationId: "a", depth: 0 },

@@ -1235,6 +1235,7 @@ describe("personal data", () => {
     }>();
     expectTypeOf<NotifiedRecipient>().toEqualTypeOf<{
       readonly port: string;
+      readonly implementation: string;
       readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
       readonly retained: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
       readonly presumed: boolean;

@@ -151,7 +151,7 @@ const world = async ({ copy, inForce, former: held, formerDown = false }: WorldA
       clock,
       concurrencyRetries: 3,
       entry: entry as typeof r1,
-      portOf: (port) => port,
+      addressOf: (address) => address,
     });
   }
   const ledger = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
@@ -228,7 +228,7 @@ const world = async ({ copy, inForce, former: held, formerDown = false }: WorldA
         concurrencyRetries: 3,
         categories: NO_CATEGORIES,
         intentions,
-        portOf: (port) => port,
+        addressOf: (address) => address,
         personId: "p",
         payload,
         context: { correlationId: "lift", causationId: announcement, depth: 0 },
@@ -246,7 +246,7 @@ const world = async ({ copy, inForce, former: held, formerDown = false }: WorldA
       personId: "p",
       categories: NO_CATEGORIES,
       intentions,
-      portOf: (port) => port,
+      addressOf: (address) => address,
       options: { notice: "given", ground: "accuracy-contested" },
     });
   };

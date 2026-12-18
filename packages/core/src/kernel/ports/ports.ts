@@ -1,4 +1,6 @@
 /// <reference lib="esnext.disposable" />
+
+import { type RecipientAddress, recipientKey } from "../../adapter/storage/recipient-store.ts";
 import { chosenImplementations, type PortOwner } from "../../config/ports.ts";
 import type { PortsConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
@@ -49,6 +51,12 @@ export interface CreatedPorts {
    * double standing in for none, or left out, has none.
    */
   readonly chosen: Readonly<Record<string, string>>;
+  /**
+   * One implementation of a port, chosen or not: one the app does not use is built the first time
+   * it is asked for, and again after a `create` that failed. A test app builds none: it hands out
+   * the double standing in for it, or throws a `ConfigurationError`, which `onMissing` hears first.
+   */
+  implementation(address: RecipientAddress): Promise<unknown>;
   /**
    * Closes what the `create` exports built, in reverse order. Never fails: a close that throws is
    * logged and the rest still close.
@@ -120,7 +128,8 @@ export const createPorts: CreatePortsFunction = async (args) => {
   });
   const disposers: Disposer[] = [];
   const dispose = async (): Promise<void> => {
-    for (const { module, port, close } of disposers.toReversed()) {
+    disposed = true;
+    for (const { module, port, close } of disposers.splice(0).toReversed()) {
       try {
         await close();
       } catch (error) {
@@ -130,9 +139,26 @@ export const createPorts: CreatePortsFunction = async (args) => {
       }
     }
   };
+  let disposed = false;
+  const build = async (
+    module: ImplementationModule<unknown>,
+    owner: string,
+    port: string,
+  ): Promise<unknown> => {
+    if (module.create === undefined) return module.default;
+    const created = await module.create(createArgs);
+    const close = disposerOf(created);
+    if (close !== undefined) {
+      disposers.push({ module: owner, port, close });
+      // Built while the app stopped, after the rest had closed.
+      if (disposed) await dispose();
+    }
+    return created;
+  };
   const byAggregate: Record<string, Readonly<Record<string, unknown>>> = {};
   const byReadModel: Record<string, Readonly<Record<string, unknown>>> = {};
   const chosen: Record<string, string> = {};
+  const doubles = new Map<string, ReadonlyMap<string, unknown>>();
   try {
     for (const [owner, choices] of selected) {
       const ports: Record<string, unknown> = {};
@@ -154,17 +180,10 @@ export const createPorts: CreatePortsFunction = async (args) => {
         }
         if ("double" in choice) {
           ports[port] = choice.double;
+          doubles.set(`${owner.name}.${port}`, choice.others);
           continue;
         }
-        const { module } = choice;
-        if (module.create === undefined) {
-          ports[port] = module.default;
-          continue;
-        }
-        const created = await module.create(createArgs);
-        const close = disposerOf(created);
-        if (close !== undefined) disposers.push({ module: owner.name, port, close });
-        ports[port] = created;
+        ports[port] = await build(choice.module, owner.name, port);
       }
       (owner.kind === "aggregate" ? byAggregate : byReadModel)[owner.name] = ports;
     }
@@ -172,5 +191,43 @@ export const createPorts: CreatePortsFunction = async (args) => {
     await dispose();
     throw error;
   }
-  return { byAggregate, byReadModel, chosen, dispose };
+  const others = new Map<string, Promise<unknown>>();
+  const implementation: CreatedPorts["implementation"] = async (address) => {
+    const at = address.port.indexOf(".");
+    const [name, port] = [address.port.slice(0, at), address.port.slice(at + 1)];
+    if (chosen[address.port] === address.implementation) {
+      return { ...byAggregate, ...byReadModel }[name]?.[port];
+    }
+    if (test !== undefined) {
+      const given = doubles.get(address.port) ?? new Map<string, unknown>();
+      if (given.has(address.implementation)) return given.get(address.implementation);
+      const sending = chosen[address.port];
+      const standIns = [
+        ...(sending === undefined ? [] : [sending]),
+        ...given.keys(),
+        address.implementation,
+      ].map((each) => `standInFor("${each}", <double>)`);
+      const error = new ConfigurationError(
+        `Port ${address.port}: this test app was not given its implementation "${address.implementation}", which its recipient is told through. Pass createTestApp ports: { ${name}: { ${port}: ${standIns.length === 1 ? standIns[0] : `[${standIns.join(", ")}]`} } }${standIns.length === 1 ? "" : ", the one it sends through first"}.`,
+      );
+      test.onMissing(error);
+      throw error;
+    }
+    const modules = owners.find(([owner]) => owner.name === name)?.[1][port];
+    const module = modules?.[address.implementation];
+    if (module === undefined) {
+      throw new ConfigurationError(
+        `Port ${address.port} has no implementation "${address.implementation}"`,
+      );
+    }
+    const key = recipientKey(address);
+    const held = others.get(key);
+    if (held !== undefined) return held;
+    const built = build(module, name, port);
+    others.set(key, built);
+    // Built again by the next call, as a notice's retry is, rather than failed for good.
+    built.catch(() => others.delete(key));
+    return built;
+  };
+  return { byAggregate, byReadModel, chosen, implementation, dispose };
 };

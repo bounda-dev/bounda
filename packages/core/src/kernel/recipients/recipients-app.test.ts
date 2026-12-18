@@ -539,7 +539,13 @@ describe("recipients of personal data", () => {
     await app.forget("c-1");
     await app.runUntilIdle();
     expect(await notified("PersonalDataForgotten")).toEqual([
-      { port: "customer.mailer", categories: ["contact"], retained: [], presumed: false },
+      {
+        port: "customer.mailer",
+        implementation: "mailchimp",
+        categories: ["contact"],
+        retained: [],
+        presumed: false,
+      },
     ]);
     expect(told).toEqual([
       {
@@ -558,7 +564,7 @@ describe("recipients of personal data", () => {
         personCount: 1,
         outcome: "ok",
         detail: expect.objectContaining({
-          recipient: "customer.mailer",
+          recipient: "customer.mailer.mailchimp",
           event: "PersonalDataForgotten",
           categories: ["contact"],
           superseded: false,
@@ -706,7 +712,13 @@ describe("recipients of personal data", () => {
     await app.forget("c-1", { categories: ["invoices"] });
     await app.runUntilIdle();
     expect(await notified("PersonalDataForgotten")).toEqual([
-      { port: "customer.crm", categories: [], retained: ["invoices"], presumed: false },
+      {
+        port: "customer.crm",
+        implementation: "brevo",
+        categories: [],
+        retained: ["invoices"],
+        presumed: false,
+      },
     ]);
     // Invoices are kept under a legal obligation: the recipient restricts them.
     const [forgotten] = (await app.events.read({ limit: 100 })).filter(
@@ -716,8 +728,20 @@ describe("recipients of personal data", () => {
     await app.forget("c-1");
     await app.runUntilIdle();
     expect(await notified("PersonalDataForgotten")).toEqual([
-      { port: "customer.crm", categories: ["contact"], retained: ["invoices"], presumed: false },
-      { port: "customer.mailer", categories: ["contact"], retained: [], presumed: false },
+      {
+        port: "customer.crm",
+        implementation: "brevo",
+        categories: ["contact"],
+        retained: ["invoices"],
+        presumed: false,
+      },
+      {
+        port: "customer.mailer",
+        implementation: "mailchimp",
+        categories: ["contact"],
+        retained: [],
+        presumed: false,
+      },
     ]);
   });
 
@@ -740,7 +764,7 @@ describe("recipients of personal data", () => {
     expect(told).toEqual([]);
     const letters = await app.deadLetters.list({ kind: "recipient" });
     expect(letters).toMatchObject([
-      { handler: "customer.mailer", eventId, eventType: "TenantForgotten", person: null },
+      { handler: "customer.mailer.mailchimp", eventId, eventType: "TenantForgotten", person: null },
     ]);
     failing.clear();
     await app.deadLetters.retry(letters[0]?.id ?? "");
@@ -763,7 +787,7 @@ describe("recipients of personal data", () => {
     expect((await app.getLag()).maxLag).toBe(0);
   });
 
-  it("presumes, with no forget ledger, no recipient holds the tenant's data when it forgets the tenant, and every one when it settles a forgetting cut short", async () => {
+  it("presumes, with no forget ledger, no recipient holds the tenant's data when it forgets the tenant, and every one its ports ever sent through when it settles a forgetting cut short", async () => {
     // An app that marks nothing personal, so it keeps no forget ledger, with a port that receives
     // the default category: the ports the tenant's forgetting names, with whether each is presumed
     // to hold its data, the call's first try cut short before the forgetting is written, or not.
@@ -806,7 +830,7 @@ describe("recipients of personal data", () => {
             commands: {},
             policies: {},
             processes: {},
-            ports: { mailer: sends(MAILCHIMP) },
+            ports: { mailer: { ...sends(MAILCHIMP), ...sends(BREVO) } },
             recipients: {
               mailer: recipientModule("counter.mailer", { categories: ["default"] }, [], new Set()),
             },
@@ -814,7 +838,13 @@ describe("recipients of personal data", () => {
         },
         readModels: {},
       } as unknown as Registry);
-      const app = await createApp({ registry, config: { storage: flaky } });
+      const sendingThrough = (mailer: string) =>
+        createApp({
+          registry,
+          config: { storage: flaky, ports: { counter: { mailer } } } as never,
+        });
+      await (await sendingThrough("mailchimp")).stop();
+      const app = await sendingThrough("brevo");
       if (cutShort) {
         await expect(app.forgetTenant("default")).rejects.toThrow("the database is busy");
       }
@@ -827,11 +857,18 @@ describe("recipients of personal data", () => {
       const payload = stored.find(({ type }) => type === "TenantForgotten")?.payload as
         | { readonly recipients?: readonly NotifiedRecipient[] }
         | undefined;
-      return (payload?.recipients ?? []).map(({ port, presumed }) => [port, presumed]);
+      return (payload?.recipients ?? []).map(({ port, implementation, presumed }) => [
+        port,
+        implementation,
+        presumed,
+      ]);
     };
     expect(await forgottenRecipients(false)).toEqual([]);
     // The database may be a copy from before the forgetting, and no ledger says what it lost.
-    expect(await forgottenRecipients(true)).toEqual([["counter.mailer", true]]);
+    expect(await forgottenRecipients(true)).toEqual([
+      ["counter.mailer", "brevo", true],
+      ["counter.mailer", "mailchimp", true],
+    ]);
   });
 
   it("tells a recipient of a restriction, of its lift announced and of the lift, and of a redaction", async () => {
@@ -902,7 +939,7 @@ describe("recipients of personal data", () => {
     const [letter] = await app.deadLetters.list();
     expect(letter).toMatchObject({
       kind: "recipient",
-      handler: "customer.mailer",
+      handler: "customer.mailer.mailchimp",
       eventType: "ProcessingRestricted",
       person: "c-1",
       status: "failed",
@@ -912,9 +949,8 @@ describe("recipients of personal data", () => {
     try {
       await app.deadLetters.retry(letter?.id as string);
       expect(
-        telemetry.spans.find(({ name }) => name === "bounda.recipient customer.mailer")?.attributes[
-          "bounda.attempt"
-        ],
+        telemetry.spans.find(({ name }) => name === "bounda.recipient customer.mailer.mailchimp")
+          ?.attributes["bounda.attempt"],
       ).toBe((letter?.attempts ?? 0) + 1);
     } finally {
       telemetry.restore();
@@ -971,7 +1007,7 @@ describe("recipients of personal data", () => {
     expect(letters).toEqual([
       expect.objectContaining({
         kind: "recipient",
-        handler: "customer.newsletter",
+        handler: "customer.newsletter.mailchimp",
         errorName: "ConfigurationError",
         errorType: "terminal",
       }),
@@ -1029,7 +1065,10 @@ describe("recipients of personal data", () => {
       } as never,
       recorded: [],
     });
-    expect(rules.portOf("customer.mailer")).toBe("customer.newsletter");
+    expect(rules.addressOf({ port: "customer.mailer", implementation: "mailchimp" })).toEqual({
+      port: "customer.newsletter",
+      implementation: "mailchimp",
+    });
     expect((await disclosuresOf()).filter(({ port }) => port.endsWith("newsletter"))).toHaveLength(
       (await disclosuresOf()).length,
     );
@@ -1197,7 +1236,7 @@ describe("recipients of personal data", () => {
     });
     await before.register("c-1", "1 Main Street");
     await before.app.stop();
-    const invoicing: Declared = { ...BREVO, categories: ["invoices"] };
+    const invoicing: Declared = { ...BREVO, name: "Mailchimp", categories: ["invoices"] };
     const declared = await start({
       told,
       adapter,
@@ -1257,7 +1296,7 @@ describe("recipients of personal data", () => {
         told,
         mailerPort: "newsletter",
         mailer: null,
-        crm: { ...BREVO, formerly: ["customer.mailer"] },
+        crm: { ...BREVO, name: "Mailchimp", formerly: ["customer.mailer"] },
       }),
     });
     // The contact given again goes to no recipient.
@@ -1285,7 +1324,7 @@ describe("recipients of personal data", () => {
     await before.app.forget("c-1");
     await before.app.runUntilIdle();
     await before.app.stop();
-    const invoicing: Declared = { ...BREVO, categories: ["invoices"] };
+    const invoicing: Declared = { ...BREVO, name: "Mailchimp", categories: ["invoices"] };
     const failing = new Set(["customer.mailer"]);
     const declared = await start({
       told,
@@ -1520,7 +1559,7 @@ describe("recipients of personal data", () => {
       await declared.app.runUntilIdle();
     }
     const [letter] = await declared.app.deadLetters.list();
-    expect(letter).toMatchObject({ handler: "customer.crm", person: "c-1" });
+    expect(letter).toMatchObject({ handler: "customer.crm.brevo", person: "c-1" });
     await declared.app.stop();
     const narrowed = await start({
       told,
@@ -1761,8 +1800,8 @@ describe("recipients of personal data", () => {
             id: "earlier",
             renames: [],
             ports: [
-              { port: "customer.crm", categories: ["contact"] },
-              { port: "customer.sms", categories: ["contact"] },
+              { port: "customer.crm", implementation: "brevo", categories: ["contact"] },
+              { port: "customer.sms", implementation: "mailchimp", categories: ["contact"] },
             ],
             // Declared before any event, so the SMS port this code drops has nothing left to be
             // told of the past.
@@ -2023,7 +2062,13 @@ describe("recipients of personal data", () => {
     await app.runUntilIdle();
     // Told as the ledger recorded it, the one recipient the data reached and no other.
     expect(await notified("PersonalDataForgotten")).toEqual([
-      { port: "customer.mailer", categories: ["contact"], retained: [], presumed: false },
+      {
+        port: "customer.mailer",
+        implementation: "mailchimp",
+        categories: ["contact"],
+        retained: [],
+        presumed: false,
+      },
     ]);
   });
 
@@ -3121,7 +3166,10 @@ describe("a forgotten tenant's recipients and its forget ledger", () => {
     await app.forgetTenant("default", { despiteLegalObligations: true });
     await app.runUntilIdle();
     const [letter] = await app.deadLetters.list({ kind: "recipient" });
-    expect(letter).toMatchObject({ handler: "customer.mailer", eventType: "TenantForgotten" });
+    expect(letter).toMatchObject({
+      handler: "customer.mailer.mailchimp",
+      eventType: "TenantForgotten",
+    });
     // A copy restored now would still need the disclosure to tell the mailer; the old entry is
     // past keepFor.
     expect((await ledger.read({ limit: 10 })).map(({ personId }) => personId)).toEqual(["c-1"]);
@@ -3355,12 +3403,12 @@ describe("recipient declarations", () => {
       warnings.filter(
         ([message]) =>
           message ===
-          "a recipient holds personal data and its port is not declared: what it is told of goes to dead letters",
+          "a recipient holds personal data and the app has not the implementation it went through: what it is told of goes to dead letters",
       ),
     ).toEqual([
       [
-        "a recipient holds personal data and its port is not declared: what it is told of goes to dead letters",
-        { recipient: "customer.mailer", persons: 1 },
+        "a recipient holds personal data and the app has not the implementation it went through: what it is told of goes to dead letters",
+        { recipient: "customer.mailer.mailchimp", persons: 1 },
       ],
     ]);
   });
@@ -3400,7 +3448,7 @@ describe("the recipients a start on a frozen tenant declares, across instances",
   const EARLIER: PendingRecipientDeclaration = {
     id: "earlier",
     renames: [],
-    ports: [{ port: "customer.crm", categories: ["contact"] }],
+    ports: [{ port: "customer.crm", implementation: "brevo", categories: ["contact"] }],
     position: 1,
     at: START.toISOString(),
   };
@@ -3589,7 +3637,7 @@ describe("the recipients a start on a frozen tenant declares, across instances",
     const LATER = {
       ...EARLIER,
       id: "later",
-      ports: [{ port: "customer.crm", categories: ["invoices"] }],
+      ports: [{ port: "customer.crm", implementation: "brevo", categories: ["invoices"] }],
     };
     await withPending(store, [LATER]);
     await holding(adapter, LATER.id);
@@ -3796,7 +3844,13 @@ describe("what the runtime reads of a person's stream in the transactions that t
     await after.app.forget("c-1", { categories: ["contact"] });
     await after.app.restrict("c-1", { ground: "accuracy-contested" });
     expect(await after.notified("ProcessingRestricted")).toEqual([
-      { port: "customer.crm", categories: ["invoices"], retained: [], presumed: true },
+      {
+        port: "customer.crm",
+        implementation: "brevo",
+        categories: ["invoices"],
+        retained: [],
+        presumed: true,
+      },
     ]);
     await after.app.stop();
   });

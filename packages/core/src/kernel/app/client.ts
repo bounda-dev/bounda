@@ -44,7 +44,7 @@ import { checkPersonId, isPersonId } from "../personal-data/transact.ts";
 import type { ProcessRunner } from "../process/runner.ts";
 import type { QueryRunner } from "../query/runner.ts";
 import type { RebuildReadModelResult } from "../read-model/rebuild.ts";
-import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
+import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import { PersonalDataChangedError } from "../recipients/gate.ts";
 import { recipientsOf as listRecipientsOf } from "../recipients/listing.ts";
 import type { PendingRecipients } from "../recipients/pending.ts";
@@ -328,7 +328,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
                 actor,
                 categories: personalCategories,
                 intentions,
-                portOf: currentPort(recipients),
+                addressOf: currentAddress(recipients),
                 options,
                 report,
               }),
@@ -352,7 +352,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
                 actor,
                 categories: personalCategories,
                 intentions,
-                portOf: currentPort(recipients),
+                addressOf: currentAddress(recipients),
                 options,
                 report,
               }),

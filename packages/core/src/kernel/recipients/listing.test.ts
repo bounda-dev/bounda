@@ -40,16 +40,28 @@ const MAILCHIMP: ImplementationRecipient = {
   transfer: recipientTransferOf("US", "standard-contractual-clauses"),
 };
 
+const BREVO: ImplementationRecipient = {
+  implementation: "brevo",
+  name: "Brevo",
+  kind: "third-party",
+  country: "FR",
+  transfer: null,
+};
+
+const ADVERTISER: ImplementationRecipient = { ...MAILCHIMP, implementation: "ads", name: "Ads" };
+
 const recipient = (overrides: Partial<RecipientRuntime>): RecipientRuntime => ({
   port: "customer.mailer",
   owner: "customer",
   name: "mailer",
   recipient: MAILCHIMP,
-  implementations: new Set(["mailchimp"]),
+  chosen: "mailchimp",
+  implementations: new Map([["mailchimp", MAILCHIMP]]),
+  formerImplementations: new Map(),
   categories: ["contact"],
   formerly: [],
   handlers: {} as RecipientRuntime["handlers"],
-  implementation: () => undefined,
+  implementation: async () => undefined,
   ...overrides,
 });
 
@@ -57,21 +69,17 @@ const MAILER = recipient({ formerly: ["customer.newsletter"] });
 const CRM = recipient({
   port: "customer.crm",
   name: "crm",
-  recipient: {
-    implementation: "brevo",
-    name: "Brevo",
-    kind: "third-party",
-    country: "FR",
-    transfer: null,
-  },
-  implementations: new Set(["brevo"]),
+  recipient: BREVO,
+  chosen: "brevo",
+  implementations: new Map([["brevo", BREVO]]),
   categories: ["invoices", "contact"],
 });
 const ADS = recipient({
   port: "customer.ads",
   name: "ads",
-  recipient: { ...MAILCHIMP, implementation: "ads", name: "Ads" },
-  implementations: new Set(["ads"]),
+  recipient: ADVERTISER,
+  chosen: "ads",
+  implementations: new Map([["ads", ADVERTISER]]),
   categories: ["default"],
 });
 
@@ -250,8 +258,12 @@ describe("recipientsOf", () => {
     });
     await storage.recipients.declare(
       [
-        { port: "customer.crm", categories: ["invoices", "contact", "marketing"] },
-        { port: "order.gone", categories: ["contact"] },
+        {
+          port: "customer.crm",
+          implementation: "brevo",
+          categories: ["invoices", "contact", "marketing"],
+        },
+        { port: "order.gone", implementation: "mailchimp", categories: ["contact"] },
       ],
       1,
       "2026-01-02T00:00:00.000Z",
@@ -352,7 +364,7 @@ describe("recipientsOfPage", () => {
       await append("customer", person, "CustomerRegistered", {}, person);
     }
     await storage.recipients.declare(
-      [{ port: "customer.crm", categories: ["invoices", "contact"] }],
+      [{ port: "customer.crm", implementation: "brevo", categories: ["invoices", "contact"] }],
       100,
       "2026-01-02T00:00:00.000Z",
     );
@@ -369,7 +381,13 @@ describe("recipientsOfPage", () => {
         expired: [],
         retained: [],
         recipients: [
-          { port: "customer.crm", categories: ["invoices"], retained: [], presumed: true },
+          {
+            port: "customer.crm",
+            implementation: "brevo",
+            categories: ["invoices"],
+            retained: [],
+            presumed: true,
+          },
         ],
       },
       "c-001",
@@ -415,7 +433,7 @@ describe("recipientsOfPage", () => {
 
   it("reads no event for a page when no recipient was declared late", async () => {
     await storage.recipients.declare(
-      [{ port: "customer.crm", categories: ["contact"] }],
+      [{ port: "customer.crm", implementation: "brevo", categories: ["contact"] }],
       0,
       "2026-01-02T00:00:00.000Z",
     );
@@ -434,7 +452,7 @@ describe("recipientsOfPage", () => {
 
   it("loads no stream when no person of the page came before a recipient declared late", async () => {
     await storage.recipients.declare(
-      [{ port: "customer.crm", categories: ["contact"] }],
+      [{ port: "customer.crm", implementation: "brevo", categories: ["contact"] }],
       1,
       "2026-01-02T00:00:00.000Z",
     );
@@ -683,7 +701,11 @@ describe("recipientsOf, merged and ordered", () => {
         ],
       });
     });
-    await storage.recipients.declare([{ port: "customer.crm", categories: ["contact"] }], 1, "t");
+    await storage.recipients.declare(
+      [{ port: "customer.crm", implementation: "brevo", categories: ["contact"] }],
+      1,
+      "t",
+    );
     await storage.recipients.disclose(
       [
         disclosure({
@@ -716,15 +738,15 @@ describe("recipientStatuses", () => {
     );
     await storage.recipients.declare(
       [
-        { port: "customer.crm", categories: ["contact"] },
-        { port: "customer.ads", categories: ["default"] },
+        { port: "customer.crm", implementation: "brevo", categories: ["contact"] },
+        { port: "customer.ads", implementation: "ads", categories: ["default"] },
       ],
       4,
       "2026-02-01T00:00:00.000Z",
     );
-    await storage.recipients.caughtUp("customer.ads", 4);
+    await storage.recipients.caughtUp({ port: "customer.ads", implementation: "ads" }, 4);
     await storage.recipients.declare(
-      [{ port: "order.gone", categories: ["contact"] }],
+      [{ port: "order.gone", implementation: "mailchimp", categories: ["contact"] }],
       0,
       "2026-02-01T00:00:00.000Z",
     );
@@ -754,16 +776,17 @@ describe("recipientStatuses", () => {
           );
         }
       });
-    await letter("l-1", "customer.mailer");
-    await letter("l-2", "customer.newsletter");
-    await letter("l-3", "customer.mailer", "discarded");
-    await letter("l-4", "order.sms");
+    await letter("l-1", "customer.mailer.mailchimp");
+    await letter("l-2", "customer.newsletter.mailchimp");
+    await letter("l-3", "customer.mailer.mailchimp", "discarded");
+    await letter("l-4", "order.sms.twilio");
     expect(await recipientStatuses({ storage, recipients: runtime })).toEqual([
       {
         port: "customer.ads",
+        implementation: "ads",
         declared: {
+          chosen: true,
           recipient: {
-            implementation: "ads",
             name: "Ads",
             kind: "processor",
             country: "US",
@@ -782,9 +805,10 @@ describe("recipientStatuses", () => {
       },
       {
         port: "customer.crm",
+        implementation: "brevo",
         declared: {
+          chosen: true,
           recipient: {
-            implementation: "brevo",
             name: "Brevo",
             kind: "third-party",
             country: "FR",
@@ -798,9 +822,10 @@ describe("recipientStatuses", () => {
       },
       {
         port: "customer.mailer",
+        implementation: "mailchimp",
         declared: {
+          chosen: true,
           recipient: {
-            implementation: "mailchimp",
             name: "Mailchimp",
             kind: "processor",
             country: "US",
@@ -819,13 +844,28 @@ describe("recipientStatuses", () => {
       },
       {
         port: "customer.newsletter",
+        implementation: "mailchimp",
         declared: null,
         persons: 1,
         catchingUp: false,
         failedNotices: 1,
       },
-      { port: "order.gone", declared: null, persons: 0, catchingUp: false, failedNotices: 0 },
-      { port: "order.sms", declared: null, persons: 1, catchingUp: false, failedNotices: 1 },
+      {
+        port: "order.gone",
+        implementation: "mailchimp",
+        declared: null,
+        persons: 0,
+        catchingUp: false,
+        failedNotices: 0,
+      },
+      {
+        port: "order.sms",
+        implementation: "twilio",
+        declared: null,
+        persons: 1,
+        catchingUp: false,
+        failedNotices: 1,
+      },
     ]);
   });
 });

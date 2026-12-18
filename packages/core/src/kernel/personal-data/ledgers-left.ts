@@ -6,6 +6,7 @@ import type { ResolvedConfig } from "../../config/types.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { discloseAgain } from "../recipients/again.ts";
+import type { CurrentAddressFunction } from "../recipients/build.ts";
 import type { RecordLedgerClear } from "./access.ts";
 import { appliedEntryOf } from "./applied-record.ts";
 import {
@@ -149,7 +150,7 @@ export interface DiscloseLeftAgainArgs {
   readonly storage: Pick<Storage, "transact">;
   readonly left: () => Promise<LedgersLeft>;
   readonly concurrencyRetries: number;
-  readonly portOf: (port: string) => string;
+  readonly addressOf: CurrentAddressFunction;
 }
 
 export interface DiscloseLeftAgainFunction {
@@ -167,7 +168,7 @@ export const discloseLeftAgain: DiscloseLeftAgainFunction = async ({
   storage,
   left,
   concurrencyRetries,
-  portOf,
+  addressOf,
 }) => {
   let reached: LedgersLeft;
   try {
@@ -206,7 +207,7 @@ export const discloseLeftAgain: DiscloseLeftAgainFunction = async ({
               storage,
               concurrencyRetries,
               entry: { ...entry, disclosure },
-              portOf,
+              addressOf,
             });
           }
         }

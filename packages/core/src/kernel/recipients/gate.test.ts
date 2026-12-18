@@ -36,11 +36,13 @@ const recipient = (overrides: Partial<RecipientRuntime> = {}): RecipientRuntime 
   owner: "customer",
   name: "mailer",
   recipient: MAILCHIMP,
-  implementations: new Set(["mailchimp"]),
+  chosen: "mailchimp",
+  implementations: new Map([["mailchimp", MAILCHIMP]]),
+  formerImplementations: new Map(),
   categories: ["contact", "profile"],
   formerly: [],
   handlers: {} as RecipientRuntime["handlers"],
-  implementation: () => undefined,
+  implementation: async () => undefined,
   ...overrides,
 });
 

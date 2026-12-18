@@ -862,7 +862,7 @@ describe("bounda forgotten and bounda forget", () => {
     expect(all).toMatchObject({
       code: EXIT_OK,
       stdout:
-        "recipients\n  subscriber.mailer  Mailchimp, through mailchimp, processor, US, transferred to US under standard-contractual-clauses (article 46(2)(c)): contact; 1 person disclosed through it\n",
+        "recipients\n  subscriber.mailer.mailchimp (chosen)  Mailchimp, processor, US, transferred to US under standard-contractual-clauses (article 46(2)(c)): contact; 1 person disclosed through it\n",
     });
     const json = JSON.parse(
       (await cli(["recipients", ...withRecipients, "--json"], fixture)).stdout,
@@ -870,8 +870,10 @@ describe("bounda forgotten and bounda forget", () => {
     expect(json).toEqual([
       expect.objectContaining({
         port: "subscriber.mailer",
+        implementation: "mailchimp",
         declared: {
-          recipient: expect.objectContaining({ implementation: "mailchimp", name: "Mailchimp" }),
+          chosen: true,
+          recipient: expect.objectContaining({ name: "Mailchimp" }),
           categories: ["contact"],
         },
         persons: 1,
@@ -1278,10 +1280,10 @@ describe("bounda forgotten and bounda forget", () => {
   it("documents bounda recipients in its help", async () => {
     const help = (await cli(["recipients", "--help"], fixture)).stdout.replace(/\s+/g, " ");
     expect(help).toContain(
-      "print every port that sends personal data, who receives it, how many persons were disclosed through it and its failed notices; with a person, print as JSON the recipients of their data, recorded in the access log",
+      "print every implementation of the ports that send personal data, who receives it, how many persons were disclosed through it and its failed notices; with a person, print as JSON the recipients of their data, recorded in the access log",
     );
     expect(help).toContain("person the id of the person whose recipients to print");
-    expect(help).toContain("--json print every port as JSON");
+    expect(help).toContain("--json print every implementation as JSON");
     expect(help).toContain("--actor <id>");
   });
 

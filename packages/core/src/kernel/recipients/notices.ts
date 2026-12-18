@@ -1,8 +1,12 @@
 import type { Storage } from "../../adapter/adapter.ts";
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import type { DeadLetterErrorType } from "../../adapter/storage/dead-letter-store.ts";
 import {
   type DeclaredRecipient,
   mergedDeclaration,
+  type RecipientAddress,
+  recipientAddress,
+  recipientKey,
 } from "../../adapter/storage/recipient-store.ts";
 import type { ResolvedConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
@@ -46,21 +50,25 @@ import {
   traced,
 } from "../telemetry.ts";
 import type { UnitStores } from "../unit-of-work/unit-of-work.ts";
-import { RECIPIENT_EVENT_TYPES, type RecipientEvent, touchedBy, within } from "./addressing.ts";
-import type { RecipientRuntime, RecipientsRuntime } from "./build.ts";
+import {
+  isPresumed,
+  RECIPIENT_EVENT_TYPES,
+  type RecipientEvent,
+  touchedBy,
+  within,
+} from "./addressing.ts";
+import {
+  type CurrentAddressFunction,
+  currentAddress,
+  type RecipientRuntime,
+  type RecipientsRuntime,
+} from "./build.ts";
 
 export const RECIPIENTS_SUBSCRIBER: "recipients" = "recipients";
 
 const HANDLER_OF: Readonly<Record<string, RecipientHandlerName>> = Object.fromEntries(
   Object.entries(RECIPIENT_HANDLERS).map(([handler, type]) => [type, handler]),
 ) as Readonly<Record<string, RecipientHandlerName>>;
-
-/**
- * The port an event names a recipient by, as the app declares it now: a former key leads to the
- * port that took it over.
- */
-const portOf = (recipients: RecipientsRuntime, port: string): string =>
-  recipients.byPort[port]?.port ?? port;
 
 export interface NoticesOfFunction {
   (event: StoredEvent): readonly NotifiedRecipient[];
@@ -78,14 +86,15 @@ export const noticesOf: NoticesOfFunction = (event) =>
 
 export interface PresumedNoticeFunction {
   (
-    declared: Pick<DeclaredRecipient, "port" | "categories">,
+    declared: RecipientAddress & Pick<DeclaredRecipient, "categories">,
     event: StoredEvent,
   ): NotifiedRecipient | undefined;
 }
 
 /**
- * What a port declared after an event of the runtime's is told of it, presumed to hold every
- * category its stored declaration names; `undefined` when the event touches none of them.
+ * What the recipient of an implementation declared after an event of the runtime's is told of it,
+ * presumed to hold every category its stored declaration names; `undefined` when the event touches
+ * none of them.
  */
 export const presumedNotice: PresumedNoticeFunction = (declared, event) => {
   if (HANDLER_OF[event.type] === undefined) return undefined;
@@ -96,6 +105,7 @@ export const presumedNotice: PresumedNoticeFunction = (declared, event) => {
   if (categories.length === 0 && retained.length === 0) return undefined;
   return {
     port: declared.port,
+    implementation: declared.implementation,
     categories: categories as StoredCategoryName[],
     retained: retained as StoredCategoryName[],
     presumed: true,
@@ -104,13 +114,13 @@ export const presumedNotice: PresumedNoticeFunction = (declared, event) => {
 
 export interface RunNoticeArgs {
   /**
-   * The port as the event names it.
+   * The recipient as the event names it, by its `recipientKey`.
    */
-  readonly port: string;
+  readonly recipient: string;
   /**
    * What the recipient is told, for an event that does not name it: what a recipient declared
    * after the event is presumed to hold of what it touches. Read from the event when omitted, or
-   * so presumed when the event does not name the port.
+   * so presumed when the event does not name the recipient.
    */
   readonly told?: NotifiedRecipient | undefined;
   readonly event: StoredEvent;
@@ -121,8 +131,9 @@ export interface RunNoticeArgs {
 }
 
 /**
- * Tells one recipient of one event, through the handler its port module exports: the live
- * subscriber and a dead letter's retry both run it.
+ * Tells one recipient of one event, through the handler its port module exports and the
+ * implementation that sent it the data, whichever the app sends through now: the live subscriber
+ * and a dead letter's retry both run it.
  */
 export interface RecipientNotices {
   run(args: RunNoticeArgs): Promise<void>;
@@ -155,7 +166,7 @@ export interface CreateRecipientNoticesFunction {
 const superseded = async (
   storage: Pick<AppStorage, "eventStore">,
   recipients: RecipientsRuntime,
-  recipient: RecipientRuntime,
+  recipient: RecipientAddress,
   event: StoredEvent,
 ): Promise<boolean> => {
   if (event.type === PERSONAL_DATA_FORGOTTEN_EVENT || event.type === TENANT_FORGOTTEN_EVENT) {
@@ -166,40 +177,54 @@ const superseded = async (
     aggregateId: event.aggregateId,
     fromVersion: event.version + 1,
   });
+  const addressOf = currentAddress(recipients);
   return events.some(
     (later) =>
       later.type === PERSONAL_DATA_FORGOTTEN_EVENT &&
       (later.payload as PersonalDataForgottenPayload).whole &&
-      noticesOf(later).some(({ port }) => portOf(recipients, port) === recipient.port),
+      noticesOf(later).some(
+        (notice) => recipientKey(addressOf(notice)) === recipientKey(recipient),
+      ),
   );
 };
 
-// What `port`, as a letter names it, is presumed to hold: its stored declaration's categories, or
-// those of the port that took it over once the two became one.
+// What the recipient a letter names is presumed to hold: its stored declaration's categories, or
+// those of the one it was renamed to once the two became one.
 const presumptionOf = async (
   storage: Pick<AppStorage, "recipients">,
-  recipient: RecipientRuntime,
-  port: string,
-): Promise<Pick<DeclaredRecipient, "port" | "categories">> => {
+  port: RecipientRuntime,
+  named: RecipientAddress,
+  current: RecipientAddress,
+): Promise<RecipientAddress & Pick<DeclaredRecipient, "categories">> => {
   const declared = await storage.recipients.declared();
-  const row =
-    declared.find((each) => each.port === port) ??
-    declared.find((each) => each.port === recipient.port);
-  return { port, categories: row?.categories ?? recipient.categories };
+  const rowOf = ({ port, implementation }: RecipientAddress) =>
+    declared.find((each) => each.port === port && each.implementation === implementation);
+  const row = rowOf(named) ?? rowOf(current);
+  return { ...named, categories: row?.categories ?? port.categories };
 };
 
 // How many persons a page of `onTenantForgotten`'s `persons` reads at once.
 const PERSONS_PAGE = 500;
 
-// The persons the store recorded as disclosed to the port, page by page, in order.
+// The persons the store recorded as disclosed to the recipient, page by page, in order: under its
+// address now and any it had, since no start moves what a forgotten tenant's database holds.
 const disclosedTo = (
-  storage: Pick<AppStorage, "recipients">,
-  port: string,
+  { recipients: store }: Pick<AppStorage, "recipients">,
+  recipient: RecipientAddress,
+  addressOf: CurrentAddressFunction,
 ): (() => AsyncIterable<string>) =>
   async function* persons() {
+    const key = recipientKey(recipient);
+    const held = (await store.summary()).filter((each) => recipientKey(addressOf(each)) === key);
     let after: string | null = null;
     for (;;) {
-      const page = await storage.recipients.personsOf({ port, after, limit: PERSONS_PAGE });
+      const pages: (readonly string[])[] = await Promise.all(
+        held.map(({ port, implementation }) =>
+          store.personsOf({ port, implementation, after, limit: PERSONS_PAGE }),
+        ),
+      );
+      // Past the limit a person of one address may still precede the next page of another.
+      const page = [...new Set(pages.flat())].sort(codePointOrder).slice(0, PERSONS_PAGE);
       yield* page;
       if (page.length < PERSONS_PAGE) return;
       after = page.at(-1) ?? null;
@@ -225,29 +250,37 @@ export const createRecipientNotices: CreateRecipientNoticesFunction = ({
   returns,
 }) => ({
   // A notice writes nothing: the unit it runs on commits the claim, or the letter, alone.
-  run: async ({ port, event, attempt, retryId, actor, told: given, within: unit }) => {
-    const recipient = recipients.byPort[port];
+  run: async ({ recipient: key, event, attempt, retryId, actor, told: given, within: unit }) => {
+    const named = recipientAddress(key);
+    const port = recipients.byPort[named.port];
+    const current = currentAddress(recipients)(named);
     const handler = HANDLER_OF[event.type];
     if (handler === undefined) return;
     const told =
       given ??
-      noticesOf(event).find((notice) => notice.port === port) ??
-      (recipient === undefined
+      noticesOf(event).find((notice) => recipientKey(notice) === key) ??
+      (port === undefined
         ? undefined
-        : presumedNotice(await presumptionOf(storage, recipient, port), event));
+        : presumedNotice(await presumptionOf(storage, port, named, current), event));
     if (told === undefined) return;
-    if (recipient === undefined) {
+    if (port === undefined) {
       throw new ConfigurationError(
-        `Port ${port} is not declared any more, so its recipient cannot be told of ${event.type} ${event.id}: declare it again, or name it in sendsPersonalData.formerly of the port that took over, and retry this letter, or tell the recipient by hand and discard it`,
+        `Port ${named.port} is not declared any more, so the recipient of its implementation "${named.implementation}" cannot be told of ${event.type} ${event.id}: declare it again, or name it in sendsPersonalData.formerly of the port that took over, and retry this letter, or tell the recipient by hand and discard it`,
       );
     }
+    if (!port.implementations.has(current.implementation)) {
+      throw new ConfigurationError(
+        `Port ${port.port} has no implementation "${current.implementation}" any more, which sent its recipient what ${event.type} ${event.id} touches: add it again, or name it in recipient.formerly of the implementation it was renamed to, and retry this letter, or tell the recipient by hand and discard it`,
+      );
+    }
+    const recipient = recipientKey(current);
     const context = { ...causedBy(event), ...actedBy(actor) };
     const tenantWide = event.type === TENANT_FORGOTTEN_EVENT;
     const record = (outcome: "ok" | "failed", skipped: boolean, error: unknown) =>
       recordAccess({
         operation: "recipientNotice",
         detail: {
-          recipient: recipient.port,
+          recipient,
           event: event.type,
           eventId: event.id,
           categories: [...told.categories, ...told.retained],
@@ -260,28 +293,28 @@ export const createRecipientNotices: CreateRecipientNoticesFunction = ({
         outcome,
         error,
       });
-    if (await superseded(storage, recipients, recipient, event)) {
+    if (await superseded(storage, recipients, current, event)) {
       await record("ok", true, undefined);
       return;
     }
-    // By the key the notice is filed under, as its claim and letter are: a port renamed to one
-    // declared already is told under each key apart until the store joins the two.
+    // By the name the notice is filed under, as its claim and letter are: one renamed to another
+    // declared already is told under each name apart until the store joins the two.
     const idempotencyKey = deriveIdempotencyKey({
       kind: "recipient",
-      handler: port,
+      handler: key,
       subject: event.id,
       retryId,
     });
-    const { policies } = config.forAggregate(recipient.owner);
+    const { policies } = config.forAggregate(port.owner);
     await recorded(
       (outcome, error) => record(outcome, false, error),
       () =>
         traced({
           tracer,
           errorText: config.runtime.telemetry.errorText,
-          name: `bounda.recipient ${recipient.port}`,
+          name: `bounda.recipient ${recipient}`,
           attributes: {
-            [ATTRIBUTES.recipient]: recipient.port,
+            [ATTRIBUTES.recipient]: recipient,
             [ATTRIBUTES.eventId]: event.id,
             [ATTRIBUTES.eventType]: event.type,
             [ATTRIBUTES.correlationId]: event.metadata.correlationId,
@@ -291,26 +324,27 @@ export const createRecipientNotices: CreateRecipientNoticesFunction = ({
           run: () =>
             withTimeout({
               run: async (signal) => {
-                await (recipient.handlers[handler] as (args: unknown) => unknown)({
+                // Built within the time the handler has, if the app does not send through it now:
+                // one that cannot be is retried as a handler that fails.
+                const implementation = await port.implementation(current.implementation);
+                await (port.handlers[handler] as (args: unknown) => unknown)({
                   event: handedOutEvent({ aggregates, processes }, event),
                   categories: told.categories,
                   ...(event.type === PERSONAL_DATA_FORGOTTEN_EVENT
                     ? { retained: told.retained }
                     : {}),
-                  ...(tenantWide ? { persons: disclosedTo(storage, recipient.port) } : {}),
+                  ...(tenantWide
+                    ? { persons: disclosedTo(storage, current, currentAddress(recipients)) }
+                    : {}),
                   presumed: told.presumed,
                   idempotencyKey,
                   signal,
                   ...(returns === undefined
-                    ? { [recipient.name]: recipient.implementation() }
+                    ? { [port.name]: implementation }
                     : bindReturns(
                         returns,
-                        recipient.owner,
-                        {
-                          get [recipient.name]() {
-                            return recipient.implementation();
-                          },
-                        },
+                        port.owner,
+                        { [port.name]: implementation },
                         {
                           read: async (reads) => {
                             unit.read(await keyedReturned(storage.personalKeys, reads));
@@ -320,7 +354,7 @@ export const createRecipientNotices: CreateRecipientNoticesFunction = ({
                 });
               },
               timeoutMs: policies.timeoutMs,
-              subject: `recipient ${recipient.port}`,
+              subject: `recipient ${recipient}`,
               clock,
             }),
         }),
@@ -330,10 +364,14 @@ export const createRecipientNotices: CreateRecipientNoticesFunction = ({
 
 export interface RecipientDelivery {
   /**
-   * Tells the port's recipient of the event, through its own claim, retries and dead letter, as a
-   * policy reacts: `hold` while a retry waits or another instance holds the claim.
+   * Tells the recipient, by its `recipientKey`, of the event, through its own claim, retries and
+   * dead letter, as a policy reacts: `hold` while a retry waits or another instance holds the claim.
    */
-  deliver(port: string, event: StoredEvent, told?: NotifiedRecipient): Promise<ReactionOutcome>;
+  deliver(
+    recipient: string,
+    event: StoredEvent,
+    told?: NotifiedRecipient,
+  ): Promise<ReactionOutcome>;
 }
 
 export interface CreateRecipientDeliveryArgs {
@@ -355,7 +393,8 @@ export interface CreateRecipientDeliveryFunction {
 }
 
 /**
- * A port the app no longer declares gives up at once, its letter saying so.
+ * A recipient whose port, or whose implementation, the app has no more gives up at once, its letter
+ * saying so.
  */
 export const createRecipientDelivery: CreateRecipientDeliveryFunction = ({
   recipients,
@@ -366,28 +405,29 @@ export const createRecipientDelivery: CreateRecipientDeliveryFunction = ({
   pendingRetries,
   logger,
 }) => {
-  const letterIdOf = (port: string, event: StoredEvent): string =>
-    deriveDeadLetterId({ kind: "recipient", handler: port, subject: event.id });
+  const letterIdOf = (recipient: string, event: StoredEvent): string =>
+    deriveDeadLetterId({ kind: "recipient", handler: recipient, subject: event.id });
   return {
-    deliver: (port, event, told) => {
+    deliver: (recipient, event, told) => {
       // A port no longer declared gives up at once, on the app's own settings.
+      const { port } = recipientAddress(recipient);
       const { policies } = config.forAggregate(recipients.byPort[port]?.owner ?? "");
       return runAttempt({
         storage,
-        key: { handler: `recipient:${port}`, eventId: event.id },
+        key: { handler: `recipient:${recipient}`, eventId: event.id },
         retry: policies.retry,
         backoff: config.runtime.dispatcher.backoff,
         leaseMs: policies.timeoutMs * 2,
         concurrencyRetries: config.runtime.commands.concurrencyRetries,
         clock,
         pendingRetries,
-        run: (unit, attempt) => notices.run({ port, event, attempt, told, within: unit }),
+        run: (unit, attempt) => notices.run({ recipient, event, attempt, told, within: unit }),
         giveUp: async (unit, error, attempts, errorType: DeadLetterErrorType) => {
           const now = clock.now().toISOString();
           await unit.deadLetterStore.add({
-            id: letterIdOf(port, event),
+            id: letterIdOf(recipient, event),
             kind: "recipient",
-            handler: port,
+            handler: recipient,
             eventId: event.id,
             eventType: event.type,
             aggregateType: event.aggregateType,
@@ -401,11 +441,11 @@ export const createRecipientDelivery: CreateRecipientDeliveryFunction = ({
           });
         },
         gaveUp: (attempts, errorType, error) => {
-          deadLettered({ kind: "recipient", handler: port, errorType });
+          deadLettered({ kind: "recipient", handler: recipient, errorType });
           logger.warn("recipient notice dead-lettered", {
-            recipient: port,
+            recipient,
             eventId: event.id,
-            letterId: letterIdOf(port, event),
+            letterId: letterIdOf(recipient, event),
             errorType,
             attempts,
             error,
@@ -413,7 +453,7 @@ export const createRecipientDelivery: CreateRecipientDeliveryFunction = ({
         },
         willRetry: (attempts, error) => {
           logger.warn("recipient notice failed; will retry", {
-            recipient: port,
+            recipient,
             eventId: event.id,
             attempts,
             error,
@@ -448,6 +488,7 @@ export const createRecipientSubscriber: CreateRecipientSubscriberFunction = ({
   name: RECIPIENTS_SUBSCRIBER,
   kind: "policy",
   process: async (events) => {
+    const addressOf = currentAddress(recipients);
     const held = new Set<string>();
     let done = events.length;
     let behind: ReadonlySet<string> | undefined;
@@ -456,13 +497,14 @@ export const createRecipientSubscriber: CreateRecipientSubscriberFunction = ({
       if (notices.length === 0) continue;
       behind ??= new Set(
         (await storage.recipients.declared())
+          .filter(isPresumed)
           .filter(({ caughtUpThrough, presumedThrough }) => caughtUpThrough < presumedThrough)
-          .map(({ port }) => portOf(recipients, port)),
+          .map((declared) => recipientKey(addressOf(declared))),
       );
-      for (const { port } of notices) {
-        const key = portOf(recipients, port);
+      for (const notice of notices) {
+        const key = recipientKey(addressOf(notice));
         if (held.has(key)) continue;
-        if (behind.has(key) || (await delivery.deliver(port, event)) === "hold") {
+        if (behind.has(key) || (await delivery.deliver(recipientKey(notice), event)) === "hold") {
           held.add(key);
           done = Math.min(done, index);
         }
@@ -481,8 +523,9 @@ export interface CheckCatchUpsNamedFunction {
   (args: CheckCatchUpsNamedArgs): void;
 }
 
-// A port still behind that no port of the app names would never run its catch-up, and what it
-// was still to be told would be lost.
+// A port still behind that no port of the app names would never run its catch-up, and what its
+// recipients were still to be told would be lost. One whose implementation is gone runs it, each
+// notice a dead letter that says so.
 export const checkCatchUpsNamed: CheckCatchUpsNamedFunction = ({ declared, recipients }) => {
   const orphaned = declared.filter(
     ({ port, caughtUpThrough, presumedThrough }) =>
@@ -490,7 +533,7 @@ export const checkCatchUpsNamed: CheckCatchUpsNamedFunction = ({ declared, recip
   );
   if (orphaned.length === 0) return;
   throw new ConfigurationError(
-    `No port of the app declares or names in sendsPersonalData.formerly these ports, still to be told, presumed, of what came before they were declared: ${orphaned.map(({ port }) => port).join(", ")}. Keep each declared, or named in sendsPersonalData.formerly of the port that took it over, until bounda status no longer says it is catching up`,
+    `No port of the app declares or names in sendsPersonalData.formerly these ports, still to be told, presumed, of what came before they were declared: ${[...new Set(orphaned.map(({ port }) => port))].join(", ")}. Keep each declared, or named in sendsPersonalData.formerly of the port that took it over, until bounda status no longer says it is catching up`,
   );
 };
 
@@ -519,9 +562,9 @@ export interface CreateRecipientCatchUpFunction {
 /**
  * A recipient declared after data already existed is presumed to hold it, and so to hold what a
  * forgetting, a restriction or a redaction before it was declared touched: each such event is told
- * to it, presumed, in order, before any later one is; one it holds stops it for this pass. A port
- * renamed to one declared already is told under its former key, of what its own declaration names,
- * until the store joins the two.
+ * to it, presumed, in order, before any later one is; one it holds stops it for this pass. One
+ * renamed to another declared already is told under its former name, of what its own declaration
+ * names, until the store joins the two.
  */
 export const createRecipientCatchUp: CreateRecipientCatchUpFunction = ({
   recipients,
@@ -531,11 +574,10 @@ export const createRecipientCatchUp: CreateRecipientCatchUpFunction = ({
 }) => ({
   sweep: async () => {
     let told = 0;
-    const declarations = await storage.recipients.declared();
+    const declarations = (await storage.recipients.declared()).filter(isPresumed);
     for (const declared of declarations) {
       if (declared.caughtUpThrough >= declared.presumedThrough) continue;
-      const recipient = recipients.byPort[declared.port];
-      if (recipient === undefined) continue;
+      if (recipients.byPort[declared.port] === undefined) continue;
       const { events, unreadable } = await storage.eventStore.readReadable({
         afterPosition: declared.caughtUpThrough,
         limit: batchSize,
@@ -555,7 +597,7 @@ export const createRecipientCatchUp: CreateRecipientCatchUpFunction = ({
         const notice =
           event.aggregateType === BOUNDA_AGGREGATE ? presumedNotice(declared, event) : undefined;
         if (notice !== undefined) {
-          if ((await delivery.deliver(declared.port, event, notice)) === "hold") {
+          if ((await delivery.deliver(recipientKey(declared), event, notice)) === "hold") {
             through = event.position - 1;
             break;
           }
@@ -563,17 +605,25 @@ export const createRecipientCatchUp: CreateRecipientCatchUpFunction = ({
         }
         if (events.length === batchSize) through = event.position;
       }
-      await storage.recipients.caughtUp(declared.port, through);
+      await storage.recipients.caughtUp(declared, through);
     }
-    // The store joins a former port's declaration to its successor's once neither is behind.
+    // The store joins a former declaration to its successor's once neither is behind.
+    const addressOf = currentAddress(recipients);
     const caughtUp = await storage.recipients.declared();
     for (const former of caughtUp) {
-      const successor = recipients.byPort[former.port]?.port;
-      if (successor === undefined || successor === former.port) continue;
-      const held = caughtUp.find(({ port }) => port === successor);
+      if (former.implementation === null) continue;
+      const address = { port: former.port, implementation: former.implementation };
+      const { port, implementation } = addressOf(address);
+      if (port === former.port && implementation === former.implementation) continue;
+      const held = caughtUp.find(
+        (each) => each.port === port && each.implementation === implementation,
+      );
       if (held !== undefined && mergedDeclaration(former, held) === null) continue;
       await storage.transact((transaction) =>
-        transaction.recipients.rename(former.port, successor),
+        transaction.recipients.rename({
+          from: address,
+          to: { port, implementation },
+        }),
       );
     }
     return told;

@@ -1,6 +1,6 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
-import { currentPort } from "../recipients/build.ts";
+import { currentAddress } from "../recipients/build.ts";
 import { appliedEntryOf, createApplicationRecords } from "./applied-record.ts";
 import { logForgotten } from "./forget.ts";
 import { commitsAfterLifts, type ForgetIntentions } from "./intention.ts";
@@ -132,7 +132,7 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       done[index] = applied;
       each?.(entry, applied);
     };
-    if (await heldEntry(storage, entry, currentPort(applying.recipients))) {
+    if (await heldEntry(storage, entry, currentAddress(applying.recipients))) {
       told({ ...of, outcome: "held" });
       continue;
     }
