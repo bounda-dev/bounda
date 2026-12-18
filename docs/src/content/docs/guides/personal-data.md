@@ -410,7 +410,7 @@ them too:
 const waiting = await app.personalDataChanges();
 // [{ category: "invoices", acceptedAt: "2026-03-01T00:00:00.000Z",
 //    retention: { accepted: "6y", declared: "30d" },
-//    erasedBy: ["requested", "objection", "tenant"] }]
+//    erasedBy: ["requested", "objection", "tenant"], moved: null }]
 const { changes, behind } = await app.previewPersonalDataChanges();
 // [{ ...waiting[0], persons: 12, restricted: 2,
 //    recipients: [{ port: "customer.billing", persons: 9 }] }]
@@ -418,7 +418,9 @@ await app.as("ops-ana").acceptPersonalDataChanges();
 ```
 
 - **The count is of the next passes.** It leaves out whose data goes later, as their retention ends
-  or they are forgotten. It reads every person the database holds, so call it before accepting, not
+  or they are forgotten. For a field moved, it counts whoever loses its values once they move: whose
+  key of the category they go to was forgotten, or is past its retention. It reads every person the
+  database holds, so call it before accepting, not
   on every request; and while `behind` is above `0` the worker has that many events to read before it
   knows when each person was last active, so the numbers may change.
 - **Accepting destroys nothing itself.** The worker's next passes do, as they would for any
@@ -442,9 +444,10 @@ await app.as("ops-ana").acceptPersonalDataChanges();
 - **Make an objection again once accepted.** One [upheld](#after-an-objection) while the change waits
   keeps what the accepted declaration exempts, until its retention ends. After accepting, call
   `forget` with `objection: true` again for whoever objected meanwhile.
-- **A field's category is not part of it.** This compares what each category declares, not which one
-  a field is in: a field [moved to a category](#changing-a-category) that keeps less follows it once
-  the backfill has sealed it there, with nothing to accept.
+- **A field's category is part of it.** The database also keeps the category it accepted each
+  field in, so a field [moved to a category](#changing-a-category) that keeps less waits as a change
+  of its own, listed under the category it moves to with `moved: { from, fields }`, and `moved:
+  null` for a change of the category itself.
 - **What people are told follows what is kept.** The [export](#exporting-a-persons-data) describes
   each category as the code declares it, and its `keptUntil` and `restrictedUntil` say when the
   runtime forgets what it holds, under both.
@@ -470,6 +473,36 @@ person forgotten in its old category, stays as it is: it was forgotten already. 
 earlier marks walks the stream again too. An event of a [retired
 type](/guides/changing-events/#retiring-an-event-type) has no marks of today to move to: what it
 holds sealed stays in the category it was sealed under.
+
+A move to a category that keeps less, `invoices` kept 6 years by law to `contact` kept 30 days on
+consent, destroys nothing until you [accept it](#changing-the-declaration), as a shorter retention
+does:
+
+```
+declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply
+  contact  takes customer.InvoiceIssued.address from invoices: kept 30d instead of 6y, no longer kept past a forgetting on request, an objection or the tenant's (in force since 2026-03-01T00:00:00.000Z)
+```
+
+- **Until you accept it, the values stay where they were.** The walk leaves the address sealed in
+  `invoices`, which lets it go only once `contact` would too: the retention waits for the later end,
+  and a forgetting keeps what either exempts. What `contact` holds of its own follows `contact`
+  alone, as do the values written since under the new marks.
+- **Once you accept it, the values move.** The worker walks back to them and seals them in
+  `contact`, as a forgetting or a retention there since says: a person forgotten in `contact`, or
+  past its 30 days, loses them.
+- **A move to a category that keeps as much needs nothing.** The database takes the field in its
+  new category at once.
+- **The same holds for any move**: into or out of the default category, out of a [retired
+  one](#retiring-a-category), or to a category that replaces one retired with it. An instance of the
+  earlier code still running keeps writing the field where its code marks it, and one that starts
+  again takes nothing back of what waits.
+- **A field renamed in the same deploy waits too.** A field an event, a command or a process state
+  gains while it loses one the database accepted is taken to hold what that one held, as an
+  [upcast](/guides/changing-events/) may have renamed it: its move waits, and is listed under its new
+  name.
+- **A read model's column does not move with the field.** It is sealed in the category the read
+  model marks it in, which a forgetting goes by while the move waits, and a rebuild projects it again
+  from the event.
 
 A category a deploy adds is one the previous code does not know while the deploy rolls across
 instances, so it cannot tell whether the new code keeps a key given in it. The store records every
@@ -529,8 +562,9 @@ export const categories = {
   every person whose data existed then, so a forgetting and the end of its retention keep telling
   the port to erase it. A port recorded as receiving it is told as any recorded one is.
 - **What moved out of it.** A field moved from it to a category in use is sealed anew there by the
-  [backfill](#marking-a-field-later), as for any move: once the walk catches up, what the retired
-  category holds is what a forgetting kept and what events of [retired
+  [backfill](#marking-a-field-later), as for any move, once [accepted](#changing-a-category) when
+  that category keeps less: once the walk catches up, what the retired category holds is what a
+  forgetting kept, what a move that waits left there, and what events of [retired
   types](/guides/changing-events/#retiring-an-event-type) sealed in it.
 
 The entry stays in the file for good, as a retired event type's module does. The store records every

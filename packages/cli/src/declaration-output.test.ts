@@ -1,6 +1,6 @@
 import type { PersonalDataChangePreview } from "@bounda-dev/core";
 import { describe, expect, it } from "vitest";
-import { formatPreview } from "./declaration-output.ts";
+import { formatPersonalDataChange, formatPreview } from "./declaration-output.ts";
 
 const preview = (
   counts: Partial<Pick<PersonalDataChangePreview, "persons" | "restricted" | "recipients">>,
@@ -9,6 +9,7 @@ const preview = (
   acceptedAt: "2026-03-01T00:00:00.000Z",
   retention: { accepted: "6y", declared: "30d" },
   erasedBy: [],
+  moved: null,
   persons: 0,
   restricted: 0,
   recipients: [],
@@ -36,5 +37,20 @@ describe("formatPreview", () => {
     ],
   ])("says of %j what accepting it destroys", (counts, text) => {
     expect(formatPreview(preview(counts))).toBe(text);
+  });
+});
+
+describe("formatPersonalDataChange", () => {
+  it("names the fields moved to the category and the one they come from", () => {
+    expect(
+      formatPersonalDataChange({
+        ...preview({}),
+        category: "contact",
+        erasedBy: ["requested"],
+        moved: { from: "invoices", fields: ["customer.Ordered.address", "customer.Paid.iban"] },
+      }),
+    ).toBe(
+      "contact  takes customer.Ordered.address, customer.Paid.iban from invoices: kept 30d instead of 6y, no longer kept past a forgetting on request (in force since 2026-03-01T00:00:00.000Z)",
+    );
   });
 });

@@ -1,7 +1,9 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import type {
   AcceptedCategory,
   AcceptedDeclaration,
+  AcceptedField,
 } from "../../adapter/storage/accepted-declaration-store.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import { fenceError, isFenceError } from "../../adapter/storage/tenant-fence.ts";
@@ -91,15 +93,37 @@ export interface KeepingOfFunction {
   ): Promise<Keeping>;
 }
 
+// The categories a field the code marks may still have values in, but the one it marks it in: a
+// move the database has yet to accept leaves them there, kept as long as that one keeps them too,
+// so they go only once both let them. A field the code does not mark, as of a retired type, moves
+// no more.
+const linksOf = (
+  declaration: AcceptedDeclaration | null,
+  categories: PersonalCategories,
+): ReadonlyMap<string, ReadonlySet<string>> => {
+  const links = new Map<string, Set<string>>();
+  for (const [id, { category: own }] of categories.fields) {
+    for (const other of acceptedFieldOf(declaration, id)?.categories ?? []) {
+      if (other !== own) links.set(other, (links.get(other) ?? new Set()).add(own));
+    }
+  }
+  return links;
+};
+
 const keepingUnder = (
   declaration: AcceptedDeclaration | null,
   categories: PersonalCategories,
 ): Keeping => {
   const accepted = new Map(Object.entries(declaration?.categories ?? {}));
-  const rulesOf = (name: string): readonly CategoryRule[] =>
+  const links = linksOf(declaration, categories);
+  const ownRulesOf = (name: string): readonly CategoryRule[] =>
     [categories.of(name)]
       .flatMap((category) => (category === undefined ? [] : [ruleOf(category)]))
       .concat(accepted.get(name) ?? []);
+  const rulesOf = (name: string): readonly CategoryRule[] => [
+    ...ownRulesOf(name),
+    ...[...(links.get(name) ?? [])].flatMap(ownRulesOf),
+  ];
   const keeps: Keeping["keeps"] = (name, reason) =>
     rulesOf(name).some(({ survivesObjection, survivesRequest }) =>
       reason === "objection" ? survivesObjection : survivesRequest,
@@ -170,11 +194,18 @@ const lastsAsLong = (one: Retention | null, other: Retention | null): boolean =>
 
 /**
  * What `bounda.personal-data.ts`, or `runtime.personalData.retention` for the category `default`,
- * declares of a category that keeps its data for less than the database accepted: nothing is
- * destroyed for it until `acceptPersonalDataChanges`.
+ * declares of a category that keeps its data for less than the database accepted, or a field the
+ * code moved to it from a category that keeps more: nothing is destroyed for it until
+ * `acceptPersonalDataChanges`.
  */
 export interface PersonalDataChange {
   readonly category: string;
+  /**
+   * For fields moved to `category`, the category their values come from and the fields, as
+   * `customer.CustomerRegistered.email`, compared below with what it keeps; `null` for a change of
+   * the category's own declaration.
+   */
+  readonly moved: { readonly from: string; readonly fields: readonly string[] } | null;
   /**
    * When the database accepted what it still applies, as an ISO timestamp.
    */
@@ -192,6 +223,22 @@ export interface PersonalDataChange {
   readonly erasedBy: readonly ("requested" | "objection" | "tenant")[];
 }
 
+// A field's id is its own.
+const acceptedFieldOf = (
+  declaration: AcceptedDeclaration | null,
+  id: string,
+): AcceptedField | undefined =>
+  declaration?.fields !== undefined && Object.hasOwn(declaration.fields, id)
+    ? declaration.fields[id]
+    : undefined;
+
+// Whether the field's values are accepted in the category alone.
+const solelyIn = (field: AcceptedField | undefined, category: string): boolean =>
+  field !== undefined && field.categories.length === 1 && field.categories[0] === category;
+
+const sameCategories = (one: readonly string[], other: readonly string[]): boolean =>
+  one.length === other.length && one.every((name, at) => name === other[at]);
+
 // A category may go by a name every object has, as `constructor`.
 const acceptedOf = (
   declaration: AcceptedDeclaration | null,
@@ -201,10 +248,12 @@ const acceptedOf = (
     ? declaration.categories[name]
     : undefined;
 
+// What the category declares against what the database accepted of it, or of the category fields
+// moved to it come from.
 const changeOf = (
   category: PersonalCategory,
   accepted: AcceptedCategory | undefined,
-): PersonalDataChange | null => {
+): Omit<PersonalDataChange, "moved"> | null => {
   if (accepted === undefined) return null;
   const declared = ruleOf(category);
   const retention =
@@ -227,6 +276,47 @@ const changeOf = (
         retention,
         erasedBy,
       };
+};
+
+export interface WaitingMovesOfFunction {
+  (declaration: AcceptedDeclaration | null, categories: PersonalCategories): ReadonlySet<string>;
+}
+
+// Each move of a value, `[from, into]` as JSON, that waits for an operator: to a category that keeps
+// less than one some field the code marks in it may have values in, as long as the database has not
+// accepted that field in it alone. A field it knows nothing of yet may have values anywhere.
+export const waitingMovesOf: WaitingMovesOfFunction = (declaration, categories) => {
+  const waiting = new Set<string>();
+  for (const [id, { category: into }] of categories.fields) {
+    const field = acceptedFieldOf(declaration, id);
+    const category = categories.of(into);
+    if (solelyIn(field, into) || category === undefined) continue;
+    for (const from of field?.categories ?? Object.keys(declaration?.categories ?? {})) {
+      if (from !== into && changeOf(category, acceptedOf(declaration, from)) !== null) {
+        waiting.add(JSON.stringify([from, into]));
+      }
+    }
+  }
+  return waiting;
+};
+
+// Where the database accepted the values of a field it knows nothing of: in those of the fields of
+// the same event, command or process the code no longer marks, which an upcast may have renamed it
+// from.
+const inheritedOf = (
+  declaration: AcceptedDeclaration | null,
+  categories: PersonalCategories,
+  id: string,
+): AcceptedField | undefined => {
+  const owner = id.slice(0, id.lastIndexOf(":") + 1);
+  const left = Object.entries(declaration?.fields ?? {}).filter(
+    ([other]) => other.startsWith(owner) && !categories.fields.has(other),
+  );
+  if (left.length === 0) return undefined;
+  return {
+    categories: [...new Set(left.flatMap(([, { categories: held }]) => held))],
+    acceptedAt: left[0]?.[1].acceptedAt as string,
+  };
 };
 
 const sameRule = (one: CategoryRule, other: CategoryRule): boolean =>
@@ -269,7 +359,7 @@ export interface DeclarationAcceptance {
    */
   stored(events: readonly StoredEvent[]): Promise<void>;
   /**
-   * What waits for `accept`, in the order the categories are declared.
+   * What waits for `accept`: the categories in the order they are declared, then the fields moved.
    */
   changes(): Promise<readonly PersonalDataChange[]>;
   /**
@@ -307,30 +397,89 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
   clock,
   logger,
 }) => {
-  const changesIn = (
+  const declared = categories.all.map((category) => ({
+    category,
+    name: category.name,
+    rule: ruleOf(category),
+  }));
+  const fields = [...categories.fields];
+  const order = new Map(declared.map(({ name }, at) => [name, at]));
+  const ownOf = (id: string): string => categories.fields.get(id)?.category as string;
+
+  const ownChangesIn = (
     accepted: AcceptedDeclaration | null,
   ): ReadonlyMap<string, PersonalDataChange> =>
     new Map(
       categories.all.flatMap((category) => {
         const change = changeOf(category, acceptedOf(accepted, category.name));
-        return change === null ? [] : [[category.name, change]];
+        return change === null ? [] : [[category.name, { ...change, moved: null }]];
       }),
     );
 
-  // Replaces the rules `next` gives, leaving every other as it is.
+  // A field's values the database accepted in a category that keeps more than the one the code
+  // moved it to, by both, with the ids of the fields.
+  const movesIn = (
+    accepted: AcceptedDeclaration | null,
+  ): readonly { readonly change: PersonalDataChange; readonly ids: readonly string[] }[] => {
+    const moves = new Map<
+      string,
+      { readonly change: Omit<PersonalDataChange, "moved">; readonly from: string; ids: string[] }
+    >();
+    for (const [id, { category: to }] of fields) {
+      const field = acceptedFieldOf(accepted, id);
+      const category = categories.of(to);
+      if (field === undefined || category === undefined) continue;
+      for (const from of field.categories) {
+        const change = from === to ? null : changeOf(category, acceptedOf(accepted, from));
+        if (change === null) continue;
+        const pair = JSON.stringify([to, from]);
+        const known = moves.get(pair);
+        if (known === undefined) moves.set(pair, { change, from, ids: [id] });
+        else known.ids.push(id);
+      }
+    }
+    return [...moves.values()]
+      .sort(
+        (one, other) =>
+          (order.get(one.change.category) ?? 0) - (order.get(other.change.category) ?? 0) ||
+          codePointOrder(one.from, other.from),
+      )
+      .map(({ change, from, ids }) => ({
+        change: {
+          ...change,
+          moved: {
+            from,
+            fields: ids.map((id) => categories.fields.get(id)?.name as string).sort(codePointOrder),
+          },
+        },
+        ids,
+      }));
+  };
+
+  const changesIn = (accepted: AcceptedDeclaration | null): readonly PersonalDataChange[] => [
+    ...ownChangesIn(accepted).values(),
+    ...movesIn(accepted).map(({ change }) => change),
+  ];
+
+  // Replaces the rules and fields `next` gives, leaving every other as it is.
   const replace = async (
     next: (
       transaction: StorageTransaction,
       accepted: AcceptedDeclaration,
-    ) => Promise<Readonly<Record<string, AcceptedCategory>>>,
+    ) => Promise<{
+      readonly categories: Readonly<Record<string, AcceptedCategory>>;
+      readonly fields: Readonly<Record<string, AcceptedField>>;
+    }>,
   ): Promise<void> =>
     storage.transact(async (transaction) => {
       const accepted = (await transaction.acceptedDeclaration.get()) ?? { categories: {} };
       const replaced = await next(transaction, accepted);
-      if (Object.keys(replaced).length === 0) return;
+      const moved = Object.keys(replaced.fields).length > 0;
+      if (Object.keys(replaced.categories).length === 0 && !moved) return;
       await transaction.acceptedDeclaration.put({
         ...accepted,
-        categories: { ...accepted.categories, ...replaced },
+        categories: { ...accepted.categories, ...replaced.categories },
+        ...(moved ? { fields: { ...accepted.fields, ...replaced.fields } } : {}),
       });
     });
 
@@ -345,12 +494,6 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     });
   };
 
-  const declared = categories.all.map((category) => ({
-    category,
-    name: category.name,
-    rule: ruleOf(category),
-  }));
-
   const fromLedger = async <T>(read: () => Promise<T>): Promise<T> => {
     try {
       return await read();
@@ -362,52 +505,93 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
   const takeIn = async (): Promise<void> => {
     const current = await storage.acceptedDeclaration.get();
     const held = await fromLedger(() => readDeclarationLedger({ ledger, formers }));
-    const since: ReadonlyMap<string, AcceptedCategory> =
-      held.latest > latestOf(current)
-        ? await fromLedger(() =>
-            held.rules([
-              ...new Set([
-                ...declared.map(({ name }) => name),
-                ...Object.keys(current?.categories ?? {}),
-              ]),
-            ]),
-          )
+    const behind = held.latest > latestOf(current);
+    const known = [
+      ...new Set([...declared.map(({ name }) => name), ...Object.keys(current?.categories ?? {})]),
+    ];
+    const since: ReadonlyMap<string, AcceptedCategory> = behind
+      ? await fromLedger(() => held.rules(known))
+      : new Map();
+    // A field the copy holds in the category the code marks it in alone, and the ledger otherwise,
+    // has values in that category alone, whatever was accepted since.
+    const unsettled = fields
+      .filter(([id, { category }]) => !solelyIn(acceptedFieldOf(current, id), category))
+      .map(([id]) => id);
+    const sinceFields: ReadonlyMap<string, AcceptedField> =
+      behind && unsettled.length > 0
+        ? await fromLedger(() => held.fields(unsettled, known))
         : new Map();
-    const differs = declared.some(({ name, rule }) => {
-      const known = since.get(name) ?? acceptedOf(current, name);
-      return known === undefined || !sameRule(known, rule);
-    });
-    if (since.size > 0 || differs) {
+    const differs =
+      declared.some(({ name, rule }) => {
+        const known = since.get(name) ?? acceptedOf(current, name);
+        return known === undefined || !sameRule(known, rule);
+      }) ||
+      fields.some(
+        ([id, { category }]) =>
+          !solelyIn(sinceFields.get(id) ?? acceptedFieldOf(current, id), category),
+      );
+    if (since.size > 0 || sinceFields.size > 0 || differs) {
       await replace(async ({ personalKeys, eventStore }, accepted) => {
         // Another instance may have taken it meanwhile, and gone on from there.
-        const replaced = new Map(held.latest > latestOf(accepted) ? since : []);
+        const taking = held.latest > latestOf(accepted);
+        const replaced = new Map(taking ? since : []);
+        const replacedFields = new Map(taking ? sinceFields : []);
         // Past every other, as the clock of the instance that accepted one may run ahead: of two
         // declarations, the one accepted last is in force.
         const acceptedAt = new Date(
           Math.max(clock.now().getTime(), latestOf(accepted) + 1, held.latest + 1),
         ).toISOString();
         const holding = await personalKeys.categories();
+        // Inactivity past the app's own retention forgets a person as a whole, one who holds no
+        // key too, whom any event may name.
+        const anyEvent = (await eventStore.lastPosition()) > 0;
+        const holds = (name: string): boolean =>
+          name === DEFAULT_PERSONAL_CATEGORY ? anyEvent : holding.includes(name);
         for (const { category, name, rule } of declared) {
           const known = replaced.get(name) ?? acceptedOf(accepted, name);
-          // Inactivity past the app's own retention forgets a person as a whole, one who holds no
-          // key too, whom any event may name.
-          const holds =
-            name === DEFAULT_PERSONAL_CATEGORY
-              ? (await eventStore.lastPosition()) > 0
-              : holding.includes(name);
           const settled =
-            known === undefined || !holds || changeOf(category, known) === null
+            known === undefined || !holds(name) || changeOf(category, known) === null
               ? rule
               : widest(known, rule);
           if (known === undefined || !sameRule(known, settled)) {
             replaced.set(name, { ...settled, acceptedAt });
           }
         }
-        return Object.fromEntries(replaced);
+        // A field's values stay in a category that keeps more than the one the code marks it in,
+        // until an operator accepts their move: only one no data is held of goes. To one that
+        // keeps as much, they move with nothing to accept.
+        const ruleIn = (name: string): AcceptedCategory | undefined =>
+          replaced.get(name) ?? acceptedOf(accepted, name);
+        for (const [id, { category: own }] of fields) {
+          const known =
+            replacedFields.get(id) ??
+            acceptedFieldOf(accepted, id) ??
+            inheritedOf(accepted, categories, id);
+          const category = categories.of(own);
+          const others = (known?.categories ?? []).filter(
+            (name) =>
+              name !== own &&
+              holds(name) &&
+              category !== undefined &&
+              changeOf(category, ruleIn(name)) !== null,
+          );
+          const next = [...others, own];
+          if (known === undefined || !sameCategories(known.categories, next)) {
+            replacedFields.set(id, { categories: next, acceptedAt });
+          }
+        }
+        return {
+          categories: Object.fromEntries(replaced),
+          fields: Object.fromEntries(replacedFields),
+        };
       });
     }
     await recordIn(held);
-    const left = [...changesIn(await storage.acceptedDeclaration.get()).keys()];
+    const left = [
+      ...new Set(
+        changesIn(await storage.acceptedDeclaration.get()).map(({ category }) => category),
+      ),
+    ];
     if (left.length > 0 && warnedOf !== left.join()) {
       logger.warn(
         "the personal data declaration keeps less than what the database accepted: nothing is destroyed for it until an operator accepts it, as bounda personal-data changes --apply does",
@@ -455,6 +639,10 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     declared.some(({ name, rule }) => {
       const known = acceptedOf(accepted, name);
       return known === undefined || !sameRule(known, widest(known, rule));
+    }) ||
+    fields.some(([id, { category }]) => {
+      const known = acceptedFieldOf(accepted, id);
+      return known === undefined || !known.categories.includes(category);
     });
 
   return {
@@ -469,7 +657,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         logger.error("the personal data declaration could not be checked again", { error });
       }
     },
-    changes: async () => [...changesIn(await storage.acceptedDeclaration.get()).values()],
+    changes: async () => changesIn(await storage.acceptedDeclaration.get()),
     accept: async (changing) => {
       // Told before the ledger hears of it, which a fence may not cover.
       const fence = await storage.fence.read();
@@ -488,10 +676,12 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           : error;
       });
       const listed = await storage.acceptedDeclaration.get();
-      const waiting = changesIn(listed);
-      if (listed === null || waiting.size === 0) return [];
+      const waiting = ownChangesIn(listed);
+      const moves = movesIn(listed);
+      if (listed === null || (waiting.size === 0 && moves.length === 0)) return [];
       const held = await recorded(() => readDeclarationLedger({ ledger, formers }));
       const accepting = declared.filter(({ name }) => waiting.has(name));
+      const moving = [...new Set(moves.flatMap(({ ids }) => ids))];
       const at = Math.max(clock.now().getTime(), latestOf(listed) + 1, held.latest + 1);
       const acceptingAt = (time: number): Readonly<Record<string, AcceptedCategory>> =>
         Object.fromEntries(
@@ -500,13 +690,26 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
             { ...rule, acceptedAt: new Date(time).toISOString() },
           ]),
         );
+      const movingAt = (time: number): Readonly<Record<string, AcceptedField>> =>
+        Object.fromEntries(
+          moving.map((id) => [
+            id,
+            { categories: [ownOf(id)], acceptedAt: new Date(time).toISOString() },
+          ]),
+        );
       changing?.();
       await recorded(() =>
-        held.record({ ...listed, categories: { ...listed.categories, ...acceptingAt(at) } }),
+        held.record({
+          ...listed,
+          categories: { ...listed.categories, ...acceptingAt(at) },
+          fields: { ...listed.fields, ...movingAt(at) },
+        }),
       );
-      // Only what was listed: a category that code keeping it for longer widened meanwhile waits
-      // on. Accepted past what the ledger just took, which lacks what changed meanwhile.
+      // Only what was listed: a category that code keeping it for longer widened meanwhile, and a
+      // field code marked in another category meanwhile, wait on. Accepted past what the ledger
+      // just took, which lacks what changed meanwhile.
       let taken: readonly string[] = [];
+      let movedNow: readonly string[] = [];
       await replace(async (_, accepted) => {
         const known = (name: string) => acceptedOf(accepted, name) as AcceptedCategory;
         taken = accepting
@@ -516,23 +719,48 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
               sameRule(known(name), acceptedOf(listed, name) as AcceptedCategory),
           )
           .map(({ name }) => name);
+        const knownField = (id: string) => acceptedFieldOf(accepted, id) as AcceptedField;
+        movedNow = moving.filter(
+          (id) =>
+            solelyIn(knownField(id), ownOf(id)) ||
+            sameCategories(
+              knownField(id).categories,
+              (acceptedFieldOf(listed, id) as AcceptedField).categories,
+            ),
+        );
         const latest = latestOf(accepted);
         const unchanged = latest === latestOf(listed);
         const time = unchanged ? at : Math.max(latest, at) + 1;
         const rules = acceptingAt(time);
-        return Object.fromEntries(
-          accepting.map(({ name }) => [
-            name,
-            taken.includes(name)
-              ? (rules[name] as AcceptedCategory)
-              : { ...known(name), acceptedAt: new Date(time).toISOString() },
-          ]),
-        );
+        const placed = movingAt(time);
+        return {
+          categories: Object.fromEntries(
+            accepting.map(({ name }) => [
+              name,
+              taken.includes(name)
+                ? (rules[name] as AcceptedCategory)
+                : { ...known(name), acceptedAt: new Date(time).toISOString() },
+            ]),
+          ),
+          fields: Object.fromEntries(
+            moving.map((id) => [
+              id,
+              movedNow.includes(id)
+                ? (placed[id] as AcceptedField)
+                : { ...knownField(id), acceptedAt: new Date(time).toISOString() },
+            ]),
+          ),
+        };
       });
       await recordIn(held);
-      const done = [...waiting.values()].filter(({ category }) => taken.includes(category));
+      const done = [
+        ...[...waiting.values()].filter(({ category }) => taken.includes(category)),
+        ...moves
+          .filter(({ ids }) => ids.every((id) => movedNow.includes(id)))
+          .map(({ change }) => change),
+      ];
       logger.info("personal data declaration accepted", {
-        categories: done.map(({ category }) => category),
+        categories: [...new Set(done.map(({ category }) => category))],
       });
       return done;
     },

@@ -17,7 +17,10 @@ import { createLease, LEASE_MS, type Lease } from "../shared/lease.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
 import type { AtRestSealer } from "./at-rest.ts";
+import type { PersonalCategories } from "./categories.ts";
+import { latestOf } from "./declaration-ledger.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
+import { addHeld, type HeldMoves } from "./held-moves.ts";
 import { createPause, holdAfter } from "./hold.ts";
 import { heldBackPositions } from "./redaction-waits.ts";
 import {
@@ -40,7 +43,10 @@ import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
  * older shape, which a walk back to it moves up as it walks, until it reaches the head again;
  * `lease`, until when the instance walking holds the walk, renewed through a hold too, since it
  * tells instances on other marks that these still run; `held-until` and `attempts`, the hold of a
- * walk that failed. Marks that change start them all again.
+ * walk that failed; `waiting`, the first event, or past the walk's position for a stored command or
+ * a dead letter, holding a value a reseal left where it was as its move waits, and `waiting-at`,
+ * when the declaration that kept it there was accepted last: the walk comes back to it once the
+ * database accepted anything since. Marks that change start them all again.
  */
 export const BACKFILL_PREFIX = "personal-data:backfill:";
 
@@ -126,6 +132,7 @@ export interface CreatePersonalDataBackfillArgs {
     | "scheduler"
     | "deadLetterStore"
     | "idempotencyStore"
+    | "acceptedDeclaration"
   >;
   /**
    * The events as handlers read them, opened and upcast: what a process routes an event by.
@@ -172,6 +179,7 @@ export interface CreatePersonalDataBackfillArgs {
   // Told once a transaction sealed values for good, which the read models that projected them in
   // the clear are rebuilt for: this instance's reads of them wait for it at once.
   readonly sealedForGood?: () => void;
+  readonly categories?: PersonalCategories;
 }
 
 export interface CreatePersonalDataBackfillFunction {
@@ -221,6 +229,8 @@ const rowsOf = (marks: string) => {
     lease: row("lease"),
     heldUntil: row("held-until"),
     attempts: row("attempts"),
+    waiting: row("waiting"),
+    waitingAt: row("waiting-at"),
   };
 };
 
@@ -294,6 +304,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   tracer,
   settle,
   sealedForGood,
+  categories,
 }) => {
   const { checkpointStore } = storage;
   const rows = rowsOf(marks);
@@ -339,6 +350,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     logger,
     recordsActivity,
     ...(sealedForGood === undefined ? {} : { sealedForGood }),
+    ...(categories === undefined ? {} : { categories }),
   });
 
   // Pages by offset, renewing the lease before each page and stopping, `null`, once another
@@ -464,7 +476,14 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   const startedAt = async (at: number, listed: readonly BackfillRow[]): Promise<number> => {
     const started = await checkpointStore.get(rows.started);
     if (started !== 0 && walkedSince(started, listed)) {
-      for (const row of [rows.position, rows.stores, rows.rewrite, rows.started]) {
+      for (const row of [
+        rows.position,
+        rows.stores,
+        rows.rewrite,
+        rows.started,
+        rows.waiting,
+        rows.waitingAt,
+      ]) {
         await checkpointStore.remove(row);
       }
       caughtUp = false;
@@ -546,6 +565,34 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     else await abandon();
   };
 
+  // Notes what a reseal left where it was, as its move waits, `through` the walk's position: both
+  // rows in one transaction, the earliest of each kept.
+  const noteHeld = async (held: HeldMoves | null, through: number): Promise<void> => {
+    if (held === null) return;
+    const position = Number.isFinite(held.position) ? held.position : through + 1;
+    await storage.transact(async ({ checkpointStore: within }) => {
+      const [noted, at] = await Promise.all([within.get(rows.waiting), within.get(rows.waitingAt)]);
+      await within.set(rows.waiting, noted === 0 ? position : Math.min(noted, position));
+      await within.set(rows.waitingAt, noted === 0 ? held.at : Math.min(at, held.at));
+    });
+  };
+
+  // Once the database accepted anything since it left values where they were, the walk goes back
+  // to the first and goes through the stores again: an operator may have accepted their move.
+  const comeBack = async (reached: number): Promise<number | "moved"> => {
+    const waiting = await checkpointStore.get(rows.waiting);
+    if (waiting === 0) return reached;
+    const accepted = latestOf(await storage.acceptedDeclaration.get());
+    if (accepted <= (await checkpointStore.get(rows.waitingAt))) return reached;
+    const back = Math.min(reached, waiting - 1);
+    if (!(await checkpointStore.compareAndSet(rows.position, reached, back))) return "moved";
+    await storage.transact(async ({ checkpointStore: within }) => {
+      for (const row of [rows.waiting, rows.waitingAt, rows.stores]) await within.remove(row);
+    });
+    caughtUp = false;
+    return back;
+  };
+
   const warnUnread = ({ event, error }: UnreadEvent): void => {
     if (warnedUnread.has(event.id)) return;
     warnedUnread.add(event.id);
@@ -614,6 +661,9 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       newer === undefined
         ? last
         : (events.findLast((event) => event.position < newer.event.position)?.position ?? position);
+    // Noted before the position moves past it: a crash between the two leaves a note, never a
+    // value no walk comes back to.
+    await noteHeld(sealed.held, through);
     if (!(await checkpointStore.compareAndSet(rows.position, position, through))) return "moved";
     await walkedTo(through);
     warnOf(sealed, position, through);
@@ -661,6 +711,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       (records) => reseal.answers(records, clock.now()),
     );
     if (answers === null) return null;
+    await noteHeld(addHeld(commands.held, letters.held), await checkpointStore.get(rows.position));
     tally = {
       ...tally,
       discarded: tally.discarded + commands.discarded + letters.discarded,
@@ -782,8 +833,10 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       }
       settled = true;
     }
-    const reached = await checkpointStore.get(rows.position);
-    if (walkBack !== null && walkBack.through !== reached) await abandon();
+    const walkedThrough = await checkpointStore.get(rows.position);
+    if (walkBack !== null && walkBack.through !== walkedThrough) await abandon();
+    const reached = await comeBack(walkedThrough);
+    if (reached === "moved") return 0;
     const position = others ? reached : await rewind(reached, heldBack);
     if (position === "moved") return 0;
     const walked = await walk(position, !others, heldBack, fresh);
@@ -798,7 +851,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       if (!others) report();
     }
     caughtUp = !others && (await checkpointStore.get(rows.rewrite)) === 0;
-    if (caughtUp) await recordSealed(listed);
+    // Not while a value waits where it was: these marks do not say where every value is.
+    if (caughtUp && (await checkpointStore.get(rows.waiting)) === 0) await recordSealed(listed);
     restUntil = at + BACKFILL_FOLLOW_INTERVAL_MS;
     await releaseHold();
     await removeStale(at, listed);

@@ -1694,6 +1694,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       marks,
       reconciliation,
       settledScrubs,
+      categories: personalCategories,
       aggregates,
       processes: processDefinitions,
       storage,

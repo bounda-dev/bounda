@@ -324,6 +324,7 @@ describe("resealing a batch of events", () => {
       discardedTypes: new Set(["customer.CustomerRegistered"]),
       unsealableTypes: new Set(["order.OrderPlaced"]),
       unread: [],
+      held: null,
     });
     const [ada, bob, placed, nameless] = await all(storage);
     expect([ada?.person, bob?.person, placed?.person, nameless?.person]).toEqual([
@@ -351,6 +352,7 @@ describe("resealing a batch of events", () => {
       discardedTypes: new Set(),
       unsealableTypes: new Set(["order.OrderPlaced"]),
       unread: [],
+      held: null,
     });
   });
 
@@ -496,6 +498,7 @@ describe("resealing a batch of events by category", () => {
       discardedTypes: new Set(["customer.CustomerProfiled"]),
       unsealableTypes: new Set(),
       unread: [],
+      held: null,
     });
     const [profiled] = await all(storage);
     expect(await opened(fieldOf(profiled?.payload, "email"))).toBe("ada@example.com");
@@ -749,6 +752,7 @@ describe("resealing a retired type's events", () => {
       discardedTypes: new Set(),
       unsealableTypes: new Set(["customer.CustomerImported"]),
       unread: [],
+      held: null,
     });
     const [imported] = await all(storage);
     expect(fieldOf(imported?.payload, "email")).toBe("ada@example.com");
@@ -930,6 +934,7 @@ describe("resealing scheduled commands", () => {
       discardedTypes: new Set(),
       unsealableTypes: new Set(["ShipOrder"]),
       unread: [],
+      held: null,
     });
     const [a, b, c, d] = await storage.scheduler.list();
     const key = await storage.personalKeys.get("c-1", "default");
@@ -1034,6 +1039,7 @@ describe("resealing dead letters", () => {
       discardedTypes: new Set(),
       unsealableTypes: new Set(["ShipOrder"]),
       unread: [],
+      held: null,
     });
     const policy = await storage.deadLetterStore.get("policy");
     expect(policy?.person).toBe("c-1");

@@ -27,10 +27,31 @@ export interface AcceptedCategory {
 }
 
 /**
- * The personal data declaration the database accepted, by category, the default one included.
+ * Where the database accepted the values of a field marked personal to be.
+ */
+export interface AcceptedField {
+  /**
+   * The categories its values may be sealed in: those a move to a category that keeps less left
+   * them in, until an operator accepts it, then the one the code marks it in.
+   */
+  readonly categories: readonly string[];
+  /**
+   * When the database took this in, as an ISO timestamp.
+   */
+  readonly acceptedAt: string;
+}
+
+/**
+ * The personal data declaration the database accepted, by category, the default one included, and
+ * by field marked personal.
  */
 export interface AcceptedDeclaration {
   readonly categories: Readonly<Record<string, AcceptedCategory>>;
+  /**
+   * By an id no rename of its event, command, aggregate or process changes; absent from a
+   * declaration put before fields were.
+   */
+  readonly fields?: Readonly<Record<string, AcceptedField>>;
 }
 
 /**

@@ -128,6 +128,7 @@ describe("what a declaration keeps for less than the database accepted", () => {
         acceptedAt: START,
         retention: { accepted: null, declared: "30d" },
         erasedBy: [],
+        moved: null,
       },
     ]);
     await acceptance.accept();
@@ -757,5 +758,46 @@ describe("keepingOf", () => {
     const app = await keepingOf(storage, declaring({ app: "30d" }));
     expect(app.endOf(DEFAULT_PERSONAL_CATEGORY, start)).toBe(Number.POSITIVE_INFINITY);
     expect(app.startOf(DEFAULT_PERSONAL_CATEGORY, start)).toBeNull();
+  });
+});
+
+describe("a field moved to another category", () => {
+  const FIELD = "event:customer.ordered:note";
+  // `orders` keeps for a year what a request erases; `audits`, what the law keeps.
+  const marking = (category: string, audited: RetentionInput = "30d"): PersonalCategories =>
+    buildPersonalCategories({
+      module: {
+        automatedDecisions: {},
+        categories: {
+          orders: { basis: "contract", retention: "1y", ...said },
+          audits: { basis: "legal-obligation", retention: audited, ...said },
+        },
+      } as unknown as PersonalDataModule,
+      retention: null,
+      fields: new Map([[FIELD, { name: "customer.ordered.note", category }]]),
+    });
+
+  it("keeps what is left where it came from as long as either keeps it, and the other category as it declares", async () => {
+    const { storage, ledger } = await opened(["orders", "audits"]);
+    await at(marking("orders"), { storage, ledger }).settle();
+    await at(marking("audits"), { storage, ledger }).settle();
+    expect((await storage.acceptedDeclaration.get())?.fields?.[FIELD]?.categories).toEqual([
+      "orders",
+      "audits",
+    ]);
+    const keeping = await keepingOf(storage, marking("audits"));
+    const start = Date.parse(START);
+    expect(keeping.keeps("orders", "requested")).toBe(true);
+    expect(keeping.endOf("orders", start)).toBe(Date.parse("2027-03-01T00:00:00.000Z"));
+    expect(keeping.endOf("audits", start)).toBe(Date.parse("2026-03-31T00:00:00.000Z"));
+  });
+
+  it("is accepted at once where it went when that keeps as much", async () => {
+    const { storage, ledger } = await opened(["orders", "audits"]);
+    await at(marking("orders", "2y"), { storage, ledger }).settle();
+    await at(marking("audits", "2y"), { storage, ledger }).settle();
+    expect((await storage.acceptedDeclaration.get())?.fields?.[FIELD]?.categories).toEqual([
+      "audits",
+    ]);
   });
 });

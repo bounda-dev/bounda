@@ -11,6 +11,7 @@ import {
   checkRecordedCategories,
   type PersonalCategories,
 } from "../personal-data/categories.ts";
+import { declaredFields } from "../personal-data/field-categories.ts";
 import { currentMarkSets } from "../personal-data/stored-marks.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import type { ReadModelsRuntime } from "../read-model/build-read-models.ts";
@@ -75,6 +76,7 @@ export const checkDeclaredPersonalData: CheckDeclaredPersonalDataFunction = asyn
     module: registry.personalData,
     retention: config.runtime.personalData.retention,
     recorded: catalogued,
+    fields: declaredFields({ aggregates, processes: processDefinitions }),
   });
   checkMarkedCategories({
     categories: personalCategories,

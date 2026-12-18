@@ -40,6 +40,7 @@ export type {
   AcceptedCategory,
   AcceptedDeclaration,
   AcceptedDeclarationStore,
+  AcceptedField,
 } from "./storage/accepted-declaration-store.ts";
 export type {
   CheckAppendArgs,
