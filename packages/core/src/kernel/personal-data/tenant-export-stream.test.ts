@@ -1381,7 +1381,7 @@ describe("streamTenantExport", () => {
         name: "Postmark",
         kind: "processor",
         country: "CH",
-        transfer: recipientTransferOf("CH", "adequacy"),
+        transfer: recipientTransferOf("CH", undefined),
       }),
       categories: ["invoices"],
     } as unknown as RecipientRuntime;

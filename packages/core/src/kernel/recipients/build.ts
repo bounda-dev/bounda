@@ -12,7 +12,7 @@ import {
   type CountryCode,
   EEA_COUNTRIES,
   PARTIAL_ADEQUACY,
-  type PartialAdequacy,
+  type PartialAdequacyDecision,
   RECIPIENT_HANDLERS,
   RECIPIENT_KINDS,
   type RecipientDeclaration,
@@ -157,7 +157,9 @@ export interface BuildRecipientsFunction {
 const COUNTRIES: ReadonlySet<unknown> = new Set(COUNTRY_CODES);
 const EEA: ReadonlySet<string> = new Set(EEA_COUNTRIES);
 const ADEQUATE: ReadonlySet<string> = new Set(ADEQUATE_COUNTRIES);
-const PARTIAL: ReadonlyMap<unknown, PartialAdequacy> = new Map(Object.entries(PARTIAL_ADEQUACY));
+const PARTIAL: ReadonlyMap<unknown, PartialAdequacyDecision> = new Map(
+  Object.entries(PARTIAL_ADEQUACY),
+);
 const PORT_KEY = /^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$/;
 const FILE_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
@@ -167,42 +169,43 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const listed = (values: readonly string[]): string =>
   values.map((value) => JSON.stringify(value)).join(", ");
 
+const PARTIAL_SAFEGUARDS: ReadonlySet<string> = new Set(
+  Object.values(PARTIAL_ADEQUACY).map(({ safeguard }) => safeguard),
+);
+const OTHER_SAFEGUARDS: readonly TransferSafeguard[] = TRANSFER_SAFEGUARDS.filter(
+  (safeguard) => !PARTIAL_SAFEGUARDS.has(safeguard),
+);
+
 // Where the recipient is and what its transfer rests on.
 const checkTransfer = (
-  recipient: Readonly<Record<string, unknown>>,
+  { country, safeguard }: Readonly<Record<string, unknown>>,
   fail: (message: string) => never,
 ): void => {
-  const { country, safeguard, adequacyScope } = recipient;
   if (!COUNTRIES.has(country)) {
     fail(`recipient.country ${JSON.stringify(country)} is not an ISO 3166-1 alpha-2 code`);
   }
-  const inEea = EEA.has(country as string);
-  if (inEea && safeguard !== undefined) {
-    fail(`recipient.country ${country} is in the European Economic Area, so it takes no safeguard`);
-  }
-  if (!inEea && !TRANSFER_SAFEGUARDS.includes(safeguard as TransferSafeguard)) {
+  if (EEA.has(country as string)) {
+    if (safeguard === undefined) return;
     fail(
-      `recipient.country ${country} is outside the European Economic Area, so recipient.safeguard names what the transfer rests on: one of ${listed(TRANSFER_SAFEGUARDS)}`,
+      `recipient.country ${country} is in the European Economic Area, so it takes no safeguard: remove it`,
     );
   }
-  if (safeguard === "adequacy" && !ADEQUATE.has(country as string)) {
+  if (ADEQUATE.has(country as string)) {
+    if (safeguard === undefined) return;
     fail(
-      `recipient.country ${country} has no adequacy decision of the European Commission, so the transfer rests on another safeguard: one of ${listed(TRANSFER_SAFEGUARDS.filter((known) => known !== "adequacy"))}`,
+      `an adequacy decision of the European Commission covers recipient.country ${country} whole, so it takes no safeguard: remove it`,
     );
   }
+  if (OTHER_SAFEGUARDS.includes(safeguard as TransferSafeguard)) return;
   const partial = PARTIAL.get(country);
-  if (safeguard === "adequacy" && partial !== undefined && adequacyScope !== partial.scope) {
-    fail(
-      `recipient.country ${country} has an adequacy decision, ${partial.decision}, for ${partial.covers} alone${adequacyScope === undefined ? "" : `, and recipient.adequacyScope ${JSON.stringify(adequacyScope)} is not its scope`}: once you verified the recipient is ${partial.condition}, declare adequacyScope: ${JSON.stringify(partial.scope)} beside the safeguard, or rest the transfer on another safeguard: one of ${listed(TRANSFER_SAFEGUARDS.filter((known) => known !== "adequacy"))}`,
-    );
-  }
-  if (adequacyScope !== undefined && (safeguard !== "adequacy" || partial === undefined)) {
-    fail(
-      safeguard === "adequacy"
-        ? `recipient.adequacyScope ${JSON.stringify(adequacyScope)} names part of a partial adequacy decision, and the decision for ${country} covers every recipient there: remove it`
-        : `recipient.adequacyScope ${JSON.stringify(adequacyScope)} names part of a partial adequacy decision, so it goes beside safeguard: "adequacy" alone: remove it`,
-    );
-  }
+  if (partial !== undefined && safeguard === partial.safeguard) return;
+  const written =
+    safeguard === undefined ? "" : `, and recipient.safeguard is ${JSON.stringify(safeguard)}`;
+  fail(
+    partial === undefined
+      ? `recipient.country ${country} is outside the European Economic Area and no adequacy decision of the European Commission covers it${written}: declare the safeguard the transfer rests on, one of ${listed(OTHER_SAFEGUARDS)}`
+      : `recipient.country ${country} has an adequacy decision, ${partial.decision}, for ${partial.covers} alone${written}: once you verified the recipient is ${partial.condition}, declare safeguard: ${JSON.stringify(partial.safeguard)}, or the one the transfer rests on otherwise: one of ${listed(OTHER_SAFEGUARDS)}`,
+  );
 };
 
 const RECIPIENT_FIELDS: Readonly<Record<keyof RecipientDeclaration, true>> = {
@@ -210,7 +213,6 @@ const RECIPIENT_FIELDS: Readonly<Record<keyof RecipientDeclaration, true>> = {
   kind: true,
   country: true,
   safeguard: true,
-  adequacyScope: true,
   formerly: true,
 };
 
@@ -242,8 +244,7 @@ export interface ImplementationRecipientsFunction {
  * Who receives what a port that sends personal data sends through each of its implementations,
  * `null` for one nothing leaves the app through. Throws `ConfigurationError` for an implementation
  * that does not say, or whose declaration has a field it does not take, or lacks a name, a kind, an
- * ISO country, the safeguard a country outside the European Economic Area takes, or the
- * `adequacyScope` a partial adequacy decision takes and only it.
+ * ISO country or the safeguard its country takes, or has one where it takes none.
  */
 export const implementationRecipients: ImplementationRecipientsFunction = ({
   port,
@@ -284,7 +285,7 @@ export const implementationRecipients: ImplementationRecipientsFunction = ({
           country: country as CountryCode,
           transfer: recipientTransferOf(
             country as CountryCode,
-            (safeguard as TransferSafeguard | undefined) ?? null,
+            safeguard as TransferSafeguard | undefined,
           ),
         },
       ];

@@ -108,7 +108,8 @@ export interface StreamPersonalDataArgs {
    */
   readonly recipients: RecipientsRuntime;
   /**
-   * The stores kept out of `storage`'s legal regime under a safeguard, which every export lists.
+   * The stores whose keeping is a transfer out of `storage`'s legal regime, which every export
+   * lists.
    */
   readonly transfers: readonly ExportedTransfer[];
   readonly personId: string;

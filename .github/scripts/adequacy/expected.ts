@@ -1,10 +1,22 @@
-// What the Commission's list holds besides the codes of `ADEQUATE_COUNTRIES`, kept here because
-// Bounda's types have no place for it. Update it with `ADEQUATE_COUNTRIES` when the list changes.
+// What the Commission's list holds besides the codes of `ADEQUATE_COUNTRIES` and of
+// `PARTIAL_ADEQUACY`, kept here because Bounda's types have no place for it. Update it with them
+// when the list changes.
 import {
+  ADEQUATE_COUNTRIES,
   type AdequateCountry,
   type CountryCode,
   PARTIAL_ADEQUACY,
+  type PartiallyAdequateCountry,
 } from "../../../packages/core/src/modules/recipient.ts";
+
+export type DecidedCountry = AdequateCountry | PartiallyAdequateCountry;
+
+// Every country with a decision, whether it covers all of it or some recipients alone, which the
+// list does not always tell apart.
+export const DECIDED_COUNTRIES: readonly DecidedCountry[] = [
+  ...ADEQUATE_COUNTRIES,
+  ...(Object.keys(PARTIAL_ADEQUACY) as PartiallyAdequateCountry[]),
+];
 
 // Entries that are no country, and so no `DataLocation`: an app cannot keep data there.
 export const ORGANISATIONS = ["European Patent Organisation"] as const;
@@ -12,8 +24,9 @@ export const ORGANISATIONS = ["European Patent Organisation"] as const;
 export type Organisation = (typeof ORGANISATIONS)[number];
 
 // The words the list writes after a name, exactly: they say what the decision covers (some
-// organisations only, a renewal). A name without them has a decision for the whole country.
-export const SCOPES: Readonly<Partial<Record<AdequateCountry | Organisation, string>>> = {
+// organisations only, a renewal). A name without them may have a partial decision all the same, as
+// Japan and the Republic of Korea do: only the decision says it.
+export const SCOPES: Readonly<Partial<Record<DecidedCountry | Organisation, string>>> = {
   CA: "(commercial organisations)",
   GB: "under the GDPR and the LED, as amended in December 2025 through one renewal decision under the GDPR and one renewal decision under the LED",
   US: "(commercial organisations participating in the EU-US Data Privacy Framework)",
@@ -26,7 +39,7 @@ export const ALIASES: Readonly<Record<string, CountryCode>> = {
 
 // The decision of each entry, by its CELEX number on EUR-Lex: the act whose in-force status and
 // end of validity EUR-Lex records. The partial decisions' come from PARTIAL_ADEQUACY.
-export const DECISIONS: Readonly<Record<AdequateCountry | Organisation, string>> = {
+export const DECISIONS: Readonly<Record<DecidedCountry | Organisation, string>> = {
   AD: "32010D0625",
   AR: "32003D0490",
   BR: "32026D0179",
@@ -38,8 +51,8 @@ export const DECISIONS: Readonly<Record<AdequateCountry | Organisation, string>>
   IL: "32011D0061",
   IM: "32004D0411",
   JE: "32008D0393",
-  JP: "32019D0419",
-  KR: "32022D0254",
+  JP: PARTIAL_ADEQUACY.JP.celex,
+  KR: PARTIAL_ADEQUACY.KR.celex,
   NZ: "32013D0065",
   US: PARTIAL_ADEQUACY.US.celex,
   UY: "32012D0484",

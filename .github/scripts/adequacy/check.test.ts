@@ -1,9 +1,16 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ADEQUATE_COUNTRIES, COUNTRY_CODES } from "../../../packages/core/src/modules/recipient.ts";
+import { COUNTRY_CODES } from "../../../packages/core/src/modules/recipient.ts";
 import { checkAdequacy, checkInForce, eurLexFetchFailed, fetchFailed } from "./check.ts";
 import { nameIndex } from "./entry.ts";
-import { ALIASES, DECISIONS, ORGANISATIONS, OTHER_ACTS, SCOPES } from "./expected.ts";
+import {
+  ALIASES,
+  DECIDED_COUNTRIES,
+  DECISIONS,
+  ORGANISATIONS,
+  OTHER_ACTS,
+  SCOPES,
+} from "./expected.ts";
 
 const page = readFileSync(new URL("fixtures/adequacy-decisions.html", import.meta.url), "utf8");
 const url = "https://commission.example/adequacy";
@@ -12,7 +19,7 @@ const index = nameIndex({
   aliases: ALIASES,
   organisations: ORGANISATIONS,
 });
-const expected = { countries: ADEQUATE_COUNTRIES, organisations: ORGANISATIONS, scopes: SCOPES };
+const expected = { countries: DECIDED_COUNTRIES, organisations: ORGANISATIONS, scopes: SCOPES };
 
 describe("checkAdequacy", () => {
   it("passes on the Commission's page as Bounda knows it, saying what it read", () => {
@@ -22,9 +29,11 @@ describe("checkAdequacy", () => {
     expect(check.lines[0]).toMatch(
       /^The Commission lists 17 entries at https:\/\/commission\.example\/adequacy: Andorra; .*; European Patent Organisation\.$/,
     );
-    expect(check.lines[1]).toBe("ADEQUATE_COUNTRIES, ORGANISATIONS and SCOPES match it.");
+    expect(check.lines[1]).toBe(
+      "ADEQUATE_COUNTRIES, PARTIAL_ADEQUACY, ORGANISATIONS and SCOPES match it.",
+    );
     expect(check.summary).toBe(
-      `## Adequacy decisions\n\n${check.lines[0]}\n\nADEQUATE_COUNTRIES, ORGANISATIONS and SCOPES match it.\n`,
+      `## Adequacy decisions\n\n${check.lines[0]}\n\nADEQUATE_COUNTRIES, PARTIAL_ADEQUACY, ORGANISATIONS and SCOPES match it.\n`,
     );
   });
 
@@ -35,11 +44,11 @@ describe("checkAdequacy", () => {
     const check = checkAdequacy({ html, url, index, expected });
     expect(check.failed).toBe(true);
     expect(check.lines.slice(1)).toEqual([
-      "::error title=Adequacy decisions drifted::+ Kenya (KE) (100%25 sure): the Commission lists it, missing from ADEQUATE_COUNTRIES, its scope from SCOPES",
-      "::error title=Adequacy decisions drifted::- Israel (IL): in ADEQUATE_COUNTRIES, and the Commission no longer lists it",
+      "::error title=Adequacy decisions drifted::+ Kenya (KE) (100%25 sure): the Commission lists it, missing from ADEQUATE_COUNTRIES and PARTIAL_ADEQUACY, its scope from SCOPES",
+      "::error title=Adequacy decisions drifted::- Israel (IL): in ADEQUATE_COUNTRIES or PARTIAL_ADEQUACY, and the Commission no longer lists it",
     ]);
     expect(check.summary).toContain(
-      "They differ from Bounda's:\n\n```diff\n+ Kenya (KE) (100% sure): the Commission lists it, missing from ADEQUATE_COUNTRIES, its scope from SCOPES\n- Israel (IL): in ADEQUATE_COUNTRIES, and the Commission no longer lists it\n```\n",
+      "They differ from Bounda's:\n\n```diff\n+ Kenya (KE) (100% sure): the Commission lists it, missing from ADEQUATE_COUNTRIES and PARTIAL_ADEQUACY, its scope from SCOPES\n- Israel (IL): in ADEQUATE_COUNTRIES or PARTIAL_ADEQUACY, and the Commission no longer lists it\n```\n",
     );
   });
 
@@ -99,7 +108,7 @@ describe("checkInForce", () => {
       today: "2031-11-27",
     });
     const notice =
-      "United Kingdom (GB) 32021D1772: EUR-Lex ends the decision's validity on 2031-12-27, in 30 days; without a renewal by then, drop it from ADEQUATE_COUNTRIES, and from PARTIAL_ADEQUACY if it is there";
+      "United Kingdom (GB) 32021D1772: EUR-Lex ends the decision's validity on 2031-12-27, in 30 days; without a renewal by then, drop it from ADEQUATE_COUNTRIES or PARTIAL_ADEQUACY, whichever has it";
     expect(check.failed).toBe(false);
     expect(check.lines.slice(1)).toEqual([`::warning title=Adequacy decision ending::${notice}`]);
     expect(check.summary).toContain(`\n\nEnding soon:\n\n- ${notice}\n`);
@@ -119,10 +128,10 @@ describe("checkInForce", () => {
     });
     expect(check.failed).toBe(true);
     expect(check.lines).toContain(
-      "::error title=Adequacy decisions drifted on EUR-Lex::- United States (US) 32023D1795: EUR-Lex has the decision no longer in force; drop it from ADEQUATE_COUNTRIES, and from PARTIAL_ADEQUACY if it is there, or, if another decision replaced it, name that one in DECISIONS",
+      "::error title=Adequacy decisions drifted on EUR-Lex::- United States (US) 32023D1795: EUR-Lex has the decision no longer in force; drop it from ADEQUATE_COUNTRIES or PARTIAL_ADEQUACY, whichever has it, or, if another decision replaced it, name that one in DECISIONS",
     );
     expect(check.lines).toContain(
-      "::error title=Adequacy decisions drifted on EUR-Lex::- United Kingdom (GB) 32021D1772: EUR-Lex ends the decision's validity on 2031-12-27; drop it from ADEQUATE_COUNTRIES, and from PARTIAL_ADEQUACY if it is there, or, if another decision replaced it, name that one in DECISIONS",
+      "::error title=Adequacy decisions drifted on EUR-Lex::- United Kingdom (GB) 32021D1772: EUR-Lex ends the decision's validity on 2031-12-27; drop it from ADEQUATE_COUNTRIES or PARTIAL_ADEQUACY, whichever has it, or, if another decision replaced it, name that one in DECISIONS",
     );
     expect(check.lines.filter((line) => line.includes("::+ 3"))).toHaveLength(
       Object.keys(OTHER_ACTS).length,

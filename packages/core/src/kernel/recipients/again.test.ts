@@ -77,7 +77,7 @@ beforeEach(async () => {
 
 describe("disclosureHeld", () => {
   const adequacy: RecipientTransfer = {
-    safeguard: "adequacy",
+    safeguard: "data-privacy-framework",
     article: "45",
     regime: "US",
     partialAdequacy: PARTIAL_ADEQUACY.US,
@@ -217,7 +217,7 @@ describe("discloseAgain", () => {
   it("records a disclosure again beside the one the store holds under another transfer, the first time of which is before the entry's or the very same millisecond", async () => {
     const at = "2026-02-01T00:00:00.000Z";
     const adequacy: RecipientTransfer = {
-      safeguard: "adequacy",
+      safeguard: "data-privacy-framework",
       article: "45",
       regime: "US",
       partialAdequacy: PARTIAL_ADEQUACY.US,

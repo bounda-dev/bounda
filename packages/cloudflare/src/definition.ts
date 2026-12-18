@@ -27,9 +27,10 @@ export interface CloudflareOptions {
    * out, each object is placed near the request that created it. Ignored where workerd runs locally (`wrangler dev`, `vite dev`, the tests),
    * which has no jurisdictions. It is the app's `location`: every read model, the tenant key
    * store, the forget ledger and the key wrapper must be kept under its legal regime too, as
-   * `durableObjectTenantKeys` and `durableObjectForgetLedger` are, or under another with a
-   * `safeguard`; a read model on another adapter, and `masterKey` or `defineKeyWrapper`, declare
-   * it, or another location under the same regime, as their `location`.
+   * `durableObjectTenantKeys` and `durableObjectForgetLedger` are, or under another with the
+   * `safeguard` that one takes; a read model on another adapter, and `masterKey` or
+   * `defineKeyWrapper`, declare it, or another location under the same regime, as their
+   * `location`.
    */
   readonly jurisdiction?: DurableObjectJurisdiction;
 }
@@ -54,7 +55,7 @@ export interface CloudflareFunction {
  * `jurisdiction` that is none of Cloudflare's; a configuration that puts it beside another
  * storage, a read model on it in another jurisdiction than `storage`, or, with a `jurisdiction`,
  * a read model, tenant key store, forget ledger or key wrapper kept under another legal regime, as
- * a Workers KV one always is, without a `safeguard` that allows it, is refused wherever it is
+ * a Workers KV one always is, without the `safeguard` that one takes, is refused wherever it is
  * resolved, the record of processing included.
  */
 export const cloudflare: CloudflareFunction = ({ binding = "STORE", ...options } = {}) => {
@@ -142,8 +143,8 @@ interface CheckKeptInArgs {
 }
 
 // The tenant key store and the forget ledger hold wrapped keys and the ids of persons: kept under
-// another legal regime than the tenants' objects, they would be transferred out of it, which only a
-// safeguard allows. Checked here as well as by `checkLocations`, since the Worker and the keeper
+// another legal regime than the tenants' objects, they would be transferred out of it, which chapter V
+// of the GDPR must allow. Checked here as well as by `checkLocations`, since the Worker and the keeper
 // start without resolving the configuration.
 const checkKeptIn = ({ where, path, source, keeper, define }: CheckKeptInArgs): void => {
   if (source === undefined) return;
@@ -154,6 +155,6 @@ const checkKeptIn = ({ where, path, source, keeper, define }: CheckKeptInArgs): 
     fix: (home) =>
       isKeptInKv(source)
         ? `use ${keeper}({ storage }), which keeps it in jurisdiction ${JSON.stringify(home)}, or, as Workers KV holds what it keeps to no jurisdiction, declare location: "global" with the safeguard that allows that`
-        : `use ${keeper}({ storage }), which keeps it in the same jurisdiction, ${keeper}({ storage, jurisdiction, safeguard }) to keep it in another under a safeguard, or a store of your own that names where it keeps it, through ${define}(create, { location: ${JSON.stringify(home)} })`,
+        : `use ${keeper}({ storage }), which keeps it in the same jurisdiction, ${keeper}({ storage, jurisdiction, safeguard }) to keep it in another, with the safeguard that one takes, or a store of your own that names where it keeps it, through ${define}(create, { location: ${JSON.stringify(home)} })`,
   });
 };

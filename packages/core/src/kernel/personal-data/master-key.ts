@@ -145,15 +145,9 @@ const wrapperOver = (current: MasterKey, older: readonly MasterKey[]): CryptoKey
  * from the right one, and rotating takes only moving the old variable to `previous`. WebCrypto
  * wraps and unwraps the keys itself: a tenant's raw key never reaches JavaScript memory. Under a
  * storage that declares a `location`, the app refuses to start on a master key that declares
- * none, or one under another legal regime without a `safeguard`.
+ * none, or one under another legal regime without the `safeguard` it asks for.
  */
-export const masterKey: MasterKeyFunction = ({
-  from,
-  previous = [],
-  location,
-  safeguard,
-  adequacyScope,
-}) =>
+export const masterKey: MasterKeyFunction = ({ from, previous = [], location, safeguard }) =>
   defineCryptoKeyWrapper(
     async ({ env }): Promise<CryptoKeyWrapper> => {
       const current = await importMasterKey(read(env, from));
@@ -162,7 +156,7 @@ export const masterKey: MasterKeyFunction = ({
       ).filter(({ kid }) => kid !== current.kid);
       return wrapperOver(current, older);
     },
-    { location, safeguard, adequacyScope },
+    { location, safeguard },
   );
 
 export interface EphemeralMasterKeyFunction {

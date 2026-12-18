@@ -27,6 +27,9 @@ const handlers = {
 
 const noop = () => [];
 
+// The decision as a transfer resting on it is told of.
+const { safeguard: _, ...US_DECISION } = PARTIAL_ADEQUACY.US;
+
 const registry = {
   personalData: {
     automatedDecisions: {},
@@ -511,7 +514,7 @@ describe("personalDataInventory", () => {
       config: {
         ...config,
         storage: memory({ location: "eu" }),
-        readModels: { customers: memory({ location: "ch", safeguard: "adequacy" }) },
+        readModels: { customers: memory({ location: "ch" }) },
         runtime: {
           personalData: {
             keyWrapper: masterKey({
@@ -519,15 +522,11 @@ describe("personalDataInventory", () => {
               location: "us",
               safeguard: "standard-contractual-clauses",
             }),
-            tenantKeys: defineTenantKeyStore(createMemoryTenantKeyStore, {
-              location: "ch",
-              safeguard: "adequacy",
-            }),
+            tenantKeys: defineTenantKeyStore(createMemoryTenantKeyStore, { location: "ch" }),
             forgetLedger: {
               store: defineForgetLedger(() => createMemoryForgetLedgers().ledgerOf("t"), {
                 location: "fedramp",
-                safeguard: "adequacy",
-                adequacyScope: "data-privacy-framework",
+                safeguard: "data-privacy-framework",
               }),
             },
           },
@@ -575,10 +574,10 @@ describe("personalDataInventory", () => {
         "forget-ledger",
         "fedramp",
         {
-          safeguard: "adequacy",
+          safeguard: "data-privacy-framework",
           article: "45",
           regime: "US",
-          partialAdequacy: PARTIAL_ADEQUACY.US,
+          partialAdequacy: US_DECISION,
         },
       ],
       ["access-log", null, null],
@@ -610,22 +609,21 @@ describe("personalDataInventory", () => {
       name: "Mailchimp",
       kind: "processor",
       country: "US",
-      safeguard: "adequacy",
     };
     expect(() => personalDataInventory({ registry: declaring(mailchimp), config })).toThrow(
       new ConfigurationError(
-        'Port customer.mailer, implementation "mailchimp": recipient.country US has an adequacy decision, Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: once you verified the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, declare adequacyScope: "data-privacy-framework" beside the safeguard, or rest the transfer on another safeguard: one of "standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"',
+        'Port customer.mailer, implementation "mailchimp": recipient.country US has an adequacy decision, Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: once you verified the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, none of it journalistic material, declare safeguard: "data-privacy-framework", or the one the transfer rests on otherwise: one of "standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"',
       ),
     );
     const certified = personalDataInventory({
-      registry: declaring({ ...mailchimp, adequacyScope: "data-privacy-framework" }),
+      registry: declaring({ ...mailchimp, safeguard: "data-privacy-framework" }),
       config,
     });
     expect(certified.recipients.find(({ name }) => name === "Mailchimp")?.transfer).toEqual({
-      safeguard: "adequacy",
+      safeguard: "data-privacy-framework",
       article: "45",
       regime: "US",
-      partialAdequacy: PARTIAL_ADEQUACY.US,
+      partialAdequacy: US_DECISION,
     });
   });
 
@@ -640,7 +638,7 @@ describe("personalDataInventory", () => {
         },
       }),
     ).toThrow(
-      'readModels.customers declares no location, and storage keeps the app\'s in "eu": every store is kept where the storage is, or elsewhere under a safeguard, so give its memory() location: "eu"',
+      'readModels.customers declares no location, and storage keeps the app\'s in "eu": every store says where it is kept, so give its memory() location: "eu"',
     );
   });
 

@@ -185,7 +185,7 @@ describe("tallyRecipients", () => {
         [[listed()]],
         [
           declared({}),
-          declared({ country: "CH", transfer: recipientTransferOf("CH", "adequacy") }),
+          declared({ country: "CH", transfer: recipientTransferOf("CH", undefined) }),
           declared({ country: "DE", transfer: null }, "order.ledger"),
           // Nothing leaves the app through the implementation chosen: no one receives it.
           declared(null, "order.printer"),

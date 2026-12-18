@@ -122,7 +122,7 @@ const status: AppStatus = {
           kind: "processor",
           country: "US",
           transfer: {
-            safeguard: "adequacy",
+            safeguard: "data-privacy-framework",
             article: "45",
             regime: "US",
             partialAdequacy: PARTIAL_ADEQUACY.US,
@@ -191,7 +191,7 @@ describe("formatStatus", () => {
       "recipients",
       "  customer.crm.brevo (chosen)  Brevo, third-party, FR: contact, invoices; 1 person disclosed through it",
       "    being told what was recorded before it was declared",
-      "  customer.mailer.mailchimp (chosen)  Mailchimp, processor, US, transferred to US under adequacy (article 45), on Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: verify the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other: contact; 3 persons disclosed through it",
+      "  customer.mailer.mailchimp (chosen)  Mailchimp, processor, US, transferred to US under data-privacy-framework (article 45), on Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: verify the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, none of it journalistic material: contact; 3 persons disclosed through it",
       "    2 notices failed: bounda dead-letters list --kind recipient --handler customer.mailer.mailchimp",
       "  customer.mailer.printer  nothing leaves the app through it: contact; 0 persons disclosed through it",
       "  order.sms.twilio  no longer in the app, 4 persons disclosed through it",

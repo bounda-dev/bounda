@@ -1,6 +1,7 @@
 import type { ResolvedConfig } from "../../config/types.ts";
-import { type DataLocation, partialAdequacyOf, regimeOf } from "../../modules/data-location.ts";
-import { type StoreSafeguard, TRANSFER_ARTICLES } from "../../modules/recipient.ts";
+import { type DataLocation, regimeOf } from "../../modules/data-location.ts";
+import type { StoreSafeguard } from "../../modules/recipient.ts";
+import { transferTo } from "../recipients/transfer.ts";
 import type { ExportedTransfer } from "./export.ts";
 import type { InventoryTransfer } from "./inventory.ts";
 
@@ -14,38 +15,37 @@ export interface StoreTransfersFunction {
   (args: StoreTransfersArgs): readonly ExportedTransfer[];
 }
 
-export interface StoreTransferFunction {
-  (location: DataLocation, safeguard: StoreSafeguard): InventoryTransfer;
-}
-
-// `checkPlacement` holds a store on `adequacy` there to the decision's `adequacyScope`.
-export const storeTransfer: StoreTransferFunction = (location, safeguard) => {
-  const regime = regimeOf(location);
-  return {
-    safeguard,
-    article: TRANSFER_ARTICLES[safeguard],
-    regime,
-    partialAdequacy: safeguard === "adequacy" ? partialAdequacyOf(regime) : null,
-  };
-};
-
 interface Placed {
   readonly location?: DataLocation | undefined;
   readonly safeguard?: StoreSafeguard | undefined;
 }
 
-const transfer = (
-  store: ExportedTransfer["store"],
-  readModel: string | null,
-  { location, safeguard }: Placed,
-): ExportedTransfer[] =>
-  // `resolveConfig` lets a store declare a safeguard only beside a location out of `storage`'s.
-  location === undefined || safeguard === undefined
-    ? []
-    : [{ store, readModel, location, ...storeTransfer(location, safeguard) }];
+export interface StoreTransferFunction {
+  (storage: Placed, store: Placed): InventoryTransfer | null;
+}
+
+// Nothing tells a transfer where the store or the storage declares no location.
+export const storeTransfer: StoreTransferFunction = (
+  { location: where },
+  { location, safeguard },
+) => {
+  if (location === undefined || where === undefined) return null;
+  const regime = regimeOf(location);
+  return regime === regimeOf(where) ? null : transferTo(regime, safeguard);
+};
 
 export const storeTransfers: StoreTransfersFunction = ({ config, personal }) => {
   const { keyWrapper, tenantKeys, forgetLedger } = config.runtime.personalData;
+  const transfer = (
+    store: ExportedTransfer["store"],
+    readModel: string | null,
+    placed: Placed,
+  ): ExportedTransfer[] => {
+    const made = storeTransfer(config.storage, placed);
+    return made === null || placed.location === undefined
+      ? []
+      : [{ store, readModel, location: placed.location, ...made }];
+  };
   return [
     ...Object.entries(config.readModels)
       .filter(([name]) => personal(name))

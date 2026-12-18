@@ -223,7 +223,7 @@ one more keeper, the directory, lists the tenants with a record in `bounda_keepe
 Restoring a tenant's object leaves its keeper as it was. A keeper checks where it was created as a
 tenant's object does, and refuses every call outside the jurisdiction its store is kept in, or for a
 tenant other than its own. A store may keep its keepers in
-[another jurisdiction](#keepers-in-another-jurisdiction) under a safeguard.
+[another jurisdiction](#keepers-in-another-jurisdiction), with the safeguard that one takes.
 
 `kvTenantKeys({ binding })` keeps the records in a Workers KV namespace instead, one key each
 under `bounda/tenant-keys/` and the tenant's name, for an app whose `cloudflare()` names no
@@ -426,7 +426,7 @@ configuration names none, refuses to start with a `ConfigurationError`.
   request. [Tenant keys](#tenant-keys) and the [forget ledger](#the-forget-ledger), wrapped keys
   and the ids of persons, are held to it too: with a jurisdiction, the app refuses to start on a
   tenant key store or a forget ledger whose `location` is under another legal regime, unless it
-  declares a [safeguard](#keepers-in-another-jurisdiction) for the one it names, and so does
+  declares the [safeguard](#keepers-in-another-jurisdiction) that one takes, and so does
   `bounda personal-data inventory`. The keeper's, `durableObjectTenantKeys({ storage })` and
   `durableObjectForgetLedger({ storage })`, are in it. Workers KV is not: its
   [compatibility table](https://developers.cloudflare.com/data-localization/compatibility/) says
@@ -442,11 +442,12 @@ configuration names none, refuses to start with a `ConfigurationError`.
 ### Keepers in another jurisdiction
 
 `durableObjectTenantKeys` and `durableObjectForgetLedger` take a **`jurisdiction`** of their own,
-with the **`safeguard`** that allows keeping the store there, one of articles 45 to 47 as for any
-[store in another jurisdiction](/reference/configuration/#stores-in-another-jurisdiction). Here the
-objects are in the EU and the tenants' keys in the US, under the EU-US Data Privacy Framework's
-adequacy decision, which covers organisations on its list alone, so the store declares the
-`adequacyScope` that says you verified Cloudflare is one (see [partial adequacy
+with the **`safeguard`** it takes, as for any [store in another
+jurisdiction](/reference/configuration/#stores-in-another-jurisdiction): none in `"eu"`, and in
+`"us"`, `"fedramp"` and `"fedramp-high"`, `"data-privacy-framework"` or one of articles 46 and 47.
+Here the objects are in the EU and the tenants' keys in the US, under the EU-US Data Privacy
+Framework's adequacy decision, which covers organisations on its list alone: the safeguard that
+names it says you verified Cloudflare is one (see [partial adequacy
 decisions](/reference/configuration/#partial-adequacy-decisions)):
 
 ```ts
@@ -460,8 +461,7 @@ export default defineConfig({
       tenantKeys: durableObjectTenantKeys({
         storage,
         jurisdiction: "us",
-        safeguard: "adequacy",
-        adequacyScope: "data-privacy-framework",
+        safeguard: "data-privacy-framework",
       }),
       forgetLedger: { store: durableObjectForgetLedger({ storage }) },
     },
@@ -472,19 +472,19 @@ export default defineConfig({
 - Each store's keepers are created in its jurisdiction and never leave it; a keeper refuses each
   store's calls outside that store's, so a tenant whose key and ledger are kept apart has a keeper
   in each, both through the one `KEEPER` binding. The types take a `safeguard` only beside a
-  `jurisdiction`, and `adequacy` in `"us"`, `"fedramp"` or `"fedramp-high"` only beside its
-  `adequacyScope`; without a `jurisdiction`, the keepers are in `storage`'s.
-- The app refuses to start on a keeper under another legal regime without a safeguard, and on one
+  `jurisdiction` in the United States; without a `jurisdiction`, the keepers are in `storage`'s.
+- The app refuses to start on a keeper under another legal regime without the safeguard it takes,
+  and on one
   under `storage`'s with a safeguard, which is no transfer: keepers in `"fedramp"` under objects in
   `"us"` take none, since both are in the United States. Choose before the first keeper exists, as
   for the objects: a tenant whose key is reached in a new jurisdiction finds none.
 - Workers KV holds to no jurisdiction, so `kvTenantKeys` takes a `location` only together with a
   `safeguard`, and that location is `"global"`, anywhere in the world:
   `kvTenantKeys({ binding, location: "global", safeguard: "standard-contractual-clauses" })`. Any
-  other location is refused, and so are `adequacy`, which no decision gives for anywhere, and an
-  `adequacyScope`.
+  other location is refused, and so is the safeguard of an adequacy decision, which covers a
+  country, never anywhere.
 - `bounda personal-data inventory` states the transfer next to the store, by the legal regime it
-  goes to, `tenant-keys, in us, transferred to US under adequacy (article 45), on Commission
+  goes to, `tenant-keys, in us, transferred to US under data-privacy-framework (article 45), on Commission
   Implementing Decision (EU) 2023/1795, ...`, with what to verify of the provider, and each
   person's export lists it in `transfers`, with its `location`, its `regime` and its
   `partialAdequacy`.

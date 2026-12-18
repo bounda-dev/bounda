@@ -115,7 +115,7 @@ export const compareInForce: CompareInForceFunction = ({
 const dropIt = (organisation: boolean): string =>
   organisation
     ? "drop it from ORGANISATIONS"
-    : "drop it from ADEQUATE_COUNTRIES, and from PARTIAL_ADEQUACY if it is there";
+    : "drop it from ADEQUATE_COUNTRIES or PARTIAL_ADEQUACY, whichever has it";
 
 const drop = (organisation: boolean): string =>
   `${dropIt(organisation)}, or, if another decision replaced it, name that one in DECISIONS`;
@@ -131,7 +131,7 @@ export const describeInForceDrift: DescribeInForceDriftFunction = (drift) => {
     case "unseen":
       return `? ${drift.label} ${drift.celex}: EUR-Lex has the decision in force, and ACTS_IN_FORCE_QUERY no longer finds it, so it could miss a new decision too; fix the query in .github/scripts/adequacy/eurlex.ts`;
     case "unknown":
-      return `+ ${drift.celex} "${drift.title}": EUR-Lex has it in force and it reads as an adequacy decision, which neither DECISIONS nor OTHER_ACTS names; read it, then add it to DECISIONS, with ADEQUATE_COUNTRIES, if it is a decision of the list, or to OTHER_ACTS with what it does`;
+      return `+ ${drift.celex} "${drift.title}": EUR-Lex has it in force and it reads as an adequacy decision, which neither DECISIONS nor OTHER_ACTS names; read it, then add it to DECISIONS, with ADEQUATE_COUNTRIES, or PARTIAL_ADEQUACY when it covers some recipients alone, if it is a decision of the list, or to OTHER_ACTS with what it does`;
   }
 };
 

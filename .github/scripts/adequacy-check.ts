@@ -1,10 +1,10 @@
-// Holds `ADEQUATE_COUNTRIES` against the European Commission's list of adequacy decisions, and
-// each decision against EUR-Lex's record of it, and fails on any difference:
+// Holds `ADEQUATE_COUNTRIES` and `PARTIAL_ADEQUACY` against the European Commission's list of
+// adequacy decisions, and each decision against EUR-Lex's record of it, and fails on any difference:
 // `node .github/scripts/adequacy-check.ts [page.html [statuses.json acts-in-force.json]]`, which
 // reads each source from its file when one is given and fetches it otherwise.
 import { appendFileSync, readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
-import { ADEQUATE_COUNTRIES, COUNTRY_CODES } from "../../packages/core/src/modules/recipient.ts";
+import { COUNTRY_CODES } from "../../packages/core/src/modules/recipient.ts";
 import {
   type AdequacyCheck,
   checkAdequacy,
@@ -14,7 +14,14 @@ import {
 } from "./adequacy/check.ts";
 import { nameIndex } from "./adequacy/entry.ts";
 import { ACTS_IN_FORCE_QUERY, queryUrl, SPARQL_RESULTS, statusQuery } from "./adequacy/eurlex.ts";
-import { ALIASES, DECISIONS, ORGANISATIONS, OTHER_ACTS, SCOPES } from "./adequacy/expected.ts";
+import {
+  ALIASES,
+  DECIDED_COUNTRIES,
+  DECISIONS,
+  ORGANISATIONS,
+  OTHER_ACTS,
+  SCOPES,
+} from "./adequacy/expected.ts";
 import { fetchPage, PageFetchError } from "./adequacy/fetch.ts";
 
 const URL =
@@ -47,7 +54,7 @@ const readPage = async (): Promise<AdequacyCheck> => {
     html,
     url: URL,
     index: nameIndex({ countries: COUNTRY_CODES, aliases: ALIASES, organisations: ORGANISATIONS }),
-    expected: { countries: ADEQUATE_COUNTRIES, organisations: ORGANISATIONS, scopes: SCOPES },
+    expected: { countries: DECIDED_COUNTRIES, organisations: ORGANISATIONS, scopes: SCOPES },
   });
 };
 

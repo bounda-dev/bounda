@@ -1127,11 +1127,11 @@ the whole export in memory: for a person with a long history, [stream it](#a-lon
   ],
   recipients: [
     { port: "customer.mailer", name: "Mailchimp", kind: "processor", country: "US",
-      transfer: { safeguard: "adequacy", article: "45", regime: "US",
-        partialAdequacy: { scope: "data-privacy-framework",
+      transfer: { safeguard: "data-privacy-framework", article: "45", regime: "US",
+        partialAdequacy: {
           decision: "Commission Implementing Decision (EU) 2023/1795", celex: "32023D1795",
           covers: "organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce",
-          condition: "on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other" } },
+          condition: "on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, none of it journalistic material" } },
       status: "disclosed",
       categories: [{ name: "profile", basis: "contract" }],
       firstDisclosedAt: "2026-02-01T09:00:00.000Z", lastDisclosedAt: "2026-02-20T09:00:00.000Z",
@@ -1261,12 +1261,13 @@ error's text or a rejection's message may quote any of their data.
 `recipients` are the [recipients](#recipients) of their data, as `recipientsOf` lists them: each
 one disclosed data of theirs, presumed to hold it, or declared for a category of theirs, with the
 categories concerned and their basis, its country and, for a transfer out of the European Economic
-Area, its safeguard, the article it rests on, the legal regime the data goes to and, when the
-safeguard is a [partial adequacy decision](/reference/configuration/#partial-adequacy-decisions),
+Area, its safeguard, or `adequacy` for a country an adequacy decision covers whole, the article it
+rests on, the legal regime the data goes to and, when the safeguard names a [partial adequacy decision](/reference/configuration/#partial-adequacy-decisions),
 that decision as `partialAdequacy`, as article 15(1)(c) asks.
 
-`transfers` are the stores the app keeps out of the jurisdiction `storage` declares, each under the
-safeguard that allows it, as article 15(2) asks: a read model that holds personal data
+`transfers` are the stores the app keeps out of the jurisdiction `storage` declares and of the
+European Economic Area, each under the safeguard that allows it, or `adequacy` for a country an
+adequacy decision covers whole, as article 15(2) asks: a read model that holds personal data
 (`read-model`, with its name), the master key, the tenant's key, or the forget ledger, with its
 `location`, its `safeguard`, the `article` it rests on, the `regime`, the legal regime the store
 is under as [`regimeOf`](/reference/configuration/#data-location) names its location: a store in
@@ -2336,13 +2337,7 @@ export default {
 sends them. `recipient` names who receives them, as the person is told; its `kind`, a `processor` that
 processes the data on the app's behalf (article 28), a `joint-controller` (article 26) or a
 `third-party` with purposes of its own (article 4(10)); and its `country`, as an ISO 3166-1 alpha-2
-code. A country outside the European
-Economic Area takes the `safeguard` its transfer rests on: `adequacy` (article 45),
-`standard-contractual-clauses` (article 46(2)(c)), `binding-corporate-rules` (article 47),
-`code-of-conduct`, `certification` (article 46(2)(e) and (f)) or `derogation` (article 49), and
-`adequacy` only for a country of `ADEQUATE_COUNTRIES`, those with an adequacy decision; one inside,
-the Åland Islands (`AX`) and the outermost regions of France (`GF`, `GP`, `MF`, `MQ`, `RE`, `YT`)
-included, takes none. A port of a read model may send personal data too, what its queries hand it.
+code. The country says whether it takes a `safeguard` too, as [below](#a-transfer-by-its-country). A port of a read model may send personal data too, what its queries hand it.
 
 Every implementation of a port that sends personal data exports `recipient`, and none of any other
 port does: `bounda generate` refuses the file that does not, naming it. `null` says that nothing
@@ -2353,29 +2348,6 @@ A change of the implementation the [configuration](/reference/configuration/) ch
 of recipient, with no other edit: the new one is told of what it receives from then on, and the
 earlier one [keeps being told](#who-is-told-and-how) of what it received, so keep its file while it
 holds someone's data.
-
-The decisions for Canada and the United States cover some recipients alone: the Canadian one those
-subject to PIPEDA, the American one organisations on the Data Privacy Framework List
-(`PARTIAL_ADEQUACY`). A recipient there rests on `adequacy` only beside its **`adequacyScope`**,
-`"pipeda"` or `"data-privacy-framework"`, which says you verified it is one of them; one that is
-not rests on another safeguard, such as `standard-contractual-clauses`:
-
-```ts
-export const recipient = {
-  name: "Mailchimp",
-  kind: "processor",
-  country: "US",
-  safeguard: "adequacy",
-  adequacyScope: "data-privacy-framework",
-} satisfies Port.Recipient;
-```
-
-The types refuse `adequacy` there without it, another country's scope, and an `adequacyScope`
-anywhere else, and so do the app when it starts and the record of processing, naming the decision
-and what to verify. The
-[record of processing](#the-record-of-processing-activities), `recipientsOf` and the exports then
-name the decision next to the transfer, with its condition, which stays yours to keep true: why is
-in [partial adequacy decisions](/reference/configuration/#partial-adequacy-decisions).
 
 The six handlers are the port's, the same for every implementation, and are handed the
 implementation the data went through. Five of them tell its recipient of one event of the person's
@@ -2393,9 +2365,44 @@ doing nothing: the generator types every handler, `.bounda/types.ts` fails to co
 module exports `sendsPersonalData` and lacks one of them, or while a method of the port answers
 something other than a promise, naming the port and the event, and the app refuses to start on the
 same, on `sendsPersonalData` without categories the app has, and on an implementation, chosen or not,
-without a `recipient`, or with one that lacks a name, a kind, an ISO country, the safeguard of a
-transfer or the `adequacyScope` of a partial adequacy decision, or that has any other field, such as
+without a `recipient`, or with one that lacks a name, a kind, an ISO country or the safeguard its
+country takes, or that has one where it takes none or any other field, such as
 the `categories` of the port's `sendsPersonalData`.
+
+### A transfer, by its country
+
+The `country` of a `recipient` says what its transfer needs, under articles 44 to 49:
+
+| `country` | `safeguard` |
+| --- | --- |
+| in the European Economic Area, the Åland Islands (`AX`) and the outermost regions of France (`GF`, `GP`, `MF`, `MQ`, `RE`, `YT`) included | none |
+| one an adequacy decision covers whole (`ADEQUATE_COUNTRIES`), such as `CH`, `GB` or `BR` | none: the decision allows it (article 45) |
+| `CA`, `JP`, `KR` and `US`, whose decisions cover some recipients alone (`PARTIAL_ADEQUACY`) | `"pipeda"`, `"appi"`, `"pipa"` or `"data-privacy-framework"`, in that order, once you verified the recipient is one of them; one of the next row otherwise |
+| any other | `"standard-contractual-clauses"` (article 46(2)(c)), `"binding-corporate-rules"` (article 47), `"code-of-conduct"`, `"certification"` (article 46(2)(e) and (f)) or `"derogation"` (article 49) |
+
+So Mailchimp in the United States rests on standard contractual clauses above, and here on the
+decision for the organisations on the Data Privacy Framework List:
+
+```ts
+export const recipient = {
+  name: "Mailchimp",
+  kind: "processor",
+  country: "US",
+  safeguard: "data-privacy-framework",
+} satisfies Port.Recipient;
+```
+
+Writing it says you verified that Mailchimp is on the list, with a certification that covers the
+data sent: Bounda cannot. What each of the four decisions leaves out, article by article, is in
+[partial adequacy decisions](/reference/configuration/#partial-adequacy-decisions), and what those
+for the Faroe Islands, Brazil and Israel do, in [what a decision for a whole country leaves
+out](/reference/configuration/#what-a-decision-for-a-whole-country-leaves-out).
+
+The types refuse any other combination, and so do the app when it starts and the record of
+processing, saying what to write. The [record of
+processing](#the-record-of-processing-activities), `recipientsOf` and the exports name what each
+transfer rests on, `adequacy` where the declaration has nothing to say, and beside a partial
+decision its condition, which stays yours to keep true.
 
 ### What was disclosed
 
@@ -3648,7 +3655,7 @@ export default defineConfig({
 ```
 
 `location` declares where the KMS keeps the key, the region of its ARN: one outside the storage's
-location is refused without a `safeguard`, since encryption protects the data from a transfer only
+location is refused without the `safeguard` its country takes, since encryption protects the data from a transfer only
 while the key stays where the data is (see [stores in another
 jurisdiction](#stores-in-another-jurisdiction)).
 
@@ -3669,12 +3676,11 @@ which the caller or the reaction's retry sees; the person's data is not touched.
 
 ### Stores in another jurisdiction
 
-Every store is kept under the legal regime of where `storage` declares the app's data is, unless a
-safeguard of chapter V of the GDPR allows keeping it under another: the keys in a country with an
-adequacy decision and the data in the EU, say. A store in `"de"` under a `storage` in `"eu"` needs
-none, since both are in the European Economic Area; see how
-[locations are compared](/reference/configuration/#data-location). The store declares its `location` and its `safeguard`, with the vocabulary a
-[recipient](#recipients) uses, one of articles 45 to 47:
+Every store is kept under the legal regime of where `storage` declares the app's data is, unless
+chapter V of the GDPR allows keeping it under another: the keys in a country an adequacy decision
+covers whole and the data in the EU, say. See how [locations are
+compared](/reference/configuration/#data-location). The store declares its `location`, and the
+`safeguard` a [recipient](#a-transfer-by-its-country) there takes, but for a derogation:
 
 ```ts
 export default defineConfig({
@@ -3688,24 +3694,23 @@ export default defineConfig({
   },
   runtime: {
     personalData: {
-      keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", location: "ch", safeguard: "adequacy" }),
-      tenantKeys: sqlite({ path: "./keys/tenant-keys.db", location: "ch", safeguard: "adequacy" }),
+      keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", location: "ch" }),
+      tenantKeys: sqlite({ path: "./keys/tenant-keys.db", location: "ch" }),
       forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger.db", location: "eu" }) },
     },
   },
 });
 ```
 
-- A store kept under another regime without a safeguard is refused when the app starts, with a
-  `ConfigurationError` that names it, its location and regime and the safeguards it may declare.
-  So is a safeguard under `storage`'s regime, which is no transfer, a safeguard on `storage` itself
-  or under a `storage` that declares no location, `adequacy` for a location no adequacy decision
-  covers, and a `derogation`, which article 49 allows for occasional transfers alone, never for a
-  store that keeps data as long as the app runs.
-- In Canada and the United States, `"ca"`, `"us"`, `"fedramp"` and `"fedramp-high"`, the adequacy
-  decision covers some providers alone, so a store there rests on `adequacy` only beside its
-  `adequacyScope`, `"pipeda"` or `"data-privacy-framework"`, which says you verified the provider
-  is one: see [partial adequacy decisions](/reference/configuration/#partial-adequacy-decisions).
+- A store kept under another regime without the safeguard it takes is refused when the app starts,
+  with a `ConfigurationError` that names it, its location and regime and the safeguards it may
+  declare. So is a safeguard where none is taken, a safeguard on `storage` itself or under a
+  `storage` that declares no location, and a `derogation`, which article 49 allows for occasional
+  transfers alone, never for a store that keeps data as long as the app runs.
+- In Canada, Japan, the Republic of Korea and the United States, `"fedramp"` and `"fedramp-high"`
+  included, the adequacy decision covers some providers alone, so the safeguard that names it says
+  you verified the provider is one: see [partial adequacy
+  decisions](/reference/configuration/#partial-adequacy-decisions).
 - The [record of processing](#the-record-of-processing-activities) names each transfer next to the
   store by the legal regime it goes to, `in ch, transferred to CH under adequacy (article 45)`, and
   every person's

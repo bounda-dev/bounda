@@ -48,7 +48,7 @@ types refuse; wrap it with `asDuration(process.env.X ?? "1m")`, which checks it.
 - **`readModels`**, default `{}`. A different adapter for some read models, by read model name: `{
   orderSummary: postgresql({ url: READ_URL }) }`. The rest stay in `storage`. Under a `storage` that
   declares a [location](#data-location), each must declare one under the same legal regime, or
-  another with a [safeguard](#stores-in-another-jurisdiction).
+  another with the [safeguard](#stores-in-another-jurisdiction) that one takes.
 - **`ports`**, default `{}`. The implementation each port uses, by module and port: `{ order: {
   notifier: "smtp" } }`. A port with one implementation may be left out; one with several must be
   named. The names are typed from the project. See [ports](/guides/project-layout/#ports-portts).
@@ -90,12 +90,13 @@ export default defineConfig({
   (`"ax"`) and the outermost regions of France (`"gf"`, `"gp"`, `"mf"`, `"mq"`, `"re"`, `"yt"`); the
   United States for `"us"`, `"fedramp"` and `"fedramp-high"`; each other country its own; and none
   for `"global"`. Keeping data in `"de"` under a `storage` in `"eu"`, or in `"fedramp"` under one in
-  `"us"`, is no transfer; in `"ch"` under one in `"eu"` it is.
+  `"us"`, is no transfer; in `"ch"` under one in `"eu"` it is. Nor is keeping it in the European
+  Economic Area under a `storage` outside it, where chapter V asks for nothing.
 - The location `storage` declares is the app's. The app refuses to start, with `ConfigurationError`,
   and [`bounda personal-data inventory`](/reference/cli/#bounda-personal-data-inventory) to draw the
   record, on a read model in `readModels`, `personalData.keyWrapper`, `personalData.tenantKeys` or
-  `personalData.forgetLedger.store` that declares none, or one under another regime without a
-  [safeguard](#stores-in-another-jurisdiction): each carries the persons' data, or the key that
+  `personalData.forgetLedger.store` that declares none, or one under another regime without the
+  [safeguard](#stores-in-another-jurisdiction) it takes: each carries the persons' data, or the key that
   opens it, wherever it is kept, and encryption protects data from a transfer only while its keys
   stay behind. A `storage` in `"global"` is refused too: it places the app's data in no
   jurisdiction to judge the rest against.
@@ -113,81 +114,21 @@ export default defineConfig({
 
 ### Stores in another jurisdiction
 
-A store may be kept under another legal regime than `storage`'s when a safeguard of chapter V of the
-GDPR allows the transfer: every adapter, `masterKey`, `defineKeyWrapper`, `defineTenantKeyStore` and
-`defineForgetLedger` take **`safeguard`** beside `location`, one of `"adequacy"` (article 45),
-`"standard-contractual-clauses"` (46(2)(c)), `"binding-corporate-rules"` (47), `"code-of-conduct"`
-(46(2)(e)) or `"certification"` (46(2)(f)), as [recipients](/guides/personal-data/#recipients)
-declare theirs. Here the keys are held in Switzerland, under its adequacy decision, and the data in
-the EU:
+A store may be kept under another legal regime than `storage`'s when chapter V of the GDPR allows
+the transfer. Its `location` says what it takes, as a [recipient's](/guides/personal-data/#recipients)
+`country` does:
 
-```ts
-export default defineConfig({
-  storage: postgresql({ url: process.env.DATABASE_URL!, location: "eu" }),
-  runtime: {
-    personalData: {
-      keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", location: "ch", safeguard: "adequacy" }),
-      tenantKeys: postgresql({
-        url: process.env.TENANT_KEYS_URL!,
-        location: "ch",
-        safeguard: "adequacy",
-      }),
-      forgetLedger: { store: postgresql({ url: process.env.FORGET_LEDGER_URL!, location: "eu" }) },
-    },
-  },
-});
-```
+| Where the store is kept | `safeguard` |
+|---|---|
+| In the European Economic Area | none: it is no transfer out of it |
+| In a country an adequacy decision covers whole (`ADEQUATE_COUNTRIES`) | none: the decision allows it (article 45) |
+| In a country a decision covers for some recipients alone (`PARTIAL_ADEQUACY`) | [the one that names the decision](#partial-adequacy-decisions), such as `"data-privacy-framework"`, once you verified the provider is one of them, or one of the next row |
+| Anywhere else, `"global"` included | `"standard-contractual-clauses"` (article 46(2)(c)), `"binding-corporate-rules"` (47), `"code-of-conduct"` (46(2)(e)) or `"certification"` (46(2)(f)) |
 
-- The types take a `safeguard` only beside a `location`, and `"adequacy"` only beside a location an
-  adequacy decision covers (`AdequateLocation`), with its `adequacyScope` where that decision covers
-  some providers alone (`PartiallyAdequateLocation`). The app refuses to start, with
-  `ConfigurationError`, on a store kept under another regime without a safeguard, on a safeguard
-  under `storage`'s regime, which is no transfer, on a safeguard on `storage` itself or under a
-  `storage` that declares no location, which leaves nothing to tell a transfer by, and on a
-  `derogation`: article 49 allows one for occasional transfers alone, never for data kept somewhere
-  as long as the app runs.
-- `"adequacy"` is taken for a country of `ADEQUATE_COUNTRIES`, those the European Commission has
-  adopted an adequacy decision for (Andorra, Argentina, Brazil, Canada, the Faroe Islands, Guernsey,
-  Israel, the Isle of Man, Japan, Jersey, New Zealand, the Republic of Korea, Switzerland, the
-  United Kingdom, the United States and Uruguay, as of November 2026), and for the European Economic
-  Area under a `storage` outside it; never for `"global"`. The decisions for Canada and the United
-  States cover some recipients alone, as [partial adequacy decisions](#partial-adequacy-decisions)
-  says.
-- Bounda checks that list against
-  [the Commission's own](https://commission.europa.eu/law/law-topic/data-protection/international-dimension-data-protection/adequacy-decisions_en)
-  every week, and a new decision, a review that changes what one covers or a revocation reaches
-  `ADEQUATE_COUNTRIES` in the next release. Until you upgrade, a newly covered country takes
-  another safeguard. A revoked one leaves the list in that release, and an app that declares
-  `adequacy` for it, on a store or a [recipient](/guides/personal-data/#recipients), no longer
-  type-checks nor starts until it declares another.
-- Bounda also checks every week, on EUR-Lex, that each decision of the list is still in force:
-  a decision repealed, annulled or expired, even before the Commission's page says so, and an act
-  in force that reads as a decision Bounda does not know (a new one, a renewal, an amendment) fail
-  the check, and a decision whose validity ends within six months warns of it.
-- The record of processing names each transfer, the legal regime it goes to, its safeguard and its
-  article, next to everything kept there, as article 30(1)(e) asks, and each person's
-  [export](/guides/personal-data/#exporting-a-persons-data) lists it in `transfers`, as article
-  15(2) asks, each with its `location`, `safeguard`, `article`, `regime` and `partialAdequacy`, the
-  regime `regimeOf` names: a store in `"fedramp"` is under `"US"`.
-- The safeguard itself, the clauses signed and the transfer impact assessment are yours: Bounda
-  states what you declare. On Cloudflare, the keeper takes a
-  [`jurisdiction`](/adapters/cloudflare/#data-location) of its own.
-
-
-### Partial adequacy decisions
-
-Two decisions of `ADEQUATE_COUNTRIES` cover some recipients in their country alone, and
-`PARTIAL_ADEQUACY` carries each as data: the `decision`, its `celex` number on EUR-Lex, whom it
-`covers`, the `condition` the recipient, or the provider that keeps a store, must meet, and the
-`scope` that names it.
-
-| Country | Decision | Covers | `adequacyScope` |
-|---|---|---|---|
-| Canada (`"ca"`) | Commission Decision 2002/2/EC | recipients subject to PIPEDA, as private-sector organisations are for what they handle in commercial activities | `"pipeda"` |
-| United States (`"us"`, `"fedramp"`, `"fedramp-high"`) | Commission Implementing Decision (EU) 2023/1795 | organisations on the Data Privacy Framework List, with an active certification that covers the data, human resources data or other | `"data-privacy-framework"` |
-
-A store kept there, or a [recipient](/guides/personal-data/#recipients) there, rests on `"adequacy"`
-only beside the decision's **`adequacyScope`**, which says you verified the condition:
+Every adapter, `masterKey`, `defineKeyWrapper`, `defineTenantKeyStore` and `defineForgetLedger` take
+**`safeguard`** beside `location`. Here the keys are held in Switzerland, which an adequacy decision
+covers whole, a read model is in the United States under standard contractual clauses, and the rest
+of the data in the EU:
 
 ```ts
 export default defineConfig({
@@ -196,33 +137,116 @@ export default defineConfig({
     search: postgresql({
       url: process.env.SEARCH_URL!,
       location: "us",
-      safeguard: "adequacy",
-      adequacyScope: "data-privacy-framework",
+      safeguard: "standard-contractual-clauses",
+    }),
+  },
+  runtime: {
+    personalData: {
+      keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", location: "ch" }),
+      tenantKeys: postgresql({ url: process.env.TENANT_KEYS_URL!, location: "ch" }),
+      forgetLedger: { store: postgresql({ url: process.env.FORGET_LEDGER_URL!, location: "eu" }) },
+    },
+  },
+});
+```
+
+- The types take a `safeguard` only beside a `location` that asks for one, and only one that
+  location takes. The app refuses to start, with a `ConfigurationError` that says what to write, on
+  a store kept under another regime without the safeguard it takes; on a safeguard where none is
+  taken, under `storage`'s own regime included; on a safeguard on `storage` itself or under a
+  `storage` that declares no location, which leaves nothing to tell a transfer by; and on a
+  `derogation`: article 49 allows one for occasional transfers alone, never for data kept somewhere
+  as long as the app runs.
+- A country an adequacy decision covers whole (Andorra, Argentina, Brazil, the Faroe Islands,
+  Guernsey, Israel, the Isle of Man, Jersey, New Zealand, Switzerland, the United Kingdom and
+  Uruguay, as of December 2026) takes no `safeguard`: nothing about the provider has to be verified
+  for the decision to cover it, so the location alone says it, and the record and the exports give
+  the transfer's `safeguard` as `adequacy`. Three of them still [leave something
+  out](#what-a-decision-for-a-whole-country-leaves-out). The decisions for Canada, Japan, the
+  Republic of Korea and the United States cover some recipients alone, as [partial adequacy
+  decisions](#partial-adequacy-decisions) says.
+- Bounda checks both lists against
+  [the Commission's own](https://commission.europa.eu/law/law-topic/data-protection/international-dimension-data-protection/adequacy-decisions_en)
+  every week, and a new decision or a revocation reaches them in the next release. With a decision
+  that covers a whole country, the safeguard an app declares there is one the transfer no longer
+  needs: the app no longer type-checks nor starts until you remove it. With one revoked, the app no
+  longer type-checks where the country is a [recipient](/guides/personal-data/#recipients)'s, nor
+  starts, until it declares the safeguard the transfer rests on from then on.
+- Bounda also checks every week, on EUR-Lex, that each decision of the lists is still in force:
+  a decision repealed, annulled or expired, even before the Commission's page says so, and an act
+  in force that reads as a decision Bounda does not know (a new one, a renewal, an amendment) fail
+  the check, and a decision whose validity ends within six months warns of it.
+- The record of processing names each transfer, the legal regime it goes to, what it rests on and
+  its article, next to everything kept there, as article 30(1)(e) asks, and each person's
+  [export](/guides/personal-data/#exporting-a-persons-data) lists it in `transfers`, as article
+  15(2) asks, each with its `location`, `safeguard`, `article`, `regime` and `partialAdequacy`, the
+  regime `regimeOf` names: a store in `"fedramp"` is under `"US"`. A store in a country an adequacy
+  decision covers whole is listed too, though it declares nothing: it is a transfer, which the
+  decision allows.
+- The safeguard itself, the clauses signed and the transfer impact assessment are yours: Bounda
+  states what you declare. On Cloudflare, the keeper takes a
+  [`jurisdiction`](/adapters/cloudflare/#data-location) of its own.
+
+### Partial adequacy decisions
+
+Four adequacy decisions cover some recipients in their country alone, and `PARTIAL_ADEQUACY` carries
+each as data: the `safeguard` that names it, the `decision`, its `celex` number on EUR-Lex, whom it
+`covers`, and the `condition` the recipient, or the provider that keeps a store, must meet.
+
+| Country | `safeguard` | Decision | Covers | Leaves out |
+|---|---|---|---|---|
+| Canada (`"ca"`) | `"pipeda"` | Commission Decision 2002/2/EC | recipients subject to the Personal Information Protection and Electronic Documents Act, PIPEDA (article 1) | whoever is not subject to it for the data: it applies to private-sector organisations for what they handle in the course of commercial activities (recital 5) |
+| Japan (`"jp"`) | `"appi"` | Commission Implementing Decision (EU) 2019/419 | business operators subject to the Act on the Protection of Personal Information, APPI (article 1(1)) | government bodies, central and local (recital 32); and press organisations, professional writers, universities and other academic bodies, religious bodies and political bodies, when any part of the purpose is, respectively, the press, writing for it, academic study, religious or political activity (article 1(2)). What such a body processes for another purpose, such as its payroll, is covered (recital 37) |
+| Republic of Korea (`"kr"`) | `"pipa"` | Commission Implementing Decision (EU) 2022/254 | entities subject to the Personal Information Protection Act, PIPA (article 1(1)) | religious organisations for missionary activities, political parties for the nomination of candidates, and, for personal credit information, the entities the Financial Services Commission oversees (article 1(2)) |
+| United States (`"us"`, `"fedramp"`, `"fedramp-high"`) | `"data-privacy-framework"` | Commission Implementing Decision (EU) 2023/1795 | organisations on the Data Privacy Framework List (article 1) | every organisation off the list; human resources data, unless the organisation's certification covers it (annex I); and journalistic material, always (recital 10) |
+
+A store kept there, or a [recipient](/guides/personal-data/#recipients) there, rests on the decision
+when its `safeguard` names it, which says you verified the condition:
+
+```ts
+export default defineConfig({
+  storage: postgresql({ url: process.env.DATABASE_URL!, location: "eu" }),
+  readModels: {
+    search: postgresql({
+      url: process.env.SEARCH_URL!,
+      location: "us",
+      safeguard: "data-privacy-framework",
     }),
   },
 });
 ```
 
-- Article 45(1) lets a decision cover "one or more specified sectors" of a country, and these two
-  cover recipients, not the country: the Data Privacy Framework decision covers transfers to
-  organisations on its list alone, and the Canadian one recipients subject to PIPEDA alone. Outside
-  that scope there is no adequacy decision for the transfer, which article 44 then allows only on
-  an appropriate safeguard of article 46, such as standard contractual clauses, with the transfer
-  impact assessment they come with. `adequacy` alone in these countries asserts a fact about the
-  provider that Bounda cannot see, so the types and the app ask you to state it, under articles
-  5(2) and 24, rather than read it into a country name.
-- The types take `adequacyScope` only beside `"adequacy"` in one of these locations, and only that
-  location's scope. The app refuses to start, with a `ConfigurationError` that names the decision
-  and its condition, on `"adequacy"` there without it or with another country's, and on an
-  `adequacyScope` anywhere else.
-- Bounda does not look the provider up: being on the list, and staying on it (a Data Privacy
-  Framework certification is renewed every year), is yours to verify while the transfer lasts.
+- Article 45(1) lets a decision cover "one or more specified sectors" of a country, and these four
+  cover recipients, not the country. Outside that scope there is no adequacy decision for the
+  transfer, which article 44 then allows only on an appropriate safeguard of article 46, such as
+  standard contractual clauses, with the transfer impact assessment they come with. Whether the
+  provider is in scope is a fact Bounda cannot see, so the types and the app ask you to state it,
+  under articles 5(2) and 24, rather than read it into a country name.
+- The types take each of these safeguards only in its own country. The app refuses to start, with a
+  `ConfigurationError` that names the decision and its condition, on a store or a recipient there
+  that declares none, or another country's.
+- Bounda does not look the provider up: being in scope, and staying in it (a Data Privacy Framework
+  certification is renewed every year, recital 9), is yours to verify while the transfer lasts.
   The record of processing names, next to the transfer, the decision and what to verify, so a
   review of the record asks it again; each person's export and a tenant's export give
-  `partialAdequacy`, the decision of `PARTIAL_ADEQUACY`, on every such transfer, and `null` on any
-  other.
-- The Commission's list writes these scopes after the two names, and the weekly check fails when
-  they change, as when a decision becomes one for the whole country.
+  `partialAdequacy`, the decision as `PARTIAL_ADEQUACY` has it, on every such transfer, and `null`
+  on any other.
+- The Commission's list does not always say that a decision is partial: it qualifies Canada and the
+  United States, and not Japan nor the Republic of Korea. The weekly check fails when the words it
+  writes after a name change.
+
+### What a decision for a whole country leaves out
+
+Three decisions of `ADEQUATE_COUNTRIES` do not cover everything in their country. Bounda asks for
+no safeguard there, since what they leave out is a kind of recipient or of transfer an app seldom
+has, so check it if yours is one of these, and do not send the data on the decision if it is:
+
+| Country | What its decision does not cover |
+|---|---|
+| Faroe Islands (`"fo"`) | the authorities of the Kingdom of Denmark there, such as the High Commissioner, the court, the police, the prison service and the Chief Medical Officer, which are not subject to the Faroese act (Commission Decision 2010/146/EU, article 1 and recital 6) |
+| Brazil (`"br"`) | whoever is not subject to the General Data Protection Law, LGPD (Commission Implementing Decision (EU) 2026/179, article 1), which applies only in part to processing done exclusively for public safety, national defence, State security or criminal investigation, for academic research, or for journalism or art (recitals 30 to 35) |
+| Israel (`"il"`) | a transfer that is not automated, when what follows in Israel is not automated either (Commission Decision 2011/61/EU, article 1(1) and recital 12) |
+
 ## `runtime`
 
 - **`role`**, default `"all"`. What `app.start()` runs in this process: `"all"` and `"worker"` run

@@ -45,42 +45,17 @@ describe("recipients", () => {
     expectTypeOf<typeof postmark.recipient>().toExtend<Port.Recipient>();
     const inside = { name: "Brevo", kind: "processor", country: "FR" } as const;
     expectTypeOf(inside).toExtend<Port.Recipient>();
-    const outside = { ...inside, country: "US" } as const;
-    // @ts-expect-error a transfer out of the EEA names its safeguard
-    void (outside satisfies Port.Recipient);
-    // @ts-expect-error one within it takes none
-    void ({ ...inside, safeguard: "adequacy" } as const satisfies Port.Recipient);
-    // @ts-expect-error an outermost region of the EU is within it too
-    void ({ ...inside, country: "RE", safeguard: "adequacy" } as const satisfies Port.Recipient);
-    const dpf = {
-      ...outside,
-      safeguard: "adequacy",
-      adequacyScope: "data-privacy-framework",
-    } as const;
-    void (dpf satisfies Port.Recipient);
-    void ({ ...dpf, country: "CA", adequacyScope: "pipeda" } as const satisfies Port.Recipient);
-    void ({ ...inside, country: "CH", safeguard: "adequacy" } as const satisfies Port.Recipient);
-    void ({
-      ...outside,
-      safeguard: "standard-contractual-clauses",
-    } as const satisfies Port.Recipient);
-    // @ts-expect-error the decision for the United States covers organisations on the Data Privacy Framework List alone
-    void ({ ...outside, safeguard: "adequacy" } as const satisfies Port.Recipient);
-    // @ts-expect-error the decision for Canada covers recipients subject to PIPEDA alone
-    void ({ ...inside, country: "CA", safeguard: "adequacy" } as const satisfies Port.Recipient);
-    // @ts-expect-error each country's decision has its own scope
-    void ({ ...dpf, adequacyScope: "pipeda" } as const satisfies Port.Recipient);
-    // @ts-expect-error a decision for the whole country takes none
-    void ({ ...dpf, country: "CH" } as const satisfies Port.Recipient);
-    // @ts-expect-error an adequacyScope goes beside adequacy alone
-    void ({ ...dpf, safeguard: "certification" } as const satisfies Port.Recipient);
-    // @ts-expect-error and never inside the EEA
-    void ({ ...inside, adequacyScope: "pipeda" } as const satisfies Port.Recipient);
-    void ({ ...inside, country: "IN", safeguard: "derogation" } as const satisfies Port.Recipient);
-    // @ts-expect-error no adequacy decision covers India
-    void ({ ...inside, country: "IN", safeguard: "adequacy" } as const satisfies Port.Recipient);
+    // @ts-expect-error in the European Economic Area, it takes no safeguard
+    void ({ ...inside, safeguard: "certification" } as const satisfies Port.Recipient);
+    // @ts-expect-error nor in an outermost region of the EU, within it too
+    void ({ ...inside, country: "RE", safeguard: "derogation" } as const satisfies Port.Recipient);
     void ({ ...inside, formerly: ["sendinblue"] } as const satisfies Port.Recipient);
-    void ({ ...dpf, formerly: ["mailchimp"] } as const satisfies Port.Recipient);
+    void ({
+      ...inside,
+      country: "US",
+      safeguard: "data-privacy-framework",
+      formerly: ["mailchimp"],
+    } as const satisfies Port.Recipient);
     // @ts-expect-error a list of the file names it had
     void ({ ...inside, formerly: "sendinblue" } as const satisfies Port.Recipient);
     // @ts-expect-error the port says which categories it sends
@@ -93,6 +68,68 @@ describe("recipients", () => {
     void ({ kind: "processor", country: "FR" } as const satisfies Port.Recipient);
     // @ts-expect-error an implementation nothing leaves the app through exports null itself
     void (null satisfies Port.Recipient);
+  });
+
+  it("takes no safeguard in a country an adequacy decision covers whole", () => {
+    const inside = { name: "Proton", kind: "processor", country: "CH" } as const;
+    void (inside satisfies Port.Recipient);
+    void ({ ...inside, country: "BR" } as const satisfies Port.Recipient);
+    // @ts-expect-error the decision says it, so no one writes it
+    void ({ ...inside, safeguard: "adequacy" } as const satisfies Port.Recipient);
+    // @ts-expect-error nor another safeguard, which the transfer does not need
+    void ({ ...inside, safeguard: "certification" } as const satisfies Port.Recipient);
+    // @ts-expect-error nor the decision of another country
+    void ({ ...inside, safeguard: "data-privacy-framework" } as const satisfies Port.Recipient);
+  });
+
+  it("takes the safeguard that names a country's partial decision there alone, or one of articles 46 to 49", () => {
+    const at = { name: "Acme", kind: "processor" } as const;
+    void ({
+      ...at,
+      country: "US",
+      safeguard: "data-privacy-framework",
+    } as const satisfies Port.Recipient);
+    void ({ ...at, country: "CA", safeguard: "pipeda" } as const satisfies Port.Recipient);
+    void ({ ...at, country: "JP", safeguard: "appi" } as const satisfies Port.Recipient);
+    void ({ ...at, country: "KR", safeguard: "pipa" } as const satisfies Port.Recipient);
+    void ({
+      ...at,
+      country: "US",
+      safeguard: "standard-contractual-clauses",
+    } as const satisfies Port.Recipient);
+    void ({
+      ...at,
+      country: "CA",
+      safeguard: "binding-corporate-rules",
+    } as const satisfies Port.Recipient);
+    void ({ ...at, country: "JP", safeguard: "certification" } as const satisfies Port.Recipient);
+    void ({ ...at, country: "KR", safeguard: "derogation" } as const satisfies Port.Recipient);
+    // @ts-expect-error each decision covers some recipients alone, so the transfer names what it rests on
+    void ({ ...at, country: "US" } as const satisfies Port.Recipient);
+    // @ts-expect-error so it does to Canada
+    void ({ ...at, country: "CA" } as const satisfies Port.Recipient);
+    // @ts-expect-error to Japan
+    void ({ ...at, country: "JP" } as const satisfies Port.Recipient);
+    // @ts-expect-error and to the Republic of Korea
+    void ({ ...at, country: "KR" } as const satisfies Port.Recipient);
+    // @ts-expect-error adequacy alone does not say the recipient is one the decision covers
+    void ({ ...at, country: "US", safeguard: "adequacy" } as const satisfies Port.Recipient);
+    // @ts-expect-error the decision for another country
+    void ({ ...at, country: "US", safeguard: "pipeda" } as const satisfies Port.Recipient);
+    // @ts-expect-error the decision for another country
+    void ({ ...at, country: "JP", safeguard: "pipa" } as const satisfies Port.Recipient);
+  });
+
+  it("takes a safeguard of articles 46 to 49 where no adequacy decision covers the country", () => {
+    const at = { name: "Acme", kind: "processor", country: "IN" } as const;
+    void ({ ...at, safeguard: "code-of-conduct" } as const satisfies Port.Recipient);
+    void ({ ...at, safeguard: "derogation" } as const satisfies Port.Recipient);
+    // @ts-expect-error the transfer names what it rests on
+    void (at satisfies Port.Recipient);
+    // @ts-expect-error no adequacy decision covers India
+    void ({ ...at, safeguard: "adequacy" } as const satisfies Port.Recipient);
+    // @ts-expect-error nor does another country's
+    void ({ ...at, safeguard: "data-privacy-framework" } as const satisfies Port.Recipient);
   });
 
   it("types each handler with its event, what concerns the recipient and the port", () => {
@@ -191,6 +228,12 @@ describe("recipients", () => {
         "order.mailer.http",
         Implementation & { recipient: { name: string; kind: "processor"; country: "US" } }
       >
+    >().toEqualTypeOf<'Implementation order.mailer.http: US takes safeguard "data-privacy-framework" when its adequacy decision covers the recipient, or "standard-contractual-clauses" or another of articles 46 to 49'>();
+    expectTypeOf<
+      NamesRecipient<
+        "order.mailer.http",
+        Implementation & { recipient: { name: string; kind: "partner"; country: "FR" } }
+      >
     >().toEqualTypeOf<"Implementation order.mailer.http: recipient does not say who receives the data; type it with satisfies Port.Recipient">();
     const moved = {
       name: "Brevo",
@@ -207,6 +250,38 @@ describe("recipients", () => {
     expectTypeOf<
       NamesRecipient<"order.mailer.brevo", { recipient: RecipientDeclaration | null }>
     >().toEqualTypeOf<true>();
+  });
+
+  it("says what to write when the safeguard is not the one the recipient's country takes", () => {
+    type Of<Country, Safeguard = undefined> = NamesRecipient<
+      "order.mailer.http",
+      {
+        recipient: { name: string; kind: "processor"; country: Country } & (Safeguard extends string
+          ? { safeguard: Safeguard }
+          : unknown);
+      }
+    >;
+    expectTypeOf<Of<"DE">>().toEqualTypeOf<true>();
+    expectTypeOf<Of<"CH">>().toEqualTypeOf<true>();
+    expectTypeOf<Of<"US", "data-privacy-framework">>().toEqualTypeOf<true>();
+    expectTypeOf<Of<"JP", "standard-contractual-clauses">>().toEqualTypeOf<true>();
+    expectTypeOf<Of<"IN", "derogation">>().toEqualTypeOf<true>();
+    expectTypeOf<
+      Of<"DE", "certification">
+    >().toEqualTypeOf<"Implementation order.mailer.http: DE is in the European Economic Area, so recipient takes no safeguard: remove it">();
+    expectTypeOf<
+      Of<"CH", "adequacy">
+    >().toEqualTypeOf<"Implementation order.mailer.http: an adequacy decision covers CH whole, so recipient takes no safeguard: remove it">();
+    expectTypeOf<
+      Of<"JP">
+    >().toEqualTypeOf<'Implementation order.mailer.http: JP takes safeguard "appi" when its adequacy decision covers the recipient, or "standard-contractual-clauses" or another of articles 46 to 49'>();
+    expectTypeOf<Of<"JP", "adequacy">>().toEqualTypeOf<Of<"JP">>();
+    expectTypeOf<Of<"JP", "pipa">>().toEqualTypeOf<Of<"JP">>();
+    expectTypeOf<
+      Of<"IN">
+    >().toEqualTypeOf<'Implementation order.mailer.http: no adequacy decision covers IN, so recipient takes a safeguard: "standard-contractual-clauses" or another of articles 46 to 49'>();
+    expectTypeOf<Of<"IN", "adequacy">>().toEqualTypeOf<Of<"IN">>();
+    expectTypeOf<Of<"IN", "appi">>().toEqualTypeOf<Of<"IN">>();
   });
 
   it("takes in a test a double standing in for an implementation of the port, and no other", () => {

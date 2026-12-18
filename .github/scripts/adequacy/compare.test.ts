@@ -92,7 +92,9 @@ describe("describeDrift", () => {
     );
     expect(
       describeDrift({ kind: "added", label: "Kenya (KE)", organisation: false, scope: "" }),
-    ).toBe("+ Kenya (KE): the Commission lists it, missing from ADEQUATE_COUNTRIES");
+    ).toBe(
+      "+ Kenya (KE): the Commission lists it, missing from ADEQUATE_COUNTRIES and PARTIAL_ADEQUACY",
+    );
     expect(
       describeDrift({
         kind: "added",
@@ -101,13 +103,13 @@ describe("describeDrift", () => {
         scope: "(private)",
       }),
     ).toBe(
-      "+ Kenya (KE) (private): the Commission lists it, missing from ADEQUATE_COUNTRIES, its scope from SCOPES",
+      "+ Kenya (KE) (private): the Commission lists it, missing from ADEQUATE_COUNTRIES and PARTIAL_ADEQUACY, its scope from SCOPES",
     );
     expect(
       describeDrift({ kind: "added", label: "Space Agency", organisation: true, scope: "" }),
     ).toBe("+ Space Agency: the Commission lists it, missing from ORGANISATIONS");
     expect(describeDrift({ kind: "removed", label: "Canada (CA)", organisation: false })).toBe(
-      "- Canada (CA): in ADEQUATE_COUNTRIES, and the Commission no longer lists it",
+      "- Canada (CA): in ADEQUATE_COUNTRIES or PARTIAL_ADEQUACY, and the Commission no longer lists it",
     );
     expect(describeDrift({ kind: "removed", label: "Space Agency", organisation: true })).toBe(
       "- Space Agency: in ORGANISATIONS, and the Commission no longer lists it",

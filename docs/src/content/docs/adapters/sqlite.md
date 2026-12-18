@@ -27,8 +27,7 @@ sqlite({ url: "libsql://my-app-me.turso.io", authToken: process.env.TURSO_AUTH_T
 | `url`, `authToken` | | A libSQL URL (`libsql://`, `https://` or `file:`) and its token |
 | `tablePrefix` | `bounda_` | Put in front of every table Bounda creates |
 | `location` | | Where the database keeps its data, a country in lower case such as `"de"` or an area such as `"eu"`: where the host runs for a file or memory, where the server is for a URL. See [data location](/reference/configuration/#data-location) |
-| `safeguard` | | What allows keeping the data in `location`, under another legal regime than `storage`'s, such as `"adequacy"`, for a read model or store kept apart. See [stores in another jurisdiction](/reference/configuration/#stores-in-another-jurisdiction) |
-| `adequacyScope` | | Beside `safeguard: "adequacy"` in Canada or the United States, whose adequacy decisions cover some providers alone: `"pipeda"` or `"data-privacy-framework"`, saying the provider is in the decision's scope. See [partial adequacy decisions](/reference/configuration/#partial-adequacy-decisions) |
+| `safeguard` | | What allows keeping the data in `location`, under another legal regime than `storage`'s, such as `"standard-contractual-clauses"`, or `"data-privacy-framework"` in the United States once you verified the provider is on its list, for a read model or store kept apart. None in the European Economic Area or in a country an adequacy decision covers whole. See [stores in another jurisdiction](/reference/configuration/#stores-in-another-jurisdiction) |
 
 ## How it stores things
 

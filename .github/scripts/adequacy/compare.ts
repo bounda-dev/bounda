@@ -79,8 +79,11 @@ export const compareDecisions: CompareDecisionsFunction = ({ listed, expected })
   return drifts;
 };
 
-const listOf = ({ organisation }: { readonly organisation: boolean }): string =>
-  organisation ? "ORGANISATIONS" : "ADEQUATE_COUNTRIES";
+const missingFrom = ({ organisation }: { readonly organisation: boolean }): string =>
+  organisation ? "ORGANISATIONS" : "ADEQUATE_COUNTRIES and PARTIAL_ADEQUACY";
+
+const heldIn = ({ organisation }: { readonly organisation: boolean }): string =>
+  organisation ? "ORGANISATIONS" : "ADEQUATE_COUNTRIES or PARTIAL_ADEQUACY";
 
 const quoted = (scope: string): string => (scope === "" ? "nothing" : `"${scope}"`);
 
@@ -92,10 +95,10 @@ export const describeDrift: DescribeDriftFunction = (drift) => {
       return `! ${drift.label}: the Commission lists it more than once`;
     case "added":
       return drift.scope === ""
-        ? `+ ${drift.label}: the Commission lists it, missing from ${listOf(drift)}`
-        : `+ ${drift.label} ${drift.scope}: the Commission lists it, missing from ${listOf(drift)}, its scope from SCOPES`;
+        ? `+ ${drift.label}: the Commission lists it, missing from ${missingFrom(drift)}`
+        : `+ ${drift.label} ${drift.scope}: the Commission lists it, missing from ${missingFrom(drift)}, its scope from SCOPES`;
     case "removed":
-      return `- ${drift.label}: in ${listOf(drift)}, and the Commission no longer lists it`;
+      return `- ${drift.label}: in ${heldIn(drift)}, and the Commission no longer lists it`;
     case "scope":
       return `~ ${drift.label}: the Commission writes ${quoted(drift.listed)} after its name, SCOPES has ${quoted(drift.expected)}`;
   }

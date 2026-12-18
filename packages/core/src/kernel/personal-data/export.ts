@@ -145,8 +145,8 @@ export type PersonalDataRight =
   | "complaint";
 
 /**
- * A store the app keeps under another legal regime than `storage`'s under a safeguard, as article 15(2)
- * asks the person be told of: `read-model`, the rows of the read model `readModel`, which holds
+ * A store the app keeps under another legal regime than `storage`'s, as article 15(2) asks the
+ * person be told of: `read-model`, the rows of the read model `readModel`, which holds
  * personal data; `master-key`, the key every tenant's key is wrapped under; `tenant-keys`, the
  * tenant's key, which every key of the person is wrapped under; `forget-ledger`, the record of
  * whom the app forgot or disclosed data of, by id.
@@ -158,7 +158,11 @@ export interface ExportedTransfer {
    */
   readonly readModel: string | null;
   readonly location: DataLocation;
-  readonly safeguard: StoreSafeguard;
+  /**
+   * The safeguard the store declares, or `adequacy` in a country whose adequacy decision covers it
+   * whole.
+   */
+  readonly safeguard: "adequacy" | StoreSafeguard;
   /**
    * The article of the GDPR the safeguard rests on.
    */
@@ -168,9 +172,8 @@ export interface ExportedTransfer {
    */
   readonly regime: LegalRegime;
   /**
-   * The decision of `PARTIAL_ADEQUACY` the store rests on, whose `condition` the provider keeping
-   * it meets; `null` unless the safeguard is `adequacy` under the regime of a country of
-   * `PARTIAL_ADEQUACY`.
+   * The partial adequacy decision the store rests on, whose `condition` the provider keeping it
+   * meets; `null` unless the safeguard is the one of `PARTIAL_ADEQUACY` for its regime.
    */
   readonly partialAdequacy: PartialAdequacy | null;
 }

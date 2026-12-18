@@ -185,8 +185,8 @@ does not declare does not compile where it is written, nor does one it retired i
 port's module exports `sendsPersonalData` and lacks one of the six handlers, naming the port and the
 event it tells, or while a method of the port answers something other than a promise, or one of its
 implementations exports no `recipient`. A category the app does not declare does not compile at
-the port's `satisfies Port.SendsPersonalData`, and a `recipient` whose country is outside the European Economic Area and names no safeguard, or one
-inside that names one, a kind the GDPR does not name, or a country that is no ISO 3166-1 code
+the port's `satisfies Port.SendsPersonalData`, and a `recipient` without the [safeguard its country takes](/guides/personal-data/#a-transfer-by-its-country), or
+with one where it takes none, a kind the GDPR does not name, or a country that is no ISO 3166-1 code
 does not compile at its `satisfies Port.Recipient`. See
 [Personal data in read models](/guides/personal-data/#personal-data-in-read-models).
 
@@ -271,8 +271,8 @@ Some rules need the modules themselves, so the app checks them when it is create
 - a `bounda.audit.ts` that does not export `onPersonalDataAccess` and `onHostRejection` as functions;
 - a port whose `sendsPersonalData` names no categories the app has, or without one of the six
   handlers; one that has no implementation, or one, chosen or not, that exports no `recipient`, or
-  one without a name, a kind the GDPR names, an ISO 3166-1 country, or the safeguard a transfer out
-  of the European Economic Area rests on (and none within it); an implementation that exports
+  one without a name, a kind the GDPR names, an ISO 3166-1 country, or the safeguard its country
+  takes, or with one where it takes none; an implementation that exports
   `recipient` for a port that sends no personal data; a `sendsPersonalData.formerly` key that is not
   `"<aggregate or read model>.<port>"`, that is a port of the app, or that two ports name; a
   `recipient.formerly` that lists anything but file names, one that is an implementation of the port,

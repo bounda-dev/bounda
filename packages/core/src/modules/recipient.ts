@@ -30,14 +30,16 @@ export const RECIPIENT_KINDS: readonly RecipientKind[] = [
 ];
 
 /**
- * What allows a transfer to a country outside the European Economic Area, as chapter V of the GDPR
- * names them: an `adequacy` decision (article 45), `standard-contractual-clauses` (article
- * 46(2)(c)), `binding-corporate-rules` (article 47), an approved `code-of-conduct` (article
- * 46(2)(e)), a `certification` (article 46(2)(f)), or a `derogation` for a specific situation
- * (article 49).
+ * What a transfer to a country outside the European Economic Area rests on when no adequacy
+ * decision covers the whole country, as a declaration writes it. A partial adequacy decision
+ * (article 45), by the name `PARTIAL_ADEQUACY` gives it: writing it says you verified its
+ * `condition` of the recipient. Or a safeguard chapter V of the GDPR names:
+ * `standard-contractual-clauses` (article 46(2)(c)), `binding-corporate-rules` (article 47), an
+ * approved `code-of-conduct` (article 46(2)(e)), a `certification` (article 46(2)(f)), or a
+ * `derogation` for a specific situation (article 49).
  */
 export type TransferSafeguard =
-  | "adequacy"
+  | PartialSafeguard
   | "standard-contractual-clauses"
   | "binding-corporate-rules"
   | "code-of-conduct"
@@ -45,10 +47,13 @@ export type TransferSafeguard =
   | "derogation";
 
 /**
- * Every safeguard, in the order of chapter V.
+ * Every safeguard a declaration may write, in the order of chapter V.
  */
 export const TRANSFER_SAFEGUARDS: readonly TransferSafeguard[] = [
-  "adequacy",
+  "data-privacy-framework",
+  "pipeda",
+  "appi",
+  "pipa",
   "standard-contractual-clauses",
   "binding-corporate-rules",
   "code-of-conduct",
@@ -57,10 +62,15 @@ export const TRANSFER_SAFEGUARDS: readonly TransferSafeguard[] = [
 ];
 
 /**
- * The article of the GDPR each safeguard rests on.
+ * The article of the GDPR each safeguard rests on, and that of `adequacy`, which a transfer to a
+ * country of `ADEQUATE_COUNTRIES` rests on with nothing declared.
  */
-export const TRANSFER_ARTICLES: Readonly<Record<TransferSafeguard, string>> = {
+export const TRANSFER_ARTICLES: Readonly<Record<"adequacy" | TransferSafeguard, string>> = {
   adequacy: "45",
+  "data-privacy-framework": "45",
+  pipeda: "45",
+  appi: "45",
+  pipa: "45",
   "standard-contractual-clauses": "46(2)(c)",
   "binding-corporate-rules": "47",
   "code-of-conduct": "46(2)(e)",
@@ -69,17 +79,18 @@ export const TRANSFER_ARTICLES: Readonly<Record<TransferSafeguard, string>> = {
 };
 
 /**
- * A transfer of personal data to a recipient outside the European Economic Area: the safeguard it
- * rests on, the article of the GDPR that safeguard rests on, and the legal regime the data goes to,
- * as `regimeOf` names the recipient's country.
+ * A transfer of personal data to a recipient outside the European Economic Area: what it rests on,
+ * the safeguard declared, or `adequacy` for a country whose adequacy decision covers it whole, the
+ * article of the GDPR that rests on, and the legal regime the data goes to, as `regimeOf` names the
+ * recipient's country.
  */
 export interface RecipientTransfer {
-  readonly safeguard: TransferSafeguard;
+  readonly safeguard: "adequacy" | TransferSafeguard;
   readonly article: string;
   readonly regime: LegalRegime;
   /**
-   * The decision of `PARTIAL_ADEQUACY` the transfer rests on, whose `condition` you verify of the
-   * recipient; `null` unless the safeguard is `adequacy` in a country of `PARTIAL_ADEQUACY`.
+   * The partial adequacy decision the transfer rests on, whose `condition` you verify of the
+   * recipient; `null` unless the safeguard is the one of `PARTIAL_ADEQUACY` for its country.
    */
   readonly partialAdequacy: PartialAdequacy | null;
 }
@@ -95,7 +106,10 @@ export type StoreSafeguard = Exclude<TransferSafeguard, "derogation">;
  * Every safeguard a store may declare, in the order of chapter V.
  */
 export const STORE_SAFEGUARDS: readonly StoreSafeguard[] = [
-  "adequacy",
+  "data-privacy-framework",
+  "pipeda",
+  "appi",
+  "pipa",
   "standard-contractual-clauses",
   "binding-corporate-rules",
   "code-of-conduct",
@@ -404,17 +418,15 @@ export const COUNTRY_CODES = [
 ] as const;
 
 /**
- * The countries with an adequacy decision of the European Commission under article 45 of the GDPR,
- * as of November 2026, by their ISO 3166-1 alpha-2 code. Only these take the `adequacy` safeguard.
- * The decisions for Canada and the United States cover some recipients alone (`PARTIAL_ADEQUACY`),
- * so a transfer there rests on `adequacy` only with the `adequacyScope` that says the recipient or
- * the provider is one of them.
+ * The countries an adequacy decision of the European Commission under article 45 of the GDPR covers
+ * whole, as of December 2026, by their ISO 3166-1 alpha-2 code: a transfer there takes no
+ * safeguard. The decisions for Canada, Japan, the Republic of Korea and the United States cover some
+ * recipients alone, and are in `PARTIAL_ADEQUACY`.
  */
 export const ADEQUATE_COUNTRIES = [
   "AD",
   "AR",
   "BR",
-  "CA",
   "CH",
   "FO",
   "GB",
@@ -422,10 +434,7 @@ export const ADEQUATE_COUNTRIES = [
   "IL",
   "IM",
   "JE",
-  "JP",
-  "KR",
   "NZ",
-  "US",
   "UY",
 ] as const;
 
@@ -440,19 +449,15 @@ export type CountryCode = (typeof COUNTRY_CODES)[number];
 export type EeaCountry = (typeof EEA_COUNTRIES)[number];
 
 /**
- * A country with an adequacy decision of the European Commission.
+ * A country an adequacy decision of the European Commission covers whole.
  */
 export type AdequateCountry = (typeof ADEQUATE_COUNTRIES)[number];
 
 /**
- * An adequacy decision that covers some recipients in its country alone, as `PARTIAL_ADEQUACY`
- * gives each.
+ * An adequacy decision that covers some recipients in its country alone, as a transfer resting on
+ * it is told of.
  */
-export interface PartialAdequacy<Scope extends string = string> {
-  /**
-   * What a store or a recipient resting on the decision declares as its `adequacyScope`.
-   */
-  readonly scope: Scope;
+export interface PartialAdequacy {
   /**
    * The decision, as the Official Journal names it.
    */
@@ -474,18 +479,30 @@ export interface PartialAdequacy<Scope extends string = string> {
 }
 
 /**
- * The adequacy decisions of `ADEQUATE_COUNTRIES` that cover some recipients in their country alone,
- * by its ISO 3166-1 alpha-2 code, as of November 2026: Canada's, for recipients subject to PIPEDA,
- * and the United States', for organisations on the Data Privacy Framework List. A transfer to one
- * of these countries rests on `adequacy` only when it declares the decision's `scope` as its
- * `adequacyScope`, and the record of processing and the exports name the decision's `condition`.
+ * A partial adequacy decision as `PARTIAL_ADEQUACY` gives it, with the `safeguard` that names it.
+ */
+export interface PartialAdequacyDecision<Safeguard extends string = string>
+  extends PartialAdequacy {
+  /**
+   * What a recipient or a store resting on the decision declares as its `safeguard`.
+   */
+  readonly safeguard: Safeguard;
+}
+
+/**
+ * The adequacy decisions that cover some recipients in their country alone, by its ISO 3166-1
+ * alpha-2 code, as of December 2026. A transfer to one of these countries rests on its decision
+ * when it declares the decision's `safeguard`, and the record of processing and the exports name
+ * the decision's `condition`; otherwise it rests on a safeguard of articles 46 to 49.
  */
 export const PARTIAL_ADEQUACY: {
-  readonly CA: PartialAdequacy<"pipeda">;
-  readonly US: PartialAdequacy<"data-privacy-framework">;
+  readonly CA: PartialAdequacyDecision<"pipeda">;
+  readonly JP: PartialAdequacyDecision<"appi">;
+  readonly KR: PartialAdequacyDecision<"pipa">;
+  readonly US: PartialAdequacyDecision<"data-privacy-framework">;
 } = {
   CA: {
-    scope: "pipeda",
+    safeguard: "pipeda",
     decision: "Commission Decision 2002/2/EC",
     celex: "32002D0002",
     covers:
@@ -493,14 +510,32 @@ export const PARTIAL_ADEQUACY: {
     condition:
       "subject to PIPEDA for the data, as a private-sector organisation is for personal information it collects, uses or discloses in the course of commercial activities",
   },
+  JP: {
+    safeguard: "appi",
+    decision: "Commission Implementing Decision (EU) 2019/419",
+    celex: "32019D0419",
+    covers:
+      "business operators subject to the Act on the Protection of Personal Information (APPI), but for those its article 1(2) leaves out",
+    condition:
+      "a business operator subject to the APPI, no government body, and neither a professional writer nor a press organisation or an academic, religious or political body that processes any of the data for press, academic, religious or political purposes",
+  },
+  KR: {
+    safeguard: "pipa",
+    decision: "Commission Implementing Decision (EU) 2022/254",
+    celex: "32022D0254",
+    covers:
+      "entities subject to the Personal Information Protection Act (PIPA), but for those its article 1(2) leaves out",
+    condition:
+      "subject to PIPA, and neither a religious organisation that processes any of the data for missionary activities, nor a political party that does to nominate candidates, nor an entity overseen by the Financial Services Commission that processes it as personal credit information",
+  },
   US: {
-    scope: "data-privacy-framework",
+    safeguard: "data-privacy-framework",
     decision: "Commission Implementing Decision (EU) 2023/1795",
     celex: "32023D1795",
     covers:
       "organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce",
     condition:
-      "on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other",
+      "on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, none of it journalistic material",
   },
 };
 
@@ -510,11 +545,19 @@ export const PARTIAL_ADEQUACY: {
 export type PartiallyAdequateCountry = keyof typeof PARTIAL_ADEQUACY;
 
 /**
- * The `adequacyScope` that a transfer to `Country`, one of `PartiallyAdequateCountry`, declares to
- * rest on its adequacy decision; every country's scope when `Country` is left out.
+ * The `safeguard` that a transfer to `Country`, one of `PartiallyAdequateCountry`, declares to
+ * rest on its adequacy decision; every country's when `Country` is left out.
  */
-export type AdequacyScope<Country extends PartiallyAdequateCountry = PartiallyAdequateCountry> =
-  (typeof PARTIAL_ADEQUACY)[Country]["scope"];
+export type PartialSafeguard<Country extends PartiallyAdequateCountry = PartiallyAdequateCountry> =
+  (typeof PARTIAL_ADEQUACY)[Country]["safeguard"];
+
+declare const refused: unique symbol;
+
+/**
+ * The type of a `safeguard` where none is taken: no value has it, and the compiler names the
+ * `Reason` to whoever writes one.
+ */
+export type NoSafeguard<Reason extends string> = Reason & { readonly [refused]: never };
 
 /**
  * What a port module exports as `sendsPersonalData` when its calls send personal data out. Who
@@ -547,49 +590,37 @@ interface RecipientIdentity {
 }
 
 /**
- * The safeguard and `adequacyScope` of a transfer to a country of `PARTIAL_ADEQUACY`.
- */
-type PartialAdequacyDeclaration = {
-  readonly [Country in PartiallyAdequateCountry]:
-    | {
-        readonly country: Country;
-        readonly safeguard: "adequacy";
-        /**
-         * The part of the country's adequacy decision the recipient falls in, its
-         * `PARTIAL_ADEQUACY` scope: declaring it says you verified the decision's `condition` of
-         * the recipient, as the record of processing and the exports then name it. Without it,
-         * the transfer rests on another safeguard.
-         */
-        readonly adequacyScope: AdequacyScope<Country>;
-      }
-    | {
-        readonly country: Country;
-        readonly safeguard: Exclude<TransferSafeguard, "adequacy">;
-        readonly adequacyScope?: never;
-      };
-}[PartiallyAdequateCountry];
-
-/**
  * What an implementation of a port that sends personal data exports as `recipient`: who receives
  * it through that implementation, and where; one nothing leaves the app through, such as one in
- * memory, exports `null` instead. A country outside the European Economic Area takes the
- * safeguard its transfer rests on, `adequacy` only when it is one of `ADEQUATE_COUNTRIES`, and
- * there, in a country of `PARTIAL_ADEQUACY`, only beside the `adequacyScope` that says the
- * recipient falls in its decision; one inside takes none.
+ * memory, exports `null` instead. A country in the European Economic Area or of
+ * `ADEQUATE_COUNTRIES` takes no `safeguard`, one of `PARTIAL_ADEQUACY` takes its decision's, once
+ * you verified the recipient is in its scope, or one of articles 46 to 49, and any other country
+ * one of these.
  */
 export type RecipientDeclaration = RecipientIdentity &
   (
-    | { readonly country: EeaCountry; readonly safeguard?: never; readonly adequacyScope?: never }
     | {
-        readonly country: Exclude<AdequateCountry, PartiallyAdequateCountry>;
-        readonly safeguard: TransferSafeguard;
-        readonly adequacyScope?: never;
+        readonly country: EeaCountry;
+        readonly safeguard?: NoSafeguard<"none: it is in the European Economic Area">;
       }
-    | PartialAdequacyDeclaration
     | {
-        readonly country: Exclude<CountryCode, EeaCountry | AdequateCountry>;
-        readonly safeguard: Exclude<TransferSafeguard, "adequacy">;
-        readonly adequacyScope?: never;
+        readonly country: AdequateCountry;
+        readonly safeguard?: NoSafeguard<"none: an adequacy decision covers the whole country">;
+      }
+    | {
+        readonly [Country in PartiallyAdequateCountry]: {
+          readonly country: Country;
+          readonly safeguard:
+            | PartialSafeguard<Country>
+            | Exclude<TransferSafeguard, PartialSafeguard>;
+        };
+      }[PartiallyAdequateCountry]
+    | {
+        readonly country: Exclude<
+          CountryCode,
+          EeaCountry | AdequateCountry | PartiallyAdequateCountry
+        >;
+        readonly safeguard: Exclude<TransferSafeguard, PartialSafeguard>;
       }
   );
 
@@ -748,6 +779,34 @@ type UnknownField<Declared> = Declared extends unknown
   ? Extract<Exclude<keyof Declared, keyof RecipientDeclaration>, string>
   : never;
 
+type OtherSafeguards = `"standard-contractual-clauses" or another of articles 46 to 49`;
+
+// What the country of a declaration that is no `RecipientDeclaration` asks of its safeguard, when
+// that is what is wrong with it.
+type TransferFault<Declared> = Declared extends { readonly country: infer Country }
+  ? Country extends EeaCountry
+    ? Declared extends { readonly safeguard: unknown }
+      ? `${Country} is in the European Economic Area, so recipient takes no safeguard: remove it`
+      : never
+    : Country extends AdequateCountry
+      ? Declared extends { readonly safeguard: unknown }
+        ? `an adequacy decision covers ${Country} whole, so recipient takes no safeguard: remove it`
+        : never
+      : Country extends PartiallyAdequateCountry
+        ? Declared extends {
+            readonly safeguard:
+              | PartialSafeguard<Country>
+              | Exclude<TransferSafeguard, PartialSafeguard>;
+          }
+          ? never
+          : `${Country} takes safeguard "${PartialSafeguard<Country>}" when its adequacy decision covers the recipient, or ${OtherSafeguards}`
+        : Country extends CountryCode
+          ? Declared extends { readonly safeguard: Exclude<TransferSafeguard, PartialSafeguard> }
+            ? never
+            : `no adequacy decision covers ${Country}, so recipient takes a safeguard: ${OtherSafeguards}`
+          : never
+  : never;
+
 /**
  * `true` when the module `Module` of `Name`, an implementation of a port that sends personal data
  * by `"<aggregate or read model>.<port>.<implementation>"`, says who receives it and nothing else,
@@ -761,7 +820,9 @@ export type NamesRecipient<Name extends string, Module> = Module extends {
     ? [UnknownField<Declared>] extends [never]
       ? true
       : `Implementation ${Name}: recipient has no field ${UnknownField<Declared>}; type it with satisfies Port.Recipient`
-    : `Implementation ${Name}: recipient does not say who receives the data; type it with satisfies Port.Recipient`
+    : [TransferFault<Declared>] extends [never]
+      ? `Implementation ${Name}: recipient does not say who receives the data; type it with satisfies Port.Recipient`
+      : `Implementation ${Name}: ${TransferFault<Declared>}`
   : `Implementation ${Name} is of a port that sends personal data, so it exports recipient: who receives it, or null when nothing leaves the app through it`;
 
 /**
