@@ -61,7 +61,7 @@ describe("a person's export", () => {
       config: {
         storage: memory({ location: "eu" }),
         readModels: {
-          orderNotes: memory({ location: "ch", safeguard: "adequacy" }),
+          orderNotes: memory({ location: "ch" }),
           orderTotals: memory({ location: "us", safeguard: "standard-contractual-clauses" }),
         },
         ports: { order: { notifier: "memory" } },
@@ -72,10 +72,7 @@ describe("a person's export", () => {
               location: "us",
               safeguard: "standard-contractual-clauses",
             }),
-            tenantKeys: defineTenantKeyStore(() => tenantKeys, {
-              location: "ch",
-              safeguard: "adequacy",
-            }),
+            tenantKeys: defineTenantKeyStore(() => tenantKeys, { location: "ch" }),
             forgetLedger: {
               store: defineForgetLedger(
                 ({ tenant }) => createMemoryForgetLedgers().ledgerOf(tenant),
@@ -136,6 +133,22 @@ describe("a person's export", () => {
       expect(part.kind === "header" ? part.header.transfers : null).toEqual(transfers);
       break;
     }
+    await app.stop();
+  });
+
+  it("tells of none of a store in the European Economic Area, wherever the storage is", async () => {
+    const app = await createApp({
+      registry,
+      config: {
+        storage: memory({ location: "us" }),
+        readModels: {
+          orderNotes: memory({ location: "eu" }),
+          orderTotals: memory({ location: "us" }),
+        },
+        ports: { order: { notifier: "memory" } },
+      },
+    });
+    expect((await app.exportPersonalData("ana")).transfers).toEqual([]);
     await app.stop();
   });
 

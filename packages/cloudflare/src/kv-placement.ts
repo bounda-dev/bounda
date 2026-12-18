@@ -1,4 +1,4 @@
-import { ConfigurationError, type StoreSafeguard } from "@bounda-dev/core";
+import { ConfigurationError, type PartialSafeguard, type StoreSafeguard } from "@bounda-dev/core";
 import { runtimeText } from "@bounda-dev/core/adapter";
 import type { StoreDefinitionOptions } from "@bounda-dev/core/config";
 
@@ -18,7 +18,7 @@ export type KvPlacementOptions =
        * What allows keeping it there, under articles 46 and 47 of the GDPR, which the record of
        * processing and each person's export tell of: no adequacy decision covers anywhere.
        */
-      readonly safeguard: Exclude<StoreSafeguard, "adequacy">;
+      readonly safeguard: Exclude<StoreSafeguard, PartialSafeguard>;
     };
 
 // The definitions of Workers KV stores, which hold to no jurisdiction even when they name one.
@@ -45,17 +45,10 @@ export interface KvPlacementOfFunction {
 }
 
 // A Worker's code is not always type-checked: the safeguard is passed on for `checkLocations` to
-// judge, but any location other than "global", one without its safeguard, or an adequacyScope,
-// would claim a place KV does not keep to.
+// judge, but any location other than "global", or one without its safeguard, would claim a place KV
+// does not keep to.
 export const kvPlacementOf: KvPlacementOfFunction = (options, path) => {
   const { location, safeguard } = options;
-  if (Reflect.get(options, "adequacyScope") !== undefined) {
-    throw runtimeText(
-      new ConfigurationError(
-        `${path} is kept in Workers KV, which keeps and caches what it holds anywhere in the world, where no adequacy decision covers it: it takes no adequacyScope`,
-      ),
-    );
-  }
   if (location === undefined && safeguard === undefined) return {};
   if (location !== "global" || safeguard === undefined) {
     throw runtimeText(

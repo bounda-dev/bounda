@@ -144,7 +144,7 @@ describe("describeInForceDrift", () => {
         endedOn: null,
       }),
     ).toBe(
-      "- United States (US) 32023D1795: EUR-Lex has the decision no longer in force; drop it from ADEQUATE_COUNTRIES, and from PARTIAL_ADEQUACY if it is there, or, if another decision replaced it, name that one in DECISIONS",
+      "- United States (US) 32023D1795: EUR-Lex has the decision no longer in force; drop it from ADEQUATE_COUNTRIES or PARTIAL_ADEQUACY, whichever has it, or, if another decision replaced it, name that one in DECISIONS",
     );
     expect(
       describeInForceDrift({
@@ -163,7 +163,7 @@ describe("describeInForceDrift", () => {
       "? Switzerland (CH) 32000D0518: EUR-Lex has the decision in force, and ACTS_IN_FORCE_QUERY no longer finds it, so it could miss a new decision too; fix the query in .github/scripts/adequacy/eurlex.ts",
     );
     expect(describeInForceDrift({ kind: "unknown", celex: "32027D0001", title: "On India" })).toBe(
-      '+ 32027D0001 "On India": EUR-Lex has it in force and it reads as an adequacy decision, which neither DECISIONS nor OTHER_ACTS names; read it, then add it to DECISIONS, with ADEQUATE_COUNTRIES, if it is a decision of the list, or to OTHER_ACTS with what it does',
+      '+ 32027D0001 "On India": EUR-Lex has it in force and it reads as an adequacy decision, which neither DECISIONS nor OTHER_ACTS names; read it, then add it to DECISIONS, with ADEQUATE_COUNTRIES, or PARTIAL_ADEQUACY when it covers some recipients alone, if it is a decision of the list, or to OTHER_ACTS with what it does',
     );
   });
 });
@@ -190,7 +190,7 @@ describe("describeInForceNotice", () => {
         days: 30,
       }),
     ).toBe(
-      "United Kingdom (GB) 32021D1772: EUR-Lex ends the decision's validity on 2031-12-27, in 30 days; without a renewal by then, drop it from ADEQUATE_COUNTRIES, and from PARTIAL_ADEQUACY if it is there",
+      "United Kingdom (GB) 32021D1772: EUR-Lex ends the decision's validity on 2031-12-27, in 30 days; without a renewal by then, drop it from ADEQUATE_COUNTRIES or PARTIAL_ADEQUACY, whichever has it",
     );
   });
 });

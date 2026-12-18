@@ -21,11 +21,12 @@ const SCC: RecipientTransfer = {
   partialAdequacy: null,
 };
 
+const { safeguard: _, ...US_DECISION } = PARTIAL_ADEQUACY.US;
 const ADEQUACY: RecipientTransfer = {
-  safeguard: "adequacy",
+  safeguard: "data-privacy-framework",
   article: "45",
   regime: "US",
-  partialAdequacy: PARTIAL_ADEQUACY.US,
+  partialAdequacy: US_DECISION,
 };
 
 const disclosure = (overrides: Partial<Disclosure> = {}): Disclosure => ({
@@ -131,7 +132,6 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
           covers: ADEQUACY.partialAdequacy?.covers ?? "",
           celex: ADEQUACY.partialAdequacy?.celex ?? "",
           decision: ADEQUACY.partialAdequacy?.decision ?? "",
-          scope: ADEQUACY.partialAdequacy?.scope ?? "",
         },
         regime: ADEQUACY.regime,
         article: ADEQUACY.article,
@@ -305,7 +305,7 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
         ["processor", "US", "binding-corporate-rules", at(1)],
         ["processor", "US", "standard-contractual-clauses", at(1)],
         ["third-party", "US", "standard-contractual-clauses", at(1)],
-        ["processor", "US", "adequacy", at(2)],
+        ["processor", "US", "data-privacy-framework", at(2)],
       ]);
     });
 

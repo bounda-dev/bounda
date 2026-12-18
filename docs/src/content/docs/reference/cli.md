@@ -725,7 +725,7 @@ personal data that declares no location, so the record cannot say whether it is 
 | --- | --- |
 | `0` | The record is complete |
 | `1` | It has findings, printed with it; or the command line is wrong |
-| `2` | The project failed to load, or its configuration is one the app refuses to start on, such as a read model kept in another [location](/reference/configuration/#data-location) than `storage` without a safeguard |
+| `2` | The project failed to load, or its configuration is one the app refuses to start on, such as a read model kept in another [location](/reference/configuration/#data-location) than `storage` without the [safeguard](/reference/configuration/#stores-in-another-jurisdiction) it takes |
 
 ## `bounda recipients`
 

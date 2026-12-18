@@ -99,8 +99,8 @@ export const checkAdequacy: CheckAdequacyFunction = ({ html, url, index, expecte
   if (drifts.length === 0) {
     return {
       failed: false,
-      lines: [read, "ADEQUATE_COUNTRIES, ORGANISATIONS and SCOPES match it."],
-      summary: `${PAGE_HEADING}\n\n${read}\n\nADEQUATE_COUNTRIES, ORGANISATIONS and SCOPES match it.\n`,
+      lines: [read, "ADEQUATE_COUNTRIES, PARTIAL_ADEQUACY, ORGANISATIONS and SCOPES match it."],
+      summary: `${PAGE_HEADING}\n\n${read}\n\nADEQUATE_COUNTRIES, PARTIAL_ADEQUACY, ORGANISATIONS and SCOPES match it.\n`,
     };
   }
   return {

@@ -100,27 +100,30 @@ export interface InventoryHolder {
    */
   readonly location: DataLocation | null;
   /**
-   * The safeguard that allows keeping them there, under another legal regime than `storage`'s;
-   * `null` when they are kept where `storage` is.
+   * The transfer keeping them there is, under another legal regime than `storage`'s; `null` when
+   * they are kept where `storage` is, or in the European Economic Area.
    */
   readonly transfer: InventoryTransfer | null;
 }
 
 /**
- * The safeguard of chapter V of the GDPR a store kept under another legal regime than `storage`'s
- * declares, with the article it rests on: the transfer article 30(1)(e) asks the record to name.
+ * What allows, under chapter V of the GDPR, keeping a store under another legal regime than
+ * `storage`'s, with the article it rests on: the transfer article 30(1)(e) asks the record to name.
  */
 export interface InventoryTransfer {
-  readonly safeguard: StoreSafeguard;
+  /**
+   * The safeguard the store declares, or `adequacy` in a country whose adequacy decision covers it
+   * whole.
+   */
+  readonly safeguard: "adequacy" | StoreSafeguard;
   readonly article: string;
   /**
    * The legal regime the store is under, as `regimeOf` names its location.
    */
   readonly regime: LegalRegime;
   /**
-   * The decision of `PARTIAL_ADEQUACY` the store rests on, whose `condition` you verify of the
-   * provider keeping it; `null` unless the safeguard is `adequacy` under the regime of a country
-   * of `PARTIAL_ADEQUACY`.
+   * The partial adequacy decision the store rests on, whose `condition` you verify of the provider
+   * keeping it; `null` unless the safeguard is the one of `PARTIAL_ADEQUACY` for its regime.
    */
   readonly partialAdequacy: PartialAdequacy | null;
 }
@@ -242,8 +245,8 @@ export interface InventoryRecord {
    */
   readonly location: DataLocation | null;
   /**
-   * The safeguard that allows keeping it there, under another legal regime than `storage`'s;
-   * `null` when it is kept where `storage` is.
+   * The transfer keeping it there is, under another legal regime than `storage`'s; `null` when it
+   * is kept where `storage` is, or in the European Economic Area.
    */
   readonly transfer: InventoryTransfer | null;
   /**
@@ -420,21 +423,14 @@ interface KeptIn {
   readonly transfer: InventoryTransfer | null;
 }
 
-// `resolveConfig` lets a store declare a safeguard only beside a location out of `storage`'s legal
-// regime.
-const transferOf = ({
-  location,
-  safeguard,
-}: {
-  readonly location?: DataLocation | undefined;
-  readonly safeguard?: StoreSafeguard | undefined;
-}): InventoryTransfer | null =>
-  location === undefined || safeguard === undefined ? null : storeTransfer(location, safeguard);
+interface KeptInFunction {
+  (config: ResolvedConfig, definition: AdapterDefinition): KeptIn;
+}
 
-const keptIn = (definition: AdapterDefinition): KeptIn => ({
+const keptIn: KeptInFunction = ({ storage }, definition) => ({
   database: definition.name,
   location: definition.location ?? null,
-  transfer: transferOf(definition),
+  transfer: storeTransfer(storage, definition),
 });
 
 const reviewSchema = (
@@ -482,7 +478,7 @@ const sealingOf = (field: FieldsRecord[string]): InventorySealing =>
 
 const collect = (registry: Registry, config: ResolvedConfig): Collected => {
   const collected: Collected = { holders: [], notPersonal: [], unmarked: [], findings: [] };
-  const storage = keptIn(config.storage);
+  const storage = keptIn(config, config.storage);
   for (const [aggregate, entry] of Object.entries(registry.aggregates)) {
     const snapshots = config.forAggregate(aggregate).snapshot !== null;
     for (const [key, module] of Object.entries(entry.events)) {
@@ -538,7 +534,9 @@ const collect = (registry: Registry, config: ResolvedConfig): Collected => {
         sealing: sealingOf(definition),
       })),
       stores: ["read-model"],
-      ...(config.readModels[name] === undefined ? storage : keptIn(config.readModels[name])),
+      ...(config.readModels[name] === undefined
+        ? storage
+        : keptIn(config, config.readModels[name])),
     });
   }
   return collected;
@@ -593,7 +591,7 @@ const recordsOf = (
   config: ResolvedConfig,
   recipients: readonly InventoryRecipient[],
 ): InventoryRecord[] => {
-  const { database: where, ...placed } = keptIn(config.storage);
+  const { database: where, ...placed } = keptIn(config, config.storage);
   const storage = { where, ...placed };
   const {
     keyWrapper,
@@ -634,7 +632,7 @@ const recordsOf = (
             name: "master-key" as const,
             where: "key-wrapper",
             location: keyWrapper.location ?? null,
-            transfer: transferOf(keyWrapper),
+            transfer: storeTransfer(config.storage, keyWrapper),
             keptFor: null,
             withheld: [],
           },
@@ -646,7 +644,7 @@ const recordsOf = (
             name: "tenant-keys" as const,
             where: "tenant-keys",
             location: tenantKeys.location ?? null,
-            transfer: transferOf(tenantKeys),
+            transfer: storeTransfer(config.storage, tenantKeys),
             keptFor: null,
             withheld: [],
           },
@@ -656,7 +654,7 @@ const recordsOf = (
       name: "tenant-keys" as const,
       where: "former-tenant-keys",
       location: former.location ?? null,
-      transfer: transferOf(former),
+      transfer: storeTransfer(config.storage, former),
       keptFor: null,
       withheld: [],
     })),
@@ -667,7 +665,7 @@ const recordsOf = (
             name: "forget-ledger" as const,
             where: "forget-ledger",
             location: ledger.store.location ?? null,
-            transfer: transferOf(ledger.store),
+            transfer: storeTransfer(config.storage, ledger.store),
             keptFor: msText(ledger.keepForMs),
             withheld: [],
           },
@@ -678,7 +676,7 @@ const recordsOf = (
       name: "forget-ledger" as const,
       where: "former-forget-ledgers",
       location: former.location ?? null,
-      transfer: transferOf(former),
+      transfer: storeTransfer(config.storage, former),
       keptFor: ledger === null ? null : msText(ledger.keepForMs),
       withheld: [],
     })),
@@ -794,8 +792,8 @@ const unlocated = (
  * The record of processing activities (article 30) the app's registry and configuration hold: what
  * personal data is kept where, by whom it is received and on what each transfer rests, and what the
  * runtime keeps about persons. Throws `ConfigurationError` where the app would refuse to start: a
- * store kept where it may not be, a recipient whose transfer no
- * declared safeguard allows, or a port with no implementation chosen.
+ * store kept where it may not be, a recipient whose transfer
+ * nothing it declares allows, or a port with no implementation chosen.
  */
 export const personalDataInventory: PersonalDataInventoryFunction = ({ registry, config }) => {
   const resolved = resolveConfig(config);

@@ -201,8 +201,8 @@ export interface CreateBoundaKeeperFunction {
  * the tenant's storage: each tenant's key, wrapped under the master key, and its forget ledger,
  * one keeper object per tenant, plus one that lists the tenants for a rotation of the master key.
  * In the jurisdiction `cloudflare()` names, like the tenants' objects, so nothing tied to a person
- * leaves it, or in the one `durableObjectTenantKeys` or `durableObjectForgetLedger` names under a
- * safeguard; restoring a tenant's object to an earlier time leaves its keeper as it is. Use it
+ * leaves it, or in the one `durableObjectTenantKeys` or `durableObjectForgetLedger` names;
+ * restoring a tenant's object to an earlier time leaves its keeper as it is. Use it
  * through `durableObjectTenantKeys` and `durableObjectForgetLedger`. With `keepFor`, a keeper
  * removes each entry of its ledger once past it on its own alarm, its tenant's object asleep or
  * not, and records each removal in the access log of `registry`; once its oldest entry is as old as
@@ -210,7 +210,7 @@ export interface CreateBoundaKeeperFunction {
  * object, through the binding `cloudflare()` names, and again while one is, often enough that the
  * object copies an entry it leaves to apply later before the alarm removes it. Throws
  * `ConfigurationError` for a configuration `cloudflare()` refuses, such as one whose tenant key
- * store or forget ledger is kept elsewhere without a safeguard. A keeper created in
+ * store or forget ledger is kept elsewhere without the safeguard it takes. A keeper created in
  * another jurisdiction than its store names, or reached by a name the stores never give, refuses
  * every call with `ConfigurationError`. Throws `ConfigurationError` too when the registry's
  * `bounda.audit.ts` does not export `onPersonalDataAccess`.

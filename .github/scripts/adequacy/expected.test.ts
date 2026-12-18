@@ -6,7 +6,14 @@ import {
   PARTIAL_ADEQUACY,
 } from "../../../packages/core/src/modules/recipient.ts";
 import { countryName, nameIndex, readEntry } from "./entry.ts";
-import { ALIASES, DECISIONS, ORGANISATIONS, OTHER_ACTS, SCOPES } from "./expected.ts";
+import {
+  ALIASES,
+  DECIDED_COUNTRIES,
+  DECISIONS,
+  ORGANISATIONS,
+  OTHER_ACTS,
+  SCOPES,
+} from "./expected.ts";
 
 const index = nameIndex({
   countries: COUNTRY_CODES,
@@ -36,11 +43,11 @@ const recipient = flat(
   readFileSync(new URL("../../../packages/core/src/modules/recipient.ts", import.meta.url), "utf8"),
 );
 
-const partial = ADEQUATE_COUNTRIES.filter((code) => SCOPES[code]?.startsWith("("));
+const partial = Object.keys(PARTIAL_ADEQUACY);
 
 describe("what the check expects", () => {
-  it("reads every country of ADEQUATE_COUNTRIES back from its English name", () => {
-    expect(codesOf(ADEQUATE_COUNTRIES.map(countryName))).toEqual(ADEQUATE_COUNTRIES);
+  it("reads every country with a decision back from its English name", () => {
+    expect(codesOf(DECIDED_COUNTRIES.map(countryName))).toEqual(DECIDED_COUNTRIES);
   });
 
   it("reads every alias and organisation back as itself", () => {
@@ -52,16 +59,24 @@ describe("what the check expects", () => {
     }
   });
 
-  it("is what the reference lists", () => {
-    const list = /adopted an adequacy decision for \(([^)]+), as of [A-Z][a-z]+ \d{4}\)/.exec(
+  it("is what the reference lists as countries a decision covers whole", () => {
+    const list = /an adequacy decision covers whole \(([^)]+), as of [A-Z][a-z]+ \d{4}\)/.exec(
       configuration,
     )?.[1];
     expect(list).toBeDefined();
     expect([...codesOf(namesIn(list ?? ""))].sort()).toEqual([...ADEQUATE_COUNTRIES].sort());
   });
 
-  it("is what PARTIAL_ADEQUACY, the reference and the JSDoc call partial decisions", () => {
-    expect(partial).toEqual(Object.keys(PARTIAL_ADEQUACY).sort());
+  it("names each country in one list alone, and holds as partial every decision the Commission's list qualifies as such", () => {
+    expect(new Set(DECIDED_COUNTRIES).size).toBe(DECIDED_COUNTRIES.length);
+    const qualified = Object.keys(SCOPES).filter((key) =>
+      SCOPES[key as keyof typeof SCOPES]?.startsWith("("),
+    );
+    expect(qualified).toEqual(["CA", "US"]);
+    expect(partial).toEqual(expect.arrayContaining(qualified));
+  });
+
+  it("is what the reference and the JSDoc call partial decisions", () => {
     for (const source of [configuration, recipient]) {
       const list = /The decisions for (.+?) cover some recipients alone/.exec(source)?.[1];
       expect(list).toBeDefined();
@@ -71,7 +86,7 @@ describe("what the check expects", () => {
 
   it("names one decision of its own for every entry, none of them an act of OTHER_ACTS", () => {
     const celexes = Object.values(DECISIONS);
-    expect(Object.keys(DECISIONS).sort()).toEqual([...ADEQUATE_COUNTRIES, ...ORGANISATIONS].sort());
+    expect(Object.keys(DECISIONS).sort()).toEqual([...DECIDED_COUNTRIES, ...ORGANISATIONS].sort());
     expect(new Set(celexes).size).toBe(celexes.length);
     for (const celex of [...celexes, ...Object.keys(OTHER_ACTS)]) {
       expect(celex).toMatch(/^3\d{4}D\d{4}$/);

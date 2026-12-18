@@ -1584,7 +1584,10 @@ describe("personal data", () => {
     }>();
     expectTypeOf<RecipientKind>().toEqualTypeOf<"processor" | "joint-controller" | "third-party">();
     expectTypeOf<TransferSafeguard>().toEqualTypeOf<
-      | "adequacy"
+      | "data-privacy-framework"
+      | "pipeda"
+      | "appi"
+      | "pipa"
       | "standard-contractual-clauses"
       | "binding-corporate-rules"
       | "code-of-conduct"

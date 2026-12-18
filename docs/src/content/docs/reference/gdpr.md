@@ -688,18 +688,19 @@ for one, 35(3)(b), and for a data protection officer when it is the controller's
 
 ## Transfers out of the EEA (articles 44 to 49)
 
-A recipient declares its `country`, as an ISO 3166-1 alpha-2 code, and one outside the European
-Economic Area its `safeguard`: `adequacy` (article 45), `standard-contractual-clauses` (46(2)(c)),
-`binding-corporate-rules` (47), `code-of-conduct` or `certification` (46(2)(e) and (f)), or
-`derogation` (49). The app does not start on a transfer without one, on a safeguard for a country
-inside the area, which counts the Åland Islands and the outermost regions of France apart from
-their ISO codes, nor on `adequacy` for a country the European Commission has adopted no adequacy
-decision for (`ADEQUATE_COUNTRIES`). Where a decision covers "one or more specified sectors"
-alone, as article 45(1) allows, `adequacy` holds only for the recipients in its scope: Canada's
-covers those subject to PIPEDA, the United States' organisations on the Data Privacy Framework
-List (`PARTIAL_ADEQUACY`), and outside them the transfer needs a safeguard of article 46. A
-recipient there declares the decision's `adequacyScope` beside `adequacy`, stating that it is in
-scope, and the types, the app and the record of processing refuse `adequacy` there without it. The
+A recipient declares its `country`, as an ISO 3166-1 alpha-2 code, which says what the transfer
+needs. In the European Economic Area, which counts the Åland Islands and the outermost regions of
+France apart from their ISO codes, and in a country an adequacy decision of the European Commission
+covers whole (article 45, `ADEQUATE_COUNTRIES`), nothing: the app does not start on a `safeguard`
+there. Anywhere else, the `safeguard` the transfer rests on: `standard-contractual-clauses`
+(46(2)(c)), `binding-corporate-rules` (47), `code-of-conduct` or `certification` (46(2)(e) and (f)),
+or `derogation` (49), and the app does not start on a transfer without one. Where a decision covers
+"one or more specified sectors" alone, as article 45(1) allows, it holds only for the recipients in
+its scope: Canada's, Japan's, the Republic of Korea's and the United States' (`PARTIAL_ADEQUACY`).
+A recipient there declares the safeguard that names the decision, `pipeda`, `appi`, `pipa` or
+`data-privacy-framework`, stating that it is in scope, or one of articles 46 to 49, and the types,
+the app and the record of processing refuse the transfer without it: see [whom each covers and
+leaves out](/reference/configuration/#partial-adequacy-decisions). The
 export and `recipientsOf` tell the person where their data went, by the legal regime it went to,
 and on what it rests, with the article and any partial decision, 15(2), and the record of
 processing lists every transfer the same way, naming what the controller verifies of the recipient
@@ -731,15 +732,14 @@ as the EU (`DataLocation`): `location: "eu"` on
 of `defineTenantKeyStore` and `defineForgetLedger` for stores of your own; `masterKey` and
 `defineKeyWrapper` declare where the master key is. The location `storage` declares is the app's:
 the app refuses to start, and the record of processing to be drawn, on a read model, tenant key
-store, forget ledger or key wrapper that declares none, or another without a `safeguard`, since
+store, forget ledger or key wrapper that declares none, or another without the `safeguard` it
+takes, since
 each carries the persons' data, or the key that opens it, wherever it is kept, and encryption
 protects data from a transfer only while its keys stay where the data is (EDPB recommendations
-01/2020). A store kept elsewhere declares its safeguard as a recipient does, one of articles 45 to
-47; a `derogation` of article 49 covers occasional transfers alone (EDPB guidelines 2/2018), never a
+01/2020). A store kept elsewhere takes the safeguard a recipient there does; a `derogation` of article 49 covers occasional transfers alone (EDPB guidelines 2/2018), never a
 store that keeps data for as long as the app runs, and is refused, as is a safeguard on a store kept
-under `storage`'s legal regime, `adequacy` where no adequacy decision covers, and `adequacy` in
-Canada or the United States without the `adequacyScope` that states the provider is in the
-decision's scope. Locations are
+under `storage`'s legal regime, in the European Economic Area or in a country an adequacy decision
+covers whole, and the one that names another country's decision. Locations are
 compared by that regime (`regimeOf`): every location in the European Economic Area is one, each
 other country its own, the Durable Object jurisdictions `"us"`, `"fedramp"` and `"fedramp-high"`
 the United States, and `"global"`, where Workers KV keeps what it holds, none; a location Bounda
@@ -752,20 +752,20 @@ location, regime and any partial decision, 15(2), and so does the header of a te
 location](/reference/configuration/#data-location) and [partial adequacy
 decisions](/reference/configuration/#partial-adequacy-decisions).
 
-Bounda holds `ADEQUATE_COUNTRIES` to the Commission's list of adequacy decisions every week, and
+Bounda holds `ADEQUATE_COUNTRIES` and `PARTIAL_ADEQUACY` to the Commission's list of adequacy decisions every week, and
 each decision to EUR-Lex's record of it, read from the Publications Office's CELLAR: a decision
 repealed, annulled by the Court of Justice or expired fails the check even before the Commission's
 page says so, as does an act in force that reads as a decision Bounda does not know, and a change
-reaches `ADEQUATE_COUNTRIES` in the next release.
+reaches them in the next release.
 
 On Cloudflare, `cloudflare({ jurisdiction: "eu" })` keeps every tenant's Durable Object, its
 events, read models and keys, in the EU, and the keeper objects that hold each tenant's key and
 forget ledger with them, unless `durableObjectTenantKeys` or `durableObjectForgetLedger` names
-another `jurisdiction` with a `safeguard`. Every way Bounda reaches an object follows it, an object
+another `jurisdiction`, with the `safeguard` it takes. Every way Bounda reaches an object follows it, an object
 or a keeper created elsewhere refuses to start, so no tenant has part of its data outside where it
 is declared. A tenant key store in Workers KV, whose pairs Cloudflare does not hold
 to a jurisdiction, declares none, and is refused under one, unless it declares `"global"` with a
-safeguard other than `adequacy`. See [Data location](/adapters/cloudflare/#data-location).
+safeguard of articles 46 and 47. See [Data location](/adapters/cloudflare/#data-location).
 
 Left to the controller: the safeguard itself, the clauses signed and the transfer impact
 assessment, and the truth of every `location` but the one Cloudflare holds an object to. Bounda
@@ -773,10 +773,13 @@ cannot see where a PostgreSQL server, a SQLite file or a process runs, so a decl
 taken at its word, and the processes of a Node app must run where its storage is. Backups, logs and
 the access log `bounda.audit.ts` are where the app puts them; on Cloudflare, an object checks its
 own jurisdiction, but Bounda cannot see where a Worker's secrets are kept, so the master key's
-location is the controller's to keep true. So is being within the scope of the adequacy decisions
-for Canada and the United States, which an `adequacyScope` states and Bounda cannot verify: the
+location is the controller's to keep true. So is being within the scope of a partial
+adequacy decision, which the safeguard that names it states and Bounda cannot verify: the
 record of processing names the condition beside each such transfer for the controller to review,
-and a Data Privacy Framework certification lapses unless it is renewed every year. On Cloudflare, the
+and a Data Privacy Framework certification lapses unless it is renewed every year. And so is what
+[a decision for a whole country leaves
+out](/reference/configuration/#what-a-decision-for-a-whole-country-leaves-out), in the Faroe Islands,
+Brazil and Israel. On Cloudflare, the
 jurisdiction holds the objects, not the Worker that serves each request near it.
 
 ## Remedies (articles 77 to 82)

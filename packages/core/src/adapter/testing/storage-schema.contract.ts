@@ -1303,6 +1303,24 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       });
     });
 
+    it("reads a disclosure and a count kept on adequacy when a declaration still wrote it, with the scope of a partial decision beside it", async () => {
+      const target = await create();
+      const adequacy = { safeguard: "adequacy", article: "45", regime: "US" };
+      const decision = { decision: "d", celex: "c", covers: "o", condition: "n" };
+      const before = JSON.stringify({ ...adequacy, partialAdequacy: { scope: "s", ...decision } });
+      const transfer = { ...adequacy, partialAdequacy: decision };
+      await opened(target.adapter, async (storage) => {
+        await target.execute(
+          `INSERT INTO ${recipientTableOf(target, "disclosures")} ("person", "port", "implementation", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer") VALUES ('c-1', 'customer.mailer', 'mailchimp', 'Mailchimp', 'processor', 'US', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z', '${before}')`,
+        );
+        await target.execute(
+          `INSERT INTO ${recipientTableOf(target, "forgottenRecipients")} ("port", "implementation", "recipient", "kind", "country", "status", "category", "persons", "transfer") VALUES ('customer.mailer', 'mailchimp', 'Mailchimp', 'processor', 'US', 'disclosed', '', 1, '${before}')`,
+        );
+        expect(await storage.recipients.disclosures("c-1")).toMatchObject([{ transfer }]);
+        expect(await storage.recipients.forgottenCounts()).toMatchObject([{ transfer }]);
+      });
+    });
+
     it("fails the read of a disclosure or count whose transfer it cannot read, never reading it as none", async () => {
       const target = await create();
       const disclosures = recipientTableOf(target, "disclosures");

@@ -1,26 +1,46 @@
 import { describe, expect, it } from "vitest";
 import { PARTIAL_ADEQUACY } from "../../modules/recipient.ts";
-import { recipientTransferOf } from "./transfer.ts";
+import { recipientTransferOf, transferTo } from "./transfer.ts";
 
 describe("recipientTransferOf", () => {
-  it("names the partial decision a transfer on adequacy to Canada or the United States rests on", () => {
-    expect(recipientTransferOf("US", "adequacy")).toEqual({
-      safeguard: "adequacy",
-      article: "45",
-      regime: "US",
-      partialAdequacy: PARTIAL_ADEQUACY.US,
-    });
-    expect(recipientTransferOf("CA", "adequacy")?.partialAdequacy).toBe(PARTIAL_ADEQUACY.CA);
+  it("names the partial decision a transfer declaring its safeguard rests on", () => {
+    for (const [country, { safeguard, ...decision }] of Object.entries(PARTIAL_ADEQUACY)) {
+      expect(recipientTransferOf(country as keyof typeof PARTIAL_ADEQUACY, safeguard)).toEqual({
+        safeguard,
+        article: "45",
+        regime: country,
+        partialAdequacy: decision,
+      });
+    }
   });
 
-  it("names none for another safeguard there, or adequacy anywhere else", () => {
+  it("names none for another safeguard there", () => {
     expect(recipientTransferOf("US", "standard-contractual-clauses")).toEqual({
       safeguard: "standard-contractual-clauses",
       article: "46(2)(c)",
       regime: "US",
       partialAdequacy: null,
     });
-    expect(recipientTransferOf("CH", "adequacy")?.partialAdequacy).toBeNull();
-    expect(recipientTransferOf("FR", null)).toBeNull();
+  });
+
+  it("rests on adequacy, with nothing declared, in a country a decision covers whole", () => {
+    expect(recipientTransferOf("CH", undefined)).toEqual({
+      safeguard: "adequacy",
+      article: "45",
+      regime: "CH",
+      partialAdequacy: null,
+    });
+  });
+
+  it("is no transfer in the European Economic Area", () => {
+    expect(recipientTransferOf("FR", undefined)).toBeNull();
+  });
+});
+
+describe("transferTo", () => {
+  it("claims no ground where nothing is declared and no decision covers the whole regime", () => {
+    for (const regime of ["US", "JP", "IN", "anywhere"] as const) {
+      expect(transferTo(regime, undefined), regime).toBeNull();
+    }
   });
 });

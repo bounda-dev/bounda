@@ -283,9 +283,11 @@ describe("createDisclosures", () => {
     await key("c-1", "contact", "f-contact");
     await key("c-2", "contact", "f-contact-2");
     const adequate = recipient({
-      recipient: { ...MAILCHIMP, transfer: recipientTransferOf("US", "adequacy") },
+      recipient: { ...MAILCHIMP, transfer: recipientTransferOf("US", "data-privacy-framework") },
     });
-    const now = recipientTransferOf("US", "adequacy") as NonNullable<Disclosure["transfer"]>;
+    const now = recipientTransferOf("US", "data-privacy-framework") as NonNullable<
+      Disclosure["transfer"]
+    >;
     const held = (person: string, transfer: Disclosure["transfer"]): Disclosure => ({
       person,
       port: "customer.mailer",

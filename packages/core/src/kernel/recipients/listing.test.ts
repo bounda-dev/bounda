@@ -593,7 +593,7 @@ describe("recipientsOf, merged and ordered", () => {
     const crm = { port: "customer.crm", implementation: "brevo", recipient: "Brevo" };
     const scc = disclosure({ ...crm }).transfer;
     const adequacy = {
-      safeguard: "adequacy",
+      safeguard: "data-privacy-framework",
       article: "45",
       regime: "US",
       partialAdequacy: null,
@@ -634,7 +634,7 @@ describe("recipientsOf, merged and ordered", () => {
   it("lists a disclosure made after a later adequacy decision beside the earlier one to the same recipient, whichever field of the transfer the decision changed alone", async () => {
     await key("c-1", "contact");
     const adequacy = {
-      safeguard: "adequacy",
+      safeguard: "data-privacy-framework",
       article: "45",
       regime: "US",
       partialAdequacy: PARTIAL_ADEQUACY.US,

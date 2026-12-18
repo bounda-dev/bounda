@@ -5,7 +5,7 @@ import {
 } from "../../adapter/adapter-definition.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { DataLocation } from "../../modules/data-location.ts";
-import type { AdequacyScope, StoreSafeguard } from "../../modules/recipient.ts";
+import type { StoreSafeguard } from "../../modules/recipient.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { importRawKey, type KeyKind, withRawKey } from "./crypto.ts";
@@ -77,11 +77,6 @@ export interface KeyWrapperDefinition {
    * `defineKeyWrapper` declares it.
    */
   readonly safeguard?: StoreSafeguard;
-  /**
-   * The part of a partial adequacy decision (`PARTIAL_ADEQUACY`) the provider keeping it falls in,
-   * as an adapter's `adequacyScope` does.
-   */
-  readonly adequacyScope?: AdequacyScope;
 }
 
 export interface CryptoUnwrapArgs extends UnwrapArgs {
@@ -175,7 +170,7 @@ export interface DefineKeyWrapperFunction {
  * A key wrapper of your own, such as one that asks a KMS, built from the host's environment when
  * the app starts. A `create` that throws fails the start. `location` declares where the KMS keeps
  * the master key: under a storage that declares one, the app refuses to start on a wrapper that
- * declares none, or one under another legal regime without a `safeguard`.
+ * declares none, or one under another legal regime without the `safeguard` it asks for.
  */
 export const defineKeyWrapper: DefineKeyWrapperFunction = (create, options) =>
   defineCryptoKeyWrapper(async (args) => cryptoKeyWrapperOver(await create(args)), options);

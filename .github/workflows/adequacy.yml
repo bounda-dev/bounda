@@ -2,8 +2,8 @@ name: Adequacy decisions
 
 # ADEQUATE_COUNTRIES and PARTIAL_ADEQUACY in @bounda-dev/core are the European Commission's
 # adequacy decisions as Bounda last read them. This fails when the Commission's page lists another
-# country or organisation, drops one, or writes other words after a name, which is where a
-# decision's scope shows; and when EUR-Lex, read from the Publications Office's CELLAR SPARQL
+# country or organisation, drops one, or writes other words after a name, which is where it may
+# say what a decision covers; and when EUR-Lex, read from the Publications Office's CELLAR SPARQL
 # endpoint, has a decision of DECISIONS no longer in force or past its end of validity, or has in
 # force an act that reads as an adequacy decision and is neither in DECISIONS nor in OTHER_ACTS
 # (.github/scripts/adequacy). A decision whose validity ends within ENDING_WITHIN_DAYS warns. On a
@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   check:
-    name: ADEQUATE_COUNTRIES matches the Commission's list and EUR-Lex
+    name: Adequacy decisions match the Commission's list and EUR-Lex
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

@@ -1,8 +1,7 @@
 import {
   type PartialAdequacy,
   type RecipientTransfer,
-  TRANSFER_SAFEGUARDS,
-  type TransferSafeguard,
+  TRANSFER_ARTICLES,
 } from "../../modules/recipient.ts";
 
 export interface TransferTextFunction {
@@ -22,7 +21,6 @@ export const transferText: TransferTextFunction = (transfer) =>
           transfer.partialAdequacy === null
             ? null
             : {
-                scope: transfer.partialAdequacy.scope,
                 decision: transfer.partialAdequacy.decision,
                 celex: transfer.partialAdequacy.celex,
                 covers: transfer.partialAdequacy.covers,
@@ -36,19 +34,19 @@ export interface StoredTransferOfFunction {
 
 const isText = (value: unknown): value is string => typeof value === "string";
 
-const isSafeguard = (value: unknown): value is TransferSafeguard =>
-  TRANSFER_SAFEGUARDS.includes(value as TransferSafeguard);
+const isSafeguard = (value: unknown): value is RecipientTransfer["safeguard"] =>
+  isText(value) && Object.hasOwn(TRANSFER_ARTICLES, value);
 
-const PARTIAL_ADEQUACY_FIELDS = ["scope", "decision", "celex", "covers", "condition"] as const;
+const PARTIAL_ADEQUACY_FIELDS = ["decision", "celex", "covers", "condition"] as const;
 
 const partialAdequacyOf = (value: unknown): PartialAdequacy | null | undefined => {
   if (value === null) return null;
   if (typeof value !== "object") return undefined;
-  const [scope, decision, celex, covers, condition]: unknown[] = PARTIAL_ADEQUACY_FIELDS.map(
-    (field) => Reflect.get(value, field),
+  const [decision, celex, covers, condition]: unknown[] = PARTIAL_ADEQUACY_FIELDS.map((field) =>
+    Reflect.get(value, field),
   );
-  return isText(scope) && isText(decision) && isText(celex) && isText(covers) && isText(condition)
-    ? { scope, decision, celex, covers, condition }
+  return isText(decision) && isText(celex) && isText(covers) && isText(condition)
+    ? { decision, celex, covers, condition }
     : undefined;
 };
 

@@ -1,11 +1,11 @@
 import { env } from "cloudflare:workers";
 import type {
-  AdequateLocation,
   BoundaClient,
   CreateAppArgs,
   DataLocation,
   DeadLetter,
   DispatchResult,
+  PartialSafeguard,
   Registry,
   ScheduledDispatch,
   StoredDispatch,
@@ -134,7 +134,6 @@ describe("the env implementations receive on Cloudflare", () => {
 describe("jurisdiction", () => {
   it("is a location core maps to its legal regime, every Durable Object jurisdiction included", () => {
     expectTypeOf<DurableObjectJurisdiction>().toExtend<DataLocation>();
-    expectTypeOf<DurableObjectJurisdiction>().toExtend<AdequateLocation>();
     expectTypeOf(cloudflare({ jurisdiction: "fedramp-high" }).location).toEqualTypeOf<
       DataLocation | undefined
     >();
@@ -156,22 +155,16 @@ describe("the keeper", () => {
         | {
             readonly jurisdiction?: never;
             readonly safeguard?: never;
-            readonly adequacyScope?: never;
           }
         | {
             readonly jurisdiction: "eu";
-            readonly safeguard?: StoreSafeguard;
-            readonly adequacyScope?: never;
+            readonly safeguard?: never;
           }
         | {
             readonly jurisdiction: "us" | "fedramp" | "fedramp-high";
-            readonly safeguard: "adequacy";
-            readonly adequacyScope: "data-privacy-framework";
-          }
-        | {
-            readonly jurisdiction: "us" | "fedramp" | "fedramp-high";
-            readonly safeguard?: Exclude<StoreSafeguard, "adequacy">;
-            readonly adequacyScope?: never;
+            readonly safeguard?:
+              | "data-privacy-framework"
+              | Exclude<StoreSafeguard, PartialSafeguard>;
           }
       )
     >();
@@ -179,29 +172,27 @@ describe("the keeper", () => {
       durableObjectTenantKeys({
         storage,
         jurisdiction: "us",
-        safeguard: "adequacy",
-        adequacyScope: "data-privacy-framework",
+        safeguard: "data-privacy-framework",
       }),
     ).toEqualTypeOf<TenantKeyStoreDefinition>();
-    const unscoped = () =>
-      // @ts-expect-error the decision for the United States covers organisations on the Data Privacy Framework List alone
+    const unnamed = () =>
+      // @ts-expect-error adequacy alone does not say Cloudflare is on the Data Privacy Framework List
       durableObjectTenantKeys({ storage, jurisdiction: "fedramp", safeguard: "adequacy" });
-    void unscoped;
-    const scopedOtherwise = () =>
-      durableObjectForgetLedger({
-        storage,
-        jurisdiction: "us",
-        safeguard: "certification",
-        // @ts-expect-error an adequacyScope goes beside adequacy alone
-        adequacyScope: "data-privacy-framework",
-      });
-    void scopedOtherwise;
+    void unnamed;
+    const another = () =>
+      // @ts-expect-error the decision for another country
+      durableObjectForgetLedger({ storage, jurisdiction: "us", safeguard: "pipeda" });
+    void another;
+    const within = () =>
+      // @ts-expect-error data moves to the European Economic Area without a safeguard
+      durableObjectForgetLedger({ storage, jurisdiction: "eu", safeguard: "certification" });
+    void within;
     expectTypeOf(
       durableObjectForgetLedger({ storage, jurisdiction: "eu" }),
     ).toEqualTypeOf<ForgetLedgerDefinition>();
     const unplaced = () =>
       // @ts-expect-error a safeguard allows keeping the keepers in a jurisdiction, so it names one
-      durableObjectTenantKeys({ storage, safeguard: "adequacy" });
+      durableObjectTenantKeys({ storage, safeguard: "certification" });
     void unplaced;
     const derogated = () =>
       // @ts-expect-error a derogation covers occasional transfers alone, never a store
@@ -224,13 +215,13 @@ describe("the keeper", () => {
     void kvInJurisdiction;
     const kvAdequate = () =>
       // @ts-expect-error no adequacy decision covers anywhere in the world
-      kvTenantKeys({ binding: "KEYS", location: "global", safeguard: "adequacy" });
+      kvTenantKeys({ binding: "KEYS", location: "global", safeguard: "data-privacy-framework" });
     void kvAdequate;
     expectTypeOf<KvPlacementOptions>().toEqualTypeOf<
       | { readonly location?: never; readonly safeguard?: never }
       | {
           readonly location: "global";
-          readonly safeguard: Exclude<StoreSafeguard, "adequacy">;
+          readonly safeguard: Exclude<StoreSafeguard, PartialSafeguard>;
         }
     >();
     const elsewhere = () =>

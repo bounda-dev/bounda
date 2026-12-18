@@ -64,10 +64,11 @@ describe("ledgerDisclosureOf", () => {
     const kept = { ...identity, transfer: { ...transfer, regime: "EEA" }, category: "contact" };
     expect(ledgerDisclosureOf({ ...kept, extra: 1 })).toEqual(kept);
     // A partial decision as it was kept, though a later one would read otherwise.
-    const decision = { ...PARTIAL_ADEQUACY.US, condition: "as kept" };
+    const { safeguard, ...told } = PARTIAL_ADEQUACY.US;
+    const decision = { ...told, condition: "as kept" };
     const partial = {
       ...identity,
-      transfer: { safeguard: "adequacy", article: "45", regime: "US", partialAdequacy: decision },
+      transfer: { safeguard, article: "45", regime: "US", partialAdequacy: decision },
       category: "contact",
     };
     expect(
@@ -79,6 +80,27 @@ describe("ledgerDisclosureOf", () => {
     expect(
       ledgerDisclosureOf({ ...identity, country: "FR", transfer: null, category: "c" }),
     ).toEqual({ ...identity, country: "FR", transfer: null, category: "c" });
+  });
+
+  it("reads a disclosure kept on adequacy when a declaration still wrote it, and the scope of a partial decision beside it", () => {
+    const { safeguard: scope, ...decision } = PARTIAL_ADEQUACY.US;
+    const adequacy = { safeguard: "adequacy", article: "45" };
+    const before = {
+      ...identity,
+      transfer: { ...adequacy, regime: "US", partialAdequacy: { scope, ...decision } },
+      category: "contact",
+    };
+    expect(ledgerDisclosureOf(before)).toEqual({
+      ...before,
+      transfer: { ...adequacy, regime: "US", partialAdequacy: decision },
+    });
+    const whole = {
+      ...identity,
+      country: "CH",
+      transfer: { ...adequacy, regime: "CH", partialAdequacy: null },
+      category: "contact",
+    };
+    expect(ledgerDisclosureOf(whole)).toEqual(whole);
   });
 
   it("reads nothing of a disclosure written before it kept its transfer, whatever its safeguard says: no transfer is derived from the country as the lists read it now", () => {
@@ -106,7 +128,7 @@ describe("ledgerDisclosureOf", () => {
       { ...transfer, regime: null },
       { safeguard: "standard-contractual-clauses", article: "46(2)(c)", regime: "US" },
       { ...transfer, partialAdequacy: "dpf" },
-      ...["scope", "decision", "celex", "covers", "condition"].map((field) => ({
+      ...["decision", "celex", "covers", "condition"].map((field) => ({
         ...transfer,
         partialAdequacy: { ...PARTIAL_ADEQUACY.US, [field]: 1 },
       })),

@@ -8,21 +8,42 @@ import { DEFAULT_TENANT } from "../kernel/personal-data/tenant-keys.ts";
 import { createMemoryForgetLedgers } from "../memory/forget-ledger.ts";
 import { memory } from "../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../memory/tenant-key-store.ts";
-import type { DataLocation } from "../modules/data-location.ts";
+import { type DataLocation, partialAdequacyOf, regimeOf } from "../modules/data-location.ts";
+import {
+  ADEQUATE_COUNTRIES,
+  PARTIAL_ADEQUACY,
+  STORE_SAFEGUARDS,
+  type StoreSafeguard,
+} from "../modules/recipient.ts";
 import { resolveConfig } from "./schema.ts";
 import type { Config } from "./types.ts";
 
 const keyWrapper = masterKey({ from: "BOUNDA_MASTER_KEY", location: "eu" });
 const ledger = () => createMemoryForgetLedgers().ledgerOf(DEFAULT_TENANT);
 
-const SAFEGUARDS =
-  '"adequacy" (article 45), "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))';
+const OTHERS =
+  '"standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))';
+const PARTIALS =
+  '"data-privacy-framework" (article 45), "pipeda" (article 45), "appi" (article 45), "pipa" (article 45)';
+const SAFEGUARDS = `${PARTIALS}, ${OTHERS}`;
 
-const abroad = (path: string, location: string, fix: string, regime = "in the country US") =>
-  `${path} keeps its data in "${location}", ${regime}, and storage keeps the app's in "eu", in the European Economic Area: keeping it there is a transfer, which a safeguard must allow, so declare its safeguard beside its location, one of ${SAFEGUARDS}, or keep it where the storage is and ${fix}`;
+const US =
+  'the adequacy decision for data kept in the country US, Commission Implementing Decision (EU) 2023/1795, is for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: once you verified the provider keeping it is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, none of it journalistic material, declare safeguard: "data-privacy-framework" beside its location, or declare one of';
+
+const abroad = (path: string, location: string, fix: string, declared = "without a safeguard") =>
+  `${path} keeps its data in "${location}" ${declared}, storage keeps the app's in "eu", in the European Economic Area, and ${US} ${OTHERS}, or keep it where the storage is and ${fix}`;
+
+const uncovered = (location: string, where: string, declared = "without a safeguard") =>
+  `runtime.personalData.tenantKeys keeps its data in "${location}" ${declared}, storage keeps the app's in "eu", in the European Economic Area, and no adequacy decision of the European Commission covers data kept ${where}: declare its safeguard beside its location, one of ${OTHERS}, or keep it where the storage is and give its memory() location: "eu"`;
 
 const KNOWN =
   'a country by its ISO 3166-1 alpha-2 code in lower case, such as "de", or one of "eu", "eea", "fedramp", "fedramp-high", "global"';
+
+// A store placed as an unchecked configuration may, whatever its types refuse.
+const placed = (location: DataLocation | undefined, safeguard: StoreSafeguard) =>
+  ({ ...memory(), ...(location === undefined ? {} : { location }), safeguard }) as ReturnType<
+    typeof memory
+  >;
 
 const kept = (
   personalData: NonNullable<NonNullable<Config["runtime"]>["personalData"]>,
@@ -82,7 +103,7 @@ describe("checkLocations", () => {
     expect(() =>
       resolveConfig({ storage: memory({ location: "eu" }), readModels: { search: memory() } }),
     ).toThrow(
-      'readModels.search declares no location, and storage keeps the app\'s in "eu": every store is kept where the storage is, or elsewhere under a safeguard, so give its memory() location: "eu"',
+      'readModels.search declares no location, and storage keeps the app\'s in "eu": every store says where it is kept, so give its memory() location: "eu"',
     );
   });
 
@@ -93,7 +114,7 @@ describe("checkLocations", () => {
     expect(() =>
       resolveConfig(kept({ tenantKeys: defineTenantKeyStore(createMemoryTenantKeyStore) })),
     ).toThrow(
-      'runtime.personalData.tenantKeys declares no location, and storage keeps the app\'s in "eu": every store is kept where the storage is, or elsewhere under a safeguard, so declare it through defineTenantKeyStore(create, { location: "eu" })',
+      'runtime.personalData.tenantKeys declares no location, and storage keeps the app\'s in "eu": every store says where it is kept, so declare it through defineTenantKeyStore(create, { location: "eu" })',
     );
   });
 
@@ -110,7 +131,7 @@ describe("checkLocations", () => {
       ),
     );
     expect(() => resolveConfig(kept({ forgetLedger: { store: memory() } }))).toThrow(
-      'runtime.personalData.forgetLedger.store declares no location, and storage keeps the app\'s in "eu": every store is kept where the storage is, or elsewhere under a safeguard, so give its memory() location: "eu"',
+      'runtime.personalData.forgetLedger.store declares no location, and storage keeps the app\'s in "eu": every store says where it is kept, so give its memory() location: "eu"',
     );
   });
 
@@ -126,7 +147,7 @@ describe("checkLocations", () => {
     expect(() =>
       resolveConfig(kept({ keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }) })),
     ).toThrow(
-      'runtime.personalData.keyWrapper declares no location, and storage keeps the app\'s in "eu": every store is kept where the storage is, or elsewhere under a safeguard, so declare it through masterKey({ from, location: "eu" }) or defineKeyWrapper(create, { location: "eu" })',
+      'runtime.personalData.keyWrapper declares no location, and storage keeps the app\'s in "eu": every store says where it is kept, so declare it through masterKey({ from, location: "eu" }) or defineKeyWrapper(create, { location: "eu" })',
     );
     expect(() => resolveConfig(kept({ keyWrapper: wrapper("us") }))).toThrow(
       abroad(
@@ -171,10 +192,11 @@ describe("checkLocations", () => {
       );
     }
   });
+
   it("accepts every store kept in another location under a safeguard", () => {
     const config = resolveConfig({
       storage: memory({ location: "eu" }),
-      readModels: { search: memory({ location: "ch", safeguard: "adequacy" }) },
+      readModels: { search: memory({ location: "us", safeguard: "data-privacy-framework" }) },
       runtime: {
         personalData: {
           keyWrapper: masterKey({
@@ -183,8 +205,8 @@ describe("checkLocations", () => {
             safeguard: "standard-contractual-clauses",
           }),
           tenantKeys: defineTenantKeyStore(createMemoryTenantKeyStore, {
-            location: "ch",
-            safeguard: "adequacy",
+            location: "ca",
+            safeguard: "pipeda",
           }),
           forgetLedger: {
             store: defineForgetLedger(ledger, {
@@ -195,8 +217,8 @@ describe("checkLocations", () => {
         },
       },
     });
-    expect(config.readModels.search?.safeguard).toBe("adequacy");
-    expect(config.runtime.personalData.tenantKeys?.safeguard).toBe("adequacy");
+    expect(config.readModels.search?.safeguard).toBe("data-privacy-framework");
+    expect(config.runtime.personalData.tenantKeys?.safeguard).toBe("pipeda");
     for (const safeguard of ["code-of-conduct", "certification"] as const) {
       expect(() =>
         resolveConfig(kept({ tenantKeys: memory({ location: "us", safeguard }) })),
@@ -206,7 +228,7 @@ describe("checkLocations", () => {
 
   it("refuses a safeguard on a store kept under the storage's legal regime, which is no transfer", () => {
     expect(() =>
-      resolveConfig(kept({ tenantKeys: memory({ location: "eu", safeguard: "adequacy" }) })),
+      resolveConfig(kept({ tenantKeys: placed("eu", "standard-contractual-clauses") })),
     ).toThrow(
       new ConfigurationError(
         'runtime.personalData.tenantKeys keeps its data in "eu" under a safeguard, and storage keeps the app\'s in "eu", both in the European Economic Area, so keeping it there is no transfer: remove its safeguard',
@@ -216,17 +238,13 @@ describe("checkLocations", () => {
       resolveConfig(
         kept(
           {
-            tenantKeys: memory({
-              location: "fedramp",
-              safeguard: "adequacy",
-              adequacyScope: "data-privacy-framework",
-            }),
+            tenantKeys: memory({ location: "fedramp", safeguard: "data-privacy-framework" }),
           },
           memory({ location: "us" }),
         ),
       ),
     ).toThrow(
-      'runtime.personalData.tenantKeys keeps its data in "fedramp" under a safeguard, and storage keeps the app\'s in "us", both in the country US, so keeping it there is no transfer: remove its safeguard and its adequacyScope',
+      'runtime.personalData.tenantKeys keeps its data in "fedramp" under a safeguard, and storage keeps the app\'s in "us", both in the country US, so keeping it there is no transfer: remove its safeguard',
     );
   });
 
@@ -235,18 +253,6 @@ describe("checkLocations", () => {
       resolveConfig({ storage: memory({ location: "us", safeguard: "certification" }) }),
     ).toThrow(
       "storage declares a safeguard, and storage is where the app keeps its data, not a transfer out of it: a safeguard belongs to a store kept in another location than storage's",
-    );
-  });
-
-  it("refuses an adequacyScope on the storage, which declares no safeguard", () => {
-    const scoped = {
-      ...memory({ location: "us" }),
-      adequacyScope: "data-privacy-framework",
-    } as unknown as ReturnType<typeof memory>;
-    expect(() => resolveConfig({ storage: scoped })).toThrow(
-      new ConfigurationError(
-        "storage declares a safeguard, and storage is where the app keeps its data, not a transfer out of it: a safeguard belongs to a store kept in another location than storage's",
-      ),
     );
   });
 
@@ -262,13 +268,12 @@ describe("checkLocations", () => {
   });
 
   it("refuses a safeguard without a location, as an unchecked configuration may hold", () => {
-    const declared = { ...memory(), safeguard: "adequacy" } as unknown as ReturnType<typeof memory>;
-    expect(() => resolveConfig(kept({ tenantKeys: declared }))).toThrow(
+    expect(() => resolveConfig(kept({ tenantKeys: placed(undefined, "certification") }))).toThrow(
       "runtime.personalData.tenantKeys declares a safeguard and no location: a safeguard allows keeping data in a location, so declare where it keeps its data beside it",
     );
   });
 
-  it("refuses a derogation, and anything that is no safeguard of articles 45 to 47", () => {
+  it("refuses a derogation, and anything that is no safeguard a store declares", () => {
     const at = (safeguard: unknown) =>
       kept({
         forgetLedger: {
@@ -283,6 +288,9 @@ describe("checkLocations", () => {
         `runtime.personalData.forgetLedger.store declares the safeguard ${JSON.stringify(safeguard)}, which is none of ${SAFEGUARDS}`,
       );
     }
+    expect(() => resolveConfig(at("adequacy"))).toThrow(
+      `runtime.personalData.forgetLedger.store declares the safeguard "adequacy", which its location says: remove it where an adequacy decision covers the whole country, and where one covers some recipients alone, declare the safeguard that names it, one of ${PARTIALS}`,
+    );
   });
 
   it("tells the case a location is written in from a location it does not know", () => {
@@ -317,140 +325,96 @@ describe("checkLocations", () => {
     expect(() => resolveConfig(kept({ tenantKeys: memory({ location: "fedramp" }) }))).toThrow(
       abroad("runtime.personalData.tenantKeys", "fedramp", 'give its memory() location: "eu"'),
     );
-    expect(() => resolveConfig(kept({ tenantKeys: memory({ location: "gb" }) }))).toThrow(
-      abroad(
-        "runtime.personalData.tenantKeys",
-        "gb",
-        'give its memory() location: "eu"',
-        "in the country GB",
-      ),
-    );
-    expect(() => resolveConfig(kept({ tenantKeys: memory({ location: "gf" }) }))).not.toThrow();
     expect(() => resolveConfig(kept({ tenantKeys: memory({ location: "bl" }) }))).toThrow(
-      abroad(
-        "runtime.personalData.tenantKeys",
-        "bl",
-        'give its memory() location: "eu"',
-        "in the country BL",
-      ),
+      uncovered("bl", "in the country BL"),
     );
     expect(() => resolveConfig(kept({ tenantKeys: memory({ location: "global" }) }))).toThrow(
-      abroad(
-        "runtime.personalData.tenantKeys",
-        "global",
-        'give its memory() location: "eu"',
-        "anywhere in the world",
-      ),
+      uncovered("global", "anywhere in the world"),
     );
     expect(() =>
-      resolveConfig(kept({ tenantKeys: memory({ location: "eu" }) }, memory({ location: "ch" }))),
+      resolveConfig(kept({ tenantKeys: memory({ location: "us" }) }, memory({ location: "ch" }))),
     ).toThrow(
-      'runtime.personalData.tenantKeys keeps its data in "eu", in the European Economic Area, and storage keeps the app\'s in "ch", in the country CH: keeping it there is a transfer',
+      'runtime.personalData.tenantKeys keeps its data in "us" without a safeguard, storage keeps the app\'s in "ch", in the country CH, and the adequacy decision for data kept in the country US',
     );
   });
 
-  it("refuses adequacy for a store kept where no adequacy decision covers", () => {
-    const BUT_ADEQUACY =
-      '"standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))';
-    const adequate = (location: string) =>
-      kept({ tenantKeys: { ...memory(), location, safeguard: "adequacy" } as never });
-    expect(() => resolveConfig(adequate("in"))).toThrow(
-      `runtime.personalData.tenantKeys keeps its data in "in" under the safeguard "adequacy", and no adequacy decision of the European Commission covers data kept in the country IN: declare one of ${BUT_ADEQUACY}`,
-    );
-    expect(() => resolveConfig(adequate("global"))).toThrow(
-      `runtime.personalData.tenantKeys keeps its data in "global" under the safeguard "adequacy", and no adequacy decision of the European Commission covers data kept anywhere in the world: declare one of ${BUT_ADEQUACY}`,
-    );
-    for (const location of ["ch", "gb", "jp", "br"]) {
-      expect(() => resolveConfig(adequate(location)), location).not.toThrow();
-    }
-    expect(() =>
-      resolveConfig(
-        kept(
-          { tenantKeys: memory({ location: "de", safeguard: "adequacy" }) },
-          memory({ location: "ch" }),
-        ),
-      ),
-    ).not.toThrow();
-    expect(() =>
-      resolveConfig(
-        kept({
-          tenantKeys: memory({ location: "global", safeguard: "standard-contractual-clauses" }),
-        }),
-      ),
-    ).not.toThrow();
-  });
-
-  it("holds adequacy where a decision covers some providers alone to the decision's adequacyScope", () => {
-    const BUT_ADEQUACY =
-      '"standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))';
-    const placed = (placement: object) =>
-      kept({ tenantKeys: { ...memory(), ...placement } as never });
-    const US =
-      'the adequacy decision for data kept in the country US, Commission Implementing Decision (EU) 2023/1795, is for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: once you verified the provider keeping it is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, declare adequacyScope: "data-privacy-framework" beside the safeguard, or declare one of';
-    for (const location of ["us", "fedramp", "fedramp-high"]) {
-      expect(() => resolveConfig(placed({ location, safeguard: "adequacy" }))).toThrow(
-        `runtime.personalData.tenantKeys keeps its data in "${location}" under the safeguard "adequacy", and ${US} ${BUT_ADEQUACY}`,
-      );
-      expect(() =>
-        resolveConfig(
-          placed({ location, safeguard: "adequacy", adequacyScope: "data-privacy-framework" }),
-        ),
+  it("accepts without a safeguard a store in the European Economic Area, or in a country an adequacy decision covers whole, wherever the storage is", () => {
+    for (const location of [
+      ...ADEQUATE_COUNTRIES.map((country) => country.toLowerCase() as Lowercase<typeof country>),
+    ] as const) {
+      expect(
+        () => resolveConfig(kept({ tenantKeys: memory({ location }) })),
+        location,
       ).not.toThrow();
     }
-    expect(() =>
-      resolveConfig(placed({ location: "us", safeguard: "adequacy", adequacyScope: "pipeda" })),
-    ).toThrow(
-      `runtime.personalData.tenantKeys keeps its data in "us" under the safeguard "adequacy" with the adequacyScope "pipeda", and ${US} ${BUT_ADEQUACY}`,
-    );
-    expect(() => resolveConfig(placed({ location: "ca", safeguard: "adequacy" }))).toThrow(
-      `runtime.personalData.tenantKeys keeps its data in "ca" under the safeguard "adequacy", and the adequacy decision for data kept in the country CA, Commission Decision 2002/2/EC, is for recipients subject to the Personal Information Protection and Electronic Documents Act (PIPEDA) alone: once you verified the provider keeping it is subject to PIPEDA for the data, as a private-sector organisation is for personal information it collects, uses or discloses in the course of commercial activities, declare adequacyScope: "pipeda" beside the safeguard, or declare one of ${BUT_ADEQUACY}`,
-    );
-    const config = resolveConfig(
-      placed({ location: "ca", safeguard: "adequacy", adequacyScope: "pipeda" }),
-    );
-    expect(config.runtime.personalData.tenantKeys?.adequacyScope).toBe("pipeda");
-    const keptByMasterKey = resolveConfig({
-      storage: memory({ location: "eu" }),
-      runtime: {
-        personalData: {
-          keyWrapper: masterKey({
-            from: "BOUNDA_MASTER_KEY",
-            location: "us",
-            safeguard: "adequacy",
-            adequacyScope: "data-privacy-framework",
-          }),
-        },
-      },
-    });
-    expect(keptByMasterKey.runtime.personalData.keyWrapper?.adequacyScope).toBe(
-      "data-privacy-framework",
-    );
-    expect(() =>
-      resolveConfig(placed({ location: "ch", safeguard: "adequacy", adequacyScope: "pipeda" })),
-    ).toThrow(
-      'runtime.personalData.tenantKeys keeps its data in "ch" under the safeguard "adequacy" with the adequacyScope "pipeda", and the adequacy decision for data kept in the country CH covers every recipient there: remove its adequacyScope',
-    );
-    for (const safeguard of [undefined, "standard-contractual-clauses"]) {
-      expect(() =>
-        resolveConfig(
-          placed({ location: "us", safeguard, adequacyScope: "data-privacy-framework" }),
+    for (const location of ["eu", "de", "gf"] as const) {
+      expect(
+        () => resolveConfig(kept({ tenantKeys: memory({ location }) }, memory({ location: "ch" }))),
+        location,
+      ).not.toThrow();
+    }
+  });
+
+  it("refuses a safeguard there, which nothing needs", () => {
+    for (const safeguard of STORE_SAFEGUARDS) {
+      expect(() => resolveConfig(kept({ tenantKeys: placed("ch", safeguard) }))).toThrow(
+        new ConfigurationError(
+          'runtime.personalData.tenantKeys keeps its data in "ch" under a safeguard, and an adequacy decision of the European Commission covers the country CH whole: remove its safeguard',
         ),
+      );
+      expect(() =>
+        resolveConfig(kept({ tenantKeys: placed("de", safeguard) }, memory({ location: "us" }))),
       ).toThrow(
-        'runtime.personalData.tenantKeys declares the adequacyScope "data-privacy-framework" without the safeguard "adequacy": an adequacyScope says which part of a partial adequacy decision allows keeping the data, so declare it beside safeguard: "adequacy", or remove it',
+        new ConfigurationError(
+          'runtime.personalData.tenantKeys keeps its data in "de" under a safeguard, in the European Economic Area, so keeping it there is no transfer out of it: remove its safeguard',
+        ),
       );
     }
-    expect(() =>
-      resolveConfig(
-        placed({ location: "us", safeguard: "adequacy", adequacyScope: "Data-Privacy-Framework" }),
+  });
+
+  it("holds a store where a decision covers some providers alone to that decision's safeguard, or another of articles 46 and 47", () => {
+    for (const location of ["us", "fedramp", "fedramp-high", "ca", "jp", "kr"] as const) {
+      const partial = partialAdequacyOf(regimeOf(location));
+      for (const safeguard of STORE_SAFEGUARDS) {
+        const resolving = () => resolveConfig(kept({ tenantKeys: placed(location, safeguard) }));
+        const another = Object.values(PARTIAL_ADEQUACY).some(
+          (decision) => decision !== partial && decision.safeguard === safeguard,
+        );
+        if (!another) {
+          expect(resolving, `${safeguard} in ${location}`).not.toThrow();
+          continue;
+        }
+        expect(resolving, `${safeguard} in ${location}`).toThrow(
+          `runtime.personalData.tenantKeys keeps its data in "${location}" under the safeguard "${safeguard}", which names the adequacy decision of another country, storage keeps the app's in "eu", in the European Economic Area, and the adequacy decision for data kept in the country ${regimeOf(location)}, ${partial?.decision}, is for ${partial?.covers} alone: once you verified the provider keeping it is ${partial?.condition}, declare safeguard: "${partial?.safeguard}" beside its location, or declare one of ${OTHERS}, or keep it where the storage is and give its memory() location: "eu"`,
+        );
+      }
+    }
+    expect(() => resolveConfig(kept({ tenantKeys: placed("us", "pipeda") }))).toThrow(
+      abroad(
+        "runtime.personalData.tenantKeys",
+        "us",
+        'give its memory() location: "eu"',
+        'under the safeguard "pipeda", which names the adequacy decision of another country',
       ),
-    ).toThrow(
-      'runtime.personalData.tenantKeys declares the adequacyScope "Data-Privacy-Framework", which is none of "pipeda" (CA, Commission Decision 2002/2/EC), "data-privacy-framework" (US, Commission Implementing Decision (EU) 2023/1795)',
     );
-    expect(() =>
-      resolveConfig(
-        placed({ location: "us", safeguard: "certification", adequacyScope: "nothing" }),
-      ),
-    ).toThrow('declares the adequacyScope "nothing", which is none of');
+  });
+
+  it("refuses a partial decision's safeguard where no adequacy decision covers, and accepts the others", () => {
+    for (const [location, where] of [
+      ["in", "in the country IN"],
+      ["global", "anywhere in the world"],
+    ] as const) {
+      expect(() => resolveConfig(kept({ tenantKeys: placed(location, "appi") }))).toThrow(
+        uncovered(
+          location,
+          where,
+          'under the safeguard "appi", which names the adequacy decision of another country',
+        ),
+      );
+      expect(() =>
+        resolveConfig(kept({ tenantKeys: placed(location, "standard-contractual-clauses") })),
+      ).not.toThrow();
+    }
   });
 
   it('refuses a storage in "global", which keeps the app\'s data in no jurisdiction', () => {

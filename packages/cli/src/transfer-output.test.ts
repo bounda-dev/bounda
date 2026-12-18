@@ -23,7 +23,7 @@ describe("formatTransfer", () => {
     expect(
       formatTransfer(
         {
-          safeguard: "adequacy",
+          safeguard: "data-privacy-framework",
           article: "45",
           regime: "US",
           partialAdequacy: PARTIAL_ADEQUACY.US,
@@ -31,7 +31,7 @@ describe("formatTransfer", () => {
         holder,
       ),
     ).toBe(
-      `transferred to US under adequacy (article 45), on Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: verify ${named} is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other`,
+      `transferred to US under data-privacy-framework (article 45), on Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: verify ${named} is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, none of it journalistic material`,
     );
   });
 });

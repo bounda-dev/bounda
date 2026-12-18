@@ -7,7 +7,7 @@ import {
 import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { DataLocation } from "../../modules/data-location.ts";
-import type { AdequacyScope, StoreSafeguard } from "../../modules/recipient.ts";
+import type { StoreSafeguard } from "../../modules/recipient.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { sharesStorage } from "./forget-ledger.ts";
 
@@ -36,11 +36,6 @@ export interface TenantKeyStoreDefinition {
    * does.
    */
   readonly safeguard?: StoreSafeguard;
-  /**
-   * The part of a partial adequacy decision (`PARTIAL_ADEQUACY`) the provider keeping them falls in,
-   * as an adapter's `adequacyScope` does.
-   */
-  readonly adequacyScope?: AdequacyScope;
 }
 
 /**
@@ -48,7 +43,7 @@ export interface TenantKeyStoreDefinition {
  * holds, a `DataLocation` as an adapter's `location` is, such as `"eu"`, which you answer for, and
  * the `safeguard` that allows keeping it under another legal regime than `storage`'s. The record
  * of processing states both, and an app whose storage declares a location refuses a store that
- * declares none, or one under another regime without a safeguard.
+ * declares none, or one under another regime without the safeguard it asks for.
  */
 export type StoreDefinitionOptions = DataLocationOptions;
 

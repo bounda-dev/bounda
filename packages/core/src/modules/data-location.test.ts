@@ -6,7 +6,15 @@ import {
   partialAdequacyOf,
   regimeOf,
 } from "./data-location.ts";
-import { ADEQUATE_COUNTRIES, COUNTRY_CODES, EEA_COUNTRIES, PARTIAL_ADEQUACY } from "./recipient.ts";
+import {
+  ADEQUATE_COUNTRIES,
+  COUNTRY_CODES,
+  EEA_COUNTRIES,
+  PARTIAL_ADEQUACY,
+  STORE_SAFEGUARDS,
+  TRANSFER_ARTICLES,
+  TRANSFER_SAFEGUARDS,
+} from "./recipient.ts";
 
 describe("isDataLocation", () => {
   it("knows every country in lower case and every area", () => {
@@ -63,13 +71,13 @@ describe("regimeOf", () => {
 });
 
 describe("isAdequate", () => {
-  it("answers true for the European Economic Area and every country with an adequacy decision", () => {
+  it("answers true for the European Economic Area and every country a decision covers whole", () => {
     expect(isAdequate("EEA")).toBe(true);
     for (const country of ADEQUATE_COUNTRIES) expect(isAdequate(country)).toBe(true);
   });
 
-  it("answers false for any other country and for anywhere", () => {
-    for (const regime of ["IN", "CN", "AU", "SG", "anywhere"] as const) {
+  it("answers false for a country a decision covers in part, any other and anywhere", () => {
+    for (const regime of ["CA", "JP", "KR", "US", "IN", "CN", "AU", "SG", "anywhere"] as const) {
       expect(isAdequate(regime), regime).toBe(false);
     }
   });
@@ -81,26 +89,32 @@ describe("isAdequate", () => {
 });
 
 describe("partialAdequacyOf", () => {
-  it("names the partial decision of Canada and of the United States, wherever their regime is", () => {
-    expect(partialAdequacyOf("CA")).toBe(PARTIAL_ADEQUACY.CA);
-    expect(partialAdequacyOf(regimeOf("ca"))).toBe(PARTIAL_ADEQUACY.CA);
+  it("names the decision that covers a country in part, wherever its regime is", () => {
+    for (const [country, decision] of Object.entries(PARTIAL_ADEQUACY)) {
+      expect(partialAdequacyOf(country as keyof typeof PARTIAL_ADEQUACY)).toBe(decision);
+    }
     for (const location of ["us", "fedramp", "fedramp-high"] as const) {
       expect(partialAdequacyOf(regimeOf(location)), location).toBe(PARTIAL_ADEQUACY.US);
     }
   });
 
   it("answers null under a regime adequate as a whole, the European Economic Area, any other and anywhere", () => {
-    for (const regime of ["CH", "GB", "JP", "EEA", "IN", "anywhere"] as const) {
+    for (const regime of ["CH", "GB", "EEA", "IN", "anywhere"] as const) {
       expect(partialAdequacyOf(regime), regime).toBeNull();
     }
   });
 
-  it("holds partial decisions of adequate countries alone, each with a scope of its own", () => {
-    const adequate: ReadonlySet<string> = new Set(ADEQUATE_COUNTRIES);
+  it("holds partial decisions of countries no other list holds, each named by a safeguard of its own", () => {
+    const listed: ReadonlySet<string> = new Set([...ADEQUATE_COUNTRIES, ...EEA_COUNTRIES]);
     const partial = Object.entries(PARTIAL_ADEQUACY);
-    expect(partial.filter(([country]) => !adequate.has(country))).toEqual([]);
-    const scopes = partial.map(([, { scope }]) => scope);
-    expect(new Set(scopes).size).toBe(scopes.length);
+    expect(partial.filter(([country]) => listed.has(country))).toEqual([]);
+    const safeguards = partial.map(([, { safeguard }]) => safeguard);
+    expect(new Set(safeguards).size).toBe(safeguards.length);
+    for (const safeguard of safeguards) {
+      expect(TRANSFER_SAFEGUARDS).toContain(safeguard);
+      expect(STORE_SAFEGUARDS).toContain(safeguard);
+      expect(TRANSFER_ARTICLES[safeguard]).toBe("45");
+    }
     for (const [, { celex, decision }] of partial) {
       const [, year, number] = /^3(\d{4})D(\d{4})$/.exec(celex) ?? [];
       expect(decision, celex).toContain(`${year}/${Number(number)}`);

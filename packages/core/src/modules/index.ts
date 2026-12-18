@@ -100,7 +100,6 @@ export type {
 } from "./command-lineage.ts";
 export { commandLineageProblems, refusedCommandExportProblem } from "./command-lineage.ts";
 export type {
-  AdequacyScopeOf,
   AdequateLocation,
   DataArea,
   DataLocation,
@@ -287,7 +286,6 @@ export type {
   RepositoryDataOf,
 } from "./query.ts";
 export type {
-  AdequacyScope,
   AdequateCountry,
   CountryCode,
   EeaCountry,
@@ -295,7 +293,9 @@ export type {
   NotifiedRecipient,
   NotifiesRecipient,
   PartialAdequacy,
+  PartialAdequacyDecision,
   PartiallyAdequateCountry,
+  PartialSafeguard,
   PersonRecipient,
   RecipientDeclaration,
   RecipientForgottenArgs,

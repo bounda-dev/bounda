@@ -213,7 +213,7 @@ describe("buildRecipients", () => {
     );
     refusedThrough(
       through({ name: "Brevo", kind: "processor", country: "FR", city: "Paris" }),
-      'recipient has no field "city": it takes "name", "kind", "country", "safeguard", "adequacyScope", "formerly"',
+      'recipient has no field "city": it takes "name", "kind", "country", "safeguard", "formerly"',
     );
   });
 

@@ -226,8 +226,7 @@ export const UnboundSplitKeeper = createBoundaKeeper({
           storage: unboundEu,
           binding: "UNBOUND_SPLIT_KEEPER",
           jurisdiction: "us",
-          safeguard: "adequacy",
-          adequacyScope: "data-privacy-framework",
+          safeguard: "data-privacy-framework",
         }),
         forgetLedger: {
           store: durableObjectForgetLedger({ storage: unboundEu, binding: "UNBOUND_SPLIT_KEEPER" }),

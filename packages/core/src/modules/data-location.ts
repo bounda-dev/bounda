@@ -1,14 +1,14 @@
 import {
   ADEQUATE_COUNTRIES,
-  type AdequacyScope,
   type AdequateCountry,
   COUNTRY_CODES,
   type CountryCode,
   EEA_COUNTRIES,
   type EeaCountry,
   PARTIAL_ADEQUACY,
-  type PartialAdequacy,
+  type PartialAdequacyDecision,
   type PartiallyAdequateCountry,
+  type PartialSafeguard,
 } from "./recipient.ts";
 
 /**
@@ -39,15 +39,6 @@ export type DataLocation = Lowercase<CountryCode> | DataArea;
  */
 export type LegalRegime = "EEA" | Exclude<CountryCode, EeaCountry> | "anywhere";
 
-/**
- * The locations whose regime has an adequacy decision of the European Commission, or is the
- * European Economic Area itself: the only ones a store may keep its data in under the `adequacy`
- * safeguard.
- */
-export type AdequateLocation =
-  | Lowercase<AdequateCountry | EeaCountry>
-  | Exclude<DataArea, "global">;
-
 interface AreaRegimes {
   readonly eu: "EEA";
   readonly eea: "EEA";
@@ -65,29 +56,30 @@ const AREA_REGIMES: AreaRegimes = {
 };
 
 // `regimeOf`, for the types.
-type RegimeOf<Location extends DataLocation> = Location extends DataArea
+export type RegimeOf<Location extends DataLocation> = Location extends DataArea
   ? AreaRegimes[Location]
   : Uppercase<Location> extends EeaCountry
     ? "EEA"
     : Uppercase<Location>;
 
 /**
+ * The locations in the European Economic Area or in a country of `ADEQUATE_COUNTRIES`, such as
+ * `"eu"` and `"ch"`: a store kept in one takes no safeguard.
+ */
+export type AdequateLocation = {
+  [Location in DataLocation]: RegimeOf<Location> extends "EEA" | AdequateCountry ? Location : never;
+}[DataLocation];
+
+/**
  * The locations under the legal regime of a country of `PARTIAL_ADEQUACY`, such as `"us"` and
- * `"fedramp"`: a store kept in one rests on `adequacy` only beside its `adequacyScope`.
+ * `"fedramp"`: a store kept in one rests on that country's decision when it declares its
+ * `safeguard`.
  */
 export type PartiallyAdequateLocation = {
   [Location in DataLocation]: RegimeOf<Location> extends PartiallyAdequateCountry
     ? Location
     : never;
 }[DataLocation];
-
-/**
- * The `adequacyScope` a store kept in `Location`, one of `PartiallyAdequateLocation`, declares to
- * rest on the adequacy decision of its regime.
- */
-export type AdequacyScopeOf<Location extends PartiallyAdequateLocation> = AdequacyScope<
-  Extract<RegimeOf<Location>, PartiallyAdequateCountry>
->;
 
 const COUNTRIES: ReadonlyMap<string, CountryCode> = new Map(
   COUNTRY_CODES.map((country) => [country.toLowerCase(), country]),
@@ -114,8 +106,8 @@ export interface RegimeOfFunction {
 /**
  * The legal regime a location is under: two locations under the same regime, such as `"eu"` and
  * `"de"`, or `"us"` and `"fedramp"`, keep data in one; under two, keeping data in the second is a
- * transfer that a safeguard of chapter V must allow. Throws `TypeError` for a value that is not a
- * `DataLocation`.
+ * transfer chapter V of the GDPR must allow, unless the second is `"EEA"`. Throws `TypeError` for a
+ * value that is not a `DataLocation`.
  */
 export const regimeOf: RegimeOfFunction = (location) => {
   if (isArea(location)) return AREA_REGIMES[location];
@@ -131,20 +123,22 @@ export interface IsAdequateFunction {
 }
 
 /**
- * Whether the `adequacy` safeguard can allow keeping data under a regime: the European Economic
- * Area, or a country of `ADEQUATE_COUNTRIES`; never `"anywhere"`.
+ * Whether keeping data under a regime takes no safeguard: the European Economic Area, or a country
+ * of `ADEQUATE_COUNTRIES`; not one of `PARTIAL_ADEQUACY`, and never `"anywhere"`.
  */
 export const isAdequate: IsAdequateFunction = (regime) => regime === "EEA" || ADEQUATE.has(regime);
 
 export interface PartialAdequacyOfFunction {
-  (regime: LegalRegime): PartialAdequacy | null;
+  (regime: LegalRegime): PartialAdequacyDecision<PartialSafeguard> | null;
 }
 
-const PARTIAL: ReadonlyMap<string, PartialAdequacy> = new Map(Object.entries(PARTIAL_ADEQUACY));
+const PARTIAL: ReadonlyMap<string, PartialAdequacyDecision<PartialSafeguard>> = new Map(
+  Object.entries(PARTIAL_ADEQUACY),
+);
 
 /**
  * The adequacy decision of `PARTIAL_ADEQUACY` that covers some recipients alone under a regime,
- * whose `condition` a transfer resting on `adequacy` there must meet; `null` under any other
- * regime, adequate as a whole or not.
+ * whose `condition` a transfer declaring its `safeguard` must meet; `null` under any other regime,
+ * adequate as a whole or not.
  */
 export const partialAdequacyOf: PartialAdequacyOfFunction = (regime) => PARTIAL.get(regime) ?? null;

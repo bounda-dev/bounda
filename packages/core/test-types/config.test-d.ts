@@ -1,6 +1,4 @@
 import type {
-  AdequacyScope,
-  AdequacyScopeOf,
   AdequateCountry,
   AdequateLocation,
   AppDeclaresPersonalData,
@@ -19,9 +17,11 @@ import type {
   MarksPersonalData,
   NotPersonalSchema,
   PartialAdequacy,
+  PartialAdequacyDecision,
   PartialAdequacyOfFunction,
   PartiallyAdequateCountry,
   PartiallyAdequateLocation,
+  PartialSafeguard,
   PersonalDataExport,
   PersonalDataExportHeader,
   PersonalDataForgottenReason,
@@ -1002,38 +1002,6 @@ describe("runtimeText", () => {
 
 describe("location", () => {
   it("lets every adapter declare the jurisdiction it keeps its data in, which the record states", () => {
-    type PartialBranch<Location, Scope> =
-      | {
-          readonly location: Location;
-          readonly safeguard: "adequacy";
-          readonly adequacyScope: Scope;
-        }
-      | {
-          readonly location: Location;
-          readonly safeguard: Exclude<StoreSafeguard, "adequacy">;
-          readonly adequacyScope?: never;
-        };
-    expectTypeOf<DataLocationOptions>().toEqualTypeOf<
-      | {
-          readonly location?: DataLocation;
-          readonly safeguard?: never;
-          readonly adequacyScope?: never;
-        }
-      | {
-          readonly location: Exclude<AdequateLocation, "ca" | "us" | "fedramp" | "fedramp-high">;
-          readonly safeguard: StoreSafeguard;
-          readonly adequacyScope?: never;
-        }
-      | PartialBranch<"ca", "pipeda">
-      | PartialBranch<"us", "data-privacy-framework">
-      | PartialBranch<"fedramp", "data-privacy-framework">
-      | PartialBranch<"fedramp-high", "data-privacy-framework">
-      | {
-          readonly location: Exclude<DataLocation, AdequateLocation>;
-          readonly safeguard: Exclude<StoreSafeguard, "adequacy">;
-          readonly adequacyScope?: never;
-        }
-    >();
     expectTypeOf<AdapterDefinition["location"]>().toEqualTypeOf<DataLocation | undefined>();
     expectTypeOf<MemoryOptions>().toEqualTypeOf<DataLocationOptions>();
     expectTypeOf(memory({ location: "eu" }).location).toEqualTypeOf<DataLocation | undefined>();
@@ -1072,8 +1040,13 @@ describe("location", () => {
     expectTypeOf(isAdequate).toEqualTypeOf<IsAdequateFunction>();
     expectTypeOf(isDataLocation).toEqualTypeOf<IsDataLocationFunction>();
     expectTypeOf<AdequateCountry>().toExtend<CountryCode>();
-    expectTypeOf<"US" | "CH" | "GB" | "BR">().toExtend<AdequateCountry>();
-    expectTypeOf<"eu" | "de" | "us" | "fedramp" | "ch">().toExtend<AdequateLocation>();
+    expectTypeOf<AdequateCountry>().toEqualTypeOf<
+      "AD" | "AR" | "BR" | "CH" | "FO" | "GB" | "GG" | "IL" | "IM" | "JE" | "NZ" | "UY"
+    >();
+    expectTypeOf<"eu" | "eea" | "de" | "re" | "ch" | "br">().toExtend<AdequateLocation>();
+    expectTypeOf<
+      Extract<AdequateLocation, "ca" | "jp" | "kr" | "us" | "fedramp" | "fedramp-high">
+    >().toBeNever();
     expectTypeOf<"global">().not.toExtend<AdequateLocation>();
     expectTypeOf<"in">().not.toExtend<AdequateLocation>();
     expectTypeOf(checkPlacement).toEqualTypeOf<CheckPlacementFunction>();
@@ -1081,88 +1054,87 @@ describe("location", () => {
     expectTypeOf<CheckPlacementArgs["where"]>().toEqualTypeOf<DataLocation | undefined>();
   });
 
-  it("takes adequacy only where an adequacy decision covers the location", () => {
-    memory({ location: "fedramp", safeguard: "adequacy", adequacyScope: "data-privacy-framework" });
-    memory({ location: "in", safeguard: "standard-contractual-clauses" });
-    memory({ location: "global", safeguard: "certification" });
-    // @ts-expect-error no adequacy decision covers India
-    memory({ location: "in", safeguard: "adequacy" });
-    // @ts-expect-error nor anywhere in the world
-    memory({ location: "global", safeguard: "adequacy" });
+  it("takes no safeguard in the European Economic Area, or where an adequacy decision covers the whole country", () => {
+    memory({ location: "de" });
+    memory({ location: "ch" });
+    // @ts-expect-error the decision says it, so no one writes it
+    memory({ location: "ch", safeguard: "adequacy" });
+    // @ts-expect-error nor another safeguard, which keeping it there does not need
+    memory({ location: "ch", safeguard: "standard-contractual-clauses" });
+    // @ts-expect-error data moves to the European Economic Area without one
+    memory({ location: "eu", safeguard: "standard-contractual-clauses" });
   });
 
-  it("takes adequacy where a decision covers some providers alone only beside its adequacyScope", () => {
-    expectTypeOf<PartiallyAdequateCountry>().toEqualTypeOf<"CA" | "US">();
-    expectTypeOf<PartiallyAdequateCountry>().toExtend<AdequateCountry>();
-    expectTypeOf<AdequacyScope>().toEqualTypeOf<"pipeda" | "data-privacy-framework">();
-    expectTypeOf<AdequacyScope<"US">>().toEqualTypeOf<"data-privacy-framework">();
-    expectTypeOf<PartiallyAdequateLocation>().toEqualTypeOf<
-      "ca" | "us" | "fedramp" | "fedramp-high"
+  it("takes the safeguard that names a country's partial decision there alone, or one of articles 46 and 47", () => {
+    expectTypeOf<PartiallyAdequateCountry>().toEqualTypeOf<"CA" | "JP" | "KR" | "US">();
+    expectTypeOf<PartiallyAdequateCountry>().not.toExtend<AdequateCountry>();
+    expectTypeOf<PartialSafeguard>().toEqualTypeOf<
+      "data-privacy-framework" | "pipeda" | "appi" | "pipa"
     >();
-    expectTypeOf<AdequacyScopeOf<"fedramp-high">>().toEqualTypeOf<"data-privacy-framework">();
-    expectTypeOf<AdequacyScopeOf<"ca">>().toEqualTypeOf<"pipeda">();
-    expectTypeOf(PARTIAL_ADEQUACY.US).toExtend<PartialAdequacy>();
-    expectTypeOf(PARTIAL_ADEQUACY.US.scope).toEqualTypeOf<"data-privacy-framework">();
+    expectTypeOf<PartialSafeguard<"US">>().toEqualTypeOf<"data-privacy-framework">();
+    expectTypeOf<PartialSafeguard<"CA">>().toEqualTypeOf<"pipeda">();
+    expectTypeOf<PartialSafeguard<"JP">>().toEqualTypeOf<"appi">();
+    expectTypeOf<PartialSafeguard<"KR">>().toEqualTypeOf<"pipa">();
+    expectTypeOf<PartiallyAdequateLocation>().toEqualTypeOf<
+      "ca" | "jp" | "kr" | "us" | "fedramp" | "fedramp-high"
+    >();
+    expectTypeOf(PARTIAL_ADEQUACY.US).toEqualTypeOf<
+      PartialAdequacyDecision<"data-privacy-framework">
+    >();
+    expectTypeOf<PartialAdequacyDecision>().toExtend<PartialAdequacy>();
+    expectTypeOf<PartialAdequacyDecision["safeguard"]>().toEqualTypeOf<string>();
     expectTypeOf(partialAdequacyOf).toEqualTypeOf<PartialAdequacyOfFunction>();
-    expectTypeOf(partialAdequacyOf).returns.toEqualTypeOf<PartialAdequacy | null>();
+    expectTypeOf(
+      partialAdequacyOf,
+    ).returns.toEqualTypeOf<PartialAdequacyDecision<PartialSafeguard> | null>();
     expectTypeOf<PartialAdequacy>().toEqualTypeOf<{
-      readonly scope: string;
       readonly decision: string;
       readonly celex: string;
       readonly covers: string;
       readonly condition: string;
     }>();
-    memory({ location: "us", safeguard: "adequacy", adequacyScope: "data-privacy-framework" });
-    memory({ location: "ca", safeguard: "adequacy", adequacyScope: "pipeda" });
+    memory({ location: "us", safeguard: "data-privacy-framework" });
+    memory({ location: "fedramp", safeguard: "data-privacy-framework" });
+    memory({ location: "ca", safeguard: "pipeda" });
+    memory({ location: "jp", safeguard: "appi" });
+    memory({ location: "kr", safeguard: "pipa" });
     memory({ location: "us", safeguard: "standard-contractual-clauses" });
+    memory({ location: "jp", safeguard: "certification" });
+    // Without one where storage is there too, which no type tells: the app checks it at start.
+    memory({ location: "us" });
     masterKey({
       from: "BOUNDA_MASTER_KEY",
       location: "fedramp-high",
-      safeguard: "adequacy",
-      adequacyScope: "data-privacy-framework",
+      safeguard: "data-privacy-framework",
     });
-    defineTenantKeyStore(() => ({}) as never, {
-      location: "ca",
-      safeguard: "adequacy",
-      adequacyScope: "pipeda",
-    });
-    // @ts-expect-error the decision for the United States covers organisations on the Data Privacy Framework List alone
+    defineTenantKeyStore(() => ({}) as never, { location: "ca", safeguard: "pipeda" });
+    // @ts-expect-error adequacy alone does not say the provider is one the decision covers
     memory({ location: "us", safeguard: "adequacy" });
-    // @ts-expect-error so does it for data kept in a FedRAMP jurisdiction
-    memory({ location: "fedramp", safeguard: "adequacy" });
-    // @ts-expect-error the decision for Canada covers recipients subject to PIPEDA alone
-    memory({ location: "ca", safeguard: "adequacy" });
-    // @ts-expect-error each country's decision has its own scope
-    memory({ location: "us", safeguard: "adequacy", adequacyScope: "pipeda" });
-    // @ts-expect-error a decision for the whole country takes none
-    memory({ location: "ch", safeguard: "adequacy", adequacyScope: "pipeda" });
-    // @ts-expect-error an adequacyScope goes beside adequacy alone
-    memory({ location: "us", safeguard: "certification", adequacyScope: "data-privacy-framework" });
-    // @ts-expect-error and beside a safeguard
-    memory({ location: "us", adequacyScope: "data-privacy-framework" });
-    defineForgetLedger(() => ({}) as ForgetLedger, {
-      location: "us",
-      safeguard: "adequacy",
-      // @ts-expect-error a scope Bounda does not know
-      adequacyScope: "privacy-shield",
-    });
-    expectTypeOf<AdapterDefinition["adequacyScope"]>().toEqualTypeOf<AdequacyScope | undefined>();
-    expectTypeOf<Placement["adequacyScope"]>().toEqualTypeOf<AdequacyScope | undefined>();
-    expectTypeOf<TenantKeyStoreDefinition["adequacyScope"]>().toEqualTypeOf<
-      AdequacyScope | undefined
-    >();
-    expectTypeOf<ForgetLedgerDefinition["adequacyScope"]>().toEqualTypeOf<
-      AdequacyScope | undefined
-    >();
-    expectTypeOf<KeyWrapperDefinition["adequacyScope"]>().toEqualTypeOf<
-      AdequacyScope | undefined
-    >();
+    // @ts-expect-error the decision for another country
+    memory({ location: "us", safeguard: "pipeda" });
+    // @ts-expect-error the decision for another country
+    memory({ location: "fedramp", safeguard: "appi" });
+    // @ts-expect-error the decision for another country
+    memory({ location: "jp", safeguard: "pipa" });
+  });
+
+  it("takes a safeguard of articles 46 and 47 where no adequacy decision covers the location", () => {
+    memory({ location: "in", safeguard: "standard-contractual-clauses" });
+    memory({ location: "global", safeguard: "certification" });
+    // @ts-expect-error no adequacy decision covers India
+    memory({ location: "in", safeguard: "adequacy" });
+    // @ts-expect-error nor does another country's
+    memory({ location: "in", safeguard: "data-privacy-framework" });
+    // @ts-expect-error nor anywhere in the world
+    memory({ location: "global", safeguard: "data-privacy-framework" });
   });
 
   it("lets a store be kept in another location than storage's under a safeguard of articles 45 to 47", () => {
     expectTypeOf<StoreSafeguard>().toEqualTypeOf<Exclude<TransferSafeguard, "derogation">>();
     expectTypeOf(STORE_SAFEGUARDS).toEqualTypeOf<readonly StoreSafeguard[]>();
-    expectTypeOf(TRANSFER_ARTICLES).toEqualTypeOf<Readonly<Record<TransferSafeguard, string>>>();
+    expectTypeOf(TRANSFER_ARTICLES).toEqualTypeOf<
+      Readonly<Record<"adequacy" | TransferSafeguard, string>>
+    >();
     expectTypeOf<AdapterDefinition["safeguard"]>().toEqualTypeOf<StoreSafeguard | undefined>();
     expectTypeOf<StoreDefinitionOptions>().toEqualTypeOf<DataLocationOptions>();
     expectTypeOf<TenantKeyStoreDefinition["safeguard"]>().toEqualTypeOf<
@@ -1170,14 +1142,14 @@ describe("location", () => {
     >();
     expectTypeOf<ForgetLedgerDefinition["safeguard"]>().toEqualTypeOf<StoreSafeguard | undefined>();
     expectTypeOf<KeyWrapperDefinition["safeguard"]>().toEqualTypeOf<StoreSafeguard | undefined>();
-    expectTypeOf(memory({ location: "ch", safeguard: "adequacy" }).safeguard).toEqualTypeOf<
-      StoreSafeguard | undefined
-    >();
+    expectTypeOf(
+      memory({ location: "us", safeguard: "data-privacy-framework" }).safeguard,
+    ).toEqualTypeOf<StoreSafeguard | undefined>();
     expectTypeOf(placementOf).returns.toEqualTypeOf<Placement>();
     defineConfig({
       storage: memory({ location: "eu" }),
       ports,
-      readModels: { search: memory({ location: "ch", safeguard: "adequacy" }) },
+      readModels: { search: memory({ location: "us", safeguard: "data-privacy-framework" }) },
       runtime: {
         personalData: {
           keyWrapper: masterKey({
@@ -1187,7 +1159,6 @@ describe("location", () => {
           }),
           tenantKeys: defineTenantKeyStore(() => ({}) as never, {
             location: "ch",
-            safeguard: "adequacy",
           }),
           forgetLedger: {
             store: defineForgetLedger(() => ({}) as ForgetLedger, {
@@ -1199,13 +1170,13 @@ describe("location", () => {
       },
     });
     // @ts-expect-error a safeguard allows keeping data in a location, so it comes with one
-    memory({ safeguard: "adequacy" });
+    memory({ safeguard: "certification" });
     // @ts-expect-error a derogation covers occasional transfers alone, never a store
     memory({ location: "us", safeguard: "derogation" });
     // @ts-expect-error a safeguard is one of articles 45 to 47
     defineForgetLedger(() => ({}) as ForgetLedger, { location: "us", safeguard: "privacy-shield" });
     expectTypeOf<InventoryTransfer>().toEqualTypeOf<{
-      readonly safeguard: StoreSafeguard;
+      readonly safeguard: "adequacy" | StoreSafeguard;
       readonly article: string;
       readonly regime: LegalRegime;
       readonly partialAdequacy: PartialAdequacy | null;
@@ -1214,14 +1185,14 @@ describe("location", () => {
       readonly store: "read-model" | "master-key" | "tenant-keys" | "forget-ledger";
       readonly readModel: string | null;
       readonly location: DataLocation;
-      readonly safeguard: StoreSafeguard;
+      readonly safeguard: "adequacy" | StoreSafeguard;
       readonly article: string;
       readonly regime: LegalRegime;
       readonly partialAdequacy: PartialAdequacy | null;
     }>();
     // A recipient's transfer says the same of the country it goes to, with any safeguard.
     expectTypeOf<RecipientTransfer>().toEqualTypeOf<{
-      readonly safeguard: TransferSafeguard;
+      readonly safeguard: "adequacy" | TransferSafeguard;
       readonly article: string;
       readonly regime: LegalRegime;
       readonly partialAdequacy: PartialAdequacy | null;

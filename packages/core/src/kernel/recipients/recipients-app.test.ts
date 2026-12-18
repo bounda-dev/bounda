@@ -80,6 +80,9 @@ interface CustomerRow {
 
 const START = new Date("2026-03-01T00:00:00.000Z");
 
+// The decision as a transfer resting on it is told of.
+const { safeguard: _, ...US_DECISION } = PARTIAL_ADEQUACY.US;
+
 // What a port sends and who receives it through its one implementation, as `registryWith` splits it.
 type Declared = RecipientDeclaration & SendsPersonalData<string>;
 
@@ -2385,8 +2388,7 @@ describe("recipients of personal data", () => {
     const later = new Date("2026-03-02T00:00:00.000Z");
     const adequate = {
       ...scc,
-      safeguard: "adequacy",
-      adequacyScope: "data-privacy-framework",
+      safeguard: "data-privacy-framework",
     } as const;
     const second = await start({
       told,
@@ -2424,10 +2426,10 @@ describe("recipients of personal data", () => {
       {
         ...identity,
         transfer: {
-          safeguard: "adequacy",
+          safeguard: "data-privacy-framework",
           article: "45",
           regime: "US",
-          partialAdequacy: PARTIAL_ADEQUACY.US,
+          partialAdequacy: US_DECISION,
         },
         status: "disclosed",
         categories: [
@@ -2463,7 +2465,7 @@ describe("recipients of personal data", () => {
         categories,
       })),
     ).toEqual(
-      ["adequacy", "standard-contractual-clauses"].map((safeguard) => ({
+      ["data-privacy-framework", "standard-contractual-clauses"].map((safeguard) => ({
         safeguard,
         status: "disclosed",
         // The invoices the legal obligation keeps are still listed with it.
@@ -2768,8 +2770,7 @@ describe("recipients and the forget ledger", () => {
     const scc = { ...BREVO, country: "US", safeguard: "standard-contractual-clauses" } as const;
     const adequate = {
       ...scc,
-      safeguard: "adequacy",
-      adequacyScope: "data-privacy-framework",
+      safeguard: "data-privacy-framework",
     } as const;
     const startOn = async (storage: Adapter, crm: Declared, now: Date): Promise<BoundaApp> => {
       const app = await createApp({
@@ -2824,8 +2825,8 @@ describe("recipients and the forget ledger", () => {
     ).toEqual([
       [START.toISOString(), "standard-contractual-clauses", "contact"],
       [START.toISOString(), "standard-contractual-clauses", "invoices"],
-      [later.toISOString(), "adequacy", "contact"],
-      [later.toISOString(), "adequacy", "invoices"],
+      [later.toISOString(), "data-privacy-framework", "contact"],
+      [later.toISOString(), "data-privacy-framework", "invoices"],
     ]);
     expect(new Set(entries.map(({ eventId }) => eventId)).size).toBe(4);
     // A copy that kept the first transfer and lost the later one.
@@ -2851,8 +2852,37 @@ describe("recipients and the forget ledger", () => {
         ]),
     ).toEqual([
       ["disclosed", "standard-contractual-clauses", START.toISOString()],
-      ["disclosed", "adequacy", later.toISOString()],
+      ["disclosed", "data-privacy-framework", later.toISOString()],
     ]);
+  });
+
+  it("starts on a ledger that keeps a transfer on adequacy with its scope, as a declaration wrote it before, and lists it so", async () => {
+    const ledgerAdapter = memory();
+    const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+    const adequacy = { safeguard: "adequacy", article: "45", regime: "US" } as const;
+    const scoped = { scope: "data-privacy-framework", ...US_DECISION };
+    await ledger.append([
+      {
+        personId: "c-9",
+        categories: null,
+        eventId: "disclosed-before",
+        forgottenAt: new Date(START.getTime() - FORGET_LEDGER_GRACE_MS - 60_000).toISOString(),
+        reason: "requested",
+        disclosure: {
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          recipient: "Mailchimp",
+          kind: "processor",
+          country: "US",
+          transfer: { ...adequacy, partialAdequacy: scoped },
+          category: "contact",
+        },
+      },
+    ]);
+    const app = await startWithLedger(memory(), ledgerAdapter, []);
+    expect(
+      (await app.recipientsOf("c-9")).map(({ status, transfer }) => [status, transfer]),
+    ).toMatchObject([["disclosed", { ...adequacy, partialAdequacy: US_DECISION }]]);
   });
 
   it("presumes nothing after a restore when the ledger keeps every disclosure", async () => {
@@ -3260,89 +3290,88 @@ describe("recipient declarations", () => {
     );
   });
 
-  it("asks a transfer out of the EEA for its safeguard, and refuses one within it", async () => {
-    const { safeguard: _, ...unsafe } = MAILCHIMP_RECIPIENT as Readonly<Record<string, unknown>>;
-    await failing(
-      through(unsafe),
-      'Port customer.mailer, implementation "mailchimp": recipient.country US is outside the European Economic Area, so recipient.safeguard names what the transfer rests on: one of "adequacy", "standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"',
-    );
-    await failing(
-      through({ ...BREVO_RECIPIENT, safeguard: "adequacy" }),
-      'Port customer.mailer, implementation "mailchimp": recipient.country FR is in the European Economic Area, so it takes no safeguard',
-    );
-    await failing(
-      through({ ...BREVO_RECIPIENT, country: "RE", safeguard: "standard-contractual-clauses" }),
-      'Port customer.mailer, implementation "mailchimp": recipient.country RE is in the European Economic Area, so it takes no safeguard',
-    );
-  });
+  const OTHERS =
+    '"standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"';
 
-  it("refuses adequacy for a country the European Commission has adopted no decision for", async () => {
+  it("refuses a safeguard in the EEA, and in a country an adequacy decision covers whole", async () => {
     await failing(
-      through({ ...MAILCHIMP_RECIPIENT, country: "IN", safeguard: "adequacy" }),
-      'Port customer.mailer, implementation "mailchimp": recipient.country IN has no adequacy decision of the European Commission, so the transfer rests on another safeguard: one of "standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"',
-    );
-  });
-
-  it("holds adequacy in a country of a partial decision to the decision's adequacyScope", async () => {
-    const OTHERS =
-      '"standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"';
-    const US =
-      'Port customer.mailer, implementation "mailchimp": recipient.country US has an adequacy decision, Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone';
-    const USE =
-      ': once you verified the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, declare adequacyScope: "data-privacy-framework" beside the safeguard, or rest the transfer on another safeguard: one of';
-    await failing(
-      through({ ...MAILCHIMP_RECIPIENT, safeguard: "adequacy" }),
-      `${US}${USE} ${OTHERS}`,
+      through({ ...BREVO_RECIPIENT, safeguard: "standard-contractual-clauses" }),
+      'Port customer.mailer, implementation "mailchimp": recipient.country FR is in the European Economic Area, so it takes no safeguard: remove it',
     );
     await failing(
-      through({ ...MAILCHIMP_RECIPIENT, safeguard: "adequacy", adequacyScope: "pipeda" }),
-      `${US}, and recipient.adequacyScope "pipeda" is not its scope${USE} ${OTHERS}`,
+      through({ ...BREVO_RECIPIENT, country: "RE", safeguard: "adequacy" }),
+      'Port customer.mailer, implementation "mailchimp": recipient.country RE is in the European Economic Area, so it takes no safeguard: remove it',
     );
-    await failing(
-      through({ ...MAILCHIMP_RECIPIENT, country: "CA", safeguard: "adequacy" }),
-      `Port customer.mailer, implementation "mailchimp": recipient.country CA has an adequacy decision, Commission Decision 2002/2/EC, for recipients subject to the Personal Information Protection and Electronic Documents Act (PIPEDA) alone: once you verified the recipient is subject to PIPEDA for the data, as a private-sector organisation is for personal information it collects, uses or discloses in the course of commercial activities, declare adequacyScope: "pipeda" beside the safeguard, or rest the transfer on another safeguard: one of ${OTHERS}`,
-    );
-    await failing(
-      through({ ...MAILCHIMP_RECIPIENT, adequacyScope: "data-privacy-framework" }),
-      'Port customer.mailer, implementation "mailchimp": recipient.adequacyScope "data-privacy-framework" names part of a partial adequacy decision, so it goes beside safeguard: "adequacy" alone: remove it',
-    );
-    await failing(
-      through({ ...BREVO_RECIPIENT, adequacyScope: "data-privacy-framework" }),
-      'Port customer.mailer, implementation "mailchimp": recipient.adequacyScope "data-privacy-framework" names part of a partial adequacy decision, so it goes beside safeguard: "adequacy" alone: remove it',
-    );
-    await failing(
-      through({
-        ...MAILCHIMP_RECIPIENT,
-        country: "CH",
-        safeguard: "adequacy",
-        adequacyScope: "pipeda",
-      }),
-      'Port customer.mailer, implementation "mailchimp": recipient.adequacyScope "pipeda" names part of a partial adequacy decision, and the decision for CH covers every recipient there: remove it',
-    );
-    for (const [country, scope] of [
-      ["US", "data-privacy-framework"],
-      ["CA", "pipeda"],
-    ] as const) {
-      const registry = registryOf(
-        through({
-          ...MAILCHIMP_RECIPIENT,
-          country,
-          safeguard: "adequacy",
-          adequacyScope: scope,
-        }),
+    for (const safeguard of ["adequacy", "standard-contractual-clauses"]) {
+      await failing(
+        through({ ...MAILCHIMP_RECIPIENT, country: "CH", safeguard }),
+        'Port customer.mailer, implementation "mailchimp": an adequacy decision of the European Commission covers recipient.country CH whole, so it takes no safeguard: remove it',
       );
+    }
+  });
+
+  it("asks a transfer no adequacy decision covers for a safeguard of articles 46 to 49", async () => {
+    const { safeguard: _, ...unsafe } = MAILCHIMP_RECIPIENT as Readonly<Record<string, unknown>>;
+    const IN =
+      'Port customer.mailer, implementation "mailchimp": recipient.country IN is outside the European Economic Area and no adequacy decision of the European Commission covers it';
+    await failing(
+      through({ ...unsafe, country: "IN" }),
+      `${IN}: declare the safeguard the transfer rests on, one of ${OTHERS}`,
+    );
+    for (const safeguard of ["adequacy", "data-privacy-framework"]) {
+      await failing(
+        through({ ...MAILCHIMP_RECIPIENT, country: "IN", safeguard }),
+        `${IN}, and recipient.safeguard is "${safeguard}": declare the safeguard the transfer rests on, one of ${OTHERS}`,
+      );
+    }
+  });
+
+  it("asks a transfer to a country of a partial decision for the decision's safeguard, or another", async () => {
+    const { safeguard: _, ...unsafe } = MAILCHIMP_RECIPIENT as Readonly<Record<string, unknown>>;
+    for (const [country, { safeguard, decision, covers, condition }] of Object.entries(
+      PARTIAL_ADEQUACY,
+    )) {
+      const has = `Port customer.mailer, implementation "mailchimp": recipient.country ${country} has an adequacy decision, ${decision}, for ${covers} alone`;
+      const declare = `: once you verified the recipient is ${condition}, declare safeguard: "${safeguard}", or the one the transfer rests on otherwise: one of ${OTHERS}`;
+      await failing(through({ ...unsafe, country }), `${has}${declare}`);
+      const another = country === "CA" ? "data-privacy-framework" : "pipeda";
+      for (const written of ["adequacy", another]) {
+        await failing(
+          through({ ...unsafe, country, safeguard: written }),
+          `${has}, and recipient.safeguard is "${written}"${declare}`,
+        );
+      }
+    }
+  });
+
+  it("starts with every safeguard its country takes, and tells what the transfer rests on", async () => {
+    const { safeguard: _, ...unsafe } = MAILCHIMP_RECIPIENT as Readonly<Record<string, unknown>>;
+    const transferOf = async (recipient: unknown) => {
       const { app } = await createTestApp({
-        registry,
+        registry: registryOf(through(recipient)),
         ports: { customer: { mailer: "mailchimp" } } as never,
       });
       const statuses = (await app.status()).recipients as readonly RecipientStatus[];
-      expect(
-        statuses.find(({ port }) => port === "customer.mailer")?.declared?.recipient?.transfer,
-      ).toEqual({
-        safeguard: "adequacy",
+      return statuses.find(({ port }) => port === "customer.mailer")?.declared?.recipient?.transfer;
+    };
+    expect(await transferOf({ ...unsafe, country: "CH" })).toEqual({
+      safeguard: "adequacy",
+      article: "45",
+      regime: "CH",
+      partialAdequacy: null,
+    });
+    for (const [country, { safeguard, ...told }] of Object.entries(PARTIAL_ADEQUACY)) {
+      expect(await transferOf({ ...unsafe, country, safeguard })).toEqual({
+        safeguard,
         article: "45",
         regime: country,
-        partialAdequacy: PARTIAL_ADEQUACY[country],
+        partialAdequacy: told,
+      });
+      expect(await transferOf({ ...unsafe, country, safeguard: "derogation" })).toEqual({
+        safeguard: "derogation",
+        article: "49",
+        regime: country,
+        partialAdequacy: null,
       });
     }
   });

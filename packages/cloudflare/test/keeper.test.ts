@@ -201,23 +201,14 @@ describe("a keeper store in another jurisdiction than storage's", () => {
       storage: eu,
       binding: "EU_KEEPER",
       jurisdiction: "us",
-      safeguard: "adequacy",
-      adequacyScope: "data-privacy-framework",
+      safeguard: "data-privacy-framework",
     });
-    expect([keys.location, keys.safeguard, keys.adequacyScope]).toEqual([
-      "us",
-      "adequacy",
-      "data-privacy-framework",
-    ]);
+    expect([keys.location, keys.safeguard]).toEqual(["us", "data-privacy-framework"]);
     const ledger = durableObjectForgetLedger({ storage, jurisdiction: "eu" });
     expect(ledger.location).toBe("eu");
     expect(ledger).not.toHaveProperty("safeguard");
     expect(durableObjectTenantKeys({ storage })).not.toHaveProperty("location");
     expect(durableObjectTenantKeys({ storage })).not.toHaveProperty("safeguard");
-    expect(durableObjectTenantKeys({ storage })).not.toHaveProperty("adequacyScope");
-    expect(
-      durableObjectTenantKeys({ storage, jurisdiction: "us", safeguard: "certification" }),
-    ).not.toHaveProperty("adequacyScope");
     const tenant = `${fresh()}abroad`;
     const store = await keys.create({ env });
     expect(await store.put(tenant, record("s-1"), null)).toBe(true);
@@ -228,8 +219,7 @@ describe("a keeper store in another jurisdiction than storage's", () => {
     const split = durableObjectTenantKeys({
       storage: eu,
       jurisdiction: "us",
-      safeguard: "adequacy",
-      adequacyScope: "data-privacy-framework",
+      safeguard: "data-privacy-framework",
     });
     expect(
       keeperJurisdictions(
@@ -284,15 +274,11 @@ describe("a keeper store in another jurisdiction than storage's", () => {
         `durableObjectTenantKeys() names a Durable Object jurisdiction, one of "eu", "us", "fedramp", "fedramp-high", not ${JSON.stringify(jurisdiction)}`,
       );
     }
-    for (const declared of [
-      { safeguard: "adequacy" },
-      { adequacyScope: "data-privacy-framework" },
-      { safeguard: "adequacy", adequacyScope: "data-privacy-framework" },
-    ]) {
-      expect(() => durableObjectForgetLedger({ storage: eu, ...declared } as never)).toThrow(
-        "durableObjectForgetLedger() declares a safeguard and no jurisdiction: a safeguard allows keeping the keepers in another jurisdiction than storage's, so name it beside the safeguard",
-      );
-    }
+    expect(() =>
+      durableObjectForgetLedger({ storage: eu, safeguard: "certification" } as never),
+    ).toThrow(
+      "durableObjectForgetLedger() declares a safeguard and no jurisdiction: a safeguard allows keeping the keepers in another jurisdiction than storage's, so name it beside the safeguard",
+    );
   });
 
   it("answers each store's calls only in that store's jurisdiction", async () => {
@@ -1206,7 +1192,7 @@ describe("cloudflare() with a jurisdiction", () => {
         },
       }),
     ).toBe(
-      'runtime.personalData.tenantKeys declares no location, and storage keeps the app\'s in "eu": every store is kept where the storage is, or elsewhere under a safeguard, so use durableObjectTenantKeys({ storage }), which keeps it in jurisdiction "eu", or, as Workers KV holds what it keeps to no jurisdiction, declare location: "global" with the safeguard that allows that',
+      'runtime.personalData.tenantKeys declares no location, and storage keeps the app\'s in "eu": every store says where it is kept, so use durableObjectTenantKeys({ storage }), which keeps it in jurisdiction "eu", or, as Workers KV holds what it keeps to no jurisdiction, declare location: "global" with the safeguard that allows that',
     );
     expect(
       refusal({
@@ -1221,7 +1207,7 @@ describe("cloudflare() with a jurisdiction", () => {
         },
       }),
     ).toBe(
-      'runtime.personalData.tenantKeys keeps its data in "fedramp", in the country US, and storage keeps the app\'s in "eu", in the European Economic Area: keeping it there is a transfer, which a safeguard must allow, so declare its safeguard beside its location, one of "adequacy" (article 45), "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f)), or keep it where the storage is and use durableObjectTenantKeys({ storage }), which keeps it in the same jurisdiction, durableObjectTenantKeys({ storage, jurisdiction, safeguard }) to keep it in another under a safeguard, or a store of your own that names where it keeps it, through defineTenantKeyStore(create, { location: "eu" })',
+      'runtime.personalData.tenantKeys keeps its data in "fedramp" without a safeguard, storage keeps the app\'s in "eu", in the European Economic Area, and the adequacy decision for data kept in the country US, Commission Implementing Decision (EU) 2023/1795, is for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: once you verified the provider keeping it is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, none of it journalistic material, declare safeguard: "data-privacy-framework" beside its location, or declare one of "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f)), or keep it where the storage is and use durableObjectTenantKeys({ storage }), which keeps it in the same jurisdiction, durableObjectTenantKeys({ storage, jurisdiction, safeguard }) to keep it in another, with the safeguard that one takes, or a store of your own that names where it keeps it, through defineTenantKeyStore(create, { location: "eu" })',
     );
   });
 
@@ -1283,7 +1269,7 @@ describe("cloudflare() with a jurisdiction", () => {
         },
       }),
     ).toBe(
-      'runtime.personalData.tenantKeys keeps its data in "us", in the country US, and storage keeps the app\'s in "eu", in the European Economic Area: keeping it there is a transfer, which a safeguard must allow, so declare its safeguard beside its location, one of "adequacy" (article 45), "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f)), or keep it where the storage is and use durableObjectTenantKeys({ storage }), which keeps it in the same jurisdiction, durableObjectTenantKeys({ storage, jurisdiction, safeguard }) to keep it in another under a safeguard, or a store of your own that names where it keeps it, through defineTenantKeyStore(create, { location: "eu" })',
+      'runtime.personalData.tenantKeys keeps its data in "us" without a safeguard, storage keeps the app\'s in "eu", in the European Economic Area, and the adequacy decision for data kept in the country US, Commission Implementing Decision (EU) 2023/1795, is for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: once you verified the provider keeping it is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, none of it journalistic material, declare safeguard: "data-privacy-framework" beside its location, or declare one of "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f)), or keep it where the storage is and use durableObjectTenantKeys({ storage }), which keeps it in the same jurisdiction, durableObjectTenantKeys({ storage, jurisdiction, safeguard }) to keep it in another, with the safeguard that one takes, or a store of your own that names where it keeps it, through defineTenantKeyStore(create, { location: "eu" })',
     );
     expect(() =>
       personalDataInventory({
@@ -1296,8 +1282,8 @@ describe("cloudflare() with a jurisdiction", () => {
               tenantKeys: durableObjectTenantKeys({
                 storage: eu,
                 jurisdiction: "eu",
-                safeguard: "adequacy",
-              }),
+                safeguard: "certification",
+              } as never),
             },
           },
         },
@@ -1323,7 +1309,7 @@ describe("cloudflare() with a jurisdiction", () => {
         },
       }),
     ).toBe(
-      'runtime.personalData.forgetLedger.store declares no location, and storage keeps the app\'s in "eu": every store is kept where the storage is, or elsewhere under a safeguard, so use durableObjectForgetLedger({ storage }), which keeps it in the same jurisdiction, durableObjectForgetLedger({ storage, jurisdiction, safeguard }) to keep it in another under a safeguard, or a store of your own that names where it keeps it, through defineForgetLedger(create, { location: "eu" })',
+      'runtime.personalData.forgetLedger.store declares no location, and storage keeps the app\'s in "eu": every store says where it is kept, so use durableObjectForgetLedger({ storage }), which keeps it in the same jurisdiction, durableObjectForgetLedger({ storage, jurisdiction, safeguard }) to keep it in another, with the safeguard that one takes, or a store of your own that names where it keeps it, through defineForgetLedger(create, { location: "eu" })',
     );
   });
 
@@ -1357,7 +1343,7 @@ describe("cloudflare() with a jurisdiction", () => {
               () => {
                 throw new Error("never opened");
               },
-              { safeguard: "adequacy" } as never,
+              { safeguard: "certification" } as never,
             ),
           },
         },
@@ -1387,8 +1373,8 @@ describe("cloudflare() with a jurisdiction", () => {
         }),
       ).toBe(
         safeguard === "derogation"
-          ? `runtime.personalData.forgetLedger.store rests keeping its data abroad on a derogation, which article 49 allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of "adequacy" (article 45), "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))`
-          : `runtime.personalData.forgetLedger.store declares the safeguard "${safeguard}", which is none of "adequacy" (article 45), "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))`,
+          ? `runtime.personalData.forgetLedger.store rests keeping its data abroad on a derogation, which article 49 allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of "data-privacy-framework" (article 45), "pipeda" (article 45), "appi" (article 45), "pipa" (article 45), "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))`
+          : `runtime.personalData.forgetLedger.store declares the safeguard "${safeguard}", which is none of "data-privacy-framework" (article 45), "pipeda" (article 45), "appi" (article 45), "pipa" (article 45), "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))`,
       );
     }
   });
@@ -1434,20 +1420,19 @@ describe("cloudflare() with a jurisdiction", () => {
               store: durableObjectForgetLedger({
                 storage: us,
                 jurisdiction: "fedramp",
-                safeguard: "adequacy",
-                adequacyScope: "data-privacy-framework",
+                safeguard: "data-privacy-framework",
               }),
             },
           },
         },
       }),
     ).toBe(
-      'runtime.personalData.forgetLedger.store keeps its data in "fedramp" under a safeguard, and storage keeps the app\'s in "us", both in the country US, so keeping it there is no transfer: remove its safeguard and its adequacyScope',
+      'runtime.personalData.forgetLedger.store keeps its data in "fedramp" under a safeguard, and storage keeps the app\'s in "us", both in the country US, so keeping it there is no transfer: remove its safeguard',
     );
   });
 
-  it("holds a keeper in the United States on adequacy to the Data Privacy Framework's adequacyScope", () => {
-    const keptIn = (jurisdiction: string, placement: object) =>
+  it("holds a keeper in the United States to the safeguard that names its decision, or another of articles 46 and 47", () => {
+    const keptIn = (jurisdiction: string, safeguard: string) =>
       refusal({
         storage: eu,
         runtime: {
@@ -1456,27 +1441,39 @@ describe("cloudflare() with a jurisdiction", () => {
             tenantKeys: durableObjectTenantKeys({
               storage: eu,
               jurisdiction,
-              ...placement,
+              safeguard,
             } as never),
           },
         },
       });
     for (const jurisdiction of ["us", "fedramp", "fedramp-high"]) {
-      expect(keptIn(jurisdiction, { safeguard: "adequacy" })).toBe(
-        `runtime.personalData.tenantKeys keeps its data in "${jurisdiction}" under the safeguard "adequacy", and the adequacy decision for data kept in the country US, Commission Implementing Decision (EU) 2023/1795, is for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: once you verified the provider keeping it is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, declare adequacyScope: "data-privacy-framework" beside the safeguard, or declare one of "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))`,
+      expect(keptIn(jurisdiction, "data-privacy-framework")).toBe("resolved");
+      expect(keptIn(jurisdiction, "adequacy")).toBe(
+        'runtime.personalData.tenantKeys declares the safeguard "adequacy", which its location says: remove it where an adequacy decision covers the whole country, and where one covers some recipients alone, declare the safeguard that names it, one of "data-privacy-framework" (article 45), "pipeda" (article 45), "appi" (article 45), "pipa" (article 45)',
       );
-      expect(
-        keptIn(jurisdiction, {
-          safeguard: "adequacy",
-          adequacyScope: "data-privacy-framework",
-        }),
-      ).toBe("resolved");
+      expect(keptIn(jurisdiction, "pipeda")).toContain(
+        `runtime.personalData.tenantKeys keeps its data in "${jurisdiction}" under the safeguard "pipeda", which names the adequacy decision of another country, storage keeps the app's in "eu", in the European Economic Area, and the adequacy decision for data kept in the country US, Commission Implementing Decision (EU) 2023/1795,`,
+      );
     }
+  });
+
+  it("takes keepers in the European Union beside objects in the United States without a safeguard, which is no transfer out of it", () => {
+    const us = cloudflare({ jurisdiction: "us" });
+    const config: Config = {
+      storage: us,
+      runtime: {
+        personalData: {
+          keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", location: "us" }),
+          tenantKeys: durableObjectTenantKeys({ storage: us, jurisdiction: "eu" }),
+        },
+      },
+    };
+    expect(refusal(config)).toBe("resolved");
     expect(
-      keptIn("us", { safeguard: "certification", adequacyScope: "data-privacy-framework" }),
-    ).toBe(
-      'runtime.personalData.tenantKeys declares the adequacyScope "data-privacy-framework" without the safeguard "adequacy": an adequacyScope says which part of a partial adequacy decision allows keeping the data, so declare it beside safeguard: "adequacy", or remove it',
-    );
+      personalDataInventory({ registry: quietRegistry, config }).records.find(
+        ({ name }) => name === "tenant-keys",
+      ),
+    ).toMatchObject({ location: "eu", transfer: null });
   });
 
   it("refuses Workers KV that declares a location without the safeguard of keeping it there", () => {
@@ -1490,14 +1487,6 @@ describe("cloudflare() with a jurisdiction", () => {
         'runtime.personalData.tenantKeys is kept in Workers KV, which keeps and caches what it holds anywhere in the world, in no jurisdiction: declare location: "global" together with the safeguard that allows that, both or neither',
       );
     }
-    for (const declared of [
-      { adequacyScope: "data-privacy-framework" },
-      { location: "global", safeguard: "adequacy", adequacyScope: "data-privacy-framework" },
-    ]) {
-      expect(() => kvTenantKeys({ binding: "TENANT_KEYS", ...declared } as never)).toThrow(
-        "runtime.personalData.tenantKeys is kept in Workers KV, which keeps and caches what it holds anywhere in the world, where no adequacy decision covers it: it takes no adequacyScope",
-      );
-    }
     // Workers KV keeps what it holds anywhere, which no adequacy decision covers.
     expect(
       refusal({
@@ -1508,13 +1497,13 @@ describe("cloudflare() with a jurisdiction", () => {
             tenantKeys: kvTenantKeys({
               binding: "TENANT_KEYS",
               location: "global",
-              safeguard: "adequacy" as never,
+              safeguard: "data-privacy-framework" as never,
             }),
           },
         },
       }),
     ).toBe(
-      'runtime.personalData.tenantKeys keeps its data in "global" under the safeguard "adequacy", and no adequacy decision of the European Commission covers data kept anywhere in the world: declare one of "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))',
+      'runtime.personalData.tenantKeys keeps its data in "global" under the safeguard "data-privacy-framework", which names the adequacy decision of another country, storage keeps the app\'s in "eu", in the European Economic Area, and no adequacy decision of the European Commission covers data kept anywhere in the world: declare its safeguard beside its location, one of "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f)), or keep it where the storage is and use durableObjectTenantKeys({ storage }), which keeps it in jurisdiction "eu", or, as Workers KV holds what it keeps to no jurisdiction, declare location: "global" with the safeguard that allows that',
     );
   });
 
@@ -1535,7 +1524,7 @@ describe("cloudflare() with a jurisdiction", () => {
         },
       });
     expect(() => inventoryOf(memory())).toThrow(
-      'readModels.search declares no location, and storage keeps the app\'s in "eu": every store is kept where the storage is, or elsewhere under a safeguard, so give its memory() location: "eu"',
+      'readModels.search declares no location, and storage keeps the app\'s in "eu": every store says where it is kept, so give its memory() location: "eu"',
     );
     expect(() => inventoryOf(memory({ location: "us" }))).toThrow(ConfigurationError);
     expect(inventoryOf(memory({ location: "eu" })).records).toContainEqual({
