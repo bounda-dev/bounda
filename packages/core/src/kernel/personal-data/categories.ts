@@ -482,6 +482,9 @@ export interface CategoryTestFunction {
   (category: PersonalCategory): boolean;
 }
 
+export const isDefaultCategory: CategoryTestFunction = (category) =>
+  category.name === DEFAULT_PERSONAL_CATEGORY;
+
 // Research or statistics on any basis but `public-task`: article 21(6) spares only a task carried
 // out for reasons of public interest.
 export const researched: CategoryTestFunction = (category) =>
@@ -498,9 +501,9 @@ export const objectable: CategoryTestFunction = (category) =>
 // Whether an objection under article 21(1) reaches the category and is weighed for it, which is
 // what restricting it while the objection is weighed asks (article 18(1)(d)): on `public-task` or
 // `legitimate-interests`, but not for direct marketing, which nothing weighs. The default category
-// declares no basis to tell by, so it may be held.
+// may be held whatever it declares.
 export const pendsObjection: CategoryTestFunction = (category) =>
-  category.basis === null ||
+  isDefaultCategory(category) ||
   ((category.basis === "public-task" || category.basis === "legitimate-interests") &&
     !category.processedFor.includes("direct-marketing"));
 
