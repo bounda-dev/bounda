@@ -478,12 +478,12 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
   };
 };
 
-export const isDefaultCategory: CategoryTestFunction = (category) =>
-  category.name === DEFAULT_PERSONAL_CATEGORY;
-
 export interface CategoryTestFunction {
   (category: PersonalCategory): boolean;
 }
+
+export const isDefaultCategory: CategoryTestFunction = (category) =>
+  category.name === DEFAULT_PERSONAL_CATEGORY;
 
 // Research or statistics on any basis but `public-task`: article 21(6) spares only a task carried
 // out for reasons of public interest.
