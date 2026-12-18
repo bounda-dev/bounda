@@ -1,4 +1,5 @@
 import type { Storage } from "../../adapter/adapter.ts";
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import type { DeadLetterErrorType } from "../../adapter/storage/dead-letter-store.ts";
 import {
   type DeclaredRecipient,
@@ -56,7 +57,12 @@ import {
   touchedBy,
   within,
 } from "./addressing.ts";
-import { currentAddress, type RecipientRuntime, type RecipientsRuntime } from "./build.ts";
+import {
+  type CurrentAddressFunction,
+  currentAddress,
+  type RecipientRuntime,
+  type RecipientsRuntime,
+} from "./build.ts";
 
 export const RECIPIENTS_SUBSCRIBER: "recipients" = "recipients";
 
@@ -200,15 +206,25 @@ const presumptionOf = async (
 // How many persons a page of `onTenantForgotten`'s `persons` reads at once.
 const PERSONS_PAGE = 500;
 
-// The persons the store recorded as disclosed to the recipient, page by page, in order.
+// The persons the store recorded as disclosed to the recipient, page by page, in order: under its
+// address now and any it had, since no start moves what a forgotten tenant's database holds.
 const disclosedTo = (
-  storage: Pick<AppStorage, "recipients">,
+  { recipients: store }: Pick<AppStorage, "recipients">,
   recipient: RecipientAddress,
+  addressOf: CurrentAddressFunction,
 ): (() => AsyncIterable<string>) =>
   async function* persons() {
+    const key = recipientKey(recipient);
+    const held = (await store.summary()).filter((each) => recipientKey(addressOf(each)) === key);
     let after: string | null = null;
     for (;;) {
-      const page = await storage.recipients.personsOf({ ...recipient, after, limit: PERSONS_PAGE });
+      const pages: (readonly string[])[] = await Promise.all(
+        held.map(({ port, implementation }) =>
+          store.personsOf({ port, implementation, after, limit: PERSONS_PAGE }),
+        ),
+      );
+      // Past the limit a person of one address may still precede the next page of another.
+      const page = [...new Set(pages.flat())].sort(codePointOrder).slice(0, PERSONS_PAGE);
       yield* page;
       if (page.length < PERSONS_PAGE) return;
       after = page.at(-1) ?? null;
@@ -317,7 +333,9 @@ export const createRecipientNotices: CreateRecipientNoticesFunction = ({
                   ...(event.type === PERSONAL_DATA_FORGOTTEN_EVENT
                     ? { retained: told.retained }
                     : {}),
-                  ...(tenantWide ? { persons: disclosedTo(storage, current) } : {}),
+                  ...(tenantWide
+                    ? { persons: disclosedTo(storage, current, currentAddress(recipients)) }
+                    : {}),
                   presumed: told.presumed,
                   idempotencyKey,
                   signal,

@@ -296,6 +296,31 @@ describe("the recipient of an implementation the app does not send through any m
     await after.app.stop();
   });
 
+  it("is told each person disclosed under the file's former name once the tenant is forgotten before a start under the new one", async () => {
+    const { world, adapter } = await sentThroughMailchimp();
+    const before = await start({ world, adapter, mailer: "mailchimp" });
+    await before.app.forgetTenant("default", { despiteLegalObligations: true });
+    await before.app.stop();
+    expect(world.told).toEqual([]);
+    const renamed = await start({
+      world,
+      adapter,
+      mailer: "brevo",
+      implementations: ["brevo", "mailchimp-eu"],
+    });
+    await renamed.app.runUntilIdle();
+    expect(world.told).toEqual([
+      {
+        type: "TenantForgotten",
+        person: "default",
+        through: "mailchimp-eu",
+        presumed: false,
+        persons: ["c-1", "c-2"],
+      },
+    ]);
+    await renamed.app.stop();
+  });
+
   it("is told again, as a handler that fails is, while the implementation cannot be built", async () => {
     const { world, adapter } = await sentThroughMailchimp();
     const clock = createFixedClock(START);
