@@ -23,6 +23,7 @@ const forgetting: ForgetLedgerEntry = {
 
 const DISCLOSURE: LedgerDisclosure = {
   port: "customer.mailer",
+  implementation: "acme-mail",
   recipient: "Acme Mail",
   kind: "processor",
   country: "DE",

@@ -219,6 +219,7 @@ const disclosed = (eventId: string, port: string): ForgetLedgerEntry => ({
   ...entry("c-1", eventId),
   disclosure: {
     port,
+    implementation: "crm",
     recipient: "CRM",
     kind: "processor",
     country: "DE",

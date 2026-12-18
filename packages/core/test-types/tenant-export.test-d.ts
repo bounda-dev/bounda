@@ -65,10 +65,10 @@ describe("the tenant export", () => {
 
   it("names its format and version as literals a reader checks", () => {
     expectTypeOf(TENANT_EXPORT_FORMAT).toEqualTypeOf<"bounda.tenant-export">();
-    expectTypeOf(TENANT_EXPORT_VERSION).toEqualTypeOf<11>();
+    expectTypeOf(TENANT_EXPORT_VERSION).toEqualTypeOf<12>();
     expectTypeOf<TenantExportHeader>().toEqualTypeOf<{
       readonly format: "bounda.tenant-export";
-      readonly version: 11;
+      readonly version: 12;
       readonly tenant: string;
       readonly exportId: string;
       readonly exportedAt: string;
@@ -163,6 +163,7 @@ describe("the tenant export", () => {
     // A forgotten person's recipient says how many and of what, never whom or when.
     expectTypeOf<TenantExportForgottenRecipient>().toEqualTypeOf<{
       readonly port: string;
+      readonly implementation: string;
       readonly name: string;
       readonly kind: PersonRecipient["kind"];
       readonly country: PersonRecipient["country"];

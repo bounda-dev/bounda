@@ -31,7 +31,7 @@ export const TENANT_EXPORT_FORMAT: "bounda.tenant-export" = "bounda.tenant-expor
  * The version of the format a tenant export is written in. A version that changes what a part
  * holds, or adds a kind of part, is a new one.
  */
-export const TENANT_EXPORT_VERSION: 11 = 11;
+export const TENANT_EXPORT_VERSION: 12 = 12;
 
 /**
  * A category of the app as `bounda.personal-data.ts` declares it, as `ExportedCategory` tells a
@@ -126,10 +126,11 @@ export interface TenantExportedPerson {
 
 /**
  * A recipient of the tenant's data, as the `person` parts list it, summed over every person: one
- * per port, identity it had then (its name, kind, country and the transfer it rested on) and
+ * per port, implementation, identity it had then (its name, kind, country and the transfer it rested on) and
  * status, with every category concerned, the earliest and the latest disclosure, and how many
- * persons it is listed so for. A recipient the app declares that no person is listed for, under
- * its identity now, comes as `declared`, with every category its declaration names, for none.
+ * persons it is listed so for. The recipient of an implementation the app chooses that no person is
+ * listed for, under its identity now, comes as `declared`, with every category its port sends, for
+ * none.
  */
 export interface TenantExportRecipient extends PersonRecipient {
   /**
@@ -143,7 +144,7 @@ export interface TenantExportRecipient extends PersonRecipient {
  * the identity it had then and one status, `disclosed` or `presumed`: how many persons forgettings
  * took off it, and for which categories. A count, never whom, and no time: the earliest or latest
  * disclosure of a forgotten person is that person's own, which the forgetting erased. One the app
- * no longer declares under that port comes with `declared` `false`.
+ * no longer has that port or implementation for comes with `declared` `false`.
  */
 export interface TenantExportForgottenRecipient
   extends Omit<PersonRecipient, "status" | "categories" | "firstDisclosedAt" | "lastDisclosedAt"> {

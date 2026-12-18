@@ -105,16 +105,20 @@ describe("createPorts", () => {
     expect(first.byAggregate.order?.mailer).not.toBe(second.byAggregate.order?.mailer);
   });
 
-  it("only builds the implementation the configuration chose", async () => {
+  it("only builds the implementation the configuration chose, and names it", async () => {
     const chosen = vi.fn(() => "smtp");
     const other = vi.fn(() => "memory");
-    const { byAggregate } = await build(
+    const { byAggregate, chosen: names } = await build(
       registryOf({
-        order: aggregate({ mailer: { smtp: { create: chosen }, memory: { create: other } } }),
+        order: aggregate({
+          mailer: { smtp: { create: chosen }, memory: { create: other } },
+          clock: { system: { default: () => 0 } },
+        }),
       }),
       { order: { mailer: "smtp" } },
     );
     expect(byAggregate.order?.mailer).toBe("smtp");
+    expect(names).toEqual({ "order.clock": "system", "order.mailer": "smtp" });
     expect(other).not.toHaveBeenCalled();
   });
 

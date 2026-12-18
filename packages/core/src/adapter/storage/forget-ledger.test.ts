@@ -48,6 +48,7 @@ describe("forgottenReasonOf", () => {
 describe("ledgerDisclosureOf", () => {
   const identity = {
     port: "customer.mailer",
+    implementation: "mailchimp",
     recipient: "Mailchimp",
     kind: "processor",
     country: "US",

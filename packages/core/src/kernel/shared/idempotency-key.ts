@@ -109,6 +109,7 @@ export interface DisclosureEntryIdFunction {
 export const disclosureEntryId: DisclosureEntryIdFunction = ({
   person,
   port,
+  implementation,
   recipient,
   kind,
   country,
@@ -120,6 +121,7 @@ export const disclosureEntryId: DisclosureEntryIdFunction = ({
       "disclosure",
       person,
       port,
+      implementation,
       recipient,
       kind,
       country,

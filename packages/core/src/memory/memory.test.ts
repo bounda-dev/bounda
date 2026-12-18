@@ -822,6 +822,7 @@ describe("memory adapter", () => {
       const storage = await adapter.createStorage();
       const disclosure = {
         port: "customer.mailer",
+        implementation: "mailchimp",
         recipient: "Mailchimp",
         kind: "processor",
         country: "US",

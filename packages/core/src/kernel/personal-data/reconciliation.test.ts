@@ -1627,6 +1627,7 @@ describe("what the reconciliation commits again", () => {
   it("records a disclosure again without counting anyone forgotten or undone", async () => {
     const disclosure = {
       port: "customer.mailer",
+      implementation: "mailer",
       recipient: "Mailer",
       kind: "processor",
       country: "IE",

@@ -59,6 +59,7 @@ export const disclosureHeld: DisclosureHeldFunction = (held, disclosure, portOf)
   held.some(
     (each) =>
       (each.port === disclosure.port || each.port === portOf(disclosure.port)) &&
+      each.implementation === disclosure.implementation &&
       each.recipient === disclosure.recipient &&
       each.kind === disclosure.kind &&
       each.country === disclosure.country &&

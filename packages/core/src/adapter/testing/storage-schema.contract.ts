@@ -10,7 +10,6 @@ import { createApp } from "../../kernel/app.ts";
 import type { TenantExportPart } from "../../kernel/personal-data/tenant-export.ts";
 import { DEFAULT_TENANT } from "../../kernel/personal-data/tenant-keys.ts";
 import { memory } from "../../memory/index.ts";
-import { PARTIAL_ADEQUACY, type RecipientTransfer } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { Adapter, Storage } from "../adapter.ts";
 import {
@@ -84,25 +83,21 @@ const FORGET_LEDGER_LATEST = 18;
 
 // PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 20,
-  postgresql: 21,
+  sqlite: 21,
+  postgresql: 22,
 };
 
-// The storage migration that adds the counts of forgotten persons by recipient, and the one after,
-// which keeps the transfer of each disclosure and count.
+// The storage migration that adds the counts of forgotten persons by recipient.
 const FORGOTTEN_COUNTS: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
   sqlite: 12,
   postgresql: 13,
 };
-const KEPT_TRANSFERS: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 13,
-  postgresql: 14,
+// The one that makes the disclosures and the counts again, to name the implementation.
+const KEPT_IMPLEMENTATIONS: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
+  sqlite: 21,
+  postgresql: 22,
 };
-// The one that keys each disclosure by its transfer, and the one that catalogues the event types.
-const KEYED_TRANSFERS: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 14,
-  postgresql: 15,
-};
+// The one that catalogues the event types.
 const CATALOGUED: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
   sqlite: 15,
   postgresql: 16,
@@ -215,19 +210,30 @@ const shapeOf = async (
   ].sort();
 };
 
-// The storage's disclosures and counts of forgotten persons as they were before they kept the
-// transfer, with the safeguard alone, and empty.
-const keptSafeguardsOnly = async (target: StorageSchemaTarget): Promise<void> => {
+// How earlier versions keyed a disclosure and a count, before either named the implementation: with
+// the safeguard alone, and with the transfer.
+const EARLIER_RECIPIENT_KEYS = {
+  safeguard: "before they kept the transfer",
+  transfer: "before they kept the implementation",
+} as const;
+
+// The storage's disclosures and counts as one of those versions left them, with a row each.
+const keptWithoutImplementation = async (
+  target: StorageSchemaTarget,
+  key: keyof typeof EARLIER_RECIPIENT_KEYS,
+): Promise<void> => {
   const disclosures = recipientTableOf(target, "disclosures");
   const forgotten = recipientTableOf(target, "forgottenRecipients");
-  await target.execute(`DROP TABLE ${disclosures}`);
-  await target.execute(`DROP TABLE ${forgotten}`);
-  await target.execute(
-    `CREATE TABLE ${disclosures} ("person" TEXT NOT NULL, "port" TEXT NOT NULL, "recipient" TEXT NOT NULL, "kind" TEXT NOT NULL, "country" TEXT NOT NULL, "safeguard" TEXT, "category" TEXT NOT NULL, "first_at" TEXT NOT NULL, "last_at" TEXT NOT NULL, PRIMARY KEY ("person", "port", "recipient", "category"))`,
-  );
-  await target.execute(
-    `CREATE TABLE ${forgotten} ("port" TEXT NOT NULL, "recipient" TEXT NOT NULL, "kind" TEXT NOT NULL, "country" TEXT NOT NULL, "safeguard" TEXT NOT NULL, "status" TEXT NOT NULL, "category" TEXT NOT NULL, "persons" BIGINT NOT NULL, PRIMARY KEY ("port", "recipient", "kind", "country", "safeguard", "status", "category"))`,
-  );
+  for (const statement of [
+    `DROP TABLE ${disclosures}`,
+    `DROP TABLE ${forgotten}`,
+    `CREATE TABLE ${disclosures} ("person" TEXT NOT NULL, "port" TEXT NOT NULL, "recipient" TEXT NOT NULL, "kind" TEXT NOT NULL, "country" TEXT NOT NULL, "${key}" TEXT NOT NULL, "category" TEXT NOT NULL, "first_at" TEXT NOT NULL, "last_at" TEXT NOT NULL, PRIMARY KEY ("person", "port", "recipient", "kind", "country", "${key}", "category"))`,
+    `CREATE TABLE ${forgotten} ("port" TEXT NOT NULL, "recipient" TEXT NOT NULL, "kind" TEXT NOT NULL, "country" TEXT NOT NULL, "${key}" TEXT NOT NULL, "status" TEXT NOT NULL, "category" TEXT NOT NULL, "persons" BIGINT NOT NULL, PRIMARY KEY ("port", "recipient", "kind", "country", "${key}", "status", "category"))`,
+    `INSERT INTO ${disclosures} ("person", "port", "recipient", "kind", "country", "${key}", "category", "first_at", "last_at") VALUES ('c-1', 'customer.mailer', 'Mailchimp', 'processor', 'FR', '', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:02.000Z')`,
+    `INSERT INTO ${forgotten} ("port", "recipient", "kind", "country", "${key}", "status", "category", "persons") VALUES ('customer.mailer', 'Mailchimp', 'processor', 'FR', '', 'disclosed', '', 2)`,
+  ]) {
+    await target.execute(statement);
+  }
 };
 
 const recipientTableOf = (
@@ -988,6 +994,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         });
         const recipient = {
           port: "crm",
+          implementation: "acme",
           recipient: "Acme",
           kind: "processor",
           country: "ES",
@@ -1082,6 +1089,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
             reason: "requested",
             disclosure: {
               port: "crm",
+              implementation: "acme",
               recipient: "Acme",
               kind: "processor",
               country: "ES",
@@ -1206,253 +1214,44 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       expect(await shapeOf(target, dialect)).toEqual(shape);
     });
 
-    it("keeps, from its own version, the transfer each disclosure and count rested on, one kept with its safeguard alone taking the transfer its country and safeguard give", async () => {
-      const target = await create();
-      await opened(target.adapter, (storage) => storage.checkpointStore.set("projection:x", 3));
-      const shape = await shapeOf(target, dialect);
-      const order = await recipientColumnsOf(target, dialect);
-      await keptSafeguardsOnly(target);
-      const disclosed = (
-        person: string,
-        country: string,
-        safeguard: string | null,
-        category: string,
-      ) =>
-        `('${person}', 'customer.mailer', 'Mailchimp', 'processor', '${country}', ${safeguard === null ? "NULL" : `'${safeguard}'`}, '${category}', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:02.000Z')`;
-      await target.execute(
-        `INSERT INTO ${recipientTableOf(target, "disclosures")} ("person", "port", "recipient", "kind", "country", "safeguard", "category", "first_at", "last_at") VALUES ${[
-          disclosed("c-1", "US", "standard-contractual-clauses", "contact"),
-          disclosed("c-1", "US", "adequacy", "profile"),
-          disclosed("c-1", "CH", "adequacy", "invoices"),
-          disclosed("c-2", "FR", null, "contact"),
-        ].join(", ")}`,
-      );
-      const counted = (
-        country: string,
-        safeguard: string,
-        status: string,
-        category: string,
-        persons: number,
-      ) =>
-        `('customer.mailer', 'Mailchimp', 'processor', '${country}', '${safeguard}', '${status}', '${category}', ${persons})`;
-      await target.execute(
-        `INSERT INTO ${recipientTableOf(target, "forgottenRecipients")} ("port", "recipient", "kind", "country", "safeguard", "status", "category", "persons") VALUES ${[
-          counted("US", "standard-contractual-clauses", "disclosed", "", 2),
-          counted("US", "standard-contractual-clauses", "presumed", "contact", 1),
-          counted("US", "adequacy", "disclosed", "", 3),
-          counted("FR", "", "disclosed", "", 4),
-        ].join(", ")}`,
-      );
-      await target.execute(
-        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${KEPT_TRANSFERS[dialect]}`,
-      );
-      const scc: RecipientTransfer = {
-        safeguard: "standard-contractual-clauses",
-        article: "46(2)(c)",
-        regime: "US",
-        partialAdequacy: null,
-      };
-      const adequacy: RecipientTransfer = {
-        safeguard: "adequacy",
-        article: "45",
-        regime: "US",
-        partialAdequacy: PARTIAL_ADEQUACY.US,
-      };
-      const identity = { port: "customer.mailer", recipient: "Mailchimp", kind: "processor" };
-      await opened(target.adapter, async (storage) => {
-        expect(await storage.checkpointStore.get("projection:x")).toBe(3);
-        const times = { firstAt: "2026-01-01T00:00:01.000Z", lastAt: "2026-01-01T00:00:02.000Z" };
-        expect(await storage.recipients.disclosures("c-1")).toEqual([
-          {
-            ...identity,
-            person: "c-1",
-            country: "US",
-            transfer: scc,
-            category: "contact",
-            ...times,
-          },
-          {
-            ...identity,
-            person: "c-1",
-            country: "CH",
-            transfer: { ...adequacy, regime: "CH", partialAdequacy: null },
-            category: "invoices",
-            ...times,
-          },
-          {
-            ...identity,
-            person: "c-1",
-            country: "US",
-            transfer: adequacy,
-            category: "profile",
-            ...times,
-          },
-        ]);
-        expect(await storage.recipients.disclosures("c-2")).toEqual([
-          {
-            ...identity,
-            person: "c-2",
-            country: "FR",
-            transfer: null,
-            category: "contact",
-            ...times,
-          },
-        ]);
-        const count = { ...identity, country: "US", status: "disclosed", category: null } as const;
-        expect(
-          [...(await storage.recipients.forgottenCounts())].sort((a, b) => a.persons - b.persons),
-        ).toEqual([
-          { ...count, transfer: scc, status: "presumed", category: "contact", persons: 1 },
-          { ...count, transfer: scc, persons: 2 },
-          { ...count, transfer: adequacy, persons: 3 },
-          { ...count, country: "FR", transfer: null, persons: 4 },
-        ]);
-        // A count recorded now meets the one taken in under the same transfer.
-        await storage.recipients.countForgotten([{ ...count, transfer: scc, persons: 5 }]);
-        expect(
-          (await storage.recipients.forgottenCounts()).find(
-            ({ status, category, transfer }) =>
-              status === "disclosed" && category === null && transfer?.safeguard === scc.safeguard,
-          )?.persons,
-        ).toBe(7);
-      });
-      expect(await shapeOf(target, dialect)).toEqual(shape);
-      expect(await recipientColumnsOf(target, dialect)).toEqual(order);
-    });
-
-    it("tells a disclosure apart by the recipient's identity and the transfer from its last version, one kept with no transfer as NULL taking none", async () => {
-      const target = await create();
-      await opened(target.adapter, (storage) => storage.checkpointStore.set("projection:x", 3));
-      const shape = await shapeOf(target, dialect);
-      const order = await recipientColumnsOf(target, dialect);
-      const disclosures = recipientTableOf(target, "disclosures");
-      // As the version that kept the transfer left them: keyed without it, `NULL` for none.
-      await target.execute(`DROP TABLE ${disclosures}`);
-      await target.execute(
-        `CREATE TABLE ${disclosures} ("person" TEXT NOT NULL, "port" TEXT NOT NULL, "recipient" TEXT NOT NULL, "kind" TEXT NOT NULL, "country" TEXT NOT NULL, "category" TEXT NOT NULL, "first_at" TEXT NOT NULL, "last_at" TEXT NOT NULL, "transfer" TEXT, PRIMARY KEY ("person", "port", "recipient", "category"))`,
-      );
-      const scc: RecipientTransfer = {
-        safeguard: "standard-contractual-clauses",
-        article: "46(2)(c)",
-        regime: "US",
-        partialAdequacy: null,
-      };
-      await target.execute(
-        `INSERT INTO ${disclosures} ("person", "port", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer") VALUES ('c-1', 'customer.mailer', 'Mailchimp', 'processor', 'US', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:02.000Z', '${JSON.stringify(scc)}'), ('c-2', 'customer.mailer', 'Mailchimp', 'processor', 'FR', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:02.000Z', NULL)`,
-      );
-      await target.execute(
-        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${KEYED_TRANSFERS[dialect]}`,
-      );
-      const identity = { port: "customer.mailer", recipient: "Mailchimp", kind: "processor" };
-      const times = { firstAt: "2026-01-01T00:00:01.000Z", lastAt: "2026-01-01T00:00:02.000Z" };
-      await opened(target.adapter, async (storage) => {
-        expect(await storage.checkpointStore.get("projection:x")).toBe(3);
-        expect(await storage.recipients.disclosuresOfMany(["c-1", "c-2"])).toEqual(
-          new Map([
-            [
-              "c-1",
-              [
-                {
-                  ...identity,
-                  person: "c-1",
-                  country: "US",
-                  transfer: scc,
-                  category: "contact",
-                  ...times,
-                },
-              ],
-            ],
-            [
-              "c-2",
-              [
-                {
-                  ...identity,
-                  person: "c-2",
-                  country: "FR",
-                  transfer: null,
-                  category: "contact",
-                  ...times,
-                },
-              ],
-            ],
-          ]),
+    for (const [key, when] of Object.entries(EARLIER_RECIPIENT_KEYS)) {
+      it(`makes the disclosures and the counts again, empty, at the version that keeps the implementation, of a database from ${when}`, async () => {
+        const target = await create();
+        await opened(target.adapter, (storage) => storage.checkpointStore.set("projection:x", 3));
+        const shape = await shapeOf(target, dialect);
+        const order = await recipientColumnsOf(target, dialect);
+        await keptWithoutImplementation(target, key as keyof typeof EARLIER_RECIPIENT_KEYS);
+        await target.execute(
+          `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${
+            key === "safeguard" ? FORGOTTEN_COUNTS[dialect] + 1 : KEPT_IMPLEMENTATIONS[dialect]
+          }`,
         );
-        const adequacy = { ...scc, safeguard: "adequacy", article: "45" } as const;
-        const later = [
-          { ...identity, person: "c-1", country: "US", transfer: adequacy, category: "contact" },
-          { ...identity, person: "c-2", country: "DE", transfer: null, category: "contact" },
-        ];
-        expect(await storage.recipients.disclose(later, "2026-01-02T00:00:00.000Z")).toEqual(later);
-        expect(
-          await storage.recipients.disclose(
-            [{ ...identity, person: "c-2", country: "FR", transfer: null, category: "contact" }],
-            "2026-01-02T00:00:00.000Z",
-          ),
-        ).toEqual([]);
-        expect(
-          (await storage.recipients.disclosures("c-1")).map(({ transfer }) => transfer),
-        ).toEqual([scc, adequacy]);
-        expect(await storage.recipients.disclosures("c-2")).toEqual([
-          {
-            ...identity,
-            person: "c-2",
-            country: "FR",
-            transfer: null,
-            category: "contact",
-            ...times,
-            lastAt: "2026-01-02T00:00:00.000Z",
-          },
-          {
-            ...identity,
-            person: "c-2",
-            country: "DE",
-            transfer: null,
-            category: "contact",
-            firstAt: "2026-01-02T00:00:00.000Z",
-            lastAt: "2026-01-02T00:00:00.000Z",
-          },
-        ]);
+        const disclosure = {
+          person: "c-1",
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          recipient: "Mailchimp",
+          kind: "processor",
+          country: "FR",
+          transfer: null,
+          category: "contact",
+        };
+        await opened(target.adapter, async (storage) => {
+          expect(await storage.checkpointStore.get("projection:x")).toBe(3);
+          expect(await storage.recipients.disclosures("c-1")).toEqual([]);
+          expect(await storage.recipients.forgottenCounts()).toEqual([]);
+          expect(
+            await storage.recipients.disclose([disclosure], "2026-01-02T00:00:00.000Z"),
+          ).toEqual([disclosure]);
+        });
+        expect(await shapeOf(target, dialect)).toEqual(shape);
+        expect(await recipientColumnsOf(target, dialect)).toEqual(order);
+        // A later start leaves what was disclosed since.
+        await opened(target.adapter, async (storage) => {
+          expect(await storage.recipients.disclosures("c-1")).toHaveLength(1);
+        });
       });
-      expect(await shapeOf(target, dialect)).toEqual(shape);
-      expect(await recipientColumnsOf(target, dialect)).toEqual(order);
-    });
-
-    it("leaves, at its last version, disclosures already told apart by identity and transfer as they are, never building them again", async () => {
-      const target = await create();
-      const disclosures = recipientTableOf(target, "disclosures");
-      const built = async (): Promise<string> => {
-        const [row] = await target.execute(
-          dialect === "sqlite"
-            ? `SELECT "rootpage" AS "built" FROM sqlite_master WHERE "name" = '${disclosures.slice(1, -1)}'`
-            : `SELECT "indexrelid"::text AS "built" FROM pg_index WHERE "indrelid" = to_regclass('${disclosures}') AND "indisprimary"`,
-        );
-        return String(row?.built);
-      };
-      await opened(target.adapter, (storage) =>
-        storage.recipients.disclose(
-          [
-            {
-              person: "c-1",
-              port: "customer.mailer",
-              recipient: "Brevo",
-              kind: "processor",
-              country: "FR",
-              transfer: null,
-              category: "contact",
-            },
-          ],
-          "2026-01-01T00:00:00.000Z",
-        ),
-      );
-      const before = await built();
-      await target.execute(
-        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${KEYED_TRANSFERS[dialect]}`,
-      );
-      await opened(target.adapter, async (storage) => {
-        expect(await storage.recipients.disclosures("c-1")).toHaveLength(1);
-      });
-      expect(await built()).toBe(before);
-    });
+    }
 
     it("fails the read of a disclosure or count whose transfer it cannot read, never reading it as none", async () => {
       const target = await create();
@@ -1461,7 +1260,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       await opened(target.adapter, async (storage) => {
         for (const transfer of ["not json", "null", '{"safeguard":"adequacy"}']) {
           await target.execute(
-            `INSERT INTO ${disclosures} ("person", "port", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer") VALUES ('c-1', 'customer.mailer', 'Mailchimp', 'processor', 'US', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z', '${transfer}')`,
+            `INSERT INTO ${disclosures} ("person", "port", "implementation", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer") VALUES ('c-1', 'customer.mailer', 'mailchimp', 'Mailchimp', 'processor', 'US', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z', '${transfer}')`,
           );
           await expect(storage.recipients.disclosures("c-1"), transfer).rejects.toThrow(
             "The recipient store holds a transfer to Mailchimp of customer.mailer it cannot read",
@@ -1471,51 +1270,13 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           );
           await target.execute(`DELETE FROM ${disclosures}`);
           await target.execute(
-            `INSERT INTO ${forgotten} ("port", "recipient", "kind", "country", "status", "category", "persons", "transfer") VALUES ('customer.mailer', 'Mailchimp', 'processor', 'US', 'disclosed', '', 1, '${transfer}')`,
+            `INSERT INTO ${forgotten} ("port", "implementation", "recipient", "kind", "country", "status", "category", "persons", "transfer") VALUES ('customer.mailer', 'mailchimp', 'Mailchimp', 'processor', 'US', 'disclosed', '', 1, '${transfer}')`,
           );
           await expect(storage.recipients.forgottenCounts(), transfer).rejects.toThrow(
             "The recipient store holds a transfer to Mailchimp of customer.mailer it cannot read",
           );
           await target.execute(`DELETE FROM ${forgotten}`);
         }
-      });
-    });
-
-    it("leaves the tables as they were, at the version that keeps the transfer, when a disclosure or count holds a country or safeguard Bounda does not know", async () => {
-      const target = await create();
-      await opened(target.adapter, async () => {});
-      await keptSafeguardsOnly(target);
-      const disclosures = recipientTableOf(target, "disclosures");
-      const forgotten = recipientTableOf(target, "forgottenRecipients");
-      const migrations = schemaMigrationsTableFor(target.prefix);
-      await target.execute(
-        `DELETE FROM ${migrations} WHERE "scope" = 'storage' AND "version" >= ${KEPT_TRANSFERS[dialect]}`,
-      );
-      const unknown = [
-        [disclosures, "'XX', 'adequacy'"],
-        [disclosures, "'US', 'privacy-shield'"],
-        // No transfer is `NULL` there, never empty.
-        [disclosures, "'US', ''"],
-        [forgotten, "'XX', 'adequacy'"],
-        [forgotten, "'US', 'privacy-shield'"],
-      ] as const;
-      for (const [table, held] of unknown) {
-        await target.execute(
-          table === disclosures
-            ? `INSERT INTO ${table} ("person", "port", "recipient", "kind", "country", "safeguard", "category", "first_at", "last_at") VALUES ('c-1', 'customer.mailer', 'Mailchimp', 'processor', ${held}, 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z')`
-            : `INSERT INTO ${table} ("port", "recipient", "kind", "country", "safeguard", "status", "category", "persons") VALUES ('customer.mailer', 'Mailchimp', 'processor', ${held}, 'disclosed', '', 1)`,
-        );
-        await expect(target.adapter.createStorage(), held).rejects.toThrow(
-          /holds a recipient in .* under the safeguard .*, which Bounda does not know/,
-        );
-        expect(await target.execute(`SELECT "safeguard" FROM ${table}`)).toHaveLength(1);
-        expect((await versionsOf(target)).filter(({ scope }) => scope === "storage")).toHaveLength(
-          KEPT_TRANSFERS[dialect] - 1,
-        );
-        await target.execute(`DELETE FROM ${table}`);
-      }
-      await opened(target.adapter, async (storage) => {
-        expect(await storage.recipients.forgottenCounts()).toEqual([]);
       });
     });
 
@@ -2004,7 +1765,12 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       } finally {
         await migrated.close?.();
       }
-      const identity = { port: "customer.mailer", recipient: "Mailchimp", kind: "processor" };
+      const identity = {
+        port: "customer.mailer",
+        implementation: "mailchimp",
+        recipient: "Mailchimp",
+        kind: "processor",
+      };
       const scc = {
         safeguard: "standard-contractual-clauses",
         article: "46(2)(c)",

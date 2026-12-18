@@ -1,4 +1,5 @@
 import type {
+  NamesRecipient,
   NotifiesRecipient,
   PersonalCategoryName,
   PersonalDataForgottenEvent,
@@ -10,24 +11,39 @@ import type {
   RecipientModule,
   Registry,
   RetiredPersonalCategoryName,
+  SendsPersonalData,
 } from "@bounda-dev/core";
+import { standInFor } from "@bounda-dev/core/testing";
 import { describe, expectTypeOf, it } from "vitest";
 import type { registry } from "./fixtures/order-app/.bounda/registry.ts";
-import type { OrderRecipients } from "./fixtures/order-app/.bounda/types.ts";
+import type { OrderRecipients, TestPorts } from "./fixtures/order-app/.bounda/types.ts";
 import type { Port } from "./fixtures/order-app/app/domain/order/+types/mailer.ts";
+import type * as postmark from "./fixtures/order-app/app/domain/order/infrastructure/mailer/postmark.ts";
 import type * as mailer from "./fixtures/order-app/app/domain/order/mailer.ts";
 
 describe("recipients", () => {
-  it("types a port's recipient with the app's categories, and its transfer by its country", () => {
-    expectTypeOf<Port.Recipient>().toEqualTypeOf<RecipientDeclaration>();
-    expectTypeOf<Port.Recipient["categories"][number]>().toEqualTypeOf<PersonalCategoryName>();
-    expectTypeOf<typeof mailer.recipient>().toExtend<Port.Recipient>();
-    const inside = {
-      name: "Brevo",
-      kind: "processor",
-      country: "FR",
+  it("types what a port sends with the app's categories", () => {
+    expectTypeOf<Port.SendsPersonalData>().toEqualTypeOf<SendsPersonalData>();
+    expectTypeOf<
+      Port.SendsPersonalData["categories"][number]
+    >().toEqualTypeOf<PersonalCategoryName>();
+    expectTypeOf<typeof mailer.sendsPersonalData>().toExtend<Port.SendsPersonalData>();
+    void ({
       categories: ["delivery"],
-    } as const;
+      formerly: ["customer.mailer"],
+    } as const satisfies Port.SendsPersonalData);
+    // @ts-expect-error a category the app does not declare
+    void ({ categories: ["marketing"] } as const satisfies Port.SendsPersonalData);
+    // @ts-expect-error a port that sends personal data sends some category
+    void ({ categories: [] } as const satisfies Port.SendsPersonalData);
+    // @ts-expect-error each implementation says who receives it
+    void ({ categories: ["delivery"], name: "Brevo" } as const satisfies Port.SendsPersonalData);
+  });
+
+  it("types who receives it through an implementation, and its transfer by its country", () => {
+    expectTypeOf<Port.Recipient>().toEqualTypeOf<RecipientDeclaration>();
+    expectTypeOf<typeof postmark.recipient>().toExtend<Port.Recipient>();
+    const inside = { name: "Brevo", kind: "processor", country: "FR" } as const;
     expectTypeOf(inside).toExtend<Port.Recipient>();
     const outside = { ...inside, country: "US" } as const;
     // @ts-expect-error a transfer out of the EEA names its safeguard
@@ -63,14 +79,16 @@ describe("recipients", () => {
     void ({ ...inside, country: "IN", safeguard: "derogation" } as const satisfies Port.Recipient);
     // @ts-expect-error no adequacy decision covers India
     void ({ ...inside, country: "IN", safeguard: "adequacy" } as const satisfies Port.Recipient);
-    // @ts-expect-error a category the app does not declare
-    void ({ ...inside, categories: ["marketing"] } as const satisfies Port.Recipient);
+    // @ts-expect-error the port says which categories it sends
+    void ({ ...inside, categories: ["delivery"] } as const satisfies Port.Recipient);
     // @ts-expect-error a kind the GDPR does not name
     void ({ ...inside, kind: "partner" } as const satisfies Port.Recipient);
     // @ts-expect-error a country that is no ISO 3166-1 code
     void ({ ...inside, country: "XX" } as const satisfies Port.Recipient);
-    // @ts-expect-error a recipient receives some category
-    void ({ ...inside, categories: [] } as const satisfies Port.Recipient);
+    // @ts-expect-error it names who receives the data
+    void ({ kind: "processor", country: "FR" } as const satisfies Port.Recipient);
+    // @ts-expect-error an implementation nothing leaves the app through exports null itself
+    void (null satisfies Port.Recipient);
   });
 
   it("types each handler with its event, what concerns the recipient and the port", () => {
@@ -110,7 +128,7 @@ describe("recipients", () => {
     expectTypeOf<Registry["aggregates"][string]["recipients"]>().toEqualTypeOf<
       Readonly<Record<string, RecipientModule>> | undefined
     >();
-    expectTypeOf<OrderRecipients>().toEqualTypeOf<[true]>();
+    expectTypeOf<OrderRecipients>().toEqualTypeOf<[true, true, true]>();
     const handlers = {
       onPersonalDataForgotten: () => {},
       onProcessingRestricted: () => {},
@@ -128,22 +146,71 @@ describe("recipients", () => {
     }
     const { onPersonalDataRedacted: _, ...withoutRedacted } = handlers;
     expectTypeOf<
-      NotifiesRecipient<"order.mailer", { recipient: unknown } & typeof handlers, Async>
+      NotifiesRecipient<"order.mailer", { sendsPersonalData: unknown } & typeof handlers, Async>
     >().toEqualTypeOf<true>();
     expectTypeOf<
-      NotifiesRecipient<"order.mailer", { recipient: unknown } & typeof withoutRedacted, Async>
-    >().toEqualTypeOf<"Port order.mailer declares a recipient, so it exports onPersonalDataRedacted, which tells it of PersonalDataRedacted">();
+      NotifiesRecipient<
+        "order.mailer",
+        { sendsPersonalData: unknown } & typeof withoutRedacted,
+        Async
+      >
+    >().toEqualTypeOf<"Port order.mailer sends personal data, so it exports onPersonalDataRedacted, which tells its recipient of PersonalDataRedacted">();
     expectTypeOf<
-      NotifiesRecipient<"order.mailer", { recipient: unknown } & typeof handlers, Sync>
-    >().toEqualTypeOf<"Port order.mailer declares a recipient, so its method format must return a promise">();
+      NotifiesRecipient<"order.mailer", { sendsPersonalData: unknown } & typeof handlers, Sync>
+    >().toEqualTypeOf<"Port order.mailer sends personal data, so its method format must return a promise">();
     expectTypeOf<NotifiesRecipient<"order.mailer", object, Sync>>().toEqualTypeOf<true>();
     type Callable = (to: string) => Promise<void>;
     type SyncCallable = (to: string) => void;
     expectTypeOf<
-      NotifiesRecipient<"order.mailer", { recipient: unknown } & typeof handlers, Callable>
+      NotifiesRecipient<"order.mailer", { sendsPersonalData: unknown } & typeof handlers, Callable>
     >().toEqualTypeOf<true>();
     expectTypeOf<
-      NotifiesRecipient<"order.mailer", { recipient: unknown } & typeof handlers, SyncCallable>
-    >().toEqualTypeOf<"Port order.mailer declares a recipient, so it must return a promise">();
+      NotifiesRecipient<
+        "order.mailer",
+        { sendsPersonalData: unknown } & typeof handlers,
+        SyncCallable
+      >
+    >().toEqualTypeOf<"Port order.mailer sends personal data, so it must return a promise">();
+  });
+
+  it("checks in .bounda/types.ts that each implementation says who receives what the port sends", () => {
+    type Implementation = { default: { send(): Promise<void> } };
+    expectTypeOf<
+      NamesRecipient<"order.mailer.memory", Implementation & { recipient: null }>
+    >().toEqualTypeOf<true>();
+    expectTypeOf<NamesRecipient<"order.mailer.postmark", typeof postmark>>().toEqualTypeOf<true>();
+    expectTypeOf<
+      NamesRecipient<"order.mailer.http", Implementation>
+    >().toEqualTypeOf<"Implementation order.mailer.http is of a port that sends personal data, so it exports recipient: who receives it, or null when nothing leaves the app through it">();
+    expectTypeOf<
+      NamesRecipient<
+        "order.mailer.http",
+        Implementation & { recipient: { name: string; kind: "processor"; country: "US" } }
+      >
+    >().toEqualTypeOf<"Implementation order.mailer.http: recipient does not say who receives the data; type it with satisfies Port.Recipient">();
+  });
+
+  it("takes in a test a double standing in for an implementation of the port, and no other", () => {
+    type Mailers = NonNullable<NonNullable<TestPorts["order"]>["mailer"]>;
+    const double = { send: async () => {} };
+    expectTypeOf(double).toExtend<Mailers>();
+    void ({
+      order: { mailer: standInFor("postmark", { send: async () => {} }) },
+    } satisfies TestPorts);
+    void ({
+      order: {
+        mailer: standInFor("postmark", {
+          send: async (to) => {
+            expectTypeOf(to).toEqualTypeOf<string>();
+          },
+        }),
+      },
+    } satisfies TestPorts);
+    // @ts-expect-error the port has no such implementation
+    void ({ order: { mailer: standInFor("brevo", double) } } satisfies TestPorts);
+    // @ts-expect-error the double lacks the port's method
+    void ({ order: { mailer: standInFor("postmark", {}) } } satisfies TestPorts);
+    // @ts-expect-error a port that sends no personal data has no recipient to stand in for
+    void ({ order: { inventory: standInFor("memory", double) } } satisfies TestPorts);
   });
 });

@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { type AdapterDefinition, isAdapterDefinition } from "../../adapter/adapter-definition.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
+import { chosenImplementations } from "../../config/ports.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config, ResolvedConfig } from "../../config/types.ts";
 import type { DataLocation, LegalRegime } from "../../modules/data-location.ts";
@@ -25,8 +26,7 @@ import { type FieldsRecord, fieldBuilder } from "../../modules/view.ts";
 import { schemaArgs } from "../aggregate/build-aggregates.ts";
 import { buildPortReturns, portsByCategory } from "../ports/returns.ts";
 import { processStateArgs } from "../process/deadlines.ts";
-import { checkRecipientTransfer } from "../recipients/build.ts";
-import { recipientTransferOf } from "../recipients/transfer.ts";
+import { implementationRecipients } from "../recipients/build.ts";
 import { buildPersonalCategories, formatRetention } from "./categories.ts";
 import {
   classifySchema,
@@ -182,6 +182,16 @@ export interface InventoryRecipient {
    * `<aggregate or read model>.<port>`.
    */
   readonly port: string;
+  /**
+   * The implementation of the port it receives the data through, by its file name.
+   */
+  readonly implementation: string;
+  /**
+   * Whether the configuration chooses that implementation: one it does not choose receives nothing
+   * now, and may hold what it received while it was chosen, which `recipientsOf` and the exports
+   * tell.
+   */
+  readonly chosen: boolean;
   readonly name: string;
   readonly kind: RecipientKind;
   readonly country: CountryCode;
@@ -298,7 +308,7 @@ export interface InventoryFinding {
 /**
  * The version of the format a `PersonalDataInventory` is written in, as its `version` says.
  */
-export const PERSONAL_DATA_INVENTORY_VERSION: 3 = 3;
+export const PERSONAL_DATA_INVENTORY_VERSION: 4 = 4;
 
 /**
  * The record of processing activities of article 30 of the GDPR, as far as the app's code and
@@ -534,26 +544,41 @@ const collect = (registry: Registry, config: ResolvedConfig): Collected => {
   return collected;
 };
 
-const recipientsOf = (registry: Registry): InventoryRecipient[] =>
-  [...Object.entries(registry.aggregates), ...Object.entries(registry.readModels)].flatMap(
-    ([owner, entry]) =>
-      Object.entries(entry.recipients ?? {}).map(([port, module]) => {
-        const { recipient } = module;
-        // A record drawn without the app still names no transfer the app would refuse.
-        checkRecipientTransfer(
-          `${owner}.${port}`,
-          recipient as unknown as Readonly<Record<string, unknown>>,
-        );
-        return {
-          port: `${owner}.${port}`,
-          name: recipient.name.trim(),
-          kind: recipient.kind,
-          country: recipient.country,
-          transfer: recipientTransferOf(recipient.country, recipient.safeguard ?? null),
-          categories: [...recipient.categories],
-        };
-      }),
-  );
+// Through every implementation that declares a recipient, chosen or not: data may have gone through
+// one no longer chosen, and the configuration may choose another where the app runs.
+const recipientsOf = (registry: Registry, config: ResolvedConfig): InventoryRecipient[] =>
+  [
+    ...Object.entries(registry.aggregates).map(
+      ([name, entry]) => [{ kind: "aggregate", name }, entry] as const,
+    ),
+    ...Object.entries(registry.readModels).map(
+      ([name, entry]) => [{ kind: "read model", name }, entry] as const,
+    ),
+  ].flatMap(([owner, { ports = {}, recipients = {} }]) => {
+    if (Object.keys(recipients).length === 0) return [];
+    const chosen = chosenImplementations({
+      owner,
+      implementations: ports,
+      config: config.ports[owner.name],
+    });
+    return Object.entries(recipients).flatMap(([name, { sendsPersonalData }]) => {
+      const port = `${owner.name}.${name}`;
+      // A record drawn without the app still names no transfer the app would refuse.
+      const received = implementationRecipients({ port, implementations: ports[name] ?? {} });
+      return [...received.values()].flatMap((recipient) =>
+        recipient === null
+          ? []
+          : [
+              {
+                port,
+                ...recipient,
+                chosen: recipient.implementation === chosen[name],
+                categories: [...sendsPersonalData.categories],
+              },
+            ],
+      );
+    });
+  });
 
 // Each former store once, and none that is the store in force: the same definition or adapter
 // named again is the same store.
@@ -769,7 +794,8 @@ const unlocated = (
  * The record of processing activities (article 30) the app's registry and configuration hold: what
  * personal data is kept where, by whom it is received and on what each transfer rests, and what the
  * runtime keeps about persons. Throws `ConfigurationError` where the app would refuse to start: a
- * store kept where it may not be, or a recipient whose transfer no declared safeguard allows.
+ * store kept where it may not be, a recipient whose transfer no
+ * declared safeguard allows, or a port with no implementation chosen.
  */
 export const personalDataInventory: PersonalDataInventoryFunction = ({ registry, config }) => {
   const resolved = resolveConfig(config);
@@ -825,7 +851,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
         'runtime.telemetry.errorText is "include": logs and spans carry the text of errors, which may quote personal data no forgetting reaches',
     });
   }
-  const recipients = recipientsOf(registry);
+  const recipients = recipientsOf(registry, resolved);
   findings.push(...unlocated(resolved, collected.holders, recipients));
   const returning = portsByCategory(buildPortReturns({ registry, categories }));
   return {

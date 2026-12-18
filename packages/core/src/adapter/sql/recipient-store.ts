@@ -1,11 +1,4 @@
-import { recipientTransferOf } from "../../kernel/recipients/transfer.ts";
-import {
-  COUNTRY_CODES,
-  type CountryCode,
-  type RecipientTransfer,
-  TRANSFER_SAFEGUARDS,
-  type TransferSafeguard,
-} from "../../modules/recipient.ts";
+import type { RecipientTransfer } from "../../modules/recipient.ts";
 import {
   type DeclaredRecipient,
   type Disclosure,
@@ -36,14 +29,14 @@ export interface CreateSqlRecipientStoreFunction {
   (args: CreateSqlRecipientStoreArgs): RecipientStore;
 }
 
-const DISCLOSURE_COLUMNS = `"person", "port", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer"`;
+const DISCLOSURE_COLUMNS = `"person", "port", "implementation", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer"`;
 
-const DISCLOSURE_KEY = `"person", "port", "recipient", "kind", "country", "transfer", "category"`;
+const DISCLOSURE_KEY = `"person", "port", "implementation", "recipient", "kind", "country", "transfer", "category"`;
 
 // A person's disclosures in the order the memory store lists them: the transfers to one recipient
 // of one category from the first.
 const disclosureOrder = (byCode: string): string =>
-  `"port"${byCode}, "recipient"${byCode}, "category"${byCode}, "first_at", "kind"${byCode}, "country"${byCode}, "transfer"${byCode}`;
+  `"port"${byCode}, "implementation"${byCode}, "recipient"${byCode}, "category"${byCode}, "first_at", "kind"${byCode}, "country"${byCode}, "transfer"${byCode}`;
 
 // `none` is what the column holds for no transfer.
 const transferOfColumn = (
@@ -70,6 +63,7 @@ const transferOfColumn = (
 const storedDisclosure = (row: Readonly<Record<string, unknown>>): StoredDisclosure => ({
   person: String(row.person),
   port: String(row.port),
+  implementation: String(row.implementation),
   recipient: String(row.recipient),
   kind: String(row.kind),
   country: String(row.country),
@@ -87,13 +81,14 @@ const declaredRecipient = (row: Readonly<Record<string, unknown>>): DeclaredReci
   declaredAt: String(row.declared_at),
 });
 
-const FORGOTTEN_COLUMNS = `"port", "recipient", "kind", "country", "status", "category", "persons", "transfer"`;
+const FORGOTTEN_COLUMNS = `"port", "implementation", "recipient", "kind", "country", "status", "category", "persons", "transfer"`;
 
-const FORGOTTEN_KEY = `"port", "recipient", "kind", "country", "transfer", "status", "category"`;
+const FORGOTTEN_KEY = `"port", "implementation", "recipient", "kind", "country", "transfer", "status", "category"`;
 
 // A count's transfer and category are part of its key, which holds no null: `''` stands for none.
 const forgottenRecipient = (row: Readonly<Record<string, unknown>>): ForgottenRecipient => ({
   port: String(row.port),
+  implementation: String(row.implementation),
   recipient: String(row.recipient),
   kind: String(row.kind),
   country: String(row.country),
@@ -133,10 +128,11 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
       const added: Disclosure[] = [];
       for (const row of rows) {
         const inserted = await db.all(
-          `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)}) ON CONFLICT (${DISCLOSURE_KEY}) DO NOTHING RETURNING "person"`,
+          `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)}, ${p(10)}) ON CONFLICT (${DISCLOSURE_KEY}) DO NOTHING RETURNING "person"`,
           [
             row.person,
             row.port,
+            row.implementation,
             row.recipient,
             row.kind,
             row.country,
@@ -151,11 +147,12 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
           continue;
         }
         await db.run(
-          `UPDATE ${disclosures} SET "last_at" = ${p(1)} WHERE "person" = ${p(2)} AND "port" = ${p(3)} AND "recipient" = ${p(4)} AND "kind" = ${p(5)} AND "country" = ${p(6)} AND "transfer" = ${p(7)} AND "category" = ${p(8)} AND "last_at" < ${p(9)}`,
+          `UPDATE ${disclosures} SET "last_at" = ${p(1)} WHERE "person" = ${p(2)} AND "port" = ${p(3)} AND "implementation" = ${p(4)} AND "recipient" = ${p(5)} AND "kind" = ${p(6)} AND "country" = ${p(7)} AND "transfer" = ${p(8)} AND "category" = ${p(9)} AND "last_at" < ${p(10)}`,
           [
             at,
             row.person,
             row.port,
+            row.implementation,
             row.recipient,
             row.kind,
             row.country,
@@ -226,7 +223,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
       const earlier = (column: string, table: string) =>
         `CASE WHEN excluded."${column}" < ${table}."${column}" THEN excluded."${column}" ELSE ${table}."${column}" END`;
       await db.run(
-        `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) SELECT "person", ${p(1)}, "recipient", "kind", "country", "category", "first_at", "last_at", "transfer" FROM ${disclosures} WHERE "port" = ${p(2)} ON CONFLICT (${DISCLOSURE_KEY}) DO UPDATE SET "first_at" = ${earlier("first_at", disclosures)}, "last_at" = ${later("last_at", disclosures)}`,
+        `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) SELECT "person", ${p(1)}, "implementation", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer" FROM ${disclosures} WHERE "port" = ${p(2)} ON CONFLICT (${DISCLOSURE_KEY}) DO UPDATE SET "first_at" = ${earlier("first_at", disclosures)}, "last_at" = ${later("last_at", disclosures)}`,
         [to, from],
       );
       await db.run(`DELETE FROM ${disclosures} WHERE "port" = ${p(1)}`, [from]);
@@ -265,7 +262,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
         }
       }
       await db.run(
-        `INSERT INTO ${forgotten} (${FORGOTTEN_COLUMNS}) SELECT ${p(1)}, "recipient", "kind", "country", "status", "category", "persons", "transfer" FROM ${forgotten} WHERE "port" = ${p(2)} ON CONFLICT (${FORGOTTEN_KEY}) DO UPDATE SET "persons" = ${forgotten}."persons" + excluded."persons"`,
+        `INSERT INTO ${forgotten} (${FORGOTTEN_COLUMNS}) SELECT ${p(1)}, "implementation", "recipient", "kind", "country", "status", "category", "persons", "transfer" FROM ${forgotten} WHERE "port" = ${p(2)} ON CONFLICT (${FORGOTTEN_KEY}) DO UPDATE SET "persons" = ${forgotten}."persons" + excluded."persons"`,
         [to, from],
       );
       await db.run(`DELETE FROM ${forgotten} WHERE "port" = ${p(1)}`, [from]);
@@ -286,9 +283,10 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
     countForgotten: async (counts) => {
       for (const counted of counts) {
         await db.run(
-          `INSERT INTO ${forgotten} (${FORGOTTEN_COLUMNS}) VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}) ON CONFLICT (${FORGOTTEN_KEY}) DO UPDATE SET "persons" = ${forgotten}."persons" + excluded."persons"`,
+          `INSERT INTO ${forgotten} (${FORGOTTEN_COLUMNS}) VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)}) ON CONFLICT (${FORGOTTEN_KEY}) DO UPDATE SET "persons" = ${forgotten}."persons" + excluded."persons"`,
           [
             counted.port,
+            counted.implementation,
             counted.recipient,
             counted.kind,
             counted.country,
@@ -330,12 +328,12 @@ export interface ForgottenRecipientsTableStatementFunction {
 }
 
 // The counts of forgotten persons by recipient, which migration 12 of SQLite's storage tables and
-// 13 of PostgreSQL's add. The transfer comes last, where the migration that keeps it added it on
-// PostgreSQL.
+// 13 of PostgreSQL's add.
 export const forgottenRecipientsTableStatement: ForgottenRecipientsTableStatementFunction = (
   table,
 ) => `CREATE TABLE IF NOT EXISTS ${table} (
     "port" TEXT NOT NULL,
+    "implementation" TEXT NOT NULL,
     "recipient" TEXT NOT NULL,
     "kind" TEXT NOT NULL,
     "country" TEXT NOT NULL,
@@ -343,7 +341,7 @@ export const forgottenRecipientsTableStatement: ForgottenRecipientsTableStatemen
     "category" TEXT NOT NULL,
     "persons" BIGINT NOT NULL,
     "transfer" TEXT NOT NULL,
-    PRIMARY KEY ("port", "recipient", "kind", "country", "transfer", "status", "category")
+    PRIMARY KEY ("port", "implementation", "recipient", "kind", "country", "transfer", "status", "category")
   )`;
 
 export interface DisclosuresTableStatementFunction {
@@ -352,12 +350,13 @@ export interface DisclosuresTableStatementFunction {
 
 // The primary key leads with the person, which `disclosures` and `forget` read by, and holds the
 // recipient's identity and the transfer, so each transfer is a disclosure of its own; no transfer is
-// `''` there. The transfer comes last, as for the counts.
+// `''` there.
 export const disclosuresTableStatement: DisclosuresTableStatementFunction = (
   table,
 ) => `CREATE TABLE IF NOT EXISTS ${table} (
     "person" TEXT NOT NULL,
     "port" TEXT NOT NULL,
+    "implementation" TEXT NOT NULL,
     "recipient" TEXT NOT NULL,
     "kind" TEXT NOT NULL,
     "country" TEXT NOT NULL,
@@ -365,7 +364,7 @@ export const disclosuresTableStatement: DisclosuresTableStatementFunction = (
     "first_at" TEXT NOT NULL,
     "last_at" TEXT NOT NULL,
     "transfer" TEXT NOT NULL,
-    PRIMARY KEY ("person", "port", "recipient", "kind", "country", "transfer", "category")
+    PRIMARY KEY ("person", "port", "implementation", "recipient", "kind", "country", "transfer", "category")
   )`;
 
 export interface RecipientTablesStatementsFunction {
@@ -386,49 +385,3 @@ export const recipientTablesStatements: RecipientTablesStatementsFunction = ({
     "declared_at" TEXT NOT NULL
   )`,
 ];
-
-/**
- * The transfer a table that kept a `safeguard` column holds rows of, for each country and safeguard
- * there: `text` as the `transfer` column keeps it.
- */
-export interface SafeguardTransfer {
-  readonly country: string;
-  readonly safeguard: string;
-  readonly text: string;
-}
-
-export interface SafeguardTransfersFunction {
-  (tx: SqlExecutor, table: string, none: null | ""): Promise<readonly SafeguardTransfer[]>;
-}
-
-/**
- * For the migration that keeps the transfer: disclosures and counts kept the safeguard alone before,
- * `none` for no transfer, and their exports derived the rest on every read. A row kept so takes the
- * transfer the lists of the version that migrates it derive, which its exports showed until then.
- * Throws for a country or safeguard no version of Bounda recorded, rather than lose the row.
- */
-export const safeguardTransfers: SafeguardTransfersFunction = async (tx, table, none) =>
-  (
-    await tx.all(
-      `SELECT DISTINCT "country", "safeguard" FROM ${table} WHERE ${none === null ? `"safeguard" IS NOT NULL` : `"safeguard" <> ''`} ORDER BY "country", "safeguard"`,
-      [],
-    )
-  ).map((row) => {
-    const country = String(row.country);
-    const safeguard = String(row.safeguard);
-    if (
-      !COUNTRY_CODES.includes(country as CountryCode) ||
-      !TRANSFER_SAFEGUARDS.includes(safeguard as TransferSafeguard)
-    ) {
-      throw new Error(
-        `${table} holds a recipient in ${JSON.stringify(country)} under the safeguard ${JSON.stringify(safeguard)}, which Bounda does not know, so it cannot tell the transfer those rows rested on: correct or remove them, then start again`,
-      );
-    }
-    return {
-      country,
-      safeguard,
-      text: transferText(
-        recipientTransferOf(country as CountryCode, safeguard as TransferSafeguard),
-      ) as string,
-    };
-  });

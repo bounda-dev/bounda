@@ -71,16 +71,18 @@ const registryOf = ({ orders, told = true }: Deploy): Registry =>
             },
           },
         },
-        ports: { billing: { memory: { default: { send: ignored } } } },
+        ports: {
+          billing: {
+            post: {
+              default: { send: ignored },
+              ...(told ? { recipient: { name: "Billing", kind: "processor", country: "DE" } } : {}),
+            },
+          },
+        },
         recipients: told
           ? {
               billing: {
-                recipient: {
-                  name: "Billing",
-                  kind: "processor",
-                  country: "DE",
-                  categories: ["orders"],
-                },
+                sendsPersonalData: { categories: ["orders"] },
                 onPersonalDataForgotten: ignored,
                 onProcessingRestricted: ignored,
                 onProcessingRestrictionLiftAnnounced: ignored,

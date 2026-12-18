@@ -253,6 +253,7 @@ describe("the SQL forget ledger", () => {
     };
     const disclosure: LedgerDisclosure = {
       port: "customer.mailer",
+      implementation: "mailchimp",
       recipient: "Mailchimp",
       kind: "processor",
       country: "US",

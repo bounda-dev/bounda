@@ -11,7 +11,7 @@ import type { RecordAccess } from "../personal-data/access.ts";
 import { fenceOf, stampFence } from "../personal-data/fences.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
 import { TEST_TENANT_KID, withPersonalKeys } from "../test-support.ts";
-import type { RecipientRuntime, RecipientsRuntime } from "./build.ts";
+import type { ImplementationRecipient, RecipientRuntime, RecipientsRuntime } from "./build.ts";
 import {
   createDisclosures,
   type DisclosingRun,
@@ -23,14 +23,20 @@ import { recipientTransferOf } from "./transfer.ts";
 
 const NOW = new Date("2026-03-01T00:00:00.000Z");
 
+const MAILCHIMP: ImplementationRecipient = {
+  implementation: "mailchimp",
+  name: "Mailchimp",
+  kind: "processor",
+  country: "US",
+  transfer: recipientTransferOf("US", "standard-contractual-clauses"),
+};
+
 const recipient = (overrides: Partial<RecipientRuntime> = {}): RecipientRuntime => ({
   port: "customer.mailer",
   owner: "customer",
   name: "mailer",
-  recipient: "Mailchimp",
-  kind: "processor",
-  country: "US",
-  safeguard: "standard-contractual-clauses",
+  recipient: MAILCHIMP,
+  implementations: new Set(["mailchimp"]),
   categories: ["contact", "profile"],
   formerly: [],
   handlers: {} as RecipientRuntime["handlers"],
@@ -245,7 +251,7 @@ describe("createDisclosures", () => {
       {
         operation: "disclosure",
         detail: {
-          recipient: "customer.mailer",
+          recipient: "customer.mailer.mailchimp",
           handler: "customer.welcome",
           categories: ["contact", "profile"],
         },
@@ -274,11 +280,14 @@ describe("createDisclosures", () => {
   it("sends to the ledger a disclosure under the transfer the lists read now, when the store holds one to the same recipient that differs only in the decision an adequacy decision changed since, and none the store holds as it is", async () => {
     await key("c-1", "contact", "f-contact");
     await key("c-2", "contact", "f-contact-2");
-    const adequate = recipient({ country: "US", safeguard: "adequacy" });
+    const adequate = recipient({
+      recipient: { ...MAILCHIMP, transfer: recipientTransferOf("US", "adequacy") },
+    });
     const now = recipientTransferOf("US", "adequacy") as NonNullable<Disclosure["transfer"]>;
     const held = (person: string, transfer: Disclosure["transfer"]): Disclosure => ({
       person,
       port: "customer.mailer",
+      implementation: "mailchimp",
       recipient: "Mailchimp",
       kind: "processor",
       country: "US",

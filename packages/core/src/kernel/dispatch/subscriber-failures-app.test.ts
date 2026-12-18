@@ -447,7 +447,7 @@ describe("the status of the app", () => {
     const { adapter } = createNodeSqliteAdapter();
     const { app } = await start(adapter);
     expect((await app.status()).schema).toEqual([
-      { database: "storage", scope: "storage", version: 20, latest: 20 },
+      { database: "storage", scope: "storage", version: 21, latest: 21 },
       { database: "storage", scope: "checkpoints", version: 6, latest: 6 },
     ]);
     const inMemory = await start(memory());
@@ -503,7 +503,7 @@ describe("the status of the app", () => {
     await app.runUntilIdle();
     const status = await app.status();
     expect(status.schema).toEqual([
-      { database: "storage", scope: "storage", version: 20, latest: 20 },
+      { database: "storage", scope: "storage", version: 21, latest: 21 },
       { database: "storage", scope: "checkpoints", version: 6, latest: 6 },
       { database: "readModels.customers", scope: "checkpoints", version: 6, latest: 6 },
       { database: "forgetLedger", scope: "forget-ledger", version: 18, latest: 18 },

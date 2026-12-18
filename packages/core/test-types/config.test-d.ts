@@ -128,7 +128,7 @@ declare const env: Readonly<Record<string, string | undefined>>;
  * The fixture registers its `PortsConfig` through `register.d.ts`, and `inventory` has two
  * implementations, so every config here has to choose one.
  */
-const ports = { order: { inventory: "fake" } } as const;
+const ports = { order: { inventory: "fake", mailer: "memory" } } as const;
 
 // The fixture declares personal data, so every config here names a forget ledger, as
 // `defineConfig` requires of it, unless its storage is `memory()`.
@@ -193,7 +193,7 @@ describe("defineConfig", () => {
     defineConfig({
       runtime: { personalData: { forgetLedger: ledger } },
       storage: sqlite,
-      ports: { order: { inventory: "memory" } },
+      ports: { order: { inventory: "memory", mailer: "postmark" } },
     });
     defineConfig({
       runtime: { personalData: { forgetLedger: ledger } },
@@ -204,7 +204,7 @@ describe("defineConfig", () => {
     defineConfig({
       runtime: { personalData: { forgetLedger: ledger } },
       storage: sqlite,
-      ports: { order: { inventory: chosen } },
+      ports: { order: { inventory: chosen, mailer: "memory" } },
     });
   });
 
@@ -746,6 +746,7 @@ describe("defineConfig", () => {
     }>();
     expectTypeOf<LedgerDisclosure>().toEqualTypeOf<{
       readonly port: string;
+      readonly implementation: string;
       readonly recipient: string;
       readonly kind: string;
       readonly country: string;
@@ -1227,6 +1228,8 @@ describe("location", () => {
     }>();
     expectTypeOf<InventoryRecipient>().toEqualTypeOf<{
       readonly port: string;
+      readonly implementation: string;
+      readonly chosen: boolean;
       readonly name: string;
       readonly kind: RecipientKind;
       readonly country: CountryCode;
@@ -1234,7 +1237,7 @@ describe("location", () => {
       readonly categories: readonly string[];
     }>();
     expectTypeOf<
-      NonNullable<RecipientStatus["declared"]>["transfer"]
+      NonNullable<NonNullable<RecipientStatus["declared"]>["recipient"]>["transfer"]
     >().toEqualTypeOf<RecipientTransfer | null>();
     expectTypeOf<PersonalDataExport["transfers"]>().toEqualTypeOf<readonly ExportedTransfer[]>();
     expectTypeOf<PersonalDataExportHeader["transfers"]>().toEqualTypeOf<

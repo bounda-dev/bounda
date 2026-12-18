@@ -833,6 +833,7 @@ describe("bounda forgotten and bounda forget", () => {
     expect(JSON.parse(listed.stdout)).toEqual([
       {
         port: "subscriber.mailer",
+        implementation: "mailchimp",
         name: "Mailchimp",
         kind: "processor",
         country: "US",
@@ -861,7 +862,7 @@ describe("bounda forgotten and bounda forget", () => {
     expect(all).toMatchObject({
       code: EXIT_OK,
       stdout:
-        "recipients\n  subscriber.mailer  Mailchimp, processor, US, transferred to US under standard-contractual-clauses (article 46(2)(c)): contact; 1 person disclosed to it\n",
+        "recipients\n  subscriber.mailer  Mailchimp, through mailchimp, processor, US, transferred to US under standard-contractual-clauses (article 46(2)(c)): contact; 1 person disclosed through it\n",
     });
     const json = JSON.parse(
       (await cli(["recipients", ...withRecipients, "--json"], fixture)).stdout,
@@ -869,7 +870,10 @@ describe("bounda forgotten and bounda forget", () => {
     expect(json).toEqual([
       expect.objectContaining({
         port: "subscriber.mailer",
-        declared: expect.objectContaining({ name: "Mailchimp", categories: ["contact"] }),
+        declared: {
+          recipient: expect.objectContaining({ implementation: "mailchimp", name: "Mailchimp" }),
+          categories: ["contact"],
+        },
         persons: 1,
         failedNotices: 0,
       }),
@@ -903,7 +907,7 @@ describe("bounda forgotten and bounda forget", () => {
     expect(listed).toMatchObject({ code: EXIT_OK, stdout: "[]\n" });
     expect(await cli(["recipients"], fixture)).toMatchObject({
       code: EXIT_OK,
-      stdout: "recipients: none declared\n",
+      stdout: "recipients: no port sends personal data\n",
     });
     expect(await cli(["recipients", "--json"], fixture)).toMatchObject({
       code: EXIT_OK,
@@ -1274,10 +1278,10 @@ describe("bounda forgotten and bounda forget", () => {
   it("documents bounda recipients in its help", async () => {
     const help = (await cli(["recipients", "--help"], fixture)).stdout.replace(/\s+/g, " ");
     expect(help).toContain(
-      "print every recipient a port sends personal data to, how many persons were disclosed to it and its failed notices; with a person, print as JSON the recipients of their data, recorded in the access log",
+      "print every port that sends personal data, who receives it, how many persons were disclosed through it and its failed notices; with a person, print as JSON the recipients of their data, recorded in the access log",
     );
     expect(help).toContain("person the id of the person whose recipients to print");
-    expect(help).toContain("--json print every recipient as JSON");
+    expect(help).toContain("--json print every port as JSON");
     expect(help).toContain("--actor <id>");
   });
 
@@ -2098,7 +2102,7 @@ describe("bounda status", () => {
         /^dead letter retention: 30d, next purge (when a letter is resolved|\d{4}-)/,
       ),
       "subscriber failure retention: 30d, next purge when a failure is resolved",
-      "recipients: none declared",
+      "recipients: no port sends personal data",
     ]);
     expect(logged(result.stderr, "info", "personal data accessed")).toEqual([]);
   });
@@ -2322,17 +2326,21 @@ describe("bounda forget-tenant and bounda tenant-key", () => {
       checked.stdout.startsWith(`${into} is a whole export of tenant ${tenant} up to position `),
     ).toBe(true);
     expect(checked.stdout).toContain(": 2 persons, ");
-    // As the release before wrote it, ahead of an upgrade.
-    const before = `${into}.v10`;
+    // As the release before wrote it.
+    const before = `${into}.v11`;
     const [first, ...rest] = (await readFile(into, "utf8")).split("\n");
     const header = JSON.parse(first ?? "");
     await writeFile(
       before,
-      [JSON.stringify({ ...header, header: { ...header.header, version: 10 } }), ...rest].join(
+      [JSON.stringify({ ...header, header: { ...header.header, version: 11 } }), ...rest].join(
         "\n",
       ),
     );
-    expect(await cli(["check-tenant-export", before], fixture)).toMatchObject({ code: EXIT_OK });
+    const outdated = await cli(["check-tenant-export", before], fixture);
+    expect(outdated).toMatchObject({ code: EXIT_FAILURE, stdout: "" });
+    expect(outdated.stderr).toBe(
+      "error: The tenant export is in format bounda.tenant-export version 11, not bounda.tenant-export version 12\n",
+    );
     const cut = `${into}.cut`;
     await writeFile(cut, (await readFile(into, "utf8")).split("\n").slice(0, -2).join("\n"));
     const refused = await cli(["check-tenant-export", cut], fixture);

@@ -4,13 +4,9 @@ export interface Mailer {
   send(to: string, message: string): Promise<void>;
 }
 
-export const recipient = {
-  name: "Postmark",
-  kind: "processor",
-  country: "US",
-  safeguard: "standard-contractual-clauses",
+export const sendsPersonalData = {
   categories: ["delivery"],
-} satisfies Port.Recipient;
+} satisfies Port.SendsPersonalData;
 
 export const onPersonalDataForgotten = async ({
   event,

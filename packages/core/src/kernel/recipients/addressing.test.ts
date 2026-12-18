@@ -21,6 +21,7 @@ const renamed = (port: string): string => (port === "customer.old" ? "customer.m
 const disclosure = (port: string, category: string, person = "c-1"): Disclosure => ({
   person,
   port,
+  implementation: "mailchimp",
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",

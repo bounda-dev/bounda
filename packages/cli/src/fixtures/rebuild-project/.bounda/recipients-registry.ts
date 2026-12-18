@@ -48,16 +48,22 @@ export const registry = {
       },
       processes: {},
       literals: {},
-      ports: { mailer: { memory: { default: { send: async () => undefined } } } },
+      ports: {
+        mailer: {
+          mailchimp: {
+            default: { send: async () => undefined },
+            recipient: {
+              name: "Mailchimp",
+              kind: "processor",
+              country: "US",
+              safeguard: "standard-contractual-clauses",
+            },
+          },
+        },
+      },
       recipients: {
         mailer: {
-          recipient: {
-            name: "Mailchimp",
-            kind: "processor",
-            country: "US",
-            safeguard: "standard-contractual-clauses",
-            categories: ["contact"],
-          },
+          sendsPersonalData: { categories: ["contact"] },
           onPersonalDataForgotten: told,
           onProcessingRestricted: told,
           onProcessingRestrictionLiftAnnounced: told,

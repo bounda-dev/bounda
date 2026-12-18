@@ -280,19 +280,26 @@ export interface FormatRecipientsFunction {
   (recipients: readonly RecipientStatus[]): readonly string[];
 }
 
+// Who receives what the port sends now.
+const receiver = (recipient: NonNullable<RecipientStatus["declared"]>["recipient"]): string => {
+  if (recipient === null) return "nothing leaves the app through the implementation chosen";
+  const { implementation, name, kind, country, transfer } = recipient;
+  return `${name}, through ${implementation}, ${kind}, ${country}${transfer === null ? "" : `, ${formatTransfer(transfer, "recipient")}`}`;
+};
+
 /**
- * Every recipient, one line each, and what of it needs an operator, as `bounda status` and
+ * Every port that sends personal data, one line each, and what of it needs an operator, as `bounda status` and
  * `bounda recipients` print them.
  */
 export const formatRecipients: FormatRecipientsFunction = (recipients) =>
   recipients.length === 0
-    ? ["recipients: none declared"]
+    ? ["recipients: no port sends personal data"]
     : [
         "recipients",
         ...recipients.flatMap(({ port, declared, persons, catchingUp, failedNotices }) => [
           declared === null
-            ? `  ${port}  no longer declared, ${plural(persons, "person")} disclosed to it`
-            : `  ${port}  ${declared.name}, ${declared.kind}, ${declared.country}${declared.transfer === null ? "" : `, ${formatTransfer(declared.transfer, "recipient")}`}: ${declared.categories.join(", ")}; ${plural(persons, "person")} disclosed to it`,
+            ? `  ${port}  no longer declared, ${plural(persons, "person")} disclosed through it`
+            : `  ${port}  ${receiver(declared.recipient)}: ${declared.categories.join(", ")}; ${plural(persons, "person")} disclosed through it`,
           ...(catchingUp ? ["    being told what was recorded before it was declared"] : []),
           ...(failedNotices === 0
             ? []

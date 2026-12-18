@@ -145,7 +145,11 @@ export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({
     batchSize: config.runtime.dispatcher.batchSize,
     // A port's key, not its implementation, is all a disclosure is held under.
     portOf: currentPort(
-      buildRecipients({ registry, categories, ports: { byAggregate: {}, byReadModel: {} } }),
+      buildRecipients({
+        registry,
+        categories,
+        ports: { byAggregate: {}, byReadModel: {}, chosen: {} },
+      }),
     ),
   };
 };

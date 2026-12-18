@@ -2,6 +2,7 @@ import { ConfigurationError } from "@bounda-dev/core";
 import type { SchemaScopeName, SchemaVersion } from "@bounda-dev/core/adapter";
 import {
   acceptedDeclarationTableStatement,
+  disclosuresTableStatement,
   eventMarksTableStatement,
   eventTypesTableStatement,
   fillEventTypesStatement,
@@ -45,7 +46,6 @@ import {
   type SchemaScope,
   type SqlExecutor,
   type SqlTransaction,
-  safeguardTransfers,
   schemaMigrationsTableFor,
   supersededKeysTableStatements,
   tenancyTableStatement,
@@ -238,77 +238,20 @@ const adoptCategories = async (
 };
 
 /**
- * The fourteenth migration: disclosures and the counts of forgotten persons keep the transfer each
- * rested on, in place of the safeguard alone. Dropping the safeguard drops the counts' primary key,
- * which takes the transfer in its place.
+ * The twenty-second migration: a disclosure and a count of forgotten persons name the
+ * implementation the data went through, in their primary keys. What was kept without it cannot say
+ * which one it was, so both tables start again empty.
  */
-const keepTransfers = async (
-  tx: SqlTransaction,
-  schema: string,
-  tables: StorageTables,
-): Promise<void> => {
-  const kept = [
-    { table: tables.disclosures, none: null, key: null },
-    {
-      table: tables.forgottenRecipients,
-      none: "",
-      key: `"port", "recipient", "kind", "country", "transfer", "status", "category"`,
-    },
-  ] as const;
-  for (const { table, none, key } of kept) {
-    // A table created by this version's sixth or thirteenth migration holds the transfer already.
-    if (!(await columnsOf(tx, schema, table)).has("safeguard")) continue;
-    const transfers = await safeguardTransfers(tx, table, none);
-    const statements =
-      none === null
-        ? [`ALTER TABLE ${table} ADD COLUMN "transfer" text`]
-        : [
-            `ALTER TABLE ${table} ADD COLUMN "transfer" text NOT NULL DEFAULT ''`,
-            `ALTER TABLE ${table} ALTER COLUMN "transfer" DROP DEFAULT`,
-          ];
-    for (const statement of statements) await tx.run(statement, []);
-    for (const { country, safeguard, text } of transfers) {
-      await tx.run(
-        `UPDATE ${table} SET "transfer" = $1 WHERE "country" = $2 AND "safeguard" = $3`,
-        [text, country, safeguard],
-      );
-    }
-    await tx.run(`ALTER TABLE ${table} DROP COLUMN "safeguard"`, []);
-    if (key !== null) await tx.run(`ALTER TABLE ${table} ADD PRIMARY KEY (${key})`, []);
+const keepImplementations = async (tx: SqlTransaction, tables: StorageTables): Promise<void> => {
+  const { disclosures, forgottenRecipients } = tables;
+  for (const statement of [
+    `DROP TABLE ${disclosures}`,
+    `DROP TABLE ${forgottenRecipients}`,
+    disclosuresTableStatement(disclosures),
+    forgottenRecipientsTableStatement(forgottenRecipients),
+  ]) {
+    await tx.run(statement, []);
   }
-};
-
-/**
- * The fifteenth migration: a disclosure is told apart by the recipient's identity and the transfer
- * too, so a later one under another keeps a row of its own. Its primary key takes them in, and no
- * transfer is `''` there, where it was `NULL`.
- */
-const keyDisclosuresByTransfer = async (
-  tx: SqlTransaction,
-  schema: string,
-  { disclosures }: StorageTables,
-): Promise<void> => {
-  const table = disclosures.slice(1, -1);
-  const nullable = await tx.all(
-    `SELECT "is_nullable" FROM information_schema.columns WHERE "table_schema" = $1 AND "table_name" = $2 AND "column_name" = 'transfer' AND "is_nullable" = 'YES'`,
-    [schema, table],
-  );
-  // A table this version created is keyed so already.
-  if (nullable.length === 0) return;
-  const primary = await tx.all(
-    `SELECT "constraint_name" FROM information_schema.table_constraints WHERE "table_schema" = $1 AND "table_name" = $2 AND "constraint_type" = 'PRIMARY KEY'`,
-    [schema, table],
-  );
-  // The primary key makes the transfer NOT NULL.
-  const statements = [
-    `UPDATE ${disclosures} SET "transfer" = '' WHERE "transfer" IS NULL`,
-    ...primary.map(
-      ({ constraint_name }) =>
-        `ALTER TABLE ${disclosures} DROP CONSTRAINT ${quoteIdentifier(String(constraint_name))}`,
-    ),
-    `ALTER TABLE ${disclosures} ADD PRIMARY KEY ("person", "port", "recipient", "kind", "country", "transfer", "category")`,
-  ];
-  for (const statement of statements) await tx.run(statement, []);
 };
 
 // The twentieth migration: a restriction is told apart by the change that made it too, empty for
@@ -571,8 +514,9 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       version: 13,
       migrate: (tx) => tx.run(forgottenRecipientsTableStatement(tables.forgottenRecipients), []),
     },
-    { version: 14, migrate: (tx) => keepTransfers(tx, schema, tables) },
-    { version: 15, migrate: (tx) => keyDisclosuresByTransfer(tx, schema, tables) },
+    // Kept for the numbering: they changed the two tables version 22 makes again.
+    { version: 14, migrate: async () => {} },
+    { version: 15, migrate: async () => {} },
     { version: 16, migrate: (tx) => catalogue(tx, tables) },
     { version: 17, migrate: (tx) => keepOpeningsMarksAndInstances(tx, schema, tables) },
     // Empty: only an app that starts knows the lineages of its names.
@@ -604,6 +548,7 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       version: 21,
       migrate: (tx) => tx.run(acceptedDeclarationTableStatement(tables.acceptedDeclaration), []),
     },
+    { version: 22, migrate: (tx) => keepImplementations(tx, tables) },
   ],
 });
 

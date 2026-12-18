@@ -41,6 +41,7 @@ const disclosed: ForgetLedgerEntry = {
   reason: "requested",
   disclosure: {
     port: "customer.mailer",
+    implementation: "mailchimp",
     recipient: "Mailchimp",
     kind: "processor",
     country: "US",
@@ -111,6 +112,7 @@ describe("addressedTenant", () => {
         {
           person: "c-1",
           port: "customer.crm",
+          implementation: "brevo",
           recipient: "Brevo",
           kind: "third-party",
           country: "FR",

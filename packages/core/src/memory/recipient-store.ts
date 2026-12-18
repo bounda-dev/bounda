@@ -29,6 +29,7 @@ export interface CreateKeptRecipientStoreFunction {
 
 const byDisclosure = (a: StoredDisclosure, b: StoredDisclosure): number =>
   codePointOrder(a.port, b.port) ||
+  codePointOrder(a.implementation, b.implementation) ||
   codePointOrder(a.recipient, b.recipient) ||
   codePointOrder(a.category, b.category) ||
   codePointOrder(a.firstAt, b.firstAt) ||
@@ -202,6 +203,7 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
       [...disclosures.values()].map((row) => ({
         person: row.person,
         port: row.port,
+        implementation: row.implementation,
         recipient: row.recipient,
         kind: row.kind,
         country: row.country,
@@ -221,6 +223,7 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
     forgottenRows: () =>
       [...forgotten.values()].map((row) => ({
         port: row.port,
+        implementation: row.implementation,
         recipient: row.recipient,
         kind: row.kind,
         country: row.country,

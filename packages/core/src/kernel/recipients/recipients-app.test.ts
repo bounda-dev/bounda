@@ -30,11 +30,12 @@ import type {
   NotifiedRecipient,
   PersonRecipient,
   RecipientDeclaration,
+  SendsPersonalData,
 } from "../../modules/recipient.ts";
 import { PARTIAL_ADEQUACY } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
-import { createTestApp } from "../../testing/index.ts";
+import { createTestApp, standInFor } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { defineForgetLedger } from "../personal-data/forget-ledger.ts";
@@ -79,11 +80,24 @@ interface CustomerRow {
 
 const START = new Date("2026-03-01T00:00:00.000Z");
 
-// One recipient module whose handlers record what they are told, in `told`, and fail while
+// What a port sends and who receives it through its one implementation, as `registryWith` splits it.
+type Declared = RecipientDeclaration & SendsPersonalData<string>;
+
+const recipientOf = ({ categories: _, formerly: __, ...recipient }: Declared) => recipient;
+
+const implementationOf = ({ name }: Declared): string => name.toLowerCase();
+
+// The implementation that sends to the recipient declared, with a default that does nothing.
+const sends = (declared: Declared | null): Readonly<Record<string, unknown>> =>
+  declared === null
+    ? { memory: { default: {} } }
+    : { [implementationOf(declared)]: { default: {}, recipient: recipientOf(declared) } };
+
+// One port module whose handlers record what they are told, in `told`, and fail while
 // `failing` names their port.
 const recipientModule = (
   port: string,
-  recipient: RecipientDeclaration<string>,
+  { categories, formerly }: SendsPersonalData<string>,
   told: Notice[],
   failing: Set<string>,
 ) => {
@@ -119,7 +133,7 @@ const recipientModule = (
       });
     };
   return {
-    recipient,
+    sendsPersonalData: { categories, ...(formerly === undefined ? {} : { formerly }) },
     onPersonalDataForgotten: handler("PersonalDataForgotten"),
     onProcessingRestricted: handler("ProcessingRestricted"),
     onProcessingRestrictionLiftAnnounced: handler("ProcessingRestrictionLiftAnnounced"),
@@ -129,7 +143,7 @@ const recipientModule = (
   };
 };
 
-const MAILCHIMP: RecipientDeclaration<string> = {
+const MAILCHIMP: Declared = {
   name: "Mailchimp",
   kind: "processor",
   country: "US",
@@ -137,7 +151,14 @@ const MAILCHIMP: RecipientDeclaration<string> = {
   categories: ["contact"],
 };
 
-const BREVO: RecipientDeclaration<string> = {
+const AUDIENCE: Declared = {
+  name: "Audience",
+  kind: "processor",
+  country: "DE",
+  categories: ["contact"],
+};
+
+const BREVO: Declared = {
   name: "Brevo",
   kind: "third-party",
   country: "FR",
@@ -147,8 +168,8 @@ const BREVO: RecipientDeclaration<string> = {
 interface RegistryOptions {
   readonly told: Notice[];
   readonly failing?: Set<string>;
-  readonly mailer?: RecipientDeclaration<string> | null;
-  readonly crm?: RecipientDeclaration<string> | null;
+  readonly mailer?: Declared | null;
+  readonly crm?: Declared | null;
   // The port name the mailer is declared under, for a rename.
   readonly mailerPort?: string;
   readonly drop?: ReadonlySet<string>;
@@ -207,8 +228,8 @@ const registryWith = ({
           },
         },
         ports: {
-          [mailerPort]: { memory: { default: {} } },
-          crm: { memory: { default: {} } },
+          [mailerPort]: sends(mailer),
+          crm: sends(crm),
         },
         recipients,
         commands: {
@@ -289,14 +310,9 @@ const registryWith = ({
             email: f.string().optional().personal({ category: "contact" }),
           }),
         },
-        ports: { audience: { memory: { default: {} } } },
+        ports: { audience: sends(AUDIENCE) },
         recipients: {
-          audience: recipientModule(
-            "customers.audience",
-            { name: "Audience", kind: "processor", country: "DE", categories: ["contact"] },
-            told,
-            failing,
-          ),
+          audience: recipientModule("customers.audience", AUDIENCE, told, failing),
         },
         projections: {
           customer: {
@@ -355,8 +371,8 @@ const registryWith = ({
 
 let starts = 0;
 
-// The registry with each port's one implementation the double given, and its access log going to
-// `onAccess`.
+// The registry with each port's one implementation the double given, under its name and with its
+// recipient, and its access log going to `onAccess`.
 const registryWithDoubles = (
   registry: Registry,
   doubles: Readonly<Record<string, Readonly<Record<string, Sender>>>>,
@@ -365,9 +381,14 @@ const registryWithDoubles = (
   const withPorts = <Entry extends { readonly ports?: object }>(name: string, entry: Entry) => ({
     ...entry,
     ports: Object.fromEntries(
-      Object.keys(entry.ports ?? {}).map((port) => [
+      Object.entries(entry.ports ?? {}).map(([port, implementations]) => [
         port,
-        { memory: { default: doubles[name]?.[port] } },
+        Object.fromEntries(
+          Object.entries(implementations).map(([implementation, module]) => [
+            implementation,
+            { ...(module as object), default: doubles[name]?.[port] },
+          ]),
+        ),
       ]),
     ),
   });
@@ -382,6 +403,26 @@ const registryWithDoubles = (
     ),
   } as unknown as Registry);
 };
+
+// A test app's doubles, each standing in for its port's one implementation.
+const standingIn = (
+  registry: Registry,
+  doubles: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+) =>
+  Object.fromEntries(
+    Object.entries(doubles).map(([owner, ports]) => {
+      const entry = registry.aggregates[owner] ?? registry.readModels[owner];
+      return [
+        owner,
+        Object.fromEntries(
+          Object.entries(ports).map(([port, double]) => [
+            port,
+            standInFor(Object.keys(entry?.ports?.[port] ?? {})[0] ?? "", double),
+          ]),
+        ),
+      ];
+    }),
+  ) as never;
 
 const sender = (calls: (string | null)[]): Sender => ({
   send: async ({ to }) => {
@@ -422,7 +463,7 @@ const start = async ({
       ? await createTestApp({
           registry,
           now: START,
-          ports: { customer: ports, customers: { audience: sender(shared) } } as never,
+          ports: standingIn(registry, { customer: ports, customers: { audience: sender(shared) } }),
           onPersonalDataAccess,
         })
       : await (async () => {
@@ -487,7 +528,7 @@ describe("recipients of personal data", () => {
         operation: "disclosure",
         persons: ["c-1"],
         detail: {
-          recipient: "customer.mailer",
+          recipient: "customer.mailer.mailchimp",
           handler: "customer.welcomeOnCustomerRegistered",
           categories: ["contact"],
         },
@@ -587,9 +628,9 @@ describe("recipients of personal data", () => {
         .filter((access) => access.operation === "disclosure")
         .map(({ persons, detail }) => [persons, (detail as { recipient: string }).recipient]),
     ).toEqual([
-      [["c-1"], "customer.mailer"],
-      [["c-2"], "customer.mailer"],
-      [["c-1"], "customer.crm"],
+      [["c-1"], "customer.mailer.mailchimp"],
+      [["c-2"], "customer.mailer.mailchimp"],
+      [["c-1"], "customer.crm.brevo"],
     ]);
     expect((await app.recipientsOf("c-2")).map(({ port, status }) => [port, status])).toEqual([
       ["customer.crm", "declared"],
@@ -627,13 +668,13 @@ describe("recipients of personal data", () => {
       const started = await createTestApp({
         registry,
         now: START,
-        ports: {
+        ports: standingIn(registry, {
           customer: {
             mailer: async (to: string | null) => void called.push(to),
             crm: sender([]),
           },
           customers: { audience: sender([]) },
-        } as never,
+        }),
       });
       return {
         app: started.app,
@@ -765,14 +806,9 @@ describe("recipients of personal data", () => {
             commands: {},
             policies: {},
             processes: {},
-            ports: { mailer: { memory: { default: {} } } },
+            ports: { mailer: sends(MAILCHIMP) },
             recipients: {
-              mailer: recipientModule(
-                "counter.mailer",
-                { ...MAILCHIMP, categories: ["default"] },
-                [],
-                new Set(),
-              ),
+              mailer: recipientModule("counter.mailer", { categories: ["default"] }, [], new Set()),
             },
           },
         },
@@ -1134,7 +1170,7 @@ describe("recipients of personal data", () => {
     await (
       await start({ told, adapter, registry: registryWith({ told, mailer: null }) })
     ).app.stop();
-    const narrowed: RecipientDeclaration<string> = { ...BREVO, categories: ["contact"] };
+    const narrowed: Declared = { ...BREVO, categories: ["contact"] };
     await (
       await start({
         told,
@@ -1161,7 +1197,7 @@ describe("recipients of personal data", () => {
     });
     await before.register("c-1", "1 Main Street");
     await before.app.stop();
-    const invoicing: RecipientDeclaration<string> = { ...BREVO, categories: ["invoices"] };
+    const invoicing: Declared = { ...BREVO, categories: ["invoices"] };
     const declared = await start({
       told,
       adapter,
@@ -1249,7 +1285,7 @@ describe("recipients of personal data", () => {
     await before.app.forget("c-1");
     await before.app.runUntilIdle();
     await before.app.stop();
-    const invoicing: RecipientDeclaration<string> = { ...BREVO, categories: ["invoices"] };
+    const invoicing: Declared = { ...BREVO, categories: ["invoices"] };
     const failing = new Set(["customer.mailer"]);
     const declared = await start({
       told,
@@ -1342,7 +1378,7 @@ describe("recipients of personal data", () => {
       start({ told, adapter, mailerPort: "newsletter", registry: renamed }),
     ).rejects.toEqual(
       new ConfigurationError(
-        "No port of the app declares or names in recipient.formerly these ports, still to be told, presumed, of what came before they were declared: customer.mailer. Keep each declared, or named in recipient.formerly of the port that took it over, until bounda status no longer says it is catching up",
+        "No port of the app declares or names in sendsPersonalData.formerly these ports, still to be told, presumed, of what came before they were declared: customer.mailer. Keep each declared, or named in sendsPersonalData.formerly of the port that took it over, until bounda status no longer says it is catching up",
       ),
     );
     expect(await rows()).toEqual(held);
@@ -1804,6 +1840,7 @@ describe("recipients of personal data", () => {
       many.map((person) => ({
         person,
         port: "customer.mailer",
+        implementation: "mailchimp",
         recipient: "Mailchimp",
         kind: "processor",
         country: "US",
@@ -1948,10 +1985,10 @@ describe("recipients of personal data", () => {
       const { app } = await createTestApp({
         registry,
         adapter: { ...adapter, createStorage: async () => counting(await adapter.createStorage()) },
-        ports: {
+        ports: standingIn(registry, {
           customer: { mailer: sender([]), crm: sender([]) },
           customers: { audience: sender([]) },
-        } as never,
+        }),
       });
       const commands = app.commands as unknown as Record<string, (payload: unknown) => unknown>;
       await commands.registerCustomer?.({
@@ -1967,7 +2004,8 @@ describe("recipients of personal data", () => {
       return read;
     };
     const { customers } = registryWith({ told: [] }).readModels;
-    const { recipients: _, ...unshared } = customers as typeof customers & { recipients: object };
+    const { recipients: _, ...shared } = customers as typeof customers & { recipients: object };
+    const unshared = { ...shared, ports: { audience: sends(null) } };
     const withoutReadModelRecipients = (registry: Registry): Registry =>
       ({ ...registry, readModels: { customers: unshared } }) as Registry;
     const aggregateOnly = withoutReadModelRecipients(registryWith({ told: [] }));
@@ -2024,7 +2062,7 @@ describe("recipients of personal data", () => {
     expect(
       accesses.filter((access) => access.operation === "disclosure").map(({ detail }) => detail),
     ).toContainEqual({
-      recipient: "customer.crm",
+      recipient: "customer.crm.brevo",
       handler: "customer.onboarding",
       categories: ["contact", "invoices"],
     });
@@ -2214,6 +2252,7 @@ describe("recipients of personal data", () => {
     expect(recipients).toEqual([
       {
         port: "customer.crm",
+        implementation: "brevo",
         name: "Brevo",
         kind: "third-party",
         country: "FR",
@@ -2226,6 +2265,7 @@ describe("recipients of personal data", () => {
       },
       {
         port: "customer.mailer",
+        implementation: "mailchimp",
         name: "Mailchimp",
         kind: "processor",
         country: "US",
@@ -2243,6 +2283,7 @@ describe("recipients of personal data", () => {
       },
       {
         port: "customers.audience",
+        implementation: "audience",
         name: "Audience",
         kind: "processor",
         country: "DE",
@@ -2310,7 +2351,13 @@ describe("recipients of personal data", () => {
     });
     await second.commands.syncCustomer?.({ customerId: "c-1" });
     await second.commands.syncCustomer?.({ customerId: "c-1" });
-    const identity = { port: "customer.crm", name: "Brevo", kind: "third-party", country: "US" };
+    const identity = {
+      port: "customer.crm",
+      implementation: "brevo",
+      name: "Brevo",
+      kind: "third-party",
+      country: "US",
+    };
     const transfers = [
       {
         ...identity,
@@ -2394,6 +2441,7 @@ describe("recipients of personal data", () => {
 
   const MAILER = {
     port: "customer.mailer",
+    implementation: "mailchimp",
     name: "Mailchimp",
     kind: "processor",
     country: "US",
@@ -2408,6 +2456,7 @@ describe("recipients of personal data", () => {
 
   const CRM = {
     port: "customer.crm",
+    implementation: "brevo",
     name: "Brevo",
     kind: "third-party",
     country: "FR",
@@ -2600,6 +2649,7 @@ describe("recipients and the forget ledger", () => {
           // The transfer it rests on now, kept as it is.
           disclosure: {
             port: "customer.mailer",
+            implementation: "mailchimp",
             recipient: "Mailchimp",
             kind: "processor",
             country: "US",
@@ -2630,6 +2680,7 @@ describe("recipients and the forget ledger", () => {
       reason: "requested",
       disclosure: {
         port: "customer.mailer",
+        implementation: "mailchimp",
         recipient: "Mailchimp",
         kind: "processor",
         country: "US",
@@ -2675,11 +2726,7 @@ describe("recipients and the forget ledger", () => {
       safeguard: "adequacy",
       adequacyScope: "data-privacy-framework",
     } as const;
-    const startOn = async (
-      storage: Adapter,
-      crm: RecipientDeclaration<string>,
-      now: Date,
-    ): Promise<BoundaApp> => {
+    const startOn = async (storage: Adapter, crm: Declared, now: Date): Promise<BoundaApp> => {
       const app = await createApp({
         registry: registryWithDoubles(
           registryWith({ told: [], crm }),
@@ -3046,16 +3093,17 @@ describe("a forgotten tenant's recipients and its forget ledger", () => {
     const told: Notice[] = [];
     const failing = new Set<string>();
     const ledgerAdapter = memory();
+    const registry = registryWith({ told, failing });
     const { app } = await createTestApp({
-      registry: registryWith({ told, failing }),
+      registry,
       now: START,
       config: {
         runtime: { personalData: { forgetLedger: { store: ledgerAdapter, keepFor: "1d" } } },
       },
-      ports: {
+      ports: standingIn(registry, {
         customer: { mailer: sender([]), crm: sender([]) },
         customers: { audience: sender([]) },
-      } as never,
+      }),
     });
     stops.push(() => app.stop());
     await registerOn(app, "c-1");
@@ -3099,72 +3147,91 @@ describe("a forgotten tenant's recipients and its forget ledger", () => {
 });
 
 describe("recipient declarations", () => {
-  const failing = async (mailer: unknown, message: string): Promise<void> => {
-    const told: Notice[] = [];
-    const registry = registryWith({ told });
+  // The registry with the mailer's port module or its implementation another.
+  const registryOf = ({
+    port = recipientModule("customer.mailer", MAILCHIMP, [], new Set()),
+    implementation = { default: {}, recipient: recipientOf(MAILCHIMP) },
+  }: {
+    readonly port?: object;
+    readonly implementation?: object;
+  }): Registry => {
+    const registry = registryWith({ told: [] });
     const customer = registry.aggregates.customer as unknown as {
       recipients: Record<string, unknown>;
+      ports: Record<string, unknown>;
     };
-    customer.recipients.mailer = mailer;
-    await expect(createTestApp({ registry })).rejects.toThrow(new ConfigurationError(message));
+    customer.recipients.mailer = port;
+    customer.ports.mailer = { mailchimp: implementation };
+    return registry;
   };
-  const module = (recipient: unknown, drop?: string) => {
+  const failing = async (
+    parts: Parameters<typeof registryOf>[0],
+    message: string,
+  ): Promise<void> => {
+    await expect(createTestApp({ registry: registryOf(parts) })).rejects.toThrow(
+      new ConfigurationError(message),
+    );
+  };
+  const module = (sendsPersonalData: unknown, drop?: string) => {
     const full = recipientModule("customer.mailer", MAILCHIMP, [], new Set());
-    const { [drop ?? "-"]: _, ...rest } = { ...full, recipient } as Record<string, unknown>;
-    return rest;
+    const { [drop ?? "-"]: _, ...rest } = { ...full, sendsPersonalData } as Record<string, unknown>;
+    return { port: rest };
   };
+  const through = (recipient: unknown) => ({ implementation: { default: {}, recipient } });
+  const MAILCHIMP_RECIPIENT = recipientOf(MAILCHIMP);
+  const BREVO_RECIPIENT = recipientOf(BREVO);
 
-  it("refuses a recipient without a name, a kind, a country or its categories", async () => {
+  it("refuses a recipient without a name, a kind or a country, and a port without its categories", async () => {
     await failing(
-      module({ ...MAILCHIMP, name: " " }),
-      "Port customer.mailer: recipient.name must name who receives the data",
+      through({ ...MAILCHIMP_RECIPIENT, name: " " }),
+      'Port customer.mailer, implementation "mailchimp": recipient.name must name who receives the data',
     );
     await failing(
-      module({ ...MAILCHIMP, kind: "partner" }),
-      'Port customer.mailer: recipient.kind "partner" is none of "processor", "joint-controller", "third-party"',
+      through({ ...MAILCHIMP_RECIPIENT, kind: "partner" }),
+      'Port customer.mailer, implementation "mailchimp": recipient.kind "partner" is none of "processor", "joint-controller", "third-party"',
     );
     await failing(
-      module({ ...MAILCHIMP, country: "XX" }),
-      'Port customer.mailer: recipient.country "XX" is not an ISO 3166-1 alpha-2 code',
+      through({ ...MAILCHIMP_RECIPIENT, country: "XX" }),
+      'Port customer.mailer, implementation "mailchimp": recipient.country "XX" is not an ISO 3166-1 alpha-2 code',
     );
     await failing(
-      module({ ...MAILCHIMP, categories: [] }),
-      "Port customer.mailer: recipient.categories must list the categories of personal data the port sends it",
+      module({ categories: [] }),
+      "Port customer.mailer: sendsPersonalData.categories must list the categories of personal data the port sends",
     );
     await failing(
-      module({ ...MAILCHIMP, categories: ["profile"] }),
-      'Port customer.mailer: recipient.categories names "profile", which the app does not have',
+      module({ categories: ["profile"] }),
+      'Port customer.mailer: sendsPersonalData.categories names "profile", which the app does not have',
     );
     await failing(
-      module({ ...MAILCHIMP, categories: ["contact", "contact"] }),
-      "Port customer.mailer: recipient.categories names a category twice",
+      module({ categories: ["contact", "contact"] }),
+      "Port customer.mailer: sendsPersonalData.categories names a category twice",
     );
     await failing(
-      module("Mailchimp"),
-      "Port customer.mailer: recipient must be an object: { name, kind, country, categories }",
+      through("Mailchimp"),
+      'Port customer.mailer, implementation "mailchimp": recipient must be an object, { name, kind, country }, or null',
     );
   });
 
   it("asks a transfer out of the EEA for its safeguard, and refuses one within it", async () => {
-    const { safeguard: _, ...unsafe } = MAILCHIMP;
+    const { safeguard: _, ...unsafe } = MAILCHIMP_RECIPIENT as Readonly<Record<string, unknown>>;
     await failing(
-      module(unsafe),
-      'Port customer.mailer: recipient.country US is outside the European Economic Area, so recipient.safeguard names what the transfer rests on: one of "adequacy", "standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"',
+      through(unsafe),
+      'Port customer.mailer, implementation "mailchimp": recipient.country US is outside the European Economic Area, so recipient.safeguard names what the transfer rests on: one of "adequacy", "standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"',
     );
     await failing(
-      module({ ...BREVO, safeguard: "adequacy" }),
-      "Port customer.mailer: recipient.country FR is in the European Economic Area, so it takes no safeguard",
+      through({ ...BREVO_RECIPIENT, safeguard: "adequacy" }),
+      'Port customer.mailer, implementation "mailchimp": recipient.country FR is in the European Economic Area, so it takes no safeguard',
     );
     await failing(
-      module({ ...BREVO, country: "RE", safeguard: "standard-contractual-clauses" }),
-      "Port customer.mailer: recipient.country RE is in the European Economic Area, so it takes no safeguard",
+      through({ ...BREVO_RECIPIENT, country: "RE", safeguard: "standard-contractual-clauses" }),
+      'Port customer.mailer, implementation "mailchimp": recipient.country RE is in the European Economic Area, so it takes no safeguard',
     );
   });
 
   it("refuses adequacy for a country the European Commission has adopted no decision for", async () => {
     await failing(
-      module({ ...MAILCHIMP, country: "IN", safeguard: "adequacy" }),
-      'Port customer.mailer: recipient.country IN has no adequacy decision of the European Commission, so the transfer rests on another safeguard: one of "standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"',
+      through({ ...MAILCHIMP_RECIPIENT, country: "IN", safeguard: "adequacy" }),
+      'Port customer.mailer, implementation "mailchimp": recipient.country IN has no adequacy decision of the European Commission, so the transfer rests on another safeguard: one of "standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"',
     );
   });
 
@@ -3172,47 +3239,58 @@ describe("recipient declarations", () => {
     const OTHERS =
       '"standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"';
     const US =
-      "Port customer.mailer: recipient.country US has an adequacy decision, Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone";
+      'Port customer.mailer, implementation "mailchimp": recipient.country US has an adequacy decision, Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone';
     const USE =
       ': once you verified the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, declare adequacyScope: "data-privacy-framework" beside the safeguard, or rest the transfer on another safeguard: one of';
-    await failing(module({ ...MAILCHIMP, safeguard: "adequacy" }), `${US}${USE} ${OTHERS}`);
     await failing(
-      module({ ...MAILCHIMP, safeguard: "adequacy", adequacyScope: "pipeda" }),
+      through({ ...MAILCHIMP_RECIPIENT, safeguard: "adequacy" }),
+      `${US}${USE} ${OTHERS}`,
+    );
+    await failing(
+      through({ ...MAILCHIMP_RECIPIENT, safeguard: "adequacy", adequacyScope: "pipeda" }),
       `${US}, and recipient.adequacyScope "pipeda" is not its scope${USE} ${OTHERS}`,
     );
     await failing(
-      module({ ...MAILCHIMP, country: "CA", safeguard: "adequacy" }),
-      `Port customer.mailer: recipient.country CA has an adequacy decision, Commission Decision 2002/2/EC, for recipients subject to the Personal Information Protection and Electronic Documents Act (PIPEDA) alone: once you verified the recipient is subject to PIPEDA for the data, as a private-sector organisation is for personal information it collects, uses or discloses in the course of commercial activities, declare adequacyScope: "pipeda" beside the safeguard, or rest the transfer on another safeguard: one of ${OTHERS}`,
+      through({ ...MAILCHIMP_RECIPIENT, country: "CA", safeguard: "adequacy" }),
+      `Port customer.mailer, implementation "mailchimp": recipient.country CA has an adequacy decision, Commission Decision 2002/2/EC, for recipients subject to the Personal Information Protection and Electronic Documents Act (PIPEDA) alone: once you verified the recipient is subject to PIPEDA for the data, as a private-sector organisation is for personal information it collects, uses or discloses in the course of commercial activities, declare adequacyScope: "pipeda" beside the safeguard, or rest the transfer on another safeguard: one of ${OTHERS}`,
     );
     await failing(
-      module({ ...MAILCHIMP, adequacyScope: "data-privacy-framework" }),
-      'Port customer.mailer: recipient.adequacyScope "data-privacy-framework" names part of a partial adequacy decision, so it goes beside safeguard: "adequacy" alone: remove it',
+      through({ ...MAILCHIMP_RECIPIENT, adequacyScope: "data-privacy-framework" }),
+      'Port customer.mailer, implementation "mailchimp": recipient.adequacyScope "data-privacy-framework" names part of a partial adequacy decision, so it goes beside safeguard: "adequacy" alone: remove it',
     );
     await failing(
-      module({ ...BREVO, adequacyScope: "data-privacy-framework" }),
-      'Port customer.mailer: recipient.adequacyScope "data-privacy-framework" names part of a partial adequacy decision, so it goes beside safeguard: "adequacy" alone: remove it',
+      through({ ...BREVO_RECIPIENT, adequacyScope: "data-privacy-framework" }),
+      'Port customer.mailer, implementation "mailchimp": recipient.adequacyScope "data-privacy-framework" names part of a partial adequacy decision, so it goes beside safeguard: "adequacy" alone: remove it',
     );
     await failing(
-      module({ ...MAILCHIMP, country: "CH", safeguard: "adequacy", adequacyScope: "pipeda" }),
-      'Port customer.mailer: recipient.adequacyScope "pipeda" names part of a partial adequacy decision, and the decision for CH covers every recipient there: remove it',
+      through({
+        ...MAILCHIMP_RECIPIENT,
+        country: "CH",
+        safeguard: "adequacy",
+        adequacyScope: "pipeda",
+      }),
+      'Port customer.mailer, implementation "mailchimp": recipient.adequacyScope "pipeda" names part of a partial adequacy decision, and the decision for CH covers every recipient there: remove it',
     );
     for (const [country, scope] of [
       ["US", "data-privacy-framework"],
       ["CA", "pipeda"],
     ] as const) {
-      const registry = registryWith({ told: [] });
-      const customer = registry.aggregates.customer as unknown as {
-        recipients: Record<string, unknown>;
-      };
-      customer.recipients.mailer = module({
-        ...MAILCHIMP,
-        country,
-        safeguard: "adequacy",
-        adequacyScope: scope,
+      const registry = registryOf(
+        through({
+          ...MAILCHIMP_RECIPIENT,
+          country,
+          safeguard: "adequacy",
+          adequacyScope: scope,
+        }),
+      );
+      const { app } = await createTestApp({
+        registry,
+        ports: { customer: { mailer: "mailchimp" } } as never,
       });
-      const { app } = await createTestApp({ registry });
       const statuses = (await app.status()).recipients as readonly RecipientStatus[];
-      expect(statuses.find(({ port }) => port === "customer.mailer")?.declared?.transfer).toEqual({
+      expect(
+        statuses.find(({ port }) => port === "customer.mailer")?.declared?.recipient?.transfer,
+      ).toEqual({
         safeguard: "adequacy",
         article: "45",
         regime: country,
@@ -3223,20 +3301,20 @@ describe("recipient declarations", () => {
 
   it("refuses a recipient without one of its handlers, or with a malformed former key", async () => {
     await failing(
-      module(MAILCHIMP, "onProcessingRestrictionLiftAnnounced"),
-      "Port customer.mailer: it declares a recipient, so it exports onProcessingRestrictionLiftAnnounced, which tells it of ProcessingRestrictionLiftAnnounced",
+      module({ categories: ["contact"] }, "onProcessingRestrictionLiftAnnounced"),
+      "Port customer.mailer: it sends personal data, so it exports onProcessingRestrictionLiftAnnounced, which tells its recipient of ProcessingRestrictionLiftAnnounced",
     );
     await failing(
-      module({ ...MAILCHIMP, formerly: ["mailer"] }),
-      'Port customer.mailer: recipient.formerly must list keys such as "customer.mailer", the port\'s before a rename',
+      module({ categories: ["contact"], formerly: ["mailer"] }),
+      'Port customer.mailer: sendsPersonalData.formerly must list keys such as "customer.mailer", the port\'s before a rename',
     );
     await failing(
-      module({ ...MAILCHIMP, formerly: ["customer.crm"] }),
-      "Port customer.mailer: recipient.formerly names customer.crm, which is a port of the app",
+      module({ categories: ["contact"], formerly: ["customer.crm"] }),
+      "Port customer.mailer: sendsPersonalData.formerly names customer.crm, which is a port of the app",
     );
     await failing(
-      module({ ...MAILCHIMP, formerly: ["customer.mailer"] }),
-      "Port customer.mailer: recipient.formerly names customer.mailer, which is a port of the app",
+      module({ categories: ["contact"], formerly: ["customer.mailer"] }),
+      "Port customer.mailer: sendsPersonalData.formerly names customer.mailer, which is a port of the app",
     );
   });
 
@@ -3248,7 +3326,7 @@ describe("recipient declarations", () => {
     };
     customer.recipients.ghost = recipientModule("customer.ghost", MAILCHIMP, told, new Set());
     await expect(createTestApp({ registry })).rejects.toThrow(
-      "Port customer.ghost: it declares a recipient and has no implementation in infrastructure/ghost/",
+      "Port customer.ghost: it sends personal data and has no implementation in infrastructure/ghost/",
     );
   });
 
@@ -3785,6 +3863,7 @@ describe("what the runtime reads of a person's stream in the transactions that t
     reason: "requested",
     disclosure: {
       port: "customer.mailer",
+      implementation: "mailchimp",
       recipient: "Mailchimp",
       kind: "processor",
       country: "US",

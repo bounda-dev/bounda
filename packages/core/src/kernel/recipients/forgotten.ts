@@ -21,8 +21,16 @@ const COUNTED: ReadonlySet<PersonRecipient["status"]> = new Set<ForgottenRecipie
   "presumed",
 ]);
 
-const keyOf = ({ port, name, kind, country, transfer, status }: PersonRecipient): string =>
-  JSON.stringify([port, name, kind, country, transferText(transfer), status]);
+const keyOf = ({
+  port,
+  implementation,
+  name,
+  kind,
+  country,
+  transfer,
+  status,
+}: PersonRecipient): string =>
+  JSON.stringify([port, implementation, name, kind, country, transferText(transfer), status]);
 
 /**
  * What a forgetting took off the person's list of recipients, as counts of one: each category it
@@ -39,6 +47,7 @@ export const forgottenFrom: ForgottenFromFunction = ({ before, after }) => {
     const still = new Set(kept?.categories.map(({ name }) => name));
     const count = (category: string | null): ForgottenRecipient => ({
       port: recipient.port,
+      implementation: recipient.implementation,
       recipient: recipient.name,
       kind: recipient.kind,
       country: recipient.country,

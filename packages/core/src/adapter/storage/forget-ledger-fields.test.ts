@@ -27,6 +27,7 @@ const whole: Required<LandedForgetLedgerEntry> = {
   redaction: { events: [] },
   disclosure: {
     port: "customer.mailer",
+    implementation: "acme-mail",
     recipient: "Acme Mail",
     kind: "processor",
     country: "DE",

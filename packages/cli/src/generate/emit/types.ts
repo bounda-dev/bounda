@@ -197,18 +197,26 @@ const emitPorts = (owner: PortsOwner, path: string): string =>
       ].join("\n");
 
 /**
- * One check per port whose module declares a recipient, failing to compile while the module lacks
- * a handler or the port a method that answers a promise; nothing for an owner without one.
+ * One check per port whose module exports `sendsPersonalData`, failing to compile while the module
+ * lacks a handler or the port a method that answers a promise, and one per implementation of it,
+ * failing while it does not say who receives the data; nothing for an owner without one.
  */
 const emitRecipients = (owner: PortsOwner, path: string): readonly string[] => {
-  const ports = owner.ports.filter((port) => port.recipient);
+  const ports = owner.ports.filter((port) => port.sends);
   if (ports.length === 0) return [];
   return [
     [
       `export type ${recipientsTypeName(owner.name)} = [`,
-      ...ports.map((port) => {
+      ...ports.flatMap((port) => {
+        const name = `${owner.name}.${port.key}`;
         const specifier = importPath({ from: path, to: port.path });
-        return `  ${EXPECT_TYPE_NAME}<core.NotifiesRecipient<"${owner.name}.${port.key}", typeof import("${specifier}"), import("${specifier}").${port.typeName}>>,`;
+        return [
+          `  ${EXPECT_TYPE_NAME}<core.NotifiesRecipient<"${name}", typeof import("${specifier}"), import("${specifier}").${port.typeName}>>,`,
+          ...port.implementations.map(
+            (implementation) =>
+              `  ${EXPECT_TYPE_NAME}<core.NamesRecipient<"${name}.${implementation.name}", ${typeofImport(path, implementation.path)}>>,`,
+          ),
+        ];
       }),
       "];",
     ].join("\n"),
@@ -295,7 +303,8 @@ const emitPortsConfig = (model: ProjectModel): string => {
 
 /**
  * Everything is optional, since a test only passes the ports it exercises, and each port takes a
- * double of its interface as well as an implementation name.
+ * double of its interface as well as an implementation name, and one that sends personal data a
+ * double standing in for an implementation.
  */
 const emitTestPorts = (model: ProjectModel): string => {
   const owners = portsOwners(model);
@@ -306,12 +315,13 @@ const emitTestPorts = (model: ProjectModel): string => {
     `export type ${TEST_PORTS_TYPE_NAME} = {`,
     ...owners.flatMap((owner) => [
       `  readonly ${owner.name}?: {`,
-      ...owner.ports.map(
-        (port) =>
-          `    readonly ${port.key}?: ${implementationNames(
-            port.implementations.map((implementation) => implementation.name),
-          )} | ${portsTypeName(owner.name)}["${port.key}"];`,
-      ),
+      ...owner.ports.map((port) => {
+        const names = implementationNames(
+          port.implementations.map((implementation) => implementation.name),
+        );
+        const type = `${portsTypeName(owner.name)}["${port.key}"]`;
+        return `    readonly ${port.key}?: ${names} | ${type}${port.sends ? ` | core.StandIn<${names}, ${type}>` : ""};`;
+      }),
       "  };",
     ]),
     "};",

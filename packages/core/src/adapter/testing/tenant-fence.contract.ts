@@ -29,6 +29,7 @@ const at = (seconds: number): Date => new Date(Date.parse(AT) + seconds * 1_000)
 const disclosure = {
   person: "c-1",
   port: "customer.mailer",
+  implementation: "mailchimp",
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",

@@ -254,6 +254,7 @@ export {
   UNWRAPPED_KEY_TTL_MS,
   UNWRAPPED_KEYS_KEPT,
 } from "./kernel/personal-data/wrapped-keys.ts";
+export type { StandIn } from "./kernel/ports/stand-in.ts";
 export type { ProcessStatus } from "./kernel/process/lifecycle.ts";
 export type {
   RebuildReadModelArgs,

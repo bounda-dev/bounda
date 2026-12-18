@@ -347,7 +347,7 @@ export const personalDataExportContract: PersonalDataExportContractFunction = ({
       expect(parts[0]).toEqual({
         kind: "header",
         header: {
-          version: 3,
+          version: 4,
           personId: "ana",
           exportedAt: whole.exportedAt,
           position: whole.position,
@@ -377,7 +377,7 @@ export const personalDataExportContract: PersonalDataExportContractFunction = ({
       expect(text).toBe(JSON.stringify(whole, null, 2));
       expect(JSON.parse(text)).toEqual(whole);
       // The version first, so a reader learns the format before anything else.
-      expect(text.startsWith('{\n  "version": 3,\n')).toBe(true);
+      expect(text.startsWith('{\n  "version": 4,\n')).toBe(true);
     });
 
     it("holds no more than a page of records at once, whatever the history", async () => {

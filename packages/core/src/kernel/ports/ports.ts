@@ -1,10 +1,10 @@
 /// <reference lib="esnext.disposable" />
-import { type PortOwner, selectImplementations } from "../../config/ports.ts";
+import { chosenImplementations, type PortOwner } from "../../config/ports.ts";
 import type { PortsConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { ConfigurationError, type SnapshotError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
-import type { CreateArgs, PortModules } from "../../modules/port.ts";
+import type { CreateArgs, ImplementationModule, PortModules } from "../../modules/port.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv, TestPortsChoice } from "../../register/index.ts";
 import { asError } from "../shared/retry.ts";
@@ -44,6 +44,11 @@ export interface CreatedPorts {
    * What the read models' queries receive; their projections receive none.
    */
   readonly byReadModel: ModulePorts;
+  /**
+   * The implementation each port got, by `"<aggregate or read model>.<port>"`; a port a test gave a
+   * double standing in for none, or left out, has none.
+   */
+  readonly chosen: Readonly<Record<string, string>>;
   /**
    * Closes what the `create` exports built, in reverse order. Never fails: a close that throws is
    * logged and the rest still close.
@@ -101,8 +106,14 @@ export const createPorts: CreatePortsFunction = async (args) => {
       test === undefined
         ? Object.fromEntries(
             Object.entries(
-              selectImplementations({ owner, implementations, config: config[owner.name] }),
-            ).map(([port, module]) => [port, { module }]),
+              chosenImplementations({ owner, implementations, config: config[owner.name] }),
+            ).map(([port, implementation]) => [
+              port,
+              {
+                module: implementations[port]?.[implementation] as ImplementationModule<unknown>,
+                implementation,
+              },
+            ]),
           )
         : selectTestImplementations({ owner, implementations, chosen: test.ports[owner.name] });
     return [owner, choices] as const;
@@ -121,6 +132,7 @@ export const createPorts: CreatePortsFunction = async (args) => {
   };
   const byAggregate: Record<string, Readonly<Record<string, unknown>>> = {};
   const byReadModel: Record<string, Readonly<Record<string, unknown>>> = {};
+  const chosen: Record<string, string> = {};
   try {
     for (const [owner, choices] of selected) {
       const ports: Record<string, unknown> = {};
@@ -136,6 +148,9 @@ export const createPorts: CreatePortsFunction = async (args) => {
             },
           });
           continue;
+        }
+        if (choice.implementation !== null) {
+          chosen[`${owner.name}.${port}`] = choice.implementation;
         }
         if ("double" in choice) {
           ports[port] = choice.double;
@@ -157,5 +172,5 @@ export const createPorts: CreatePortsFunction = async (args) => {
     await dispose();
     throw error;
   }
-  return { byAggregate, byReadModel, dispose };
+  return { byAggregate, byReadModel, chosen, dispose };
 };

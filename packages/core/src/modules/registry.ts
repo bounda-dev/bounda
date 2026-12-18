@@ -83,7 +83,7 @@ export interface AggregateEntry {
   readonly retired?: Readonly<Record<string, RetiredEventModule>>;
   readonly ports?: PortModules;
   /**
-   * The modules of the ports that declare a recipient, by port.
+   * The modules of the ports that export `sendsPersonalData`, by port.
    */
   readonly recipients?: Readonly<Record<string, RecipientModule>>;
   /**

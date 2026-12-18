@@ -2,6 +2,8 @@ import { defineConfig, masterKey } from "@bounda-dev/core/config";
 import { postgresql } from "@bounda-dev/postgresql";
 import { sqlite } from "@bounda-dev/sqlite";
 
+const emailSenders = ["console", "memory", "postmark"] as const;
+const emailSender = emailSenders.find((name) => name === process.env.EMAIL_SENDER) ?? "console";
 const url = process.env.DATABASE_URL;
 const keys = process.env.TENANT_KEYS_URL;
 const ledger = process.env.FORGET_LEDGER_URL;
@@ -15,7 +17,7 @@ export default defineConfig({
       ? sqlite({ path: "./data/onboarding.db", location })
       : postgresql({ url, location }),
   ports: {
-    user: { emailSender: process.env.EMAIL_SENDER === "memory" ? "memory" : "console" },
+    user: { emailSender },
   },
   runtime: {
     personalData: {

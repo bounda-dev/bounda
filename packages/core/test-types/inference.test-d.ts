@@ -1436,9 +1436,9 @@ describe("personal data", () => {
     expectTypeOf<BoundaApp["exportPersonalData"]>().toEqualTypeOf<
       BoundaClient["exportPersonalData"]
     >();
-    expectTypeOf(PERSONAL_DATA_EXPORT_VERSION).toEqualTypeOf<3>();
-    expectTypeOf(PERSONAL_DATA_INVENTORY_VERSION).toEqualTypeOf<3>();
-    expectTypeOf<PersonalDataInventory["version"]>().toEqualTypeOf<3>();
+    expectTypeOf(PERSONAL_DATA_EXPORT_VERSION).toEqualTypeOf<4>();
+    expectTypeOf(PERSONAL_DATA_INVENTORY_VERSION).toEqualTypeOf<4>();
+    expectTypeOf<PersonalDataInventory["version"]>().toEqualTypeOf<4>();
     expectTypeOf<PersonalDataInventory["unmarked"]>().toEqualTypeOf<
       readonly {
         readonly kind: "event" | "command" | "process-state" | "read-model";
@@ -1454,7 +1454,7 @@ describe("personal data", () => {
       }[]
     >();
     expectTypeOf<PersonalDataExport>().toEqualTypeOf<{
-      readonly version: 3;
+      readonly version: 4;
       readonly personId: string;
       readonly exportedAt: string;
       readonly position: number;
@@ -1482,7 +1482,7 @@ describe("personal data", () => {
       BoundaClient["streamPersonalData"]
     >();
     expectTypeOf<PersonalDataExportHeader>().toEqualTypeOf<{
-      readonly version: 3;
+      readonly version: 4;
       readonly personId: string;
       readonly exportedAt: string;
       readonly position: number;
@@ -1567,6 +1567,7 @@ describe("personal data", () => {
     >();
     expectTypeOf<PersonRecipient>().toEqualTypeOf<{
       readonly port: string;
+      readonly implementation: string;
       readonly name: string;
       readonly kind: RecipientKind;
       readonly country: CountryCode;

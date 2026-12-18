@@ -5,6 +5,7 @@ type Ports = { readonly mailer: generated.OrderPorts["mailer"] };
 
 export declare namespace Port {
   type ReturnsPersonalData = core.ReturnsPersonalData<generated.OrderPorts["mailer"]>;
+  type SendsPersonalData = core.SendsPersonalData;
   type Recipient = core.RecipientDeclaration;
   type OnPersonalDataForgottenArgs = core.RecipientForgottenArgs<Ports>;
   type OnProcessingRestrictedArgs = core.RecipientRestrictedArgs<Ports>;

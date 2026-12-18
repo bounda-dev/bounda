@@ -15,6 +15,7 @@ const SCC: RecipientTransfer = {
 
 const disclosure: LedgerDisclosure = {
   port: "customer.mailer",
+  implementation: "mailchimp",
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",
@@ -180,6 +181,7 @@ describe("discloseAgain", () => {
       {
         person: "c-1",
         port: "customer.mailer",
+        implementation: "mailchimp",
         recipient: "Mailchimp",
         kind: "processor",
         country: "US",

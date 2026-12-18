@@ -238,7 +238,7 @@ export const createRecipientNotices: CreateRecipientNoticesFunction = ({
     if (told === undefined) return;
     if (recipient === undefined) {
       throw new ConfigurationError(
-        `Port ${port} is not declared any more, so its recipient cannot be told of ${event.type} ${event.id}: declare it again, or name it in recipient.formerly of the port that took over, and retry this letter, or tell the recipient by hand and discard it`,
+        `Port ${port} is not declared any more, so its recipient cannot be told of ${event.type} ${event.id}: declare it again, or name it in sendsPersonalData.formerly of the port that took over, and retry this letter, or tell the recipient by hand and discard it`,
       );
     }
     const context = { ...causedBy(event), ...actedBy(actor) };
@@ -490,7 +490,7 @@ export const checkCatchUpsNamed: CheckCatchUpsNamedFunction = ({ declared, recip
   );
   if (orphaned.length === 0) return;
   throw new ConfigurationError(
-    `No port of the app declares or names in recipient.formerly these ports, still to be told, presumed, of what came before they were declared: ${orphaned.map(({ port }) => port).join(", ")}. Keep each declared, or named in recipient.formerly of the port that took it over, until bounda status no longer says it is catching up`,
+    `No port of the app declares or names in sendsPersonalData.formerly these ports, still to be told, presumed, of what came before they were declared: ${orphaned.map(({ port }) => port).join(", ")}. Keep each declared, or named in sendsPersonalData.formerly of the port that took it over, until bounda status no longer says it is catching up`,
   );
 };
 

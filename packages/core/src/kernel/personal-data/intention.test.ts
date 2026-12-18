@@ -114,6 +114,7 @@ describe("the intentions of forgetting", () => {
         {
           person: "c-1",
           port: "crm",
+          implementation: "acme",
           recipient: "Acme",
           kind: "processor",
           country: "ES",
@@ -295,6 +296,7 @@ describe("the intentions of forgetting", () => {
             {
               person: "c-1",
               port: "customer.mailer",
+              implementation: "mailchimp",
               recipient: "Mailchimp",
               kind: "processor",
               country: "US",
@@ -381,6 +383,7 @@ describe("the intentions of forgetting", () => {
         {
           person: "c-1",
           port: "customer.mailer",
+          implementation: "mailchimp",
           recipient: "Mailchimp",
           kind: "processor",
           country: "US",
@@ -457,6 +460,7 @@ describe("the intentions of forgetting", () => {
     const disclosure = {
       person: "c-1",
       port: "customer.mailer",
+      implementation: "mailchimp",
       recipient: "Mailchimp",
       kind: "processor",
       country: "US",
@@ -476,7 +480,12 @@ describe("the intentions of forgetting", () => {
       }),
     });
     await intentions.disclose([disclosure, inEea], NOW.toISOString());
-    const identity = { port: "customer.mailer", recipient: "Mailchimp", kind: "processor" };
+    const identity = {
+      port: "customer.mailer",
+      implementation: "mailchimp",
+      recipient: "Mailchimp",
+      kind: "processor",
+    };
     expect(appended).toEqual([
       {
         personId: "c-1",
@@ -502,12 +511,13 @@ describe("the intentions of forgetting", () => {
         committed: false,
       },
     ]);
-    expect(disclosureEntryId(disclosure)).toBe("206b242b-a79b-5985-8586-4b83b5972413");
+    expect(disclosureEntryId(disclosure)).toBe("42e76530-7842-51df-ab9b-5b37a892d01a");
     // Every part of what tells one disclosure from another tells its entry apart, a later
     // transfer to the recipient too; the transfer by its text, whatever order its fields came in.
     for (const other of [
       { person: "c-9" },
       { port: "customer.crm" },
+      { implementation: "postmark" },
       { recipient: "Brevo" },
       { kind: "third-party" },
       { country: "CA" },

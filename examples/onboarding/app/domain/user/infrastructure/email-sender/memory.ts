@@ -1,6 +1,8 @@
 import type { CreateImplementation } from "@bounda-dev/core";
 import type { EmailSender, EmailSenderArgs } from "../../email-sender.ts";
 
+export const recipient = null;
+
 /**
  * Keeps each email in this app instead of sending it, once per idempotency key, as a provider that
  * honours the key would, and the contacts under the user's id. For running the app without a

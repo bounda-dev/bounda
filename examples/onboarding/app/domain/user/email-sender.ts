@@ -9,8 +9,8 @@ export interface EmailSenderArgs {
 }
 
 /**
- * The provider keeps each contact under the user's id, so it can be told about one whose address
- * the app can no longer read.
+ * The provider finds a contact by the user's id, so it can be told about one whose address the app
+ * can no longer read.
  */
 export interface ContactArgs {
   readonly userId: string;
@@ -24,15 +24,9 @@ export interface EmailSender {
   resume(args: ContactArgs): Promise<void>;
 }
 
-// The provider receives the user's address and name, so it is told when they are forgotten,
-// restricted or corrected, and when the whole tenant is forgotten.
-export const recipient = {
-  name: "Postmark",
-  kind: "processor",
-  country: "US",
-  safeguard: "standard-contractual-clauses",
-  categories: ["account"],
-} satisfies Port.Recipient;
+// Whoever the implementation sends through receives the user's address and name, so it is told when
+// they are forgotten, restricted or corrected, and when the whole tenant is forgotten.
+export const sendsPersonalData = { categories: ["account"] } satisfies Port.SendsPersonalData;
 
 export const onPersonalDataForgotten = ({
   event,

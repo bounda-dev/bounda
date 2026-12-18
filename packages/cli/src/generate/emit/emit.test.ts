@@ -168,11 +168,11 @@ const port = (
   name: string,
   typeName: string,
   implementations: readonly string[],
-  recipient = false,
+  sends = false,
   returns = false,
 ) => ({
   key: name,
-  recipient,
+  sends,
   returns,
   typeName,
   path: `/project/app/domain/order/${name}.ts`,
@@ -1191,7 +1191,7 @@ describe("emitProject with a read model's ports", () => {
     const shipments = model.readModels[0] as ProjectModel["readModels"][number];
     const rates = {
       key: "rates",
-      recipient: false,
+      sends: false,
       returns: false,
       typeName: "Rates",
       path: "/project/app/read/shipments/rates.ts",
@@ -1261,19 +1261,19 @@ describe("emitProject with ports", () => {
   });
 });
 
-describe("emitProject with a port that declares a recipient", () => {
+describe("emitProject with a port that sends personal data", () => {
   const withRecipient: ProjectModel = {
     ...model,
     aggregates: [
       {
         ...(model.aggregates[0] as ProjectModel["aggregates"][number]),
-        ports: [port("mailer", "Mailer", ["smtp"], true), port("sms", "Sms", ["fake"])],
+        ports: [port("mailer", "Mailer", ["memory", "smtp"], true), port("sms", "Sms", ["fake"])],
       },
       ...model.aggregates.slice(1),
     ],
   };
 
-  it("imports its module for the run, lists it under recipients and checks it in .bounda/types.ts", () => {
+  it("imports its module for the run, lists it under recipients and checks it and each of its implementations in .bounda/types.ts", () => {
     const registry = emitRegistry({ model: withRecipient, path: "/project/.bounda/registry.ts" });
     expect(registry.content).toContain(
       'import * as orderMailer from "../app/domain/order/mailer.ts";',
@@ -1293,7 +1293,15 @@ describe("emitProject with a port that declares a recipient", () => {
       [
         "export type OrderRecipients = [",
         '  Expect<core.NotifiesRecipient<"order.mailer", typeof import("../app/domain/order/mailer.ts"), import("../app/domain/order/mailer.ts").Mailer>>,',
+        '  Expect<core.NamesRecipient<"order.mailer.memory", typeof import("../app/domain/order/infrastructure/mailer/memory.ts")>>,',
+        '  Expect<core.NamesRecipient<"order.mailer.smtp", typeof import("../app/domain/order/infrastructure/mailer/smtp.ts")>>,',
         "];",
+      ].join("\n"),
+    );
+    expect(types.content).toContain(
+      [
+        '    readonly mailer?: "memory" | "smtp" | OrderPorts["mailer"] | core.StandIn<"memory" | "smtp", OrderPorts["mailer"]>;',
+        '    readonly sms?: "fake" | OrderPorts["sms"];',
       ].join("\n"),
     );
     expect(types.content).toContain("type Expect<Check extends true> = Check;");
@@ -1316,7 +1324,7 @@ describe("emitProject with a port that declares a recipient", () => {
     ).toContain("type Expect<Check extends true> = Check;");
   });
 
-  it("types its declaration and every handler, which receives the port under its name", () => {
+  it("types what it sends, every handler, which receives the port under its name, and the recipient its implementations declare", () => {
     const files = emitProject({ model: withRecipient });
     const contentOf = (suffix: string) =>
       files.find((file) => slashed(file.path).endsWith(suffix))?.content;
@@ -1329,6 +1337,7 @@ describe("emitProject with a port that declares a recipient", () => {
         "",
         "export declare namespace Port {",
         '  type ReturnsPersonalData = core.ReturnsPersonalData<generated.OrderPorts["mailer"]>;',
+        "  type SendsPersonalData = core.SendsPersonalData;",
         "  type Recipient = core.RecipientDeclaration;",
         "  type OnPersonalDataForgottenArgs = core.RecipientForgottenArgs<Ports>;",
         "  type OnProcessingRestrictedArgs = core.RecipientRestrictedArgs<Ports>;",

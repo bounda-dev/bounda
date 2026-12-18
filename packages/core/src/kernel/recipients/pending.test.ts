@@ -35,6 +35,7 @@ const disclosure = (
 ): Disclosure => ({
   person,
   port,
+  implementation: "mailchimp",
   recipient,
   kind: "processor",
   country: "US",
@@ -44,6 +45,7 @@ const disclosure = (
 
 const forgotten = (port: string, category: string | null, persons: number): ForgottenRecipient => ({
   port,
+  implementation: "mailchimp",
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",

@@ -6,21 +6,23 @@ import {
 } from "../../config/ports.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { ImplementationModule, PortModules } from "../../modules/port.ts";
+import { standInOf } from "./stand-in.ts";
 
 /**
- * What a port gets: an implementation module to build, a test's double to hand out as it is, or
- * nothing, with the error that reading it throws, built on each read so its stack shows the reader.
+ * What a port gets: an implementation module to build, a test's double to hand out as it is, with
+ * the implementation it stands in for, if any, or nothing, with the error that reading it throws,
+ * built on each read so its stack shows the reader.
  */
 export type PortChoice =
-  | { readonly module: ImplementationModule<unknown> }
-  | { readonly double: unknown }
+  | { readonly module: ImplementationModule<unknown>; readonly implementation: string }
+  | { readonly double: unknown; readonly implementation: string | null }
   | { readonly missing: () => ConfigurationError };
 
 export interface SelectTestImplementationsArgs {
   readonly owner: PortOwner;
   readonly implementations: PortModules;
   /**
-   * The owner's entry of `createTestApp`'s `ports`: port to a file name or a double.
+   * The owner's entry of `createTestApp`'s `ports`: port to a file name, a double or a stand-in.
    */
   readonly chosen: Readonly<Record<string, unknown>> | undefined;
 }
@@ -60,11 +62,22 @@ export const selectTestImplementations: SelectTestImplementationsFunction = ({
           },
         ];
       }
-      if (typeof given !== "string") return [port, { double: given }];
-      const module = Object.hasOwn(available, given) ? available[given] : undefined;
+      const standIn = standInOf(given);
+      if (standIn === undefined && typeof given !== "string") {
+        return [port, { double: given, implementation: null }];
+      }
+      const implementation = standIn?.implementation ?? (given as string);
+      const module = Object.hasOwn(available, implementation)
+        ? available[implementation]
+        : undefined;
       if (module === undefined)
-        throw implementationNotFound({ owner: label, port, chosen: given, options });
-      return [port, { module }];
+        throw implementationNotFound({ owner: label, port, chosen: implementation, options });
+      return [
+        port,
+        standIn === undefined
+          ? { module, implementation }
+          : { double: standIn.port, implementation },
+      ];
     }),
   );
 };
