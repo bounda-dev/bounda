@@ -11,6 +11,9 @@ import {
   checkMarkedCategories,
   checkRecordedCategories,
   formatRetention,
+  isDefaultCategory,
+  type PersonalCategory,
+  pendsObjection,
 } from "./categories.ts";
 
 // Without decisions given, a module that declares none.
@@ -666,6 +669,31 @@ describe("buildPersonalCategories", () => {
         retention: null,
       }).of("p")?.retention,
     ).toEqual({ months: 0, ms: 1 });
+  });
+});
+
+describe("pendsObjection", () => {
+  const built = buildPersonalCategories({
+    retention: null,
+    module: {
+      automatedDecisions: {},
+      categories: {
+        profile: {
+          basis: "consent",
+          retention: "30d",
+          purposes: ["Serve the person"],
+          sources: ["data-subject"],
+        },
+      },
+    },
+  });
+
+  it("holds the default category, and no category that declares neither a basis nor a ground an objection weighs", () => {
+    const profile = built.of("profile") as PersonalCategory;
+    expect(isDefaultCategory(built.default)).toBe(true);
+    expect(pendsObjection(built.default)).toBe(true);
+    expect(isDefaultCategory({ ...profile, basis: null })).toBe(false);
+    expect(pendsObjection({ ...profile, basis: null })).toBe(false);
   });
 });
 

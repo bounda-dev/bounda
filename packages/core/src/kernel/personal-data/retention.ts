@@ -25,7 +25,12 @@ import { metNewerCode } from "../shared/newer-code.ts";
 import { type Keeping, keepingOf } from "./accepted-declaration.ts";
 import type { RecordAccess } from "./access.ts";
 import { isActivity } from "./activity.ts";
-import { formatRetention, type PersonalCategories, type PersonalCategory } from "./categories.ts";
+import {
+  formatRetention,
+  isDefaultCategory,
+  type PersonalCategories,
+  type PersonalCategory,
+} from "./categories.ts";
 import {
   type ForgetScope,
   forgettingDetail,
@@ -652,7 +657,7 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
       ...categories.all.flatMap((category) => {
         const { name, retention } = category;
         if (retention === null) return [];
-        return category.basis === null
+        return isDefaultCategory(category)
           ? [runnerOf(persons(keeping, name), { ...category, retention })]
           : [runnerOf(keysOf(keeping, name), { ...category, retention })];
       }),

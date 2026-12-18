@@ -17,7 +17,11 @@ import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { LEASE_MS } from "../shared/lease.ts";
 import { tracer } from "../telemetry.ts";
 import { createRecordingLogger, unrecordedCategories, withoutLedger } from "../test-support.ts";
-import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
+import {
+  buildPersonalCategories,
+  type PersonalCategories,
+  type PersonalCategory,
+} from "./categories.ts";
 import { forgetPersonalData } from "./forget.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
 import { HOLD_MAX_MS, HOLD_MS } from "./hold.ts";
@@ -1330,6 +1334,51 @@ describe("createRetentionSweep", () => {
     expect((await storage.persons.get("c-1"))?.forgottenAt).toBeNull();
     expect(await sweep.sweep(clock.now())).toBe(0);
     expect(await sweep.nextDueAt()).toBeNull();
+  });
+
+  it("tells the default category by its name: a declared one without a basis still goes by its keys", async () => {
+    const { storage, clock, ids, logger, record, touch, forgettings, advance, categories } =
+      await setUp(undefined, {
+        retentionMs: null,
+        module: {
+          automatedDecisions: {},
+          categories: {
+            profile: {
+              basis: "consent",
+              retention: "30d",
+              purposes: ["Serve the person"],
+              sources: ["data-subject"],
+            },
+          },
+        },
+      });
+    const profile = categories.of("profile") as PersonalCategory;
+    const basisless: PersonalCategories = {
+      ...categories,
+      all: categories.all.map((one) => (one === profile ? { ...profile, basis: null } : one)),
+    };
+    const sweep = createRetentionSweep({
+      recipients: NO_RECIPIENTS,
+      storage,
+      intentions: withoutLedger({ ids, clock }),
+      categories: basisless,
+      ids,
+      clock,
+      logger,
+      concurrencyRetries: 1,
+      batchSize: 2,
+    });
+    await storage.personalKeys.add("c-1", "default", testPersonalKey("1"));
+    await storage.personalKeys.add("c-1", "profile", testPersonalKey("2"));
+    await touch("c-1");
+    await record();
+    advance(31);
+    expect(await sweep.sweep(clock.now())).toBe(1);
+    expect((await storage.personalKeys.list("c-1")).map(({ category }) => category)).toEqual([
+      "default",
+    ]);
+    const [event] = await forgettings();
+    expect(event?.payload).toMatchObject({ whole: false, categories: ["profile"] });
   });
 
   it("counts a retention in calendar months to the very moment it ends, never a day early", async () => {
