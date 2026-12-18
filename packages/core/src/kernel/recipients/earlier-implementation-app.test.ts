@@ -441,6 +441,27 @@ describe("the recipients presumed to hold what existed before their port declare
     expect(await restricted(started)).toEqual([["mailchimp", true]]);
   });
 
+  it("are the one its port was first declared with on a frozen tenant, whichever the starts before the thaw chose after it", async () => {
+    const world = outside();
+    const adapter = memory();
+    const before = await start({ world, adapter, mailer: null });
+    await before.register("c-1");
+    await before.app.freezeTenant("default");
+    await before.app.stop();
+    for (const mailer of ["mailchimp", "brevo"]) {
+      await (await start({ world, adapter, mailer })).app.stop();
+    }
+    const after = await start({ world, adapter, mailer: "mailchimp" });
+    expect(
+      (await after.app.recipientsOf("c-1")).map(({ implementation, status }) => [
+        implementation,
+        status,
+      ]),
+    ).toEqual([["mailchimp", "presumed"]]);
+    await after.app.unfreezeTenant("default");
+    expect(await restricted({ world, after })).toEqual([["mailchimp", true]]);
+  });
+
   it("are none of a port that first sent nothing out of the app", async () => {
     expect(await restricted(await chosenInTurn("memory", "mailchimp"))).toEqual([]);
   });

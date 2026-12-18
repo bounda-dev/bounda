@@ -399,7 +399,7 @@ describe("openTenantKeys", () => {
     expect(await at.store.get("acme")).toMatchObject({ forgotten: forgetting, revision });
   });
 
-  it("holds the declarations of recipients a frozen start adds, each once, through a thaw and a forgetting, until removed", async () => {
+  it("holds the declarations of recipients a frozen start adds, the first and the last of each, through a thaw and a forgetting, until removed", async () => {
     const at = world();
     const keys = await open(at);
     const other = await open(at);
@@ -429,11 +429,18 @@ describe("openTenantKeys", () => {
     const { revision } = (await at.store.get("acme")) ?? { revision: 0 };
     await keys.addPendingRecipients(declaring("d-3", ["invoices"], "2026-01-05T00:00:00.000Z"));
     expect((await at.store.get("acme"))?.revision).toBe(revision);
-    // An earlier one again goes after the others, as the latest.
+    // An earlier one again goes after the others, as the latest, and keeps its first place.
     await keys.addPendingRecipients(declaring("d-4", ["contact"]));
-    expect(keys.pendingRecipients().map(({ id }) => id)).toEqual(["d-2", "d-4"]);
+    expect(keys.pendingRecipients().map(({ id }) => id)).toEqual(["d-1", "d-2", "d-4"]);
     // As it read them last, when it added its own.
     expect(other.pendingRecipients().map(({ id }) => id)).toEqual(["d-1", "d-2"]);
+    // However many times the two take turns, the first and the last of each stay.
+    await keys.addPendingRecipients(declaring("d-5", ["invoices"]));
+    await keys.addPendingRecipients(declaring("d-6", ["contact"]));
+    await keys.addPendingRecipients(declaring("d-7", ["invoices"]));
+    expect(keys.pendingRecipients().map(({ id }) => id)).toEqual(["d-1", "d-2", "d-6", "d-7"]);
+    await keys.removePendingRecipients(["d-1", "d-6", "d-7"]);
+    await keys.addPendingRecipients(declaring("d-4", ["contact"]));
     await other.refresh();
     expect(other.pendingRecipients()).toEqual(keys.pendingRecipients());
     await other.unfreeze();
@@ -447,7 +454,7 @@ describe("openTenantKeys", () => {
     const forgetting = { at: "2026-01-03T00:00:00.000Z", eventId: "e-1" };
     await keys.forget(forgetting);
     expect(keys.pendingRecipients().map(({ id }) => id)).toEqual(["d-2", "d-4"]);
-    await expect(keys.addPendingRecipients(declaring("d-5", ["profile"]))).rejects.toThrow(
+    await expect(keys.addPendingRecipients(declaring("d-8", ["profile"]))).rejects.toThrow(
       new TenantForgottenError("acme", forgetting.at),
     );
     await keys.removePendingRecipients(["d-2"]);

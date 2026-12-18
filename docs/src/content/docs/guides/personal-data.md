@@ -2506,7 +2506,9 @@ A port the app no longer declares, or an implementation whose file it no longer 
 holds data is logged at start; whatever it should be told of is filed at once
 as a dead letter with `ConfigurationError`, for an operator to add it again, or name it in the
 `formerly` of what took it over, and retry the letter, or to tell the
-recipient by hand and discard it.
+recipient by hand and discard it. In a rolling deploy that adds an implementation or renames its
+file, an instance of the previous code files such letters too, of what it is told meanwhile: retry
+them once it has stopped.
 
 ### What a disclosure keeps
 

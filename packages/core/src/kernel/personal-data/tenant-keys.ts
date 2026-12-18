@@ -163,8 +163,9 @@ export interface TenantKeys {
   unfreeze(): Promise<void>;
   // The declarations of recipients the record held as read last, oldest first.
   pendingRecipients(): readonly PendingRecipientDeclaration[];
-  // Adds `declaration` after the others, removing one that declares the same, unless the last
-  // does already. Rejects with `TenantForgottenError` once the tenant is forgotten.
+  // Adds `declaration` after the others, unless the last declares the same already. Of those that
+  // do, only the first stays beside it: the order they came in tells which implementation a port
+  // was first declared with, and the last what is declared now. Rejects with `TenantForgottenError` once the tenant is forgotten.
   addPendingRecipients(declaration: PendingRecipientDeclaration): Promise<void>;
   // Removes the declarations of `ids`, forgotten or not.
   removePendingRecipients(ids: readonly string[]): Promise<void>;
@@ -671,10 +672,9 @@ export const openTenantKeys: OpenTenantKeysFunction = async (args) => {
         const held = current.pendingRecipients ?? [];
         const last = held.at(-1);
         if (last !== undefined && declaring(last) === same) return null;
-        return {
-          ...current,
-          pendingRecipients: [...held.filter((each) => declaring(each) !== same), declaration],
-        };
+        const first = held.findIndex((each) => declaring(each) === same);
+        const kept = held.filter((each, at) => at === first || declaring(each) !== same);
+        return { ...current, pendingRecipients: [...kept, declaration] };
       });
     },
     removePendingRecipients: async (ids) => {
