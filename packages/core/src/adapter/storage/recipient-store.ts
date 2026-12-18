@@ -3,7 +3,7 @@ import { transferText } from "./recipient-transfer.ts";
 
 /**
  * Personal data of one category of a person that a port handed to its recipient, under the
- * recipient's identity as the port declared it then.
+ * recipient's identity as the implementation declared it then.
  */
 export interface Disclosure {
   readonly person: string;
@@ -11,6 +11,10 @@ export interface Disclosure {
    * `"<aggregate or read model>.<port>"`.
    */
   readonly port: string;
+  /**
+   * The implementation of the port the data went through, by its file name.
+   */
+  readonly implementation: string;
   readonly recipient: string;
   readonly kind: string;
   readonly country: string;
@@ -77,12 +81,13 @@ export type ForgottenRecipientStatus = "disclosed" | "presumed";
 
 /**
  * How many persons forgettings took off a recipient's list under one identity it had, its port,
- * name, kind, country and transfer, and one status: those whose data of `category` it was listed
+ * implementation, name, kind, country and transfer, and one status: those whose data of `category` it was listed
  * with, or, with `category` `null`, those it was listed with no more. A count, never whom, and no
  * time.
  */
 export interface ForgottenRecipient {
   readonly port: string;
+  readonly implementation: string;
   readonly recipient: string;
   readonly kind: string;
   readonly country: string;
@@ -100,7 +105,7 @@ export interface ForgottenRecipient {
  * forgotten persons each was listed with. Rows hold ids, names, times and counts alone, never a
  * value.
  *
- * `disclose` records disclosures at `at`, one apart from another by person, port, the recipient's
+ * `disclose` records disclosures at `at`, one apart from another by person, port, implementation, the recipient's
  * name, kind and country, transfer and category, so a later one to a recipient under another
  * identity or transfer is kept beside the first (article 15(2)): a new one with both times at it, a
  * known one with its last moved forward, never back; it resolves to those it had not recorded
@@ -194,18 +199,29 @@ export interface DisclosureKeyFunction {
 }
 
 /**
- * What tells one disclosure from another: the person, the port, the recipient's identity, its
+ * What tells one disclosure from another: the person, the port, the implementation, the recipient's identity, its
  * name, kind and country, the transfer and the category.
  */
 export const disclosureKey: DisclosureKeyFunction = ({
   person,
   port,
+  implementation,
   recipient,
   kind,
   country,
   transfer,
   category,
-}) => JSON.stringify([person, port, recipient, kind, country, transferText(transfer), category]);
+}) =>
+  JSON.stringify([
+    person,
+    port,
+    implementation,
+    recipient,
+    kind,
+    country,
+    transferText(transfer),
+    category,
+  ]);
 
 export interface ForgottenKeyFunction {
   (counted: ForgottenRecipient): string;
@@ -213,10 +229,21 @@ export interface ForgottenKeyFunction {
 
 export const forgottenKey: ForgottenKeyFunction = ({
   port,
+  implementation,
   recipient,
   kind,
   country,
   transfer,
   status,
   category,
-}) => JSON.stringify([port, recipient, kind, country, transferText(transfer), status, category]);
+}) =>
+  JSON.stringify([
+    port,
+    implementation,
+    recipient,
+    kind,
+    country,
+    transferText(transfer),
+    status,
+    category,
+  ]);

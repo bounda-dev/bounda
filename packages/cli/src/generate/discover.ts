@@ -691,7 +691,9 @@ const EVENT_EXPORTS: ReadonlySet<string> = new Set(["payload", "begin", "evolve"
 // What a module at the aggregate's root exports, and only that, for an event type it retires.
 const RETIRED_EXPORT = "retired";
 
-// What makes a port's module declare a recipient.
+// What a port's module says its calls send out with.
+const SENDS_EXPORT = "sendsPersonalData";
+// What an implementation says who receives what its port sends with.
 const RECIPIENT_EXPORT = "recipient";
 // What a port's module says its calls return of whom with.
 const RETURNS_EXPORT = "returnsPersonalData";
@@ -753,12 +755,17 @@ const discoverPort = async (
   const key = keyOf(name);
   const typeName = typeNameOf(key);
   const exported = runtimeExportsOf(text);
-  const recipient = exported.includes(RECIPIENT_EXPORT);
+  const sends = exported.includes(SENDS_EXPORT);
   const handlers = exported.filter((name) => Object.hasOwn(RECIPIENT_HANDLERS, name));
-  if (!recipient && handlers.length > 0) {
+  if (exported.includes(RECIPIENT_EXPORT)) {
     context.problems.add(
       path,
-      `exports ${quoted(handlers)}, a recipient's handlers, and no recipient: export const recipient, who the port sends personal data to`,
+      `exports "${RECIPIENT_EXPORT}", which each implementation in ${INFRASTRUCTURE}/${name} exports: the port exports ${SENDS_EXPORT}, the categories it sends`,
+    );
+  } else if (!sends && handlers.length > 0) {
+    context.problems.add(
+      path,
+      `exports ${quoted(handlers)}, which tell a recipient, and no ${SENDS_EXPORT}: export const ${SENDS_EXPORT}, the categories of personal data the port sends`,
     );
   }
   if (!PORT_DECLARATION(typeName).test(text)) {
@@ -780,6 +787,21 @@ const discoverPort = async (
   for (const module of listing.modules) {
     const implementation = join(directory, `${module}.ts`);
     if (!checkName(context, implementation, module, "Implementation")) continue;
+    const exports = readExports(await readFile(implementation, "utf8"));
+    const recipient = exports.names.has(RECIPIENT_EXPORT);
+    // `export * from` may export it: `.bounda/types.ts` tells.
+    if (sends && !recipient && !exports.reExportsAll) {
+      context.problems.add(
+        implementation,
+        `exports no "${RECIPIENT_EXPORT}", and its port sends personal data: export const ${RECIPIENT_EXPORT}, who receives it, or null when nothing leaves the app through it`,
+      );
+    }
+    if (!sends && recipient) {
+      context.problems.add(
+        implementation,
+        `exports "${RECIPIENT_EXPORT}", and its port sends no personal data: export ${SENDS_EXPORT} from ${name}.ts, or remove it`,
+      );
+    }
     implementations.push({ ...moduleRef(context, implementation), name: module });
   }
   if (implementations.length === 0) {
@@ -794,7 +816,7 @@ const discoverPort = async (
     key,
     typeName,
     implementations,
-    recipient,
+    sends,
     returns: exported.includes(RETURNS_EXPORT),
   };
 };
@@ -1109,7 +1131,7 @@ const discoverAggregate = async (
       // A port imports its own types for what it declares.
       if (
         OWN_TYPES_IMPORT(module).test(text) &&
-        !exported.includes(RECIPIENT_EXPORT) &&
+        !exported.includes(SENDS_EXPORT) &&
         !exported.includes(RETURNS_EXPORT)
       ) {
         warnAbout(

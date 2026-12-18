@@ -949,33 +949,33 @@ describe("what does not compile", () => {
     defineConfig({
       runtime: { personalData: { forgetLedger: ledger } },
       storage: sqlite,
-      // @ts-expect-error inventory has two implementations, so the config must choose one
-      ports: { order: {} },
+      // @ts-expect-error inventory has three implementations, so the config must choose one
+      ports: { order: { mailer: "memory" } },
     });
     defineConfig({
       runtime: { personalData: { forgetLedger: ledger } },
       storage: sqlite,
       // @ts-expect-error "fak" is not an implementation of inventory
-      ports: { order: { inventory: "fak" } },
+      ports: { order: { inventory: "fak", mailer: "memory" } },
     });
     defineConfig({
       runtime: { personalData: { forgetLedger: ledger } },
       storage: sqlite,
       // @ts-expect-error notifier is not a port of order
-      ports: { order: { inventory: "fake", notifier: "x" } },
+      ports: { order: { inventory: "fake", mailer: "memory", notifier: "x" } },
     });
     defineConfig({
       runtime: { personalData: { forgetLedger: ledger } },
       storage: sqlite,
       // @ts-expect-error customer has no ports
-      ports: { order: { inventory: "fake" }, customer: {} },
+      ports: { order: { inventory: "fake", mailer: "memory" }, customer: {} },
     });
     const fromEnvironment: string = "fake";
     defineConfig({
       runtime: { personalData: { forgetLedger: ledger } },
       storage: sqlite,
       // @ts-expect-error a plain string is not one of the implementation names
-      ports: { order: { inventory: fromEnvironment } },
+      ports: { order: { inventory: fromEnvironment, mailer: "memory" } },
     });
   });
 

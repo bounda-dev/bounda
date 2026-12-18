@@ -5,6 +5,7 @@ import { forgottenFrom } from "./forgotten.ts";
 
 const listed = (recipient: Partial<PersonRecipient> = {}): PersonRecipient => ({
   port: "customer.mailer",
+  implementation: "mailchimp",
   name: "Mailchimp",
   kind: "processor",
   country: "US",
@@ -41,6 +42,7 @@ const BCR_TRANSFER = {
 
 const counted = (overrides: Partial<ForgottenRecipient> = {}): ForgottenRecipient => ({
   port: "customer.mailer",
+  implementation: "mailchimp",
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",

@@ -36,6 +36,8 @@ export type OrderClassification = [
 ];
 export type OrderRecipients = [
   Expect<core.NotifiesRecipient<"order.mailer", typeof import("../app/domain/order/mailer.ts"), import("../app/domain/order/mailer.ts").Mailer>>,
+  Expect<core.NamesRecipient<"order.mailer.memory", typeof import("../app/domain/order/infrastructure/mailer/memory.ts")>>,
+  Expect<core.NamesRecipient<"order.mailer.postmark", typeof import("../app/domain/order/infrastructure/mailer/postmark.ts")>>,
 ];
 export type OrderPortReturns = [
   Expect<core.ClassifiesReturns<"order.auditLog", typeof import("../app/domain/order/audit-log.ts"), import("../app/domain/order/audit-log.ts").AuditLog>>,
@@ -55,7 +57,7 @@ export type PortsConfig = {
     readonly auditLog?: "memory";
     readonly contacts?: "memory";
     readonly inventory: "fake" | "http" | "memory";
-    readonly mailer?: "memory";
+    readonly mailer: "memory" | "postmark";
     readonly reminders?: "fake";
   };
   readonly orderSummary?: {
@@ -68,7 +70,7 @@ export type TestPorts = {
     readonly auditLog?: "memory" | OrderPorts["auditLog"];
     readonly contacts?: "memory" | OrderPorts["contacts"];
     readonly inventory?: "fake" | "http" | "memory" | OrderPorts["inventory"];
-    readonly mailer?: "memory" | OrderPorts["mailer"];
+    readonly mailer?: "memory" | "postmark" | OrderPorts["mailer"] | core.StandIn<"memory" | "postmark", OrderPorts["mailer"]>;
     readonly reminders?: "fake" | OrderPorts["reminders"];
   };
   readonly orderSummary?: {

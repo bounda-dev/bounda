@@ -66,15 +66,17 @@ const registryOf = ({ marketing, mailer = false }: Deploy): Registry =>
         },
         ...(mailer
           ? {
-              ports: { mailer: { memory: { default: {} } } },
+              ports: {
+                mailer: {
+                  mailchimp: {
+                    default: {},
+                    recipient: { name: "Mailchimp", kind: "processor", country: "DE" },
+                  },
+                },
+              },
               recipients: {
                 mailer: {
-                  recipient: {
-                    name: "Mailchimp",
-                    kind: "processor",
-                    country: "DE",
-                    categories: ["marketing"],
-                  },
+                  sendsPersonalData: { categories: ["marketing"] },
                   onPersonalDataForgotten: told,
                   onProcessingRestricted: told,
                   onProcessingRestrictionLiftAnnounced: told,
@@ -503,6 +505,7 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
     stops.push(() => old.stop());
     const disclosure = {
       port: "mailer",
+      implementation: "mailchimp",
       recipient: "Mailchimp",
       kind: "processor" as const,
       country: "DE",

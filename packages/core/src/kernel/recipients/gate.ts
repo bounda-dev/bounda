@@ -9,8 +9,7 @@ import type { RecordAccess } from "../personal-data/access.ts";
 import { fenceOf } from "../personal-data/fences.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
 import { refuseRestrictedRead } from "../personal-data/refusal.ts";
-import type { RecipientRuntime, RecipientsRuntime } from "./build.ts";
-import { recipientTransferOf } from "./transfer.ts";
+import type { ImplementationRecipient, RecipientRuntime, RecipientsRuntime } from "./build.ts";
 
 /**
  * Thrown when the person whose data was read had their stream move since: a forgetting, a
@@ -75,11 +74,12 @@ export interface Disclosures {
    */
   tells(owner: string): boolean;
   /**
-   * The owner's ports with every port that tells a recipient wrapped: before each of its methods
-   * runs, what the run read of the categories its recipient receives is recorded as disclosed, in
-   * one transaction that refuses it when a person's stream moved past what was read, or the
-   * person is restricted and the run names no basis that opens it. Reading a port stays lazy, as
-   * a test app's missing port throws only where it is used.
+   * The owner's ports with every port that sends personal data wrapped: before each of its methods
+   * runs, what the run read of the categories the port sends is recorded as disclosed, in one
+   * transaction that refuses it when a person's stream moved past what was read, or the person is
+   * restricted and the run names no basis that opens it. Through an implementation nothing leaves
+   * the app by, the call is refused the same and nothing is recorded. Reading a port stays lazy,
+   * as a test app's missing port throws only where it is used.
    */
   bind(
     owner: string,
@@ -101,17 +101,19 @@ export interface CreateDisclosuresFunction {
 }
 
 const disclosureOf = (
-  recipient: RecipientRuntime,
+  port: string,
+  { implementation, name, kind, country, transfer }: ImplementationRecipient,
   person: string,
   category: string,
 ): Disclosure => ({
   person,
-  port: recipient.port,
-  recipient: recipient.recipient,
-  kind: recipient.kind,
-  country: recipient.country,
+  port,
+  implementation,
+  recipient: name,
+  kind,
+  country,
   // As the lists read now, kept so: a later change of them leaves what this disclosure rested on.
-  transfer: recipientTransferOf(recipient.country, recipient.safeguard),
+  transfer,
   category,
 });
 
@@ -144,7 +146,7 @@ export const createDisclosures: CreateDisclosuresFunction = ({
     known: Map<string, string | undefined>,
   ): Promise<void> => {
     const fences = new Map<string, number>();
-    const rows = new Map<string, Disclosure>();
+    const sent = new Map<string, { readonly person: string; readonly category: string }>();
     const readUnder: KeyedPerson[] = [];
     for (const data of run.opened()) {
       const category = await categoryOf(storage.personalKeys, known, data);
@@ -162,12 +164,20 @@ export const createDisclosures: CreateDisclosuresFunction = ({
           ...(data.retained === true ? { retained: true } : {}),
         });
       }
-      const disclosure = disclosureOf(recipient, data.person, category);
-      rows.set(JSON.stringify([disclosure.person, disclosure.category]), disclosure);
+      const { person } = data;
+      sent.set(JSON.stringify([person, category]), { person, category });
     }
-    if (rows.size === 0) return;
-    const disclosed = [...rows.values()];
-    const persons = [...new Set(disclosed.map(({ person }) => person))];
+    if (sent.size === 0) return;
+    const persons = [...new Set([...sent.values()].map(({ person }) => person))];
+    // None when nothing leaves the app through the implementation chosen: the call is refused as
+    // any other, and nothing is recorded of it.
+    const { recipient: receiver } = recipient;
+    const disclosed =
+      receiver === null
+        ? []
+        : [...sent.values()].map(({ person, category }) =>
+            disclosureOf(recipient.port, receiver, person, category),
+          );
     const at = clock.now().toISOString();
     // What the store has not seen goes to the forget ledger before it is recorded, so a restore
     // that loses it still tells the recipient, and a call refused below leaves at most a
@@ -200,14 +210,17 @@ export const createDisclosures: CreateDisclosuresFunction = ({
         touches: [],
         basis: run.basis,
       });
-      await transaction.personalKeys.recordCategories(disclosed.map(({ category }) => category));
-      await transaction.recipients.disclose(disclosed, at);
+      if (disclosed.length > 0) {
+        await transaction.personalKeys.recordCategories(disclosed.map(({ category }) => category));
+        await transaction.recipients.disclose(disclosed, at);
+      }
       return through;
     });
+    if (receiver === null) return;
     await recordAccess({
       operation: "disclosure",
       detail: {
-        recipient: recipient.port,
+        recipient: `${recipient.port}.${receiver.implementation}`,
         handler: run.handler,
         categories: [...new Set(disclosed.map(({ category }) => category))].sort(),
       },

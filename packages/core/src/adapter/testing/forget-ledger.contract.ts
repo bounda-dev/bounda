@@ -297,6 +297,7 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
           reason: "requested",
           disclosure: {
             port: "customer.mailer",
+            implementation: "mailchimp",
             recipient: "Mailchimp",
             kind: "processor",
             country: "US",
@@ -317,6 +318,7 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
           reason: "requested",
           disclosure: {
             port: "order.crm",
+            implementation: "brevo",
             recipient: "Brevo",
             kind: "third-party",
             country: "FR",
@@ -1016,6 +1018,7 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
         ...entry("c-1", "e-2", 2),
         disclosure: {
           port: "customer.crm",
+          implementation: "crm",
           recipient: "CRM",
           kind: "processor",
           country: "DE",

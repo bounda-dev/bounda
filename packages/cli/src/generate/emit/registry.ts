@@ -34,12 +34,12 @@ const collectImports = (model: ProjectModel): readonly ImportEntry[] => {
   // otherwise share both the alias and the prefix that makes aliases unique.
   const addPorts = ({ name, ports }: Pick<AggregateModel | ReadModelModel, "name" | "ports">) => {
     for (const port of ports) {
-      // A port that declares a recipient, or what its calls return, is read at run time.
+      // A port that says what its calls send or return is read at run time.
       add(
         joinKeys(name, port.key),
         port.key,
         port.path,
-        port.recipient || port.returns ? "namespace" : "type",
+        port.sends || port.returns ? "namespace" : "type",
       );
       for (const implementation of port.implementations) {
         add(joinKeys(name, port.key, keyOf(implementation.name)), port.key, implementation.path);
@@ -186,7 +186,7 @@ const emitPorts = (
 };
 
 /**
- * The modules of the ports that declare a recipient, checked against `RecipientModule` by the
+ * The modules of the ports that export `sendsPersonalData`, checked against `RecipientModule` by the
  * registry's type.
  */
 const emitRecipients = (
@@ -194,7 +194,7 @@ const emitRecipients = (
   aliases: Aliases,
   indent: string,
 ): string[] => {
-  const ports = owner.ports.filter((port) => port.recipient);
+  const ports = owner.ports.filter((port) => port.sends);
   if (ports.length === 0) return [];
   return [
     `${indent}recipients: ${record(ports.map((port) => [port.key, aliases.of(port.path)]))},`,

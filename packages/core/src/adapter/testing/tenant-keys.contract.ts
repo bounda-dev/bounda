@@ -787,6 +787,7 @@ export const tenancyContract: TenancyContractFunction = ({ create }) => {
         const disclosure = (person: string, port: string, category: string) => ({
           person,
           port,
+          implementation: "mailchimp",
           recipient: "Mailchimp",
           kind: "processor",
           country: "US",

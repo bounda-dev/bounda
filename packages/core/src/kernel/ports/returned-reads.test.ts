@@ -56,8 +56,10 @@ const notifier: Notifier = {
 
 const silent = async () => undefined;
 
+const POSTMARK = { name: "Postmark", kind: "processor", country: "IE" };
+
 const notifierModule = {
-  recipient: { name: "Postmark", kind: "processor", country: "IE", categories: ["default"] },
+  sendsPersonalData: { categories: ["default"] },
   // Fails quoting what the notifier answered, once a test asks it to.
   onPersonalDataForgotten: async ({ notifier: told }: { notifier: Notifier }) => {
     if (!confirming) return;
@@ -103,7 +105,7 @@ const registry = stamped({
       },
       ports: {
         directory: { memory: { default: directory } },
-        notifier: { memory: { default: notifier } },
+        notifier: { postmark: { default: notifier, recipient: POSTMARK } },
       },
       recipients: { notifier: notifierModule },
       returns: {
@@ -283,7 +285,7 @@ const registry = stamped({
       },
       ports: {
         lookup: { memory: { default: lookup } },
-        audience: { memory: { default: notifier } },
+        audience: { postmark: { default: notifier, recipient: POSTMARK } },
       },
       recipients: { audience: notifierModule },
       returns: {
@@ -442,9 +444,9 @@ const setup = async () => {
     },
     adapter,
     ports: {
-      member: { directory: "memory", notifier: "memory" },
+      member: { directory: "memory", notifier: "postmark" },
       members: { lookup: "memory" },
-      people: { lookup: "memory", audience: "memory" },
+      people: { lookup: "memory", audience: "postmark" },
     } as never,
     logger: silentLogger,
     config: { runtime: { policies: { retry: { strategy: "none" } } } },

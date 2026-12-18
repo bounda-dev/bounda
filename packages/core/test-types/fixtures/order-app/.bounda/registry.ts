@@ -15,6 +15,7 @@ import * as orderInventoryFake from "../app/domain/order/infrastructure/inventor
 import * as orderInventoryHttp from "../app/domain/order/infrastructure/inventory/http.ts";
 import * as orderInventoryMemory from "../app/domain/order/infrastructure/inventory/memory.ts";
 import * as orderMailerMemory from "../app/domain/order/infrastructure/mailer/memory.ts";
+import * as orderMailerPostmark from "../app/domain/order/infrastructure/mailer/postmark.ts";
 import * as orderRemindersFake from "../app/domain/order/infrastructure/reminders/fake.ts";
 import type * as orderInventory from "../app/domain/order/inventory.ts";
 import * as orderMailer from "../app/domain/order/mailer.ts";
@@ -94,6 +95,7 @@ export const registry = {
         },
         mailer: {
           memory: orderMailerMemory satisfies ImplementationModule<orderMailer.Mailer>,
+          postmark: orderMailerPostmark satisfies ImplementationModule<orderMailer.Mailer>,
         },
         reminders: {
           fake: orderRemindersFake satisfies ImplementationModule<orderReminders.Reminders>,

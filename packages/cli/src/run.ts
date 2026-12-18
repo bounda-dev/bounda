@@ -753,7 +753,7 @@ interface RecipientsOptions extends ActingOptions {
 }
 
 // With a person, what they may ask for (article 19), as JSON, recorded in the access log; without
-// one, every recipient and what waits on it.
+// one, every port that sends personal data and what waits on it.
 const runRecipients = (
   personId: string | undefined,
   options: RecipientsOptions,
@@ -1927,10 +1927,10 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
     program
       .command("recipients")
       .description(
-        "print every recipient a port sends personal data to, how many persons were disclosed to it and its failed notices; with a person, print as JSON the recipients of their data, recorded in the access log",
+        "print every port that sends personal data, who receives it, how many persons were disclosed through it and its failed notices; with a person, print as JSON the recipients of their data, recorded in the access log",
       )
       .argument("[person]", "the id of the person whose recipients to print")
-      .option("--json", "print every recipient as JSON", false),
+      .option("--json", "print every port as JSON", false),
   ).action(async (personId: string | undefined, options: RecipientsOptions) => {
     exitCode = await runRecipients(personId, options, cwd, stdout, stderr);
   });

@@ -1,5 +1,6 @@
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { formerlyOf } from "../../modules/lineage.ts";
+import type { PortModules } from "../../modules/port.ts";
 import {
   ADEQUATE_COUNTRIES,
   COUNTRY_CODES,
@@ -9,18 +10,33 @@ import {
   type PartialAdequacy,
   RECIPIENT_HANDLERS,
   RECIPIENT_KINDS,
+  type RecipientDeclaration,
   type RecipientHandlerName,
   type RecipientKind,
   type RecipientModule,
+  type RecipientTransfer,
+  type SendsPersonalData,
   TRANSFER_SAFEGUARDS,
   type TransferSafeguard,
 } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
-import type { ModulePorts } from "../ports/ports.ts";
+import type { CreatedPorts } from "../ports/ports.ts";
+import { recipientTransferOf } from "./transfer.ts";
 
 /**
- * A recipient as the runtime holds it, its declaration checked.
+ * Who receives what a port sends through one of its implementations, its declaration checked.
+ */
+export interface ImplementationRecipient {
+  readonly implementation: string;
+  readonly name: string;
+  readonly kind: RecipientKind;
+  readonly country: CountryCode;
+  readonly transfer: RecipientTransfer | null;
+}
+
+/**
+ * A port that sends personal data as the runtime holds it, its declaration checked.
  */
 export interface RecipientRuntime {
   /**
@@ -32,10 +48,15 @@ export interface RecipientRuntime {
    * The port's name, under which its handlers receive it.
    */
   readonly name: string;
-  readonly recipient: string;
-  readonly kind: RecipientKind;
-  readonly country: CountryCode;
-  readonly safeguard: TransferSafeguard | null;
+  /**
+   * Who receives what it sends now, through the implementation chosen: `null` when nothing leaves
+   * the app through it.
+   */
+  readonly recipient: ImplementationRecipient | null;
+  /**
+   * Every implementation the app has of it, chosen or not.
+   */
+  readonly implementations: ReadonlySet<string>;
   readonly categories: readonly string[];
   readonly formerly: readonly string[];
   readonly handlers: Readonly<Record<RecipientHandlerName, (args: never) => unknown>>;
@@ -72,7 +93,7 @@ export const NO_RECIPIENTS: RecipientsRuntime = { all: [], byPort: {}, byOwner: 
 export interface BuildRecipientsArgs {
   readonly registry: Registry;
   readonly categories: PersonalCategories;
-  readonly ports: { readonly byAggregate: ModulePorts; readonly byReadModel: ModulePorts };
+  readonly ports: Pick<CreatedPorts, "byAggregate" | "byReadModel" | "chosen">;
 }
 
 export interface BuildRecipientsFunction {
@@ -91,16 +112,11 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const listed = (values: readonly string[]): string =>
   values.map((value) => JSON.stringify(value)).join(", ");
 
-export interface CheckRecipientTransferFunction {
-  (port: string, recipient: Readonly<Record<string, unknown>>): void;
-}
-
-// Where the recipient is and what its transfer rests on, as the app checks it at boot and the
-// record of processing before it names the transfer.
-export const checkRecipientTransfer: CheckRecipientTransferFunction = (port, recipient) => {
-  const fail = (message: string): never => {
-    throw new ConfigurationError(`Port ${port}: ${message}`);
-  };
+// Where the recipient is and what its transfer rests on.
+const checkTransfer = (
+  recipient: Readonly<Record<string, unknown>>,
+  fail: (message: string) => never,
+): void => {
   const { country, safeguard, adequacyScope } = recipient;
   if (!COUNTRIES.has(country)) {
     fail(`recipient.country ${JSON.stringify(country)} is not an ISO 3166-1 alpha-2 code`);
@@ -134,64 +150,142 @@ export const checkRecipientTransfer: CheckRecipientTransferFunction = (port, rec
   }
 };
 
+const RECIPIENT_FIELDS: Readonly<Record<keyof RecipientDeclaration, true>> = {
+  name: true,
+  kind: true,
+  country: true,
+  safeguard: true,
+  adequacyScope: true,
+};
+const PORT_FIELDS: Readonly<Record<keyof SendsPersonalData, true>> = {
+  categories: true,
+  formerly: true,
+};
+
+const checkFields = (
+  recipient: Readonly<Record<string, unknown>>,
+  fail: (message: string) => never,
+): void => {
+  for (const field of Object.keys(recipient)) {
+    if (Object.hasOwn(RECIPIENT_FIELDS, field)) continue;
+    fail(
+      Object.hasOwn(PORT_FIELDS, field)
+        ? `recipient.${field} is the port's: say it in its sendsPersonalData, and remove it here`
+        : `recipient has no field ${JSON.stringify(field)}: it takes ${listed(Object.keys(RECIPIENT_FIELDS))}`,
+    );
+  }
+};
+
+export interface ImplementationRecipientsArgs {
+  // `"<aggregate or read model>.<port>"`.
+  readonly port: string;
+  readonly implementations: PortModules[string];
+}
+
+export interface ImplementationRecipientsFunction {
+  (args: ImplementationRecipientsArgs): ReadonlyMap<string, ImplementationRecipient | null>;
+}
+
+/**
+ * Who receives what a port that sends personal data sends through each of its implementations,
+ * `null` for one nothing leaves the app through. Throws `ConfigurationError` for an implementation
+ * that does not say, or whose declaration has a field it does not take, or lacks a name, a kind, an
+ * ISO country, the safeguard a country outside the European Economic Area takes, or the
+ * `adequacyScope` a partial adequacy decision takes and only it.
+ */
+export const implementationRecipients: ImplementationRecipientsFunction = ({
+  port,
+  implementations,
+}) =>
+  new Map(
+    Object.entries(implementations).map(([implementation, module]) => {
+      const fail = (message: string): never => {
+        throw new ConfigurationError(
+          `Port ${port}, implementation "${implementation}": ${message}`,
+        );
+      };
+      const declared = module.recipient;
+      if (declared === null) return [implementation, null];
+      if (declared === undefined) {
+        fail(
+          "the port sends personal data, so it exports recipient: who receives it, or null when nothing leaves the app through it",
+        );
+      }
+      if (!isRecord(declared)) {
+        return fail("recipient must be an object, { name, kind, country }, or null");
+      }
+      checkFields(declared, fail);
+      const { name, kind, country, safeguard } = declared;
+      if (typeof name !== "string" || name.trim() === "") {
+        return fail("recipient.name must name who receives the data");
+      }
+      if (!RECIPIENT_KINDS.includes(kind as RecipientKind)) {
+        fail(`recipient.kind ${JSON.stringify(kind)} is none of ${listed(RECIPIENT_KINDS)}`);
+      }
+      checkTransfer(declared, fail);
+      return [
+        implementation,
+        {
+          implementation,
+          name: name.trim(),
+          kind: kind as RecipientKind,
+          country: country as CountryCode,
+          transfer: recipientTransferOf(
+            country as CountryCode,
+            (safeguard as TransferSafeguard | undefined) ?? null,
+          ),
+        },
+      ];
+    }),
+  );
+
 const checked = (
   port: string,
   module: RecipientModule,
   categories: PersonalCategories,
-): Omit<RecipientRuntime, "port" | "owner" | "name" | "implementation"> => {
+): Pick<RecipientRuntime, "categories" | "formerly" | "handlers"> => {
   const fail = (message: string): never => {
     throw new ConfigurationError(`Port ${port}: ${message}`);
   };
-  const declared: unknown = module.recipient;
-  if (!isRecord(declared)) fail("recipient must be an object: { name, kind, country, categories }");
-  const recipient = declared as Readonly<Record<string, unknown>>;
-  const { name, kind, country, safeguard, formerly } = recipient;
-  if (typeof name !== "string" || name.trim() === "") {
-    fail("recipient.name must name who receives the data");
-  }
-  if (!RECIPIENT_KINDS.includes(kind as RecipientKind)) {
-    fail(`recipient.kind ${JSON.stringify(kind)} is none of ${listed(RECIPIENT_KINDS)}`);
-  }
-  checkRecipientTransfer(port, recipient);
-  const inEea = EEA.has(country as string);
-  const named = recipient.categories;
+  const declared: unknown = module.sendsPersonalData;
+  if (!isRecord(declared)) return fail("sendsPersonalData must be an object: { categories }");
+  const { formerly } = declared;
+  const named = declared.categories;
   if (!Array.isArray(named) || named.length === 0) {
-    fail("recipient.categories must list the categories of personal data the port sends it");
+    fail("sendsPersonalData.categories must list the categories of personal data the port sends");
   }
   for (const category of named as readonly unknown[]) {
     const known = typeof category === "string" ? categories.of(category) : undefined;
     if (known === undefined) {
-      fail(`recipient.categories names ${JSON.stringify(category)}, which the app does not have`);
+      fail(
+        `sendsPersonalData.categories names ${JSON.stringify(category)}, which the app does not have`,
+      );
     }
     if (known?.retired === true) {
       fail(
-        `recipient.categories names ${JSON.stringify(category)}, which bounda.personal-data.ts retired: the port sends it no data of a retired category`,
+        `sendsPersonalData.categories names ${JSON.stringify(category)}, which bounda.personal-data.ts retired: the port sends no data of a retired category`,
       );
     }
   }
   if (new Set(named as readonly string[]).size !== (named as readonly string[]).length) {
-    fail("recipient.categories names a category twice");
+    fail("sendsPersonalData.categories names a category twice");
   }
   if (
     formerly !== undefined &&
     (!Array.isArray(formerly) || formerly.some((key) => !PORT_KEY.test(String(key))))
   ) {
     fail(
-      'recipient.formerly must list keys such as "customer.mailer", the port\'s before a rename',
+      'sendsPersonalData.formerly must list keys such as "customer.mailer", the port\'s before a rename',
     );
   }
   for (const handler of Object.keys(RECIPIENT_HANDLERS) as RecipientHandlerName[]) {
     if (typeof module[handler] !== "function") {
       fail(
-        `it declares a recipient, so it exports ${handler}, which tells it of ${RECIPIENT_HANDLERS[handler]}`,
+        `it sends personal data, so it exports ${handler}, which tells its recipient of ${RECIPIENT_HANDLERS[handler]}`,
       );
     }
   }
   return {
-    recipient: (name as string).trim(),
-    kind: kind as RecipientKind,
-    country: country as CountryCode,
-    safeguard: inEea ? null : (safeguard as TransferSafeguard),
     categories: named as readonly string[],
     formerly: (formerly as readonly string[] | undefined) ?? [],
     handlers: Object.fromEntries(
@@ -204,11 +298,11 @@ const checked = (
 };
 
 /**
- * Checks every recipient the registry declares. Throws `ConfigurationError` for a declaration
- * without a name, a kind, an ISO country, the safeguard a country outside the European Economic
- * Area takes, the `adequacyScope` a partial adequacy decision takes and only it, or categories the
- * app has; for a handler missing; for a port that declares one and
- * has no implementation; and for a former key that is a port now or that two ports claim.
+ * Checks every port of the registry that sends personal data, and who receives it through each
+ * implementation, as `implementationRecipients` does. Throws `ConfigurationError` too for a port
+ * that names categories the app lacks, lacks a handler or has no implementation; for a former key
+ * that is a port now or that two ports claim; and for an implementation that names a recipient of a
+ * port that sends nothing.
  */
 export const buildRecipients: BuildRecipientsFunction = ({ registry, categories, ports }) => {
   const all: RecipientRuntime[] = [];
@@ -227,20 +321,35 @@ export const buildRecipients: BuildRecipientsFunction = ({ registry, categories,
       const port = `${owner}.${name}`;
       if (entry.ports?.[name] === undefined) {
         throw new ConfigurationError(
-          `Port ${port}: it declares a recipient and has no implementation in infrastructure/${name}/`,
+          `Port ${port}: it sends personal data and has no implementation in infrastructure/${name}/`,
         );
       }
       const declared = checked(port, module, categories);
+      const received = implementationRecipients({ port, implementations: entry.ports[name] });
+      const chosen = ports.chosen[port];
       all.push({
         port,
         owner,
         name,
+        recipient: chosen === undefined ? null : (received.get(chosen) ?? null),
+        implementations: new Set(received.keys()),
         ...declared,
         formerly: [
           ...new Set([...declared.formerly, ...formerNames.map((former) => `${former}.${name}`)]),
         ],
         implementation: () => implementations[name],
       });
+    }
+  }
+  for (const [owner, entry] of owners) {
+    for (const [name, implementations] of Object.entries(entry.ports ?? {})) {
+      if (entry.recipients?.[name] !== undefined) continue;
+      for (const [implementation, module] of Object.entries(implementations)) {
+        if (module.recipient === undefined) continue;
+        throw new ConfigurationError(
+          `Port ${owner}.${name}, implementation "${implementation}": it exports recipient, and the port sends no personal data: export sendsPersonalData from the port, or remove it`,
+        );
+      }
     }
   }
   const byPort: Record<string, RecipientRuntime> = Object.fromEntries(
@@ -255,13 +364,13 @@ export const buildRecipients: BuildRecipientsFunction = ({ registry, categories,
     for (const former of recipient.formerly) {
       if (declaredPorts.has(former)) {
         throw new ConfigurationError(
-          `Port ${recipient.port}: recipient.formerly names ${former}, which is a port of the app`,
+          `Port ${recipient.port}: sendsPersonalData.formerly names ${former}, which is a port of the app`,
         );
       }
       const claimed = byPort[former];
       if (claimed !== undefined) {
         throw new ConfigurationError(
-          `Port ${recipient.port}: recipient.formerly names ${former}, which is formerly ${claimed.port} too`,
+          `Port ${recipient.port}: sendsPersonalData.formerly names ${former}, which is formerly ${claimed.port} too`,
         );
       }
       byPort[former] = recipient;

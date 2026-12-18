@@ -142,6 +142,7 @@ const restricting = (personId: string, eventId: string, at = LOST): ForgetLedger
 // Its transfer as it was kept, not as the lists would derive it now: applied again, it stays so.
 const DISCLOSURE: LedgerDisclosure = {
   port: "customer.mailer",
+  implementation: "acme-mail",
   recipient: "Acme Mail",
   kind: "processor",
   country: "DE",

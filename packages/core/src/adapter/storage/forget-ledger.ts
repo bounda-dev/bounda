@@ -42,11 +42,12 @@ export interface LedgerRedaction {
 }
 
 /**
- * A disclosure as the ledger keeps it: the port and its recipient's identity then, and the category
+ * A disclosure as the ledger keeps it: the port, its implementation and recipient's identity then, and the category
  * of what it received, ids and names alone, so a restore that lost it still tells the recipient.
  */
 export interface LedgerDisclosure {
   readonly port: string;
+  readonly implementation: string;
   readonly recipient: string;
   readonly kind: string;
   readonly country: string;
@@ -127,7 +128,7 @@ export interface ForgetLedgerEntry {
   readonly redaction?: LedgerRedaction;
   /**
    * Present on an entry that records a disclosure to a recipient rather than a forgetting, whose
-   * `eventId` is derived from the person, the port, the recipient's name, kind and country, the
+   * `eventId` is derived from the person, the port, the implementation, the recipient's name, kind and country, the
    * transfer and the category, `forgottenAt` is when it was first recorded, `reason` `requested` and `categories` `null`: whom a recipient
    * holds data of has to outlive a restore, so it is told when they are forgotten.
    */
@@ -460,22 +461,34 @@ const isText = (value: unknown): value is string => typeof value === "string";
 
 /**
  * A disclosure a ledger stored, read back: one as `LedgerDisclosure` has it, its transfer and any
- * partial adequacy decision as they were kept. `null` for anything else, an entry without its
- * `transfer` included, which a ledger must not read as an entry without a disclosure: that would be
- * a forgetting of the person as a whole.
+ * partial adequacy decision as they were kept. `null` for anything else, which a ledger must not
+ * read as an entry without a disclosure: that would be a forgetting of the person as a whole. One
+ * without its `implementation` was written before disclosures kept it: remove the entry.
  */
 export const ledgerDisclosureOf: LedgerDisclosureOfFunction = (stored) => {
   if (typeof stored !== "object" || stored === null) return null;
-  const [port, recipient, kind, country, category]: unknown[] = [
+  const [port, implementation, recipient, kind, country, category]: unknown[] = [
     "port",
+    "implementation",
     "recipient",
     "kind",
     "country",
     "category",
   ].map((field) => Reflect.get(stored, field));
-  if (!(isText(port) && isText(recipient) && isText(kind) && isText(country) && isText(category))) {
+  if (
+    !(
+      isText(port) &&
+      isText(implementation) &&
+      isText(recipient) &&
+      isText(kind) &&
+      isText(country) &&
+      isText(category)
+    )
+  ) {
     return null;
   }
   const transfer = storedTransferOf(Reflect.get(stored, "transfer"));
-  return transfer === undefined ? null : { port, recipient, kind, country, transfer, category };
+  return transfer === undefined
+    ? null
+    : { port, implementation, recipient, kind, country, transfer, category };
 };

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ForgottenRecipient } from "../../adapter/storage/recipient-store.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
-import type { RecipientRuntime } from "../recipients/build.ts";
+import type { ImplementationRecipient, RecipientRuntime } from "../recipients/build.ts";
+import { recipientTransferOf } from "../recipients/transfer.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { forgottenRecipients, tallyRecipients } from "./tenant-recipients.ts";
 
@@ -22,6 +23,7 @@ const categories = buildPersonalCategories({
 
 const listed = (recipient: Partial<PersonRecipient> = {}): PersonRecipient => ({
   port: "customer.mailer",
+  implementation: "postmark",
   name: "Postmark",
   kind: "processor",
   country: "US",
@@ -159,23 +161,34 @@ describe("tallyRecipients", () => {
   });
 
   it("lists a recipient the app declares under an identity no person lists, for none", () => {
-    const declared = (recipient: Partial<RecipientRuntime>): RecipientRuntime =>
+    const declared = (
+      recipient: Partial<ImplementationRecipient> | null,
+      port = "customer.mailer",
+    ): RecipientRuntime =>
       ({
-        port: "customer.mailer",
-        recipient: "Postmark",
-        kind: "processor",
-        country: "US",
-        safeguard: "standard-contractual-clauses",
+        port,
+        recipient:
+          recipient === null
+            ? null
+            : {
+                implementation: "postmark",
+                name: "Postmark",
+                kind: "processor",
+                country: "US",
+                transfer: recipientTransferOf("US", "standard-contractual-clauses"),
+                ...recipient,
+              },
         categories: ["invoices", "default"],
-        ...recipient,
-      }) as RecipientRuntime;
+      }) as unknown as RecipientRuntime;
     expect(
       tallied(
         [[listed()]],
         [
           declared({}),
-          declared({ country: "CH", safeguard: "adequacy" }),
-          declared({ port: "order.ledger", country: "DE", safeguard: null }),
+          declared({ country: "CH", transfer: recipientTransferOf("CH", "adequacy") }),
+          declared({ country: "DE", transfer: null }, "order.ledger"),
+          // Nothing leaves the app through the implementation chosen: no one receives it.
+          declared(null, "order.printer"),
         ],
       ),
     ).toEqual([
@@ -211,6 +224,7 @@ describe("tallyRecipients", () => {
 
 const counted = (overrides: Partial<ForgottenRecipient> = {}): ForgottenRecipient => ({
   port: "customer.mailer",
+  implementation: "postmark",
   recipient: "Postmark",
   kind: "processor",
   country: "US",
@@ -226,7 +240,10 @@ const counted = (overrides: Partial<ForgottenRecipient> = {}): ForgottenRecipien
   ...overrides,
 });
 
-const mailer = { port: "customer.mailer" } as RecipientRuntime;
+const mailer = {
+  port: "customer.mailer",
+  implementations: new Set(["postmark"]),
+} as unknown as RecipientRuntime;
 
 const forgottenOf = (
   rows: readonly ForgottenRecipient[],
@@ -236,6 +253,7 @@ const forgottenOf = (
 describe("forgottenRecipients", () => {
   const postmark = {
     port: "customer.mailer",
+    implementation: "postmark",
     name: "Postmark",
     kind: "processor",
     country: "US",

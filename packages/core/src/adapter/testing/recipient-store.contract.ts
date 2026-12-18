@@ -31,6 +31,7 @@ const ADEQUACY: RecipientTransfer = {
 const disclosure = (overrides: Partial<Disclosure> = {}): Disclosure => ({
   person: "c-1",
   port: "customer.mailer",
+  implementation: "mailchimp",
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",
@@ -41,6 +42,7 @@ const disclosure = (overrides: Partial<Disclosure> = {}): Disclosure => ({
 
 const counted = (overrides: Partial<ForgottenRecipient> = {}): ForgottenRecipient => ({
   port: "customer.mailer",
+  implementation: "mailchimp",
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",
@@ -55,6 +57,7 @@ const byCount = (a: ForgottenRecipient, b: ForgottenRecipient): number => {
   const key = (row: ForgottenRecipient) =>
     JSON.stringify([
       row.port,
+      row.implementation,
       row.recipient,
       row.kind,
       row.country,
@@ -98,6 +101,7 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
         counted({ transfer: ADEQUACY }),
         counted({ kind: "joint-controller" }),
         counted({ recipient: "Brevo" }),
+        counted({ implementation: "mailchimp-eu" }),
         counted({ port: "order.mailer", category: "invoices", persons: 4 }),
       ];
       await storage.recipients.countForgotten(rows);
@@ -113,6 +117,7 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
           counted({ transfer: ADEQUACY }),
           counted({ kind: "joint-controller" }),
           counted({ recipient: "Brevo" }),
+          counted({ implementation: "mailchimp-eu" }),
           counted({ port: "order.mailer", category: "invoices", persons: 4 }),
         ].sort(byCount),
       );
@@ -352,12 +357,13 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       ]);
     });
 
-    it("keeps a disclosure apart by port, recipient and category, and a person's to them", async () => {
+    it("keeps a disclosure apart by port, implementation, recipient and category, and a person's to them", async () => {
       const rows = [
         disclosure({ port: "order.mailer", person: "c-9" }),
         disclosure({ category: "profile" }),
         disclosure({ recipient: "Brevo", country: "FR", transfer: null }),
         disclosure({ port: "order.mailer" }),
+        disclosure({ implementation: "mailchimp-eu" }),
         disclosure(),
         disclosure({ person: "c-2" }),
       ];
@@ -367,6 +373,7 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
           disclosure({ recipient: "Brevo", country: "FR", transfer: null }),
           disclosure(),
           disclosure({ category: "profile" }),
+          disclosure({ implementation: "mailchimp-eu" }),
           disclosure({ port: "order.mailer" }),
         ].map((row) => ({ ...row, firstAt: at(1), lastAt: at(1) })),
       );

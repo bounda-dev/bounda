@@ -215,14 +215,15 @@ export interface RestrictedProcessingAccess extends AccessRecord {
 }
 
 /**
- * Work that called a port whose recipient receives personal data: `persons` are those whose data
- * of the recipient's categories the work had read, recorded as disclosed to it.
+ * Work that called a port that sends personal data: `persons` are those whose data of the port's
+ * categories the work had read, recorded as disclosed to the recipient of the implementation
+ * chosen. There is none of a call through an implementation nothing leaves the app by.
  */
 export interface DisclosureAccess extends AccessRecord {
   readonly operation: "disclosure";
   readonly detail: {
     /**
-     * The port, `"<aggregate or read model>.<port>"`.
+     * The implementation that sent it, `"<aggregate or read model>.<port>.<implementation>"`.
      */
     readonly recipient: string;
     /**
@@ -242,6 +243,9 @@ export interface DisclosureAccess extends AccessRecord {
 export interface RecipientNoticeAccess extends AccessRecord {
   readonly operation: "recipientNotice";
   readonly detail: {
+    /**
+     * The port, `"<aggregate or read model>.<port>"`.
+     */
     readonly recipient: string;
     readonly event: string;
     readonly eventId: string;

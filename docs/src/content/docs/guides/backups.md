@@ -214,8 +214,8 @@ moment than the other.
   database answered, and may be on more:
   [in doubt the person stays restricted](/guides/personal-data/#restrictions-and-restores).
 - **What a port disclosed after the copy is recorded again,** from the first disclosure of each
-  category of a person to a [recipient](/guides/personal-data/#recipients), under each identity and
-  transfer, the ledger holds, unless
+  category of a person to a [recipient](/guides/personal-data/#recipients), under each
+  implementation, identity and transfer, the ledger holds, unless
   a forgetting of that category came after it: a later forgetting tells that recipient.
 - **Whoever was forgotten before the copy stays forgotten,** once: the copy holds their forgetting.
   Someone who registered after the copy is gone with it, and their entry in the ledger finds no

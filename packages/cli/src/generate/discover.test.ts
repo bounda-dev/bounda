@@ -230,7 +230,10 @@ describe("discoverProject on the order-app fixture", () => {
               key: "mailer",
               typeName: "Mailer",
               path: "app/domain/order/mailer.ts",
-              implementations: [["memory", "app/domain/order/infrastructure/mailer/memory.ts"]],
+              implementations: [
+                ["memory", "app/domain/order/infrastructure/mailer/memory.ts"],
+                ["postmark", "app/domain/order/infrastructure/mailer/postmark.ts"],
+              ],
             },
             {
               key: "reminders",
@@ -1691,17 +1694,35 @@ describe("discoverProject convention problems", () => {
     expect(model.aggregates[0]?.events.map((event) => event.key)).toEqual(["orderPlaced"]);
   });
 
-  it("tells a port that declares a recipient, which imports its own types without being taken for an event", async () => {
+  it("tells a port that sends personal data, which imports its own types without being taken for an event", async () => {
     const root = await project([
       [
         "app/domain/order/mailer.ts",
         [
           'import type { Port } from "./+types/mailer";',
           "export interface Mailer {}",
-          "export const recipient = {} satisfies Port.Recipient;",
+          "export const sendsPersonalData = {} satisfies Port.SendsPersonalData;",
           "export const onPersonalDataForgotten = () => {};",
           "",
         ].join("\n"),
+      ],
+      ["app/domain/order/infrastructure/mailer/memory.ts", "export const recipient = null;\n"],
+      ["app/domain/order/audit-log.ts", "export interface AuditLog {}\n"],
+      "app/domain/order/infrastructure/audit-log/memory.ts",
+    ]);
+    const found = await discoverProject({ root });
+    expect(found.aggregates[0]?.ports.map(({ key, sends }) => [key, sends])).toEqual([
+      ["auditLog", false],
+      ["mailer", true],
+    ]);
+    expect(found.warnings).toEqual([]);
+  });
+
+  it("refuses a port with a recipient's handlers that does not say what it sends, and one that names the recipient itself", async () => {
+    const root = await project([
+      [
+        "app/domain/order/mailer.ts",
+        "export interface Mailer {}\nexport const recipient = {};\nexport const onPersonalDataForgotten = () => {};\n",
       ],
       "app/domain/order/infrastructure/mailer/memory.ts",
       [
@@ -1709,27 +1730,47 @@ describe("discoverProject convention problems", () => {
         "export interface Sms {}\nexport { onPersonalDataRedacted, onProcessingRestricted };\n",
       ],
       "app/domain/order/infrastructure/sms/fake.ts",
-      ["app/domain/order/audit-log.ts", "export interface AuditLog {}\n"],
-      "app/domain/order/infrastructure/audit-log/memory.ts",
     ]);
     expect(await problemsOf(root)).toEqual([
-      'app/domain/order/sms.ts: exports "onPersonalDataRedacted", "onProcessingRestricted", a recipient\'s handlers, and no recipient: export const recipient, who the port sends personal data to',
+      'app/domain/order/mailer.ts: exports "recipient", which each implementation in infrastructure/mailer exports: the port exports sendsPersonalData, the categories it sends',
+      'app/domain/order/sms.ts: exports "onPersonalDataRedacted", "onProcessingRestricted", which tell a recipient, and no sendsPersonalData: export const sendsPersonalData, the categories of personal data the port sends',
     ]);
-    const fixed = await project([
+  });
+
+  it("refuses each implementation that does not say who receives what its port sends, and each that does when it sends nothing", async () => {
+    const root = await project([
       [
         "app/domain/order/mailer.ts",
-        'import type { Port } from "./+types/mailer";\nexport interface Mailer {}\nexport const recipient = {};\n',
+        "export interface Mailer {}\nexport const sendsPersonalData = {};\n",
+      ],
+      [
+        "app/domain/order/infrastructure/mailer/brevo.ts",
+        "// export const recipient = null;\nexport type recipient = string;\nexport default {};\n",
+      ],
+      [
+        "app/domain/order/infrastructure/mailer/mailchimp.ts",
+        "const recipient = {};\nexport { recipient };\nexport const create = () => ({});\n",
+      ],
+      [
+        "app/domain/order/infrastructure/mailer/resend.ts",
+        'const headers = { Accept: "*/*" };\nexport const recipient = {};\n/** Builds it. */\nexport const create = () => headers;\n',
+      ],
+      [
+        "app/domain/order/infrastructure/mailer/shared.ts",
+        'export * from "../../../../mailers/shared.ts";\n',
       ],
       "app/domain/order/infrastructure/mailer/memory.ts",
-      ["app/domain/order/audit-log.ts", "export interface AuditLog {}\n"],
-      "app/domain/order/infrastructure/audit-log/memory.ts",
+      ["app/domain/order/sms.ts", "export interface Sms {}\n"],
+      "app/domain/order/infrastructure/sms/fake.ts",
+      ["app/domain/order/infrastructure/sms/twilio.ts", "export const recipient = null;\n"],
     ]);
-    const found = await discoverProject({ root: fixed });
-    expect(found.aggregates[0]?.ports.map(({ key, recipient }) => [key, recipient])).toEqual([
-      ["auditLog", false],
-      ["mailer", true],
+    const missing =
+      'exports no "recipient", and its port sends personal data: export const recipient, who receives it, or null when nothing leaves the app through it';
+    expect(await problemsOf(root)).toEqual([
+      `app/domain/order/infrastructure/mailer/brevo.ts: ${missing}`,
+      `app/domain/order/infrastructure/mailer/memory.ts: ${missing}`,
+      'app/domain/order/infrastructure/sms/twilio.ts: exports "recipient", and its port sends no personal data: export sendsPersonalData from sms.ts, or remove it',
     ]);
-    expect(found.warnings).toEqual([]);
   });
 
   it("tells a port that says whose personal data its calls return", async () => {

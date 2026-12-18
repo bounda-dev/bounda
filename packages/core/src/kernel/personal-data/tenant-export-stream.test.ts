@@ -28,6 +28,7 @@ import { sealedTable } from "../read-model/sealed-table.ts";
 import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
 import type { RecipientRuntime, RecipientsRuntime } from "../recipients/build.ts";
 import { recipientsOf } from "../recipients/listing.ts";
+import { recipientTransferOf } from "../recipients/transfer.ts";
 import { called, keysOver, sealingKeysOf, testWrapping } from "../test-support.ts";
 import { sealAnswer } from "./answers.ts";
 import { createAtRestSealer } from "./at-rest.ts";
@@ -373,7 +374,7 @@ describe("streamTenantExport", () => {
       kind: "header",
       header: {
         format: "bounda.tenant-export",
-        version: 11,
+        version: 12,
         tenant: "acme",
         exportId: "x-1",
         exportedAt: "2026-01-01T00:00:00.000Z",
@@ -1225,6 +1226,7 @@ describe("streamTenantExport", () => {
     const disclosed = (person: string, category: string) => ({
       person,
       port: "customer.mailer",
+      implementation: "postmark",
       recipient: "Postmark",
       kind: "processor",
       country: "US",
@@ -1264,10 +1266,14 @@ describe("streamTenantExport", () => {
       port: "customer.crm",
       owner: "customer",
       name: "crm",
-      recipient: "HubSpot",
-      kind: "processor",
-      country: "US",
-      safeguard: "standard-contractual-clauses",
+      recipient: {
+        implementation: "hubspot",
+        name: "HubSpot",
+        kind: "processor",
+        country: "US",
+        transfer: recipientTransferOf("US", "standard-contractual-clauses"),
+      },
+      implementations: new Set(["hubspot"]),
       categories: ["default"],
       // What the listing never reads.
     } as unknown as RecipientRuntime;
@@ -1300,6 +1306,7 @@ describe("streamTenantExport", () => {
     const disclosed = (person: string, category: string, country = "US") => ({
       person,
       port: "customer.mailer",
+      implementation: "postmark",
       recipient: "Postmark",
       kind: "processor",
       country,
@@ -1333,29 +1340,41 @@ describe("streamTenantExport", () => {
     await storage.recipients.presumeThrough(3);
     const crm = {
       port: "customer.crm",
-      recipient: "HubSpot",
-      kind: "processor",
-      country: "US",
-      safeguard: "binding-corporate-rules",
+      recipient: {
+        implementation: "hubspot",
+        name: "HubSpot",
+        kind: "processor",
+        country: "US",
+        transfer: recipientTransferOf("US", "binding-corporate-rules"),
+      },
+      implementations: new Set(["hubspot"]),
       categories: ["default"],
     } as unknown as RecipientRuntime;
     // Declared for every person, who each hold a key of the default category.
     const ledger = {
       port: "order.ledger",
-      recipient: "Datev",
-      kind: "joint-controller",
-      country: "DE",
-      safeguard: null,
+      recipient: {
+        implementation: "datev",
+        name: "Datev",
+        kind: "joint-controller",
+        country: "DE",
+        transfer: null,
+      },
+      implementations: new Set(["datev"]),
       categories: ["invoices", "default"],
     } as unknown as RecipientRuntime;
     // Declared under its identity now for a category no person holds a key of, so no person is
     // listed for it.
     const mailer = {
       port: "customer.mailer",
-      recipient: "Postmark",
-      kind: "processor",
-      country: "CH",
-      safeguard: "adequacy",
+      recipient: {
+        implementation: "postmark",
+        name: "Postmark",
+        kind: "processor",
+        country: "CH",
+        transfer: recipientTransferOf("CH", "adequacy"),
+      },
+      implementations: new Set(["postmark"]),
       categories: ["invoices"],
     } as unknown as RecipientRuntime;
     const runtime: RecipientsRuntime = {
@@ -1382,6 +1401,7 @@ describe("streamTenantExport", () => {
       [
         {
           port: "customer.crm",
+          implementation: "hubspot",
           name: "HubSpot",
           kind: "processor",
           country: "US",
@@ -1400,6 +1420,7 @@ describe("streamTenantExport", () => {
         },
         {
           port: "customer.mailer",
+          implementation: "postmark",
           name: "Postmark",
           kind: "processor",
           country: "US",
@@ -1413,6 +1434,7 @@ describe("streamTenantExport", () => {
         },
         {
           port: "customer.mailer",
+          implementation: "postmark",
           name: "Postmark EU",
           kind: "processor",
           country: "DE",
@@ -1426,6 +1448,7 @@ describe("streamTenantExport", () => {
         },
         {
           port: "customer.mailer",
+          implementation: "postmark",
           name: "Postmark",
           kind: "processor",
           country: "CH",
@@ -1439,6 +1462,7 @@ describe("streamTenantExport", () => {
         },
         {
           port: "order.ledger",
+          implementation: "datev",
           name: "Datev",
           kind: "joint-controller",
           country: "DE",
@@ -1502,6 +1526,7 @@ describe("streamTenantExport", () => {
       ...entry("c-4", 3),
       disclosure: {
         port: "customer.mailer",
+        implementation: "mailchimp",
         recipient: "Mailchimp",
         kind: "processor",
         country: "US",
@@ -1784,7 +1809,7 @@ describe("recordedTenantExport", () => {
   ): StreamedTenantExport => ({
     header: {
       format: "bounda.tenant-export",
-      version: 11,
+      version: 12,
       tenant: "acme",
       exportId: "x-1",
       exportedAt: "2026-01-01T00:00:00.000Z",

@@ -89,6 +89,7 @@ describe("categoriesOfEntry", () => {
         },
         disclosure: {
           port: "crm",
+          implementation: "acme",
           recipient: "Acme",
           kind: "processor",
           country: "ES",

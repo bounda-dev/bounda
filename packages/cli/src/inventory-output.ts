@@ -4,6 +4,7 @@ import {
   type InventoryCategory,
   type InventoryHolder,
   type InventoryHolderKind,
+  type InventoryRecipient,
   type InventoryRecord,
   type InventoryRecordName,
   type InventorySealing,
@@ -225,6 +226,19 @@ const security = (inventory: PersonalDataInventory): readonly string[] => [
   `forget ledger: ${inventory.security.forgetLedger ? "a restored backup forgets again" : "none: a restored backup brings back whom it forgot after the copy"}`,
 ];
 
+const NOT_CHOSEN = "Declared by implementations the configuration does not choose";
+
+// Those who receive data now, and those who would under another configuration.
+const byChoice = (
+  recipients: readonly InventoryRecipient[],
+): readonly [received: readonly InventoryRecipient[], notChosen: readonly InventoryRecipient[]] => [
+  recipients.filter(({ chosen }) => chosen),
+  recipients.filter(({ chosen }) => !chosen),
+];
+
+const recipientLine = (recipient: InventoryRecipient): string =>
+  `  ${recipient.port}.${recipient.implementation}  ${recipient.name}, ${recipient.kind} in ${recipient.country}${recipient.transfer === null ? "" : `, ${formatTransfer(recipient.transfer, "recipient")}`}: ${recipient.categories.join(", ")}`;
+
 /**
  * The record as `bounda personal-data inventory` prints it in a terminal.
  */
@@ -277,12 +291,10 @@ export const formatInventory: FormatInventoryFunction = (inventory) => {
     );
   }
   lines.push("", "Recipients");
-  if (inventory.recipients.length === 0) lines.push("  none declared");
-  for (const recipient of inventory.recipients) {
-    lines.push(
-      `  ${recipient.port}  ${recipient.name}, ${recipient.kind} in ${recipient.country}${recipient.transfer === null ? "" : `, ${formatTransfer(recipient.transfer, "recipient")}`}: ${recipient.categories.join(", ")}`,
-    );
-  }
+  const [received, notChosen] = byChoice(inventory.recipients);
+  if (received.length === 0) lines.push("  none declared");
+  lines.push(...received.map(recipientLine));
+  if (notChosen.length > 0) lines.push("", NOT_CHOSEN, ...notChosen.map(recipientLine));
   lines.push("", "Kept by the runtime");
   for (const record of inventory.records) {
     lines.push(
@@ -322,6 +334,22 @@ const table = (head: readonly string[], rows: readonly (readonly string[])[]): s
   row(head.map(() => "---")),
   ...rows.map(row),
 ];
+
+const recipientTable = (recipients: readonly InventoryRecipient[]): string[] =>
+  table(
+    ["Port", "Implementation", "Recipient", "Kind", "Country", "Transfer", "Categories"],
+    recipients.map((recipient) => [
+      `\`${recipient.port}\``,
+      `\`${recipient.implementation}\``,
+      recipient.name,
+      recipient.kind,
+      recipient.country,
+      recipient.transfer === null
+        ? "inside the EEA"
+        : formatTransfer(recipient.transfer, "recipient"),
+      recipient.categories.join(", "),
+    ]),
+  );
 
 /**
  * The record as a Markdown document, for whoever keeps the record of processing activities.
@@ -417,25 +445,13 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
     );
   }
   lines.push("", "## Recipients", "");
-  if (inventory.recipients.length === 0) {
-    lines.push("No port declares a recipient.");
-  } else {
-    lines.push(
-      ...table(
-        ["Port", "Recipient", "Kind", "Country", "Transfer", "Categories"],
-        inventory.recipients.map((recipient) => [
-          `\`${recipient.port}\``,
-          recipient.name,
-          recipient.kind,
-          recipient.country,
-          recipient.transfer === null
-            ? "inside the EEA"
-            : formatTransfer(recipient.transfer, "recipient"),
-          recipient.categories.join(", "),
-        ]),
-      ),
-    );
-  }
+  const [received, notChosen] = byChoice(inventory.recipients);
+  lines.push(
+    ...(received.length === 0
+      ? ["No implementation chosen declares a recipient."]
+      : recipientTable(received)),
+  );
+  if (notChosen.length > 0) lines.push("", `${NOT_CHOSEN}:`, "", ...recipientTable(notChosen));
   lines.push(
     "",
     "## Kept by the runtime",

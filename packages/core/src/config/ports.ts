@@ -52,7 +52,12 @@ export const implementationNotFound: ImplementationNotFoundFunction = ({
     `${owner}, port "${port}": implementation "${chosen}" not found. Available: ${describeNames(options)}`,
   );
 
-export const selectImplementations: SelectImplementationsFunction = ({
+export interface ChosenImplementationsFunction {
+  (args: SelectImplementationsArgs): Readonly<Record<string, string>>;
+}
+
+// The name of the implementation each port of the owner gets.
+export const chosenImplementations: ChosenImplementationsFunction = ({
   owner,
   implementations,
   config,
@@ -62,12 +67,11 @@ export const selectImplementations: SelectImplementationsFunction = ({
     const options = Object.keys(available);
     const chosen = config?.[port];
     if (chosen !== undefined) {
-      const implementation = Object.hasOwn(available, chosen) ? available[chosen] : undefined;
-      if (implementation === undefined)
+      if (!Object.hasOwn(available, chosen))
         throw implementationNotFound({ owner: label, port, chosen, options });
-      return [port, implementation] as const;
+      return [port, chosen] as const;
     }
-    const [only, ...others] = Object.values(available);
+    const [only, ...others] = options;
     if (only !== undefined && others.length === 0) return [port, only] as const;
     throw new ConfigurationError(
       `${label}, port "${port}": choose an implementation with ports.${owner.name}.${port}. Available: ${describeNames(options)}`,
@@ -81,3 +85,11 @@ export const selectImplementations: SelectImplementationsFunction = ({
   }
   return Object.fromEntries(selected);
 };
+
+export const selectImplementations: SelectImplementationsFunction = (args) =>
+  Object.fromEntries(
+    Object.entries(chosenImplementations(args)).map(([port, name]) => [
+      port,
+      args.implementations[port]?.[name] as ImplementationModule<unknown>,
+    ]),
+  );

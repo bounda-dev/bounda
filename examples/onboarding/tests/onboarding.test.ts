@@ -1,8 +1,13 @@
 import { DomainError, TenantForgottenError, ValidationError } from "@bounda-dev/core";
-import { createTestApp, expectForgotten, expectTenantForgotten } from "@bounda-dev/core/testing";
+import {
+  createTestApp,
+  expectForgotten,
+  expectTenantForgotten,
+  standInFor,
+} from "@bounda-dev/core/testing";
 import { describe, expect, it } from "vitest";
 import { registry } from "../.bounda/registry.ts";
-import type { EmailSenderArgs } from "../app/domain/user/email-sender.ts";
+import type { EmailSender, EmailSenderArgs } from "../app/domain/user/email-sender.ts";
 
 const ADA = "018f6a5e-4c3c-7c1e-9d4b-0b2c4a1d8e01";
 const GRACE = "018f6a5e-4c3c-7c1e-9d4b-0b2c4a1d8e02";
@@ -13,21 +18,23 @@ const DAY = 24 * 60 * MINUTE;
 
 /**
  * Each test gets its own email sender, which records what it was asked to send, and whose
- * contacts it was told to erase.
+ * contacts it was told to erase. It stands in for Postmark, so what it is sent is recorded as
+ * disclosed to it.
  */
 const start = async () => {
   const sent: EmailSenderArgs[] = [];
   const erased: string[] = [];
+  const emailSender: EmailSender = {
+    send: async (email) => void sent.push(email),
+    erase: async ({ userId }) => void erased.push(userId),
+    suppress: async () => {},
+    resume: async () => {},
+  };
   const test = await createTestApp({
     registry,
     ports: {
       user: {
-        emailSender: {
-          send: async (email) => void sent.push(email),
-          erase: async ({ userId }) => void erased.push(userId),
-          suppress: async () => {},
-          resume: async () => {},
-        },
+        emailSender: standInFor("postmark", emailSender),
       },
     },
   });
@@ -172,6 +179,8 @@ describe("onboarding", () => {
     expect(erased).toEqual([ADA]);
     expect(await app.recipientsOf(GRACE)).toMatchObject([
       {
+        port: "user.emailSender",
+        implementation: "postmark",
         name: "Postmark",
         status: "disclosed",
         transfer: { safeguard: "standard-contractual-clauses", regime: "US" },

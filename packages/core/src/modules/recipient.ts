@@ -516,22 +516,29 @@ export type PartiallyAdequateCountry = keyof typeof PARTIAL_ADEQUACY;
 export type AdequacyScope<Country extends PartiallyAdequateCountry = PartiallyAdequateCountry> =
   (typeof PARTIAL_ADEQUACY)[Country]["scope"];
 
-interface RecipientIdentity<Category extends string> {
+/**
+ * What a port module exports as `sendsPersonalData` when its calls send personal data out. Who
+ * receives it is the implementation's to say, in its `recipient`.
+ */
+export interface SendsPersonalData<Category extends string = PersonalCategoryName> {
   /**
-   * Who receives the data, as the person is told: the provider's name, `"Mailchimp"`.
-   */
-  readonly name: string;
-  readonly kind: RecipientKind;
-  /**
-   * The categories of personal data the port sends it: what a run opened of these categories is
+   * The categories of personal data the port sends: what a run opened of these categories is
    * recorded as disclosed when it calls the port, and nothing else is.
    */
   readonly categories: readonly [Category, ...Category[]];
   /**
    * The keys the port had before a rename, `"<aggregate or read model>.<port>"`: what was disclosed
-   * under them is this recipient's, and so is the telling of it.
+   * under them was disclosed through this port, and so is the telling of it.
    */
   readonly formerly?: readonly string[];
+}
+
+interface RecipientIdentity {
+  /**
+   * Who receives the data, as the person is told: the provider's name, `"Mailchimp"`.
+   */
+  readonly name: string;
+  readonly kind: RecipientKind;
 }
 
 /**
@@ -558,28 +565,28 @@ type PartialAdequacyDeclaration = {
 }[PartiallyAdequateCountry];
 
 /**
- * What a port module exports as `recipient` when the port sends personal data out: who receives
- * it, where, and which categories. A country outside the European Economic Area takes the
+ * What an implementation of a port that sends personal data exports as `recipient`: who receives
+ * it through that implementation, and where; one nothing leaves the app through, such as one in
+ * memory, exports `null` instead. A country outside the European Economic Area takes the
  * safeguard its transfer rests on, `adequacy` only when it is one of `ADEQUATE_COUNTRIES`, and
  * there, in a country of `PARTIAL_ADEQUACY`, only beside the `adequacyScope` that says the
  * recipient falls in its decision; one inside takes none.
  */
-export type RecipientDeclaration<Category extends string = PersonalCategoryName> =
-  RecipientIdentity<Category> &
-    (
-      | { readonly country: EeaCountry; readonly safeguard?: never; readonly adequacyScope?: never }
-      | {
-          readonly country: Exclude<AdequateCountry, PartiallyAdequateCountry>;
-          readonly safeguard: TransferSafeguard;
-          readonly adequacyScope?: never;
-        }
-      | PartialAdequacyDeclaration
-      | {
-          readonly country: Exclude<CountryCode, EeaCountry | AdequateCountry>;
-          readonly safeguard: Exclude<TransferSafeguard, "adequacy">;
-          readonly adequacyScope?: never;
-        }
-    );
+export type RecipientDeclaration = RecipientIdentity &
+  (
+    | { readonly country: EeaCountry; readonly safeguard?: never; readonly adequacyScope?: never }
+    | {
+        readonly country: Exclude<AdequateCountry, PartiallyAdequateCountry>;
+        readonly safeguard: TransferSafeguard;
+        readonly adequacyScope?: never;
+      }
+    | PartialAdequacyDeclaration
+    | {
+        readonly country: Exclude<CountryCode, EeaCountry | AdequateCountry>;
+        readonly safeguard: Exclude<TransferSafeguard, "adequacy">;
+        readonly adequacyScope?: never;
+      }
+  );
 
 /**
  * A recipient one of the runtime's events names, to be told of it: the port, by
@@ -670,7 +677,8 @@ export type RecipientTenantForgottenArgs<Ports extends object> = RecipientNotice
 >;
 
 /**
- * The handlers a recipient's port module exports, by the event each tells it of.
+ * The handlers the module of a port that sends personal data exports, by the event each tells its
+ * recipient of.
  */
 export const RECIPIENT_HANDLERS = {
   onPersonalDataForgotten: "PersonalDataForgotten",
@@ -684,11 +692,11 @@ export const RECIPIENT_HANDLERS = {
 export type RecipientHandlerName = keyof typeof RECIPIENT_HANDLERS;
 
 /**
- * The shape of a port module that declares a recipient, which the generated registry checks it
- * against: the declaration and one handler per event the recipient is told of.
+ * The shape of the module of a port that sends personal data, which the generated registry checks
+ * it against: what it sends and one handler per event its recipient is told of.
  */
 export type RecipientModule = {
-  readonly recipient: RecipientDeclaration<string>;
+  readonly sendsPersonalData: SendsPersonalData<string>;
 } & { readonly [Name in RecipientHandlerName]: (args: never) => unknown };
 
 type MissingHandler<Module> = {
@@ -714,20 +722,40 @@ type SyncMethods<Port> =
     }[keyof Port];
 
 /**
- * `true` when the port module `Module` of the port `Name`, whose interface is `Port`, declares no
- * recipient, or declares one and exports every handler, and every method of the port answers a
- * promise, which the runtime awaits after recording what it discloses; otherwise a message saying
- * what to add, which the generator's `.bounda/types.ts` fails to compile on.
+ * `true` when the port module `Module` of the port `Name`, whose interface is `Port`, sends no
+ * personal data, or says what it sends and exports every handler, and every method of the port
+ * answers a promise, which the runtime awaits after recording what it discloses; otherwise a
+ * message saying what to add, which the generator's `.bounda/types.ts` fails to compile on.
  */
 export type NotifiesRecipient<Name extends string, Module, Port> = Module extends {
-  readonly recipient: unknown;
+  readonly sendsPersonalData: unknown;
 }
   ? [MissingHandler<Module>] extends [never]
     ? [SyncMethods<Port>] extends [never]
       ? true
-      : `Port ${Name} declares a recipient, so ${SyncMethods<Port> extends "itself" ? "it" : `its method ${Extract<SyncMethods<Port>, string>}`} must return a promise`
-    : `Port ${Name} declares a recipient, so it exports ${MissingHandler<Module>}, which tells it of ${(typeof RECIPIENT_HANDLERS)[MissingHandler<Module>]}`
+      : `Port ${Name} sends personal data, so ${SyncMethods<Port> extends "itself" ? "it" : `its method ${Extract<SyncMethods<Port>, string>}`} must return a promise`
+    : `Port ${Name} sends personal data, so it exports ${MissingHandler<Module>}, which tells its recipient of ${(typeof RECIPIENT_HANDLERS)[MissingHandler<Module>]}`
   : true;
+
+type UnknownField<Declared> = Declared extends unknown
+  ? Extract<Exclude<keyof Declared, keyof RecipientDeclaration>, string>
+  : never;
+
+/**
+ * `true` when the module `Module` of `Name`, an implementation of a port that sends personal data
+ * by `"<aggregate or read model>.<port>.<implementation>"`, says who receives it and nothing else,
+ * or `null` for nobody; otherwise a message saying what to change, which the generator's
+ * `.bounda/types.ts` fails to compile on.
+ */
+export type NamesRecipient<Name extends string, Module> = Module extends {
+  readonly recipient: infer Declared;
+}
+  ? [Declared] extends [RecipientDeclaration | null]
+    ? [UnknownField<Declared>] extends [never]
+      ? true
+      : `Implementation ${Name}: recipient has no field ${UnknownField<Declared>}; type it with satisfies Port.Recipient`
+    : `Implementation ${Name}: recipient does not say who receives the data; type it with satisfies Port.Recipient`
+  : `Implementation ${Name} is of a port that sends personal data, so it exports recipient: who receives it, or null when nothing leaves the app through it`;
 
 /**
  * One recipient a person's data went to, or may go to, as the export and `recipientsOf` list it:
@@ -738,6 +766,10 @@ export interface PersonRecipient {
    * The port, by `"<aggregate or read model>.<port>"`.
    */
   readonly port: string;
+  /**
+   * The implementation of the port the data went to, or may go to, by its file name.
+   */
+  readonly implementation: string;
   readonly name: string;
   readonly kind: RecipientKind;
   readonly country: CountryCode;
@@ -749,8 +781,8 @@ export interface PersonRecipient {
   readonly transfer: RecipientTransfer | null;
   /**
    * `disclosed` when a run handed the port data of the person, `presumed` when it cannot be ruled
-   * out, as for a recipient declared after the data already existed, and `declared` when the port
-   * may receive data of a category the person has and none was disclosed yet.
+   * out, as for a recipient declared after the data already existed, and `declared` when the
+   * implementation chosen may receive data of a category the person has and none was disclosed yet.
    */
   readonly status: "disclosed" | "presumed" | "declared";
   /**
@@ -767,7 +799,8 @@ export interface PersonRecipient {
   readonly firstDisclosedAt: string | null;
   readonly lastDisclosedAt: string | null;
   /**
-   * `false` for a recipient whose port the app no longer declares, kept since data went to it.
+   * `false` for a recipient whose port or implementation the app no longer has, kept since data
+   * went to it.
    */
   readonly declared: boolean;
 }

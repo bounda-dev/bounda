@@ -98,10 +98,13 @@ const status: AppStatus = {
     {
       port: "customer.crm",
       declared: {
-        name: "Brevo",
-        kind: "third-party",
-        country: "FR",
-        transfer: null,
+        recipient: {
+          implementation: "brevo",
+          name: "Brevo",
+          kind: "third-party",
+          country: "FR",
+          transfer: null,
+        },
         categories: ["contact", "invoices"],
       },
       persons: 1,
@@ -111,20 +114,30 @@ const status: AppStatus = {
     {
       port: "customer.mailer",
       declared: {
-        name: "Mailchimp",
-        kind: "processor",
-        country: "US",
-        transfer: {
-          safeguard: "adequacy",
-          article: "45",
-          regime: "US",
-          partialAdequacy: PARTIAL_ADEQUACY.US,
+        recipient: {
+          implementation: "mailchimp",
+          name: "Mailchimp",
+          kind: "processor",
+          country: "US",
+          transfer: {
+            safeguard: "adequacy",
+            article: "45",
+            regime: "US",
+            partialAdequacy: PARTIAL_ADEQUACY.US,
+          },
         },
         categories: ["contact"],
       },
       persons: 3,
       catchingUp: false,
       failedNotices: 2,
+    },
+    {
+      port: "customer.printer",
+      declared: { recipient: null, categories: ["contact"] },
+      persons: 0,
+      catchingUp: false,
+      failedNotices: 0,
     },
     {
       port: "order.sms",
@@ -172,11 +185,12 @@ describe("formatStatus", () => {
       "dead letter retention: 90s, next purge when a letter is resolved",
       "subscriber failure retention: 30d, next purge 2026-05-04T00:00:00.000Z; 2 failures past it kept while a person it is sealed under is restricted",
       "recipients",
-      "  customer.crm  Brevo, third-party, FR: contact, invoices; 1 person disclosed to it",
+      "  customer.crm  Brevo, through brevo, third-party, FR: contact, invoices; 1 person disclosed through it",
       "    being told what was recorded before it was declared",
-      "  customer.mailer  Mailchimp, processor, US, transferred to US under adequacy (article 45), on Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: verify the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other: contact; 3 persons disclosed to it",
+      "  customer.mailer  Mailchimp, through mailchimp, processor, US, transferred to US under adequacy (article 45), on Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: verify the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other: contact; 3 persons disclosed through it",
       "    2 notices failed: bounda dead-letters list --kind recipient --handler customer.mailer",
-      "  order.sms  no longer declared, 4 persons disclosed to it",
+      "  customer.printer  nothing leaves the app through the implementation chosen: contact; 0 persons disclosed through it",
+      "  order.sms  no longer declared, 4 persons disclosed through it",
       "    1 notice failed: bounda dead-letters list --kind recipient --handler order.sms",
     ]);
   });
@@ -244,7 +258,7 @@ describe("formatStatus", () => {
       "retention: no personal data marked",
       "dead letter retention: none kept but the notices of the forgetting, the tenant was forgotten",
       "subscriber failure retention: none kept, the tenant was forgotten",
-      "recipients: none declared",
+      "recipients: no port sends personal data",
     ]);
     const purging = (held: number, nextDueAt: string | null) =>
       formatStatus({

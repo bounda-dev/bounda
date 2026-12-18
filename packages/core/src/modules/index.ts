@@ -291,6 +291,7 @@ export type {
   AdequateCountry,
   CountryCode,
   EeaCountry,
+  NamesRecipient,
   NotifiedRecipient,
   NotifiesRecipient,
   PartialAdequacy,
@@ -308,6 +309,7 @@ export type {
   RecipientRestrictedArgs,
   RecipientTenantForgottenArgs,
   RecipientTransfer,
+  SendsPersonalData,
   StoreSafeguard,
   TransferSafeguard,
 } from "./recipient.ts";

@@ -7,8 +7,9 @@ import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
 import { PARTIAL_ADEQUACY } from "../../modules/recipient.ts";
 import { buildPersonalCategories } from "../personal-data/categories.ts";
-import type { RecipientRuntime, RecipientsRuntime } from "./build.ts";
+import type { ImplementationRecipient, RecipientRuntime, RecipientsRuntime } from "./build.ts";
 import { recipientStatuses, recipientsOf, recipientsOfPage } from "./listing.ts";
+import { recipientTransferOf } from "./transfer.ts";
 
 const categories = buildPersonalCategories({
   module: {
@@ -31,14 +32,20 @@ const categories = buildPersonalCategories({
   retention: null,
 });
 
+const MAILCHIMP: ImplementationRecipient = {
+  implementation: "mailchimp",
+  name: "Mailchimp",
+  kind: "processor",
+  country: "US",
+  transfer: recipientTransferOf("US", "standard-contractual-clauses"),
+};
+
 const recipient = (overrides: Partial<RecipientRuntime>): RecipientRuntime => ({
   port: "customer.mailer",
   owner: "customer",
   name: "mailer",
-  recipient: "Mailchimp",
-  kind: "processor",
-  country: "US",
-  safeguard: "standard-contractual-clauses",
+  recipient: MAILCHIMP,
+  implementations: new Set(["mailchimp"]),
   categories: ["contact"],
   formerly: [],
   handlers: {} as RecipientRuntime["handlers"],
@@ -50,16 +57,21 @@ const MAILER = recipient({ formerly: ["customer.newsletter"] });
 const CRM = recipient({
   port: "customer.crm",
   name: "crm",
-  recipient: "Brevo",
-  kind: "third-party",
-  country: "FR",
-  safeguard: null,
+  recipient: {
+    implementation: "brevo",
+    name: "Brevo",
+    kind: "third-party",
+    country: "FR",
+    transfer: null,
+  },
+  implementations: new Set(["brevo"]),
   categories: ["invoices", "contact"],
 });
 const ADS = recipient({
   port: "customer.ads",
   name: "ads",
-  recipient: "Ads",
+  recipient: { ...MAILCHIMP, implementation: "ads", name: "Ads" },
+  implementations: new Set(["ads"]),
   categories: ["default"],
 });
 
@@ -77,6 +89,7 @@ const runtime: RecipientsRuntime = {
 const disclosure = (overrides: Partial<Disclosure>): Disclosure => ({
   person: "c-1",
   port: "customer.mailer",
+  implementation: "mailchimp",
   recipient: "Mailchimp",
   kind: "processor",
   country: "US",
@@ -123,7 +136,14 @@ describe("recipientsOf", () => {
       "2026-02-02T00:00:00.000Z",
     );
     await storage.recipients.disclose(
-      [disclosure({ port: "order.sms", recipient: "Twilio", category: "contact" })],
+      [
+        disclosure({
+          port: "order.sms",
+          implementation: "twilio",
+          recipient: "Twilio",
+          category: "contact",
+        }),
+      ],
       "2026-02-04T00:00:00.000Z",
     );
     expect(
@@ -131,6 +151,7 @@ describe("recipientsOf", () => {
     ).toEqual([
       {
         port: "customer.crm",
+        implementation: "brevo",
         name: "Brevo",
         kind: "third-party",
         country: "FR",
@@ -146,6 +167,7 @@ describe("recipientsOf", () => {
       },
       {
         port: "customer.mailer",
+        implementation: "mailchimp",
         name: "Mailchimp",
         kind: "processor",
         country: "US",
@@ -166,6 +188,7 @@ describe("recipientsOf", () => {
       },
       {
         port: "customer.mailer",
+        implementation: "mailchimp",
         name: "Mandrill",
         kind: "processor",
         country: "US",
@@ -183,6 +206,7 @@ describe("recipientsOf", () => {
       },
       {
         port: "order.sms",
+        implementation: "twilio",
         name: "Twilio",
         kind: "processor",
         country: "US",
@@ -233,7 +257,14 @@ describe("recipientsOf", () => {
       "2026-01-02T00:00:00.000Z",
     );
     await storage.recipients.disclose(
-      [disclosure({ port: "customer.crm", recipient: "Brevo", category: "invoices" })],
+      [
+        disclosure({
+          port: "customer.crm",
+          implementation: "brevo",
+          recipient: "Brevo",
+          category: "invoices",
+        }),
+      ],
       "2026-02-01T00:00:00.000Z",
     );
     const listed = await recipientsOf({
@@ -427,27 +458,69 @@ describe("recipientsOf, merged and ordered", () => {
     await key("c-1", "contact");
     await key("c-1", "invoices");
     await storage.recipients.disclose(
-      [disclosure({ port: "customer.newsletter", recipient: "Alpha", category: "marketing" })],
+      [
+        disclosure({
+          port: "customer.newsletter",
+          implementation: "mailchimp",
+          recipient: "Alpha",
+          category: "marketing",
+        }),
+      ],
       "2026-02-07T00:00:00.000Z",
     );
     await storage.recipients.disclose(
-      [disclosure({ port: "customer.crm", recipient: "Brevo", category: "contact" })],
+      [
+        disclosure({
+          port: "customer.crm",
+          implementation: "brevo",
+          recipient: "Brevo",
+          category: "contact",
+        }),
+      ],
       "2026-02-05T00:00:00.000Z",
     );
     await storage.recipients.disclose(
-      [disclosure({ port: "customer.crm", recipient: "Brevo", category: "contact" })],
+      [
+        disclosure({
+          port: "customer.crm",
+          implementation: "brevo",
+          recipient: "Brevo",
+          category: "contact",
+        }),
+      ],
       "2026-02-06T00:00:00.000Z",
     );
     await storage.recipients.disclose(
-      [disclosure({ port: "customer.crm", recipient: "Brevo", category: "invoices" })],
+      [
+        disclosure({
+          port: "customer.crm",
+          implementation: "brevo",
+          recipient: "Brevo",
+          category: "invoices",
+        }),
+      ],
       "2026-02-01T00:00:00.000Z",
     );
     await storage.recipients.disclose(
-      [disclosure({ port: "customer.crm", recipient: "Brevo", category: "invoices" })],
+      [
+        disclosure({
+          port: "customer.crm",
+          implementation: "brevo",
+          recipient: "Brevo",
+          category: "invoices",
+        }),
+      ],
       "2026-02-03T00:00:00.000Z",
     );
     await storage.recipients.disclose(
-      [disclosure({ port: "customer.mailer", recipient: "Mandrill", category: "contact" })],
+      [
+        disclosure({
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          recipient: "Mandrill",
+          category: "contact",
+        }),
+      ],
       "2026-02-02T00:00:00.000Z",
     );
     const listed = await recipientsOf({
@@ -499,7 +572,7 @@ describe("recipientsOf, merged and ordered", () => {
   it("lists a recipient once under each identity and transfer its disclosures were recorded with, the earliest first", async () => {
     await key("c-1", "contact");
     await key("c-1", "invoices");
-    const crm = { port: "customer.crm", recipient: "Brevo" };
+    const crm = { port: "customer.crm", implementation: "brevo", recipient: "Brevo" };
     const scc = disclosure({ ...crm }).transfer;
     const adequacy = {
       safeguard: "adequacy",
@@ -552,7 +625,12 @@ describe("recipientsOf, merged and ordered", () => {
       { ...adequacy, partialAdequacy: null },
       { ...adequacy, regime: "EEA" },
     ] as const;
-    const crm = { port: "customer.crm", recipient: "Brevo", kind: "third-party" };
+    const crm = {
+      port: "customer.crm",
+      implementation: "brevo",
+      recipient: "Brevo",
+      kind: "third-party",
+    };
     for (const [index, transfer] of before.entries()) {
       await storage.recipients.disclose(
         [disclosure({ ...crm, transfer })],
@@ -607,7 +685,14 @@ describe("recipientsOf, merged and ordered", () => {
     });
     await storage.recipients.declare([{ port: "customer.crm", categories: ["contact"] }], 1, "t");
     await storage.recipients.disclose(
-      [disclosure({ port: "customer.crm", recipient: "Brevo", category: "marketing" })],
+      [
+        disclosure({
+          port: "customer.crm",
+          implementation: "brevo",
+          recipient: "Brevo",
+          category: "marketing",
+        }),
+      ],
       "2026-02-01T00:00:00.000Z",
     );
     expect(
@@ -624,7 +709,7 @@ describe("recipientStatuses", () => {
       [
         disclosure({}),
         disclosure({ person: "c-2" }),
-        disclosure({ port: "order.sms", recipient: "Twilio" }),
+        disclosure({ port: "order.sms", implementation: "twilio", recipient: "Twilio" }),
         disclosure({ port: "customer.newsletter", person: "c-3" }),
       ],
       "2026-02-01T00:00:00.000Z",
@@ -677,14 +762,17 @@ describe("recipientStatuses", () => {
       {
         port: "customer.ads",
         declared: {
-          name: "Ads",
-          kind: "processor",
-          country: "US",
-          transfer: {
-            safeguard: "standard-contractual-clauses",
-            article: "46(2)(c)",
-            regime: "US",
-            partialAdequacy: null,
+          recipient: {
+            implementation: "ads",
+            name: "Ads",
+            kind: "processor",
+            country: "US",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
           },
           categories: ["default"],
         },
@@ -695,10 +783,13 @@ describe("recipientStatuses", () => {
       {
         port: "customer.crm",
         declared: {
-          name: "Brevo",
-          kind: "third-party",
-          country: "FR",
-          transfer: null,
+          recipient: {
+            implementation: "brevo",
+            name: "Brevo",
+            kind: "third-party",
+            country: "FR",
+            transfer: null,
+          },
           categories: ["invoices", "contact"],
         },
         persons: 0,
@@ -708,14 +799,17 @@ describe("recipientStatuses", () => {
       {
         port: "customer.mailer",
         declared: {
-          name: "Mailchimp",
-          kind: "processor",
-          country: "US",
-          transfer: {
-            safeguard: "standard-contractual-clauses",
-            article: "46(2)(c)",
-            regime: "US",
-            partialAdequacy: null,
+          recipient: {
+            implementation: "mailchimp",
+            name: "Mailchimp",
+            kind: "processor",
+            country: "US",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
           },
           categories: ["contact"],
         },

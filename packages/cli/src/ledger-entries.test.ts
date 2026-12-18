@@ -73,6 +73,7 @@ const redaction = {
 
 const disclosure = {
   port: "customer.mailer",
+  implementation: "acme-mail",
   recipient: "Acme Mail",
   kind: "processor",
   country: "DE",
@@ -371,6 +372,8 @@ describe("parseLedgerEntries", () => {
         redaction: { events: [{ ...redaction.events[0], current }] },
       })),
       { ...base, disclosure: { ...disclosure, port: "" } },
+      // One written before disclosures named the implementation, which nothing tells any more.
+      { ...base, disclosure: { ...disclosure, implementation: undefined } },
       { ...base, disclosure: { ...disclosure, transfer: { ...scc, article: 46 } } },
       { ...base, disclosure: { ...disclosure, transfer: { ...scc, partialAdequacy: undefined } } },
       // One written before disclosures kept their transfer, which nothing derives any more.

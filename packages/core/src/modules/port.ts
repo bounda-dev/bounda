@@ -38,11 +38,13 @@ export interface CreateImplementation<Port> {
  * either a default export, which is what the module's handlers receive as the port, or a
  * `create` export that builds it when the app starts, never both. The generated registry checks
  * every implementation against this with the port's interface, so one that does not fulfil it does
- * not compile.
+ * not compile. One of a port that sends personal data exports `recipient` too, which
+ * `NamesRecipient` checks.
  */
-export type ImplementationModule<Port> =
+export type ImplementationModule<Port> = (
   | { readonly default: Port; readonly create?: never }
-  | { readonly create: CreateImplementation<Port>; readonly default?: never };
+  | { readonly create: CreateImplementation<Port>; readonly default?: never }
+) & { readonly recipient?: unknown };
 
 /**
  * The ports of one aggregate or read model as the registry holds them: by port and then by

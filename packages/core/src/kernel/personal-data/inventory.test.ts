@@ -100,7 +100,22 @@ const registry = {
         },
       },
       ports: {
-        mailer: { memory: { default: {} } },
+        mailer: {
+          brevo: {
+            default: {},
+            recipient: { name: "Brevo", kind: "processor", country: "FR" },
+          },
+          mailchimp: {
+            default: {},
+            recipient: {
+              name: " Mailchimp ",
+              kind: "processor",
+              country: "US",
+              safeguard: "standard-contractual-clauses",
+            },
+          },
+          memory: { default: {}, recipient: null },
+        },
         crm: { memory: { default: {} } },
         archive: { memory: { default: {} } },
         ledger: { memory: { default: {} } },
@@ -123,13 +138,7 @@ const registry = {
       recipients: {
         mailer: {
           ...handlers,
-          recipient: {
-            name: " Mailchimp ",
-            kind: "processor",
-            country: "US",
-            safeguard: "standard-contractual-clauses",
-            categories: ["contact"],
-          },
+          sendsPersonalData: { categories: ["contact"] },
         },
       },
     },
@@ -166,6 +175,7 @@ const registry = {
 } as unknown as Registry;
 
 const config: Config = {
+  ports: { customer: { mailer: "mailchimp" } },
   storage: memory(),
   readModels: { totals: memory() },
   runtime: {
@@ -189,7 +199,7 @@ const ANSWER_HELD = [
 describe("personalDataInventory", () => {
   it("names the version of its format first, so a reader learns it before anything else", () => {
     const inventory = personalDataInventory({ registry, config });
-    expect(inventory.version).toBe(3);
+    expect(inventory.version).toBe(4);
     expect(Object.keys(inventory)[0]).toBe("version");
   });
 
@@ -346,11 +356,23 @@ describe("personalDataInventory", () => {
     ]);
   });
 
-  it("lists the recipients, and the records the runtime keeps with how long", () => {
+  it("lists the recipient of every implementation, saying which the configuration chooses and none of one nothing leaves the app through, and the records the runtime keeps with how long", () => {
     const inventory = personalDataInventory({ registry, config });
     expect(inventory.recipients).toEqual([
       {
         port: "customer.mailer",
+        implementation: "brevo",
+        chosen: false,
+        name: "Brevo",
+        kind: "processor",
+        country: "FR",
+        transfer: null,
+        categories: ["contact"],
+      },
+      {
+        port: "customer.mailer",
+        implementation: "mailchimp",
+        chosen: true,
         name: "Mailchimp",
         kind: "processor",
         country: "US",
@@ -568,7 +590,7 @@ describe("personalDataInventory", () => {
   it("refuses a recipient whose transfer the app would refuse, naming no decision it does not rest on", () => {
     const declaring = (recipient: object): Registry => {
       const customer = registry.aggregates.customer as unknown as {
-        readonly recipients: Readonly<Record<string, object>>;
+        readonly ports: Readonly<Record<string, object>>;
       };
       return {
         ...registry,
@@ -576,7 +598,10 @@ describe("personalDataInventory", () => {
           ...registry.aggregates,
           customer: {
             ...registry.aggregates.customer,
-            recipients: { mailer: { ...customer.recipients.mailer, recipient } },
+            ports: {
+              ...customer.ports,
+              mailer: { ...customer.ports.mailer, mailchimp: { default: {}, recipient } },
+            },
           },
         },
       } as unknown as Registry;
@@ -586,18 +611,17 @@ describe("personalDataInventory", () => {
       kind: "processor",
       country: "US",
       safeguard: "adequacy",
-      categories: ["contact"],
     };
     expect(() => personalDataInventory({ registry: declaring(mailchimp), config })).toThrow(
       new ConfigurationError(
-        'Port customer.mailer: recipient.country US has an adequacy decision, Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: once you verified the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, declare adequacyScope: "data-privacy-framework" beside the safeguard, or rest the transfer on another safeguard: one of "standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"',
+        'Port customer.mailer, implementation "mailchimp": recipient.country US has an adequacy decision, Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: once you verified the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, declare adequacyScope: "data-privacy-framework" beside the safeguard, or rest the transfer on another safeguard: one of "standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"',
       ),
     );
     const certified = personalDataInventory({
       registry: declaring({ ...mailchimp, adequacyScope: "data-privacy-framework" }),
       config,
     });
-    expect(certified.recipients[0]?.transfer).toEqual({
+    expect(certified.recipients.find(({ name }) => name === "Mailchimp")?.transfer).toEqual({
       safeguard: "adequacy",
       article: "45",
       regime: "US",
@@ -1366,10 +1390,18 @@ describe("personalDataInventory", () => {
               commands: {},
               policies: {},
               processes: {},
+              ports: {
+                mailer: {
+                  post: {
+                    default: {},
+                    recipient: { name: "Mailer", kind: "processor", country: "DE" },
+                  },
+                },
+              },
               recipients: {
                 mailer: {
                   ...handlers,
-                  recipient: { name: "Mailer", kind: "processor", country: "DE", categories: [] },
+                  sendsPersonalData: { categories: [] },
                 },
               },
             },

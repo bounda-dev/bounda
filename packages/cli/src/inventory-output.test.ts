@@ -12,7 +12,7 @@ const ANSWER_HELD = [
 ] as const;
 
 const inventory: PersonalDataInventory = {
-  version: 3,
+  version: 4,
   categories: [
     {
       retired: false,
@@ -166,6 +166,8 @@ const inventory: PersonalDataInventory = {
   recipients: [
     {
       port: "customer.mailer",
+      implementation: "mail-co",
+      chosen: true,
       name: "Mail | Co",
       kind: "processor",
       country: "US",
@@ -179,9 +181,21 @@ const inventory: PersonalDataInventory = {
     },
     {
       port: "customer.crm",
+      implementation: "crm",
+      chosen: true,
       name: "CRM",
       kind: "joint-controller",
       country: "DE",
+      transfer: null,
+      categories: ["contact", "default"],
+    },
+    {
+      port: "customer.crm",
+      implementation: "crm-us",
+      chosen: false,
+      name: "CRM US",
+      kind: "processor",
+      country: "FR",
       transfer: null,
       categories: ["contact", "default"],
     },
@@ -294,7 +308,7 @@ const inventory: PersonalDataInventory = {
 };
 
 const empty: PersonalDataInventory = {
-  version: 3,
+  version: 4,
   categories: [
     {
       retired: false,
@@ -388,8 +402,11 @@ describe("formatInventory", () => {
         "    kept in: read-model table (postgresql, in fedramp, transferred to US under adequacy (article 45), on Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: verify the provider keeping it is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other)",
         "",
         "Recipients",
-        "  customer.mailer  Mail | Co, processor in US, transferred to US under adequacy (article 45), on Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: verify the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other: contact",
-        "  customer.crm  CRM, joint-controller in DE: contact, default",
+        "  customer.mailer.mail-co  Mail | Co, processor in US, transferred to US under adequacy (article 45), on Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: verify the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other: contact",
+        "  customer.crm.crm  CRM, joint-controller in DE: contact, default",
+        "",
+        "Declared by implementations the configuration does not choose",
+        "  customer.crm.crm-us  CRM US, processor in FR: contact, default",
         "",
         "Kept by the runtime",
         "  personal-keys  a key per person and category, wrapped under the tenant's key; until the category is forgotten (cloudflare, in eu)",
@@ -564,10 +581,16 @@ describe("formatInventoryMarkdown", () => {
         "",
         "## Recipients",
         "",
-        "| Port | Recipient | Kind | Country | Transfer | Categories |",
-        "| --- | --- | --- | --- | --- | --- |",
-        "| `customer.mailer` | Mail \\| Co | processor | US | transferred to US under adequacy (article 45), on Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: verify the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other | contact |",
-        "| `customer.crm` | CRM | joint-controller | DE | inside the EEA | contact, default |",
+        "| Port | Implementation | Recipient | Kind | Country | Transfer | Categories |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| `customer.mailer` | `mail-co` | Mail \\| Co | processor | US | transferred to US under adequacy (article 45), on Commission Implementing Decision (EU) 2023/1795, for organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce alone: verify the recipient is on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other | contact |",
+        "| `customer.crm` | `crm` | CRM | joint-controller | DE | inside the EEA | contact, default |",
+        "",
+        "Declared by implementations the configuration does not choose:",
+        "",
+        "| Port | Implementation | Recipient | Kind | Country | Transfer | Categories |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| `customer.crm` | `crm-us` | CRM US | processor | FR | inside the EEA | contact, default |",
         "",
         "## Kept by the runtime",
         "",
@@ -637,7 +660,7 @@ describe("formatInventoryMarkdown", () => {
         "",
         "## Recipients",
         "",
-        "No port declares a recipient.",
+        "No implementation chosen declares a recipient.",
         "",
         "## Kept by the runtime",
         "",

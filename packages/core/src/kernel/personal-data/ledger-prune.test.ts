@@ -58,6 +58,7 @@ const entry = (
 
 const DISCLOSURE: LedgerDisclosure = {
   port: "mailer",
+  implementation: "acme-mail",
   recipient: "Acme Mail",
   kind: "processor",
   country: "DE",

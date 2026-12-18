@@ -458,6 +458,21 @@ export const forgetLedgerAppliedAgainStatement: ForgetLedgerAppliedAgainStatemen
 ) =>
   `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"applied_again" TEXT`;
 
+export interface ForgetLedgerImplementationStatementFunction {
+  (table: string): string;
+}
+
+/**
+ * The nineteenth version: an entry of a disclosure written before disclosures kept the
+ * implementation goes, as the storage's disclosures of then do, since nothing says which one it went
+ * through. One that is no JSON object stays, and fails its read.
+ */
+export const forgetLedgerImplementationStatement: ForgetLedgerImplementationStatementFunction = (
+  table,
+) =>
+  // A quote inside a JSON string is escaped, so only a key reads `"implementation":`.
+  `DELETE FROM ${table} WHERE "disclosure" LIKE '{%}' AND "disclosure" NOT LIKE '%"implementation":%'`;
+
 // One entry per event, committed when any of its appends is, with the change of restrictions the
 // first of those names: an upsert that meets one event twice in a statement fails on PostgreSQL.
 const onePerEvent = (entries: readonly ForgetLedgerEntry[]): readonly ForgetLedgerEntry[] => {

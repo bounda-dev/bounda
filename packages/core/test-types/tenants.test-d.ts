@@ -142,7 +142,7 @@ import type { Port } from "./fixtures/order-app/app/domain/order/+types/mailer.t
 
 declare const sqlite: AdapterDefinition<"sqlite", { path: string }>;
 declare const keys: TenantKeySource;
-const ports = { order: { inventory: "memory" } } as const;
+const ports = { order: { inventory: "memory", mailer: "memory" } } as const;
 
 // The fixture declares personal data, so every config here names a forget ledger, as
 // `defineConfig` requires of it.
@@ -337,7 +337,7 @@ describe("the tenant in the configuration", () => {
     // @ts-expect-error and its ports name only what the project has
     defineConfig(() => ({
       storage: sqlite,
-      ports: { order: { inventory: "memory", courier: "fake" } },
+      ports: { order: { inventory: "memory", mailer: "memory", courier: "fake" } },
     }));
   });
 

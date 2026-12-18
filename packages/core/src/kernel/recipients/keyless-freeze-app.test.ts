@@ -5,7 +5,7 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
-import type { RecipientDeclaration } from "../../modules/recipient.ts";
+import type { RecipientDeclaration, SendsPersonalData } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
@@ -19,8 +19,11 @@ const CATEGORY = {
 
 const told = async (): Promise<void> => undefined;
 
-const recipientOf = (recipient: RecipientDeclaration<string>) => ({
-  recipient,
+// What a port sends and who receives it, as `registryOf` splits it.
+type Declared = RecipientDeclaration & SendsPersonalData<string>;
+
+const portOf = ({ categories, formerly }: Declared) => ({
+  sendsPersonalData: { categories, ...(formerly === undefined ? {} : { formerly }) },
   onPersonalDataForgotten: told,
   onProcessingRestricted: told,
   onProcessingRestrictionLiftAnnounced: told,
@@ -33,7 +36,7 @@ interface Code {
   // The categories `bounda.personal-data.ts` declares.
   readonly categories: readonly string[];
   // Each port's recipient, by port name.
-  readonly recipients: Readonly<Record<string, RecipientDeclaration<string>>>;
+  readonly recipients: Readonly<Record<string, Declared>>;
 }
 
 // An app that marks nothing personal, so it keeps no keys and no tenant key store.
@@ -52,10 +55,15 @@ const registryOf = ({ categories, recipients }: Code): Registry =>
           },
         },
         ports: Object.fromEntries(
-          Object.keys(recipients).map((port) => [port, { memory: { default: {} } }]),
+          Object.entries(recipients).map(
+            ([port, { categories: _, formerly: __, ...recipient }]) => [
+              port,
+              { [recipient.name.toLowerCase()]: { default: {}, recipient } },
+            ],
+          ),
         ),
         recipients: Object.fromEntries(
-          Object.entries(recipients).map(([port, recipient]) => [port, recipientOf(recipient)]),
+          Object.entries(recipients).map(([port, recipient]) => [port, portOf(recipient)]),
         ),
         commands: {},
         policies: {},
@@ -65,14 +73,14 @@ const registryOf = ({ categories, recipients }: Code): Registry =>
     readModels: {},
   } as unknown as Registry);
 
-const MAILER: RecipientDeclaration<string> = {
+const MAILER: Declared = {
   name: "Mailchimp",
   kind: "processor",
   country: "DE",
   categories: ["contact"],
 };
 
-const CRM: RecipientDeclaration<string> = {
+const CRM: Declared = {
   name: "Brevo",
   kind: "third-party",
   country: "FR",

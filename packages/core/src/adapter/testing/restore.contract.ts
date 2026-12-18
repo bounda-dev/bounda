@@ -653,16 +653,22 @@ const withMailer = (base: typeof registry): Registry =>
     aggregates: {
       customer: {
         ...base.aggregates.customer,
-        ports: { mailer: { memory: { default: { send: ignored } } } },
+        ports: {
+          mailer: {
+            mailchimp: {
+              default: { send: ignored },
+              recipient: {
+                name: "Mailchimp",
+                kind: "processor",
+                country: "US",
+                safeguard: "standard-contractual-clauses",
+              },
+            },
+          },
+        },
         recipients: {
           mailer: {
-            recipient: {
-              name: "Mailchimp",
-              kind: "processor",
-              country: "US",
-              safeguard: "standard-contractual-clauses",
-              categories: ["default"],
-            },
+            sendsPersonalData: { categories: ["default"] },
             onPersonalDataForgotten: ignored,
             onProcessingRestricted: ignored,
             onProcessingRestrictionLiftAnnounced: ignored,
@@ -2344,6 +2350,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         await first.app.runUntilIdle();
         const mailchimp = {
           port: "customer.mailer",
+          implementation: "mailchimp",
           recipient: "Mailchimp",
           kind: "processor",
           country: "US",

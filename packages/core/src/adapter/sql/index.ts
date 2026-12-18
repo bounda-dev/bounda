@@ -99,6 +99,7 @@ export {
   forgetLedgerDisclosureStatement,
   forgetLedgerFenceStatement,
   forgetLedgerFenceTableFor,
+  forgetLedgerImplementationStatement,
   forgetLedgerLandedStatements,
   forgetLedgerLandingTableFor,
   forgetLedgerLatestSchema,
@@ -197,14 +198,12 @@ export type {
   CreateSqlRecipientStoreArgs,
   CreateSqlRecipientStoreFunction,
   RecipientTablesStatementsFunction,
-  SafeguardTransfer,
-  SafeguardTransfersFunction,
 } from "./recipient-store.ts";
 export {
   createSqlRecipientStore,
+  disclosuresTableStatement,
   forgottenRecipientsTableStatement,
   recipientTablesStatements,
-  safeguardTransfers,
 } from "./recipient-store.ts";
 export type { HoldsResealedFromFunction } from "./resealed-from.ts";
 export { holdsResealedFrom } from "./resealed-from.ts";

@@ -54,11 +54,14 @@ export interface DisclosureHeldFunction {
 // other transfer, one that differs in the regime or the partial adequacy decision alone included,
 // is a disclosure of its own, whenever it was first recorded. Its port is the one it was made by,
 // as a store not yet moved past a rename keeps it, or the one that port goes by now, where the
-// start that declared the rename moved it.
+// start that declared the rename moved it. One a ledger of the app's own kept from before
+// disclosures named their implementation is taken as held: nothing says which one to record it under.
 export const disclosureHeld: DisclosureHeldFunction = (held, disclosure, portOf) =>
+  typeof disclosure.implementation !== "string" ||
   held.some(
     (each) =>
       (each.port === disclosure.port || each.port === portOf(disclosure.port)) &&
+      each.implementation === disclosure.implementation &&
       each.recipient === disclosure.recipient &&
       each.kind === disclosure.kind &&
       each.country === disclosure.country &&

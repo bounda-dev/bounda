@@ -180,6 +180,7 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       const text = JSON.stringify(transfer);
       const counted = {
         port: "customer.mailer",
+        implementation: "mailchimp",
         recipient: "Mailchimp",
         kind: "processor",
         country: "US",
@@ -194,6 +195,7 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       ]);
       const identity = {
         port: "customer.mailer",
+        implementation: "mailchimp",
         recipient: "Mailchimp",
         kind: "processor",
         country: "US",
@@ -209,7 +211,16 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       const table = tableOf(inspected, "bounda_forgotten_recipients");
       expect(table.store).toBe("forgottenRecipients");
       expect([...table.key].sort()).toEqual(
-        ["category", "country", "kind", "port", "recipient", "status", "transfer"].sort(),
+        [
+          "category",
+          "country",
+          "implementation",
+          "kind",
+          "port",
+          "recipient",
+          "status",
+          "transfer",
+        ].sort(),
       );
       expect(
         [...table.rows]
@@ -221,7 +232,16 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       ]);
       const disclosures = tableOf(inspected, "bounda_disclosures");
       expect([...disclosures.key].sort()).toEqual(
-        ["category", "country", "kind", "person", "port", "recipient", "transfer"].sort(),
+        [
+          "category",
+          "country",
+          "implementation",
+          "kind",
+          "person",
+          "port",
+          "recipient",
+          "transfer",
+        ].sort(),
       );
       expect(
         [...disclosures.rows]

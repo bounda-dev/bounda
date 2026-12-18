@@ -3,7 +3,6 @@ import { transferText } from "../../adapter/storage/recipient-transfer.ts";
 import type { LegalBasis } from "../../modules/personal-data.ts";
 import type { CountryCode, PersonRecipient, RecipientKind } from "../../modules/recipient.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
-import { recipientTransferOf } from "../recipients/transfer.ts";
 import type { PersonalCategories, PersonalCategory, StoredCategoryName } from "./categories.ts";
 import type { TenantExportForgottenRecipient, TenantExportRecipient } from "./tenant-export.ts";
 
@@ -24,7 +23,10 @@ export interface TallyRecipientsFunction {
   (args: TallyRecipientsArgs): RecipientTally;
 }
 
-type Identity = Pick<PersonRecipient, "port" | "name" | "kind" | "country" | "transfer">;
+type Identity = Pick<
+  PersonRecipient,
+  "port" | "implementation" | "name" | "kind" | "country" | "transfer"
+>;
 
 interface Tallied {
   readonly recipient: PersonRecipient;
@@ -34,8 +36,8 @@ interface Tallied {
   last: string | null;
 }
 
-const identityOf = ({ port, name, kind, country, transfer }: Identity): string =>
-  JSON.stringify([port, name, kind, country, transferText(transfer)]);
+const identityOf = ({ port, implementation, name, kind, country, transfer }: Identity): string =>
+  JSON.stringify([port, implementation, name, kind, country, transferText(transfer)]);
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -91,13 +93,8 @@ export const tallyRecipients: TallyRecipientsFunction = ({ recipients, categorie
       );
       const identities = new Set(listed.map(identityOf));
       for (const declared of recipients.all) {
-        const recipient: Identity = {
-          port: declared.port,
-          name: declared.recipient,
-          kind: declared.kind,
-          country: declared.country,
-          transfer: recipientTransferOf(declared.country, declared.safeguard),
-        };
+        if (declared.recipient === null) continue;
+        const recipient: Identity = { port: declared.port, ...declared.recipient };
         if (identities.has(identityOf(recipient))) continue;
         listed.push({
           ...recipient,
@@ -157,12 +154,13 @@ export const forgottenRecipients: ForgottenRecipientsFunction = ({
     const port = recipients.byPort[row.port]?.port ?? row.port;
     const recipient: Summed["recipient"] = {
       port,
+      implementation: row.implementation,
       name: row.recipient,
       kind: row.kind as RecipientKind,
       country: row.country as CountryCode,
       transfer: row.transfer,
       status: row.status,
-      declared: recipients.byPort[port] !== undefined,
+      declared: recipients.byPort[port]?.implementations.has(row.implementation) === true,
     };
     const key = JSON.stringify([identityOf(recipient), row.status]);
     const held = summed.get(key) ?? { recipient, persons: 0, categories: new Map() };

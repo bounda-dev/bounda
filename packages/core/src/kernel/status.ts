@@ -134,7 +134,7 @@ export interface AppStatus {
    */
   readonly subscriberFailureRetention: SubscriberFailureRetentionStatus | null;
   /**
-   * Every recipient the app declares or the store remembers data went to, by port.
+   * Every port that sends personal data or that the store remembers data went through.
    */
   readonly recipients: readonly RecipientStatus[] | UnreadableStatus;
   /**
@@ -191,21 +191,28 @@ export interface EncryptedFileStatus {
 }
 
 /**
- * Where a recipient stands: who it is, as its port declares it now, `null` for a port the app no
- * longer declares; how many persons the store recorded as disclosed to it; whether it is still
- * being told what was recorded before it was declared; and how many of its notices wait as failed
- * dead letters.
+ * Where a port that sends personal data stands: who receives it now, through the implementation
+ * chosen, `null` when nothing leaves the app through it, and the categories it sends, all `null` for
+ * a port the app no longer declares; how many persons the store recorded as disclosed through it,
+ * to whomever; whether its recipient is still being told what was recorded before the port was
+ * declared; and how many of its notices wait as failed dead letters.
  */
 export interface RecipientStatus {
   readonly port: string;
   readonly declared: {
-    readonly name: string;
-    readonly kind: RecipientKind;
-    readonly country: CountryCode;
-    /**
-     * The transfer when the country is outside the European Economic Area; `null` inside it.
-     */
-    readonly transfer: RecipientTransfer | null;
+    readonly recipient: {
+      /**
+       * The implementation chosen, by its file name.
+       */
+      readonly implementation: string;
+      readonly name: string;
+      readonly kind: RecipientKind;
+      readonly country: CountryCode;
+      /**
+       * The transfer when the country is outside the European Economic Area; `null` inside it.
+       */
+      readonly transfer: RecipientTransfer | null;
+    } | null;
     readonly categories: readonly string[];
   } | null;
   readonly persons: number;

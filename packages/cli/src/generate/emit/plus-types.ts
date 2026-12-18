@@ -377,20 +377,22 @@ const RECIPIENT_ARGS: readonly (readonly [string, string])[] = [
   ["OnTenantForgottenArgs", "core.RecipientTenantForgottenArgs"],
 ];
 
-// Every port module: what its calls return of whom, and, for one that declares a recipient, its
-// declaration, and what each handler receives, the port itself under its name.
+// Every port module: what its calls return of whom, and, for one that sends personal data, what it
+// sends, what each handler receives, the port itself under its name, and who receives it, which its
+// implementations declare.
 const portFiles = (owner: AggregateModel | ReadModelModel, typesPath: string): GeneratedFile[] =>
   owner.ports.map((port) =>
     render(plusTypesPath(port.path), typesPath, {
       imports: { generated: true, module: null },
-      extraTypes: port.recipient
+      extraTypes: port.sends
         ? [`type Ports = { readonly ${port.key}: ${portsType(owner)}["${port.key}"] };`]
         : [],
       namespace: "Port",
       members: [
         ["ReturnsPersonalData", `core.ReturnsPersonalData<${portsType(owner)}["${port.key}"]>`],
-        ...(port.recipient
+        ...(port.sends
           ? [
+              ["SendsPersonalData", "core.SendsPersonalData"] as const,
               ["Recipient", "core.RecipientDeclaration"] as const,
               ...RECIPIENT_ARGS.map(([name, type]) => [name, `${type}<Ports>`] as const),
             ]

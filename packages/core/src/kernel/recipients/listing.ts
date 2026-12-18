@@ -5,17 +5,11 @@ import type {
 } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredDisclosure } from "../../adapter/storage/recipient-store.ts";
 import { transferText } from "../../adapter/storage/recipient-transfer.ts";
-import type {
-  CountryCode,
-  PersonRecipient,
-  RecipientKind,
-  RecipientTransfer,
-} from "../../modules/recipient.ts";
+import type { CountryCode, PersonRecipient, RecipientKind } from "../../modules/recipient.ts";
 import type { PersonalCategories, StoredCategoryName } from "../personal-data/categories.ts";
 import type { RecipientStatus } from "../status.ts";
 import { presumedOf, presumedOfMany } from "./addressing.ts";
-import { currentPort, type RecipientsRuntime } from "./build.ts";
-import { recipientTransferOf } from "./transfer.ts";
+import { currentPort, type ImplementationRecipient, type RecipientsRuntime } from "./build.ts";
 
 export interface RecipientsOfArgs {
   readonly storage: Pick<StorageTransaction, "recipients" | "eventStore"> & {
@@ -30,12 +24,8 @@ export interface RecipientsOfFunction {
   (args: RecipientsOfArgs): Promise<readonly PersonRecipient[]>;
 }
 
-interface Identity {
+interface Identity extends ImplementationRecipient {
   readonly port: string;
-  readonly name: string;
-  readonly kind: RecipientKind;
-  readonly country: CountryCode;
-  readonly transfer: RecipientTransfer | null;
 }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -52,8 +42,9 @@ const STATUS_ORDER: Readonly<Record<PersonRecipient["status"], number>> = {
 /**
  * The recipients of a person's data, as article 15(1)(c) and the last sentence of article 19 ask:
  * each one recorded as disclosed data of theirs, under the identity it had then; each one declared
- * after their data already existed, presumed to hold it; and each one the app declares for a
- * category the person has data of and that received none yet, which it may receive. Every one
+ * after their data already existed, presumed to hold it; and the one each port sends to now, through
+ * the implementation chosen, for a category the person has data of and that it received none of yet,
+ * which it may receive. Every one
  * with the categories concerned and their basis, its country and the transfer out of the European
  * Economic Area: for a disclosure, the one it was recorded with; otherwise, the declaration's now.
  */
@@ -144,6 +135,7 @@ const recipientsFrom = ({
     times: { readonly first: string | null; readonly last: string | null },
   ): PersonRecipient => ({
     port: identity.port,
+    implementation: identity.implementation,
     name: identity.name,
     kind: identity.kind,
     country: identity.country,
@@ -155,13 +147,22 @@ const recipientsFrom = ({
     })),
     firstDisclosedAt: times.first,
     lastDisclosedAt: times.last,
-    declared: recipients.byPort[identity.port] !== undefined,
+    declared:
+      recipients.byPort[identity.port]?.implementations.has(identity.implementation) === true,
   });
+  // By port, and by port and implementation: what went to one provider says nothing of what
+  // another may receive.
   const covered = new Map<string, Set<string>>();
-  const cover = (port: string, names: Iterable<string>): void => {
-    const held = covered.get(port) ?? new Set<string>();
-    for (const name of names) held.add(name);
-    covered.set(port, held);
+  const keyOf = ({ port, implementation }: Pick<Identity, "port" | "implementation">): string =>
+    `${port}.${implementation}`;
+  const cover = (
+    identity: Pick<Identity, "port" | "implementation">,
+    names: Iterable<string>,
+  ): void => {
+    const added = [...names];
+    for (const key of [identity.port, keyOf(identity)]) {
+      covered.set(key, new Set([...(covered.get(key) ?? []), ...added]));
+    }
   };
   const disclosed = new Map<
     string,
@@ -171,6 +172,7 @@ const recipientsFrom = ({
     const port = recipients.byPort[row.port]?.port ?? row.port;
     const key = JSON.stringify([
       port,
+      row.implementation,
       row.recipient,
       row.kind,
       row.country,
@@ -181,6 +183,7 @@ const recipientsFrom = ({
       disclosed.set(key, {
         identity: {
           port,
+          implementation: row.implementation,
           name: row.recipient,
           kind: row.kind as RecipientKind,
           country: row.country as CountryCode,
@@ -195,22 +198,16 @@ const recipientsFrom = ({
       if (row.firstAt < held.first) held.first = row.firstAt;
       if (row.lastAt > held.last) held.last = row.lastAt;
     }
-    cover(port, [row.category]);
+    cover({ port, implementation: row.implementation }, [row.category]);
   }
   for (const { identity, names, first, last } of disclosed.values()) {
     listed.push(entry(identity, "disclosed", names, { first, last }));
   }
   const identityOf = (port: string): Identity | null => {
-    const recipient = recipients.byPort[port];
-    return recipient === undefined
+    const sending = recipients.byPort[port];
+    return sending === undefined || sending.recipient === null
       ? null
-      : {
-          port: recipient.port,
-          name: recipient.recipient,
-          kind: recipient.kind,
-          country: recipient.country,
-          transfer: recipientTransferOf(recipient.country, recipient.safeguard),
-        };
+      : { port: sending.port, ...sending.recipient };
   };
   for (const [port, names] of presumed) {
     const identity = identityOf(port);
@@ -220,16 +217,14 @@ const recipientsFrom = ({
     );
     if (left.length === 0) continue;
     listed.push(entry(identity, "presumed", left, { first: null, last: null }));
-    cover(identity.port, left);
+    cover(identity, left);
   }
-  for (const recipient of recipients.all) {
-    const left = recipient.categories.filter(
-      (name) => held.has(name) && !covered.get(recipient.port)?.has(name),
-    );
+  for (const { port, recipient, categories: sent } of recipients.all) {
+    if (recipient === null) continue;
+    const identity = { port, ...recipient };
+    const left = sent.filter((name) => held.has(name) && !covered.get(keyOf(identity))?.has(name));
     if (left.length === 0) continue;
-    listed.push(
-      entry(identityOf(recipient.port) as Identity, "declared", left, { first: null, last: null }),
-    );
+    listed.push(entry(identity, "declared", left, { first: null, last: null }));
   }
   return listed.sort(
     (a, b) =>
@@ -251,7 +246,7 @@ export interface RecipientStatusesFunction {
 }
 
 /**
- * Every recipient the app declares, and every port the store recorded a disclosure to or a
+ * Every port of the app that sends personal data, and every port the store recorded a disclosure to or a
  * declaration of, as `status` reports them.
  */
 export const recipientStatuses: RecipientStatusesFunction = async ({ storage, recipients }) => {
@@ -277,13 +272,7 @@ export const recipientStatuses: RecipientStatusesFunction = async ({ storage, re
         declared:
           recipient === undefined || recipient.port !== port
             ? null
-            : {
-                name: recipient.recipient,
-                kind: recipient.kind,
-                country: recipient.country,
-                transfer: recipientTransferOf(recipient.country, recipient.safeguard),
-                categories: recipient.categories,
-              },
+            : { recipient: recipient.recipient, categories: recipient.categories },
         persons: summary.find((each) => each.port === port)?.persons ?? 0,
         catchingUp: rows.some((row) => row.caughtUpThrough < row.presumedThrough),
         // A notice of an event that named a former key is filed under that key.

@@ -218,7 +218,13 @@ const withMailer = (mailed: (string | null)[]): Registry =>
         ...registry.aggregates.member,
         ports: {
           mailer: {
-            memory: {
+            mailchimp: {
+              recipient: {
+                name: "Mailchimp",
+                kind: "processor",
+                country: "US",
+                safeguard: "standard-contractual-clauses",
+              },
               default: {
                 send: async ({ note }: { readonly note: string | null }) => {
                   mailed.push(note);
@@ -229,13 +235,7 @@ const withMailer = (mailed: (string | null)[]): Registry =>
         },
         recipients: {
           mailer: {
-            recipient: {
-              name: "Mailchimp",
-              kind: "processor",
-              country: "US",
-              safeguard: "standard-contractual-clauses",
-              categories: ["default"],
-            },
+            sendsPersonalData: { categories: ["default"] },
             onPersonalDataForgotten: ignored,
             onProcessingRestricted: ignored,
             onProcessingRestrictionLiftAnnounced: ignored,
@@ -367,7 +367,7 @@ export const tenantExportContract: TenantExportContractFunction = ({ create }) =
       const header = parts[0]?.kind === "header" ? parts[0].header : undefined;
       expect(header).toEqual({
         format: "bounda.tenant-export",
-        version: 11,
+        version: 12,
         tenant: DEFAULT_TENANT,
         exportId: expect.any(String),
         exportedAt: "2026-03-01T00:00:00.000Z",
@@ -796,6 +796,7 @@ export const tenantExportContract: TenantExportContractFunction = ({ create }) =
       const parts = await collect(await app.exportTenant(DEFAULT_TENANT));
       const mailchimp = {
         port: "member.mailer",
+        implementation: "mailchimp",
         name: "Mailchimp",
         kind: "processor",
         country: "US",
