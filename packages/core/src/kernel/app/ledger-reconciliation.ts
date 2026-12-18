@@ -18,7 +18,7 @@ import {
 import type { Redactions } from "../personal-data/redact.ts";
 import type { PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
-import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
+import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import type { LedgerInForce } from "./forget-ledgers.ts";
 
 export interface CreateLedgerReconciliationArgs {
@@ -96,7 +96,7 @@ export const createLedgerReconciliation: CreateLedgerReconciliationFunction = ({
                         aggregates,
                         processes: processDefinitions,
                         batchSize: config.runtime.dispatcher.batchSize,
-                        portOf: currentPort(recipients),
+                        addressOf: currentAddress(recipients),
                       }),
                       keepForMs: formerKeepForMs,
                       now,

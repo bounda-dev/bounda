@@ -292,7 +292,7 @@ log or span.
 
 **What a forgetting leaves of its recipients.** A forgetting removes the record of which of the
 person's data went to which recipient, of what it erases; its `PersonalDataForgotten` keeps which
-ports it told, as the proof that article 19 was honoured. A processor that hands a tenant back owes
+ports and implementations it told through, as the proof that article 19 was honoured. A processor that hands a tenant back owes
 the controller where the data it processed went, 28(3)(g), and the controller's own record of
 processing names the recipients and the transfers, 30(1)(d) and (e), whether the persons are still
 there or not. So, in the transaction of the forgetting, Bounda adds to a count kept by recipient,
@@ -316,7 +316,7 @@ person is gone (recital 26), and an erasure under article 17 leaves nothing of t
 - A person is counted when a forgetting takes them off a recipient, and only then: forgotten again
   with nothing left, they count no more. A copy restored from before a forgetting holds the counts
   from before it, and counts the person as the forgetting commits again there.
-- A port the app no longer declares is counted for what was recorded as disclosed to it, under the
+- A port or an implementation the app no longer has is counted for what was recorded as disclosed to it, under the
   identity recorded then; presumed to hold data it was never recorded to receive, it has no
   identity left to count under, and only the forgetting's event names it.
 
@@ -461,13 +461,14 @@ A port that sends personal data out declares the categories it sends, and each o
 the [recipient](/guides/personal-data/#recipients): its name, its kind and its country, or that
 nothing leaves the app through it. Bounda records what each call discloses to the recipient of the
 implementation chosen, and tells it of every forgetting, restriction, announced lift, lift and
-redaction that touches data it received, through handlers the port module must export, once at
-least and in order, with a [dead letter](/guides/dead-letters/) when it keeps failing. A port
-declared late is presumed to hold what existed before, in every category any of its declarations
-named, under every key it had, and told of the past. A tenant's forgetting
+redaction that touches data it received, through handlers the port module must export and the
+implementation the data went through, also once the configuration chooses another, once at
+least and in order, with a [dead letter](/guides/dead-letters/) when it keeps failing. The recipient
+of a port declared late is presumed to hold what existed before, in every category any of the port's
+declarations named, under every name it had, and told of the past. A tenant's forgetting
 tells every recipient of any of its persons' data, those of disclosures a restored copy of the
 database lost included, which the forget ledger keeps until then; when the ledger cannot be read
-to say which, a copy restored before the forgetting tells every recipient the app declares,
+to say which, a copy restored before the forgetting tells every recipient the app ever sent through,
 presumed to hold the tenant's data. A port a start declared on a tenant frozen for its hand-back is told too, whichever
 instance forgets it: the declaration waits in the tenant key store's record, which every instance
 reads, until the thaw writes it.
@@ -476,9 +477,8 @@ list a person's recipients, as 19 lets them ask. Each recipient told is recorded
 by the id of the event it was told of, which ties it to the record of the change, naming no one.
 
 Left to the app: what each handler does at the recipient, whatever a port sends out without
-declaring it, which Bounda takes to be no personal data, and telling the recipient of an earlier
-implementation once the configuration chooses another, since the notices go through the one chosen
-now. Whether telling a recipient is
+declaring it, which Bounda takes to be no personal data, and telling by hand the recipient of an
+implementation whose file is gone, for which a dead letter waits. Whether telling a recipient is
 "impossible or involves disproportionate effort" is a judgement Bounda does not make: every
 recipient that received the data is told.
 

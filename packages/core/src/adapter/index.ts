@@ -204,9 +204,13 @@ export type {
   ForgottenRecipient,
   ForgottenRecipientStatus,
   PersonsOfArgs,
+  ReceivedCategories,
+  RecipientAddress,
   RecipientPort,
+  RecipientRename,
   RecipientStore,
   RecipientSummary,
+  RenamedRecipient,
   StoredDisclosure,
 } from "./storage/recipient-store.ts";
 export type {

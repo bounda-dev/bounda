@@ -3,13 +3,18 @@ import { codePointOrder } from "../../adapter/sql/order.ts";
 import type { ClaimKey } from "../../adapter/storage/inbox-ledger.ts";
 import type { PersonalKeyStore } from "../../adapter/storage/personal-key-store.ts";
 import {
+  afterRename,
   type DeclaredRecipient,
-  declaredCategories,
+  declaredAfter,
   disclosureKey,
   type ForgottenRecipient,
   forgottenKey,
   mergedDeclaration,
+  type ReceivedCategories,
+  type RecipientAddress,
   type RecipientStore,
+  recipientKey,
+  renames,
   type StoredDisclosure,
 } from "../../adapter/storage/recipient-store.ts";
 import type { PendingRecipientDeclaration } from "../../adapter/storage/tenant-key-store.ts";
@@ -28,13 +33,13 @@ export interface WriteDeclarationFunction {
   ): Promise<readonly DeclaredRecipient[]>;
 }
 
-// Resolves to every port declared, as `declare` does.
+// Resolves to every implementation declared, as `declare` does.
 export const writeDeclaration: WriteDeclarationFunction = async (
   { recipients, personalKeys },
   pending,
 ) => {
   await personalKeys.recordCategories(pendingCategories([pending]));
-  for (const { from, to } of pending.renames) await recipients.rename(from, to);
+  for (const rename of pending.renames) await recipients.rename(rename);
   return recipients.declare(pending.ports, pending.position, pending.at);
 };
 
@@ -202,14 +207,28 @@ export const writePendingRecipients: WritePendingRecipientsFunction = async ({
   }
 };
 
-const renamedBy =
-  (pending: readonly Pick<PendingRecipientDeclaration, "renames">[]) =>
-  (port: string): string =>
-    pending.reduce(
-      (renamed, { renames }) =>
-        renames.reduce((name, { from, to }) => (name === from ? to : name), renamed),
-      port,
-    );
+interface RenamedByFunction {
+  (
+    pending: readonly Pick<PendingRecipientDeclaration, "renames">[],
+  ): <Address extends RecipientAddress>(address: Address) => Address;
+}
+
+const renamedBy: RenamedByFunction = (pending) => (address) =>
+  pending.reduce(
+    (renamed, { renames: made }) =>
+      made.reduce((held, rename) => afterRename(rename, held), renamed),
+    address,
+  );
+
+const byAddress = (a: RecipientAddress, b: RecipientAddress): number =>
+  codePointOrder(a.port, b.port) || codePointOrder(a.implementation, b.implementation);
+
+// What tells one declaration from another: a port declared with no implementation goes by its own.
+const declarationKey = ({
+  port,
+  implementation,
+}: Pick<DeclaredRecipient, "port" | "implementation">): string =>
+  implementation === null ? port : recipientKey({ port, implementation });
 
 const COUNT_PAGE = 1_000;
 
@@ -217,48 +236,44 @@ const declaredAfterOne = (
   stored: readonly DeclaredRecipient[],
   pending: Omit<PendingRecipientDeclaration, "id">,
 ): DeclaredRecipient[] => {
-  const recipients = new Map(stored.map((recipient) => [recipient.port, recipient]));
-  for (const { from, to } of pending.renames) {
-    const former = recipients.get(from);
-    if (former === undefined) continue;
-    const held = recipients.get(to);
-    const merged = held === undefined ? { ...former, port: to } : mergedDeclaration(former, held);
-    if (merged === null) continue;
-    recipients.delete(from);
-    recipients.set(to, merged);
+  const recipients = new Map(stored.map((recipient) => [declarationKey(recipient), recipient]));
+  for (const rename of pending.renames) {
+    for (const [key, former] of [...recipients]) {
+      if (!renames(rename, former)) continue;
+      const moved = afterRename(rename, former);
+      const held = recipients.get(declarationKey(moved));
+      const merged = held === undefined ? moved : mergedDeclaration(former, held);
+      if (merged === null) continue;
+      recipients.delete(key);
+      recipients.set(declarationKey(moved), merged);
+    }
   }
-  for (const { port, categories } of pending.ports) {
-    const held = recipients.get(port);
-    recipients.set(
-      port,
-      held === undefined
-        ? {
-            port,
-            categories: declaredCategories([], categories),
-            presumedThrough: pending.position,
-            caughtUpThrough: 0,
-            declaredAt: pending.at,
-          }
-        : { ...held, categories: declaredCategories(held.categories, categories) },
-    );
+  const held = [...recipients.values()];
+  for (const declared of pending.ports) {
+    const row = declaredAfter({ held, declared, position: pending.position, at: pending.at });
+    if (row !== null) recipients.set(declarationKey(row), row);
   }
-  return [...recipients.values()].sort((a, b) => codePointOrder(a.port, b.port));
+  return [...recipients.values()].sort(
+    (a, b) =>
+      codePointOrder(a.port, b.port) ||
+      codePointOrder(a.implementation ?? "", b.implementation ?? ""),
+  );
 };
 
-const declaredAfter = (
+const declaredOnceWritten = (
   stored: readonly DeclaredRecipient[],
   pending: readonly PendingRecipientDeclaration[],
 ): readonly DeclaredRecipient[] => pending.reduce(declaredAfterOne, stored);
 
 export interface HeldRecipients {
   readonly declared: readonly DeclaredRecipient[];
-  // The ports the store holds disclosures or counts of forgotten persons under.
-  readonly holding: readonly string[];
+  // What the store holds disclosures or counts of forgotten persons under.
+  readonly holding: readonly RecipientAddress[];
   readonly recorded: readonly string[];
 }
 
 export interface DeclarationChanges {
-  readonly ports: readonly string[];
+  readonly recipients: readonly string[];
   readonly categories: readonly string[];
 }
 
@@ -277,24 +292,29 @@ const sameDeclaration = (
   after.caughtUpThrough === before.caughtUpThrough &&
   after.categories.every((category) => before.categories.includes(category));
 
-// What writing `pending` would change in a store that holds `held`: the ports whose declaration it
-// would add, change or move, or whose disclosures and counts a rename would move, and the
-// categories it would record. Nothing at all for one a start wrote already.
+// What writing `pending` would change in a store that holds `held`: the recipients, by port and
+// implementation, whose declaration it would add, change or move, or whose disclosures and counts
+// a rename would move, and the categories it would record. Nothing at all for one a start wrote
+// already.
 export const declarationChanges: DeclarationChangesFunction = (held, pending) => {
-  const before = new Map(held.declared.map((recipient) => [recipient.port, recipient]));
+  const before = new Map(held.declared.map((recipient) => [declarationKey(recipient), recipient]));
   const after = new Map(
-    declaredAfterOne(held.declared, pending).map((recipient) => [recipient.port, recipient]),
+    declaredAfterOne(held.declared, pending).map((recipient) => [
+      declarationKey(recipient),
+      recipient,
+    ]),
   );
-  const holding = new Set(held.holding);
-  const ports = new Set([
-    ...[...after.values()]
-      .filter((recipient) => !sameDeclaration(recipient, before.get(recipient.port)))
-      .map(({ port }) => port),
-    ...[...before.keys()].filter((port) => !after.has(port)),
-    ...pending.renames.filter(({ from }) => holding.has(from)).map(({ from }) => from),
+  const recipients = new Set([
+    ...[...after]
+      .filter(([key, recipient]) => !sameDeclaration(recipient, before.get(key)))
+      .map(([key]) => key),
+    ...[...before.keys()].filter((key) => !after.has(key)),
+    ...held.holding
+      .filter((address) => pending.renames.some((rename) => renames(rename, address)))
+      .map(recipientKey),
   ]);
   return {
-    ports: [...ports].sort(codePointOrder),
+    recipients: [...recipients].sort(codePointOrder),
     categories: pendingCategories([pending])
       .filter((category) => !held.recorded.includes(category))
       .sort(codePointOrder),
@@ -323,17 +343,14 @@ export const refuseUnheldDeclaration: RefuseUnheldDeclarationFunction = async ({
   const changes = declarationChanges(
     {
       declared: await recipients.declared(),
-      holding: [
-        ...(await recipients.summary()).map(({ port }) => port),
-        ...(await recipients.forgottenCounts()).map(({ port }) => port),
-      ],
+      holding: [...(await recipients.summary()), ...(await recipients.forgottenCounts())],
       recorded,
     },
     declaration,
   );
-  if (changes.ports.length === 0 && changes.categories.length === 0) return;
+  if (changes.recipients.length === 0 && changes.categories.length === 0) return;
   const named = [
-    ...(changes.ports.length === 0 ? [] : [`ports ${changes.ports.join(", ")}`]),
+    ...(changes.recipients.length === 0 ? [] : [changes.recipients.join(", ")]),
     ...(changes.categories.length === 0 ? [] : [`categories ${changes.categories.join(", ")}`]),
   ].join("; ");
   throw runtimeText(
@@ -345,11 +362,11 @@ export const refuseUnheldDeclaration: RefuseUnheldDeclarationFunction = async ({
 
 const disclosuresAfter = (
   stored: readonly StoredDisclosure[],
-  rename: (port: string) => string,
+  rename: (disclosure: StoredDisclosure) => StoredDisclosure,
 ): StoredDisclosure[] => {
   const merged = new Map<string, StoredDisclosure>();
   for (const disclosure of stored) {
-    const moved = { ...disclosure, port: rename(disclosure.port) };
+    const moved = rename(disclosure);
     const key = disclosureKey(moved);
     const held = merged.get(key);
     merged.set(
@@ -365,7 +382,7 @@ const disclosuresAfter = (
   }
   return [...merged.values()].sort(
     (a, b) =>
-      codePointOrder(a.port, b.port) ||
+      byAddress(a, b) ||
       codePointOrder(a.recipient, b.recipient) ||
       codePointOrder(a.category, b.category),
   );
@@ -373,11 +390,11 @@ const disclosuresAfter = (
 
 const forgottenAfter = (
   stored: readonly ForgottenRecipient[],
-  rename: (port: string) => string,
+  rename: (counted: ForgottenRecipient) => ForgottenRecipient,
 ): ForgottenRecipient[] => {
   const merged = new Map<string, ForgottenRecipient>();
   for (const counted of stored) {
-    const moved = { ...counted, port: rename(counted.port) };
+    const moved = rename(counted);
     const key = forgottenKey(moved);
     const held = merged.get(key);
     merged.set(
@@ -401,23 +418,32 @@ export const pendingRecipientsStore: PendingRecipientsStoreFunction = (store, pe
     read: () => Promise<T>,
     after: (stored: T, declarations: readonly PendingRecipientDeclaration[]) => T | Promise<T>,
   ): Promise<T> => after(await read(), await pending());
-  // The persons of `port` and of each port renamed to it.
+  // The persons of an implementation and of each one renamed to it.
   const personsOf: RecipientStore["personsOf"] = async (args) => {
     const declarations = await pending();
+    if (declarations.every(({ renames: made }) => made.length === 0)) return store.personsOf(args);
     const rename = renamedBy(declarations);
-    const sources = [
-      ...new Set([
-        args.port,
-        ...declarations.flatMap(({ renames }) => renames.map(({ from }) => from)),
-      ]),
-    ].filter((port) => rename(port) === args.port);
-    const pages = await Promise.all(sources.map((port) => store.personsOf({ ...args, port })));
-    return [...new Set(pages.flat())].sort(codePointOrder).slice(0, args.limit);
+    const { port, implementation, after, limit } = args;
+    const key = recipientKey({ port, implementation });
+    const sources = (await store.summary()).filter(
+      (source) => recipientKey(rename(source)) === key,
+    );
+    const pages = await Promise.all(
+      sources.map((source) =>
+        store.personsOf({
+          port: source.port,
+          implementation: source.implementation,
+          after,
+          limit,
+        }),
+      ),
+    );
+    return [...new Set(pages.flat())].sort(codePointOrder).slice(0, limit);
   };
-  const countOf = async (port: string): Promise<number> => {
+  const countOf = async (address: RecipientAddress): Promise<number> => {
     let persons = 0;
     for (let after: string | null = null; ; ) {
-      const page = await personsOf({ port, after, limit: COUNT_PAGE });
+      const page = await personsOf({ ...address, after, limit: COUNT_PAGE });
       persons += page.length;
       if (page.length < COUNT_PAGE) return persons;
       after = page.at(-1) ?? null;
@@ -425,7 +451,7 @@ export const pendingRecipientsStore: PendingRecipientsStoreFunction = (store, pe
   };
   return {
     ...store,
-    declared: () => reading(() => store.declared(), declaredAfter),
+    declared: () => reading(() => store.declared(), declaredOnceWritten),
     disclosures: (person) =>
       reading(
         () => store.disclosures(person),
@@ -452,16 +478,17 @@ export const pendingRecipientsStore: PendingRecipientsStoreFunction = (store, pe
         () => store.received(),
         (stored, declarations) => {
           const rename = renamedBy(declarations);
-          const merged = new Map<string, Set<string>>();
-          for (const [port, categories] of stored) {
-            const to = rename(port);
-            merged.set(to, new Set([...(merged.get(to) ?? []), ...categories]));
+          const merged = new Map<string, ReceivedCategories>();
+          for (const row of stored) {
+            const moved = rename(row);
+            const key = recipientKey(moved);
+            const held = merged.get(key)?.categories ?? [];
+            merged.set(key, {
+              ...moved,
+              categories: [...new Set([...held, ...row.categories])].sort(codePointOrder),
+            });
           }
-          return new Map(
-            [...merged]
-              .sort(([a], [b]) => codePointOrder(a, b))
-              .map(([port, categories]) => [port, [...categories].sort(codePointOrder)]),
-          );
+          return [...merged.values()].sort(byAddress);
         },
       ),
     summary: () =>
@@ -469,17 +496,26 @@ export const pendingRecipientsStore: PendingRecipientsStoreFunction = (store, pe
         () => store.summary(),
         async (stored, declarations) => {
           const rename = renamedBy(declarations);
-          // Counted again only where a rename merges ports, whose persons may overlap.
-          const merged = new Set(
-            stored.filter(({ port }) => rename(port) !== port).map(({ port }) => rename(port)),
-          );
+          // Counted again only where a rename merges what it moved, whose persons may overlap.
+          const merged = new Map<string, RecipientAddress>();
+          for (const { port, implementation } of stored) {
+            const held = { port, implementation };
+            const moved = rename(held);
+            if (recipientKey(moved) !== recipientKey(held)) merged.set(recipientKey(moved), moved);
+          }
           const counted = await Promise.all(
-            [...merged].map(async (port) => ({ port, persons: await countOf(port) })),
+            [...merged.values()].map(async (address) => ({
+              ...address,
+              persons: await countOf(address),
+            })),
           );
           return [
-            ...stored.filter(({ port }) => rename(port) === port && !merged.has(port)),
+            ...stored.filter(
+              (row) =>
+                recipientKey(rename(row)) === recipientKey(row) && !merged.has(recipientKey(row)),
+            ),
             ...counted,
-          ].sort((a, b) => codePointOrder(a.port, b.port));
+          ].sort(byAddress);
         },
       ),
     personsOf,

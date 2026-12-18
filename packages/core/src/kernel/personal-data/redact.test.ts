@@ -110,7 +110,7 @@ const redactionsOver = (storage: Storage, wrapping: Redactions["wrapping"]): Red
     clock,
     logger: silentLogger,
     concurrencyRetries: 0,
-    portOf: (port) => port,
+    addressOf: (address) => address,
     ledgered: false,
     rewrites: async () => false,
   };

@@ -273,8 +273,10 @@ Some rules need the modules themselves, so the app checks them when it is create
   handlers; one that has no implementation, or one, chosen or not, that exports no `recipient`, or
   one without a name, a kind the GDPR names, an ISO 3166-1 country, or the safeguard a transfer out
   of the European Economic Area rests on (and none within it); an implementation that exports
-  `recipient` for a port that sends no personal data; a `sendsPersonalData.formerly` key that is not `"<aggregate or read model>.<port>"`, that is a port of the
-  app, or that two ports name;
+  `recipient` for a port that sends no personal data; a `sendsPersonalData.formerly` key that is not
+  `"<aggregate or read model>.<port>"`, that is a port of the app, or that two ports name; a
+  `recipient.formerly` that lists anything but file names, one that is an implementation of the port,
+  or that two of them name;
 - a port whose `returnsPersonalData` is neither `false` nor an object, declares a call without a
   `persons` function, with a `personsOnError` that is no function, or with categories the app does
   not have, or that has no implementation;

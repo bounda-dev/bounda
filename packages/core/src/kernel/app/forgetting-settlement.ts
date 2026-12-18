@@ -29,7 +29,7 @@ import { buildPolicies } from "../policy/build-policies.ts";
 import type { PortReturns } from "../ports/returns.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import type { ReadModelsRuntime } from "../read-model/build-read-models.ts";
-import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
+import { currentAddress, declaredPorts, type RecipientsRuntime } from "../recipients/build.ts";
 import { createRecipientDelivery, createRecipientNotices } from "../recipients/notices.ts";
 import type { PendingRecipients } from "../recipients/pending.ts";
 import { startedBy } from "../shared/causation.ts";
@@ -174,8 +174,8 @@ export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
       ledger: forgetLedger?.store ?? null,
       left: ledgersLeft,
       mayBeCopy,
-      ports: recipients.all.map(({ port, categories }) => ({ port, categories })),
-      portOf: currentPort(recipients),
+      ports: declaredPorts(recipients),
+      addressOf: currentAddress(recipients),
       ids,
       clock,
       logger,

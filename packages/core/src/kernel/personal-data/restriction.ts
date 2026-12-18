@@ -26,6 +26,7 @@ import {
 } from "../../modules/personal-data.ts";
 import { RETRY_RESTRICTED_COMMAND, retryRestrictedKey } from "../command/pipeline.ts";
 import { addressed } from "../recipients/addressing.ts";
+import type { CurrentAddressFunction } from "../recipients/build.ts";
 import { actedBy, causedBy, startedBy } from "../shared/causation.ts";
 import { appendSystemEvent } from "../system-events.ts";
 import type { ChangeReport } from "./access.ts";
@@ -147,7 +148,7 @@ interface RestrictionArgsBase {
    */
   readonly categories: CategoryNames;
   // The key a port goes by now, of any it had: the recipients told are addressed by it.
-  readonly portOf: (port: string) => string;
+  readonly addressOf: CurrentAddressFunction;
 }
 
 interface Lifting {
@@ -411,7 +412,7 @@ interface ConfirmArgs {
   readonly transaction: StorageTransaction;
   readonly ids: IdGenerator;
   readonly clock: Clock;
-  readonly portOf: RestrictionArgsBase["portOf"];
+  readonly addressOf: RestrictionArgsBase["addressOf"];
   readonly asked: Pick<AskedRestriction, "personId" | "eventId" | "forgottenAt" | "restriction">;
   readonly standing: Standing;
   readonly context: CausationContext;
@@ -426,7 +427,7 @@ const confirm = async ({
   transaction,
   ids,
   clock,
-  portOf,
+  addressOf,
   asked: { personId, eventId, forgottenAt, restriction },
   standing,
   context,
@@ -471,7 +472,7 @@ const confirm = async ({
     aggregateType: BOUNDA_AGGREGATE,
     aggregateId: personId,
     type: confirmed.type,
-    payload: await addressed(transaction, confirmed, portOf),
+    payload: await addressed(transaction, confirmed, addressOf),
     person: personId,
     context,
     identity: { id: eventId, timestamp: forgottenAt },
@@ -511,7 +512,7 @@ interface ChangeArgs {
   readonly ids: IdGenerator;
   readonly clock: Clock;
   readonly concurrencyRetries: number;
-  readonly portOf: RestrictionArgsBase["portOf"];
+  readonly addressOf: RestrictionArgsBase["addressOf"];
   readonly personId: string;
   readonly context: CausationContext;
   readonly changing: (() => void) | undefined;
@@ -537,7 +538,7 @@ const restrict = async ({
   clock,
   concurrencyRetries,
   intentions,
-  portOf,
+  addressOf,
   personId,
   context,
   changing,
@@ -580,7 +581,7 @@ const restrict = async ({
               transaction,
               ids,
               clock,
-              portOf,
+              addressOf,
               asked: { personId, eventId: id, forgottenAt: at, restriction },
               standing,
               context,
@@ -620,7 +621,7 @@ const lift = async ({
   logger,
   categories,
   intentions,
-  portOf,
+  addressOf,
   personId,
   context,
   changing,
@@ -643,7 +644,7 @@ const lift = async ({
       clock,
       concurrencyRetries,
       entry,
-      portOf,
+      addressOf,
       held,
     });
     if (first !== null) {
@@ -674,7 +675,7 @@ const lift = async ({
         aggregateType: BOUNDA_AGGREGATE,
         aggregateId: personId,
         type: planned.restriction.type,
-        payload: await addressed(transaction, planned.restriction, portOf),
+        payload: await addressed(transaction, planned.restriction, addressOf),
         person: personId,
         context,
         identity: { id, timestamp: at },
@@ -703,7 +704,7 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
   actor,
   categories: known,
   intentions,
-  portOf,
+  addressOf,
   options,
   report,
 }) => {
@@ -737,7 +738,7 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
     clock,
     concurrencyRetries,
     intentions,
-    portOf,
+    addressOf,
     personId,
     context: startedBy(ids.next(), actor),
     changing: report?.changing,
@@ -819,7 +820,7 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
   actor,
   categories: known,
   intentions,
-  portOf,
+  addressOf,
   options,
   report,
 }) => {
@@ -843,7 +844,7 @@ export const unrestrictProcessing: UnrestrictProcessingFunction = async ({
     concurrencyRetries,
     categories: known,
     intentions,
-    portOf,
+    addressOf,
     personId,
     context: startedBy(ids.next(), actor),
     changing: report?.changing,
@@ -903,7 +904,7 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
   concurrencyRetries,
   categories,
   intentions,
-  portOf,
+  addressOf,
   personId,
   payload,
   context,
@@ -918,7 +919,7 @@ export const liftAnnounced: LiftAnnouncedFunction = async ({
     concurrencyRetries,
     categories,
     intentions,
-    portOf,
+    addressOf,
     personId,
     context,
     changing: report?.changing,
@@ -955,7 +956,7 @@ export interface RestrictAgainArgs {
   // Who commits it again, by hand; `undefined` for the reconciliation. The event names the
   // entry's own actor over it: it commits the change that actor asked for, under its id and time.
   readonly actor?: string | undefined;
-  readonly portOf: RestrictionArgsBase["portOf"];
+  readonly addressOf: RestrictionArgsBase["addressOf"];
   // Set by a lift for the changes it commits before it plans.
   readonly held?: HeldLift | undefined;
 }
@@ -1040,7 +1041,7 @@ export const restrictAgain: RestrictAgainFunction = ({
   concurrencyRetries,
   entry,
   actor,
-  portOf,
+  addressOf,
   held,
 }) => {
   const { personId, eventId, forgottenAt } = entry;
@@ -1054,7 +1055,7 @@ export const restrictAgain: RestrictAgainFunction = ({
       const restriction = namedChange(entry, standing.rows);
       if (restriction.type === PROCESSING_RESTRICTED_EVENT) {
         const asked = { personId, eventId, forgottenAt, restriction };
-        return confirm({ transaction, ids, clock, portOf, asked, standing, context, held });
+        return confirm({ transaction, ids, clock, addressOf, asked, standing, context, held });
       }
       // Only the rows it names: one a restriction made since, though read before it, stays.
       const lifted =
@@ -1081,7 +1082,7 @@ export const restrictAgain: RestrictAgainFunction = ({
         aggregateType: BOUNDA_AGGREGATE,
         aggregateId: personId,
         type: again.type,
-        payload: await addressed(transaction, again, portOf),
+        payload: await addressed(transaction, again, addressOf),
         person: personId,
         context,
         identity: { id: eventId, timestamp: forgottenAt },

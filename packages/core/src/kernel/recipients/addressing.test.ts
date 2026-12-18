@@ -9,14 +9,16 @@ import type {
 } from "../../modules/bounda-events.ts";
 import type { PersonalCategoryName } from "../../modules/personal-data.ts";
 import { addressed, presumedOf, presumedOfMany } from "./addressing.ts";
+import type { CurrentAddressFunction } from "./build.ts";
 
 const AT = "2026-03-01T00:00:00.000Z";
 
-// The key of a port that was never renamed.
-const samePort = (port: string): string => port;
+// Nothing renamed.
+const same: CurrentAddressFunction = (address) => address;
 
 // `customer.old` renamed to `customer.mailer`.
-const renamed = (port: string): string => (port === "customer.old" ? "customer.mailer" : port);
+const renamed: CurrentAddressFunction = (address) =>
+  address.port === "customer.old" ? { ...address, port: "customer.mailer" } : address;
 
 const disclosure = (port: string, category: string, person = "c-1"): Disclosure => ({
   person,
@@ -97,7 +99,7 @@ describe("addressed", () => {
     const payload = redacted(["contact"]);
     expect(
       await storage.transact((transaction) =>
-        addressed(transaction, { type: "PersonalDataRedacted", payload }, samePort),
+        addressed(transaction, { type: "PersonalDataRedacted", payload }, same),
       ),
     ).toBe(payload);
   });
@@ -119,12 +121,13 @@ describe("addressed", () => {
           type: "PersonalDataRedacted",
           payload: redacted(["profile", "contact"]),
         },
-        samePort,
+        same,
       ),
     );
     expect(payload.recipients).toEqual([
       {
         port: "customer.mailer",
+        implementation: "mailchimp",
         categories: ["contact", "profile"],
         retained: [],
         presumed: false,
@@ -143,13 +146,20 @@ describe("addressed", () => {
             restrictions: [],
           },
         },
-        samePort,
+        same,
       ),
     );
     expect((restricted as { recipients?: unknown }).recipients).toEqual([
-      { port: "customer.crm", categories: ["invoices"], retained: [], presumed: false },
+      {
+        port: "customer.crm",
+        implementation: "mailchimp",
+        categories: ["invoices"],
+        retained: [],
+        presumed: false,
+      },
       {
         port: "customer.mailer",
+        implementation: "mailchimp",
         categories: ["contact", "profile"],
         retained: [],
         presumed: false,
@@ -168,11 +178,17 @@ describe("addressed", () => {
             restrictions: [],
           },
         },
-        samePort,
+        same,
       ),
     );
     expect((lifted as { recipients?: unknown }).recipients).toEqual([
-      { port: "customer.crm", categories: ["invoices"], retained: [], presumed: false },
+      {
+        port: "customer.crm",
+        implementation: "mailchimp",
+        categories: ["invoices"],
+        retained: [],
+        presumed: false,
+      },
     ]);
   });
 
@@ -197,12 +213,24 @@ describe("addressed", () => {
             expired: ["marketing"] as PersonalCategoryName[],
           }),
         },
-        samePort,
+        same,
       ),
     );
     expect(payload.recipients).toEqual([
-      { port: "customer.crm", categories: ["contact"], retained: ["invoices"], presumed: false },
-      { port: "customer.old", categories: ["marketing"], retained: [], presumed: false },
+      {
+        port: "customer.crm",
+        implementation: "mailchimp",
+        categories: ["contact"],
+        retained: ["invoices"],
+        presumed: false,
+      },
+      {
+        port: "customer.old",
+        implementation: "mailchimp",
+        categories: ["marketing"],
+        retained: [],
+        presumed: false,
+      },
     ]);
     expect(
       (await storage.recipients.disclosures("c-1")).map(({ port, category }) => [port, category]),
@@ -218,7 +246,7 @@ describe("addressed", () => {
       addressed(
         transaction,
         { type: "PersonalDataRedacted", payload: redacted(["contact"]) },
-        samePort,
+        same,
       ),
     );
     expect(await storage.recipients.disclosures("c-1")).toHaveLength(1);
@@ -227,7 +255,13 @@ describe("addressed", () => {
   it("is presumed only for the categories it holds no record of", async () => {
     await append("customer", "CustomerRegistered");
     await storage.recipients.declare(
-      [{ port: "customer.mailer", categories: ["contact", "profile"] }],
+      [
+        {
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          categories: ["contact", "profile"],
+        },
+      ],
       1,
       AT,
     );
@@ -236,11 +270,17 @@ describe("addressed", () => {
       addressed(
         transaction,
         { type: "PersonalDataRedacted", payload: redacted(["contact"]) },
-        samePort,
+        same,
       ),
     );
     expect(one.recipients).toEqual([
-      { port: "customer.mailer", categories: ["contact"], retained: [], presumed: false },
+      {
+        port: "customer.mailer",
+        implementation: "mailchimp",
+        categories: ["contact"],
+        retained: [],
+        presumed: false,
+      },
     ]);
     const both = await storage.transact((transaction) =>
       addressed(
@@ -249,12 +289,13 @@ describe("addressed", () => {
           type: "PersonalDataRedacted",
           payload: redacted(["contact", "profile"]),
         },
-        samePort,
+        same,
       ),
     );
     expect(both.recipients).toEqual([
       {
         port: "customer.mailer",
+        implementation: "mailchimp",
         categories: ["contact", "profile"],
         retained: [],
         presumed: false,
@@ -264,11 +305,17 @@ describe("addressed", () => {
       addressed(
         transaction,
         { type: "PersonalDataRedacted", payload: redacted(["profile"]) },
-        samePort,
+        same,
       ),
     );
     expect(other.recipients).toEqual([
-      { port: "customer.mailer", categories: ["profile"], retained: [], presumed: true },
+      {
+        port: "customer.mailer",
+        implementation: "mailchimp",
+        categories: ["profile"],
+        retained: [],
+        presumed: true,
+      },
     ]);
   });
 });
@@ -276,7 +323,11 @@ describe("addressed", () => {
 describe("addressed, presumed and recorded", () => {
   it("names the categories in order, those presumed and those recorded together", async () => {
     await append("customer", "CustomerRegistered");
-    await storage.recipients.declare([{ port: "customer.mailer", categories: ["contact"] }], 1, AT);
+    await storage.recipients.declare(
+      [{ port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] }],
+      1,
+      AT,
+    );
     await storage.recipients.disclose([disclosure("customer.mailer", "profile")], AT);
     const payload = await storage.transact((transaction) =>
       addressed(
@@ -285,12 +336,13 @@ describe("addressed, presumed and recorded", () => {
           type: "PersonalDataRedacted",
           payload: redacted(["contact", "profile"]),
         },
-        samePort,
+        same,
       ),
     );
     expect(payload.recipients).toEqual([
       {
         port: "customer.mailer",
+        implementation: "mailchimp",
         categories: ["contact", "profile"],
         retained: [],
         presumed: false,
@@ -303,27 +355,41 @@ describe("presumedOf", () => {
   it("presumes a port declared after the person's first event, through its position, and none declared at 0", async () => {
     const first = await append("customer", "CustomerRegistered");
     await append("customer", "CustomerRegistered", {}, "c-2");
-    await storage.recipients.declare([{ port: "customer.zero", categories: ["contact"] }], 0, AT);
     await storage.recipients.declare(
-      [{ port: "customer.mailer", categories: ["contact", "profile"] }],
+      [{ port: "customer.zero", implementation: "mailchimp", categories: ["contact"] }],
+      0,
+      AT,
+    );
+    await storage.recipients.declare(
+      [
+        {
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          categories: ["contact", "profile"],
+        },
+      ],
       first,
       AT,
     );
-    const presumed = await storage.transact((transaction) =>
-      presumedOf(transaction, "c-1", samePort),
+    const presumed = await storage.transact((transaction) => presumedOf(transaction, "c-1", same));
+    expect(presumed).toEqual(
+      new Map([["customer.mailer.mailchimp", new Set(["contact", "profile"])]]),
     );
-    expect(presumed).toEqual(new Map([["customer.mailer", new Set(["contact", "profile"])]]));
-    expect(
-      await storage.transact((transaction) => presumedOf(transaction, "c-2", samePort)),
-    ).toEqual(new Map());
-    expect(
-      await storage.transact((transaction) => presumedOf(transaction, "c-9", samePort)),
-    ).toEqual(new Map());
+    expect(await storage.transact((transaction) => presumedOf(transaction, "c-2", same))).toEqual(
+      new Map(),
+    );
+    expect(await storage.transact((transaction) => presumedOf(transaction, "c-9", same))).toEqual(
+      new Map(),
+    );
   });
 
   it("reads no event while no port is declared late, and loads no stream of a person none is presumed to hold", async () => {
     await append("customer", "CustomerRegistered");
-    await storage.recipients.declare([{ port: "customer.zero", categories: ["contact"] }], 0, AT);
+    await storage.recipients.declare(
+      [{ port: "customer.zero", implementation: "mailchimp", categories: ["contact"] }],
+      0,
+      AT,
+    );
     const reads: string[] = [];
     const counted = (transaction: Parameters<typeof presumedOf>[0]) => ({
       ...transaction,
@@ -340,13 +406,17 @@ describe("presumedOf", () => {
       },
     });
     expect(
-      await storage.transact((transaction) => presumedOf(counted(transaction), "c-1", samePort)),
+      await storage.transact((transaction) => presumedOf(counted(transaction), "c-1", same)),
     ).toEqual(new Map());
     expect(reads).toEqual([]);
     await append("customer", "CustomerRegistered", {}, "c-2");
-    await storage.recipients.declare([{ port: "customer.mailer", categories: ["contact"] }], 1, AT);
+    await storage.recipients.declare(
+      [{ port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] }],
+      1,
+      AT,
+    );
     expect(
-      await storage.transact((transaction) => presumedOf(counted(transaction), "c-2", samePort)),
+      await storage.transact((transaction) => presumedOf(counted(transaction), "c-2", same)),
     ).toEqual(new Map());
     expect(reads).toEqual(["firstPositions"]);
   });
@@ -355,8 +425,12 @@ describe("presumedOf", () => {
     await append("customer", "CustomerRegistered");
     await storage.recipients.declare(
       [
-        { port: "customer.mailer", categories: ["contact", "profile"] },
-        { port: "customer.crm", categories: ["contact"] },
+        {
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          categories: ["contact", "profile"],
+        },
+        { port: "customer.crm", implementation: "mailchimp", categories: ["contact"] },
       ],
       1,
       AT,
@@ -364,23 +438,39 @@ describe("presumedOf", () => {
     await append("bounda", "ProcessingRestricted", {
       personId: "c-1",
       recipients: [
-        { port: "customer.mailer", categories: ["profile"], retained: [], presumed: true },
+        {
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          categories: ["profile"],
+          retained: [],
+          presumed: true,
+        },
       ],
     });
     await append("bounda", "PersonalDataForgotten", {
       ...forgotten(),
       recipients: [
-        { port: "customer.mailer", categories: ["contact"], retained: [], presumed: true },
-        { port: "customer.gone", categories: ["contact"], retained: [], presumed: false },
+        {
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          categories: ["contact"],
+          retained: [],
+          presumed: true,
+        },
+        {
+          port: "customer.gone",
+          implementation: "mailchimp",
+          categories: ["contact"],
+          retained: [],
+          presumed: false,
+        },
       ],
     });
     await append("bounda", "PersonalDataForgotten", forgotten());
-    expect(
-      await storage.transact((transaction) => presumedOf(transaction, "c-1", samePort)),
-    ).toEqual(
+    expect(await storage.transact((transaction) => presumedOf(transaction, "c-1", same))).toEqual(
       new Map([
-        ["customer.crm", new Set(["contact"])],
-        ["customer.mailer", new Set(["profile"])],
+        ["customer.crm.mailchimp", new Set(["contact"])],
+        ["customer.mailer.mailchimp", new Set(["profile"])],
       ]),
     );
   });
@@ -388,44 +478,70 @@ describe("presumedOf", () => {
   it("drops what a forgetting told a port under a key it had before a rename", async () => {
     await append("customer", "CustomerRegistered");
     await storage.recipients.declare(
-      [{ port: "customer.mailer", categories: ["contact", "profile"] }],
+      [
+        {
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          categories: ["contact", "profile"],
+        },
+      ],
       1,
       AT,
     );
     await append("bounda", "PersonalDataForgotten", {
       ...forgotten(),
-      recipients: [{ port: "customer.old", categories: ["contact"], retained: [], presumed: true }],
+      recipients: [
+        {
+          port: "customer.old",
+          implementation: "mailchimp",
+          categories: ["contact"],
+          retained: [],
+          presumed: true,
+        },
+      ],
     });
     expect(
       await storage.transact((transaction) => presumedOf(transaction, "c-1", renamed)),
-    ).toEqual(new Map([["customer.mailer", new Set(["profile"])]]));
+    ).toEqual(new Map([["customer.mailer.mailchimp", new Set(["profile"])]]));
   });
 
   it("keeps what a forgetting told a port before what it is presumed to hold ends, as a restore moves it on", async () => {
     await append("customer", "CustomerRegistered");
     await storage.recipients.declare(
-      [{ port: "customer.mailer", categories: ["contact", "profile"] }],
+      [
+        {
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          categories: ["contact", "profile"],
+        },
+      ],
       1,
       AT,
     );
     const told = await append("bounda", "PersonalDataForgotten", {
       ...forgotten(),
       recipients: [
-        { port: "customer.mailer", categories: ["contact"], retained: [], presumed: true },
+        {
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          categories: ["contact"],
+          retained: [],
+          presumed: true,
+        },
       ],
     });
     await storage.recipients.presumeThrough(told);
-    expect(
-      await storage.transact((transaction) => presumedOf(transaction, "c-1", samePort)),
-    ).toEqual(new Map([["customer.mailer", new Set(["contact", "profile"])]]));
+    expect(await storage.transact((transaction) => presumedOf(transaction, "c-1", same))).toEqual(
+      new Map([["customer.mailer.mailchimp", new Set(["contact", "profile"])]]),
+    );
   });
 
   it("joins under the key a port goes by now what its declarations kept apart presume", async () => {
     await append("customer", "CustomerRegistered");
     await storage.recipients.declare(
       [
-        { port: "customer.old", categories: ["contact"] },
-        { port: "customer.mailer", categories: ["profile"] },
+        { port: "customer.old", implementation: "mailchimp", categories: ["contact"] },
+        { port: "customer.mailer", implementation: "mailchimp", categories: ["profile"] },
       ],
       1,
       AT,
@@ -436,7 +552,7 @@ describe("presumedOf", () => {
     );
     expect(persons).toEqual(
       new Map([
-        ["c-1", new Map([["customer.mailer", new Set(["contact", "profile"])]])],
+        ["c-1", new Map([["customer.mailer.mailchimp", new Set(["contact", "profile"])]])],
         ["c-2", new Map()],
       ]),
     );
@@ -448,8 +564,8 @@ describe("addressed, by the key a port goes by now", () => {
     await append("customer", "CustomerRegistered");
     await storage.recipients.declare(
       [
-        { port: "customer.old", categories: ["contact"] },
-        { port: "customer.mailer", categories: ["profile"] },
+        { port: "customer.old", implementation: "mailchimp", categories: ["contact"] },
+        { port: "customer.mailer", implementation: "mailchimp", categories: ["profile"] },
       ],
       1,
       AT,
@@ -465,6 +581,7 @@ describe("addressed, by the key a port goes by now", () => {
     expect(payload.recipients).toEqual([
       {
         port: "customer.mailer",
+        implementation: "mailchimp",
         categories: ["contact", "invoices", "profile"],
         retained: [],
         presumed: false,

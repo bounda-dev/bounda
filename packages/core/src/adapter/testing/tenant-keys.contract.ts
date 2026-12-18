@@ -165,10 +165,14 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
           pendingRecipients: [
             {
               id: "d-1",
-              renames: [{ from: "customer.mailer", to: "customer.newsletter" }],
+              renames: [{ from: { port: "customer.mailer" }, to: { port: "customer.newsletter" } }],
               ports: [
-                { port: "customer.newsletter", categories: ["contact", "profile"] },
-                { port: "customer.crm", categories: [] },
+                {
+                  port: "customer.newsletter",
+                  implementation: "mailchimp",
+                  categories: ["contact", "profile"],
+                },
+                { port: "customer.crm", implementation: "mailchimp", categories: [] },
               ],
               position: 7,
               at: "2026-03-02T00:00:00.000Z",
@@ -807,16 +811,40 @@ export const tenancyContract: TenancyContractFunction = ({ create }) => {
           ],
           "2026-01-01T00:00:00.000Z",
         );
-        expect([...(await storage.recipients.received())]).toEqual([
-          ["customer.crm", ["contact"]],
-          ["customer.mailer", ["contact", "invoices"]],
+        expect(await storage.recipients.received()).toEqual([
+          { port: "customer.crm", implementation: "mailchimp", categories: ["contact"] },
+          {
+            port: "customer.mailer",
+            implementation: "mailchimp",
+            categories: ["contact", "invoices"],
+          },
         ]);
-        const mailer = { port: "customer.mailer", limit: 1 };
-        expect(await storage.recipients.personsOf({ ...mailer, after: null })).toEqual(["c-1"]);
-        expect(await storage.recipients.personsOf({ ...mailer, after: "c-1" })).toEqual(["c-2"]);
-        expect(await storage.recipients.personsOf({ ...mailer, after: "c-2" })).toEqual([]);
+        const mailer = { port: "customer.mailer", implementation: "mailchimp", limit: 1 };
         expect(
-          await storage.recipients.personsOf({ port: "customer.crm", after: null, limit: 10 }),
+          await storage.recipients.personsOf({
+            ...mailer,
+            after: null,
+          }),
+        ).toEqual(["c-1"]);
+        expect(
+          await storage.recipients.personsOf({
+            ...mailer,
+            after: "c-1",
+          }),
+        ).toEqual(["c-2"]);
+        expect(
+          await storage.recipients.personsOf({
+            ...mailer,
+            after: "c-2",
+          }),
+        ).toEqual([]);
+        expect(
+          await storage.recipients.personsOf({
+            port: "customer.crm",
+            implementation: "mailchimp",
+            after: null,
+            limit: 10,
+          }),
         ).toEqual(["c-3"]);
       } finally {
         await storage.close();

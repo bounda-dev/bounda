@@ -204,7 +204,7 @@ describe.each(adapters)("previewing personal data changes, on %s", (_name, adapt
           ...waiting,
           persons: 4,
           restricted: 1,
-          recipients: [{ port: "customer.billing", persons: 3 }],
+          recipients: [{ port: "customer.billing", implementation: "post", persons: 3 }],
         },
       ],
       behind: 0,
@@ -233,7 +233,7 @@ describe.each(adapters)("previewing personal data changes, on %s", (_name, adapt
           category: "orders",
           persons: 3,
           restricted: 0,
-          recipients: [{ port: "customer.billing", persons: 3 }],
+          recipients: [{ port: "customer.billing", implementation: "post", persons: 3 }],
         },
       ],
     });
@@ -273,7 +273,10 @@ describe.each(adapters)("previewing personal data changes, on %s", (_name, adapt
             category: "default",
             persons: 3,
             restricted: 0,
-            recipients: told === 0 ? [] : [{ port: "customer.billing", persons: told }],
+            recipients:
+              told === 0
+                ? []
+                : [{ port: "customer.billing", implementation: "post", persons: told }],
           },
         ],
       });
@@ -311,7 +314,12 @@ describe.each(adapters)("previewing personal data changes, on %s", (_name, adapt
     later(31);
     const { app, forgetting } = await redeploy(SHORTER);
     expect(await app.previewPersonalDataChanges()).toMatchObject({
-      changes: [{ persons: 3, recipients: [{ port: "customer.billing", persons: 3 }] }],
+      changes: [
+        {
+          persons: 3,
+          recipients: [{ port: "customer.billing", implementation: "post", persons: 3 }],
+        },
+      ],
     });
     expect(await forgetting(() => app.acceptPersonalDataChanges())).toEqual({
       persons: 3,

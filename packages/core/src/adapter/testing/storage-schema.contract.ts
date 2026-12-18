@@ -83,8 +83,8 @@ const FORGET_LEDGER_LATEST = 19;
 
 // PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 21,
-  postgresql: 22,
+  sqlite: 22,
+  postgresql: 23,
 };
 
 // The storage migration that adds the counts of forgotten persons by recipient.
@@ -96,6 +96,11 @@ const FORGOTTEN_COUNTS: Readonly<Record<StorageSchemaContractArgs["dialect"], nu
 const KEPT_IMPLEMENTATIONS: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
   sqlite: 21,
   postgresql: 22,
+};
+// The one that makes the recipients declared again, each by its implementation.
+const DECLARED_IMPLEMENTATIONS: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
+  sqlite: 22,
+  postgresql: 23,
 };
 // The one that catalogues the event types.
 const CATALOGUED: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
@@ -238,7 +243,7 @@ const keptWithoutImplementation = async (
 
 const recipientTableOf = (
   { prefix }: StorageSchemaTarget,
-  table: "disclosures" | "forgottenRecipients",
+  table: "disclosures" | "forgottenRecipients" | "recipients",
 ): string => `"${storageTableNameFor({ prefix, table })}"`;
 
 // The columns of the disclosures and the counts in their order, which `shapeOf` leaves out.
@@ -944,7 +949,14 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
               { ground: "accuracy-contested", categories: ["nested"] },
               { categories: null },
             ],
-            recipients: [{ port: "crm", categories: ["told"], retained: ["kept"] }],
+            recipients: [
+              {
+                port: "crm",
+                implementation: "mailchimp",
+                categories: ["told"],
+                retained: ["kept"],
+              },
+            ],
           }),
           runtime("c-2", "PersonalDataForgotten", { retained: ["retained"], expired: ["expired"] }),
           runtime("c-4", "ProcessingRestrictionLiftAnnounced", {
@@ -1005,7 +1017,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           "2026-01-01T00:00:00.000Z",
         );
         await storage.recipients.declare(
-          [{ port: "mailer", categories: ["declared"] }],
+          [{ port: "mailer", implementation: "mailchimp", categories: ["declared"] }],
           0,
           "2026-01-01T00:00:00.000Z",
         );
@@ -1076,7 +1088,13 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
                   { ground: "accuracy-contested", categories: null, since: forgottenAt },
                 ],
                 recipients: [
-                  { port: "crm", categories: ["told"], retained: ["kept"], presumed: false },
+                  {
+                    port: "crm",
+                    implementation: "mailchimp",
+                    categories: ["told"],
+                    retained: ["kept"],
+                    presumed: false,
+                  },
                 ],
               },
             },
@@ -1252,6 +1270,38 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         });
       });
     }
+
+    it("makes the recipients declared again, empty, at the version that declares the implementation, of a database that declared ports alone", async () => {
+      const target = await create();
+      await opened(target.adapter, (storage) => storage.checkpointStore.set("projection:x", 3));
+      const shape = await shapeOf(target, dialect);
+      const recipients = recipientTableOf(target, "recipients");
+      await target.execute(`DROP TABLE ${recipients}`);
+      await target.execute(
+        `CREATE TABLE ${recipients} ("port" TEXT NOT NULL PRIMARY KEY, "categories" TEXT NOT NULL, "presumed_through" BIGINT NOT NULL, "caught_up_through" BIGINT NOT NULL, "declared_at" TEXT NOT NULL)`,
+      );
+      await target.execute(
+        `INSERT INTO ${recipients} VALUES ('customer.mailer', '["contact"]', 4, 4, '2026-01-01T00:00:00.000Z')`,
+      );
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= ${DECLARED_IMPLEMENTATIONS[dialect]}`,
+      );
+      const declared = [
+        { port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] },
+      ];
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.checkpointStore.get("projection:x")).toBe(3);
+        expect(await storage.recipients.declared()).toEqual([]);
+        await storage.recipients.declare(declared, 7, "2026-01-02T00:00:00.000Z");
+      });
+      expect(await shapeOf(target, dialect)).toEqual(shape);
+      // A later start leaves what was declared since.
+      await opened(target.adapter, async (storage) => {
+        expect(await storage.recipients.declared()).toMatchObject([
+          { ...declared[0], presumedThrough: 7 },
+        ]);
+      });
+    });
 
     it("fails the read of a disclosure or count whose transfer it cannot read, never reading it as none", async () => {
       const target = await create();

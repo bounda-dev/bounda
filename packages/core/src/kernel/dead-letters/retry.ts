@@ -115,7 +115,7 @@ const retryNotice = (
   eventOf(letter).then((event) =>
     settled(letter, (unit) =>
       notices.run({
-        port: letter.handler,
+        recipient: letter.handler,
         event,
         attempt: letter.attempts + 1,
         retryId,

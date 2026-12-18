@@ -12,6 +12,7 @@ import { silentLogger } from "../../contracts/logger.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import type { TenantForgottenPayload } from "../../modules/bounda-events.ts";
+import type { CurrentAddressFunction } from "../recipients/build.ts";
 import { startedBy } from "../shared/causation.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import {
@@ -83,12 +84,12 @@ const settle = async (
     },
     left: null,
     mayBeCopy: true,
-    ports: [{ port: "customer.crm", categories: ["contact"] }],
+    ports: [{ port: "customer.crm", implementation: "mailchimp", categories: ["contact"] }],
     ids: createSequentialIdGenerator(),
     clock: createFixedClock(new Date(AT)),
     logger: silentLogger,
     concurrencyRetries: 3,
-    portOf: (port: string) => port,
+    addressOf: (address) => address,
     context: startedBy("c", undefined),
   });
   const [event] = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
@@ -100,13 +101,17 @@ describe("addressedTenant", () => {
     const storage = await memory().createStorage();
     await storage.recipients.declare(
       [
-        { port: "customer.mailer", categories: ["contact"] },
-        { port: "customer.newsletter", categories: ["invoices"] },
+        { port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] },
+        { port: "customer.newsletter", implementation: "mailchimp", categories: ["invoices"] },
       ],
       3,
       AT,
     );
-    await storage.recipients.declare([{ port: "customer.crm", categories: ["contact"] }], 0, AT);
+    await storage.recipients.declare(
+      [{ port: "customer.crm", implementation: "mailchimp", categories: ["contact"] }],
+      0,
+      AT,
+    );
     await storage.recipients.disclose(
       [
         {
@@ -122,17 +127,32 @@ describe("addressedTenant", () => {
       ],
       AT,
     );
-    const portOf = (port: string): string =>
-      port === "customer.newsletter" ? "customer.mailer" : port;
+    const addressOf: CurrentAddressFunction = (address) =>
+      address.port === "customer.newsletter" ? { ...address, port: "customer.mailer" } : address;
     const told = await addressedTenant(
       storage,
-      [{ port: "customer.mailer", categories: ["profile"] }],
-      portOf,
+      [{ port: "customer.mailer", implementation: "mailchimp", categories: ["profile"] }],
+      addressOf,
     );
     expect(told).toEqual([
-      { port: "customer.crm", categories: ["history"], retained: [], presumed: false },
+      {
+        port: "customer.crm",
+        implementation: "brevo",
+        categories: ["history"],
+        retained: [],
+        presumed: false,
+      },
+      // Declared with every category a copy of the database may have lost the disclosures of.
+      {
+        port: "customer.crm",
+        implementation: "mailchimp",
+        categories: ["contact"],
+        retained: [],
+        presumed: true,
+      },
       {
         port: "customer.mailer",
+        implementation: "mailchimp",
         categories: ["contact", "invoices", "profile"],
         retained: [],
         presumed: true,
@@ -159,10 +179,21 @@ describe("settling a tenant's forgetting with a forget ledger", () => {
     ]);
     // Told as received, not presumed: the ledger said who received what.
     expect(recipients).toEqual([
-      { port: "customer.mailer", categories: ["contact"], retained: [], presumed: false },
+      {
+        port: "customer.mailer",
+        implementation: "mailchimp",
+        categories: ["contact"],
+        retained: [],
+        presumed: false,
+      },
     ]);
     expect(
-      await storage.recipients.personsOf({ port: "customer.mailer", after: null, limit: 10 }),
+      await storage.recipients.personsOf({
+        port: "customer.mailer",
+        implementation: "mailchimp",
+        after: null,
+        limit: 10,
+      }),
     ).toEqual(["c-1"]);
   });
 
@@ -218,12 +249,12 @@ describe("settling a tenant's forgetting with forget ledger stores left behind",
       ledger: null,
       left,
       mayBeCopy: false,
-      ports: [{ port: "customer.crm", categories: ["contact"] }],
+      ports: [{ port: "customer.crm", implementation: "mailchimp", categories: ["contact"] }],
       ids: createSequentialIdGenerator(),
       clock: createFixedClock(new Date(AT)),
       logger,
       concurrencyRetries: 3,
-      portOf: (port: string) => port,
+      addressOf: (address) => address,
       context: startedBy("c", undefined),
     });
     const [event] = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
@@ -246,7 +277,13 @@ describe("settling a tenant's forgetting with forget ledger stores left behind",
       unreached: [],
     }));
     expect(recipients).toEqual([
-      { port: "customer.mailer", categories: ["contact"], retained: [], presumed: false },
+      {
+        port: "customer.mailer",
+        implementation: "mailchimp",
+        categories: ["contact"],
+        retained: [],
+        presumed: false,
+      },
     ]);
   });
 
@@ -261,7 +298,13 @@ describe("settling a tenant's forgetting with forget ledger stores left behind",
       logger,
     );
     expect(recipients).toEqual([
-      { port: "customer.crm", categories: ["contact"], retained: [], presumed: true },
+      {
+        port: "customer.crm",
+        implementation: "mailchimp",
+        categories: ["contact"],
+        retained: [],
+        presumed: true,
+      },
     ]);
     expect(entries.map(({ level, message, fields }) => [level, message, fields?.tenant])).toEqual([
       [
@@ -344,7 +387,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
       left: null,
       mayBeCopy: false,
       ports: [],
-      portOf: (port: string) => port,
+      addressOf: (address) => address,
       ids: createSequentialIdGenerator(),
       clock: createFixedClock(new Date(AT)),
       logger: silentLogger,
@@ -393,7 +436,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
       clock: createFixedClock(new Date(AT)),
       logger,
       concurrencyRetries: 3,
-      portOf: (port: string) => port,
+      addressOf: (address) => address,
       context: startedBy("c", undefined),
     });
     expect(entries.map(({ level, message, fields }) => [level, message, fields?.tenant])).toEqual([

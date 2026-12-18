@@ -104,7 +104,14 @@ describe("appendSystemEvent", () => {
         payload: {
           categories: ["marketing"],
           restrictions: [{ ground: "accuracy-contested", categories: ["profile", "marketing"] }],
-          recipients: [{ port: "crm", categories: ["contact"], retained: ["invoices"] }],
+          recipients: [
+            {
+              port: "crm",
+              implementation: "mailchimp",
+              categories: ["contact"],
+              retained: ["invoices"],
+            },
+          ],
         },
         context,
         person: "c-1",

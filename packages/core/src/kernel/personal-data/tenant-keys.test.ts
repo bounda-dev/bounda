@@ -409,8 +409,8 @@ describe("openTenantKeys", () => {
       at = "2026-01-02T00:00:00.000Z",
     ) => ({
       id,
-      renames: [{ from: "customer.mailer", to: "customer.newsletter" }],
-      ports: [{ port: "customer.crm", categories }],
+      renames: [{ from: { port: "customer.mailer" }, to: { port: "customer.newsletter" } }],
+      ports: [{ port: "customer.crm", implementation: "mailchimp", categories }],
       position: 3,
       at,
     });

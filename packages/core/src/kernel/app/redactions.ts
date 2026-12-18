@@ -28,7 +28,7 @@ import {
 } from "../read-model/rebuild.ts";
 import type { Serving } from "../read-model/serving.ts";
 import { recordSettled, type SettledScrubs } from "../read-model/settled-scrubs.ts";
-import { currentPort, type RecipientsRuntime } from "../recipients/build.ts";
+import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import type { RedactionScrubs } from "../scheduler/worker.ts";
 import { LEASE_MS } from "../shared/lease.ts";
 import type { LedgerInForce } from "./forget-ledgers.ts";
@@ -101,7 +101,7 @@ export const createRedactions: CreateRedactionsFunction = ({
     clock,
     logger,
     concurrencyRetries,
-    portOf: currentPort(recipients),
+    addressOf: currentAddress(recipients),
     ledgered: forgetLedger !== null,
     rewrites: async (checkpoints) => !othersRunningOf(await checkpoints.list()),
     onRedacted,

@@ -21,6 +21,7 @@ import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { personalDataInventory } from "../personal-data/inventory.ts";
 import { DEFAULT_TENANT } from "../personal-data/tenant-keys.ts";
+import { readPart } from "../test-support.ts";
 
 const START = new Date("2026-03-01T00:00:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -229,12 +230,17 @@ describe("the recipient of the implementation chosen", () => {
     expect(started.disclosed()).toEqual([]);
     expect(await app.recipientsOf("c-1")).toEqual([]);
     expect((await app.exportPersonalData("c-1")).recipients).toEqual([]);
-    expect((await app.status()).recipients).toEqual([
-      expect.objectContaining({
-        port: "customer.mailer",
-        declared: { recipient: null, categories: ["contact"] },
-        persons: 0,
-      }),
+    expect(
+      readPart((await app.status()).recipients).map(({ implementation, declared, persons }) => [
+        implementation,
+        declared?.chosen,
+        declared?.recipient?.name ?? null,
+        persons,
+      ]),
+    ).toEqual([
+      ["brevo", false, "Brevo", 0],
+      ["mailchimp", false, "Mailchimp", 0],
+      ["memory", true, null, 0],
     ]);
     await app.stop();
   });

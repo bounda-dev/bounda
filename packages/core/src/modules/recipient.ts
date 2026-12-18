@@ -539,6 +539,11 @@ interface RecipientIdentity {
    */
   readonly name: string;
   readonly kind: RecipientKind;
+  /**
+   * The file names the implementation had before a rename, `"mailchimp"`: what was disclosed
+   * through them was disclosed through this one, whose recipient is told of it.
+   */
+  readonly formerly?: readonly string[];
 }
 
 /**
@@ -590,13 +595,15 @@ export type RecipientDeclaration = RecipientIdentity &
 
 /**
  * A recipient one of the runtime's events names, to be told of it: the port, by
- * `"<aggregate or read model>.<port>"`, and, of the categories it was disclosed, those the change
- * touches. `retained` are those a forgetting kept under an erasure exemption instead, restricted;
- * `presumed` is `true` when the disclosure is not recorded but cannot be ruled out, as for a
- * recipient declared after the person's data already existed.
+ * `"<aggregate or read model>.<port>"`, the implementation its data went through, by its file name,
+ * and, of the categories it was disclosed, those the change touches. `retained` are those a
+ * forgetting kept under an erasure exemption instead, restricted; `presumed` is `true` when the
+ * disclosure is not recorded but cannot be ruled out, as for a recipient declared after the
+ * person's data already existed.
  */
 export interface NotifiedRecipient {
   readonly port: string;
+  readonly implementation: string;
   readonly categories: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
   readonly retained: readonly (PersonalCategoryName | RetiredPersonalCategoryName)[];
   readonly presumed: boolean;

@@ -128,7 +128,7 @@ const applied = (storage: Storage, targets: readonly RedactedEvent[]) =>
       context: { correlationId: "c", causationId: "c", depth: 0 } as never,
       strict: false,
       kept: true,
-      portOf: (port) => port,
+      addressOf: (address) => address,
       rewrites: async () => true,
     }),
   );

@@ -62,9 +62,17 @@ const recipient = (
       onPersonalDataRedacted: handler,
       onTenantForgotten: handler,
     },
-    implementation: () => `${name} port`,
+    implementations: new Map([["mailchimp", null]]),
+    formerImplementations: new Map(),
+    implementation: async () => `${name} port`,
   } as unknown as RecipientRuntime;
 };
+
+const presuming = ({ port, categories }: RecipientRuntime) => ({
+  port,
+  implementation: "mailchimp",
+  categories,
+});
 
 const MAILER = recipient("customer.mailer", ["contact", "profile"], ["customer.newsletter"]);
 const CRM = recipient("customer.crm", ["invoices"]);
@@ -77,6 +85,7 @@ const runtime: RecipientsRuntime = {
 
 const notice = (port: string, overrides: Partial<NotifiedRecipient> = {}): NotifiedRecipient => ({
   port,
+  implementation: "mailchimp",
   categories: ["contact"],
   retained: [],
   presumed: false,
@@ -165,7 +174,7 @@ describe("presumedNotice", () => {
   it("tells a recipient declared late of what the event touches that it declares, kept categories alone included", async () => {
     expect(
       presumedNotice(
-        MAILER,
+        presuming(MAILER),
         await append("PersonalDataForgotten", {
           categories: ["profile", "invoices"],
           expired: ["contact"],
@@ -174,24 +183,36 @@ describe("presumedNotice", () => {
       ),
     ).toEqual({
       port: "customer.mailer",
+      implementation: "mailchimp",
       categories: ["contact", "profile"],
       retained: [],
       presumed: true,
     });
     expect(
       presumedNotice(
-        CRM,
+        presuming(CRM),
         await append("PersonalDataForgotten", {
           categories: [],
           expired: [],
           retained: ["invoices"],
         }),
       ),
-    ).toEqual({ port: "customer.crm", categories: [], retained: ["invoices"], presumed: true });
+    ).toEqual({
+      port: "customer.crm",
+      implementation: "mailchimp",
+      categories: [],
+      retained: ["invoices"],
+      presumed: true,
+    });
     expect(
-      presumedNotice(CRM, await append("ProcessingRestricted", { categories: ["contact"] })),
+      presumedNotice(
+        presuming(CRM),
+        await append("ProcessingRestricted", { categories: ["contact"] }),
+      ),
     ).toBeUndefined();
-    expect(presumedNotice(CRM, await append("Note", { categories: null }))).toBeUndefined();
+    expect(
+      presumedNotice(presuming(CRM), await append("Note", { categories: null })),
+    ).toBeUndefined();
   });
 });
 
@@ -202,7 +223,7 @@ describe("createRecipientNotices", () => {
       recipients: [notice("customer.mailer", { retained: ["invoices"], presumed: true })],
     });
     await notices().run({
-      port: "customer.mailer",
+      recipient: "customer.mailer.mailchimp",
       event,
       attempt: 1,
       actor: "ops-1",
@@ -218,7 +239,7 @@ describe("createRecipientNotices", () => {
           presumed: true,
           idempotencyKey: deriveIdempotencyKey({
             kind: "recipient",
-            handler: "customer.mailer",
+            handler: "customer.mailer.mailchimp",
             subject: event.id,
             retryId: undefined,
           }),
@@ -231,7 +252,7 @@ describe("createRecipientNotices", () => {
       {
         operation: "recipientNotice",
         detail: {
-          recipient: "customer.mailer",
+          recipient: "customer.mailer.mailchimp",
           event: "PersonalDataForgotten",
           eventId: event.id,
           categories: ["contact", "invoices"],
@@ -251,7 +272,7 @@ describe("createRecipientNotices", () => {
       recipients: [notice("customer.mailer")],
     });
     await notices().run({
-      port: "customer.mailer",
+      recipient: "customer.mailer.mailchimp",
       event,
       attempt: 2,
       retryId: "r-1",
@@ -261,7 +282,7 @@ describe("createRecipientNotices", () => {
     expect(told[0]?.args.idempotencyKey).toBe(
       deriveIdempotencyKey({
         kind: "recipient",
-        handler: "customer.mailer",
+        handler: "customer.mailer.mailchimp",
         subject: event.id,
         retryId: "r-1",
       }),
@@ -275,15 +296,25 @@ describe("createRecipientNotices", () => {
       recipients: [notice("customer.newsletter", { categories: ["contact"] })],
     });
     await notices().run({
-      port: "customer.mailer",
+      recipient: "customer.mailer.mailchimp",
       event,
       attempt: 1,
       told: notice("customer.mailer", { categories: ["profile"], presumed: true }),
       within: unit(),
     });
-    await notices().run({ port: "customer.newsletter", event, attempt: 1, within: unit() });
-    await notices().run({ port: "customer.mailer", event, attempt: 1, within: unit() });
-    await notices().run({ port: "customer.crm", event, attempt: 1, within: unit() });
+    await notices().run({
+      recipient: "customer.newsletter.mailchimp",
+      event,
+      attempt: 1,
+      within: unit(),
+    });
+    await notices().run({
+      recipient: "customer.mailer.mailchimp",
+      event,
+      attempt: 1,
+      within: unit(),
+    });
+    await notices().run({ recipient: "customer.crm.mailchimp", event, attempt: 1, within: unit() });
     expect(told.map(({ args }) => [args.categories, args.presumed])).toEqual([
       [["profile"], true],
       [["contact"], false],
@@ -342,7 +373,7 @@ describe("createRecipientNotices", () => {
       config,
       clock,
       recordAccess,
-    }).run({ port: "customer.mailer", event, attempt: 1, within: unit() });
+    }).run({ recipient: "customer.mailer.mailchimp", event, attempt: 1, within: unit() });
     const handed = told[0]?.args.event as StoredEvent;
     const { current: _current, ...older } = redacted[2] ?? {};
     expect((handed.payload as { events: unknown }).events).toEqual([
@@ -355,21 +386,25 @@ describe("createRecipientNotices", () => {
 
   it("tells a port presumed, for an event that names it not, what its stored declaration names, or its successor's once the two joined, else what the code declares", async () => {
     const event = await append("PersonalDataRedacted", { categories: ["invoices", "profile"] });
-    const run = (port: string) => notices().run({ port, event, attempt: 1, within: unit() });
+    const run = (port: string) =>
+      notices().run({ recipient: `${port}.mailchimp`, event, attempt: 1, within: unit() });
     await run("customer.mailer");
     await storage.recipients.declare(
       [
-        { port: "customer.newsletter", categories: ["invoices"] },
-        { port: "customer.mailer", categories: ["contact"] },
+        { port: "customer.newsletter", implementation: "mailchimp", categories: ["invoices"] },
+        { port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] },
         // Read before the mailer: a letter is told what its own port's declaration names.
-        { port: "customer.crm", categories: ["profile"] },
+        { port: "customer.crm", implementation: "mailchimp", categories: ["profile"] },
       ],
       0,
       "t",
     );
     await run("customer.newsletter");
     await run("customer.mailer");
-    await storage.recipients.rename("customer.newsletter", "customer.mailer");
+    await storage.recipients.rename({
+      from: { port: "customer.newsletter" },
+      to: { port: "customer.mailer" },
+    });
     await run("customer.newsletter");
     // The mailer's own declaration names neither category the redaction touches.
     expect(told.map(({ args }) => [args.categories, args.presumed])).toEqual([
@@ -381,27 +416,104 @@ describe("createRecipientNotices", () => {
 
   it("does nothing for an event no recipient is told of, and refuses a port the app no longer declares", async () => {
     const note = await append("Note", { recipients: [notice("customer.mailer")] });
-    await notices().run({ port: "customer.mailer", event: note, attempt: 1, within: unit() });
+    await notices().run({
+      recipient: "customer.mailer.mailchimp",
+      event: note,
+      attempt: 1,
+      within: unit(),
+    });
     expect(told).toEqual([]);
     const event = await append("ProcessingRestricted", { recipients: [notice("order.sms")] });
     await expect(
-      notices().run({ port: "order.sms", event, attempt: 1, within: unit() }),
+      notices().run({ recipient: "order.sms.mailchimp", event, attempt: 1, within: unit() }),
     ).rejects.toEqual(
       new ConfigurationError(
-        `Port order.sms is not declared any more, so its recipient cannot be told of ProcessingRestricted ${event.id}: declare it again, or name it in sendsPersonalData.formerly of the port that took over, and retry this letter, or tell the recipient by hand and discard it`,
+        `Port order.sms is not declared any more, so the recipient of its implementation "mailchimp" cannot be told of ProcessingRestricted ${event.id}: declare it again, or name it in sendsPersonalData.formerly of the port that took over, and retry this letter, or tell the recipient by hand and discard it`,
       ),
     );
     const presumed = await append("ProcessingRestricted", {});
     await expect(
-      notices().run({ port: "order.sms", event: presumed, attempt: 1, within: unit() }),
+      notices().run({
+        recipient: "order.sms.mailchimp",
+        event: presumed,
+        attempt: 1,
+        within: unit(),
+      }),
     ).resolves.toBeUndefined();
+  });
+
+  it("hands the handler the implementation that sent the data, by the name it has now, and refuses one the app has no more", async () => {
+    const built: string[] = [];
+    const mailer: RecipientRuntime = {
+      ...MAILER,
+      implementations: new Map([
+        ["brevo", null],
+        ["mailchimp-us", null],
+      ]),
+      formerImplementations: new Map([["mailchimp", "mailchimp-us"]]),
+      implementation: async (name) => {
+        built.push(name);
+        return `${name} port`;
+      },
+    };
+    const recipients: RecipientsRuntime = {
+      ...runtime,
+      byPort: { ...runtime.byPort, "customer.mailer": mailer, "customer.newsletter": mailer },
+    };
+    const event = await append("ProcessingRestricted", {
+      recipients: [
+        notice("customer.newsletter"),
+        notice("customer.mailer", { implementation: "brevo" }),
+        notice("customer.mailer", { implementation: "sendgrid" }),
+      ],
+    });
+    const run = (recipient: string) =>
+      createRecipientNotices({
+        tracer,
+        recipients,
+        aggregates: { byName: {}, commandLineage: new Map() },
+        storage,
+        config,
+        clock,
+        recordAccess,
+      }).run({ recipient, event, attempt: 1, within: unit() });
+    await run("customer.newsletter.mailchimp");
+    await run("customer.mailer.brevo");
+    expect(built).toEqual(["mailchimp-us", "brevo"]);
+    expect(told.map(({ args }) => args.mailer)).toEqual(["mailchimp-us port", "brevo port"]);
+    expect(accesses.map(({ detail }) => (detail as { recipient: string }).recipient)).toEqual([
+      "customer.mailer.mailchimp-us",
+      "customer.mailer.brevo",
+    ]);
+    await expect(run("customer.mailer.sendgrid")).rejects.toEqual(
+      new ConfigurationError(
+        `Port customer.mailer has no implementation "sendgrid" any more, which sent its recipient what ProcessingRestricted ${event.id} touches: add it again, or name it in recipient.formerly of the implementation it was renamed to, and retry this letter, or tell the recipient by hand and discard it`,
+      ),
+    );
+    expect(built).toHaveLength(2);
+  });
+
+  it("skips a notice only a forgetting told through the same implementation supersedes", async () => {
+    const recipients = [notice("customer.mailer")];
+    const restricted = await append("ProcessingRestricted", { recipients });
+    await append("PersonalDataForgotten", {
+      whole: true,
+      recipients: [notice("customer.mailer", { implementation: "brevo" })],
+    });
+    await notices().run({
+      recipient: "customer.mailer.mailchimp",
+      event: restricted,
+      attempt: 1,
+      within: unit(),
+    });
+    expect(told).toHaveLength(1);
   });
 
   it("records a notice whose handler failed as failed, and throws its error", async () => {
     failing.add("customer.mailer");
     const event = await append("ProcessingRestricted", { recipients: [notice("customer.mailer")] });
     await expect(
-      notices().run({ port: "customer.mailer", event, attempt: 1, within: unit() }),
+      notices().run({ recipient: "customer.mailer.mailchimp", event, attempt: 1, within: unit() }),
     ).rejects.toThrow("customer.mailer is down");
     expect(accesses.map(({ outcome }) => outcome)).toEqual(["failed"]);
     // What it rejected with goes to the record, which names it without quoting it.
@@ -418,15 +530,25 @@ describe("createRecipientNotices", () => {
     await append("PersonalDataForgotten", { whole: false, recipients });
     await append("PersonalDataForgotten", { whole: true, recipients: [notice("customer.crm")] });
     await append("ProcessingRestricted", { recipients: [notice("customer.newsletter")] });
-    await notices().run({ port: "customer.mailer", event: restricted, attempt: 1, within: unit() });
+    await notices().run({
+      recipient: "customer.mailer.mailchimp",
+      event: restricted,
+      attempt: 1,
+      within: unit(),
+    });
     expect(told).toHaveLength(1);
     await append("PersonalDataForgotten", {
       whole: true,
       recipients: [notice("customer.newsletter")],
     });
-    await notices().run({ port: "customer.mailer", event: lifted, attempt: 1, within: unit() });
     await notices().run({
-      port: "customer.mailer",
+      recipient: "customer.mailer.mailchimp",
+      event: lifted,
+      attempt: 1,
+      within: unit(),
+    });
+    await notices().run({
+      recipient: "customer.mailer.mailchimp",
       event: forgottenFirst,
       attempt: 1,
       within: unit(),
@@ -448,13 +570,23 @@ describe("createRecipientNotices, superseded", () => {
     const recipients = [notice("customer.mailer")];
     const restricted = await append("ProcessingRestricted", { recipients });
     await append("ProcessingRestricted", { whole: true, recipients });
-    await notices().run({ port: "customer.mailer", event: restricted, attempt: 1, within: unit() });
+    await notices().run({
+      recipient: "customer.mailer.mailchimp",
+      event: restricted,
+      attempt: 1,
+      within: unit(),
+    });
     expect(told).toHaveLength(1);
     await append("PersonalDataForgotten", {
       whole: true,
       recipients: [notice("customer.crm"), notice("customer.mailer")],
     });
-    await notices().run({ port: "customer.mailer", event: restricted, attempt: 1, within: unit() });
+    await notices().run({
+      recipient: "customer.mailer.mailchimp",
+      event: restricted,
+      attempt: 1,
+      within: unit(),
+    });
     expect(told).toHaveLength(1);
     expect(accesses.at(-1)).toMatchObject({ outcome: "ok", detail: { superseded: true } });
   });
@@ -466,7 +598,7 @@ describe("createRecipientNotices, superseded", () => {
         recipients: [notice("customer.mailer")],
       });
       await notices().run({
-        port: "customer.mailer",
+        recipient: "customer.mailer.mailchimp",
         event,
         attempt: 3,
         actor: "ops-1",
@@ -474,9 +606,9 @@ describe("createRecipientNotices, superseded", () => {
       });
       expect(telemetry.spans).toContainEqual(
         expect.objectContaining({
-          name: "bounda.recipient customer.mailer",
+          name: "bounda.recipient customer.mailer.mailchimp",
           attributes: expect.objectContaining({
-            "bounda.recipient": "customer.mailer",
+            "bounda.recipient": "customer.mailer.mailchimp",
             "bounda.event.id": event.id,
             "bounda.event.type": "ProcessingRestricted",
             "bounda.correlation_id": testMetadata.correlationId,
@@ -517,11 +649,11 @@ describe("createRecipientNotices, superseded", () => {
       config,
       clock,
       recordAccess,
-    }).run({ port: "customer.mailer", event, attempt: 1, within: unit() });
+    }).run({ recipient: "customer.mailer.mailchimp", event, attempt: 1, within: unit() });
     await reached;
     clock.advance(config.forAggregate("customer").policies.timeoutMs);
     await expect(running).rejects.toThrow(
-      `recipient customer.mailer did not finish within ${config.forAggregate("customer").policies.timeoutMs}ms`,
+      `recipient customer.mailer.mailchimp did not finish within ${config.forAggregate("customer").policies.timeoutMs}ms`,
     );
   });
 });
@@ -541,11 +673,14 @@ describe("createRecipientDelivery", () => {
   it("tells a recipient once, through a claim of its own", async () => {
     const event = await append("ProcessingRestricted", { recipients: [notice("customer.mailer")] });
     const delivery = deliveryOf();
-    expect(await delivery.deliver("customer.mailer", event)).toBe("done");
-    expect(await delivery.deliver("customer.mailer", event)).toBe("done");
+    expect(await delivery.deliver("customer.mailer.mailchimp", event)).toBe("done");
+    expect(await delivery.deliver("customer.mailer.mailchimp", event)).toBe("done");
     expect(told).toHaveLength(1);
     expect(
-      await storage.inboxLedger.get({ handler: "recipient:customer.mailer", eventId: event.id }),
+      await storage.inboxLedger.get({
+        handler: "recipient:customer.mailer.mailchimp",
+        eventId: event.id,
+      }),
     ).toMatchObject({
       status: "succeeded",
     });
@@ -591,11 +726,11 @@ describe("createRecipientDelivery", () => {
         pendingRetries: ignoredRetries,
         logger: createRecordingLogger().logger,
       });
-    void deliveryOn().deliver("customer.mailer", event);
+    void deliveryOn().deliver("customer.mailer.mailchimp", event);
     await reached;
     const { timeoutMs } = config.forAggregate("customer").policies;
     clock.advance(timeoutMs * 2 - 1);
-    expect(await deliveryOn().deliver("customer.mailer", event)).toBe("hold");
+    expect(await deliveryOn().deliver("customer.mailer.mailchimp", event)).toBe("hold");
   });
 
   it("files a dead letter of a recipient once its attempts run out, and says so", async () => {
@@ -603,16 +738,18 @@ describe("createRecipientDelivery", () => {
     failing.add("customer.mailer");
     const recording = createRecordingLogger("omit");
     const event = await append("ProcessingRestricted", { recipients: [notice("customer.mailer")] });
-    expect(await deliveryOf(recording.logger).deliver("customer.mailer", event)).toBe("done");
+    expect(await deliveryOf(recording.logger).deliver("customer.mailer.mailchimp", event)).toBe(
+      "done",
+    );
     const id = deriveDeadLetterId({
       kind: "recipient",
-      handler: "customer.mailer",
+      handler: "customer.mailer.mailchimp",
       subject: event.id,
     });
     expect(await storage.deadLetterStore.get(id)).toMatchObject({
       id,
       kind: "recipient",
-      handler: "customer.mailer",
+      handler: "customer.mailer.mailchimp",
       eventId: event.id,
       eventType: "ProcessingRestricted",
       aggregateType: "bounda",
@@ -630,7 +767,7 @@ describe("createRecipientDelivery", () => {
       value: 1,
       attributes: {
         "bounda.handler.kind": "recipient",
-        "bounda.handler": "customer.mailer",
+        "bounda.handler": "customer.mailer.mailchimp",
         "bounda.outcome": "retriable_exhausted",
       },
     });
@@ -639,7 +776,7 @@ describe("createRecipientDelivery", () => {
       level: "warn",
       message: "recipient notice dead-lettered",
       fields: expect.objectContaining({
-        recipient: "customer.mailer",
+        recipient: "customer.mailer.mailchimp",
         eventId: event.id,
         letterId: id,
         errorType: "retriable_exhausted",
@@ -650,10 +787,14 @@ describe("createRecipientDelivery", () => {
 
   it("files at once, terminal, what is to be told to a port the app no longer declares, by its owner's settings", async () => {
     const event = await append("ProcessingRestricted", { recipients: [notice("order.sms")] });
-    await deliveryOf().deliver("order.sms", event);
+    await deliveryOf().deliver("order.sms.mailchimp", event);
     expect(
       await storage.deadLetterStore.get(
-        deriveDeadLetterId({ kind: "recipient", handler: "order.sms", subject: event.id }),
+        deriveDeadLetterId({
+          kind: "recipient",
+          handler: "order.sms.mailchimp",
+          subject: event.id,
+        }),
       ),
     ).toMatchObject({ errorType: "terminal", errorName: "ConfigurationError" });
   });
@@ -673,7 +814,7 @@ describe("createRecipientDelivery", () => {
       pendingRetries: ignoredRetries,
       logger: createRecordingLogger().logger,
     });
-    expect(await owned.deliver("customer.mailer", event)).toBe("done");
+    expect(await owned.deliver("customer.mailer.mailchimp", event)).toBe("done");
     expect(await storage.deadLetterStore.count({ kind: "recipient" })).toBe(1);
   });
 
@@ -690,12 +831,12 @@ describe("createRecipientDelivery", () => {
       pendingRetries: ignoredRetries,
       logger: recording.logger,
     });
-    expect(await retrying.deliver("customer.mailer", event)).toBe("hold");
+    expect(await retrying.deliver("customer.mailer.mailchimp", event)).toBe("hold");
     expect(recording.entries).toContainEqual({
       level: "warn",
       message: "recipient notice failed; will retry",
       fields: expect.objectContaining({
-        recipient: "customer.mailer",
+        recipient: "customer.mailer.mailchimp",
         eventId: event.id,
         attempts: 1,
       }),
@@ -707,9 +848,9 @@ describe("createRecipientSubscriber", () => {
   const recordingDelivery = (holding: ReadonlySet<string> = new Set()) => {
     const delivered: [string, string][] = [];
     const delivery: RecipientDelivery = {
-      deliver: async (port, event) => {
-        delivered.push([port, event.id]);
-        return holding.has(port) ? "hold" : "done";
+      deliver: async (recipient, event) => {
+        delivered.push([recipient, event.id]);
+        return holding.has(recipient) ? "hold" : "done";
       },
     };
     return { delivered, delivery };
@@ -723,14 +864,14 @@ describe("createRecipientSubscriber", () => {
     const two = await append("ProcessingRestricted", {
       recipients: [notice("customer.mailer"), notice("customer.crm")],
     });
-    const { delivered, delivery } = recordingDelivery(new Set(["customer.newsletter"]));
+    const { delivered, delivery } = recordingDelivery(new Set(["customer.newsletter.mailchimp"]));
     const subscriber = createRecipientSubscriber({ recipients: runtime, delivery, storage });
     expect(subscriber).toMatchObject({ name: "recipients", kind: "policy" });
     expect(await subscriber.process([one, other, two], span)).toBe(0);
     expect(delivered).toEqual([
-      ["customer.newsletter", one.id],
-      ["customer.crm", one.id],
-      ["customer.crm", two.id],
+      ["customer.newsletter.mailchimp", one.id],
+      ["customer.crm.mailchimp", one.id],
+      ["customer.crm.mailchimp", two.id],
     ]);
     const all = recordingDelivery();
     expect(
@@ -747,12 +888,16 @@ describe("createRecipientSubscriber", () => {
       recipients: [notice("customer.crm"), notice("customer.mailer")],
     });
     await storage.recipients.declare(
-      [{ port: "customer.mailer", categories: ["contact"] }],
+      [{ port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] }],
       9,
       "t",
     );
-    await storage.recipients.declare([{ port: "customer.crm", categories: ["invoices"] }], 2, "t");
-    await storage.recipients.caughtUp("customer.crm", 2);
+    await storage.recipients.declare(
+      [{ port: "customer.crm", implementation: "mailchimp", categories: ["invoices"] }],
+      2,
+      "t",
+    );
+    await storage.recipients.caughtUp({ port: "customer.crm", implementation: "mailchimp" }, 2);
     const { delivered, delivery } = recordingDelivery();
     expect(
       await createRecipientSubscriber({ recipients: runtime, delivery, storage }).process(
@@ -760,13 +905,14 @@ describe("createRecipientSubscriber", () => {
         span,
       ),
     ).toBe(0);
-    expect(delivered).toEqual([["customer.crm", one.id]]);
+    expect(delivered).toEqual([["customer.crm.mailchimp", one.id]]);
   });
 });
 
 describe("checkCatchUpsNamed", () => {
   const row = (port: string, presumedThrough: number, caughtUpThrough: number) => ({
     port,
+    implementation: "mailchimp",
     categories: ["contact"],
     presumedThrough,
     caughtUpThrough,
@@ -803,8 +949,8 @@ describe("createRecipientCatchUp", () => {
   const recorded = (holdOn?: string) => {
     const delivered: [string, string, boolean][] = [];
     const delivery: RecipientDelivery = {
-      deliver: async (port, event, told) => {
-        delivered.push([port, event.type, told?.presumed ?? false]);
+      deliver: async (recipient, event, told) => {
+        delivered.push([recipient, event.type, told?.presumed ?? false]);
         return event.id === holdOn ? "hold" : "done";
       },
     };
@@ -821,13 +967,23 @@ describe("createRecipientCatchUp", () => {
     await append("PersonalDataRedacted", { categories: ["profile"] });
     await append("PersonalDataRedacted", { categories: ["profile"] });
     await storage.recipients.declare(
-      [{ port: "customer.mailer", categories: ["contact", "profile"] }],
+      [
+        {
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          categories: ["contact", "profile"],
+        },
+      ],
       4,
       "t",
     );
-    await storage.recipients.declare([{ port: "order.gone", categories: ["contact"] }], 4, "t");
     await storage.recipients.declare(
-      [{ port: "customer.newsletter", categories: ["contact"] }],
+      [{ port: "order.gone", implementation: "mailchimp", categories: ["contact"] }],
+      4,
+      "t",
+    );
+    await storage.recipients.declare(
+      [{ port: "customer.newsletter", implementation: "mailchimp", categories: ["contact"] }],
       4,
       "t",
     );
@@ -855,9 +1011,9 @@ describe("createRecipientCatchUp", () => {
     expect(await catchUp.sweep()).toBe(0);
     expect(joins).toBe(1);
     expect(delivered).toEqual([
-      ["customer.mailer", "ProcessingRestricted", true],
-      ["customer.newsletter", "ProcessingRestricted", true],
-      ["customer.mailer", "PersonalDataRedacted", true],
+      ["customer.mailer.mailchimp", "ProcessingRestricted", true],
+      ["customer.newsletter.mailchimp", "ProcessingRestricted", true],
+      ["customer.mailer.mailchimp", "PersonalDataRedacted", true],
     ]);
     expect(await caughtUp("order.gone")).toBe(0);
     expect(
@@ -877,14 +1033,14 @@ describe("createRecipientCatchUp", () => {
     await storage.recipients.declare(
       [
         // Read first, and never behind: no reason to join the two others.
-        { port: "customer.crm", categories: ["contact"] },
-        { port: "customer.newsletter", categories: ["contact"] },
+        { port: "customer.crm", implementation: "mailchimp", categories: ["contact"] },
+        { port: "customer.newsletter", implementation: "mailchimp", categories: ["contact"] },
       ],
       0,
       "t",
     );
     await storage.recipients.declare(
-      [{ port: "customer.mailer", categories: ["contact"] }],
+      [{ port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] }],
       1,
       "t",
     );
@@ -916,7 +1072,7 @@ describe("createRecipientCatchUp", () => {
 
   it("moves a former port's declaration whole to a successor that holds none", async () => {
     await storage.recipients.declare(
-      [{ port: "customer.newsletter", categories: ["invoices"] }],
+      [{ port: "customer.newsletter", implementation: "mailchimp", categories: ["invoices"] }],
       0,
       "t",
     );
@@ -930,7 +1086,7 @@ describe("createRecipientCatchUp", () => {
     const first = await append("ProcessingRestricted", { categories: ["contact"] });
     const second = await append("ProcessingRestricted", { categories: ["contact"] });
     await storage.recipients.declare(
-      [{ port: "customer.mailer", categories: ["contact"] }],
+      [{ port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] }],
       9,
       "t",
     );
@@ -940,7 +1096,7 @@ describe("createRecipientCatchUp", () => {
     const rest = recorded();
     expect(await catchUpOf(rest.delivery, 5).sweep()).toBe(1);
     expect(await caughtUp("customer.mailer")).toBe(9);
-    expect(rest.delivered).toEqual([["customer.mailer", "ProcessingRestricted", true]]);
+    expect(rest.delivered).toEqual([["customer.mailer.mailchimp", "ProcessingRestricted", true]]);
   });
 
   it("tells nothing past the position it was declared at, nor an event of the app's named like the runtime's", async () => {
@@ -948,7 +1104,7 @@ describe("createRecipientCatchUp", () => {
     await append("ProcessingRestricted", { categories: ["contact"] }, "c-1", "customer");
     await append("ProcessingRestricted", { categories: ["contact"] });
     await storage.recipients.declare(
-      [{ port: "customer.mailer", categories: ["contact"] }],
+      [{ port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] }],
       2,
       "t",
     );
@@ -963,7 +1119,7 @@ describe("createRecipientCatchUp", () => {
     const ahead = await append("ProcessingRestricted", { categories: ["contact"] });
     await append("ProcessingRestricted", { categories: ["contact"] });
     await storage.recipients.declare(
-      [{ port: "customer.mailer", categories: ["contact"] }],
+      [{ port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] }],
       9,
       "t",
     );
@@ -1013,7 +1169,7 @@ describe("createRecipientCatchUp", () => {
     const second = await append("ProcessingRestricted", { categories: ["contact"] });
     await append("ProcessingRestricted", { categories: ["contact"] });
     await storage.recipients.declare(
-      [{ port: "customer.mailer", categories: ["contact"] }],
+      [{ port: "customer.mailer", implementation: "mailchimp", categories: ["contact"] }],
       9,
       "t",
     );

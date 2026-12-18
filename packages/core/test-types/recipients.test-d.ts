@@ -79,6 +79,10 @@ describe("recipients", () => {
     void ({ ...inside, country: "IN", safeguard: "derogation" } as const satisfies Port.Recipient);
     // @ts-expect-error no adequacy decision covers India
     void ({ ...inside, country: "IN", safeguard: "adequacy" } as const satisfies Port.Recipient);
+    void ({ ...inside, formerly: ["sendinblue"] } as const satisfies Port.Recipient);
+    void ({ ...dpf, formerly: ["mailchimp"] } as const satisfies Port.Recipient);
+    // @ts-expect-error a list of the file names it had
+    void ({ ...inside, formerly: "sendinblue" } as const satisfies Port.Recipient);
     // @ts-expect-error the port says which categories it sends
     void ({ ...inside, categories: ["delivery"] } as const satisfies Port.Recipient);
     // @ts-expect-error a kind the GDPR does not name

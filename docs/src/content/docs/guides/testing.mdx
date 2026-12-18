@@ -456,12 +456,16 @@ const { app } = await createTestApp({
 await app.commands.registerCustomer({ customerId: "c-1", email: "ana@example.com" });
 await app.runUntilIdle();
 expect(await app.recipientsOf("c-1")).toMatchObject([
-  { port: "customer.mailer", name: "Mailchimp", status: "disclosed" },
+  { port: "customer.mailer", implementation: "mailchimp", name: "Mailchimp", status: "disclosed" },
 ]);
 await app.forget("c-1");
 await app.runUntilIdle();
 expect(told).toEqual(["c-1"]);
 ```
+
+A test app never builds an implementation the test did not give it, so it tells none: a notice for
+data that went through another one, as when a database is opened again with another double, is filed
+as a dead letter that says which `standInFor` to pass.
 
 A handler that throws is retried, its back-off moved through by `runUntilIdle()`, and filed as a
 dead letter of kind `recipient` once its attempts run out, which the test retries with

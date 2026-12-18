@@ -2,7 +2,7 @@ import type { ForgottenRecipient } from "../../adapter/storage/recipient-store.t
 import { transferText } from "../../adapter/storage/recipient-transfer.ts";
 import type { LegalBasis } from "../../modules/personal-data.ts";
 import type { CountryCode, PersonRecipient, RecipientKind } from "../../modules/recipient.ts";
-import type { RecipientsRuntime } from "../recipients/build.ts";
+import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import type { PersonalCategories, PersonalCategory, StoredCategoryName } from "./categories.ts";
 import type { TenantExportForgottenRecipient, TenantExportRecipient } from "./tenant-export.ts";
 
@@ -142,25 +142,26 @@ interface Summed {
 
 /**
  * The counts the store holds of forgotten persons, one entry per identity and status, under the
- * port each key is now, in the order of the `recipient` parts.
+ * address each has now, in the order of the `recipient` parts.
  */
 export const forgottenRecipients: ForgottenRecipientsFunction = ({
   recipients,
   categories,
   counted,
 }) => {
+  const addressOf = currentAddress(recipients);
   const summed = new Map<string, Summed>();
   for (const row of counted) {
-    const port = recipients.byPort[row.port]?.port ?? row.port;
+    const { port, implementation } = addressOf(row);
     const recipient: Summed["recipient"] = {
       port,
-      implementation: row.implementation,
+      implementation,
       name: row.recipient,
       kind: row.kind as RecipientKind,
       country: row.country as CountryCode,
       transfer: row.transfer,
       status: row.status,
-      declared: recipients.byPort[port]?.implementations.has(row.implementation) === true,
+      declared: recipients.byPort[port]?.implementations.has(implementation) === true,
     };
     const key = JSON.stringify([identityOf(recipient), row.status]);
     const held = summed.get(key) ?? { recipient, persons: 0, categories: new Map() };

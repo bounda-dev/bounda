@@ -1,5 +1,5 @@
 import type { Storage } from "../../adapter/adapter.ts";
-import type { DeclaredRecipient } from "../../adapter/storage/recipient-store.ts";
+import { type DeclaredRecipient, recipientKey } from "../../adapter/storage/recipient-store.ts";
 import type { PendingRecipientDeclaration } from "../../adapter/storage/tenant-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { TenantForgottenError } from "../../contracts/errors.ts";
@@ -7,7 +7,12 @@ import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import type { KeyHierarchy } from "../personal-data/key-hierarchy.ts";
-import type { RecipientsRuntime } from "../recipients/build.ts";
+import {
+  currentAddress,
+  declaredPorts,
+  type RecipientsRuntime,
+  recipientRenames,
+} from "../recipients/build.ts";
 import { checkCatchUpsNamed } from "../recipients/notices.ts";
 import {
   type PendingRecipients,
@@ -91,12 +96,10 @@ export const declareRecipients: DeclareRecipientsFunction = async ({
   clock,
   logger,
 }) => {
-  // What was disclosed under a port's former key is the renamed port's, presumption included.
+  // What was disclosed under a former name is its successor's, presumption included.
   const declaration: Omit<PendingRecipientDeclaration, "id"> = {
-    renames: recipients.all.flatMap(({ port, formerly }) =>
-      formerly.map((from) => ({ from, to: port })),
-    ),
-    ports: recipients.all.map(({ port, categories }) => ({ port, categories })),
+    renames: recipientRenames(recipients),
+    ports: declaredPorts(recipients),
     position: await written.eventStore.lastPosition(),
     at: clock.now().toISOString(),
   };
@@ -133,11 +136,12 @@ export const declareRecipients: DeclareRecipientsFunction = async ({
       return writeDeclaration(transaction, declaration);
     });
   }
-  for (const { port, persons } of await written.recipients.summary()) {
-    if (recipients.byPort[port] === undefined) {
+  for (const { persons, ...address } of await written.recipients.summary()) {
+    const { port, implementation } = currentAddress(recipients)(address);
+    if (recipients.byPort[port]?.implementations.has(implementation) !== true) {
       logger.warn(
-        "a recipient holds personal data and its port is not declared: what it is told of goes to dead letters",
-        { recipient: port, persons },
+        "a recipient holds personal data and the app has not the implementation it went through: what it is told of goes to dead letters",
+        { recipient: recipientKey(address), persons },
       );
     }
   }

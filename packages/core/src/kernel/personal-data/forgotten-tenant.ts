@@ -1,6 +1,11 @@
 import type { ReadModelStorage, Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
-import type { RecipientPort } from "../../adapter/storage/recipient-store.ts";
+import {
+  type ReceivedCategories,
+  type RecipientPort,
+  recipientAddress,
+  recipientKey,
+} from "../../adapter/storage/recipient-store.ts";
 import type { TenantFence } from "../../adapter/storage/tenant-fence.ts";
 import type { TenantForgetting } from "../../adapter/storage/tenant-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
@@ -16,7 +21,9 @@ import {
 import type { NotifiedRecipient } from "../../modules/recipient.ts";
 import type { Subscriber } from "../dispatch/dispatcher.ts";
 import { projectionSubscriberName } from "../projection/runner.ts";
+import { isPresumed } from "../recipients/addressing.ts";
 import { discloseAgain } from "../recipients/again.ts";
+import type { CurrentAddressFunction } from "../recipients/build.ts";
 import { RECIPIENTS_SUBSCRIBER, type RecipientDelivery } from "../recipients/notices.ts";
 import { appendSystemEvent } from "../system-events.ts";
 import { appliedEntryOf } from "./applied-record.ts";
@@ -66,53 +73,53 @@ export interface TenantForgottenResult {
 export interface AddressedTenantFunction {
   (
     transaction: Pick<StorageTransaction, "recipients">,
-    presumedAll: readonly RecipientPort[],
-    portOf: (port: string) => string,
+    presumedAll: readonly RecipientPort[] | null,
+    addressOf: CurrentAddressFunction,
   ): Promise<readonly NotifiedRecipient[]>;
 }
 
-// The categories of each port, by the key it goes by now, of every key it had.
-const byCurrentPort = (
-  ports: Iterable<readonly [string, readonly string[]]>,
-  portOf: (port: string) => string,
+// The categories held through each address, by its `recipientKey` now, of every one it had.
+const byCurrentAddress = (
+  held: readonly ReceivedCategories[],
+  addressOf: CurrentAddressFunction,
 ): Map<string, Set<string>> => {
   const merged = new Map<string, Set<string>>();
-  for (const [key, categories] of ports) {
-    const port = portOf(key);
-    merged.set(port, new Set([...(merged.get(port) ?? []), ...categories]));
+  for (const each of held) {
+    const key = recipientKey(addressOf(each));
+    merged.set(key, new Set([...(merged.get(key) ?? []), ...each.categories]));
   }
   return merged;
 };
 
 /**
- * Every port a disclosure of any person was recorded to, with every category it received, and
- * every port declared after data already existed, with what its declarations name, presumed, as
- * every port of `presumedAll` is, for a database that may have lost disclosures no one can tell.
- * Each once, by the key it goes by now, with what it holds under every key it had.
+ * The recipient of every implementation a disclosure of any person was recorded through, with every
+ * category it received, and of every one first declared after data already existed, with what its
+ * declaration names, presumed. For a database that may have lost disclosures no one can tell, every
+ * one it declared and every one of `presumedAll` is presumed so. Each once, by its address now, with
+ * what it holds under every one it had.
  */
 export const addressedTenant: AddressedTenantFunction = async (
   transaction,
   presumedAll,
-  portOf,
+  addressOf,
 ) => {
-  const received = byCurrentPort(await transaction.recipients.received(), portOf);
-  const presumed = byCurrentPort(
-    [
-      ...(await transaction.recipients.declared()).filter(
-        ({ presumedThrough }) => presumedThrough > 0,
-      ),
-      ...presumedAll,
-    ].map(({ port, categories }) => [port, categories] as const),
-    portOf,
+  const received = byCurrentAddress(await transaction.recipients.received(), addressOf);
+  const declared = await transaction.recipients.declared();
+  const presumed = byCurrentAddress(
+    (presumedAll === null ? declared.filter(isPresumed) : [...declared, ...presumedAll]).flatMap(
+      ({ port, implementation, categories }) =>
+        implementation === null ? [] : [{ port, implementation, categories }],
+    ),
+    addressOf,
   );
-  return [...new Set([...received.keys(), ...presumed.keys()])].sort().map((port) => ({
-    port,
+  return [...new Set([...received.keys(), ...presumed.keys()])].sort().map((key) => ({
+    ...recipientAddress(key),
     categories: [
-      ...new Set([...(received.get(port) ?? []), ...(presumed.get(port) ?? [])]),
+      ...new Set([...(received.get(key) ?? []), ...(presumed.get(key) ?? [])]),
     ].sort() as StoredCategoryName[],
     retained: [],
     // Presumed to hold data no disclosure recorded: it may hold others' than `persons()` lists.
-    presumed: presumed.has(port),
+    presumed: presumed.has(key),
   }));
 };
 
@@ -130,7 +137,7 @@ interface DiscloseLostAgainArgs {
   readonly storage: Pick<Storage, "transact" | "checkpointStore">;
   readonly ledger: ReadLedger;
   readonly concurrencyRetries: number;
-  readonly portOf: (port: string) => string;
+  readonly addressOf: CurrentAddressFunction;
 }
 
 // The disclosures past the database's cursor, as a reconciliation reads them: what a copy of the
@@ -140,7 +147,7 @@ const discloseLostAgain = async ({
   storage,
   ledger,
   concurrencyRetries,
-  portOf,
+  addressOf,
 }: DiscloseLostAgainArgs): Promise<{ readonly failed: unknown } | null> => {
   const disclose = async (page: readonly ForgetLedgerEntry[]): Promise<void> => {
     for (const listed of page) {
@@ -151,7 +158,7 @@ const discloseLostAgain = async ({
           storage,
           concurrencyRetries,
           entry: { ...entry, disclosure },
-          portOf,
+          addressOf,
         });
       }
     }
@@ -203,16 +210,16 @@ export interface SettleTenantForgettingArgs {
   readonly left: (() => Promise<LedgersLeft>) | null;
   /**
    * Whether the database may be a copy taken before the forgetting, as for any settling but the
-   * forgetting's own: without a ledger to tell what the copy lost, every port of `ports` is
-   * presumed to hold the tenant's data.
+   * forgetting's own: without a ledger to tell what the copy lost, the recipients of `ports`
+   * and those the database declared are presumed to hold the tenant's data.
    */
   readonly mayBeCopy: boolean;
   readonly ports: readonly RecipientPort[];
   /**
-   * The key a port goes by now, of a key it had before a rename, which a disclosure the ledger
-   * kept may name.
+   * Where what was sent through an address is now, of one it had before a rename, which a
+   * disclosure the ledger kept may name.
    */
-  readonly portOf: (port: string) => string;
+  readonly addressOf: CurrentAddressFunction;
   readonly ids: IdGenerator;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -245,7 +252,7 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
   left,
   mayBeCopy,
   ports,
-  portOf,
+  addressOf,
   ids,
   clock,
   logger,
@@ -272,7 +279,7 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
   // A recipient of a disclosure the database lost would hear nothing of the forgetting.
   const lost =
     unrecorded && ledger !== null
-      ? await discloseLostAgain({ storage, ledger, concurrencyRetries, portOf })
+      ? await discloseLostAgain({ storage, ledger, concurrencyRetries, addressOf })
       : null;
   if (lost !== null) {
     logger.error(
@@ -282,7 +289,7 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
   }
   const lostLeft =
     unrecorded && left !== null
-      ? await discloseLeftAgain({ storage, left, concurrencyRetries, portOf })
+      ? await discloseLeftAgain({ storage, left, concurrencyRetries, addressOf })
       : null;
   if (lostLeft !== null) {
     logger.error(
@@ -302,7 +309,7 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
         eventId: forgetting.eventId,
       });
       if (recorded !== null) return;
-      const recipients = await addressedTenant(transaction, presumeAll ? ports : [], portOf);
+      const recipients = await addressedTenant(transaction, presumeAll ? ports : null, addressOf);
       const payload: TenantForgottenPayload = {
         tenant,
         categories: (await transaction.personalKeys.categories()) as StoredCategoryName[],
@@ -368,7 +375,7 @@ export const createTenantNoticeSubscriber: CreateTenantNoticeSubscriberFunction 
       }
       let held = false;
       for (const told of (event.payload as TenantForgottenPayload).recipients ?? []) {
-        if ((await delivery.deliver(told.port, event, told)) === "hold") held = true;
+        if ((await delivery.deliver(recipientKey(told), event, told)) === "hold") held = true;
       }
       if (held) return index;
     }

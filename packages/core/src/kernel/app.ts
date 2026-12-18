@@ -161,7 +161,7 @@ import {
 import { openReadModelSealing, settleReadModels } from "./read-model/sealing.ts";
 import { createServing, scrubbedReadModels, servingDigest } from "./read-model/serving.ts";
 import { createSettledScrubs } from "./read-model/settled-scrubs.ts";
-import { buildRecipients, currentPort } from "./recipients/build.ts";
+import { buildRecipients, currentAddress } from "./recipients/build.ts";
 import { createDisclosures } from "./recipients/gate.ts";
 import { recipientStatuses } from "./recipients/listing.ts";
 import {
@@ -1856,7 +1856,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       reconciliation,
       intentions,
       categories: personalCategories,
-      portOf: currentPort(recipients),
+      addressOf: currentAddress(recipients),
       recordAccess,
       backfill,
       recipientCatchUp: createRecipientCatchUp({

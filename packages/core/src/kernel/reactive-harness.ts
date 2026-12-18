@@ -41,7 +41,7 @@ import {
 } from "./read-model/build-read-models.ts";
 import { openReadModelSealing } from "./read-model/sealing.ts";
 import { sealedForGood } from "./read-model/settled-scrubs.ts";
-import { buildRecipients, currentPort, NO_RECIPIENTS } from "./recipients/build.ts";
+import { buildRecipients, currentAddress, NO_RECIPIENTS } from "./recipients/build.ts";
 import { createRecipientNotices } from "./recipients/notices.ts";
 import {
   createScheduledCommandWorker,
@@ -253,7 +253,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
     ...(paused === undefined ? {} : { paused }),
     intentions,
     categories: personalCategories,
-    portOf: currentPort(recipients),
+    addressOf: currentAddress(recipients),
     recordAccess,
     reactive: [POLICIES_SUBSCRIBER, PROCESSES_SUBSCRIBER],
     standing: (subscriber) => dispatcher.positionOf(subscriber),

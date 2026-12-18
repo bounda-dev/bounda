@@ -1,5 +1,10 @@
 import type { StorageTransaction } from "../../adapter/adapter.ts";
-import type { DeclaredRecipient } from "../../adapter/storage/recipient-store.ts";
+import {
+  type DeclaredRecipient,
+  type RecipientAddress,
+  recipientAddress,
+  recipientKey,
+} from "../../adapter/storage/recipient-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import {
   BOUNDA_AGGREGATE,
@@ -16,6 +21,7 @@ import {
 } from "../../modules/bounda-events.ts";
 import type { NotifiedRecipient } from "../../modules/recipient.ts";
 import type { StoredCategoryName } from "../personal-data/categories.ts";
+import type { CurrentAddressFunction } from "./build.ts";
 
 /**
  * One of the runtime's events recipients are told of, with its payload as it would be appended.
@@ -85,23 +91,34 @@ export const within = (
 ): string[] =>
   [...received].filter((category) => touched === null || touched.includes(category)).sort();
 
+/**
+ * A declaration whose recipient may hold data sent before it was declared.
+ */
+export type PresumedRecipient = DeclaredRecipient & RecipientAddress;
+
+export interface IsPresumedFunction {
+  (declared: DeclaredRecipient): declared is PresumedRecipient;
+}
+
+export const isPresumed: IsPresumedFunction = (declared): declared is PresumedRecipient =>
+  declared.implementation !== null && declared.presumedThrough > 0;
+
 export interface PresumedOfFunction {
   (
     transaction: Pick<StorageTransaction, "recipients" | "eventStore">,
     personId: string,
-    portOf: (port: string) => string,
+    addressOf: CurrentAddressFunction,
   ): Promise<Map<string, Set<string>>>;
 }
 
 /**
- * The categories each port may hold of the person unrecorded, by the key it goes by now: those its
- * declarations name, for a port declared, or presumed again after a restore, once the person's data
- * already existed, but those a forgetting told it to erase since, under any key it had.
+ * The categories the recipient of each implementation may hold of the person unrecorded, by the
+ * `recipientKey` of its address now: those its declaration names, for one declared, or presumed
+ * again after a restore, once the person's data already existed, but those a forgetting told it to
+ * erase since, under any address it had.
  */
-export const presumedOf: PresumedOfFunction = async (transaction, personId, portOf) => {
-  const declared = (await transaction.recipients.declared()).filter(
-    ({ presumedThrough }) => presumedThrough > 0,
-  );
+export const presumedOf: PresumedOfFunction = async (transaction, personId, addressOf) => {
+  const declared = (await transaction.recipients.declared()).filter(isPresumed);
   if (declared.length === 0) return new Map();
   const first = (await transaction.eventStore.firstPositions([personId])).get(personId);
   if (first === undefined) return new Map();
@@ -111,7 +128,7 @@ export const presumedOf: PresumedOfFunction = async (transaction, personId, port
     aggregateType: BOUNDA_AGGREGATE,
     aggregateId: personId,
   });
-  return presumedFrom(rows, events, portOf);
+  return presumedFrom(rows, events, addressOf);
 };
 
 export interface PresumedOfManyFunction {
@@ -119,7 +136,7 @@ export interface PresumedOfManyFunction {
     transaction: Pick<StorageTransaction, "eventStore">,
     persons: readonly string[],
     recipients: readonly DeclaredRecipient[],
-    portOf: (port: string) => string,
+    addressOf: CurrentAddressFunction,
   ): Promise<ReadonlyMap<string, Map<string, Set<string>>>>;
 }
 
@@ -129,14 +146,14 @@ export const presumedOfMany: PresumedOfManyFunction = async (
   transaction,
   persons,
   recipients,
-  portOf,
+  addressOf,
 ) => {
   const presumed = new Map<string, Map<string, Set<string>>>();
   for (const person of persons) presumed.set(person, new Map());
-  const declared = recipients.filter(({ presumedThrough }) => presumedThrough > 0);
+  const declared = recipients.filter(isPresumed);
   if (declared.length === 0) return presumed;
   // The persons some recipient is presumed to hold data of, by the declarations that presume it.
-  const held = new Map<string, readonly DeclaredRecipient[]>();
+  const held = new Map<string, readonly PresumedRecipient[]>();
   for (const [person, position] of await transaction.eventStore.firstPositions(persons)) {
     const rows = declared.filter(({ presumedThrough }) => position <= presumedThrough);
     if (rows.length > 0) held.set(person, rows);
@@ -147,33 +164,34 @@ export const presumedOfMany: PresumedOfManyFunction = async (
     aggregateIds: [...held.keys()],
   });
   for (const [person, rows] of held) {
-    presumed.set(person, presumedFrom(rows, streams.get(person) ?? [], portOf));
+    presumed.set(person, presumedFrom(rows, streams.get(person) ?? [], addressOf));
   }
   return presumed;
 };
 
-// What each declaration presumes, by the key its port goes by now, but what a forgetting told the
-// port to erase after the declaration's presumption ends: from then on, what the port received is
-// recorded. One told before it may have been followed by data the port received unrecorded.
+// What each declaration presumes, by its address now, but what a forgetting told its recipient to
+// erase after the presumption ends: from then on, what it received is recorded. One told before it
+// may have been followed by data it received unrecorded.
 const presumedFrom = (
-  rows: readonly DeclaredRecipient[],
+  rows: readonly PresumedRecipient[],
   events: readonly StoredEvent[],
-  portOf: (port: string) => string,
+  addressOf: CurrentAddressFunction,
 ): Map<string, Set<string>> => {
   const forgettings = events.filter(({ type }) => type === PERSONAL_DATA_FORGOTTEN_EVENT);
   const presumed = new Map<string, Set<string>>();
-  for (const { port: key, categories, presumedThrough } of rows) {
-    const port = portOf(key);
+  for (const row of rows) {
+    const { categories, presumedThrough } = row;
+    const key = recipientKey(addressOf(row));
     const left = new Set(categories);
     for (const told of forgettings) {
       if (told.position <= presumedThrough) continue;
       const { recipients = [] } = told.payload as PersonalDataForgottenPayload;
       for (const recipient of recipients) {
-        if (portOf(recipient.port) !== port) continue;
+        if (recipientKey(addressOf(recipient)) !== key) continue;
         for (const category of recipient.categories) left.delete(category);
       }
     }
-    presumed.set(port, new Set([...(presumed.get(port) ?? []), ...left]));
+    presumed.set(key, new Set([...(presumed.get(key) ?? []), ...left]));
   }
   return presumed;
 };
@@ -182,37 +200,37 @@ export interface AddressedFunction {
   <Event extends RecipientEvent>(
     transaction: Pick<StorageTransaction, "recipients" | "eventStore">,
     event: Event,
-    portOf: (port: string) => string,
+    addressOf: CurrentAddressFunction,
   ): Promise<Event["payload"]>;
 }
 
 /**
- * The payload with the recipients to tell of the event, none when there is no one to tell: every port a disclosure of the person was
- * recorded to, and every port declared after the person's data already existed, which may have
- * received it unrecorded, each by the key it goes by now, with the categories it received that the
- * event touches. Read in
- * the transaction that appends the event, so a disclosure recorded meanwhile is either among them
- * or refused for coming after it. A forgetting removes the disclosures of what it forgot: the
- * event keeps who is told.
+ * The payload with the recipients to tell of the event, none when there is no
+ * one to tell: that of every implementation a disclosure of the person was recorded through, chosen
+ * now or not, and of every one first declared after the person's data already existed, which may
+ * have received it unrecorded, each by its address now, with the categories it received that the
+ * event touches. Read in the transaction that appends the event, so a disclosure recorded meanwhile
+ * is either among them or refused for coming after it. A forgetting removes the disclosures of what
+ * it forgot: the event keeps who is told.
  */
-export const addressed: AddressedFunction = async (transaction, event, portOf) => {
+export const addressed: AddressedFunction = async (transaction, event, addressOf) => {
   const { personId } = event.payload;
   const recorded = new Map<string, Set<string>>();
-  for (const { port: key, category } of await transaction.recipients.disclosures(personId)) {
-    const port = portOf(key);
-    recorded.set(port, (recorded.get(port) ?? new Set()).add(category));
+  for (const disclosure of await transaction.recipients.disclosures(personId)) {
+    const key = recipientKey(addressOf(disclosure));
+    recorded.set(key, (recorded.get(key) ?? new Set()).add(disclosure.category));
   }
-  const presumed = await presumedOf(transaction, personId, portOf);
+  const presumed = await presumedOf(transaction, personId, addressOf);
   const touched = touchedBy(event);
   const recipients: NotifiedRecipient[] = [];
-  for (const port of [...new Set([...recorded.keys(), ...presumed.keys()])].sort()) {
-    const known = recorded.get(port) ?? new Set<string>();
-    const received = new Set([...known, ...(presumed.get(port) ?? [])]);
+  for (const key of [...new Set([...recorded.keys(), ...presumed.keys()])].sort()) {
+    const known = recorded.get(key) ?? new Set<string>();
+    const received = new Set([...known, ...(presumed.get(key) ?? [])]);
     const categories = within(received, touched.categories);
     const retained = within(received, touched.retained);
     if (categories.length === 0 && retained.length === 0) continue;
     recipients.push({
-      port,
+      ...recipientAddress(key),
       categories: categories as StoredCategoryName[],
       retained: retained as StoredCategoryName[],
       presumed: ![...categories, ...retained].some((category) => known.has(category)),

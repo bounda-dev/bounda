@@ -17,8 +17,13 @@ describe("categoriesNamedBy", () => {
           { ground: "accuracy-contested", categories: null },
         ],
         recipients: [
-          { port: "crm", categories: ["contact"], retained: ["billing"] },
-          { port: "mailer", categories: ["contact"] },
+          {
+            port: "crm",
+            implementation: "mailchimp",
+            categories: ["contact"],
+            retained: ["billing"],
+          },
+          { port: "mailer", implementation: "mailchimp", categories: ["contact"] },
         ],
       }),
     ).toEqual(["Contact", "billing", "contact", "invoices", "loyalty", "marketing", "profile"]);

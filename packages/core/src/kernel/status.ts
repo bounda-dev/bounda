@@ -191,20 +191,21 @@ export interface EncryptedFileStatus {
 }
 
 /**
- * Where a port that sends personal data stands: who receives it now, through the implementation
- * chosen, `null` when nothing leaves the app through it, and the categories it sends, all `null` for
- * a port the app no longer declares; how many persons the store recorded as disclosed through it,
- * to whomever; whether its recipient is still being told what was recorded before the port was
- * declared; and how many of its notices wait as failed dead letters.
+ * Where an implementation of a port that sends personal data stands: whether the port sends through
+ * it now, who receives what goes through it, `null` when nothing leaves the app that way, and the
+ * categories the port sends, all `null` for one the app has no more; how many persons the store
+ * recorded as disclosed through it; whether its recipient is still being told what was recorded
+ * before the port was declared; and how many of its notices wait as failed dead letters.
  */
 export interface RecipientStatus {
   readonly port: string;
+  /**
+   * By its file name.
+   */
+  readonly implementation: string;
   readonly declared: {
+    readonly chosen: boolean;
     readonly recipient: {
-      /**
-       * The implementation chosen, by its file name.
-       */
-      readonly implementation: string;
       readonly name: string;
       readonly kind: RecipientKind;
       readonly country: CountryCode;

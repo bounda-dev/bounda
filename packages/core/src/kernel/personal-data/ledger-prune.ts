@@ -36,7 +36,11 @@ import {
   resolvedProcessLineages,
 } from "../process/build-processes.ts";
 import { disclosureHeld, forgottenSince } from "../recipients/again.ts";
-import { buildRecipients, currentPort } from "../recipients/build.ts";
+import {
+  buildRecipients,
+  type CurrentAddressFunction,
+  currentAddress,
+} from "../recipients/build.ts";
 import { pendingCategories } from "../recipients/pending.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
 import { RESTORE_COVERED } from "../shared/restores.ts";
@@ -101,7 +105,7 @@ export interface ReconciliationRules {
   readonly processes: Pick<ProcessesRuntime, "byName">;
   readonly batchSize: number;
   // The key a disclosure's port goes by now, across the renames the code declares.
-  readonly portOf: (port: string) => string;
+  readonly addressOf: CurrentAddressFunction;
 }
 
 // The rules of one database, with the names of its streams and what of their lineages refuses the
@@ -143,12 +147,12 @@ export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({
     aggregates,
     processes: buildProcesses({ registry, aggregates, config }),
     batchSize: config.runtime.dispatcher.batchSize,
-    // A port's key, not its implementation, is all a disclosure is held under.
-    portOf: currentPort(
+    // No implementation is built: where a disclosure is held is all a prune reads of them.
+    addressOf: currentAddress(
       buildRecipients({
         registry,
         categories,
-        ports: { byAggregate: {}, byReadModel: {}, chosen: {} },
+        ports: { chosen: {}, implementation: async () => undefined },
       }),
     ),
   };
@@ -236,17 +240,17 @@ export interface HeldEntryFunction {
     storage: Pick<AppliedStorage, "eventStore" | "recipients" | "checkpointStore">,
     entry: ForgetLedgerEntry,
     // The key a disclosure's port goes by now.
-    portOf: (port: string) => string,
+    addressOf: CurrentAddressFunction,
   ): Promise<boolean>;
 }
 
 // Whether the database holds what the entry records: its event, or, for a disclosure, which has
 // none, the disclosure. Not a redaction applied in part, whose blocked row stays while a target it
 // left holds anything.
-export const heldEntry: HeldEntryFunction = async (storage, entry, portOf) => {
+export const heldEntry: HeldEntryFunction = async (storage, entry, addressOf) => {
   const { personId, disclosure } = entry;
   if (disclosure !== undefined) {
-    return disclosureHeld(await storage.recipients.disclosures(personId), disclosure, portOf);
+    return disclosureHeld(await storage.recipients.disclosures(personId), disclosure, addressOf);
   }
   const held = await storage.eventStore.readOne({
     aggregateType: BOUNDA_AGGREGATE,
@@ -331,7 +335,7 @@ const leftAsIs = async (
   ledger: Pick<ForgetLedger, "read">,
 ): Promise<boolean> => {
   const entry = appliedEntryOf(listed);
-  if (await heldEntry(storage, entry, rules.portOf)) return true;
+  if (await heldEntry(storage, entry, rules.addressOf)) return true;
   if (entry.disclosure === undefined) {
     // A record of a hand application tells a restore by its own commit and when it was made, as
     // the reconciliation reads it, not by those of the entry it applied.
@@ -392,7 +396,7 @@ export const strandedEntries: StrandedEntriesFunction = async ({
       if (isWithdrawal(asked) || (await withdrawn(ledger, asked))) continue;
       if (storage !== null) {
         const applied = appliedEntryOf(entry);
-        if (await heldEntry(storage, applied, rules().portOf)) continue;
+        if (await heldEntry(storage, applied, rules().addressOf)) continue;
         if (!(await appliesNow(storage, applied, rules(), now, ledger))) continue;
       }
       if (await reads.reads(appliedEntryOf(entry))) continue;

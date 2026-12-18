@@ -1,13 +1,18 @@
 import { codePointOrder } from "../adapter/sql/order.ts";
 import {
+  afterRename,
   type DeclaredRecipient,
   type Disclosure,
-  declaredCategories,
+  declaredAfter,
   disclosureKey,
   type ForgottenRecipient,
   forgottenKey,
   mergedDeclaration,
+  type ReceivedCategories,
+  type RecipientAddress,
   type RecipientStore,
+  recipientKey,
+  renames,
   type StoredDisclosure,
 } from "../adapter/storage/recipient-store.ts";
 import { transferText } from "../adapter/storage/recipient-transfer.ts";
@@ -38,6 +43,16 @@ const byDisclosure = (a: StoredDisclosure, b: StoredDisclosure): number =>
   // No transfer reads `null`, before any transfer's text, as SQL's `''` does.
   codePointOrder(String(transferText(a.transfer)), String(transferText(b.transfer)));
 
+const byAddress = (a: RecipientAddress, b: RecipientAddress): number =>
+  codePointOrder(a.port, b.port) || codePointOrder(a.implementation, b.implementation);
+
+// A declaration's key, `''` for no implementation as SQL keeps it.
+const declarationKey = ({
+  port,
+  implementation,
+}: Pick<DeclaredRecipient, "port" | "implementation">): string =>
+  recipientKey({ port, implementation: implementation ?? "" });
+
 export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => {
   let disclosures = new Map<string, StoredDisclosure>();
   let recipients = new Map<string, DeclaredRecipient>();
@@ -51,7 +66,11 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
     );
   };
   const declared = async (): Promise<readonly DeclaredRecipient[]> =>
-    [...recipients.values()].sort((a, b) => codePointOrder(a.port, b.port));
+    [...recipients.values()].sort(
+      (a, b) =>
+        codePointOrder(a.port, b.port) ||
+        codePointOrder(a.implementation ?? "", b.implementation ?? ""),
+    );
   return {
     store: {
       disclose: async (rows, at) => {
@@ -87,36 +106,26 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
         }
       },
       declare: async (ports, position, at) => {
-        for (const { port, categories } of ports) {
-          const held = recipients.get(port);
-          recipients.set(
-            port,
-            held === undefined
-              ? {
-                  port,
-                  categories: declaredCategories([], categories),
-                  presumedThrough: position,
-                  caughtUpThrough: 0,
-                  declaredAt: at,
-                }
-              : { ...held, categories: declaredCategories(held.categories, categories) },
-          );
+        const held = await declared();
+        for (const port of ports) {
+          const row = declaredAfter({ held, declared: port, position, at });
+          if (row !== null) recipients.set(declarationKey(row), row);
         }
         return declared();
       },
       declared,
       presumeThrough: async (position) => {
-        for (const [port, row] of recipients) {
-          if (row.presumedThrough < position) {
-            recipients.set(port, { ...row, presumedThrough: position });
+        for (const [key, row] of recipients) {
+          if (row.implementation !== null && row.presumedThrough < position) {
+            recipients.set(key, { ...row, presumedThrough: position });
           }
         }
       },
-      rename: async (from, to) => {
+      rename: async (rename) => {
         for (const [key, row] of [...disclosures]) {
-          if (row.port !== from) continue;
+          if (!renames(rename, row)) continue;
           disclosures.delete(key);
-          const moved = { ...row, port: to };
+          const moved = afterRename(rename, row);
           const held = disclosures.get(disclosureKey(moved));
           disclosures.set(
             disclosureKey(moved),
@@ -130,56 +139,67 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
           );
         }
         for (const [key, row] of [...forgotten]) {
-          if (row.port !== from) continue;
+          if (!renames(rename, row)) continue;
           forgotten.delete(key);
-          count({ ...row, port: to });
+          count(afterRename(rename, row));
         }
-        const former = recipients.get(from);
-        if (former === undefined) return;
-        const held = recipients.get(to);
-        const merged =
-          held === undefined ? { ...former, port: to } : mergedDeclaration(former, held);
-        if (merged === null) return;
-        recipients.delete(from);
-        recipients.set(to, merged);
+        for (const [key, former] of [...recipients]) {
+          if (!renames(rename, former)) continue;
+          const moved = afterRename(rename, former);
+          const held = recipients.get(declarationKey(moved));
+          const merged = held === undefined ? moved : mergedDeclaration(former, held);
+          if (merged === null) continue;
+          recipients.delete(key);
+          recipients.set(declarationKey(moved), merged);
+        }
       },
-      caughtUp: async (port, position) => {
-        const held = recipients.get(port);
+      caughtUp: async (recipient, position) => {
+        const key = declarationKey(recipient);
+        const held = recipients.get(key);
         if (held !== undefined && held.caughtUpThrough < position) {
-          recipients.set(port, { ...held, caughtUpThrough: position });
+          recipients.set(key, { ...held, caughtUpThrough: position });
         }
       },
       summary: async () => {
-        const persons = new Map<string, Set<string>>();
-        for (const { port, person } of disclosures.values()) {
-          persons.set(port, (persons.get(port) ?? new Set()).add(person));
+        const persons = new Map<string, RecipientAddress & { readonly named: Set<string> }>();
+        for (const { port, implementation, person } of disclosures.values()) {
+          const key = recipientKey({ port, implementation });
+          const held = persons.get(key) ?? { port, implementation, named: new Set<string>() };
+          held.named.add(person);
+          persons.set(key, held);
         }
-        return [...persons.entries()]
-          .sort(([a], [b]) => codePointOrder(a, b))
-          .map(([port, named]) => ({ port, persons: named.size }));
+        return [...persons.values()].sort(byAddress).map(({ port, implementation, named }) => ({
+          port,
+          implementation,
+          persons: named.size,
+        }));
       },
       received: async () => {
-        const received = new Map<string, Set<string>>();
-        for (const { port, category } of disclosures.values()) {
-          received.set(port, (received.get(port) ?? new Set()).add(category));
+        const received = new Map<string, ReceivedCategories>();
+        for (const { port, implementation, category } of disclosures.values()) {
+          const key = recipientKey({ port, implementation });
+          const categories = new Set([...(received.get(key)?.categories ?? []), category]);
+          received.set(key, {
+            port,
+            implementation,
+            categories: [...categories].sort(codePointOrder),
+          });
         }
-        return new Map(
-          [...received.entries()]
-            .sort(([a], [b]) => codePointOrder(a, b))
-            .map(([port, categories]) => [port, [...categories].sort(codePointOrder)]),
-        );
+        return [...received.values()].sort(byAddress);
       },
       countForgotten: async (counts) => {
         for (const counted of counts) count(counted);
       },
       forgottenCounts: async () => [...forgotten.values()],
-      personsOf: async ({ port, after, limit }) =>
+      personsOf: async ({ port, implementation, after, limit }) =>
         [
           ...new Set(
             [...disclosures.values()]
               .filter(
                 (row) =>
-                  row.port === port && (after === null || codePointOrder(row.person, after) > 0),
+                  row.port === port &&
+                  row.implementation === implementation &&
+                  (after === null || codePointOrder(row.person, after) > 0),
               )
               .map(({ person }) => person),
           ),
@@ -215,6 +235,7 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
     recipientRows: () =>
       [...recipients.values()].map((row) => ({
         port: row.port,
+        implementation: row.implementation ?? "",
         categories: JSON.stringify(row.categories),
         presumed_through: row.presumedThrough,
         caught_up_through: row.caughtUpThrough,

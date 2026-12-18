@@ -3,13 +3,23 @@ import type {
   HeldPersonalKey,
   PersonalKeyStore,
 } from "../../adapter/storage/personal-key-store.ts";
-import type { StoredDisclosure } from "../../adapter/storage/recipient-store.ts";
+import {
+  type RecipientAddress,
+  recipientAddress,
+  recipientKey,
+  type StoredDisclosure,
+} from "../../adapter/storage/recipient-store.ts";
 import { transferText } from "../../adapter/storage/recipient-transfer.ts";
 import type { CountryCode, PersonRecipient, RecipientKind } from "../../modules/recipient.ts";
 import type { PersonalCategories, StoredCategoryName } from "../personal-data/categories.ts";
 import type { RecipientStatus } from "../status.ts";
 import { presumedOf, presumedOfMany } from "./addressing.ts";
-import { currentPort, type ImplementationRecipient, type RecipientsRuntime } from "./build.ts";
+import {
+  currentAddress,
+  type ImplementationRecipient,
+  type RecipientRuntime,
+  type RecipientsRuntime,
+} from "./build.ts";
 
 export interface RecipientsOfArgs {
   readonly storage: Pick<StorageTransaction, "recipients" | "eventStore"> & {
@@ -41,12 +51,12 @@ const STATUS_ORDER: Readonly<Record<PersonRecipient["status"], number>> = {
 
 /**
  * The recipients of a person's data, as article 15(1)(c) and the last sentence of article 19 ask:
- * each one recorded as disclosed data of theirs, under the identity it had then; each one declared
- * after their data already existed, presumed to hold it; and the one each port sends to now, through
- * the implementation chosen, for a category the person has data of and that it received none of yet,
- * which it may receive. Every one
- * with the categories concerned and their basis, its country and the transfer out of the European
- * Economic Area: for a disclosure, the one it was recorded with; otherwise, the declaration's now.
+ * each one recorded as disclosed data of theirs, under the identity it had then; each one first
+ * declared after their data already existed, presumed to hold it; and the one each port sends to
+ * now, through the implementation chosen, for a category the person has data of and that it
+ * received none of yet, which it may receive. Every one with the categories concerned and their
+ * basis, its country and the transfer out of the European Economic Area: for a disclosure, the one
+ * it was recorded with; otherwise, the declaration's now.
  */
 export const recipientsOf: RecipientsOfFunction = async ({
   storage,
@@ -61,7 +71,7 @@ export const recipientsOf: RecipientsOfFunction = async ({
     // A category the person holds no key of now was never theirs, or was forgotten and its
     // recipients told.
     held: new Set((await storage.personalKeys.list(personId)).map(({ category }) => category)),
-    presumed: await presumedOf(storage, personId, currentPort(recipients)),
+    presumed: await presumedOf(storage, personId, currentAddress(recipients)),
   });
 
 export interface RecipientsOfPageArgs {
@@ -94,7 +104,7 @@ export const recipientsOfPage: RecipientsOfPageFunction = async ({
     storage.recipients.disclosuresOfMany(persons),
     storage.recipients.declared(),
   ]);
-  const presumed = await presumedOfMany(storage, persons, declared, currentPort(recipients));
+  const presumed = await presumedOfMany(storage, persons, declared, currentAddress(recipients));
   const listed = new Map<string, readonly PersonRecipient[]>();
   for (const personId of persons) {
     listed.set(
@@ -128,6 +138,7 @@ const recipientsFrom = ({
   presumed,
 }: RecipientsFromArgs): readonly PersonRecipient[] => {
   const listed: PersonRecipient[] = [];
+  const addressOf = currentAddress(recipients);
   const entry = (
     identity: Identity,
     status: PersonRecipient["status"],
@@ -150,29 +161,21 @@ const recipientsFrom = ({
     declared:
       recipients.byPort[identity.port]?.implementations.has(identity.implementation) === true,
   });
-  // By port, and by port and implementation: what went to one provider says nothing of what
-  // another may receive.
+  // What went through one implementation says nothing of what another may receive.
   const covered = new Map<string, Set<string>>();
-  const keyOf = ({ port, implementation }: Pick<Identity, "port" | "implementation">): string =>
-    `${port}.${implementation}`;
-  const cover = (
-    identity: Pick<Identity, "port" | "implementation">,
-    names: Iterable<string>,
-  ): void => {
-    const added = [...names];
-    for (const key of [identity.port, keyOf(identity)]) {
-      covered.set(key, new Set([...(covered.get(key) ?? []), ...added]));
-    }
+  const cover = (address: RecipientAddress, names: Iterable<string>): void => {
+    const key = recipientKey(address);
+    covered.set(key, new Set([...(covered.get(key) ?? []), ...names]));
   };
   const disclosed = new Map<
     string,
     { identity: Identity; names: Set<string>; first: string; last: string }
   >();
   for (const row of disclosures) {
-    const port = recipients.byPort[row.port]?.port ?? row.port;
+    const { port, implementation } = addressOf(row);
     const key = JSON.stringify([
       port,
-      row.implementation,
+      implementation,
       row.recipient,
       row.kind,
       row.country,
@@ -183,7 +186,7 @@ const recipientsFrom = ({
       disclosed.set(key, {
         identity: {
           port,
-          implementation: row.implementation,
+          implementation,
           name: row.recipient,
           kind: row.kind as RecipientKind,
           country: row.country as CountryCode,
@@ -198,23 +201,17 @@ const recipientsFrom = ({
       if (row.firstAt < held.first) held.first = row.firstAt;
       if (row.lastAt > held.last) held.last = row.lastAt;
     }
-    cover({ port, implementation: row.implementation }, [row.category]);
+    cover({ port, implementation }, [row.category]);
   }
   for (const { identity, names, first, last } of disclosed.values()) {
     listed.push(entry(identity, "disclosed", names, { first, last }));
   }
-  const identityOf = (port: string): Identity | null => {
-    const sending = recipients.byPort[port];
-    return sending === undefined || sending.recipient === null
-      ? null
-      : { port: sending.port, ...sending.recipient };
-  };
-  for (const [port, names] of presumed) {
-    const identity = identityOf(port);
-    if (identity === null) continue;
-    const left = [...names].filter(
-      (name) => held.has(name) && !covered.get(identity.port)?.has(name),
-    );
+  for (const [key, names] of presumed) {
+    const { port, implementation } = recipientAddress(key);
+    const recipient = recipients.byPort[port]?.implementations.get(implementation) ?? null;
+    if (recipient === null) continue;
+    const identity: Identity = { port, ...recipient };
+    const left = [...names].filter((name) => held.has(name) && !covered.get(key)?.has(name));
     if (left.length === 0) continue;
     listed.push(entry(identity, "presumed", left, { first: null, last: null }));
     cover(identity, left);
@@ -222,7 +219,9 @@ const recipientsFrom = ({
   for (const { port, recipient, categories: sent } of recipients.all) {
     if (recipient === null) continue;
     const identity = { port, ...recipient };
-    const left = sent.filter((name) => held.has(name) && !covered.get(keyOf(identity))?.has(name));
+    const left = sent.filter(
+      (name) => held.has(name) && !covered.get(recipientKey(identity))?.has(name),
+    );
     if (left.length === 0) continue;
     listed.push(entry(identity, "declared", left, { first: null, last: null }));
   }
@@ -246,39 +245,54 @@ export interface RecipientStatusesFunction {
 }
 
 /**
- * Every port of the app that sends personal data, and every port the store recorded a disclosure to or a
- * declaration of, as `status` reports them.
+ * Every implementation of the app's ports that send personal data, and every other one the store
+ * recorded a disclosure through or a declaration of, as `status` reports them.
  */
 export const recipientStatuses: RecipientStatusesFunction = async ({ storage, recipients }) => {
-  const [declared, summary] = await Promise.all([
-    storage.recipients.declared(),
-    storage.recipients.summary(),
+  // Under its address now: the store joins a former one's declaration to its successor's later.
+  const addressOf = currentAddress(recipients);
+  const declared = (await storage.recipients.declared()).flatMap(
+    ({ port, implementation, caughtUpThrough, presumedThrough }) =>
+      implementation === null
+        ? []
+        : [
+            {
+              key: recipientKey(addressOf({ port, implementation })),
+              behind: caughtUpThrough < presumedThrough,
+            },
+          ],
+  );
+  const persons = new Map(
+    (await storage.recipients.summary()).map((held) => [recipientKey(held), held.persons]),
+  );
+  const keys = new Set([
+    ...recipients.all.flatMap(({ port, implementations }) =>
+      [...implementations.keys()].map((implementation) => recipientKey({ port, implementation })),
+    ),
+    ...declared.map(({ key }) => key),
+    ...persons.keys(),
   ]);
-  // A former port's declaration, until the store joins it to its successor's, is the successor's.
-  const portOf = currentPort(recipients);
-  const ports = [
-    ...new Set([
-      ...recipients.all.map(({ port }) => port),
-      ...declared.map(({ port }) => portOf(port)),
-      ...summary.map(({ port }) => port),
-    ]),
-  ].sort(byText);
   return Promise.all(
-    ports.map(async (port): Promise<RecipientStatus> => {
-      const recipient = recipients.byPort[port];
-      const rows = declared.filter((each) => portOf(each.port) === port);
+    [...keys].sort(byText).map(async (key): Promise<RecipientStatus> => {
+      const { port, implementation } = recipientAddress(key);
+      const sending = recipients.all.find((each) => each.port === port);
+      const recipient = sending?.implementations.get(implementation);
       return {
         port,
+        implementation,
         declared:
-          recipient === undefined || recipient.port !== port
+          sending === undefined || recipient === undefined
             ? null
-            : { recipient: recipient.recipient, categories: recipient.categories },
-        persons: summary.find((each) => each.port === port)?.persons ?? 0,
-        catchingUp: rows.some((row) => row.caughtUpThrough < row.presumedThrough),
-        // A notice of an event that named a former key is filed under that key.
+            : {
+                chosen: sending.chosen === implementation,
+                recipient: recipient === null ? null : identityOf(recipient),
+                categories: sending.categories,
+              },
+        persons: persons.get(key) ?? 0,
+        catchingUp: declared.some((row) => row.key === key && row.behind),
         failedNotices: (
           await Promise.all(
-            [port, ...(recipient?.port === port ? recipient.formerly : [])].map((handler) =>
+            namesOf(sending, { port, implementation }).map((handler) =>
               storage.deadLetterStore.count({ kind: "recipient", handler, status: "failed" }),
             ),
           )
@@ -287,3 +301,32 @@ export const recipientStatuses: RecipientStatusesFunction = async ({ storage, re
     }),
   );
 };
+
+const identityOf = ({
+  name,
+  kind,
+  country,
+  transfer,
+}: ImplementationRecipient): NonNullable<
+  NonNullable<RecipientStatus["declared"]>["recipient"]
+> => ({
+  name,
+  kind,
+  country,
+  transfer,
+});
+
+// Every name a notice to the recipient may be filed under: one of an event that named a former
+// address is filed under that one.
+const namesOf = (
+  sending: RecipientRuntime | undefined,
+  { port, implementation }: RecipientAddress,
+): readonly string[] =>
+  [port, ...(sending?.formerly ?? [])].flatMap((name) =>
+    [
+      implementation,
+      ...[...(sending?.formerImplementations ?? [])]
+        .filter(([, current]) => current === implementation)
+        .map(([former]) => former),
+    ].map((file) => recipientKey({ port: name, implementation: file })),
+  );
