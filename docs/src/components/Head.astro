@@ -13,8 +13,8 @@ const moved = movedFrom(Astro.url.pathname);
 {
   moved && (
     <script is:inline define:vars={{ moved }}>
-      const to = moved[location.hash.slice(1)];
-      if (to) location.replace(to);
+      const anchor = location.hash.slice(1);
+      if (Object.hasOwn(moved, anchor)) location.replace(moved[anchor]);
     </script>
   )
 }

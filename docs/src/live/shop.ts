@@ -103,7 +103,7 @@ export const openShop: OpenShopFunction = async (opening) => {
       return {
         call: `clock.advance(${WAIT_DAYS} days)`,
         file: "app/domain/order/processes/payment-window/at-timeout.ts",
-        answer: "every order still unpaid runs out of time",
+        answer: "any order unpaid for two days is cancelled",
         refused: false,
       };
     },
