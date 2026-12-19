@@ -200,7 +200,9 @@ personal value it writes of theirs goes by the first of these that holds:
 | Anything else, a kept value of the column's category having been read | Under that kept key, as it may derive from it; of several, the one whose retention ends first |
 
 So composing or transforming what the event gives, as `` `Lives at ${event.payload.address}` `` does, in
-a projection that read a kept value of that category, restricts the result. To keep it in force,
+a projection that read a kept value of that category, restricts the result. It does not lift by
+itself: a projection that composes it in the row it reads finds the restricted one at the next event
+and restricts it again, for as long as the kept key lasts. To keep it in force, or to bring it back,
 store the event's value as it is and compose it in the query, or write it without reading the row
 first, with `table.update`:
 
@@ -220,6 +222,9 @@ A column has one key. One that gathers values, a list of every address in a `f.j
 under the kept key once it holds a kept value, and reads as `null`, what was given since with it,
 when that key's retention ends; a rebuild brings back what the events still give. Keep one row per
 element instead, and each goes by its own key.
+
+Version 0.7.0 and earlier wrote a kept value back under the key in force: those rows, and what is
+copied from them, are read on no basis until the read model is [rebuilt](/guides/rebuilding/).
 
 ## Written around the runtime
 

@@ -20,6 +20,7 @@ interface Row {
   readonly email?: string | null;
   readonly plain?: string | null;
   readonly all?: readonly (string | null | undefined)[] | null;
+  readonly since?: Date | null;
 }
 
 type Fields = { readonly [Field in keyof Row]?: Row[Field] | undefined };
@@ -50,11 +51,16 @@ interface Deploy {
   readonly clear?: boolean;
   // The category of the events' contract.
   readonly contractIn?: string;
+  // A second projection of `moved`, which runs after the project's own.
+  readonly afterMoved?: Project;
 }
 
 const category = (name: string) => ({ category: name as never });
 
-const registryOf = (onMoved: Project, { clear = true, contractIn = "contracts" }: Deploy) => {
+const registryOf = (
+  onMoved: Project,
+  { clear = true, contractIn = "contracts", afterMoved = async () => {} }: Deploy,
+) => {
   const kept = {
     basis: "legal-obligation",
     retention: "6y",
@@ -126,6 +132,7 @@ const registryOf = (onMoved: Project, { clear = true, contractIn = "contracts" }
               .optional()
               .personal({ ...category("invoices"), ...(clear ? { clear: true } : {}) }),
             all: f.json().optional().personal(category("invoices")),
+            since: f.date().optional().personal(category("invoices")),
           }),
         },
         projections: {
@@ -139,6 +146,7 @@ const registryOf = (onMoved: Project, { clear = true, contractIn = "contracts" }
                 }),
             },
             moved: { project: onMoved },
+            afterMoved: { on: ["Moved"], project: afterMoved },
           },
           // What a field kept in the clear asks of a read model, which a forgetting that keeps it
           // leaves alone.
@@ -177,16 +185,19 @@ const setUp = async (adapter: Adapter, project: Project, deploy: Deploy = {}) =>
     string,
     (payload: unknown) => Promise<unknown>
   >;
+  const send = async (command: string, rowId: string, address: string): Promise<void> => {
+    await commands[command]?.({
+      customerId: "ana",
+      rowId,
+      address,
+      contract: `Contract at ${address}`,
+      email: `${rowId}@x`,
+    });
+  };
   const sent =
     (command: string) =>
     async (rowId: string, address: string): Promise<void> => {
-      await commands[command]?.({
-        customerId: "ana",
-        rowId,
-        address,
-        contract: `Contract at ${address}`,
-        email: `${rowId}@x`,
-      });
+      await send(command, rowId, address);
       await app.runUntilIdle();
       clock.advance(1_000);
     };
@@ -201,6 +212,12 @@ const setUp = async (adapter: Adapter, project: Project, deploy: Deploy = {}) =>
     app,
     order: sent("order"),
     move: sent("move"),
+    // Their events are projected in one batch.
+    moveTogether: async (...moves: readonly (readonly [string, string])[]) => {
+      for (const [rowId, address] of moves) await send("move", rowId, address);
+      await app.runUntilIdle();
+      clock.advance(1_000);
+    },
     forget: async (...categories: readonly string[]) => {
       await app.forget("ana", categories.length === 0 ? {} : { categories: categories as never });
       await app.runUntilIdle();
@@ -365,6 +382,97 @@ describe.each(adapters)("a row kept and read by a projection, %s", (_, adapterOf
     });
   });
 
+  it("leaves in force what the event's next projection makes of it, having read nothing", async () => {
+    const { order, forget, move, settled } = await setUp(
+      adapterOf(),
+      into((row) => ({ address: row.address })),
+      {
+        afterMoved: async ({ event: { aggregateId: customerId, payload }, table }) =>
+          table.upsert({ rowId: "r-3", customerId, address: `Lives at ${payload.address}` }),
+      },
+    );
+    await order("r-1", OLD);
+    await forget();
+    await move("r-2", NEW);
+    expect((await settled()).open).toEqual([{ rowId: "r-3", address: `Lives at ${NEW}` }]);
+  });
+
+  it("leaves in force what is made of the batch's next event, nothing read while it was projected", async () => {
+    const { order, forget, moveTogether, settled } = await setUp(
+      adapterOf(),
+      async ({ event: { aggregateId: customerId, payload }, table }) => {
+        const { rowId } = payload;
+        const of = rowId === "r-2" ? (await rowOf(table)).address : payload.address;
+        await table.upsert({ rowId, customerId, address: `Lives at ${of}` });
+      },
+    );
+    await order("r-1", OLD);
+    await forget();
+    await moveTogether(["r-2", NEW], ["r-3", NEW]);
+    const { open, kept } = await settled();
+    expect(open).toEqual([{ rowId: "r-3", address: `Lives at ${NEW}` }]);
+    expect(kept).toContainEqual({ rowId: "r-2", address: `Lives at ${OLD}` });
+  });
+
+  it("leaves in force a date and a list read in force beside a kept value, written back equal and not the same object", async () => {
+    const { order, forget, move, settled } = await setUp(
+      adapterOf(),
+      async ({ event: { aggregateId: customerId, payload }, table }) => {
+        const { rowId } = payload;
+        if (rowId === "r-2") {
+          await table.upsert({ rowId, customerId, since: new Date(86_400_000), all: ["a", "b"] });
+          return;
+        }
+        await rowOf(table);
+        const read = await table.findOne({ rowId: "r-2" });
+        await table.upsert({
+          rowId,
+          customerId,
+          since: new Date(read?.since ?? 0),
+          all: [...(read?.all ?? [])],
+        });
+      },
+    );
+    await order("r-1", OLD);
+    await forget();
+    await move("r-2", NEW);
+    await move("r-3", NEW);
+    const row = { since: new Date(86_400_000), all: ["a", "b"] };
+    expect((await settled()).open).toEqual([
+      { rowId: "r-2", ...row },
+      { rowId: "r-3", ...row },
+    ]);
+  });
+
+  it.each<[string, string, number]>([
+    ["it writes one without reading", "unread", 0],
+    ["the retention of the kept one ends", "r-4", 3 * 365],
+  ])(
+    "restricts again, at each event, what it composes in a row it reads, until %s",
+    async (_until, last, days) => {
+      const project: Project = async ({ event: { aggregateId: customerId, payload }, table }) => {
+        const address = `Lives at ${payload.address}`;
+        if (payload.rowId === "unread") return table.update({ rowId: "card" }, { address });
+        const card = await table.findOne({ rowId: "card" });
+        return table.upsert({ ...card, rowId: "card", customerId, address });
+      };
+      const { forget, move, pass, read } = await setUp(adapterOf(), project);
+      await move("r-1", OLD);
+      await forget();
+      for (const rowId of ["r-2", "r-3"]) {
+        await pass(2 * 365);
+        await move(rowId, NEW);
+        expect((await read()).open).toEqual([]);
+      }
+      await pass(days);
+      await move(last, NEW);
+      const open = [{ rowId: "card", address: `Lives at ${NEW}` }];
+      expect((await read()).open).toEqual(open);
+      await move("r-5", NEW);
+      expect((await read()).open).toEqual(open);
+    },
+  );
+
   it("leaves in force what a projection that read nothing kept writes, whatever others read", async () => {
     const { order, move, settled } = await setUp(
       adapterOf(),
@@ -481,21 +589,63 @@ it("keeps restricted a value kept in the clear once a deploy seals its field", a
   expect(await next.read()).toEqual(before);
 });
 
-// Known, and not changed here: the copy was written before the forgetting, from the event.
-it("still reads a copy kept for longer than the event's own value once that one is gone, until a rebuild", async () => {
-  const { app, move, forget, pass, read } = await setUp(
-    memory(),
-    async ({ event: { aggregateId: customerId, payload }, table }) =>
-      table.upsert({ rowId: payload.rowId, customerId, address: payload.contract }),
-  );
-  await move("r-1", OLD);
-  await forget();
-  await pass(400);
-  expect(JSON.stringify((await app.exportPersonalData("ana")).events)).not.toContain("Contract at");
-  expect(await read()).toEqual({
-    open: [],
-    kept: [{ rowId: "r-1", address: `Contract at ${OLD}` }],
-  });
-  await app.rebuildReadModel("homes");
-  expect((await read()).kept).toEqual([{ rowId: "r-1" }]);
-});
+it.each(adapters)(
+  "keeps restricted until its retention ends a row with nothing but a value kept in the clear, once a deploy seals its field, %s",
+  async (_, adapterOf) => {
+    const adapter = adapterOf();
+    const project: Project = async ({ event: { aggregateId: customerId, payload }, table }) =>
+      table.upsert({ rowId: payload.rowId, customerId, plain: payload.address });
+    const first = await setUp(adapter, project);
+    await first.move("r-1", OLD);
+    await first.forget();
+    await first.pass(400);
+    await first.move("r-2", NEW);
+    const [kept, given] = [
+      { rowId: "r-1", plain: OLD },
+      { rowId: "r-2", plain: NEW },
+    ];
+    await first.app.stop();
+    const next = await setUp(adapter, project, { clear: false });
+    await next.app.runUntilIdle();
+    expect(await next.read()).toEqual({ open: [given], kept: [kept, given] });
+    await next.pass(6 * 365 + 10);
+    const ended = [{ rowId: "r-1" }, given];
+    expect(await next.read()).toEqual({ open: ended, kept: ended });
+  },
+);
+
+// Known, and not changed here: the copy was written from the event, before the forgetting, in a
+// column of another category, so it goes by what forgettings did to that one.
+describe.each(adapters)(
+  "a copy of a kept value in a column of another category, %s",
+  (_, adapterOf) => {
+    const copied = async (...forgotten: readonly string[]) => {
+      const world = await setUp(
+        adapterOf(),
+        async ({ event: { aggregateId: customerId, payload }, table }) =>
+          table.upsert({ rowId: payload.rowId, customerId, address: payload.contract }),
+      );
+      await world.move("r-1", OLD);
+      await world.forget(...forgotten);
+      return world;
+    };
+    const copy = { rowId: "r-1", address: `Contract at ${OLD}` };
+
+    it.each<[string, readonly string[], readonly Fields[]]>([
+      ["restricted, the column's category forgotten too", [], []],
+      ["on no basis, the column's category not forgotten", ["contracts"], [copy]],
+    ])(
+      "is read %s, also once the event's own value is gone, until a rebuild",
+      async (_how, forgotten, open) => {
+        const { app, pass, read, settled } = await copied(...forgotten);
+        expect(await settled()).toEqual({ open, kept: [copy] });
+        await pass(400);
+        const { events } = await app.exportPersonalData("ana");
+        expect(JSON.stringify(events)).not.toContain("Contract at");
+        expect(await read()).toEqual({ open, kept: [copy] });
+        await app.rebuildReadModel("homes");
+        expect((await read()).kept).toEqual([{ rowId: "r-1" }]);
+      },
+    );
+  },
+);
