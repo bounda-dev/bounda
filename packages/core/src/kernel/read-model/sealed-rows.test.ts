@@ -28,6 +28,8 @@ const keysOf = (retained: readonly string[] = []) => {
   };
   const keys: SealingKeys = {
     forWrite: (person) => (person === null ? createDisposableKey() : keyOf(person)),
+    forCopy: keyOf,
+    inPlaceOf: keyOf,
     forOpen: async (person, fingerprint) => {
       const key = await keyOf(person);
       return key.fingerprint === fingerprint ? key : null;
@@ -229,6 +231,44 @@ describe("sealedValues and openRow", () => {
       hideRetained: false,
     });
     expect(opened).toEqual([{ person: "ana", fingerprint: anaKey.fingerprint }]);
+  });
+
+  it("notes what is read in the clear under the key its key field names, looked up only for one kept", async () => {
+    const { keys, keyOf } = keysOf(["bo"]);
+    const { fingerprint } = await keyOf("bo");
+    const looked: string[] = [];
+    const read = async (customerId: string, phone__key: string) => {
+      const reads: unknown[] = [];
+      await openRow({
+        context: {
+          layout,
+          keys: {
+            ...keys,
+            forOpen: (person, name) => {
+              looked.push(person);
+              return keys.forOpen(person, name);
+            },
+          },
+          onRead: (one) => {
+            reads.push(one);
+          },
+        },
+        stored: { id: "r", customerId, phone: "1", phone__key },
+        hideRetained: false,
+      });
+      return reads;
+    };
+    const value = { category: "default", value: "1" };
+    expect(await read("ana", "k")).toEqual([
+      { ...value, person: "ana", key: { fingerprint: "k", retained: false } },
+    ]);
+    expect(await read("ana", "forgotten")).toEqual([]);
+    expect(looked).toEqual([]);
+    expect(await read("bo", `retained:${fingerprint}`)).toMatchObject([
+      { ...value, person: "bo", key: { fingerprint, retained: true } },
+    ]);
+    expect(await read("bo", "retained:gone")).toEqual([]);
+    expect(looked).toEqual(["bo", "bo"]);
   });
 
   it("gives a value its blind index only under a key the person holds, and none to a blank one", async () => {

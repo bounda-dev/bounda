@@ -56,6 +56,8 @@ const keysOf = (retained: readonly string[] = [], gone: readonly string[] = []):
     keyOf,
     keys: {
       forWrite: (person) => (person === null ? createDisposableKey() : keyOf(person)),
+      forCopy: keyOf,
+      inPlaceOf: keyOf,
       forOpen: async (person, fingerprint) => {
         if (gone.includes(person)) return null;
         const key = await keyOf(person);
@@ -231,6 +233,37 @@ describe("settledPatch", () => {
         },
       }),
     ).toEqual({ phone__key: ana.fingerprint });
+  });
+
+  it("seals a value kept in the clear, its field sealed since, as its key field says: under the key kept, or one no one keeps when that is gone", async () => {
+    const inForce = { ...(await createDisposableKey()), retained: false };
+    const kept = { ...(await createDisposableKey()), retained: true };
+    const keys = {
+      ...keysOf().keys,
+      forWrite: async (person: string | null) =>
+        person === null ? createDisposableKey() : inForce,
+      forOpen: async (_: string, fingerprint: string) =>
+        [inForce, kept].find((one) => one.fingerprint === fingerprint) ?? null,
+      inPlaceOf: async (_: string, [read]: readonly { readonly key: PersonalKey }[]) =>
+        read?.key === kept ? kept : createDisposableKey(),
+    } as SealingKeys;
+    const noted = async (note: string | null, context: object = {}) => {
+      const patch = await settledPatch({
+        context: { ...contextOf(keys), ...context },
+        stored: { customerId: "ana", email: "a@x", email__key: note, phone: "1", phone__key: "k" },
+      });
+      expect(parseEnvelope(patch?.email)?.$personal.person).toBe("ana");
+      return patch?.email__key;
+    };
+    expect(await noted(`retained:${kept.fingerprint}`)).toBe(`retained:${kept.fingerprint}`);
+    expect(await noted(inForce.fingerprint)).toBe(inForce.fingerprint);
+    expect(await noted(null)).toBe(inForce.fingerprint);
+    const gone = await noted("retained:gone");
+    expect([inForce.fingerprint, kept.fingerprint, "retained:gone"]).not.toContain(gone);
+    // Of what a projection wrote around the runtime, a key field says nothing.
+    expect(await noted(`retained:${kept.fingerprint}`, { handlings: () => [] })).toBe(
+      inForce.fingerprint,
+    );
   });
 });
 

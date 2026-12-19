@@ -72,7 +72,8 @@ recorded after the event comes before the last two: once one has forgotten the c
 the value is written under a key no one keeps, and once one has kept it, under the key it kept,
 whatever key the person has been given since. So a column in another category than the field it
 copies stays forgotten, or restricted, through a rebuild after the person is back, though the
-event still opens. A row with a personal value and no person in its `person` column is refused
+event still opens. A projection that reads a kept value may write it back, so there [where the
+value comes from](#written-back-by-a-projection) decides. A row with a personal value and no person in its `person` column is refused
 with `ConfigurationError`. A value of a person who holds no key in its category, because the event
 carried no personal data of theirs in it, is written under a key no one keeps and reads as `null`:
 mark the event's field too, in the same category.
@@ -179,8 +180,51 @@ stay out of sight. When the kept key's retention ends the key goes, and the old 
 `null`, while the new ones still read: the key, not the text, tells them apart.
 
 An event can hold both at once in one category, once a field [moved](/personal-data/changing-the-declaration/#changing-a-category)
-there already kept. Each value copied as it is then follows the field that holds it, and one a
-projection makes out of them, or one both hold alike, counts as kept.
+there already kept. Each value [the event gives](#written-back-by-a-projection) then follows the field that holds it, and one
+a projection makes out of them, or one both hold alike, counts as kept.
+
+A row that holds both, what a forgetting kept in one column and what the person has given since in
+another, is left out whole of a query on no basis, until the retention of the kept one ends.
+
+### Written back by a projection
+
+A projection that reads a row and writes it back keeps each value under the key it was read under.
+Once it has read a value of the person that a forgetting kept, while it handles one event, each
+personal value it writes of theirs goes by the first of these that holds:
+
+| The value written is | It goes |
+| --- | --- |
+| The event's: equal to a field of its payload or to a whole element of one, such as `address.city`, or the same text trimmed or in another case | Under the key the event gives, so what a person who is back gives reads as any other, also when it is the same as before |
+| Equal to one read in the column's category | Under the key that one was read under, the one in force when it was read under both |
+| Equal to one read in another category | Under the key the event gives, if it was in force there; if it was kept, as the forgetting left the column's category: restricted when it kept that one too, forgotten when it did not |
+| Anything else, a kept value of the column's category having been read | Under that kept key, as it may derive from it; of several, the one whose retention ends first |
+
+So composing or transforming what the event gives, as `` `Lives at ${event.payload.address}` `` does, in
+a projection that read a kept value of that category, restricts the result. It does not lift by
+itself: a projection that composes it in the row it reads finds the restricted one at the next event
+and restricts it again, for as long as the kept key lasts. To keep it in force, or to bring it back,
+store the event's value as it is and compose it in the query, or write it without reading the row
+first, with `table.update`:
+
+```ts
+// app/read/customer-card/projections/customer/address-changed.ts
+import type { Projection } from "./+types/address-changed";
+
+export const project = async ({ event, table }: Projection.Args) => {
+  await table.update(
+    { customerId: event.aggregateId },
+    { label: `Lives at ${event.payload.address}` },
+  );
+};
+```
+
+A column has one key. One that gathers values, a list of every address in a `f.json()`, goes whole
+under the kept key once it holds a kept value, and reads as `null`, what was given since with it,
+when that key's retention ends; a rebuild brings back what the events still give. Keep one row per
+element instead, and each goes by its own key.
+
+Version 0.7.0 and earlier wrote a kept value back under the key in force: those rows, and what is
+copied from them, are read on no basis until the read model is [rebuilt](/guides/rebuilding/).
 
 ## Written around the runtime
 
@@ -194,7 +238,8 @@ a value of another person through the driver still names the row's person in the
 A read model whose personal columns change, a column newly sealed, kept in the clear, or given a
 blind index, goes through its rows once when the app starts, before anything reads them, a page per
 transaction: a value in the clear in a column now sealed is sealed, an envelope in a column now kept
-in the clear is opened, a missing key field or blind index is filled. A column whose stored type
+in the clear is opened, a missing key field or blind index is filled. A value a forgetting kept stays
+under the key it kept. A column whose stored type
 changes needs a rebuild, as any such change does: on SQLite a `number` or `boolean` column newly
 sealed, which becomes text, and on PostgreSQL any but a `string` one. A primary key is never
 sealed, and a field whose name ends in `__key` or `__index` is refused, since the runtime keeps

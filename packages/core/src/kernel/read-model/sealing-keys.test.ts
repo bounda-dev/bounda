@@ -541,6 +541,149 @@ describe("a forgetting recorded after the event", () => {
     expect(asked).toEqual(["ana", "ana"]);
   });
 
+  it("writes a copy of a kept value in another category as the forgetting that kept it left that one", async () => {
+    const [invoices, contracts] = [await key(true), await key(true)];
+    const [later, inForce] = [await key(true), await key()];
+    const ring = createSealingKeyRing({
+      keys: eachPerson(
+        () => [
+          held("invoices", invoices, JANUARY),
+          held("contracts", contracts, JANUARY),
+          held("invoices", later, FEBRUARY),
+          held("contracts", inForce),
+          held("contact", inForce),
+          held("profile", inForce),
+        ],
+        () => [
+          forgetting(5, {
+            kept: ["invoices", "contracts"],
+            forgot: ["contact"],
+            named: [invoices, contracts],
+          }),
+          forgetting(9, { kept: ["invoices"], named: [later], at: FEBRUARY }),
+        ],
+      ),
+      fetching: true,
+    });
+    expect(await ring.forCopy("ana", "contracts", { key: invoices })).toBe(contracts);
+    expect(await ring.forCopy("ana", "contracts", { key: later })).toBe(inForce);
+    expect(await ring.forCopy("ana", "invoices", { key: contracts })).toBe(invoices);
+    const gone = await ring.forCopy("ana", "contact", { key: invoices });
+    expect([invoices, contracts, later, inForce]).not.toContain(gone);
+    // No forgetting covered it: it is as it was.
+    expect(await ring.forCopy("ana", "profile", { key: invoices })).toBe(inForce);
+    // One that is no longer held says nothing of what was done to the others.
+    expect(await ring.forCopy("ana", "contracts", { key: await key(true) })).toBe(gone);
+    expect(await ring.forCopy("ana", "contracts", { key: inForce })).toBe(gone);
+  });
+
+  it("writes a copy by the only forgetting that kept the category, though it names no key", async () => {
+    const [invoices, contracts] = [await key(true), await key(true)];
+    const ring = createSealingKeyRing({
+      keys: eachPerson(
+        () => [held("invoices", invoices, JANUARY), held("contracts", contracts, JANUARY)],
+        () => [
+          forgetting(3, { forgot: ["contact"] }),
+          forgetting(5, { kept: ["invoices", "contracts"] }),
+        ],
+      ),
+      fetching: true,
+    });
+    expect(await ring.forCopy("ana", "contracts", { key: invoices })).toBe(contracts);
+  });
+
+  it("writes a copy of what moved to the category already kept by the first forgetting to cover the other, never by one that kept another value", async () => {
+    const [invoices, moved, inForce] = [await key(true), await key(true), await key()];
+    const asked: string[] = [];
+    const ringOf = (...forgettings: Forgetting[]) =>
+      createSealingKeyRing({
+        keys: {
+          ...eachPerson(
+            () => [
+              held("invoices", invoices, FEBRUARY),
+              held("invoices", moved, JANUARY),
+              held("contact", inForce),
+            ],
+            () => forgettings,
+          ),
+          predecessors: async (_, fingerprints) => {
+            asked.push(...fingerprints);
+            return [];
+          },
+        },
+        fetching: true,
+      });
+    const last = forgetting(9, { kept: ["invoices"], named: [invoices], at: FEBRUARY });
+    // The one that kept it forgot `contact`, though the only one that kept `invoices` did not.
+    const ring = ringOf(forgetting(5, { kept: ["records"], forgot: ["contact"] }), last);
+    const copied = await ring.forCopy("ana", "contact", { key: moved });
+    expect([invoices, moved, inForce]).not.toContain(copied);
+    expect(asked).toEqual([moved.fingerprint]);
+    expect(await ring.forCopy("ana", "contact", { key: invoices })).toBe(inForce);
+    // None ever covered it, or none kept `invoices`, which leaves nothing to ask.
+    expect(
+      await ringOf(forgetting(5, { kept: ["records"] }), last).forCopy("ana", "contact", {
+        key: moved,
+      }),
+    ).toBe(inForce);
+    asked.length = 0;
+    const none = ringOf(forgetting(5, { kept: ["records"], forgot: ["contact"] }));
+    expect(await none.forCopy("ana", "contact", { key: moved })).not.toBe(inForce);
+    expect(asked).toEqual([]);
+  });
+
+  it("asks what a reseal replaced to tell which forgetting kept the value copied, and in which key's place it is", async () => {
+    const { keys, asked, of } = await replacedTwice("ana");
+    const contracts = await key(true);
+    const { first, firstNow, secondNow } = of("ana");
+    const source = {
+      ...keys,
+      heldAllOf: async (persons: readonly string[]) => {
+        const all = await keys.heldAllOf(persons);
+        return new Map([
+          [
+            "ana",
+            [
+              ...(all.get("ana") ?? []),
+              held("invoices", { ...first, successor: firstNow.fingerprint }, JANUARY),
+              held("contracts", contracts, FEBRUARY),
+            ],
+          ],
+        ]);
+      },
+      forgettingsOf: async () =>
+        new Map([
+          [
+            "ana",
+            [
+              forgetting(5, { kept: ["invoices"], forgot: ["contracts"], named: [first] }),
+              forgetting(9, {
+                kept: ["invoices", "contracts"],
+                named: [of("ana").second, contracts],
+              }),
+            ],
+          ],
+        ]),
+    };
+    const ring = createSealingKeyRing({ keys: source, fetching: false });
+    await ring.fetch(["ana"]);
+    await expect(ring.forCopy("ana", "contracts", { key: secondNow })).rejects.toEqual(
+      new KeysMissingError(["ana"]),
+    );
+    await ring.fetch(["ana"]);
+    expect(asked).toEqual(["ana", "ana"]);
+    expect(await ring.forCopy("ana", "contracts", { key: secondNow })).toBe(contracts);
+    const gone = await ring.forCopy("ana", "contracts", { key: firstNow });
+    expect(gone).not.toBe(contracts);
+    const superseded = { ...first, successor: firstNow.fingerprint };
+    expect(await ring.forCopy("ana", "contracts", { key: superseded })).toBe(gone);
+    // Whichever was read first, the one kept first.
+    const reads = [{ key: secondNow }, { key: superseded }];
+    expect(await ring.inPlaceOf("ana", reads)).toBe(firstNow);
+    expect(await ring.inPlaceOf("ana", [{ key: secondNow }])).toBe(secondNow);
+    expect(await ring.inPlaceOf("ana", [{ key: await key(true) }])).toBe(gone);
+  });
+
   it("asks once through a rebuild what a key replaced, whatever ring asks", async () => {
     const { keys, asked, of } = await replacedTwice("ana");
     const source = rememberingReplaced(keys);

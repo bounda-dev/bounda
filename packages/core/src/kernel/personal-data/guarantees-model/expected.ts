@@ -2,8 +2,10 @@ import type { Category } from "./registry.ts";
 import {
   type Basis,
   type Database,
+  type Defect,
   FIELDS,
   type Forgetting,
+  type History,
   isWrite,
   type Key,
   type Person,
@@ -48,6 +50,47 @@ export const loses = ({ keys, forgettings }: Database, value: Value): boolean =>
 const COLUMNS: Readonly<Record<ReadModel, readonly Category[]>> = {
   entries: ["default", "invoices", "records", "contact"],
   accounts: ["invoices"],
+  histories: ["invoices"],
+};
+
+// The key of what is made of an event's values in the category: the kept one, once an address moved
+// there already kept beside one in force.
+const keyOfMade = (db: State["db"], { event }: Value, category: Category): Key | undefined => {
+  const keys = db.values
+    .filter((value) => value.event === event && !value.redacted)
+    .flatMap((value) => db.keys.filter((key) => key.id === value.under))
+    .filter((key) => key.category === category);
+  return keys.find(({ keptBy }) => keptBy !== null) ?? keys[0];
+};
+
+/**
+ * What a rebuild leaves of a customer's history: what their invoices still give, under the key of
+ * the first of them while it is kept, as each is added to a value read under it.
+ */
+export const historyRebuilt = ({ db }: Pick<State, "db">, person: Person): History | undefined => {
+  let history: History | undefined;
+  for (const value of db.values) {
+    if (value.person !== person || value.field !== "taxId" || value.redacted) continue;
+    const key = opens({ db }, value) ? keyOfMade(db, value, "invoices") : undefined;
+    if (key !== undefined) history = historyWith({ db }, history, value.text, key.id);
+  }
+  return history;
+};
+
+/**
+ * The history with the tax id of one more invoice, whose event is under the key.
+ */
+export const historyWith = (
+  { db }: Pick<State, "db">,
+  history: History | undefined,
+  text: string,
+  under: number,
+): History => {
+  const key = db.keys.find(({ id }) => id === history?.under);
+  return {
+    texts: [...(key === undefined ? [] : (history?.texts ?? [])), text],
+    under: key !== undefined && key.keptBy !== null ? key.id : under,
+  };
 };
 
 export interface ExpectedRows {
@@ -65,7 +108,8 @@ export interface Expected {
   // Opened by a command, which no basis was named for.
   readonly inForce: ReadonlySet<string>;
   // The read models' copies of what its event no longer opens, kept in the category of the column
-  // until the next rebuild, which projects what the event gives.
+  // until the next rebuild, which projects what the event gives, and what a history short of what
+  // one would give holds.
   readonly stale: ReadonlySet<string>;
   // What the next rebuild projects again: the read model's copy went with the category of the
   // column, and the event's value moved there since.
@@ -78,6 +122,8 @@ export interface Expected {
   readonly emails: readonly { readonly text: string; readonly held: boolean }[];
   // What waits to run, or failed, holds them.
   readonly reminded: ReadonlySet<string>;
+  // Whose history is not the one a rebuild would leave, for the one key it is under.
+  readonly short: ReadonlySet<Person>;
   rows(readModel: ReadModel, basis: Basis): ExpectedRows;
   /**
    * Whether a command on the person is refused before it runs.
@@ -85,7 +131,10 @@ export interface Expected {
   refuses(person: Person): boolean;
 }
 
-export const expectedOf = ({ db }: State): Expected => {
+/**
+ * @param into - The defects whose promise is expected kept all the same.
+ */
+export const expectedOf = ({ db }: State, into: readonly Defect[] = []): Expected => {
   const read = db.values.filter((value) => !value.redacted);
   const opened = read.filter((value) => opens({ db }, value));
   const texts = (values: readonly Value[]) => new Set(values.map(({ text }) => text));
@@ -99,11 +148,44 @@ export const expectedOf = ({ db }: State): Expected => {
     const held = restricted.get(person);
     return held !== undefined && ["whole" as const, ...categories].some((name) => held.has(name));
   };
+  // A history whose key is gone reads as none.
+  const live = (history: History | undefined): History | undefined =>
+    db.keys.some(({ id }) => id === history?.under) ? history : undefined;
+  const short = new Set(
+    (Object.keys(db.histories) as Person[]).filter(
+      (person) =>
+        JSON.stringify(live(db.histories[person])) !==
+        JSON.stringify(historyRebuilt({ db }, person)),
+    ),
+  );
+  const histories = (basis: Basis): ExpectedRows => {
+    const shown = (person: Person, history: History | undefined): readonly string[] => {
+      const key = db.keys.find(({ id }) => id === history?.under);
+      if (history === undefined || key === undefined) return [];
+      if (basis === "legal-claims") return history.texts;
+      const hidden = covered(person, COLUMNS.histories) || (basis === null && key.keptBy !== null);
+      return hidden ? [] : history.texts;
+    };
+    const must: string[] = [];
+    const may: string[] = [];
+    for (const person of Object.keys(db.histories) as Person[]) {
+      const rebuilt = shown(person, historyRebuilt({ db }, person));
+      if (short.has(person) && !into.includes("PD19")) {
+        may.push(...shown(person, db.histories[person]), ...rebuilt);
+      } else {
+        must.push(...rebuilt);
+      }
+    }
+    return { must, may };
+  };
+  const inAccounts = new Set(
+    Object.values(db.accounts).flatMap(({ first, last }) => [first, last]),
+  );
   const rows: Expected["rows"] = (readModel, basis) => {
+    if (readModel === "histories") return histories(basis);
     const copied = read.filter(
       (value) =>
-        copyKey(value) !== undefined &&
-        (readModel === "entries" || Object.values(db.accounts).includes(value.text)),
+        copyKey(value) !== undefined && (readModel === "entries" || inAccounts.has(value.text)),
     );
     const rowOf = (value: Value) => (readModel === "entries" ? value.event : value.person);
     // What hides a row hides every value of it.
@@ -135,7 +217,12 @@ export const expectedOf = ({ db }: State): Expected => {
   return {
     held: texts(opened.filter(({ under }) => under !== "clear")),
     inForce: texts(opened.filter((value) => !value.kept)),
-    stale: texts(read.filter((value) => !opened.includes(value) && copyKey(value) !== undefined)),
+    stale: new Set([
+      ...texts(read.filter((value) => !opened.includes(value) && copyKey(value) !== undefined)),
+      ...[...short]
+        .flatMap((person) => live(db.histories[person])?.texts ?? [])
+        .filter((text) => !opened.some((value) => value.text === text)),
+    ]),
     regained: texts(read.filter((value) => regains(db, value))),
     lost: texts(read.filter((value) => loses(db, value))),
     clear: texts(read.filter(({ under }) => under === "clear")),
@@ -143,6 +230,7 @@ export const expectedOf = ({ db }: State): Expected => {
       .filter(({ field }) => field === "email")
       .map((value) => ({ text: value.text, held: opened.includes(value) })),
     reminded: new Set(db.reminders.flatMap(({ values }) => values.map(({ text }) => text))),
+    short,
     rows,
     // For what the customer's events hold of a category restricted.
     refuses: (person) =>

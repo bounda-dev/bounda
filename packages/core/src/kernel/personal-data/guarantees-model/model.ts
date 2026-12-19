@@ -1,6 +1,8 @@
 import {
   coverOf,
   expectedOf,
+  historyRebuilt,
+  historyWith,
   loses,
   opens,
   redactable,
@@ -44,6 +46,8 @@ type Draft = { -readonly [Field in keyof State]: State[Field] } & {
   ledger: Entry[];
   now: number;
   defects: Set<Defect>;
+  // Whether a redaction reached an invoice, for which the histories are rebuilt.
+  redacted: boolean;
 };
 
 export const initial = (declared: Declaration, now: number): State =>
@@ -62,6 +66,7 @@ export const initial = (declared: Declaration, now: number): State =>
           bo: { last: null, forgotten: false },
         },
         accounts: {},
+        histories: {},
         accepted: null,
         applied: 0,
       },
@@ -529,6 +534,16 @@ const redact = (draft: Draft, text: string): void => {
   if (value === undefined) return;
   draft.db.order += 1;
   value.redacted = true;
+  if (value.type === "InvoiceIssued") draft.redacted = true;
+};
+
+const rebuildHistories = (draft: Draft): void => {
+  draft.db.histories = Object.fromEntries(
+    (Object.keys(draft.db.histories) as Person[]).flatMap((person) => {
+      const history = historyRebuilt(draft, person);
+      return history === undefined ? [] : [[person, history]];
+    }),
+  );
 };
 
 const reconcile = (draft: Draft): void => {
@@ -607,12 +622,18 @@ const remind = ({ db, now }: Draft): void => {
 };
 
 const stepping = (state: State, now: number, work: (draft: Draft) => void): After => {
-  const draft: Draft = { ...structuredClone(state), now, defects: new Set() } as Draft;
+  const draft: Draft = {
+    ...structuredClone(state),
+    now,
+    defects: new Set(),
+    redacted: false,
+  } as Draft;
   remind(draft);
   work(draft);
+  if (draft.redacted) rebuildHistories(draft);
   // Those a copy restored has yet to run.
   remind(draft);
-  const { now: _, defects, ...after } = draft;
+  const { now: _, redacted: __, defects, ...after } = draft;
   return { state: after, defects };
 };
 
@@ -653,7 +674,12 @@ const write = (draft: Draft, step: Write, written: Written): void => {
         kept: false,
       });
     }
-    if (step.do === "invoice") db.accounts[who] ??= written.texts.taxId as string;
+    if (step.do === "invoice") {
+      const taxId = written.texts.taxId as string;
+      db.accounts[who] = { first: db.accounts[who]?.first ?? taxId, last: taxId };
+      const { id } = given(draft, who, "invoices");
+      db.histories[who] = historyWith(draft, db.histories[who], taxId, id);
+    }
   }
   for (const key of db.keys) if (key.person === who && key.keptBy === null) key.lastActive = now;
 };
@@ -680,7 +706,13 @@ interface End {
 // When each retention ends of what is held, as the app has it: of a person as a whole, under
 // `default`, and of each key, but of what a restriction holds.
 const endsOf = (state: State): readonly End[] => {
-  const draft: Draft = { ...state, ledger: [...state.ledger], now: 0, defects: new Set() };
+  const draft: Draft = {
+    ...state,
+    ledger: [...state.ledger],
+    now: 0,
+    defects: new Set(),
+    redacted: false,
+  };
   const { activity, keys, restrictions } = state.db;
   const persons = (["ana", "bo"] as const).flatMap((person) => {
     const { last, forgotten } = activity[person];
@@ -776,14 +808,6 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
       case "file":
       case "visit":
       case "remind": {
-        if (step.do === "visit") {
-          // The account is read and written whole: what it holds of a kept category would move to
-          // the key in force.
-          const taxId = db.values.find(({ text }) => text === db.accounts[step.who]);
-          if (taxId !== undefined && keyOf(draft, taxId.under)?.keptBy != null) {
-            draft.defects.add("PD2");
-          }
-        }
         write(draft, step, written);
         break;
       }
@@ -851,6 +875,10 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
       case "rebuild":
         // Projects what the events give, which is nothing of a value no key opens.
         if (step.readModel === "accounts") break;
+        if (step.readModel === "histories") {
+          rebuildHistories(draft);
+          break;
+        }
         for (const value of db.values) if (!opens(draft, value)) value.copiedUnder = "none";
         project(draft);
         break;

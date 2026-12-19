@@ -1,0 +1,104 @@
+import type { StoredEvent } from "../../contracts/event.ts";
+import type { PersonalKey } from "../personal-data/crypto.ts";
+import { sameValueText } from "../shared/value-search.ts";
+import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
+
+// A personal value a projection read of a row, with the key it was under.
+export interface ReadValue {
+  readonly person: string;
+  readonly category: string;
+  readonly value: unknown;
+  readonly key: ReadKey;
+}
+
+// One projection handling one event: what it has read of its read model so far.
+export interface Handling {
+  readonly event: StoredEvent;
+  readonly reads: readonly ReadValue[];
+}
+
+const folded = (text: string): string => text.trim().toLowerCase();
+
+const isValueOf = (given: unknown, value: unknown): boolean =>
+  (typeof given === "string" && typeof value === "string" && folded(given) === folded(value)) ||
+  sameValueText(given) === sameValueText(value) ||
+  (typeof given === "object" &&
+    given !== null &&
+    Object.values(given).some((element) => isValueOf(element, value)));
+
+export interface FieldsGivingFunction {
+  (event: StoredEvent, value: unknown): readonly unknown[];
+}
+
+// The fields of the event that give the value: those equal to it as JSON, or, with none, those that
+// hold it as a whole element, or as the same text but for the case and the space around it. Nothing
+// else counts, not even a text that quotes it: what is composed of it may hold a kept value too.
+export const fieldsGiving: FieldsGivingFunction = ({ payload }, value) => {
+  const fields = typeof payload === "object" && payload !== null ? Object.values(payload) : [];
+  const text = sameValueText(value);
+  const equal = fields.filter((field) => sameValueText(field) === text);
+  return equal.length > 0 ? equal : fields.filter((field) => isValueOf(field, value));
+};
+
+export interface WrittenKeyArgs {
+  readonly keys: Pick<SealingKeys, "forWrite" | "forCopy" | "inPlaceOf">;
+  // The handlings the value may come from: the one that writes it, or, for one written through
+  // `client.raw` and sealed once the batch is projected, each that took it. None outside a
+  // projection.
+  readonly handlings: readonly Handling[];
+  // The event being projected, `null` outside a projection.
+  readonly event: StoredEvent | null;
+  readonly person: string | null;
+  readonly category: string;
+  readonly value: unknown;
+}
+
+export interface WrittenKeyFunction {
+  (args: WrittenKeyArgs): Promise<PersonalKey>;
+}
+
+// The key a personal value is written under. A projection that read a value a forgetting kept may
+// write it back, where the key the event gives would take it out of its restriction. So where the
+// value comes from decides, the first of these that holds, the last three once it read a kept one
+// of the person:
+// 1. the event gives it: the key of the field that does, also when a row read held the same;
+// 2. it was read in the category: the key it was read under, the one in force if under both;
+// 3. it was read in another category: the key the event gives if in force there, or else what the
+//    forgetting that kept it did to the category written;
+// 4. a kept value of the category was read: that one's key, as this may derive from it.
+export const writtenKey: WrittenKeyFunction = async ({
+  keys,
+  handlings,
+  event,
+  person,
+  category,
+  value,
+}) => {
+  // What the last of them wrote, of several.
+  const asEvent = () => keys.forWrite(person, category, handlings.at(-1)?.event ?? event, value);
+  if (person === null) return asEvent();
+  for (const { event: giver } of handlings.toReversed()) {
+    const given = await Promise.all(
+      fieldsGiving(giver, value).map((field) => keys.forWrite(person, category, giver, field)),
+    );
+    // Of fields under different keys, the kept one, as what they give may be either's.
+    const key = given.find(({ retained }) => retained) ?? given[0];
+    if (key !== undefined) return key;
+  }
+  const reads = handlings.flatMap((one) => one.reads.filter((read) => read.person === person));
+  const kept = reads.filter(({ key }) => key.retained);
+  if (kept.length === 0) return asEvent();
+  const text = sameValueText(value);
+  const equal = reads.filter((read) => sameValueText(read.value) === text);
+  const here = equal.filter((read) => read.category === category);
+  if (here.some(({ key }) => !key.retained)) return keys.forWrite(person, category, null);
+  if (here.length > 0) return keys.inPlaceOf(person, here);
+  const [elsewhere] = equal;
+  if (elsewhere !== undefined) {
+    return equal.some(({ key }) => !key.retained)
+      ? asEvent()
+      : keys.forCopy(person, category, elsewhere);
+  }
+  const derived = kept.filter((read) => read.category === category);
+  return derived.length === 0 ? asEvent() : keys.inPlaceOf(person, derived);
+};
