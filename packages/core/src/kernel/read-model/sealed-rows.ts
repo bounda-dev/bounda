@@ -152,7 +152,7 @@ export const sealedValues: SealedValuesFunction = async ({ context, values, pers
         `Read model "${context.layout.readModel}": a row writes "${field.field}", marked .personal(), without naming its person in "${context.layout.person}": a personal value is kept under its person's key`,
       );
     }
-    const key = await context.keys.forWrite(person, field.category, context.event());
+    const key = await context.keys.forWrite(person, field.category, context.event(), value);
     stored[field.keyField] = keyText(key);
     if (!field.sealed) continue;
     const envelope = await seal({

@@ -1,6 +1,6 @@
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createDisposableKey, type PersonalKey } from "../personal-data/crypto.ts";
-import { openedUnder } from "../personal-data/event-store.ts";
+import { keysHolding, openedUnder } from "../personal-data/event-store.ts";
 import {
   coverOf,
   type Forgetting,
@@ -17,7 +17,9 @@ import type { CategoryKey, PersonalKeys } from "../personal-data/wrapped-keys.ts
 export interface SealingKeys {
   // The key a value of the person in the category is written under while `event` is projected:
   // the one the event was opened under, so a value read from an event of a key a forgetting kept
-  // stays under it; else what the first forgetting recorded after the event to cover the category
+  // stays under it. Opened under several of the category, as when a field moved to it already kept,
+  // it is the one of the fields that hold `value`, or a kept one when those are under several or
+  // none is, as for a value a projection made or a caller that names none. Else what the first forgetting recorded after the event to cover the category
   // left of it, the key it kept or a disposable one, and never a key given since, under which a
   // rebuild would show again what an event keeps readable in another category; else the one in
   // force; else the latest a forgetting kept. A row that names no person is written under a
@@ -26,6 +28,7 @@ export interface SealingKeys {
     person: string | null,
     category: string,
     event: StoredEvent | null,
+    value?: unknown,
   ): Promise<PersonalKey>;
   forOpen(person: string, fingerprint: string): Promise<PersonalKey | null>;
   // Whether the person holds a key of the category a forgetting kept.
@@ -58,6 +61,26 @@ const inPlace = ({ key }: CategoryKey): boolean => key.successor === undefined;
 // The newest a forgetting kept comes last.
 const byRetainedSince = (a: Kept, b: Kept): number => (a.retainedSince < b.retainedSince ? -1 : 1);
 
+// The key of the event a value of the category goes under, `undefined` when it opened under none.
+const openedFor = (
+  ofCategory: readonly CategoryKey[],
+  person: string,
+  event: StoredEvent,
+  value: unknown,
+): CategoryKey | undefined => {
+  const fingerprints = new Set(
+    openedUnder(event)
+      .filter((opened) => opened.person === person)
+      .map(({ fingerprint }) => fingerprint),
+  );
+  const opened = ofCategory.filter(({ key }) => fingerprints.has(key.fingerprint));
+  if (opened.length < 2) return opened[0];
+  const holding = keysHolding({ event, person, value });
+  const told = opened.filter(({ key }) => holding.has(key.fingerprint));
+  const among = told.length > 0 ? told : opened;
+  return among.filter(isKept).sort(byRetainedSince)[0] ?? among[0];
+};
+
 interface ChosenArgs {
   readonly held: readonly CategoryKey[];
   // The person's, oldest first.
@@ -68,6 +91,7 @@ interface ChosenArgs {
   readonly person: string;
   readonly category: string;
   readonly event: StoredEvent | null;
+  readonly value: unknown;
 }
 
 // `unnamed` when it takes what a kept key of the category replaced, not fetched yet.
@@ -78,16 +102,10 @@ const chosen = ({
   person,
   category,
   event,
+  value,
 }: ChosenArgs): PersonalKey | "unnamed" | null => {
   const ofCategory = held.filter((key) => key.category === category);
-  const fingerprints = new Set(
-    event === null
-      ? []
-      : openedUnder(event)
-          .filter((opened) => opened.person === person)
-          .map(({ fingerprint }) => fingerprint),
-  );
-  const opened = ofCategory.find(({ key }) => fingerprints.has(key.fingerprint));
+  const opened = event === null ? undefined : openedFor(ofCategory, person, event, value);
   if (opened !== undefined) return opened.key;
   const kept = ofCategory.filter(isKept).sort(byRetainedSince);
   // The first forgetting after the event that covered the category: what it did to the key the
@@ -215,7 +233,7 @@ export const createSealingKeyRing: CreateSealingKeyRingFunction = ({ keys, fetch
   // What the person holds in force or kept, without the keys a reseal superseded.
   const own = async (person: string): Promise<readonly CategoryKey[]> =>
     (await of(person)).filter(inPlace);
-  const forWrite: SealingKeys["forWrite"] = async (person, category, event) => {
+  const forWrite: SealingKeys["forWrite"] = async (person, category, event, value) => {
     if (person === null) {
       disposable ??= createDisposableKey();
       return disposable;
@@ -231,6 +249,7 @@ export const createSealingKeyRing: CreateSealingKeyRingFunction = ({ keys, fetch
       person,
       category,
       event,
+      value,
     });
     if (key !== "unnamed") return key ?? discardedOf(person);
     // Asking again would answer the same, and whoever runs the work again would never end.
@@ -242,7 +261,7 @@ export const createSealingKeyRing: CreateSealingKeyRingFunction = ({ keys, fetch
     unnamed.add(category);
     if (!fetching) throw new KeysMissingError([person]);
     await fetchReplaced();
-    return forWrite(person, category, event);
+    return forWrite(person, category, event, value);
   };
   return {
     fetch,

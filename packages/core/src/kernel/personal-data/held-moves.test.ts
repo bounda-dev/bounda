@@ -6,7 +6,7 @@ import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { createDisposableKey, seal } from "./crypto.ts";
 import { readDeclarationLedger } from "./declaration-ledger.ts";
-import { addHeld, createHoldingOpen } from "./held-moves.ts";
+import { addHeld, createHoldingOpen, sealedBeforeIn } from "./held-moves.ts";
 
 const AT = "2026-03-01T00:00:00.000Z";
 
@@ -82,6 +82,40 @@ describe("opening what a reseal moves while its move waits", () => {
     expect(addHeld(null, null)).toBeNull();
     expect(addHeld({ position: 3, at: 5 }, null)).toEqual({ position: 3, at: 5 });
     expect(addHeld({ position: 3, at: 5 }, { position: 1, at: 9 })).toEqual({ position: 1, at: 5 });
+  });
+});
+
+describe("what a value was sealed under before", () => {
+  const sealedIn = (owner: string | null) => {
+    let reads = 0;
+    const transaction = {
+      acceptedDeclaration: {
+        get: async () => {
+          reads += 1;
+          return declared(["contact"]);
+        },
+        put: async () => {},
+      },
+    };
+    return { of: sealedBeforeIn(transaction, () => owner), reads: () => reads };
+  };
+
+  it("tells its keys with when the database accepted its field, read once", async () => {
+    const { of, reads } = sealedIn("event:customer.Ordered");
+    const address = { field: "address", from: ["f-1"] };
+    expect(await of(address)).toEqual({ from: ["f-1"], acceptedAt: AT });
+    expect(await of({ field: "note", from: ["f-1", "f-2"] })).toEqual({
+      from: ["f-1", "f-2"],
+      acceptedAt: null,
+    });
+    expect(reads()).toBe(1);
+    expect(await sealedIn(null).of(address)).toEqual({ from: ["f-1"], acceptedAt: null });
+  });
+
+  it("tells nothing of one written in the clear", async () => {
+    const { of, reads } = sealedIn("event:customer.Ordered");
+    expect(await of({ field: "address", from: [] })).toBeUndefined();
+    expect(reads()).toBe(0);
   });
 });
 

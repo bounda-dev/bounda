@@ -177,6 +177,30 @@ describe("createPersonalKeyWrapping", () => {
     expect(await keys.get("c-1", DEFAULT_PERSONAL_CATEGORY)).toEqual(stored);
   });
 
+  it("stores a key kept from the start wrapped, beside the one in force, and opens it as one a forgetting kept", async () => {
+    const store = await keyStore();
+    const wrapper = fakeTenant("kid-1");
+    const keys = wrappingOf(wrapper).over(store);
+    const inForce = await keys.create("c-1", "invoices");
+    const kept = { since: "2026-02-01T00:00:00.000Z", lastActiveAt: "2026-01-01T00:00:00.000Z" };
+    const key = await keys.createKept("c-1", "invoices", kept);
+    expect(key.retained).toBe(true);
+    expect(await store.find("c-1", key.fingerprint)).toEqual({
+      category: "invoices",
+      key: { key: expect.any(String), fingerprint: key.fingerprint, kid: "kid-1" },
+      retainedSince: kept.since,
+      lastActiveAt: kept.lastActiveAt,
+    });
+    expect(await fingerprintOf(keys.held("c-1", "invoices"))).toBe(inForce.fingerprint);
+    const opened = await wrappingOf(wrapper).over(store).opened("c-1", key.fingerprint);
+    expect(opened?.retained).toBe(true);
+    await expectSameKey(key, opened);
+
+    const raw = await rawRow();
+    await keys.keep("c-1", "invoices", raw, kept);
+    expect((await store.find("c-1", raw.fingerprint))?.key).toMatchObject({ kid: "kid-1" });
+  });
+
   it("answers a create with the key another writer stored first, unwrapped", async () => {
     const store = await keyStore();
     const wrapper = fakeTenant("kid-1");

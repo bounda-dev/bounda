@@ -6,4 +6,6 @@
 
 A value now takes what happened to it along. In force, it stays in force. Kept, it stays kept, and its retention goes on from when the person was last active. A move to a category that keeps as much asks nothing. Once you accept one to a category that keeps less, what was kept lives by that category's rules: until its retention ends, or at once when it keeps nothing past a forgetting. `bounda personal-data changes` counts whom a move would lose by the same rule, and as restricted only whom a restriction of the new category holds.
 
+A read model tells the two apart when one event holds both in a category: each value copied follows the field it comes from, and one a projection makes out of them counts as kept.
+
 For an adapter of your own: `PersonalKeyStore` gains `keep`, which stores a key as one a forgetting already kept. The storage contracts cover it.

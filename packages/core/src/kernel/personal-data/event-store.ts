@@ -4,9 +4,11 @@ import { type KeyedPerson, keyedPersonId } from "../../adapter/storage/personal-
 import { ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { holderOf } from "../aggregate/stored-types.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { sameValueText } from "../shared/value-search.ts";
 import {
   categoryOf,
   heldFingerprint,
@@ -89,14 +91,20 @@ export const redactedIn: RedactedInFunction = (event) => sealedForGood.get(event
 export interface EnvelopedField {
   readonly person: string;
   readonly category: string;
+  /**
+   * In an event handed out, the fingerprint of the key that opened it, as `openedUnder` tells it;
+   * left out when none did.
+   */
+  readonly key?: string;
 }
 
 export type Envelopes = Readonly<Record<string, EnvelopedField>>;
 
-// What a copy an upcast made holds sealed, by the fields of its shape: one envelope each, and for a
-// field the values of several persons give, every envelope that gives it.
+// What a copy an upcast made holds sealed, by the fields of its shape: one envelope each, every
+// envelope whose value gives each, and those alone of the fields the values of several persons give.
 export interface FedEnvelopes {
   readonly envelopes: Envelopes;
+  readonly givers: Readonly<Record<string, readonly EnvelopedField[]>>;
   readonly shared: Readonly<Record<string, readonly EnvelopedField[]>>;
 }
 
@@ -105,7 +113,7 @@ const envelopes = new WeakMap<StoredEvent, Envelopes | (() => FedEnvelopes)>();
 
 const fedIn = (event: StoredEvent): FedEnvelopes => {
   const held = envelopes.get(event);
-  return typeof held === "function" ? held() : { envelopes: held ?? {}, shared: {} };
+  return typeof held === "function" ? held() : { envelopes: held ?? {}, givers: {}, shared: {} };
 };
 
 export interface EnvelopesInFunction {
@@ -136,6 +144,32 @@ export interface SharedInFunction {
 }
 
 export const sharedIn: SharedInFunction = (event) => fedIn(event).shared;
+
+export interface KeysHoldingArgs {
+  readonly event: StoredEvent;
+  readonly person: string;
+  readonly value: unknown;
+}
+
+export interface KeysHoldingFunction {
+  (args: KeysHoldingArgs): ReadonlySet<string>;
+}
+
+// The fingerprints of the person's keys that opened the fields of `event` that read as `value`:
+// those of every field that does, and of every value an upcast made one of. None for a value no
+// field of the event holds as it is, as one a projection made.
+export const keysHolding: KeysHoldingFunction = ({ event, person, value }) => {
+  const { envelopes: fed, givers } = fedIn(event);
+  const holder = holderOf(event) ?? {};
+  if (value === undefined) return new Set();
+  const written = sameValueText(value);
+  return new Set(
+    Object.entries(fed)
+      .filter(([field]) => sameValueText(holder[field]) === written)
+      .flatMap(([field, own]) => givers[field] ?? [own])
+      .flatMap(({ person: of, key }) => (of === person && key !== undefined ? [key] : [])),
+  );
+};
 
 // Each event handed out with a field opened under a key a forgetting kept, by the event: the same
 // event with those fields `null`, as work that names no basis for them reads it.
@@ -339,9 +373,13 @@ export const withPersonalData: WithPersonalDataFunction = ({
       const value = fields[field];
       if (!isSealed(value)) continue;
       const { person, key: sealedUnder, redacted: gone } = (value as SealedValue).$personal;
-      sealed[field] = { person, category: categoryOf(value as SealedValue) };
       if (gone === true) redacted.push(field);
       const personal = await key(person, sealedUnder);
+      sealed[field] = {
+        person,
+        category: categoryOf(value as SealedValue),
+        ...(personal === null ? {} : { key: heldFingerprint(personal) }),
+      };
       unsealed[field] = await unseal({ key: personal, sealed: value as SealedValue });
       if (personal !== null) {
         const held = keyedOf(person, personal);

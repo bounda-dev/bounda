@@ -8,7 +8,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { appStorage } from "../events/app-event-store.ts";
-import { createDisposableKey, type PersonalKey } from "../personal-data/crypto.ts";
+import { createDisposableKey, type PersonalKey, seal } from "../personal-data/crypto.ts";
 import type { Forgetting } from "../personal-data/forgettings.ts";
 import type { CategoryKey } from "../personal-data/wrapped-keys.ts";
 import { batchPersons } from "../projection/runner.ts";
@@ -147,12 +147,141 @@ describe("the key an event opened under", () => {
     const bo = await storage.personalKeys.create("bo", "default");
     const ring = createSealingKeyRing({ keys: sealingKeysOf(storage), fetching: true });
     expect((await ring.forWrite("ana", "default", event)).fingerprint).toBe(first.fingerprint);
+    // Whatever the value: the one key of the category the event opened under leaves nothing to tell.
+    for (const value of ["a@x", "A@X", null]) {
+      expect((await ring.forWrite("ana", "default", event, value)).fingerprint).toBe(
+        first.fingerprint,
+      );
+    }
     expect((await ring.forWrite("ana", "default", null)).fingerprint).toBe(newer.fingerprint);
     expect((await ring.forWrite("bo", "default", event)).fingerprint).toBe(bo.fingerprint);
     expect(await ring.kept("ana", "default")).toBe(true);
     expect(await ring.kept("ana", "invoices")).toBe(false);
     expect(await ring.kept("bo", "default")).toBe(false);
     expect(batchPersons([event, event])).toEqual(["ana"]);
+  });
+
+  // An invoice of ana, its tax id sealed under the key in force of its category, and its address
+  // under one kept, which a move from another category left it; read through an upcast that makes
+  // a code of the one, and a label of both.
+  const invoiced = async (taxId: unknown, address: unknown) => {
+    const invoices = ({ z, personal }: EventPayloadArgs) =>
+      personal(z.unknown(), { category: "invoices" as never });
+    const read = {
+      aggregates: {
+        customer: {
+          events: {
+            invoiceIssued: {
+              payload: (args: EventPayloadArgs) =>
+                args.z.object({
+                  taxId: invoices(args),
+                  address: invoices(args),
+                  code: invoices(args),
+                  label: invoices(args),
+                }),
+              evolve: () => ({}),
+            },
+          },
+          upcasts: {
+            invoiceIssued: {
+              upcasts: [
+                (payload: Readonly<Record<string, unknown>>) => ({
+                  ...payload,
+                  code: `code of ${payload.taxId}`,
+                  label: `${payload.taxId}, ${payload.address}`,
+                }),
+              ],
+            },
+          },
+          commands: {},
+          policies: {},
+          processes: {},
+        },
+      },
+      readModels: {},
+    } as unknown as Registry;
+    const stores = await memory().createStorage();
+    const storage = appStorage({
+      stored: storedTypesOf([]),
+      storage: stores,
+      aggregates: buildAggregates({ registry: read, ports: {} }),
+      processes: { byName: {} },
+      wrapping: testWrapping(),
+    });
+    await storage.eventStore.append({
+      aggregateType: "customer",
+      aggregateId: "ana",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: "customer",
+          aggregateId: "ana",
+          version: 1,
+          type: "InvoiceIssued",
+          payload: { taxId, address },
+        }),
+      ],
+    });
+    const inForce = await storage.personalKeys.held("ana", "invoices");
+    const kept = await storage.personalKeys.createKept("ana", "invoices", {
+      since: "2026-01-01T00:00:00.000Z",
+      lastActiveAt: "2026-01-01T00:00:00.000Z",
+    });
+    const [written] = await stores.eventStore.readAll({ afterPosition: 0, limit: 1 });
+    if (written === undefined || inForce === null) throw new Error("no event or key");
+    await stores.eventStore.reseal([
+      {
+        position: written.position,
+        person: "ana",
+        payload: {
+          ...(written.payload as object),
+          address: await seal({ key: kept, person: "ana", category: "invoices", value: address }),
+        },
+      },
+    ]);
+    const [event] = await storage.eventStore.readAll({ afterPosition: 0, limit: 1 });
+    if (event === undefined) throw new Error("no event");
+    const ring = createSealingKeyRing({ keys: sealingKeysOf(storage), fetching: true });
+    const names = new Map([
+      [inForce.fingerprint, "in force"],
+      [kept.fingerprint, "kept"],
+    ]);
+    return async (...value: readonly unknown[]) =>
+      names.get((await ring.forWrite("ana", "invoices", event, ...value)).fingerprint);
+  };
+
+  // Which of the two keys the store lists first is chance: each repeats until both came first.
+  const TIMES = Array.from({ length: 12 }, (_, time) => time);
+
+  it("writes each value of an event opened under two keys of the category under the one of the field that holds it", async () => {
+    for (const _ of TIMES) {
+      const under = await invoiced("ES-1", "Main street");
+      expect(await under("ES-1")).toBe("in force");
+      expect(await under("Main street")).toBe("kept");
+    }
+    const dated = await invoiced("2026-01-01T00:00:00.000Z", { street: "Main", number: 1 });
+    expect(await dated(new Date("2026-01-01"))).toBe("in force");
+    expect(await dated({ number: 1, street: "Main" })).toBe("kept");
+  });
+
+  it("writes under the kept one what no field holds as it is, and what fields under both hold alike", async () => {
+    for (const _ of TIMES) {
+      const under = await invoiced("ES-1", "Main street");
+      expect(await under("MAIN STREET")).toBe("kept");
+      expect(await under("es-1")).toBe("kept");
+      expect(await under(null)).toBe("kept");
+      expect(await under()).toBe("kept");
+      const alike = await invoiced("the same", "the same");
+      expect(await alike("the same")).toBe("kept");
+    }
+  });
+
+  it("goes by every value an upcast made the field of", async () => {
+    for (const _ of TIMES) {
+      const under = await invoiced("ES-1", "Main street");
+      expect(await under("code of ES-1")).toBe("in force");
+      expect(await under("ES-1, Main street")).toBe("kept");
+    }
   });
 });
 

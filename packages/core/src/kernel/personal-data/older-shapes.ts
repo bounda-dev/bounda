@@ -578,5 +578,9 @@ export const fedEnvelopes: FedEnvelopesFunction = ({ envelopes, personal, ...arg
   }
   for (const [field, enveloped] of held) if (!fed.has(field)) fed.set(field, enveloped);
   const shared = [...givers].filter(([, all]) => new Set(all.map(({ person }) => person)).size > 1);
-  return { envelopes: Object.fromEntries(fed), shared: Object.fromEntries(shared) };
+  return {
+    envelopes: Object.fromEntries(fed),
+    givers: Object.fromEntries(givers),
+    shared: Object.fromEntries(shared),
+  };
 };
