@@ -1,8 +1,6 @@
 ---
 title: Forgetting in an immutable log
-description: What to do with personal data in events that are never deleted, when keeping it behind a port is enough, when crypto-shredding is the answer, and what Marten, Axon and KurrentDB do instead.
-sidebar:
-  order: 52
+description: "What to do with personal data in events that are never deleted: when a port is enough, when crypto-shredding is, and what others do."
 ---
 
 An event store keeps every event, forever. That is what makes a rebuild honest, an audit trail
@@ -81,7 +79,7 @@ article 18(2) it processes them on; `unrestrict` announces the lift so the perso
 and the reactions that waited run once it comes. With
 `runtime.personalData.retention` the runtime forgets whoever no event has named for that long, the
 GDPR's storage limitation, and a process that calls `forget` at its timeout forgets someone once a
-purpose of the domain ends. The [guide](/guides/personal-data/) has the rest: the types a
+purpose of the domain ends. The [guide](/personal-data/) has the rest: the types a
 forgotten field takes, what read models have to do, what an export holds, who opened what, what
 what a restriction keeps back, how retention counts and where the keys live.
 
@@ -102,7 +100,7 @@ column that SQL must sort is kept in the clear on purpose, and then the read mod
 marked one way or the other, so no copy sits in one nobody decided on. The runtime's own copies are
 its job: [snapshots](/concepts/long-streams/#snapshots), which hold an aggregate's state with its
 fields opened, go with the key, in the same transaction. The outside world is told too: a port that
-sends personal data out declares its [recipient](/guides/personal-data/#recipients), the runtime
+sends personal data out declares its [recipient](/personal-data/recipients/), the runtime
 records whose data each call hands it, and tells it, through the port, to erase the contact at the
 mailing provider or the profile the search index holds, as [keeping an external
 index](/guides/calling-the-outside-world/#keeping-an-external-index) does on the way in.
@@ -150,11 +148,11 @@ have work to do when it happens.
 - **Data in the clear elsewhere.** A field marked `personal` in one event and left plain in
   another is readable through the second one. The mark is per field per event, so mark every
   event that carries the data, or carry it in one. A field marked late is not left out: the
-  runtime [seals in place](/guides/personal-data/#marking-a-field-later) what was written before.
+  runtime [seals in place](/personal-data/marking-later/) what was written before.
 - **What left the store.** Logs that printed a payload, the external systems a policy wrote to,
   and backups. A backup of the whole database restores the keys too, wrapped: with the master key
   it is a copy of the data of everyone it holds, including a person forgotten after it was taken.
-  Every app that declares personal data keeps a [forget ledger](/guides/personal-data/#backups), a
+  Every app that declares personal data keeps a [forget ledger](/personal-data/forget-ledger/), a
   record of every forgetting outside the database, and forgets those persons again when it starts
   on the restored copy, so a restore is no longer outside; a backup that sits unrestored still is. Rotating the tenant's
   key and retiring the older version once those backups expire makes them unreadable as a whole,
@@ -165,7 +163,7 @@ have work to do when it happens.
   code. A command's payload marked `personal` is encrypted where it is stored, scheduled or
   dead-lettered, and `forget` cancels it; a payload left unmarked is not.
 - **Who read what, outside the client.** Every export, dead letter opened and query of a read
-  model with personal fields goes to an [access log](/guides/personal-data/#who-opened-what),
+  model with personal fields goes to an [access log](/personal-data/access-log/),
   never sampled, and a read whose record cannot be kept fails. Code that reads a read model's
   tables directly or through `client.raw` reads its sealed columns as ciphertext, and only the
   columns kept in the clear as they are.
@@ -174,7 +172,7 @@ have work to do when it happens.
 
 ## Where to read more
 
-- [Personal data](/guides/personal-data/): the guide, with `personal`, `person`, `forget` and
+- [Personal data](/personal-data/): the guide, with `personal`, `person`, `forget` and
   the read model's part.
 - [GDPR rights in Bounda](/reference/gdpr/): the regulation article by article, what Bounda
   answers and what is left to the app.

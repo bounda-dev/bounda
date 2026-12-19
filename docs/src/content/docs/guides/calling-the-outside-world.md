@@ -1,8 +1,6 @@
 ---
 title: Calling the outside world
 description: Where a call to a provider goes, a command or a reaction, and how to make it safe to repeat with the idempotency key.
-sidebar:
-  order: 3
 ---
 
 A command decides and a reaction acts. This page is about the calls in between: what a command
@@ -116,7 +114,7 @@ corrected. The port says in its own module what it sends, `sendsPersonalData`, w
 tell whoever received it, and each implementation who that is, `recipient`, or `null` when nothing
 leaves the app through it. The runtime records whose data each call hands to whom, and tells the
 recipient when it has to know: see
-[Recipients](/guides/personal-data/#recipients).
+[Recipients](/personal-data/recipients/).
 
 ## Personal data a port returns
 
@@ -154,7 +152,7 @@ Each method maps to `false`, when it returns nobody's data, or to what it return
 function of the call's `args` and its `result`, the promise awaited, that names the person ids,
 one, several or none, `null` and `undefined` naming nobody; `personsOnError`, the same of a call
 that failed, naming whom its `error` may quote, nobody when left out; and the
-[categories](/guides/personal-data/#categories) of the data, `default` when left out. A port that
+[categories](/personal-data/categories/) of the data, `default` when left out. A port that
 is a function takes one such declaration, or `false`, for its calls, and a port whose calls return
 nobody's data at all says `export const returnsPersonalData = false`.
 
@@ -165,24 +163,24 @@ none, as a field of theirs would be:
 - the text of a dead letter, of a subscriber's failure or of a remembered rejection is encrypted
   under their keys too, so it is listed in their export, withheld from anyone else's (article
   15(4)), unreadable once they are forgotten, and covered by their restriction: see
-  [someone else's data](/guides/personal-data/#someone-elses-data);
-- a person whose processing is [restricted](/guides/personal-data/#restricting-processing) in one
+  [someone else's data](/personal-data/exporting/#someone-elses-data);
+- a person whose processing is [restricted](/personal-data/restricting/) in one
   of the categories, or as a whole, makes the call throw `ProcessingRestrictedError` before the
   handler sees the answer, unless the command names a basis with `processRestricted`, the policy or
   process declares one, or the query asks with `includeRestricted`, and the access log records whom
   that basis let through; a recipient's handler, which tells of a restriction, is never refused;
-- a call that tells a [recipient](/guides/personal-data/#what-was-disclosed) afterwards records
+- a call that tells a [recipient](/personal-data/recipients/#what-was-disclosed) afterwards records
   the data as disclosed to it, and a command's events are appended only while the persons still
   hold the keys the data was read under;
 - a query's access record names them.
 
 What a port returns comes from somewhere other than the person, as articles 14 and 15(1)(g) see it:
-name the provider among the category's [`sources`](/guides/personal-data/#categories), as
+name the provider among the category's [`sources`](/personal-data/categories/), as
 `{ kind: "third-party", name: "HubSpot" }`. A person whose data a command, a policy, a process
 step or a recipient's handler read through a port holds a key of its categories from then on, so
-[their export](/guides/personal-data/#exporting-a-persons-data) lists those categories with their
+[their export](/personal-data/exporting/) lists those categories with their
 sources; a query keeps nothing of what it reads, so it gives them none, and the [record of processing
-activities](/guides/personal-data/#the-record-of-processing-activities) lists, under each category,
+activities](/personal-data/processing-record/) lists, under each category,
 the ports that return its data.
 
 The generator types `Port.ReturnsPersonalData` with the port's interface, so `args` and `result`

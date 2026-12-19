@@ -3,25 +3,30 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "astro dev",
-    "build": "astro build",
+    "generate": "bounda generate --root live",
+    "dev": "pnpm run generate && astro dev",
+    "build": "pnpm run generate && astro build",
     "preview": "astro preview",
-    "typecheck": "astro check"
+    "typecheck": "pnpm run generate && tsc -p live && astro check",
+    "test": "vitest run"
   },
   "dependencies": {
     "@astrojs/starlight": "catalog:",
+    "@bounda-dev/core": "workspace:*",
     "astro": "catalog:",
     "starlight-llms-txt": "catalog:",
     "starlight-page-actions": "catalog:"
   },
   "devDependencies": {
     "@astrojs/check": "catalog:docs",
+    "@bounda-dev/cli": "workspace:*",
     "@emnapi/runtime": "catalog:docs",
     "@fontsource/ibm-plex-sans": "catalog:docs",
     "@fontsource/red-hat-mono": "catalog:docs",
     "@fontsource/science-gothic": "catalog:docs",
     "@resvg/resvg-js": "catalog:docs",
     "satori": "catalog:docs",
-    "typescript": "catalog:docs"
+    "typescript": "catalog:docs",
+    "vitest": "catalog:"
   }
 }

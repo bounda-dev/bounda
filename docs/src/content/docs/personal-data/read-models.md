@@ -1,0 +1,197 @@
+---
+title: Personal data in read models
+description: Columns sealed at rest, columns in the clear, and what a projection does when a person is forgotten.
+---
+
+A read model that projects an event with personal fields has copies of them in its rows. Its
+view marks them, as an event's payload does, with two methods of the field builder:
+
+```ts
+// app/read/customer-directory/view.ts
+import type { View } from "./+types/view";
+
+export const fields = ({ f }: View.FieldsArgs) => ({
+  customerId: f.string().primaryKey().person(),
+  email: f.string().personal().unique(),
+  plan: f.string().notPersonal(),
+});
+```
+
+`.person()` marks the column that holds the id of the person the row is about, a `string`
+column, at most one per read model. A person who appears in many rows, such as a customer in an
+order summary, is marked on that foreign column (`customerId: f.string().index().person()`), with
+its own index if the export of a person with many rows must be fast. `.personal()` marks a column
+that holds their personal data, in the default [category](/personal-data/categories/) or the one it names
+(`.personal({ category: "invoices" })`). The person's [export](/personal-data/exporting/) includes
+the rows that name them, and a [query](/personal-data/access-log/) of a read model with personal fields is
+recorded in the access log.
+
+A value derived from a person's data is their data too, a hash of their email as much as the email,
+so a read model that projects an event with personal fields says whose each row is with `.person()`,
+which lets a [redaction](/personal-data/correcting/) hide the person's values at once, or states in
+its view that it keeps nothing of anyone's data, nor anything derived from it:
+
+```ts
+// app/read/orders-per-day/view.ts
+import type { View } from "./+types/view";
+
+export const fields = ({ f }: View.FieldsArgs) => ({
+  day: f.string().primaryKey().notPersonal(),
+  orders: f.number(),
+  total: f.number(),
+});
+
+// Counts and totals: nothing of the address or the note on an order.
+export const holdsPersonalData = false;
+```
+
+A read model that does neither does not compile in `.bounda/types.ts`, and the app refuses to start
+with `ConfigurationError`, naming the events. One that states it marks no field `.personal()` or
+`.person()`, a redaction neither hides nor rebuilds it and a forgetting leaves it as it is: the
+statement is the app's, and so is anything it keeps that the statement leaves out.
+
+## Sealed at rest
+
+A column marked `.personal()` is sealed: the runtime encrypts each value under the key of the
+row's person in the column's category, as it does an event's field, and the table holds only the
+envelope. Projections write the value and read it back as it was; queries read it opened. Whatever
+goes around them sees ciphertext: a statement run on the database, a copy or a backup of it,
+`client.raw`. Beside it the table keeps `<column>__key`, the fingerprint of the key the value went
+in under, which says nothing of the value.
+
+Once the person's category is forgotten its key is gone, so the column reads as `null` from then
+on, in every copy of the table ever made: forgetting does not depend on what the read model's
+projections do, and a read model needs no projection of `PersonalDataForgotten` for a sealed
+column. The row type says so: a sealed column reads `T | null`. A read model that would rather drop
+the rows of a forgotten person still projects the event and deletes them.
+
+Which key a value goes in under is the runtime's to say: the one the event being projected was
+opened under for that person and category, so a rebuild puts every row under the key it was first
+written under; else the one the person holds; else the last a forgetting kept. A forgetting
+recorded after the event comes before the last two: once one has forgotten the column's category
+the value is written under a key no one keeps, and once one has kept it, under the key it kept,
+whatever key the person has been given since. So a column in another category than the field it
+copies stays forgotten, or restricted, through a rebuild after the person is back, though the
+event still opens. A row with a personal value and no person in its `person` column is refused
+with `ConfigurationError`. A value of a person who holds no key in its category, because the event
+carried no personal data of theirs in it, is written under a key no one keeps and reads as `null`:
+mark the event's field too, in the same category.
+
+A sealed column is never sorted (`orderBy` refuses it) nor filtered by range. `.index()` or
+`.unique()` gives it a blind index instead, `<column>__index`: an HMAC-SHA256 of the value under
+the database's index key, apart for each read model and column, so `where` matches it by equality,
+`ne` or `in`, and `.unique()` holds on it. A value written under a key no one keeps has none:
+nothing finds it by a value it no longer reads, and it holds no place among unique ones.
+
+```ts
+// app/read/customer-directory/queries/by-email.ts
+export const repository = ({ table, email }: Query.RepositoryArgs) => table.findOne({ email });
+```
+
+Hand-written SQL compares the index column to what `client.blindIndex(field, value)` computes:
+
+```ts
+export const repository = async ({ client, email }: Query.RepositoryArgs) =>
+  client.get(
+    `SELECT * FROM "bounda_rm_customer_directory" WHERE ${client.unrestricted()} AND "email__index" = ?`,
+    [await client.blindIndex("email", email)],
+  );
+```
+
+While a [reseal](/personal-data/rotating-keys/#recovering-from-a-full-compromise) moves the table under the database's new key,
+a value has two indexes, one under each key, and the table holds one of them. `where` matches both;
+a statement of your own stays right through it by comparing with `client.blindIndexes(field,
+value)`, every index the value may have, with `IN`.
+
+The index key is one random key per database, created when the first read model with a blind
+index starts and kept wrapped under the [key wrapper](/personal-data/keys/) as the persons' keys are,
+rewrapped with them when the master key rotates: a copy of the database computes no index without
+it. Forgetting empties the index of each value whose key it destroyed, so a forgotten email no
+longer matches anything, nor tells two forgotten rows apart, and its key field then reads
+`forgotten`.
+
+## In the clear
+
+A column that SQL must sort or filter by range is kept in the clear with
+`.personal({ clear: true })`. It is stored as it is, so the read model must project
+`PersonalDataForgotten`, from `projections/bounda/personal-data-forgotten.ts` or from another
+projection of `projections/bounda/` whose `on` names it, or `.bounda/types.ts` does not compile and
+the app does not start:
+
+```ts
+// app/read/customer-directory/projections/bounda/personal-data-forgotten.ts
+import type { Projection } from "./+types/personal-data-forgotten";
+
+export const project = async ({ event, table }: Projection.Args) => {
+  await table.delete({ customerId: event.payload.personId });
+};
+```
+
+A read model that marks a column `.person()` and none `.personal()` while it projects an event
+with personal fields projects `PersonalDataForgotten` too, on the same terms: what it derives from
+them, the length of a note or a hash of an email, is kept in the clear.
+
+What it does is the read model's business: delete the row, as here, keep it without the personal
+columns by upserting it again without them, or keep a count. Its payload says which
+[categories](/personal-data/categories/) went: `categories`, every one but those an exemption kept when the
+person was forgotten as a whole, and only those named when a consent was withdrawn (`whole:
+false`). A read model clears what it holds of those categories alone, so a newsletter's subscribers,
+all of them `marketing`, go when that category does, and stay when only an invoice is at stake:
+
+```ts
+// app/read/newsletter/projections/bounda/personal-data-forgotten.ts
+import type { Projection } from "./+types/personal-data-forgotten";
+
+export const project = async ({ event, table }: Projection.Args) => {
+  const { personId, categories } = event.payload;
+  if (categories.includes("marketing")) await table.delete({ subscriberId: personId });
+};
+```
+
+A column in the clear is read as it is by a direct read of the table, a copy and `client.raw`, and
+the access log records a query that takes `client.raw` on such a read model as unattributed. A
+projection of a personal event handles `null` as well, since a rebuild replays every event, the
+forgotten ones included: a column in the clear that is `NOT NULL` takes a `null` email badly, so
+make it optional and leave it out. A sealed one takes it: `null` is sealed like any value.
+
+A copy keeps a column in the clear as it was, a forgotten person's included: that is what `clear`
+costs. Once the tenant is forgotten, how long a copy keeps it depends on the engine. SQLite through
+libSQL [encrypts the file](/personal-data/keys/#encrypted-database-files) under the tenant's key, so no copy opens.
+PostgreSQL has no encryption of its own under a key per tenant ([PostgreSQL
+wiki](https://wiki.postgresql.org/wiki/Transparent_Data_Encryption)), so a copy keeps the column
+for as long as you keep the copy. A Durable Object empties its storage, but Cloudflare keeps its
+[point-in-time history](https://developers.cloudflare.com/durable-objects/api/storage-api/) for 30
+days, encrypted under [keys of its
+own](https://developers.cloudflare.com/durable-objects/reference/data-security/), not the
+tenant's. Wherever a copy is restored under the app, the tenant is forgotten in it again before it
+serves anything, and an app names, once as it starts, the fields kept in the clear in a database not
+encrypted under the tenant's key. To keep a column readable in no copy, seal it: `.personal()`
+without `clear`, found by equality through its blind index, never sorted or filtered by range.
+
+## What a forgetting kept
+
+A category an exemption of article 17(3) keeps past `forget(person)` is restricted until its
+retention ends (see [Categories](/personal-data/categories/)). The runtime marks the key field of each value written
+under the key it kept, so a query leaves those rows out but on the `erasure-exemption` basis or one
+of article 18(2), and the export marks those fields restricted. A person who comes back gets a new key: what
+is written of them from then on goes under it and reads as any other row, while the rows from before
+stay out of sight. When the kept key's retention ends the key goes, and the old values read as
+`null`, while the new ones still read: the key, not the text, tells them apart.
+
+## Written around the runtime
+
+A projection that takes `client.raw` writes through the driver, around the runtime. Whatever it
+leaves in a sealed column in the clear, or in a personal column without its key field, is sealed
+before the batch commits, so nothing it wrote in the clear is ever stored. A projection that writes
+a value of another person through the driver still names the row's person in the `person` column.
+
+## Changing a column's mark
+
+A read model whose personal columns change, a column newly sealed, kept in the clear, or given a
+blind index, goes through its rows once when the app starts, before anything reads them, a page per
+transaction: a value in the clear in a column now sealed is sealed, an envelope in a column now kept
+in the clear is opened, a missing key field or blind index is filled. A column whose stored type
+changes needs a rebuild, as any such change does: on SQLite a `number` or `boolean` column newly
+sealed, which becomes text, and on PostgreSQL any but a `string` one. A primary key is never
+sealed, and a field whose name ends in `__key` or `__index` is refused, since the runtime keeps
+those columns.

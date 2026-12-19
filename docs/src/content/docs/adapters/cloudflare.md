@@ -1,8 +1,6 @@
 ---
 title: Cloudflare
 description: A Bounda store in a Durable Object, one per tenant, with no server and no background process.
-sidebar:
-  order: 3
 ---
 
 `@bounda-dev/cloudflare` runs a Bounda app on Cloudflare: a Worker in front and a
@@ -151,7 +149,7 @@ runs under `createTestApp` or an app you stop yourself.
 ## The master key
 
 `masterKey({ from: "BOUNDA_MASTER_KEY" })` reads the object's `env` too, so the
-[master key](/guides/personal-data/#a-master-key) that wraps every person's key is a secret of
+[master key](/personal-data/keys/#a-master-key) that wraps every person's key is a secret of
 the Worker, shared by every tenant's object, and never in the object's SQLite. A project from
 `create-bounda` has one generated in `.dev.vars`, which `wrangler dev` and the tests in `workerd`
 read and Git ignores, and a `.dev.vars.example` that names it. Before the first deploy, set it:
@@ -165,10 +163,10 @@ start, with a `ConfigurationError` that names the variable.
 
 ## Tenant keys
 
-Each object is a [tenant](/guides/personal-data/#tenants), named by the name it was reached
+Each object is a [tenant](/personal-data/keys/#tenants), named by the name it was reached
 through, `idFromName`'s, or by its id when it has none; its key wraps the keys of its persons and of
 its database, and lives outside the object, so that [forgetting the
-tenant](/guides/personal-data/#forgetting-a-tenant) reaches every point-in-time restore of its
+tenant](/personal-data/forgetting-a-tenant/) reaches every point-in-time restore of its
 storage too. `durableObjectTenantKeys({ storage })` keeps each tenant's key, wrapped under the master
 key, in a keeper: a Durable Object of its own, the class `createBoundaKeeper({ registry, config })`
 returns, one per tenant, in the [jurisdiction](#data-location) `storage` names. Its `registry` is
@@ -235,19 +233,19 @@ its own object alone, one at a time, so none is needed. `prefix` keeps the recor
 root, for two apps on one namespace.
 
 The object answers `freezeTenant` and `unfreezeTenant`, which
-[freeze](/guides/personal-data/#freezing-a-tenant) it, its alarm unarmed until the freeze is
-lifted, `exportTenant`, which [hands the tenant back](/guides/personal-data/#handing-a-tenant-back)
+[freeze](/personal-data/freezing-a-tenant/) it, its alarm unarmed until the freeze is
+lifted, `exportTenant`, which [hands the tenant back](/personal-data/handing-back-a-tenant/)
 before it is forgotten, `forgetTenant`, `rotateTenantKey`, its `reseal` included,
 `retireTenantKeys`, and `personalDataChanges`, `previewPersonalDataChanges` and
 `acceptPersonalDataChanges`, which show, count what it would destroy and
-[accept](/guides/personal-data/#changing-the-declaration) a declaration that keeps less, through its
+[accept](/personal-data/changing-the-declaration/) a declaration that keeps less, through its
 stub, and `connect(stub)` types them; once forgotten, every call
 rejects with `TenantForgottenError`, which `createWorker` answers with `410`. Once its recipients
 are told, the object empties its storage with `deleteAll()` and holds nothing but the forgetting;
 Cloudflare keeps the storage's point-in-time history for
 [30 days](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/), where what
 was not sealed under the tenant's key, a read model's column
-[in the clear](/guides/personal-data/#in-the-clear), stays until then. A keeper's history is kept as
+[in the clear](/personal-data/read-models/#in-the-clear), stays until then. A keeper's history is kept as
 long, and Bounda never restores one: a keeper restored by hand to before a forgetting brings the
 tenant's key back, which, with the tenant's object restored too, opens its data again until that
 history ages out.
@@ -264,7 +262,7 @@ that starts forgets again whoever its restored storage brought back; restoring t
 the object. A read sees every write at once, and with `keepFor` the keeper removes each entry once
 past it on its own alarm, whether the tenant's object is awake or not. An entry the object's
 reconciliation leaves to apply later, as a redaction it can never apply whole, it
-[copies under a later time](/guides/personal-data/#keeping-the-ledger-short) once half of
+[copies under a later time](/personal-data/ledger-upkeep/#keeping-the-ledger-short) once half of
 `keepFor` old, or `keepFor` less `reconcileEvery` when that comes sooner, so a copy outlives the
 alarm. For an object asleep that long, the keeper's alarm wakes it, through the binding
 `cloudflare()` names, once the oldest entry is that old and again while one is, each half of what
@@ -276,12 +274,12 @@ forgetting writes its intention to the keeper before the object commits it, so o
 not get to commit, because it was evicted or its transaction failed, is committed at its next start;
 a forgetting the keeper does not take fails and forgets nobody, and an object whose keeper cannot
 be read does not start. Once a [forgotten
-tenant](/guides/personal-data/#forgetting-a-tenant)'s recipients are all told, its object has the
+tenant](/personal-data/forgetting-a-tenant/)'s recipients are all told, its object has the
 keeper remove every entry and mark of its ledger, and the alarm with them, before it empties its
 own storage; the keeper keeps the tenant's key record, which records the forgetting. The ledger's
-[fence](/guides/personal-data/#freezing-a-tenant) is a row in the keeper, which checks it in the
+[fence](/personal-data/freezing-a-tenant/) is a row in the keeper, which checks it in the
 same transaction as every append and raised mark, so a freeze or a forgetting refuses them from
-any object at once. See [backups](/guides/personal-data/#backups).
+any object at once. See [backups](/personal-data/forget-ledger/).
 
 There is no forget ledger in Workers KV. KV shows a key it has taken "up to 60 seconds or more"
 after it was written, with no bound stated
@@ -291,7 +289,7 @@ it reads would never be applied again. The keeper's reads see every write at onc
 
 ## Rotating the master key
 
-A rotation of the [master key](/guides/personal-data/#rotating-the-master-key) rewraps each
+A rotation of the [master key](/personal-data/rotating-keys/#rotating-the-master-key) rewraps each
 tenant's key in the tenant key store, and on Cloudflare the tenant's own object does it: an object
 that sleeps through the rotation would keep its key under the previous master key. The `scheduled` of `createWorker` reaches them: it lists the tenants of the
 store still under a previous master key and calls `wake()` on each one's object, which arms its
@@ -312,7 +310,7 @@ fails.
 ## Moving tenant keys
 
 A tenant moved to another tenant key store, another KV prefix or binding, or from KV to keepers,
-leaves a [copy of its key](/guides/personal-data/#moving-a-tenants-key-to-another-store) in the
+leaves a [copy of its key](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store) in the
 store it left. The Node CLI cannot reach a KV namespace or a keeper, so on Cloudflare the tenant's
 own object removes it, the one writer of its record, KV included. Name the store it left among
 `formerTenantKeys`:
@@ -329,7 +327,7 @@ runtime: {
 ```
 
 The object opens the former stores when it starts only while the store in force holds no record
-of its tenant, and then [moves the record](/guides/personal-data/#moving-a-tenants-key-to-another-store)
+of its tenant, and then [moves the record](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store)
 into the store in force before anything reads it, so a move needs no copy by hand. Its
 `forgetTenant` removes the copies there once the tenant is forgotten, and `keyCopies` names them,
 as in Node. The `scheduled` of `createWorker` lists every tenant each former store holds a record
@@ -346,14 +344,14 @@ for each tenant whose copies stay, its `named` saying what the store in force he
 copy left: `differs` for keys it neither holds nor retired, `anew` for the tenant's forgetting
 against a live record, `null` for a copy left before it was judged; keep the cron trigger and the former store until a run removes
 and leaves none. A copy holding the tenant's forgetting while the store in force holds a live
-record of it, a tenant [forgotten and made anew](/guides/personal-data/#moving-a-tenants-key-to-another-store),
+record of it, a tenant [forgotten and made anew](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store),
 stays on every run: forget the tenant if it is not meant to live again, or, from a Worker of your
 own, call `removeKeyCopies({ despiteForgetting: true })` on its object. A KV store is told apart
 by its binding and prefix, and a keeper by its binding and jurisdiction, so a former store that is
 the store in force is never swept. While the store in
 force cannot be read, no former store is.
 
-A [forget ledger moved](/guides/personal-data/#moving-the-ledger) to keepers of another binding or
+A [forget ledger moved](/personal-data/ledger-upkeep/#moving-the-ledger) to keepers of another binding or
 jurisdiction leaves its entries in the keepers it left. Name them among `formerForgetLedgers`:
 
 ```ts
@@ -511,7 +509,7 @@ logs, not to the caller, under the rule of [error text](/reference/observability
 before it is read.
 
 Every request it refuses before an object serves it is recorded in the [host
-log](/guides/personal-data/#refused-requests) before the answer goes out: a path that names no
+log](/personal-data/access-log/#refused-requests) before the answer goes out: a path that names no
 route, a method other than `POST`, a body too large or not JSON, a `tenantOf` that throws or names
 no tenant, an `actorOf` that throws or names an actor `as` refuses. It names the tenant and the
 actor once they are known, which is why `tenantOf` and `actorOf` run before the body is read, and
@@ -523,7 +521,7 @@ a call its forgotten or frozen tenant refuses, the object records itself, and th
 record it again.
 
 It has **no authentication** and no operator endpoint, on purpose: it is a starting point. For
-the same reason it never [forgets](/guides/personal-data/) anyone, which cannot be undone, nor
+the same reason it never [forgets](/personal-data/) anyone, which cannot be undone, nor
 restricts anyone's processing. An app with users writes its own `fetch` and talks to a store with
 `connect`, whose `forget`, `restrict` and `unrestrict` it calls behind its own authentication.
 `tenantStub` reaches the tenant's object as `createWorker` does, through the binding and in the
@@ -553,7 +551,7 @@ reads them, and stopped when the Worker stops reading, so a person's long histor
 tenant, never has to fit in one RPC answer. `bounda status` runs where Node can open the store, so a Durable Object's is read
 through `status()`, from an admin route of the Worker, say, and `bounda samples capture` likewise
 through `captureStoredSamples(stub)`, as [guarding what the store
-holds](/guides/changing-events/#on-cloudflare) shows. A part the object cannot read comes
+holds](/guides/guarding-the-store/#on-cloudflare) shows. A part the object cannot read comes
 back marked `{ unreadable: true }` rather than failing the call, as on any host
 ([observability](/reference/observability/)): check `unreadableParts(status)` before answering it
 as complete.
@@ -595,7 +593,7 @@ anyone can send. The actor is an id, never a name or an email, since events keep
 refuses one that reaches it that way with the same error. An `actorOf` that names such an actor is
 the Worker's mistake, not the caller's: the request gets a 500 and the log says so, without the
 value. An `actorOf` that throws, as one does for a request it cannot authenticate, gets a 500 too.
-Each is recorded in the [host log](/guides/personal-data/#refused-requests), `actor-invalid` or
+Each is recorded in the [host log](/personal-data/access-log/#refused-requests), `actor-invalid` or
 `actor-unresolved`, without the actor.
 
 ## Testing
@@ -661,7 +659,7 @@ instead of `@cloudflare/workers-types`. There is no `prepare` script: every scri
   another until the rebuilt table takes the live one's place. Queries read the live table all the
   while. Each slice is one more request to the object, and a slice that fails is retried after
   the dispatcher's poll interval. A read model that a
-  [redaction](/guides/personal-data/#correcting-a-persons-data) settled while its code was not
+  [redaction](/personal-data/correcting/) settled while its code was not
   serving left behind is the exception: a query of it runs as much of its rebuild as a pass of the
   alarm does, and is refused with `READ_MODEL_RESTORING`, a 503, until the alarm's passes finish it.
 - **Cost.** Row writes are what runs out first. Cloudflare counts every index a write updates as

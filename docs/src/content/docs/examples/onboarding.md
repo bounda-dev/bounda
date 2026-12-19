@@ -1,8 +1,6 @@
 ---
 title: The onboarding example
 description: A React Router app that registers, welcomes and activates users, in the repository under examples/onboarding.
-sidebar:
-  order: 1
 ---
 
 `examples/onboarding` in the repository is a React Router 8 app on Bounda. It runs on SQLite out
@@ -61,7 +59,7 @@ export default defineConfig({
 ```
 
 The whole file also names where the tenant's key and the
-[forget ledger](/guides/personal-data/#the-forget-ledger) live, apart from the database, as an app
+[forget ledger](/personal-data/forget-ledger/) live, apart from the database, as an app
 with personal data must: SQLite files under `./keys` and `./ledger`, or the PostgreSQL databases at
 `TENANT_KEYS_URL` and `FORGET_LEDGER_URL`.
 
@@ -98,7 +96,7 @@ implementation: `console` and `memory` export `recipient = null`, since nothing 
 through them, and `postmark`, with `EMAIL_SENDER=postmark` and its tokens in the environment, declares
 Postmark, a processor in the United States on standard contractual clauses. The runtime then records
 whose data each email handed it, and `recipientsOf` lists it for a user who asks who has their data
-(see [Recipients](/guides/personal-data/#recipients)). Postmark knows people by address alone and
+(see [Recipients](/personal-data/recipients/)). Postmark knows people by address alone and
 the app can no longer read a forgotten user's, so every message carries the user's id in its
 metadata, and the address to remove is found by it, for as long as Postmark keeps the message.
 
@@ -162,7 +160,7 @@ fresh key, so the corrected request runs instead of conflicting with the first.
 appear, in the events and in the payloads of the commands that carry them, the scheduled reminder
 among them, in the category `account` that `bounda.personal-data.ts` declares on the basis of the
 contract, and the person is the user, the aggregate's id
-([personal data](/guides/personal-data/)):
+([personal data](/personal-data/)):
 
 ```ts
 // app/domain/user/user-registered.ts
@@ -175,7 +173,7 @@ export const payload = ({ z, personal }: Event.PayloadArgs) =>
 
 Every other field that can hold text is marked too: the user's id with `person` in the commands,
 and the rest with `notPersonal`, so `bounda personal-data inventory` prints a complete
-[record of processing activities](/guides/personal-data/#the-record-of-processing-activities).
+[record of processing activities](/personal-data/processing-record/).
 
 Whoever reads the event sees `string | null`: the policies skip a user forgotten before they ran,
 and the projections skip one a rebuild meets. Each read model projects

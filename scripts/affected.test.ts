@@ -116,6 +116,7 @@ describe("readUnits", () => {
         "sqlite",
         "postgresql",
         "create-bounda",
+        "docs",
         "example-storefront",
       ]),
     );

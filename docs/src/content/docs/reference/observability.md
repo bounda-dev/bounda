@@ -1,8 +1,6 @@
 ---
 title: Observability
 description: The OpenTelemetry spans and metrics Bounda reports, and what to alert on.
-sidebar:
-  order: 4
 ---
 
 The runtime is instrumented with the
@@ -25,14 +23,14 @@ Everything is reported under the scope `@bounda-dev/core`. Spans:
 | Span | When | Attributes |
 | --- | --- | --- |
 | `bounda.command <Type>` | a command is dispatched | `bounda.command.type`, `bounda.aggregate.type`, `bounda.aggregate.id`, `bounda.correlation_id`, `bounda.causation_id`, `bounda.actor` when [someone acts](/concepts/ids-causation-and-correlation/#who-acts), `bounda.outcome` (`stored`, `scheduled`, `rejected`, or `replayed` for a dispatch answered from its `idempotencyKey`), `bounda.event.count`; a rejection adds the event `bounda.command.rejected`, its code in `bounda.rejected`, replayed or not; [how it loaded its aggregate](#how-a-command-loaded-its-aggregate) |
-| `bounda.subscriber <name>` | the dispatcher hands a batch to a projection, the policy runner, the process runner, the notices to [recipients](/guides/personal-data/#recipients) (`recipients`, of kind `policy`), a snapshot subscriber, the retention or the forget ledger's copy; idle passes produce none | `bounda.subscriber`, `bounda.subscriber.kind` (`projection`, `policy`, `process`, `snapshot`, `retention`, `forget-ledger`), `bounda.position.after`, `bounda.event.count`, `bounda.outcome` (`advanced`, `held`, `failed`, `moved`); a snapshot subscriber that wrote snapshots adds `bounda.snapshot.version`, the highest version it wrote, and one event `bounda.snapshot.written` per snapshot, with `bounda.aggregate.id` and `bounda.snapshot.version` |
+| `bounda.subscriber <name>` | the dispatcher hands a batch to a projection, the policy runner, the process runner, the notices to [recipients](/personal-data/recipients/) (`recipients`, of kind `policy`), a snapshot subscriber, the retention or the forget ledger's copy; idle passes produce none | `bounda.subscriber`, `bounda.subscriber.kind` (`projection`, `policy`, `process`, `snapshot`, `retention`, `forget-ledger`), `bounda.position.after`, `bounda.event.count`, `bounda.outcome` (`advanced`, `held`, `failed`, `moved`); a snapshot subscriber that wrote snapshots adds `bounda.snapshot.version`, the highest version it wrote, and one event `bounda.snapshot.written` per snapshot, with `bounda.aggregate.id` and `bounda.snapshot.version` |
 | `bounda.projection <readModel>.<projection>` | a projection handles one event | `bounda.read_model`, `bounda.projection`, the event's id, type and aggregate, `bounda.correlation_id`, `bounda.actor` when the event names one |
 | `bounda.policy <aggregate>.<policy>` | a policy handler runs | `bounda.policy`, the event's id, type and aggregate, `bounda.correlation_id`, `bounda.attempt`, `bounda.actor`: the event's, or whoever retries its dead letter |
 | `bounda.process <aggregate>.<process>` | a process handler runs; `… at <field>` for an `at-<field>.ts`, `… at timeout` for `at-timeout.ts` | `bounda.process`, the event's id, type and aggregate, `bounda.correlation_id`, `bounda.attempt`; for a deadline, `bounda.process`, the process's aggregate type and id and `bounda.correlation_id`; `bounda.actor` as for a policy, or that of what set the deadline |
 | `bounda.recipient <aggregate or read model>.<port>` | a recipient's handler is told of a forgetting, a restriction, its announced lift, its lift or a redaction | `bounda.recipient`, the event's id and type, `bounda.correlation_id`, `bounda.attempt`, `bounda.actor` of whoever retries its dead letter |
 | `bounda.scheduled <Type>` | the worker runs a due command or a process deadline (`bounda.ProcessDeadline`) | `bounda.command.type`, `bounda.aggregate.id`, `bounda.correlation_id`, `bounda.attempt`, `bounda.actor` of whoever scheduled it |
 | `bounda.query <Type>` | a query runs, and each one it composes | `bounda.query.type`, `bounda.read_model`, `bounda.actor` |
-| `bounda.backfill` | the worker seals a batch of events written before the [personal data marks](/guides/personal-data/#marking-a-field-later) of now | `bounda.position.after`, `bounda.event.count` |
+| `bounda.backfill` | the worker seals a batch of events written before the [personal data marks](/personal-data/marking-later/) of now | `bounda.position.after`, `bounda.event.count` |
 | `bounda.operation <operation>` | the client runs `forget`, `restrict`, `unrestrict`, `redact`, `exportPersonalData`, `streamPersonalData` until its header is read, `recipientsOf`, `rebuildReadModel`, or `deadLetters.list`, `count`, `get`, `retry` or `discard` | `bounda.operation`, as named here, `bounda.actor` |
 
 `bounda.actor` is there only when [someone acts](/concepts/ids-causation-and-correlation/#who-acts):
@@ -61,7 +59,7 @@ Metrics:
 The lag gauge is what to alert on: a subscriber whose lag grows is a projection or a policy that is
 failing or stuck, and `app.getLag()` returns the same numbers for a health endpoint, with what a
 failing subscriber is stuck on (see
-[A projection that keeps failing](/guides/deployment/#a-projection-that-keeps-failing)). A
+[A projection that keeps failing](/guides/rebuilding/#a-projection-that-keeps-failing)). A
 subscriber whose checkpoint cannot be read, its read model's own database down say, is logged as
 `a subscriber's checkpoint could not be read` and comes back as `{ subscriber, unreadable: true }`
 beside the others, and `maxLag` is then `null`, never a number a health check could take for
@@ -111,12 +109,12 @@ of each subscriber instead, its text encrypted under the person the event names 
 rows its projection read, named in `readPersons`, or in the clear when that is nobody, whatever
 `errorText` says. `app.subscriberFailures.list()` and
 `.get(subscriber)`, or `bounda status --error-text`, open it, and each call is recorded in the
-[access log](/guides/personal-data/#who-opened-what); once the person is forgotten it reads `null`.
+[access log](/personal-data/access-log/); once the person is forgotten it reads `null`.
 A failure the subscriber got past, or of a subscriber the app no longer runs, is removed with its
 text once [`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures),
 30 days by default, has passed since it was resolved or last failed, by the scheduled-command
 worker, or on a host without one when `nextDueAt()` wakes it; one whose text is sealed under a
-[restricted](/guides/personal-data/#restricting-processing) person stays while the restriction
+[restricted](/personal-data/restricting/) person stays while the restriction
 lasts and the text still opens, and goes within the hour after it is lifted.
 Your own logger calls
 around the app, in a request handler, can follow the same rule with `errorFields`:
@@ -179,7 +177,7 @@ in-memory span exporter, such as `InMemorySpanExporter` from `@opentelemetry/sdk
 
 Who opened whose personal data is not in a span. A tracing backend samples, and drops spans under
 load, which is right for latency and wrong for an audit trail, where one missing entry is a
-read nobody can account for. The [access log](/guides/personal-data/#who-opened-what) is
+read nobody can account for. The [access log](/personal-data/access-log/) is
 delivered on its own: to `bounda.audit.ts` when the project has one, else to the app's logger at
 `info` with the message `personal data accessed`, never sampled, and a hook that fails fails the
 read. Spans carry `bounda.actor` to find the work of one actor in a trace, not to account for it:

@@ -1,8 +1,6 @@
 ---
 title: Sagas, policies and processes
 description: Why Bounda has policies and processes but no saga module, and why compensation is a command the handler sends rather than a hook the runtime calls.
-sidebar:
-  order: 20
 ---
 
 "Saga" means three different things depending on whose documentation you read. In the

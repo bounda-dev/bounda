@@ -1,0 +1,78 @@
+---
+import Default from "@astrojs/starlight/components/Header.astro";
+import { docsSectionsOf } from "../positions.ts";
+
+const sections = docsSectionsOf(Astro.locals.starlightRoute.sidebar);
+---
+
+<div class="rows">
+  <div class="first"><Default /></div>
+  <nav class="sections print:hidden" aria-label="Sections">
+    <ul>
+      {
+        sections.map(({ label, href, isCurrent }) => (
+          <li>
+            <a href={href} class="bounda-label" aria-current={isCurrent ? "true" : undefined}>
+              {label}
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </nav>
+</div>
+
+<style>
+  /* Over the header's own padding, so its bottom edge is the line the sections sit on. */
+  .rows {
+    height: calc(100% + 2 * var(--sl-nav-pad-y));
+    margin-block: calc(-1 * var(--sl-nav-pad-y));
+  }
+
+  .first {
+    height: calc(100% - var(--bounda-sections-height));
+  }
+
+  .sections {
+    display: none;
+  }
+
+  @media (min-width: 50rem) {
+    .sections {
+      display: block;
+      height: var(--bounda-sections-height);
+      /* Out to the edges of the header, whose padding holds the first row. */
+      margin-inline: calc(-1 * var(--sl-nav-pad-x));
+      padding-inline: var(--sl-nav-pad-x);
+    }
+
+    ul {
+      display: flex;
+      gap: clamp(1.25rem, 2.6vw, 2.5rem);
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    a {
+      display: flex;
+      align-items: center;
+      height: calc(100% + 1px);
+      border-bottom: 1px solid transparent;
+      color: var(--sl-color-gray-3);
+      text-decoration: none;
+      white-space: nowrap;
+      transition: color 160ms cubic-bezier(0.22, 0.8, 0.16, 1);
+    }
+
+    a:hover {
+      color: var(--sl-color-white);
+    }
+
+    a[aria-current="true"] {
+      border-bottom-color: var(--sl-color-white);
+      color: var(--sl-color-white);
+    }
+  }
+</style>

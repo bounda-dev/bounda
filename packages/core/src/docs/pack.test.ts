@@ -1,18 +1,31 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { GROUPS, packDocs, renderIndex } from "./pack.ts";
+import { type DocsSection, packDocs, renderIndex } from "./pack.ts";
 
 const SITE = "https://docs.bounda.dev";
 
-const page = (title: string, order: number, body = "Body.\n") =>
-  `---\ntitle: ${title}\ndescription: About ${title.toLowerCase()}.\nsidebar:\n  order: ${order}\n---\n\n${body}`;
+const page = (title: string, body = "Body.\n") =>
+  `---\ntitle: ${title}\ndescription: About ${title.toLowerCase()}.\n---\n\n${body}`;
+
+const section = (label: string, ...slugs: readonly string[]): DocsSection => ({
+  label,
+  groups: [{ label: `${label}, all of it`, pages: slugs.map((slug) => ({ slug })) }],
+});
 
 let root: string;
 let source: string;
 let target: string;
+
+const pack = (...slugs: readonly string[]) =>
+  packDocs({
+    source,
+    target,
+    sections: [section("Build", ...slugs)],
+    version: "0.2.0",
+    site: SITE,
+  });
 
 const write = async (path: string, text: string): Promise<void> => {
   await mkdir(dirname(join(source, path)), { recursive: true });
@@ -33,13 +46,22 @@ describe("packDocs", () => {
   it("writes every page as Markdown with relative links, and an index in sidebar order", async () => {
     await write(
       "getting-started/index.md",
-      page("Getting started", 0, "Then [test](/guides/testing/)."),
+      page("Getting started", "Then [test](/guides/testing/)."),
     );
-    await write("guides/testing.md", page("Testing", 3));
-    await write("guides/project-layout.md", page("Project layout", 0));
-    await write("reference/cli.md", page("CLI", 0));
+    await write("guides/testing.md", page("Testing"));
+    await write("guides/project-layout.md", page("Project layout"));
+    await write("reference/cli.md", page("CLI"));
 
-    const files = await packDocs({ source, target, version: "0.2.0", site: SITE });
+    const files = await packDocs({
+      source,
+      target,
+      sections: [
+        section("Start", "getting-started", "guides/project-layout"),
+        section("Reference", "reference/cli", "guides/testing"),
+      ],
+      version: "0.2.0",
+      site: SITE,
+    });
 
     expect(files).toEqual([
       "README.md",
@@ -53,43 +75,56 @@ describe("packDocs", () => {
     );
     const index = await readFile(join(target, "README.md"), "utf8");
     expect(index).toContain("Bounda 0.2.0");
-    expect(index.indexOf("(./guides/project-layout.md)")).toBeLessThan(
-      index.indexOf("(./guides/testing.md)"),
-    );
-    expect(index.indexOf("## Getting started")).toBeLessThan(index.indexOf("## Guides"));
-    expect(index).not.toContain("## Examples");
+    const places = [
+      "## Start",
+      "(./getting-started/index.md)",
+      "(./guides/project-layout.md)",
+      "## Reference",
+      "(./reference/cli.md)",
+      "(./guides/testing.md)",
+    ].map((text) => index.indexOf(text));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
   });
 
   it("replaces what an earlier pack left", async () => {
     await mkdir(join(target, "guides"), { recursive: true });
     await writeFile(join(target, "guides/removed.md"), "old");
-    await write("guides/testing.md", page("Testing", 0));
+    await write("guides/testing.md", page("Testing"));
 
-    await packDocs({ source, target, version: "0.2.0", site: SITE });
+    await pack("guides/testing");
 
     await expect(readFile(join(target, "guides/removed.md"), "utf8")).rejects.toThrow();
   });
 
-  it("refuses a page outside a known group and a file that is not Markdown", async () => {
-    await write("blog/launch.md", page("Launch", 0));
-    await write("guides/diagram.svg", "<svg />");
-    await write("guides/notes.mdx.bak", "old");
+  it("refuses a page the sidebar does not list and a file that is not Markdown", async () => {
+    await write("guides/launch.md", page("Launch"));
+    await write("guides/testing.svg", "<svg />");
+    await write("guides/testing.mdx.bak", "old");
 
-    await expect(packDocs({ source, target, version: "0.2.0", site: SITE })).rejects.toThrow(
-      "docs outside a known group or not Markdown: blog/launch.md, guides/diagram.svg, guides/notes.mdx.bak",
+    await expect(pack("guides/testing")).rejects.toThrow(
+      "docs missing from the sidebar or not Markdown: guides/launch.md, guides/testing.mdx.bak, guides/testing.svg",
+    );
+  });
+
+  it("refuses a sidebar that lists a page there is not", async () => {
+    await write("guides/testing.md", page("Testing"));
+
+    await expect(pack("guides/testing", "guides/gone")).rejects.toThrow(
+      "the sidebar lists guides/gone, which is no page",
     );
   });
 
   it("refuses a link to an anchor its page has no heading of, and a page with two headings of one", async () => {
-    await write("guides/testing.md", page("Testing", 0, "## Doubles\n"));
-    await write("guides/sagas.md", page("Sagas", 1, "See [doubles](/guides/testing/#doubles)."));
-    await packDocs({ source, target, version: "0.2.0", site: SITE });
-    await write("guides/sagas.md", page("Sagas", 1, "See [fakes](/guides/testing/#fakes)."));
-    await expect(packDocs({ source, target, version: "0.2.0", site: SITE })).rejects.toThrow(
+    await write("guides/testing.md", page("Testing", "## Doubles\n"));
+    await write("guides/sagas.md", page("Sagas", "See [doubles](/guides/testing/#doubles)."));
+    await pack("guides/testing", "guides/sagas");
+    await write("guides/sagas.md", page("Sagas", "See [fakes](/guides/testing/#fakes)."));
+    await expect(pack("guides/testing", "guides/sagas")).rejects.toThrow(
       "guides/sagas.md: no heading for the link /guides/testing/#fakes",
     );
-    await write("guides/sagas.md", page("Sagas", 1, "## Undo\n\n## Undo\n"));
-    await expect(packDocs({ source, target, version: "0.2.0", site: SITE })).rejects.toThrow(
+    await write("guides/sagas.md", page("Sagas", "## Undo\n\n## Undo\n"));
+    await expect(pack("guides/testing", "guides/sagas")).rejects.toThrow(
       "guides/sagas.md: two headings make the anchor #undo",
     );
   });
@@ -106,9 +141,9 @@ describe("packDocs", () => {
       "  </TabItem>",
       "</Tabs>",
     ].join("\n");
-    await write("guides/testing.mdx", page("Testing", 0, tabs));
-    await write("guides/sagas.md", page("Sagas", 1, "See [engines](/guides/testing/#engines)."));
-    await packDocs({ source, target, version: "0.2.0", site: SITE });
+    await write("guides/testing.mdx", page("Testing", tabs));
+    await write("guides/sagas.md", page("Sagas", "See [engines](/guides/testing/#engines)."));
+    await pack("guides/testing", "guides/sagas");
     expect(await readFile(join(target, "guides/sagas.md"), "utf8")).toContain(
       "(./testing.md#engines)",
     );
@@ -124,10 +159,10 @@ describe("packDocs", () => {
       "  </TabItem>",
       "</Tabs>",
     ].join("\n");
-    await write("guides/testing.mdx", page("Testing", 0, tabs));
-    await write("guides/sagas.md", page("Sagas", 1, "See [testing](/guides/testing/)."));
+    await write("guides/testing.mdx", page("Testing", tabs));
+    await write("guides/sagas.md", page("Sagas", "See [testing](/guides/testing/)."));
 
-    const files = await packDocs({ source, target, version: "0.2.0", site: SITE });
+    const files = await pack("guides/testing", "guides/sagas");
 
     expect(files).toEqual(["README.md", "guides/sagas.md", "guides/testing.md"]);
     expect(await readFile(join(target, "guides/testing.md"), "utf8")).toBe(
@@ -137,9 +172,9 @@ describe("packDocs", () => {
   });
 
   it("leaves a Markdown page's prose alone even where it reads like MDX", async () => {
-    await write("guides/sagas.md", page("Sagas", 0, "import the rest\n<Steps>\n"));
+    await write("guides/sagas.md", page("Sagas", "import the rest\n<Steps>\n"));
 
-    await packDocs({ source, target, version: "0.2.0", site: SITE });
+    await pack("guides/sagas");
 
     expect(await readFile(join(target, "guides/sagas.md"), "utf8")).toContain(
       "import the rest\n<Steps>",
@@ -148,46 +183,40 @@ describe("packDocs", () => {
 });
 
 describe("renderIndex", () => {
-  it("lists each group's pages by order, then by title, with their descriptions", () => {
+  it("lists the pages by section and group, in the sidebar's order, with their descriptions", () => {
     const pages = [
-      { path: "guides/b.md", title: "B", description: "Second.", order: 1, body: "" },
-      { path: "guides/c.md", title: "C", description: "Tied, later title.", order: 1, body: "" },
-      { path: "guides/a.md", title: "Y", description: "First.", order: 0, body: "" },
-      { path: "concepts/z.md", title: "Z", description: "Why.", order: 0, body: "" },
+      { path: "guides/a.md", title: "A", description: "First.", body: "" },
+      { path: "guides/index.md", title: "Guides", description: "All of them.", body: "" },
+      { path: "concepts/z.md", title: "Z", description: "Why.", body: "" },
     ];
-    expect(renderIndex({ pages, version: "1.2.3", site: SITE })).toBe(
+    const sections = [
+      {
+        label: "Build",
+        groups: [
+          { label: "Deciding", pages: [{ slug: "guides/a" }] },
+          { label: "Reading", pages: [{ slug: "concepts/z" }, { slug: "guides" }] },
+        ],
+      },
+    ];
+    expect(renderIndex({ pages, sections, version: "1.2.3", site: SITE })).toBe(
       [
         "# Bounda documentation",
         "",
         "The documentation of Bounda 1.2.3, the version installed next to this file. Read it",
         `instead of guessing an API: it matches the code you run. ${SITE} serves the latest release.`,
         "",
-        "## Guides",
+        "## Build",
         "",
-        "- [Y](./guides/a.md): First.",
-        "- [B](./guides/b.md): Second.",
-        "- [C](./guides/c.md): Tied, later title.",
+        "### Deciding",
         "",
-        "## Concepts",
+        "- [A](./guides/a.md): First.",
+        "",
+        "### Reading",
         "",
         "- [Z](./concepts/z.md): Why.",
+        "- [Guides](./guides/index.md): All of them.",
         "",
       ].join("\n"),
     );
-  });
-});
-
-describe("GROUPS", () => {
-  it("are the docs sidebar's autogenerated groups, in its order", async () => {
-    const config = await readFile(
-      fileURLToPath(new URL("../../../../docs/src/sidebar.ts", import.meta.url)),
-      "utf8",
-    );
-    const sidebar = [
-      ...config.matchAll(
-        /label: "([^"]+)", items: \[\{ autogenerate: \{ directory: "([^"]+)" \} \}\]/g,
-      ),
-    ].map(([, label, directory]) => ({ directory, label }));
-    expect(GROUPS).toEqual(sidebar);
   });
 });

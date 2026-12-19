@@ -7,7 +7,7 @@ const maxWorkers = process.env.CI ? undefined : (process.env.BOUNDA_TEST_WORKERS
 
 export default defineConfig({
   test: {
-    projects: ["packages/*", "examples/*", ".github/scripts", "scripts"],
+    projects: ["packages/*", "examples/*", "docs", ".github/scripts", "scripts"],
     passWithNoTests: true,
     ...(maxWorkers === undefined ? {} : { maxWorkers }),
     sequence: { sequencer: BalancedShards },

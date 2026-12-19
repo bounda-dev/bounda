@@ -1,0 +1,117 @@
+---
+title: Retention
+description: "Forget people on your behalf: after inactivity, when a purpose ends, or category by category."
+---
+
+The GDPR's storage limitation asks that personal data be kept no longer than its purpose needs.
+Bounda covers the two ways a purpose ends: a person who stops coming back, and something the
+domain decides.
+
+## Inactivity
+
+```ts
+// bounda.config.ts
+export default defineConfig({
+  storage: sqlite({ path: "./data/app.db" }),
+  runtime: { personalData: { retention: "730d" } },
+});
+```
+
+With `runtime.personalData.retention` set, the runtime forgets a person no event has named for that
+long, as `forget` does, with `reason: "retention"` in `PersonalDataForgotten`. There is no default:
+without it nobody is forgotten for inactivity. The setting is app-wide, with no override per
+aggregate, because a person's events span aggregates: a customer who places an order is active, as
+a customer, whatever aggregate the order is.
+
+Activity is an event of the app's aggregates that names the person, by its field marked `person`
+or its aggregate's id, as the [export](/personal-data/exporting/) finds them. The runtime's own
+events on `bounda:<personId>` are not activity: restricting or lifting a restriction does not
+start the clock again, and neither does forgetting, which the runtime records instead. A person
+active again after being forgotten starts a new clock from that activity; their old events stay
+unreadable. A person with any [restriction](/personal-data/restricting/) is left alone while it lasts,
+since keeping their data is what they asked for, and is forgotten once it is lifted if they are due
+by then; a category's own retention leaves alone only the keys of a restricted category, or of a
+person restricted as a whole.
+
+No timer is armed per person. A subscriber of the dispatcher, `retention`, follows the stream from
+its first event and records in `bounda_persons` when each person was last active and last
+forgotten, with its own checkpoint, in batches, like any subscriber; it shows in the lag, and
+started over from the first event it records the same rows. Every pass of the scheduled-command
+worker then sweeps: an indexed read of the persons whose last activity is older than the
+retention, not restricted and not forgotten since, a bounded batch of them each forgotten in a
+transaction of its own. One instance sweeps at a time, under a lease kept in `bounda_checkpoints`
+that the others leave alone until it lapses, two minutes after the holder last renewed it; an
+instance that stalled past its lease stops at the next person, and the one that took it over goes
+on. The deadline is worked out at sweep time from the setting, so a longer one applies at once, to
+everyone; a shorter one, or turning it on over a history, destroys nothing until you [accept
+it](/personal-data/changing-the-declaration/), and whoever was already inactive for that long is forgotten in the
+passes after that. A person named by an event the subscriber has not recorded yet is
+left for a later pass, read in the transaction that forgets them, so nobody is forgotten for an
+activity the row does not show yet, nor twice when a lease changes hands mid-way; an event stored in
+a transaction running beside it may still be forgotten with them, as one a command stores while
+`forget` runs may be. A person the sweep could not forget, because their forget failed or their
+row is behind, waits on their own, half a minute at first and twice as long after each failure up
+to an hour, while the pass goes on with the next ones. The wait is kept on their row in
+`bounda_persons`, written only when an attempt does not succeed, so every instance skips them
+until it ends and a restart backs off from where it was; their next activity, or their
+forgetting, clears it. `nextDueAt()` names the end of that wait, so a host never wakes for them
+again at once. A database that cannot keep the wait, read-only after a failover say, pauses the
+sweep in that instance instead, for as long and growing the same way.
+
+A host without a polling worker learns of it from `app.nextDueAt()`, which names the earliest
+retention deadline with the scheduled commands, so a [Durable Object](/adapters/cloudflare/)
+arms its alarm for it.
+
+## End of purpose
+
+The domain knows when a purpose ends, so a [process](/guides/sagas/) decides: "forget the customer
+30 days after their account closed, unless it reopens" is a process started by `AccountClosed`,
+completed by `AccountReopened`, with a timeout of 30 days whose handler forgets them.
+
+```ts
+// app/domain/customer/processes/erasure/index.ts
+import type { Process } from "./+types/index";
+
+export const config = ({ events }: Process.ConfigArgs) => ({
+  startedBy: [events.customer.AccountClosed],
+  completedBy: [events.customer.AccountReopened],
+  timeout: "30d",
+});
+```
+
+```ts
+// app/domain/customer/processes/erasure/at-timeout.ts
+import type { Process } from "./+types/at-timeout";
+
+export const handler = async ({ aggregateId, forget }: Process.DeadlineArgs) => {
+  await forget(aggregateId);
+};
+```
+
+Policies and processes receive `forget(personId, options)` in their arguments, next to `commands`,
+with the same `categories` a client's `forget` takes. It
+forgets as `forget` on the app does, with `reason: "requested"`, inside the run's own unit of work:
+the forgetting commits with the run's commands and its step, in the same transaction, or not at
+all, so a run that fails and is retried forgets once. It resolves at once, before the commit, and
+rejects an empty id with `ValidationError`. The `PersonalDataForgotten` it appends is caused by the
+event the handler reacted to, one hop deeper, as its commands are.
+
+## Each category for its own time
+
+"Keep the invoices six years, the profile thirty days" is two [categories](/personal-data/categories/), each with
+its retention. A declared category is forgotten on its own once the person has been inactive for
+its retention, as `forget(person, { categories })` does, with `reason: "retention"` and `whole:
+false`: the profile goes thirty days after their last activity, the invoices six years after it,
+whatever the other categories do. A category an [exemption](/personal-data/categories/) keeps is forgotten that
+way too when its retention ends, even when the app's retention forgot the person as a whole earlier:
+that forgetting kept it, and its time runs from the activity it kept.
+
+Activity is the person's, as for the app's retention: any event of the app's aggregates that names
+them, whatever category it carries, so a customer who keeps ordering keeps their profile. The sweep
+reads each category's keys by their last activity, recorded on every key the person holds in force
+by the same subscriber, `retention`, which runs whenever the app has a retention or declares a
+category; a key whose category is restricted, or whose person is as a whole, is left alone, and a key the sweep could not
+forget waits on its own row, as a person does. `runtime.personalData.retention` is the default
+category's retention, and forgets the person as a whole: every category but those a legal
+obligation keeps, after which each declared category has nothing left to forget but what was
+kept.

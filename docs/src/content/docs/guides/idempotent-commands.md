@@ -1,8 +1,6 @@
 ---
 title: Idempotent commands
 description: Let a client send a command again without running it twice, with the idempotencyKey option, the Idempotency-Key header and a form's idempotencyKey field.
-sidebar:
-  order: 9
 ---
 
 A command can reach the app twice: the client retried after a timeout, the user clicked twice, a
@@ -43,20 +41,20 @@ means to do once, such as a UUID made when the form is submitted and sent again 
 it. It is remembered for `runtime.commands.idempotencyKeyLifetime`, 24 hours by default; past it
 the key is free for another command, and the scheduled-command worker purges the record from
 `bounda_idempotency_keys` ([configuration](/reference/configuration/#commands)).
-What a command answered is the [personal data](/guides/personal-data/#remembered-answers) of the
+What a command answered is the [personal data](/personal-data/forgetting/#remembered-answers) of the
 person it touches, so it is kept encrypted under their keys, and erased when they are forgotten or
 their data redacted: the same key then rejects with `IdempotentAnswerErasedError`
 (`IDEMPOTENT_ANSWER_ERASED`) and runs nothing until it expires, so a late retry neither repeats the
 command nor brings back what the person had erased. The key is stored only as an HMAC under the
 database's key, its text sealed with the answer, so a key that quotes someone is never kept in the
-clear either. An answer sealed under other [personal-data marks](/guides/personal-data/#remembered-answers)
+clear either. An answer sealed under other [personal-data marks](/personal-data/forgetting/#remembered-answers)
 than the app runs with is erased, and its key rejects the same way: a deploy that changes what is
 marked personal erases the answers remembered before it. One that
-[renames an event type](/guides/changing-events/#renaming-an-event-type) changes no mark, so the
+[renames an event type](/guides/renaming-events/#renaming-an-event-type) changes no mark, so the
 answers remembered before it replay after it, their `eventTypes` under the current names.
 
 A key names a command by its lineage, not by its name, so a command
-[renamed](/guides/changing-events/#scheduled-commands) keeps its keys: the same key sent again under
+[renamed](/guides/stored-state/#scheduled-commands) keeps its keys: the same key sent again under
 the new name, with the same payload and `delay`, answers what the command answered under the old
 one, and a delayed command stays scheduled once. A payload in a new shape is another payload, so
 the key with it is refused with `IdempotencyKeyConflictError`.

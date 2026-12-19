@@ -1,8 +1,6 @@
 ---
 title: Every module is a hexagon
 description: Why each aggregate and read model in Bounda declares its own ports, keeps their implementations beside it and has one chosen by name.
-sidebar:
-  order: 60
 ---
 
 Alistair Cockburn's ports and adapters, the hexagonal architecture, wants an application that
@@ -16,7 +14,7 @@ The usual drawing puts one hexagon around the whole application. Bounda draws it
 **every aggregate and every read model is its own hexagon**, with its ports at its root, their
 implementations in its own `infrastructure/` and the choice between them made under its own name.
 This page says why, and what it costs. How to write one is in
-[Project layout](/guides/project-layout/#ports-portts).
+[Project layout](/guides/ports/).
 
 ## One module, one port, two implementations
 
@@ -52,7 +50,7 @@ ports: { order: { notifier: async (confirmation) => void sent.push(confirmation)
 ```
 
 Both are typed from what the generator found and checked again at boot
-([the rules](/guides/project-layout/#ports-portts)), and a test gets only the ports it passes.
+([the rules](/guides/ports/)), and a test gets only the ports it passes.
 
 ## Implementations depend on their port
 
@@ -166,7 +164,7 @@ it is for. *Implementation* is the plain word TypeScript already uses for fulfil
 
 ## Where to read more
 
-- [Ports](/guides/project-layout/#ports-portts) and
+- [Ports](/guides/ports/) and
   [ports of a read model](/guides/read-models/#ports), for how to declare,
   implement and choose them.
 - [Doubles](/guides/testing/#doubles), for what a test passes instead.

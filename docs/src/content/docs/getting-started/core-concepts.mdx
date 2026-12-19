@@ -1,12 +1,20 @@
 ---
 title: Core concepts
 description: Every word the rest of the docs uses, one line each.
-sidebar:
-  order: 1
 ---
+
+import Live from "../../../components/live/Live.astro";
 
 Bounda uses the vocabulary of event sourcing and CQRS, each word for one thing. This page defines
 them in the order a request meets them; every other page assumes them.
+
+<Live scene="shop">
+
+Place an order and every word below happens once: a **command** decides an **event**, the event takes
+the next **position** in the store, a **projection** writes it into the **read model**, and a
+**process** starts counting the two days the customer has to pay.
+
+</Live>
 
 ## The write side
 

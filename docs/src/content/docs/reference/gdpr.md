@@ -1,8 +1,6 @@
 ---
 title: GDPR rights in Bounda
-description: The GDPR article by article, from the principles to the right to complain, each with what Bounda covers, the API, convention, command or guarantee and where it is explained, and what is left to the app and to the controller.
-sidebar:
-  order: 6
+description: What Bounda covers of each article, where it is explained, and what is left to the app and to the controller.
 ---
 
 Bounda is a library: the controller is whoever runs the app, and most of what the GDPR asks of a
@@ -13,49 +11,49 @@ and says, for each, what Bounda does and what it leaves to the app and to the co
 describes the software; it is not legal advice.
 
 An app says it is under the GDPR with `laws = ["gdpr"]` in
-[`bounda.personal-data.ts`](/guides/personal-data/#the-laws-the-app-is-under), and is under it
+[`bounda.personal-data.ts`](/personal-data/categories/#the-laws-the-app-is-under), and is under it
 without that file. What the regulation says of what the exports, the record of processing and
 `recipientsOf` tell, a basis, a right, an exemption, a transfer, each with its article, is there
 under `laws.gdpr`.
 
 Everything below rests on one rule, the limit to keep in mind for every article: Bounda knows the
 personal data it is told about. A field of an event, a command, a process state or a read model is
-personal data to Bounda once it is [marked](/guides/personal-data/#marking-a-field), and every field
+personal data to Bounda once it is [marked](/personal-data/marking/), and every field
 that can hold text must be marked one way or the other before the app compiles. Data kept anywhere
 else, in a port's own store, a log, a file, another service, is the app's to answer for.
 
 ## Principles (article 5)
 
 - **Lawfulness, fairness and transparency, 5(1)(a).** Bounda: every
-  [category](/guides/personal-data/#categories) of personal data declares its legal basis, its
+  [category](/personal-data/categories/) of personal data declares its legal basis, its
   purposes and its sources in `bounda.personal-data.ts`, and the person's
-  [export](/guides/personal-data/#exporting-a-persons-data) and the [record of processing
-  activities](/guides/personal-data/#the-record-of-processing-activities) repeat them. Left to the
+  [export](/personal-data/exporting/) and the [record of processing
+  activities](/personal-data/processing-record/) repeat them. Left to the
   app: whether the basis holds, and saying so to the person (see [articles 12 to
   14](#transparency-and-modalities-articles-12-to-14)).
 - **Purpose limitation, 5(1)(b).** Bounda: each category names its purposes. It does not check
   that the code uses the data for them alone: a handler reads every field its event holds, whatever
   the purpose it serves. Left to the app.
 - **Data minimisation, 5(1)(c).** Bounda: no field that can hold text compiles without a decision,
-  `personal`, `person` or [`notPersonal`](/guides/personal-data/#fields-that-hold-no-personal-data),
+  `personal`, `person` or [`notPersonal`](/personal-data/marking/#fields-that-hold-no-personal-data),
   and `bounda personal-data inventory` flags an unmarked field whose name says personal data. What
   is necessary for a purpose is a judgement Bounda cannot make; the record lists every field, personal
   or not, marked or not, for whoever makes it.
-- **Accuracy, 5(1)(d).** Bounda: [`redact`](/guides/personal-data/#correcting-a-persons-data) seals
+- **Accuracy, 5(1)(d).** Bounda: [`redact`](/personal-data/correcting/) seals
   a wrong value for good in the events that hold it, its copies and the recipients that received
   it (see [article 16](#rectification-article-16)).
 - **Storage limitation, 5(1)(e).** Bounda: each category is
-  [forgotten after its retention](/guides/personal-data/#each-category-for-its-own-time), counted
+  [forgotten after its retention](/personal-data/retention/#each-category-for-its-own-time), counted
   from the person's last activity; `runtime.personalData.retention` forgets them as a whole after
-  [inactivity](/guides/personal-data/#inactivity), and a process forgets them when a
-  [purpose of the domain ends](/guides/personal-data/#end-of-purpose). A category declares its
+  [inactivity](/personal-data/retention/#inactivity), and a process forgets them when a
+  [purpose of the domain ends](/personal-data/retention/#end-of-purpose). A category declares its
   retention or the app does not compile; the default category's is the app's setting, which has no
   default, and the record of processing flags each field left in it, by name. A category the app no
-  longer collects anything in is [retired](/guides/personal-data/#retiring-a-category), keeping its
+  longer collects anything in is [retired](/personal-data/changing-the-declaration/#retiring-a-category), keeping its
   declaration, never dropped: what it holds goes after its retention all the same, and a start
   refuses a store that recorded a category the app neither declares nor retires. A declaration edited
   to keep less destroys nothing until you
-  [accept it](/guides/personal-data/#changing-the-declaration), so accept a shortened retention
+  [accept it](/personal-data/changing-the-declaration/), so accept a shortened retention
   promptly: until then data is kept for the longer one. What the runtime keeps of
   its own work goes too: remembered answers after `runtime.commands.idempotencyKeyLifetime`, a
   subscriber's last failure once it is resolved, or its subscriber gone, for
@@ -65,31 +63,31 @@ else, in a port's own store, a log, a file, another service, is the app's to ans
   30 days by default, kept longer only while a person whose data they hold is restricted; a
   `failed` letter stays until an operator settles it, since only they know whether the work it
   dropped is still owed, and `bounda status` counts those whose handler the app no longer runs, so
-  none is kept unseen. The [forget ledger](/guides/personal-data/#the-forget-ledger), the one record
+  none is kept unseen. The [forget ledger](/personal-data/forget-ledger/), the one record
   of a forgotten person meant to outlive their data, is kept for its `keepFor`, and a [forgotten
-  tenant's](/guides/personal-data/#forgetting-a-tenant) goes once every recipient of the tenant's
+  tenant's](/personal-data/forgetting-a-tenant/) goes once every recipient of the tenant's
   data is told, when no copy of its database can need it any longer.
 - **Integrity and confidentiality, 5(1)(f).** Bounda: personal fields are encrypted at rest under
   a key per person and category, in events, process states, stored commands, dead letters and read
   models, and snapshots under the database's key, all under a [hierarchy of
-  keys](/guides/personal-data/#three-keys-deep) no copy of the database opens on its own (see
+  keys](/personal-data/keys/#three-keys-deep) no copy of the database opens on its own (see
   [article 32](#security-article-32)). The exception is a read-model column that asks to be kept
-  [in the clear](/guides/personal-data/#in-the-clear), `.personal({ clear: true })`: its read model
+  [in the clear](/personal-data/read-models/#in-the-clear), `.personal({ clear: true })`: its read model
   must then project the forgetting, and the record of processing names the column.
-- **Accountability, 5(2).** Bounda: the [access log](/guides/personal-data/#who-opened-what)
+- **Accountability, 5(2).** Bounda: the [access log](/personal-data/access-log/)
   records every call that hands a person's data out in the clear, and every call that asks for it
   and is refused before it reads; every call that [erases, restricts or
-  redacts](/guides/personal-data/#erasures-restrictions-and-redactions) it, however it ends, and
+  redacts](/personal-data/access-log/#erasures-restrictions-and-redactions) it, however it ends, and
   every such change the runtime makes on its own, each by the id of the event the store keeps of
   it and never by the person's, and a record of such a change the app's hook fails to take is
   logged at `error` whole and counted in
   [`bounda.access_log.unrecorded`](/reference/observability/#who-opened-personal-data), the change done and the
-  retention going on; the [host log](/guides/personal-data/#refused-requests) every
+  retention going on; the [host log](/personal-data/access-log/#refused-requests) every
   request refused before it reaches the app, the event store records
   [who acted](/concepts/ids-causation-and-correlation/#who-acts) on every command, forgetting,
   restriction and redaction, including one committed after its call or again after a restore,
-  which names who asked for it as the [forget ledger](/guides/personal-data/#the-forget-ledger)
-  keeps them, and the [test helpers](/guides/personal-data/#in-tests),
+  which names who asked for it as the [forget ledger](/personal-data/forget-ledger/)
+  keeps them, and the [test helpers](/personal-data/testing/),
   `expectForgotten`, `expectRedacted` and `expectRestricted`, prove in CI that a right was honoured
   everywhere the runtime keeps something. Left to the app: the policies, training and paperwork
   that make the rest of the accountability.
@@ -100,13 +98,13 @@ else, in a port's own store, a log, a file, another service, is the app's to ans
 `contract`, `legal-obligation`, `vital-interests`, `public-task` or `legitimate-interests`. A
 category without one, or with another, does not compile, and the app refuses to start on it. The
 basis decides what the runtime does: a category on `legal-obligation` or `public-task`
-[outlives a forgetting](/guides/personal-data/#categories) while its retention runs, one on
+[outlives a forgetting](/personal-data/categories/) while its retention runs, one on
 `consent` never does, and the export's `rights` follow the bases. Bounda records the basis; whether it is the right one, and the
 balancing test behind `legitimate-interests`, are the controller's. Article 6(4), whether a new
 purpose is compatible with the one the data was collected for, is the controller's too.
 
 **Article 7, consent.** Withdrawing consent is
-[`forget(person, { categories })`](/guides/personal-data/#categories) on the categories processed
+[`forget(person, { categories })`](/personal-data/categories/) on the categories processed
 on `consent`, or whose special data rests on `explicit-consent`: their keys go, their fields read as
 `null` everywhere, the rest of the person's data stays, and the recipients that received them are
 told. `bounda forget <person> --category <name>` does the same from a terminal, and the export
@@ -120,12 +118,12 @@ app's.
 holds parental responsibility.
 
 **Article 9, special categories.** Every category says in
-[`holds`](/guides/personal-data/#what-a-category-holds) which kinds of data it contains, and those
+[`holds`](/personal-data/categories/#what-a-category-holds) which kinds of data it contains, and those
 Bounda reads as article 9(1) are `ethnicity`, `beliefs`, `political-views`, `union-membership`,
 `health`, `health-ids`, `genetic`, `biometric` and `sexuality`. `health-ids`, a patient's or a health
 insurance's number, is among them by recital 35, and `biometric` is data that identifies a person,
 which `biometric-not-identifying` is not. A category that holds any gives in
-[`special`](/guides/personal-data/#special-categories-and-criminal-data) the condition of 9(2) it is
+[`special`](/personal-data/categories/#special-categories-and-criminal-data) the condition of 9(2) it is
 processed on, besides its basis of article 6, which it still needs: one
 of `explicit-consent` (a), `employment-and-social-protection` (b), `vital-interests` (c),
 `not-for-profit-body` (d), `made-public` (e), `legal-claims` (f), `substantial-public-interest` (g),
@@ -135,7 +133,7 @@ or condition Bounda does not know, does not compile, and the app refuses to star
 keeps past a forgetting, as one on `legal-obligation` or `public-task`, whose special data rests on
 `explicit-consent`: the exemption keeps the data past a forgetting, while a withdrawn consent leaves
 no condition to keep it on. Special data on `archiving-research-or-statistics` names in
-[`processedFor`](/guides/personal-data/#purposes-and-exemptions) the purpose of article 89(1) it
+[`processedFor`](/personal-data/categories/#purposes-and-exemptions) the purpose of article 89(1) it
 serves, archiving, research or statistics, which the objections of article 21 tell apart. The export and the record of processing state
 each category's kinds and condition, and the export's `rights` follow the condition where the GDPR
 makes them differ: data on `explicit-consent` can be withdrawn, 7(3), and is portable, 20(1)(a),
@@ -145,7 +143,7 @@ To find special data that was not declared, `bounda personal-data inventory` fla
 field whose name points at a special category or a criminal record, such as `health` or `religion`,
 and a field marked personal whose name does, such as `allergies` or `politicalParty`, in a category
 that does not say it holds it, unless the field's own mark says its
-[name misleads](/guides/personal-data/#a-name-that-says-what-the-field-does-not-hold). Left to the controller: whether the condition is the right one; the law
+[name misleads](/personal-data/processing-record/#a-name-that-says-what-the-field-does-not-hold). Left to the controller: whether the condition is the right one; the law
 that (b), (g), (h), (i) and (j) rest on, and the professional secrecy 9(3) asks of (h); keeping data
 of a not-for-profit body (d) within it; and the further conditions a Member State sets for genetic,
 biometric or health data, 9(4).
@@ -160,7 +158,7 @@ controller's.
 ## Transparency and modalities (articles 12 to 14)
 
 **Article 12.** Bounda: each request a person makes about their stored data is one call on every
-[`BoundaClient`](/guides/personal-data/), the app, a Durable Object through `connect` and the
+[`BoundaClient`](/personal-data/), the app, a Durable Object through `connect` and the
 `bounda` context of React Router, and a command of the [CLI](/reference/cli/): access and
 portability with `exportPersonalData` or `streamPersonalData`, rectification with `redact`,
 erasure and the withdrawal of consent with `forget`, restriction with `restrict` and `unrestrict`,
@@ -186,7 +184,7 @@ notice says them.
 
 ## Access (article 15)
 
-**15(1) and 15(2).** [`exportPersonalData`](/guides/personal-data/#exporting-a-persons-data)
+**15(1) and 15(2).** [`exportPersonalData`](/personal-data/exporting/)
 answers every item of article 15(1) from what the app declares, nothing written by hand beside it:
 
 | Article 15 | In the export |
@@ -205,12 +203,12 @@ It holds every event and read-model row that names the person, the scheduled com
 letters that hold their data, the text of errors sealed under them, and the answers remembered
 for their commands, each value sealed for them named by the category its envelope recorded, though
 its type or command no longer marks it; restricted data comes out too, marked, since the right of access holds while a
-restriction does, and what article 15(4) holds back is listed, marked, its value left out. The [access log](/guides/personal-data/#who-opened-what) records each export
+restriction does, and what article 15(4) holds back is listed, marked, its value left out. The [access log](/personal-data/access-log/) records each export
 before it hands anything out and again as it ends, so one cut short, or whose process died, is
 recorded too.
 
 **15(3), the copy.** The export is a JSON document. For a long history,
-[`streamPersonalData`](/guides/personal-data/#a-long-history) hands it out a part at a time,
+[`streamPersonalData`](/personal-data/exporting/#a-long-history) hands it out a part at a time,
 holding a page of records at most however much of it was redacted, and `personalDataExportJson`
 writes the parts as the same document, as a stream of bytes. React Router answers it from a loader
 with [`personalDataExportResponse`](/guides/react-router/#exporting-a-persons-data), uncached, and the
@@ -229,7 +227,7 @@ named; a remembered rejection under the person
 the command touches and everyone whose data the state it was decided on held. A value sealed under
 the person alone comes out; one sealed under someone else too reads `null`, and its record names
 it in `withheld`, with `reason: "rights-of-others"`, whose article the export's `laws.gdpr.withheld`
-gives, so the controller sees what was held back and why. See [someone else's data](/guides/personal-data/#someone-elses-data).
+gives, so the controller sees what was held back and why. See [someone else's data](/personal-data/exporting/#someone-elses-data).
 
 Weighing the other person's rights against the person's is the controller's, and recital 63 asks
 that it never end in refusing the person everything: `includeWithheld` opens the held-back values,
@@ -248,7 +246,7 @@ adds it from its ports.
 ## Rectification (article 16)
 
 Events are facts, so the correct value is a new event of the app's own, and
-[`redact`](/guides/personal-data/#correcting-a-persons-data) seals the wrong one for good: in one
+[`redact`](/personal-data/correcting/) seals the wrong one for good: in one
 transaction it seals the named fields of the person's events under a key let go at once, so they
 read `null` in every copy restored from then on, removes the snapshots and remembered rejections
 that may quote them, cancels the scheduled commands that hold them and removes their dead letters,
@@ -258,14 +256,14 @@ every type the redaction reached, never by an instance of the code before a depl
 (code before 0.6.0 does not wait for it), and every recipient that received data of a category
 redacted is told. It reaches a field by what the stored event
 holds: a value sealed for the person, in an event of a [retired
-type](/guides/changing-events/#retiring-an-event-type) or a field no longer marked too, or a value
+type](/guides/renaming-events/#retiring-an-event-type) or a field no longer marked too, or a value
 in the clear that its type marks, named as the export gives it, in an event still stored in an older
 shape too, which it writes in its current one first, as the backfill would, or, while an instance
 of the previous code runs beside it, reaches by the stored fields the value comes from, so a
 restore of a copy taken before the backfill rewrote an event redacts it again just the same; a
 field it cannot reach is refused before anything is sealed,
 and a redaction refused is not applied later: one its transaction refuses after the [forget
-ledger](/guides/personal-data/#what-the-runtime-does-with-it) took its intention commits the
+ledger](/personal-data/forget-ledger/#what-the-runtime-does-with-it) took its intention commits the
 refusal in the database, which no reconciliation on any instance applies past, and is withdrawn in
 the ledger before the refusal is told, so none applies it after a restore either. When the ledger
 does not take that withdrawal, `redact` fails with why it was refused: the redaction stays refused
@@ -273,9 +271,9 @@ while the database stands, and only a reconciliation after a restore from a back
 the refusal may apply it; calling it again does not withdraw the first. Code before 0.6.0 does not read a withdrawal: an
 instance of it that reads the ledger afterwards, as one started on a backup taken before the
 upgrade does, applies the intention as it always did ([upgrading to
-0.6.0](/guides/deployment/#upgrading-to-060)). `bounda redact <person> --from <file>` does it
+0.6.0](/guides/releasing/#upgrading-to-060)). `bounda redact <person> --from <file>` does it
 from a terminal, and `expectRedacted` checks in a test that the old value is readable nowhere.
-Each call is [recorded](/guides/personal-data/#erasures-restrictions-and-redactions) in the access
+Each call is [recorded](/personal-data/access-log/#erasures-restrictions-and-redactions) in the access
 log with how many events and fields it sealed, naming no one.
 
 Left to the app: the command that records the corrected value, and completing incomplete data,
@@ -283,17 +281,17 @@ which is a command like any other.
 
 ## Erasure (article 17)
 
-**What `forget` reaches.** [`forget(person)`](/guides/personal-data/#forgetting-a-person) deletes
+**What `forget` reaches.** [`forget(person)`](/personal-data/forgetting/) deletes
 the person's keys, so every field sealed under them reads `null` in every event however old, in the
 live database and in every copy of it: crypto-shredding, since events are never deleted. In the same
 transaction it cancels their scheduled commands, removes the dead letters of those, drops the
 snapshots that held their data, erases the [answers
-remembered](/guides/personal-data/#remembered-answers) that name them, which open in no copy either
+remembered](/personal-data/forgetting/#remembered-answers) that name them, which open in no copy either
 once the key is gone, and appends `PersonalDataForgotten` to their stream. The error text of every
 dead letter and subscriber failure whose work read their data is sealed under their keys too, so
 it reads `null` from then on, the letter left for its retry. Read models' fields
-[sealed at rest](/guides/personal-data/#sealed-at-rest) go with the key; a field [kept in the
-clear](/guides/personal-data/#in-the-clear) forces its read model to project the forgetting, or the
+[sealed at rest](/personal-data/read-models/#sealed-at-rest) go with the key; a field [kept in the
+clear](/personal-data/read-models/#in-the-clear) forces its read model to project the forgetting, or the
 app does not compile. Every [recipient](#notification-to-recipients-article-19) that received their
 data is told, to erase it or, for what an exemption keeps, to restrict it. `forget(person, {
 categories })` erases those categories alone, and `bounda forget <person>` does either from a
@@ -309,7 +307,7 @@ there or not. So, in the transaction of the forgetting, Bounda adds to a count k
 under the identity the recipient had, its port, implementation, name, kind, country and safeguard, and under whether
 the data was recorded as disclosed or presumed: one for each category the forgetting took the person
 off that recipient for, and one for the person once nothing of theirs is left with it.
-[`exportTenant`](/guides/personal-data/#handing-a-tenant-back) hands the counts back as
+[`exportTenant`](/personal-data/handing-back-a-tenant/) hands the counts back as
 `forgottenRecipient` parts.
 
 The count names no person and holds no time, so it is anonymous data, outside the GDPR once the
@@ -334,7 +332,7 @@ The forget ledger keeps each first disclosure of a person to a recipient under e
 transfer, with the person, only to
 tell the recipient after a restore, and only until it is pruned past `keepFor`.
 
-**Exceptions, 17(3).** A category an [exemption](/guides/personal-data/#categories) applies to
+**Exceptions, 17(3).** A category an [exemption](/personal-data/categories/) applies to
 outlives the forgetting while its retention runs, restricted to what the exemption serves, and is
 forgotten when that ends; the export's `rights` leave it out of erasure, and the export and the
 record of processing name each category's exemptions, with their point, in `erasureExemptions`.
@@ -360,23 +358,23 @@ category does not hold for them, by not calling `forget`, or not naming the cate
 not allow processing what the person objected to.
 
 **Backups.** A restored copy brings back the keys of everyone forgotten after it was taken. The
-[forget ledger](/guides/personal-data/#the-forget-ledger), kept outside the database and required
+[forget ledger](/personal-data/forget-ledger/), kept outside the database and required
 of every app that declares personal data, forgets them again before the restored app serves
 anything, reading as well every store the ledger was kept in before that the configuration names
 among `formerForgetLedgers`, and the runtime [finds a
-restore](/guides/personal-data/#restores) under a running app or while it was stopped; nothing
+restore](/personal-data/restores/) under a running app or while it was stopped; nothing
 read from a copy is [handed out](/guides/backups/#reads-after-a-restore) before the ledger is
 reconciled with it, and a read model in a database of its own restored from another moment
 serves [nothing it should not](/guides/backups/#read-models-in-another-database). A backup that sits unrestored is put beyond use by
-[retiring the tenant's older keys](/guides/personal-data/#old-backups) once it expires. See
+[retiring the tenant's older keys](/personal-data/restores/#old-backups) once it expires. See
 [Backups and restores](/guides/backups/).
 
-**A whole tenant.** [`forgetTenant`](/guides/personal-data/#forgetting-a-tenant) destroys the
+**A whole tenant.** [`forgetTenant`](/personal-data/forgetting-a-tenant/) destroys the
 tenant's key, so nothing sealed of it opens again in the database or any copy of it, and deletes
 what an instance could still open with a key it keeps in memory, or that is kept in the clear and
 nothing would end: snapshots, remembered answers, subscribers' last failures, dead letters but
 those of the notices of the forgetting, and the rows of every read model but one whose view says
-it [holds no personal data](/guides/personal-data/#personal-data-in-read-models). Once every recipient of the
+it [holds no personal data](/personal-data/read-models/). Once every recipient of the
 tenant's data is told, the forget ledger's entries of the tenant go too, the ids of the persons it
 forgot, restricted, redacted or disclosed, from the ledger its configuration names and from every
 store a move of the ledger left them in, those it names among `formerForgetLedgers` and, in an app
@@ -389,7 +387,7 @@ the tenant: nothing lands after the forgetting, nor after the ledger's clear, an
 raced it either landed first, and its recipient is told, or never reached its port. A copy of the
 tenant's key left in a tenant key store its configuration no longer names goes with it, in an app
 that knows the whole project, and `bounda tenant-key status` names one left
-([moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store)); a
+([moving a tenant's key](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store)); a
 tenant's only record left there moves into the store in force when its app starts, or with
 `bounda tenant-key remove-stale`, so no key of a tenant stays where nothing erases it. A tenant
 forgotten and later made anew is named by `status`, its forgetting kept until the operator forgets
@@ -415,11 +413,11 @@ of dead letters and of subscriber failures that removed any, the older versions 
 tenant's entries are cleared from. A tenant's forgetting is recorded once
 whatever process dies: when its call dies before it records it, the first instance that settles it
 once the call's claim ran out records it as that call's actor
-([recorded once](/guides/personal-data/#a-forgetting-recorded-once)). A call refused before it erased
+([recorded once](/personal-data/access-log/#a-forgetting-recorded-once)). A call refused before it erased
 anything is recorded too, `refused`, and one that rejected once it may have, `failed`, what it did
 left to the store and the forget ledger to finish. The log is kept apart from the database for this
 reason too: a restore takes the database back to before an erasure, and the record stays. Each
-record [names no one](/guides/personal-data/#erasures-restrictions-and-redactions): a forgetting
+record [names no one](/personal-data/access-log/#erasures-restrictions-and-redactions): a forgetting
 that left its person's id in a log the forgetting cannot reach would be a copy of it kept for no
 purpose 5(1)(c) allows. It carries counts, categories and the id of the `PersonalDataForgotten`
 the store holds, which names the person for as long as the store keeps that event, as it does to
@@ -435,7 +433,7 @@ declaration covers.
 
 ## Restriction (article 18)
 
-[`restrict(person, { ground })`](/guides/personal-data/#restricting-processing) takes one of the
+[`restrict(person, { ground })`](/personal-data/restricting/) takes one of the
 four grounds of 18(1), `accuracy-contested`, `unlawful-processing`, `legal-claims` or
 `objection-pending`, for the person as a whole or for some categories. From then on, as 18(2)
 asks, the data is kept and nothing else: commands that would touch it are refused with
@@ -447,7 +445,7 @@ would forget the person, or remove a subscriber's last failure or a resolved dea
 their data, waits until the restriction is lifted, since keeping the data is what 18(1)(b) and (c)
 ask; a failure or a letter whose text no longer opens, its person forgotten, holds nothing left to
 keep and goes. A call processes it
-anyway only by [naming a basis of 18(2)](/guides/personal-data/#processing-restricted-data-anyway),
+anyway only by [naming a basis of 18(2)](/personal-data/restricting/#processing-restricted-data-anyway),
 consent, legal claims, the protection of another's rights or public interest, which the access log
 records; what a forgetting kept under an exemption of 17(3) is restricted too, and opens only on
 those or on `erasure-exemption`. `objection-pending` holds only what 18(1)(d) covers, an objection
@@ -455,12 +453,12 @@ under 21(1) while it is weighed: a category on `public-task` or `legitimate-inte
 processed for direct marketing, which 21(3) leaves nothing to weigh, or the default category, which
 declares no basis. Another category is refused, in the types and at runtime, and so is the person as
 a whole while the app has one, since holding everything would restrict processing no objection
-reaches. [`unrestrict`](/guides/personal-data/#lifting-a-restriction) takes a `notice`, and
+reaches. [`unrestrict`](/personal-data/restricting/#lifting-a-restriction) takes a `notice`, and
 announces the lift first with `ProcessingRestrictionLiftAnnounced`, so a policy tells the person
 before it happens, as 18(3) asks; the reactions that waited run once it does. `bounda restrict`
 and `bounda unrestrict` do the same from a terminal, and `expectRestricted` checks in a test that
 what the app hands out holds nothing restricted. Every call of either, and the lift the runtime
-makes once a notice runs out, is [recorded](/guides/personal-data/#erasures-restrictions-and-redactions)
+makes once a notice runs out, is [recorded](/personal-data/access-log/#erasures-restrictions-and-redactions)
 in the access log with the ground, the categories and the event it appended, naming no one.
 
 Left to the app: deciding a ground applies, and the message that tells the person of the lift.
@@ -468,7 +466,7 @@ Left to the app: deciding a ground applies, and the message that tells the perso
 ## Notification to recipients (article 19)
 
 A port that sends personal data out declares the categories it sends, and each of its implementations
-the [recipient](/guides/personal-data/#recipients): its name, its kind and its country, or that
+the [recipient](/personal-data/recipients/): its name, its kind and its country, or that
 nothing leaves the app through it. Bounda records what each call discloses to the recipient of the
 implementation chosen, and tells it of every forgetting, restriction, announced lift, lift and
 redaction that touches data it received, through handlers the port module must export and the
@@ -482,7 +480,7 @@ to say which, a copy restored before the forgetting tells every recipient that c
 the ones chosen now, presumed to hold the tenant's data. A port a start declared on a tenant frozen for its hand-back is told too, whichever
 instance forgets it: the declaration waits in the tenant key store's record, which every instance
 reads, until the thaw writes it.
-[`recipientsOf(person)`](/guides/personal-data/#telling-the-person) and `bounda recipients <person>`
+[`recipientsOf(person)`](/personal-data/recipients/#telling-the-person) and `bounda recipients <person>`
 list a person's recipients, as 19 lets them ask. Each recipient told is recorded in the access log
 by the id of the event it was told of, which ties it to the record of the change, naming no one.
 
@@ -506,7 +504,7 @@ transmitting the data directly to another controller, 20(2).
 
 ## Objection (article 21)
 
-A category says in [`processedFor`](/guides/personal-data/#purposes-and-exemptions) whether it is
+A category says in [`processedFor`](/personal-data/categories/#purposes-and-exemptions) whether it is
 processed for direct marketing, archiving in the public interest, scientific or historical
 research, or statistics, and the export's `rights` list each objection from it and from the basis:
 
@@ -525,7 +523,7 @@ research, or statistics, and the export's `rights` list each objection from it a
   public interest has no objection of its own.
 
 Once the app upholds an objection, it forgets with
-[`objection: true`](/guides/personal-data/#after-an-objection), recorded with
+[`objection: true`](/personal-data/forgetting/#after-an-objection), recorded with
 `reason: "objection"`. An exemption of 17(3) spares data from erasure but does not allow processing
 what the person objected to, which 21(1) stops but for legal claims: of a category an objection
 reaches, only a legal obligation or legal claims keep anything, and what an earlier forgetting kept
@@ -537,7 +535,7 @@ information society service, 21(5), are the app's.
 ## Automated decisions (article 22)
 
 `bounda.personal-data.ts` must export
-[`automatedDecisions`](/guides/personal-data/#categories), `{}` for none: each decision made by
+[`automatedDecisions`](/personal-data/categories/), `{}` for none: each decision made by
 automated means alone with legal or similarly significant effects names its categories, its
 `logic`, `significance` and `consequences` in words for the person, whether it profiles, and its
 ground of 22(2), `contract`, `law` or `explicit-consent`. The app does not compile without it. The
@@ -546,7 +544,7 @@ intervention of 22(3) for those on `contract` or `explicit-consent`, and the rec
 lists them all.
 
 **22(4), special categories.** A decision on a category that holds
-[special data](/guides/personal-data/#special-categories-and-criminal-data) is allowed only when that
+[special data](/personal-data/categories/#special-categories-and-criminal-data) is allowed only when that
 category's condition is `explicit-consent` (9(2)(a)) or `substantial-public-interest` (9(2)(g)), and
 must say its `measures`, the suitable measures that safeguard the person, in words for them. Any
 other condition, or no measures, does not compile, and the app refuses to start on it. The export
@@ -561,7 +559,7 @@ declares in place. A decision made in code and not declared is one Bounda cannot
 ## By design and by default (article 25)
 
 Bounda's defaults are the protective ones: a field that can hold text does not compile until it is
-[classified](/guides/personal-data/#fields-that-hold-no-personal-data); a personal field is sealed
+[classified](/personal-data/marking/#fields-that-hold-no-personal-data); a personal field is sealed
 under the person's key, and a read-model column too, unless it asks to be kept in the clear, which
 then obliges its read model to project the forgetting; the runtime's logs and spans carry no error's
 text unless [`errorText: "include"`](/reference/observability/#error-text) puts it there, which the
@@ -583,17 +581,17 @@ The providers the app runs on, its database host or Cloudflare, are processors t
 declares them: the record of processing lists the databases each kind of data is kept in, by
 adapter, not who hosts them.
 
-An app that is itself a processor for its customers, one [tenant](/guides/personal-data/#tenants)
+An app that is itself a processor for its customers, one [tenant](/personal-data/keys/#tenants)
 each, deletes or returns a customer's data at the end of the service, as 28(3)(g) asks and as the
-customer chooses: [`exportTenant`](/guides/personal-data/#handing-a-tenant-back) returns it, every
+customer chooses: [`exportTenant`](/personal-data/handing-back-a-tenant/) returns it, every
 person, recipient of their data, event, scheduled command, dead letter, subscriber failure,
 remembered answer, read-model row and forget ledger entry, every value opened and nothing held
 back, with the stores kept in another jurisdiction and, for each recipient, its country and the
 safeguard of a transfer, so the controller knows where the data went and on what each transfer
 rested, and, for each recipient that persons since forgotten were listed with, how many and of
 which categories, never whom (see [Erasure](#erasure-article-17)), as JSON Lines that
-`readTenantExport` checks are whole, of a tenant [frozen](/guides/personal-data/#freezing-a-tenant)
-in every store, so what it returns is one consistent cut that no write changed while it was read; [`forgetTenant`](/guides/personal-data/#forgetting-a-tenant)
+`readTenantExport` checks are whole, of a tenant [frozen](/personal-data/freezing-a-tenant/)
+in every store, so what it returns is one consistent cut that no write changed while it was read; [`forgetTenant`](/personal-data/forgetting-a-tenant/)
 then deletes it, in every copy of what was sealed. The export is recorded in the access log. The
 per-person calls are how it assists its controller with their requests, 28(3)(e).
 
@@ -619,10 +617,10 @@ and the fields marked `notPersonal` and every field left unmarked, so it lists e
 `--markdown` writes it as a document and
 `--json` as data, which names the version of its format first (`PERSONAL_DATA_INVENTORY_VERSION`); it exits `1` while anything keeps it from being complete, a store of personal data that
 declares no location among it, so a CI step fails on it. See [The record of processing
-activities](/guides/personal-data/#the-record-of-processing-activities).
+activities](/personal-data/processing-record/).
 
 The record says when each category is to be erased, 30(1)(f); the [access
-log](/guides/personal-data/#erasures-restrictions-and-redactions) shows it was, a record for each
+log](/personal-data/access-log/#erasures-restrictions-and-redactions) shows it was, a record for each
 forgetting the retention commits.
 
 Left to the controller: its name and contact details, those of its representative and its data
@@ -634,18 +632,18 @@ organised by the controllers it serves, which Bounda does not know.
 
 - **Encryption, 32(1)(a).** Every personal field is sealed with AES-256-GCM through WebCrypto
   under a key per person and category. The keys are wrapped under the tenant's key, kept in a
-  [tenant key store](/guides/personal-data/#the-tenant-key-store) apart from the database, and that
-  key under a [master key](/guides/personal-data/#a-master-key) kept in the environment or a
-  [KMS](/guides/personal-data/#a-kms-or-a-vault), with AES-KW, so a copy of the database opens
+  [tenant key store](/personal-data/keys/#the-tenant-key-store) apart from the database, and that
+  key under a [master key](/personal-data/keys/#a-master-key) kept in the environment or a
+  [KMS](/personal-data/keys/#a-kms-or-a-vault), with AES-KW, so a copy of the database opens
   nothing without the other two. Read-model columns are sealed too, found by [blind
-  indexes](/guides/personal-data/#sealed-at-rest), and a SQLite file is [encrypted
-  whole](/guides/personal-data/#encrypted-database-files) under the tenant's key.
-  The master key and the tenant's key [rotate](/guides/personal-data/#rotating-the-master-key) with
+  indexes](/personal-data/read-models/#sealed-at-rest), and a SQLite file is [encrypted
+  whole](/personal-data/keys/#encrypted-database-files) under the tenant's key.
+  The master key and the tenant's key [rotate](/personal-data/rotating-keys/#rotating-the-master-key) with
   the app running, and after a leak of all three every key that seals the data is
-  [replaced](/guides/personal-data/#recovering-from-a-full-compromise) and the data sealed again.
-- **Confidentiality, 32(1)(b).** The [access log](/guides/personal-data/#who-opened-what) records
+  [replaced](/personal-data/rotating-keys/#recovering-from-a-full-compromise) and the data sealed again.
+- **Confidentiality, 32(1)(b).** The [access log](/personal-data/access-log/) records
   every call that hands a person's data out in the clear, and queries receive the actor, to read
-  only what it may see; the [host log](/guides/personal-data/#refused-requests) records every
+  only what it may see; the [host log](/personal-data/access-log/#refused-requests) records every
   request refused before it reached the app, for its route, its body, its tenant or who made it.
   What they do not see, a column kept in the clear read around the client, is in the
   [limitations](/reference/limitations/#the-access-log).
@@ -655,7 +653,7 @@ organised by the controllers it serves, which Bounda does not know.
   restored from another moment than the stream serves anything.
 - **Testing, 32(1)(d).** `expectForgotten`, `expectRedacted`, `expectRestricted` and
   `expectTenantForgotten` run in any test runner, on a test app or, through
-  [`createWitness`](/guides/personal-data/#an-app-built-otherwise), on the app as it boots.
+  [`createWitness`](/personal-data/testing/#an-app-built-otherwise), on the app as it boots.
 
 Left to the app: authentication and authorisation, the network, the hosts, the secrets kept where
 the master key is, who may read the access log, and what a field kept in the clear exposes. What
@@ -672,13 +670,13 @@ Bounda detects no breach and notifies no one. What it gives the controller once 
 - whose data was opened through the app, in the access log;
 - whom to tell downstream, with `recipientsOf`;
 - the way out of a leaked key: [rotating the master
-  key](/guides/personal-data/#rotating-the-master-key) leaves whoever holds the old one unable to
+  key](/personal-data/rotating-keys/#rotating-the-master-key) leaves whoever holds the old one unable to
   open the tenant key store once its records are rewrapped, and [rotating the tenant's
-  key](/guides/personal-data/#rotating-the-tenants-key) and retiring the older version leaves
+  key](/personal-data/rotating-keys/#rotating-the-tenants-key) and retiring the older version leaves
   whoever holds that version unable to open the persons' keys once the database's are rewrapped;
 - the way out of a leak of every level at once, the database, the tenant key store and the master
   key, which exposes the persons' keys themselves: [a
-  reseal](/guides/personal-data/#recovering-from-a-full-compromise) replaces every person's key and
+  reseal](/personal-data/rotating-keys/#recovering-from-a-full-compromise) replaces every person's key and
   the database's key, with the app running, seals again under the new keys everything the store
   holds of persons and rebuilds the read models, then destroys the old keys. What was taken stays
   readable to whoever took it, and so does a backup taken before; nothing written or kept after the
@@ -717,8 +715,8 @@ processing lists every transfer the same way, naming what the controller verifie
 on a partial decision. A tenant's export sums the recipients of every person in it, once under each
 identity and transfer a disclosure was recorded with, and counts under the same identities and
 transfers those of persons forgotten before, for the controller it is handed back to, 28(3)(g). The
-database [keeps each disclosure](/guides/personal-data/#what-a-disclosure-keeps), and the
-[forget ledger](/guides/personal-data/#the-forget-ledger) its copy, with the transfer it rested on
+database [keeps each disclosure](/personal-data/recipients/#what-a-disclosure-keeps), and the
+[forget ledger](/personal-data/forget-ledger/) its copy, with the transfer it rested on
 when it was recorded, its safeguard, article, regime and partial decision as they were that day,
 and keeps every transfer apart: a later disclosure to the recipient under another identity or
 transfer, another country, another safeguard, or a decision adopted since, is recorded beside the

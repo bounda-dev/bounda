@@ -1,8 +1,6 @@
 ---
 title: PostgreSQL
 description: PostgreSQL through Postgres.js, for apps that run more than one instance.
-sidebar:
-  order: 2
 ---
 
 `@bounda-dev/postgresql` stores everything in PostgreSQL through
@@ -62,9 +60,9 @@ Storage and read models opened from the same `postgresql(...)` share one pool, c
 app stops.
 
 An adapter pointed at another database also serves as a [tenant key
-store](/guides/personal-data/#the-tenant-key-store), `tenantKeys: postgresql({ url:
+store](/personal-data/keys/#the-tenant-key-store), `tenantKeys: postgresql({ url:
 process.env.TENANT_KEYS_URL })`, one table for every tenant, written under compare-and-set, or as
-a [forget ledger](/guides/personal-data/#the-forget-ledger). As a forget ledger, its `url` must
+a [forget ledger](/personal-data/forget-ledger/). As a forget ledger, its `url` must
 reach the primary for reads as for writes, never a standby or a proxy that sends reads to one: a
 ledger shows every write it took to the next read, and a replica behind the primary would hide an
 entry the reconciliation then reads past. One pointed at the storage's own database and schema is

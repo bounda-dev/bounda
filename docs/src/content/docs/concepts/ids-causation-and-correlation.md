@@ -1,8 +1,6 @@
 ---
 title: Ids, causation and correlation
-description: What every stored event says about where it came from and who acted, how to follow a chain from a request to its last reaction, and why ids a reaction creates are derived, never random.
-sidebar:
-  order: 40
+description: What every stored event says about where it came from and who acted, and why the ids a reaction creates are derived, never random.
 ---
 
 A request places an order; a process asks for a payment; a policy sends a confirmation; a day
@@ -79,8 +77,8 @@ someone. A dead letter's `retry` is acted by whoever retries, through a bound cl
 `ProcessResumed` of a process that goes on after it; retried without one, it acts as the failed
 run did. The retries that `unrestrict` starts act as whoever lifted the restriction. Queries read
 the actor and record nothing: a query's `repository` and `handler` receive it to read only what
-that actor may see, and the [access log](/guides/personal-data/#who-opened-what) names it. What the runtime does on its own, such as forgetting a person whose
-[retention](/guides/personal-data/#retention) ran out, names nobody.
+that actor may see, and the [access log](/personal-data/access-log/) names it. What the runtime does on its own, such as forgetting a person whose
+[retention](/personal-data/retention/) ran out, names nobody.
 
 So the event store is an audit trail of who changed what, with no table beside it to keep in step:
 a read model can project it, a policy can react to it, and a query on the stream finds every
@@ -89,7 +87,7 @@ change one user made. The [React Router guide](/guides/react-router/#who-makes-a
 CLI from [`--actor`](/reference/cli/#who-runs-a-command).
 
 **The actor is an id, never a name or an email.** It is stored in the clear in events that are
-never deleted, and [forgetting a person](/guides/personal-data/) cannot reach it, as it cannot
+never deleted, and [forgetting a person](/personal-data/) cannot reach it, as it cannot
 reach the ids of people. `as` takes a string of 1 to `MAX_ACTOR_LENGTH` (255) characters and
 throws `ValidationError` otherwise; the id of a user, a service or an operator, whatever the host
 authenticates. A client without `as` acts as nobody, and its events have no `actor`.
@@ -225,7 +223,7 @@ Router sense, is the host's: the place where a request dispatches a command.
   ([what is not there yet](/reference/limitations/)).
 - **A key names its handler.** Renaming a policy changes the key, and every id derived from it, for
   a retry in flight. Renaming its aggregate does not, nor does renaming a process with
-  [`formerly`](/guides/changing-events/#renaming-an-aggregate-or-a-process): a key names the handler
+  [`formerly`](/guides/renaming-aggregates/#renaming-an-aggregate-or-a-process): a key names the handler
   by the names its lineage started with. And a command a reaction dispatches hands its command id to
   its own handler as `idempotencyKey`, so a deploy that reorders dispatches of one type changes the
   key that handler gives its provider.
