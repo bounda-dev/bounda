@@ -874,7 +874,10 @@ describe("the state a process's lifecycle event carries", () => {
       ports: choosePorts(registry, config),
     });
     const raw = await appended([
-      lifecycle("ProcessStarted", 1, 1, { state: { amount: 5 }, eventId: "e-1" }),
+      {
+        ...lifecycle("ProcessStarted", 1, 1, { state: { amount: 5 }, eventId: "e-1" }),
+        person: "c-1",
+      },
     ]);
     const store = withUpcasting({
       eventStore: raw,
@@ -884,6 +887,10 @@ describe("the state a process's lifecycle event carries", () => {
     const stream = { aggregateType: PAYMENT, aggregateId: "o-1" };
 
     await expect(store.load(stream)).rejects.toBe(unreadable);
+    const byPerson = { person: "c-1", afterPosition: 0, limit: 10 };
+    await expect(store.readByPerson(byPerson)).rejects.toBe(unreadable);
+    const [read] = await store.readByPerson(keepingUnread(byPerson));
+    expect(unreadOf(read as StoredEvent)).toEqual({ error: unreadable });
     for (const reader of [store, createStagedEventStore(store)]) {
       const [event] = (await reader.load(keepingUnread(stream))).events;
       expect(event?.payload).toEqual({ state: { amount: 5 }, eventId: "e-1" });
