@@ -2119,6 +2119,7 @@ describe("forgetAgain", () => {
     const said = {
       retention: "30d",
       purposes: ["Serve the person"],
+      holds: ["identifiers"],
       sources: ["data-subject"],
     } as const;
     const categories = buildPersonalCategories({
@@ -2182,12 +2183,14 @@ describe("forgetAgain", () => {
             basis: "consent",
             retention: "30d",
             purposes: ["Serve the person"],
+            holds: ["identifiers"],
             sources: ["data-subject"],
           },
           invoices: {
             basis: "legal-obligation",
             retention: "30d",
             purposes: ["Serve the person"],
+            holds: ["identifiers"],
             sources: ["data-subject"],
           },
         },
@@ -2249,12 +2252,14 @@ describe("forgetAgain", () => {
             basis: "consent",
             retention: "30d",
             purposes: ["Serve the person"],
+            holds: ["identifiers"],
             sources: ["data-subject"],
           },
           invoices: {
             basis: "legal-obligation",
             retention: "30d",
             purposes: ["Serve the person"],
+            holds: ["identifiers"],
             sources: ["data-subject"],
           },
         },
@@ -2981,6 +2986,7 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
           basis: "consent",
           retention: "30d",
           purposes: ["Serve the person"],
+          holds: ["identifiers"],
           sources: ["data-subject"],
         },
       },
@@ -3354,7 +3360,11 @@ describe("the reconciliation of changes of restrictions", () => {
   };
 
   it("records the category a lift names only in the rows it lifts when it commits the lift again", async () => {
-    const said = { purposes: ["Write to them"], sources: ["data-subject"] } as const;
+    const said = {
+      purposes: ["Write to them"],
+      holds: ["identifiers"],
+      sources: ["data-subject"],
+    } as const;
     const { storage, reconciliation } = await setUp({
       entries: [liftedMarketing()],
       categories: buildPersonalCategories({
@@ -3464,6 +3474,7 @@ describe("a restriction applied by hand whose lift announced a former store hold
           basis: "consent",
           retention: "30d",
           purposes: ["Serve the person"],
+          holds: ["identifiers"],
           sources: ["data-subject"],
         },
       },

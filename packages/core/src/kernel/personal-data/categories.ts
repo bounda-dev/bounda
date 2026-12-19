@@ -19,19 +19,23 @@ import {
   type PersonalDataSource,
   type RetiredPersonalCategoryName,
   SPECIAL_CATEGORY_CONDITIONS,
-  SPECIAL_CATEGORY_KINDS,
   SPECIFIC_PURPOSES,
   type SpecialCategoryCondition,
   type SpecialCategoryData,
-  type SpecialCategoryKind,
   type SpecificPurpose,
 } from "../../modules/personal-data.ts";
+import {
+  CRIMINAL_DATA_KINDS,
+  type PersonalDataKind,
+  SPECIAL_CATEGORY_KINDS,
+} from "../../modules/personal-data-kind.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { lawsOf } from "../laws/declared.ts";
 import { researched } from "../laws/gdpr-rights.ts";
 import type { Law } from "../laws/law.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import type { DeclaredField } from "./field-categories.ts";
+import { holdsOf } from "./kinds.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
 
 /**
@@ -53,6 +57,11 @@ export interface PersonalCategory {
    */
   readonly purposes: readonly string[];
   readonly sources: readonly PersonalDataSource[];
+  /**
+   * The kinds of data it contains; `null` for the default category, which declares none, so nobody
+   * said.
+   */
+  readonly holds: readonly PersonalDataKind[] | null;
   /**
    * `null` for a category without special categories of data (article 9), as the default one.
    */
@@ -155,36 +164,47 @@ const isSource = (source: unknown): source is PersonalDataSource =>
 const listOf = <Item>(value: unknown, is: (item: unknown) => item is Item): Item[] | null =>
   Array.isArray(value) && value.length > 0 && value.every(is) ? [...value] : null;
 
-const specialOf = (special: unknown, at: string): SpecialCategoryData | null => {
-  if (special === undefined) return null;
-  const kinds = isRecord(special)
-    ? listOf(special.kinds, (kind): kind is SpecialCategoryKind =>
-        SPECIAL_CATEGORY_KINDS.includes(kind as SpecialCategoryKind),
-      )
-    : null;
-  if (!isRecord(special) || kinds === null) {
+interface GroundArgs {
+  // What the category gives as its `special` or its `criminal`.
+  readonly given: unknown;
+  readonly holds: readonly PersonalDataKind[];
+  readonly at: string;
+}
+
+const heldAmong = (
+  holds: readonly PersonalDataKind[],
+  kinds: readonly PersonalDataKind[],
+): readonly PersonalDataKind[] => holds.filter((kind) => kinds.includes(kind));
+
+const specialOf = ({ given, holds, at }: GroundArgs): SpecialCategoryData | null => {
+  const held = heldAmong(holds, SPECIAL_CATEGORY_KINDS);
+  if (held.length === 0) {
+    if (given === undefined) return null;
     throw new ConfigurationError(
-      `${at} must name the special categories of data it holds, at least one of ${describeNames(SPECIAL_CATEGORY_KINDS)}`,
+      `${at} gives special, while its holds names no special category of data (article 9): leave special out, or add to holds what it contains, at least one of ${describeNames(SPECIAL_CATEGORY_KINDS)}`,
     );
   }
-  const { condition } = special;
+  const condition = isRecord(given) ? given.condition : undefined;
   if (!SPECIAL_CATEGORY_CONDITIONS.includes(condition as SpecialCategoryCondition)) {
     throw new ConfigurationError(
-      `${at} must name the condition of article 9(2) it processes special categories of data on, one of ${describeNames(SPECIAL_CATEGORY_CONDITIONS)}`,
+      `${at} holds ${describeNames(held)}, special categories of data (article 9), and must name in special: { condition } the condition of article 9(2) it processes them on, one of ${describeNames(SPECIAL_CATEGORY_CONDITIONS)}`,
     );
   }
-  return {
-    kinds: kinds as [SpecialCategoryKind, ...SpecialCategoryKind[]],
-    condition: condition as SpecialCategoryCondition,
-  };
+  return { condition: condition as SpecialCategoryCondition };
 };
 
-const criminalOf = (criminal: unknown, at: string): CriminalOffenceData | null => {
-  if (criminal === undefined) return null;
-  const authority = isRecord(criminal) ? criminal.authority : undefined;
+const criminalOf = ({ given, holds, at }: GroundArgs): CriminalOffenceData | null => {
+  const held = heldAmong(holds, CRIMINAL_DATA_KINDS);
+  if (held.length === 0) {
+    if (given === undefined) return null;
+    throw new ConfigurationError(
+      `${at} gives criminal, while its holds names no ${describeNames(CRIMINAL_DATA_KINDS)} (article 10): leave criminal out, or add them to holds`,
+    );
+  }
+  const authority = isRecord(given) ? given.authority : undefined;
   if (!CRIMINAL_DATA_AUTHORITIES.includes(authority as CriminalOffenceData["authority"])) {
     throw new ConfigurationError(
-      `${at} must name the authority of article 10 it processes criminal data under, one of ${describeNames(CRIMINAL_DATA_AUTHORITIES)}`,
+      `${at} holds ${describeNames(held)} and must name in criminal: { authority } the authority of article 10 it processes them under, one of ${describeNames(CRIMINAL_DATA_AUTHORITIES)}`,
     );
   }
   return { authority: authority as CriminalOffenceData["authority"] };
@@ -322,8 +342,9 @@ const declaredIn = (module: PersonalDataModule | undefined): PersonalCategory[] 
         `${at} must name its sources, at least one: "data-subject", "derived", or { kind: "third-party" or "public", name }`,
       );
     }
-    const special = specialOf(category.special, at);
-    const criminal = criminalOf(category.criminal, at);
+    const holds = holdsOf({ named: category.holds, at });
+    const special = specialOf({ given: category.special, holds, at });
+    const criminal = criminalOf({ given: category.criminal, holds, at });
     const processedFor = processedForOf(category.processedFor, at);
     if (
       special?.condition === "archiving-research-or-statistics" &&
@@ -362,6 +383,7 @@ const declaredIn = (module: PersonalDataModule | undefined): PersonalCategory[] 
       retention,
       purposes,
       sources,
+      holds,
       special,
       criminal,
       processedFor,
@@ -466,6 +488,7 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
     retention,
     purposes: [],
     sources: [],
+    holds: null,
     special: null,
     criminal: null,
     processedFor: [],

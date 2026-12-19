@@ -37,20 +37,20 @@ the whole export in memory: for a person with a long history, [stream it](#a-lon
     },
   },
   categories: {
-    default: { purposes: [], processedFor: [], sources: [], retention: "730d", retired: false,
-      held: true, keptUntil: "2028-02-28T10:00:00.000Z", restrictedUntil: null,
+    default: { retired: false, holds: null, purposes: [], processedFor: [], sources: [],
+      retention: "730d", held: true, keptUntil: "2028-02-28T10:00:00.000Z", restrictedUntil: null,
       laws: { gdpr: { basis: null, special: null, criminal: null, erasureExemptions: [] } } },
-    profile: { purposes: ["Run the customer's account"], processedFor: [],
-      sources: ["data-subject"], retention: "30d", retired: false, held: true,
+    profile: { retired: false, holds: ["identifiers"], purposes: ["Run the customer's account"],
+      processedFor: [], sources: ["data-subject"], retention: "30d", held: true,
       keptUntil: "2026-03-30T10:00:00.000Z", restrictedUntil: null,
       laws: { gdpr: { basis: "contract", special: null, criminal: null, erasureExemptions: [] } } },
-    newsletter: { purposes: ["Send the newsletter they signed up for"],
-      processedFor: ["direct-marketing"], sources: ["data-subject"], retention: "730d",
-      retired: false, held: false, keptUntil: null, restrictedUntil: null,
+    newsletter: { retired: false, holds: ["identifiers"],
+      purposes: ["Send the newsletter they signed up for"], processedFor: ["direct-marketing"],
+      sources: ["data-subject"], retention: "730d", held: false, keptUntil: null, restrictedUntil: null,
       laws: { gdpr: { basis: "consent", special: null, criminal: null, erasureExemptions: [] } } },
-    invoices: { purposes: ["Keep the invoices tax law requires"], processedFor: [],
-      sources: ["data-subject", { kind: "third-party", name: "Stripe" }], retention: "6y",
-      retired: false, held: true, keptUntil: "2032-02-28T10:00:00.000Z", restrictedUntil: null,
+    invoices: { retired: false, holds: ["identifiers", "purchases"],
+      purposes: ["Keep the invoices tax law requires"], processedFor: [],
+      sources: ["data-subject", { kind: "third-party", name: "Stripe" }], retention: "6y", held: true, keptUntil: "2032-02-28T10:00:00.000Z", restrictedUntil: null,
       laws: { gdpr: { basis: "legal-obligation", special: null, criminal: null,
         erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }] } } },
   },
@@ -133,7 +133,8 @@ without it was written before Bounda numbered the format. Version 2 lists each r
 data with the transfer [kept with the disclosure](/personal-data/recipients/#what-a-disclosure-keeps), once under each
 transfer, where version 1 derived it as the export was written. Version 3 says of each category
 whether it is [`retired`](/personal-data/changing-the-declaration/#retiring-a-category). Version 4 names the `implementation` of the port
-each recipient receives the data through, and keeps apart, in `laws`, what each [law the app is
+each recipient receives the data through, says what each category [`holds`](/personal-data/categories/#what-a-category-holds),
+and keeps apart, in `laws`, what each [law the app is
 under](/personal-data/categories/#the-laws-the-app-is-under) says: of the export as a whole right after its `position`, and
 of a category, a decision, a recipient or a store in its own.
 
@@ -143,7 +144,7 @@ declares, so nothing has to be written by hand next to it:
 | Article 15(1) | In the export |
 | --- | --- |
 | (a) the purposes | each category's `purposes` and `processedFor`, with its `laws.gdpr.basis` and, for special or criminal data, its `special` condition or `criminal` authority beside it |
-| (b) the categories of data | `categories`, and the category of each field of every record |
+| (b) the categories of data | `categories`, with what each `holds`, and the category of each field of every record |
 | (c) the recipients, and (15(2)) the safeguards of a transfer out of the EEA | `recipients` and `stores`, each with its `laws.gdpr.transfer` |
 | (d) how long it is kept, or the criteria | each category's `retention`, `keptUntil` and `restrictedUntil`, and the `laws.gdpr.erasureExemptions` that keep it past erasure |
 | (e) the rights to rectification, erasure, restriction and objection | `laws.gdpr.rights` |
@@ -151,12 +152,13 @@ declares, so nothing has to be written by hand next to it:
 | (g) the source of data not collected from the person | each category's `sources` |
 | (h) automated decisions, profiling included | `automatedDecisions`, with their `measures` on special categories of data |
 
-`categories` describes every category of the app: its `purposes`, those among them the GDPR has
+`categories` describes every category of the app: the kinds of data it
+[`holds`](/personal-data/categories/#what-a-category-holds), `null` for the default category, which does not say; its `purposes`, those among them the GDPR has
 [rules for](/personal-data/categories/#purposes-and-exemptions), `processedFor`, and its `sources`, none for the default
 category; whether the app [`retired`](/personal-data/changing-the-declaration/#retiring-a-category) it, collecting nothing in it any more;
 in `laws.gdpr`, its `basis`, `null` for the default category, which declares none, its
-[`special`](/personal-data/categories/#special-categories-and-criminal-data) categories of data, with their condition of
-article 9(2), and the authority it processes `criminal` data under, each `null` when it holds none,
+[`special`](/personal-data/categories/#special-categories-and-criminal-data) categories of data, the `kinds` among those it
+holds that article 9(1) lists, with their condition of article 9(2), and the authority it processes `criminal` data under, each `null` when it holds none,
 and the `erasureExemptions` that keep it past their erasure, each with its point of article 17(3),
 none when erasure reaches it; how long it is kept after their last activity, its `retention`, `null` when
 nothing forgets it for inactivity; whether

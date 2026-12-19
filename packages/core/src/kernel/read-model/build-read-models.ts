@@ -11,6 +11,7 @@ import type { ReadModelEntry, Registry } from "../../modules/registry.ts";
 import { type FieldsRecord, fieldBuilder } from "../../modules/view.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { categoryNamesOf } from "../personal-data/categories.ts";
+import { checkIsNot } from "../personal-data/kinds.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
 import { type SealedLayout, sealedLayoutOf } from "./sealed-rows.ts";
 
@@ -155,6 +156,9 @@ export const personalDataOf: PersonalDataOfFunction = ({ name, entry, aggregates
     throw new ConfigurationError(
       `Read model "${name}" has fields marked .personal() and none marked .person(), the id of the person they belong to`,
     );
+  }
+  for (const field of personal) {
+    checkIsNot({ named: fields[field]?.isNot, at: `Read model "${name}", field "${field}"` });
   }
   const clear = personal.filter((field) => fields[field]?.clear === true);
   if (clear.length > 0 && !projectsForgetting(entry, aggregates)) {

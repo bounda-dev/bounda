@@ -117,16 +117,19 @@ app's.
 **Article 8, a child's consent.** Not covered: Bounda knows nothing of a person's age or of who
 holds parental responsibility.
 
-**Article 9, special categories.** A category that holds data of article 9(1) says so with
-[`special`](/personal-data/categories/#special-categories-and-criminal-data): which kinds it holds,
-`racial-or-ethnic-origin`, `political-opinions`, `religious-or-philosophical-beliefs`,
-`trade-union-membership`, `genetic`, `biometric`, `health` or `sex-life-or-sexual-orientation`, and
-the condition of 9(2) it is processed on, besides its basis of article 6, which it still needs: one
+**Article 9, special categories.** Every category says in
+[`holds`](/personal-data/categories/#what-a-category-holds) which kinds of data it contains, and those
+Bounda reads as article 9(1) are `ethnicity`, `beliefs`, `political-views`, `union-membership`,
+`health`, `health-ids`, `genetic`, `biometric` and `sexuality`. `health-ids`, a patient's or a health
+insurance's number, is among them by recital 35, and `biometric` is data that identifies a person,
+which `biometric-not-identifying` is not. A category that holds any gives in
+[`special`](/personal-data/categories/#special-categories-and-criminal-data) the condition of 9(2) it is
+processed on, besides its basis of article 6, which it still needs: one
 of `explicit-consent` (a), `employment-and-social-protection` (b), `vital-interests` (c),
 `not-for-profit-body` (d), `made-public` (e), `legal-claims` (f), `substantial-public-interest` (g),
 `health-or-social-care` (h), `public-health` (i) or `archiving-research-or-statistics` (j). A
-category that names special data without a condition, or a kind or condition Bounda does not know,
-does not compile, and the app refuses to start on it. So does a category an exemption of 17(3)
+category that holds special data without a condition, gives one without holding any, or names a kind
+or condition Bounda does not know, does not compile, and the app refuses to start on it. So does a category an exemption of 17(3)
 keeps past a forgetting, as one on `legal-obligation` or `public-task`, whose special data rests on
 `explicit-consent`: the exemption keeps the data past a forgetting, while a withdrawn consent leaves
 no condition to keep it on. Special data on `archiving-research-or-statistics` names in
@@ -139,14 +142,15 @@ whatever the basis.
 To find special data that was not declared, `bounda personal-data inventory` flags an unmarked
 field whose name points at a special category or a criminal record, such as `health` or `religion`,
 and a field marked personal whose name does, such as `allergies` or `politicalParty`, in a category
-that does not declare it. Left to the controller: whether the condition is the right one; the law
+that does not say it holds it, unless the field's own mark says its
+[name misleads](/personal-data/processing-record/#a-name-that-says-what-the-field-does-not-hold). Left to the controller: whether the condition is the right one; the law
 that (b), (g), (h), (i) and (j) rest on, and the professional secrecy 9(3) asks of (h); keeping data
 of a not-for-profit body (d) within it; and the further conditions a Member State sets for genetic,
 biometric or health data, 9(4).
 
 **Article 10, criminal convictions and offences.** A category that holds data relating to criminal
-convictions and offences or related security measures says so with `criminal`, naming the
-authority it is processed under: the control of an `official-authority`, or a `law` that provides
+convictions and offences or related security measures names `criminal-records` in its `holds`,
+accusations and proceedings included (C-136/17), and gives in `criminal` the authority it is processed under: the control of an `official-authority`, or a `law` that provides
 appropriate safeguards. The export and the record of processing state it. Which law, its safeguards,
 and keeping a comprehensive register of criminal convictions only under official authority are the
 controller's.
@@ -170,8 +174,8 @@ and the recipients with `recipientsOf`. Left to the app:
 
 **Articles 13 and 14, the information to give.** The privacy notice is the controller's. What the
 app declares is most of what it has to say, and is in one place: the purposes and basis of each
-category, with the condition of its special data or the authority of its criminal data, its
-retention, its sources (14(2)(f)), the recipients with their country and the safeguard, article
+category, the kinds of data it holds, with the condition of its special data or the authority of its
+criminal data, its retention, its sources (14(2)(f)), the recipients with their country and the safeguard, article
 and legal regime of a transfer, and the automated decisions with their logic. `bounda personal-data inventory --json`
 prints all of it, for a notice to be written from or checked against. The identity and contact
 details of the controller and of its data protection officer, the legitimate interests pursued, and
@@ -187,7 +191,7 @@ answers every item of article 15(1) from what the app declares, nothing written 
 | --- | --- |
 | confirmation that data is processed, and the data | every record that names the person, with the category of each field, and `held` per category |
 | (a) the purposes | each category's `purposes`, with its `laws.gdpr.basis` and, for special or criminal data, its `special` condition or `criminal` authority beside it |
-| (b) the categories of data | `categories`, with the special categories of data each holds, and whether the app retired it |
+| (b) the categories of data | `categories`, with the kinds of data each `holds` and the special categories among them, and whether the app retired it |
 | (c) the recipients, and 15(2) the safeguards of a transfer | `recipients`, as `recipientsOf` lists them, a recipient once under each transfer the data went through, each `laws.gdpr.transfer` with its safeguard, article and legal regime, and `stores`, those kept out of `storage`'s jurisdiction, each with the transfer it is |
 | (d) how long it is kept | each category's `retention`, `keptUntil` and `restrictedUntil` |
 | (e) rectification, erasure, restriction and objection | `laws.gdpr.rights` |
@@ -539,7 +543,7 @@ export hands the person the decisions on categories they hold data of, with the 
 intervention of 22(3) for those on `contract` or `explicit-consent`, and the record of processing
 lists them all.
 
-**22(4), special categories.** A decision on a category that declares
+**22(4), special categories.** A decision on a category that holds
 [special data](/personal-data/categories/#special-categories-and-criminal-data) is allowed only when that
 category's condition is `explicit-consent` (9(2)(a)) or `substantial-public-interest` (9(2)(g)), and
 must say its `measures`, the suitable measures that safeguard the person, in words for them. Any
@@ -598,8 +602,8 @@ store the actor of every change.
 ## The record of processing activities (article 30)
 
 [`bounda personal-data inventory`](/reference/cli/declaration/#bounda-personal-data-inventory) prints the record
-from the app's modules and configuration, opening no database: the categories with their basis, the
-special categories of data and the criminal data they hold, with their condition or authority, their
+from the app's modules and configuration, opening no database: the categories with the kinds of data
+they hold, their basis, the special categories of data and the criminal data among those kinds, with their condition or authority, their
 purposes and those the GDPR has rules for, their sources and retention, and the exemptions of 17(3)
 that keep them past erasure, each retired one marked so; the automated decisions; every event, command, process state and
 read model that holds personal data, whose, how it is kept and where its copies go; the recipients

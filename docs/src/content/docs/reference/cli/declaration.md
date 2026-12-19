@@ -23,19 +23,24 @@ Personal data inventory (GDPR article 30)
 
 Categories
   default  no basis declared  kept until forgotten  0 fields
+    holds: not declared
     for: no purpose declared
     from: no source declared
   account  contract  forgotten 2y after last activity  14 fields
+    holds: identifiers
     for: Run the user's account
     from: the person
   newsletter  consent  forgotten 2y after last activity  1 field
+    holds: identifiers
     for: Send the newsletter they signed up for
     from: the person
     processed for: direct-marketing
   loyalty (retired)  consent  forgotten 2y after last activity  0 fields
+    holds: identifiers, purchases
     for: Run the loyalty programme
     from: the person
   invoices  legal-obligation  forgotten 6y after last activity  3 fields
+    holds: identifiers, purchases
     for: Keep the invoices tax law requires
     from: the person
     kept past erasure: legal-obligation (article 17(3)(b))
@@ -75,8 +80,9 @@ running them.
 
 ### What the record holds
 
-- **Categories**: their basis; the special categories of data and the criminal data they hold, with
-  their condition or authority; their purposes, and those the GDPR has rules for; their sources; the
+- **Categories**: the [kinds of data](/personal-data/categories/#what-a-category-holds) they hold; their
+  basis; the special categories of data and the criminal data among them, with their condition or
+  authority; their purposes, and those the GDPR has rules for; their sources; the
   ports whose calls return their data; their retention; and the exemptions of article 17(3) that keep
   them past erasure. A [retired](/personal-data/changing-the-declaration/#retiring-a-category) one is
   printed as `name (retired)`.
@@ -106,8 +112,8 @@ What keeps the record from being complete, one a line:
 
 - a field that can hold text and is marked neither `personal`, `person` nor `notPersonal`;
 - a field whose name says personal data and is not marked;
-- a personal field whose name says special categories of data or criminal data, in a category that does
-  not declare them;
+- a personal field whose name says a kind of data its category does not say it holds, unless its mark
+  [rules it out](/personal-data/processing-record/#a-name-that-says-what-the-field-does-not-hold);
 - text no mark reaches;
 - a personal field in the default category, which declares no legal basis;
 - logs that carry the [text of errors](/reference/observability/#error-text);

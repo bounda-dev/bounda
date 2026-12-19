@@ -15,6 +15,7 @@ import type {
   ProcessingRestriction,
   SpecificPurpose,
 } from "../../modules/personal-data.ts";
+import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
 
 /**
@@ -74,6 +75,11 @@ export interface ExportedCategory {
    * before under its retention and exemptions.
    */
   readonly retired: boolean;
+  /**
+   * The kinds of data it contains, as `bounda.personal-data.ts` declares them; `null` for the
+   * default category, of which it says nothing.
+   */
+  readonly holds: readonly PersonalDataKind[] | null;
   readonly purposes: readonly string[];
   readonly processedFor: readonly SpecificPurpose[];
   readonly sources: readonly PersonalDataSource[];

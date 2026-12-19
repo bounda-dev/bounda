@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { looksPersonal, looksSpecial } from "./looks-personal.ts";
+import { kindsNamedBy, looksPersonal } from "./looks-personal.ts";
 
 describe("looksPersonal", () => {
   it.each([
@@ -51,42 +51,72 @@ describe("looksPersonal", () => {
     expect(looksPersonal(field)).toBeNull();
   });
 
+  it("reads the words that say a kind of data as personal too", () => {
+    for (const field of ["passportNumber", "iban", "cvc", "latitude", "nationality", "diagnosis"]) {
+      expect(looksPersonal(field)).not.toBeNull();
+    }
+  });
+});
+
+describe("kindsNamedBy", () => {
+  const HEALTH = ["health", "health-ids"];
+  const BIOMETRIC = ["biometric", "biometric-not-identifying"];
+  const LOCATION = ["location", "approximate-location"];
+
   it.each([
-    ["healthCondition", "health", true, false],
-    ["medical_history", "medical", true, false],
-    ["dnaSample", "dna", true, false],
-    ["ethnicOrigin", "ethnic", true, false],
-    ["racialOrigin", "racial", true, false],
-    ["religiousBeliefs", "religious", true, false],
-    ["religion", "religion", true, false],
-    ["diagnosis", "diagnosis", true, false],
-    ["disabilityStatus", "disability", true, false],
-    ["pregnancy", "pregnancy", true, false],
-    ["allergy", "allergy", true, false],
-    ["foodAllergies", "allergies", true, false],
-    ["medication", "medication", true, false],
-    ["geneticMarkers", "genetic", true, false],
-    ["biometricTemplate", "biometric", true, false],
-    ["ethnicity", "ethnicity", true, false],
-    ["sexuality", "sexuality", true, false],
-    ["politicalParty", "political", true, false],
-    ["tradeUnion", "tradeunion", true, false],
-    ["sexualOrientation", "sexualorientation", true, false],
-    ["sexLife", "sexlife", true, false],
-    ["criminalRecord", "criminal", false, true],
-    ["offenceDate", "offence", false, true],
-    ["offense", "offense", false, true],
-    ["conviction", "conviction", true, true],
-  ])("reads %s as special data by %s", (field, word, special, criminal) => {
-    expect(looksSpecial(field)).toEqual([{ word, special, criminal }]);
+    ["healthCondition", "health", HEALTH],
+    ["medical_history", "medical", HEALTH],
+    ["diagnosis", "diagnosis", HEALTH],
+    ["disabilityStatus", "disability", HEALTH],
+    ["pregnancy", "pregnancy", HEALTH],
+    ["allergy", "allergy", HEALTH],
+    ["foodAllergies", "allergies", HEALTH],
+    ["medication", "medication", HEALTH],
+    ["dnaSample", "dna", ["genetic"]],
+    ["geneticMarkers", "genetic", ["genetic"]],
+    ["biometricTemplate", "biometric", BIOMETRIC],
+    ["ethnicOrigin", "ethnic", ["ethnicity"]],
+    ["racialOrigin", "racial", ["ethnicity"]],
+    ["ethnicity", "ethnicity", ["ethnicity"]],
+    ["religiousBeliefs", "religious", ["beliefs"]],
+    ["religion", "religion", ["beliefs"]],
+    ["politicalParty", "political", ["political-views"]],
+    ["tradeUnion", "tradeunion", ["union-membership"]],
+    ["sexuality", "sexuality", ["sexuality"]],
+    ["sexualOrientation", "sexualorientation", ["sexuality"]],
+    ["sexLife", "sexlife", ["sexuality"]],
+    ["criminalRecord", "criminal", ["criminal-records"]],
+    ["offenceDate", "offence", ["criminal-records"]],
+    ["offense", "offense", ["criminal-records"]],
+    ["conviction", "conviction", ["beliefs", "criminal-records"]],
+    ["passportNumber", "passport", ["government-ids"]],
+    ["ssn", "ssn", ["government-ids"]],
+    ["nif", "nif", ["government-ids"]],
+    ["nie", "nie", ["government-ids"]],
+    ["dni", "dni", ["government-ids"]],
+    ["nationalId", "nationalid", ["government-ids"]],
+    ["driverLicense", "driverlicense", ["government-ids"]],
+    ["tax_id", "taxid", ["government-ids"]],
+    ["iban", "iban", ["bank-or-card-numbers"]],
+    ["cardNumber", "cardnumber", ["bank-or-card-numbers"]],
+    ["bankAccount", "bankaccount", ["bank-or-card-numbers"]],
+    ["cvv", "cvv", ["credentials"]],
+    ["cardCvc", "cvc", ["credentials"]],
+    ["latitude", "latitude", LOCATION],
+    ["homeLongitude", "longitude", LOCATION],
+    ["geolocation", "geolocation", LOCATION],
+    ["gpsTrack", "gps", LOCATION],
+    ["nationality", "nationality", ["citizenship-or-immigration"]],
+  ])("reads %s by %s", (field, word, kinds) => {
+    expect(kindsNamedBy(field)).toEqual([{ word, kinds }]);
   });
 
-  it("reads every word that says special data, in order", () => {
-    expect(looksSpecial("healthOffence")).toEqual([
-      { word: "health", special: true, criminal: false },
-      { word: "offence", special: false, criminal: true },
+  it("reads every word that says a kind of data, in order", () => {
+    expect(kindsNamedBy("healthOffence")).toEqual([
+      { word: "health", kinds: HEALTH },
+      { word: "offence", kinds: ["criminal-records"] },
     ]);
-    expect(looksSpecial("sexLifeCriminalConviction").map(({ word }) => word)).toEqual([
+    expect(kindsNamedBy("sexLifeCriminalConviction").map(({ word }) => word)).toEqual([
       "criminal",
       "conviction",
       "sexlife",
@@ -102,7 +132,10 @@ describe("looksPersonal", () => {
     "fingerprint",
     "healthy",
     "union",
-  ])("does not read %s as special data", (field) => {
-    expect(looksSpecial(field)).toEqual([]);
+    "card",
+    "location",
+    "toString",
+  ])("reads no kind of data in %s", (field) => {
+    expect(kindsNamedBy(field)).toEqual([]);
   });
 });

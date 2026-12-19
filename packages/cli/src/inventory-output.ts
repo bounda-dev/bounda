@@ -1,7 +1,9 @@
 import {
   type CriminalOffenceData,
+  type GdprSpecialCategories,
   type InventoryAutomatedDecision,
   type InventoryCategory,
+  type InventoryField,
   type InventoryHolder,
   type InventoryHolderKind,
   type InventoryRecipient,
@@ -12,7 +14,6 @@ import {
   type PersonalDataInventory,
   type PersonalDataSource,
   SPECIAL_CATEGORY_CONDITIONS,
-  type SpecialCategoryData,
   type StoreTransfer,
 } from "@bounda-dev/core";
 import { formatTransfer } from "./transfer-output.ts";
@@ -172,6 +173,15 @@ const sourceOf = (source: PersonalDataSource): string => {
   return `${source.name} (${source.kind === "public" ? "public source" : "third party"})`;
 };
 
+const heldBy = ({ holds }: InventoryCategory): string => {
+  if (holds === null) return "not declared";
+  return holds.length === 0 ? "none of the kinds Bounda names" : holds.join(", ");
+};
+
+// A field's category, with what its name suggests and it was found not to hold.
+const categoryOf = ({ category, isNot }: InventoryField): string =>
+  isNot.length === 0 ? category : `${category}, no ${isNot.join(" nor ")}`;
+
 const purposesOf = ({ purposes }: InventoryCategory): string =>
   purposes.length === 0 ? "no purpose declared" : purposes.join("; ");
 
@@ -191,10 +201,10 @@ const placed = (
   `${location === null ? database : `${database}, in ${location}`}${transfer === null ? "" : `, ${formatTransfer(transfer, "provider")}`}`;
 
 // A condition with its point of article 9(2), from (a) to (j) in the order the article gives them.
-const conditionOf = ({ condition }: SpecialCategoryData): string =>
+const conditionOf = ({ condition }: GdprSpecialCategories): string =>
   `${condition} (article 9(2)(${String.fromCharCode(97 + SPECIAL_CATEGORY_CONDITIONS.indexOf(condition))}))`;
 
-const specialOf = (special: SpecialCategoryData): string =>
+const specialOf = (special: GdprSpecialCategories): string =>
   `${special.kinds.join(", ")}, on ${conditionOf(special)}`;
 
 const criminalOf = ({ authority }: CriminalOffenceData): string =>
@@ -254,6 +264,7 @@ export const formatInventory: FormatInventoryFunction = (inventory) => {
     const { basis, special, criminal, erasureExemptions } = category.laws.gdpr;
     lines.push(
       `  ${categoryNameOf(category)}  ${basisOf(basis)}  ${retentionOf(category.retention)}  ${plural(category.fields, "field")}`,
+      `    holds: ${heldBy(category)}`,
       `    for: ${purposesOf(category)}`,
       `    from: ${sourcesOf(category)}`,
     );
@@ -291,7 +302,7 @@ export const formatInventory: FormatInventoryFunction = (inventory) => {
   for (const holder of inventory.holders) {
     lines.push(`  ${KINDS[holder.kind]} ${holder.name}, of ${whose(holder)}`);
     for (const field of holder.fields) {
-      lines.push(`    ${field.name}  ${field.category}  ${SEALING[field.sealing]}`);
+      lines.push(`    ${field.name}  ${categoryOf(field)}  ${SEALING[field.sealing]}`);
     }
     lines.push(
       `    kept in: ${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, holder.laws.gdpr.transfer)})`,
@@ -372,6 +383,7 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
     ...table(
       [
         "Category",
+        "Holds",
         "Legal basis",
         "Special categories (article 9)",
         "Criminal data (article 10)",
@@ -385,6 +397,7 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
       ],
       inventory.categories.map((category) => [
         categoryNameOf(category),
+        heldBy(category),
         basisOf(category.laws.gdpr.basis),
         category.laws.gdpr.special === null ? "none" : specialOf(category.laws.gdpr.special),
         category.laws.gdpr.criminal === null ? "none" : criminalOf(category.laws.gdpr.criminal),
@@ -442,7 +455,7 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
           (holder.fields.length === 0 ? [null] : holder.fields).map((field) => [
             `${KINDS[holder.kind]} \`${holder.name}\``,
             field === null ? "(names the person only)" : `\`${field.name}\``,
-            field?.category ?? "",
+            field === null ? "" : categoryOf(field),
             whose(holder),
             field === null ? "" : SEALING[field.sealing],
             `${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, holder.laws.gdpr.transfer)})`,

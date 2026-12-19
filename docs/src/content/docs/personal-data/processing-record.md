@@ -23,13 +23,15 @@ under](/personal-data/categories/#the-laws-the-app-is-under), and fails for one 
 them asks. Version 2 adds the
 fields left unmarked and what an export holds back of each record, and names each field without a
 basis in a finding of its own. Version 3 says of each category whether it is
-[`retired`](/personal-data/changing-the-declaration/#retiring-a-category). Version 4 names the `implementation` that declares each recipient,
-and whether it is the one `chosen`, and says in `laws`, as the export does, what each law says of
+[`retired`](/personal-data/changing-the-declaration/#retiring-a-category). Version 4 says what each category [`holds`](/personal-data/categories/#what-a-category-holds)
+and which kinds each field [was found not to](#a-name-that-says-what-the-field-does-not-hold), `isNot`, names
+the `implementation` that declares each recipient, and whether it is the one `chosen`, and says in `laws`, as the export does, what each law says of
 the record and of each thing it lists, and in each finding's `askedBy` whose record it keeps from
 being complete. The record lists:
 
-- each [category](/personal-data/categories/), with its basis, the [special categories of data and the criminal
-  data](/personal-data/categories/#special-categories-and-criminal-data) it holds, with their condition or authority, its
+- each [category](/personal-data/categories/), with the kinds of data it [holds](/personal-data/categories/#what-a-category-holds), its basis,
+  the [special categories of data and the criminal
+  data](/personal-data/categories/#special-categories-and-criminal-data) among them, with their condition or authority, its
   purposes and those the GDPR has [rules for](/personal-data/categories/#purposes-and-exemptions), its sources, the ports
   whose calls [return its data](/guides/calling-the-outside-world/#personal-data-a-port-returns),
   how long after the person's last activity it is kept, the exemptions of article 17(3) that keep it
@@ -91,9 +93,9 @@ so a CI step fails on it:
   `personal`, `person` nor `notPersonal`, which only a project that skipped the type check can
   have;
 - a field of any type, marked none of them, whose name says personal data;
-- a field marked `personal`, or `.personal()` in a read model, whose name says special categories of
-  data or criminal data, in a category that does not
-  [declare them](/personal-data/categories/#special-categories-and-criminal-data);
+- a field marked `personal`, or `.personal()` in a read model, whose name says a kind of data its
+  category does not say it [`holds`](/personal-data/categories/#what-a-category-holds), unless its own mark says it
+  [is not](#a-name-that-says-what-the-field-does-not-hold);
 - text no mark reaches: a payload or a state that is not an object, or an object that keeps keys it
   does not declare, as `z.looseObject` and `.catchall()` do, which does not compile either;
 - each personal field in the default category, which declares no legal basis, purpose or source,
@@ -117,13 +119,47 @@ and free text written about someone (`note`, `comment`, `message`, `bio`). Words
 `birthDate`, `birth_date` and `birthdate` all match, while `latency` never matches `lat`. A field the
 list names wrongly, such as `welcomeEmailSentAt`, takes `notPersonal` like any other.
 
-A field marked personal is held to a stricter list, of the words that, in data about a person, say
-special data: of health (`health`, `medical`, `diagnosis`, `disability`, `pregnancy`, `allergy`,
-`medication`), `genetic` and `dna`, `biometric`, origin (`ethnicity`, `ethnic`, `racial`), belief
-(`religion`, `religious`, `political`), `tradeUnion`, sex life or orientation (`sexuality`,
-`sexualOrientation`, `sexLife`), which a category must declare `special` for, and of criminal
-records (`criminal`, `offence`, `offense`), which it must declare `criminal` for; `conviction`
-names a belief as well as a sentence, so either will do. Data that reveals a special category
-indirectly is of that category too, as the Court of Justice held (C-184/20, *OT*), so a
-`politicalParty` or a `healthInsuranceNumber` is. `race` and `orientation` are left off it, since
-a race may be run and an orientation may be a direction.
+A field marked personal is held to a shorter list, of the words that, in data about a person, say a
+kind of data some law protects more than the rest, and is reported when its category's `holds`
+names none of the kinds its word may be:
+
+| In the field's name | Kind |
+| --- | --- |
+| `health`, `medical`, `diagnosis`, `disability`, `pregnancy`, `allergy`, `allergies`, `medication` | `health` or `health-ids` |
+| `genetic`, `dna` | `genetic` |
+| `biometric` | `biometric` or `biometric-not-identifying` |
+| `ethnicity`, `ethnic`, `racial` | `ethnicity` |
+| `religion`, `religious` | `beliefs` |
+| `political` | `political-views` |
+| `tradeUnion` | `union-membership` |
+| `sexuality`, `sexualOrientation`, `sexLife` | `sexuality` |
+| `criminal`, `offence`, `offense` | `criminal-records` |
+| `conviction` | `beliefs` or `criminal-records` |
+| `passport`, `ssn`, `nif`, `nie`, `dni`, `nationalId`, `driverLicense`, `taxId` | `government-ids` |
+| `iban`, `cardNumber`, `bankAccount` | `bank-or-card-numbers` |
+| `cvv`, `cvc` | `credentials` |
+| `latitude`, `longitude`, `geolocation`, `gps` | `location` or `approximate-location` |
+| `nationality` | `citizenship-or-immigration` |
+
+`race` and `orientation` are left off it, since a race may be run and an orientation may be a
+direction, and so is `card`, which may be a loyalty card.
+
+### A name that says what the field does not hold
+
+A name is a hint, and some mislead: the `passportColor` of a travel wallet a person ordered is
+personal, and no passport number. `isNot` on the field's own mark says so, naming the kinds it was
+found not to hold, rather than have the category declare data it does not contain:
+
+```ts
+export const payload = ({ z, person, personal }: Event.PayloadArgs) =>
+  z.object({
+    customerId: person(z.string()),
+    passportColor: personal(z.string(), { category: "profile", isNot: ["government-ids"] }),
+  });
+```
+
+A read model's field takes it too, `.personal({ category: "profile", isNot: ["government-ids"] })`.
+The record lists it beside the field, for whoever reviews it. It answers for the kinds it names and
+no other: a field whose name says two is reported until both are answered. It changes nothing
+else: the field is sealed, exported and forgotten as any other of its category. A kind Bounda does
+not know does not compile, and the app refuses to start on it, as in `holds`.

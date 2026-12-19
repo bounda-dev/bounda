@@ -7,7 +7,11 @@ import { keepingOf } from "./accepted-declaration.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 import { personalDataInformation } from "./information.ts";
 
-const said = { purposes: ["Serve the person"], sources: ["data-subject"] } as const;
+const said = {
+  purposes: ["Serve the person"],
+  holds: ["identifiers"],
+  sources: ["data-subject"],
+} as const;
 
 const scoring = {
   categories: ["profile"],
@@ -83,6 +87,7 @@ describe("personalDataInformation", () => {
       purposes: [],
       processedFor: [],
       retired: false,
+      holds: null,
       sources: [],
       retention: "20d",
       held: false,
@@ -224,21 +229,21 @@ describe("personalDataInformation", () => {
             basis: "vital-interests",
             retention: "1y",
             ...said,
-            special: { kinds: ["health"], condition: "explicit-consent" },
+            holds: ["purchases", "health", "health-ids"],
+            special: { condition: "explicit-consent" },
           },
           union: {
             basis: "legal-obligation",
             retention: "6y",
             ...said,
-            special: {
-              kinds: ["trade-union-membership"],
-              condition: "employment-and-social-protection",
-            },
+            holds: ["union-membership"],
+            special: { condition: "employment-and-social-protection" },
           },
           record: {
             basis: "public-task",
             retention: "6y",
             ...said,
+            holds: ["criminal-records"],
             criminal: { authority: "official-authority" },
           },
         },
@@ -259,9 +264,15 @@ describe("personalDataInformation", () => {
       keys: [key("care", null)],
       person: null,
     });
+    expect(Object.entries(told.categories).map(([name, { holds }]) => [name, holds])).toEqual([
+      ["default", null],
+      ["care", ["purchases", "health", "health-ids"]],
+      ["union", ["union-membership"]],
+      ["record", ["criminal-records"]],
+    ]);
     expect(told.categories.care?.laws.gdpr).toMatchObject({
       basis: "vital-interests",
-      special: { kinds: ["health"], condition: "explicit-consent" },
+      special: { kinds: ["health", "health-ids"], condition: "explicit-consent" },
       criminal: null,
     });
     expect(told.categories.union?.laws.gdpr.special?.condition).toBe(
@@ -297,7 +308,7 @@ describe("personalDataInformation", () => {
   });
 
   it("tells the purposes the GDPR has rules for and the exemptions that keep a category past erasure, and the objections each purpose opens", async () => {
-    const special = (condition: string) => ({ kinds: ["health"], condition });
+    const special = (condition: string) => ({ holds: ["health"], special: { condition } });
     const purposed = buildPersonalCategories({
       module: {
         laws: ["gdpr"],
@@ -324,12 +335,12 @@ describe("personalDataInformation", () => {
             ...said,
             processedFor: ["archiving-in-the-public-interest"],
           },
-          lab: { basis: "contract", retention: "1y", ...said, special: special("public-health") },
+          lab: { basis: "contract", retention: "1y", ...said, ...special("public-health") },
           dispute: {
             basis: "contract",
             retention: "1y",
             ...said,
-            special: special("legal-claims"),
+            ...special("legal-claims"),
           },
         },
         automatedDecisions: {},

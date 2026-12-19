@@ -20,8 +20,8 @@ bounda personal-data export c-42 --actor ops-ana | jq '.events | length'
 The document holds:
 
 - each field's category;
-- each category's basis, special categories of data and criminal data, purposes, sources, retention
-  and exemptions from erasure;
+- the kinds of data each category holds, its basis, special categories of data and criminal data,
+  purposes, sources, retention and exemptions from erasure;
 - the person's rights;
 - the person's restrictions, with the fields a restriction covers marked on each record.
 

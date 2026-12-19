@@ -81,6 +81,7 @@ const RULES: ReconciliationRules = {
           basis: "legitimate-interests",
           retention: "30d",
           purposes: ["Reach the person"],
+          holds: ["identifiers"],
           sources: ["data-subject"],
         },
       },

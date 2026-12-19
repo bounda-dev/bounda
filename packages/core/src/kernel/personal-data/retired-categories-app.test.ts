@@ -19,7 +19,7 @@ const START = new Date("2026-03-01T00:00:00.000Z");
 // marks the amount in the retired category is refused.
 type Deploy = "invoices" | "retired" | "marked";
 
-const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
+const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
 
 type Handler = (args: {
   readonly command: { readonly payload: Record<string, unknown> };

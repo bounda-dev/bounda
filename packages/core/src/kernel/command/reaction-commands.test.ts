@@ -513,6 +513,7 @@ describe("createReactionCommands", () => {
             basis: "public-task",
             retention: "1y",
             purposes: ["Count them"],
+            holds: ["identifiers"],
             sources: ["data-subject"],
           },
         },

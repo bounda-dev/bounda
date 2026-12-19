@@ -1,8 +1,10 @@
+import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
+
 // Words that name personal data: the identifiers of article 4(1) of the GDPR (a name, an
 // identification number, location data, an online identifier, physical, economic or social
-// traits), the special categories of article 9 and the criminal records of article 10, and free
-// text written about someone. A field is read word by word, and two words at a time, so
-// `birthDate`, `birth_date` and `birthdate` all match while `rate` inside `birthRate` never does.
+// traits) and free text written about someone, besides those of `KINDS`. A field is read word by
+// word, and two words at a time, so `birthDate`, `birth_date` and `birthdate` all match while
+// `rate` inside `birthRate` never does.
 const TERMS: readonly string[] = [
   // Names.
   "name",
@@ -38,29 +40,16 @@ const TERMS: readonly string[] = [
   "dob",
   "age",
   // Identity documents and numbers.
-  "passport",
-  "ssn",
-  "nif",
-  "nie",
-  "dni",
   "nino",
-  "taxid",
   "taxnumber",
   "vatnumber",
-  "nationalid",
   "idcard",
   "idnumber",
-  "driverlicense",
   "licenseplate",
   // Money.
-  "iban",
   "bic",
   "swift",
   "card",
-  "cardnumber",
-  "cvv",
-  "cvc",
-  "bankaccount",
   "accountnumber",
   "salary",
   "income",
@@ -77,19 +66,14 @@ const TERMS: readonly string[] = [
   "fingerprint",
   // Location.
   "location",
-  "latitude",
-  "longitude",
   "lat",
   "lng",
   "lon",
   "geo",
-  "geolocation",
   "coordinates",
-  "gps",
   // Physical and social traits.
   "gender",
   "sex",
-  "nationality",
   "photo",
   "avatar",
   "picture",
@@ -98,8 +82,7 @@ const TERMS: readonly string[] = [
   "voice",
   "height",
   "weight",
-  // Special categories (article 9) and criminal records (article 10) are in `SPECIAL` and
-  // `CRIMINAL`, but for these two, which also name a contest and a direction.
+  // Two that say special data and also name a contest and a direction, so `KINDS` leaves them out.
   "race",
   "orientation",
   // Free text about someone.
@@ -112,37 +95,60 @@ const TERMS: readonly string[] = [
   "biography",
 ];
 
-// Words that, in the name of a field marked personal, say the data is of a special category
-// (article 9), as data that reveals it indirectly is (CJEU, C-184/20), or relates to criminal
-// convictions and offences (article 10). `conviction` names a belief as well as a sentence.
-const SPECIAL: ReadonlySet<string> = new Set([
-  "health",
-  "medical",
-  "diagnosis",
-  "disability",
-  "pregnancy",
-  "allergy",
-  "allergies",
-  "medication",
-  "genetic",
-  "dna",
-  "biometric",
-  "ethnicity",
-  "ethnic",
-  "racial",
-  "religion",
-  "religious",
-  "political",
-  "tradeunion",
-  "sexuality",
-  "sexualorientation",
-  "sexlife",
-  "conviction",
-]);
+const HEALTH: readonly PersonalDataKind[] = ["health", "health-ids"];
+const LOCATION: readonly PersonalDataKind[] = ["location", "approximate-location"];
 
-const CRIMINAL: ReadonlySet<string> = new Set(["criminal", "conviction", "offence", "offense"]);
+// Words that, in the name of a field marked personal, say a kind of data some law protects more
+// than the rest, as data that reveals it indirectly does (CJEU, C-184/20), with the kinds any of
+// which is an answer. `conviction` names a belief as well as a sentence. Only words that are rarely
+// anything else in data about a person: a race may be run, and a card may be a loyalty card.
+const KINDS: Readonly<Record<string, readonly PersonalDataKind[]>> = {
+  health: HEALTH,
+  medical: HEALTH,
+  diagnosis: HEALTH,
+  disability: HEALTH,
+  pregnancy: HEALTH,
+  allergy: HEALTH,
+  allergies: HEALTH,
+  medication: HEALTH,
+  genetic: ["genetic"],
+  dna: ["genetic"],
+  biometric: ["biometric", "biometric-not-identifying"],
+  ethnicity: ["ethnicity"],
+  ethnic: ["ethnicity"],
+  racial: ["ethnicity"],
+  religion: ["beliefs"],
+  religious: ["beliefs"],
+  political: ["political-views"],
+  tradeunion: ["union-membership"],
+  sexuality: ["sexuality"],
+  sexualorientation: ["sexuality"],
+  sexlife: ["sexuality"],
+  conviction: ["beliefs", "criminal-records"],
+  criminal: ["criminal-records"],
+  offence: ["criminal-records"],
+  offense: ["criminal-records"],
+  passport: ["government-ids"],
+  ssn: ["government-ids"],
+  nif: ["government-ids"],
+  nie: ["government-ids"],
+  dni: ["government-ids"],
+  nationalid: ["government-ids"],
+  driverlicense: ["government-ids"],
+  taxid: ["government-ids"],
+  iban: ["bank-or-card-numbers"],
+  cardnumber: ["bank-or-card-numbers"],
+  bankaccount: ["bank-or-card-numbers"],
+  cvv: ["credentials"],
+  cvc: ["credentials"],
+  latitude: LOCATION,
+  longitude: LOCATION,
+  geolocation: LOCATION,
+  gps: LOCATION,
+  nationality: ["citizenship-or-immigration"],
+};
 
-const KNOWN = new Set([...TERMS, ...SPECIAL, ...CRIMINAL]);
+const KNOWN = new Set([...TERMS, ...Object.keys(KINDS)]);
 
 const wordsOf = (name: string): readonly string[] =>
   name
@@ -167,23 +173,22 @@ export const looksPersonal: LooksPersonalFunction = (field) =>
   candidatesOf(field).find((candidate) => KNOWN.has(candidate)) ?? null;
 
 /**
- * A word of a field's name that says special categories of data or criminal data, and which of the
- * two a category must declare for it: either, for a word that says both.
+ * A word of a field's name that says a kind of personal data, and the kinds it may be.
  */
-export interface SpecialWord {
+export interface NamedKinds {
   readonly word: string;
-  readonly special: boolean;
-  readonly criminal: boolean;
+  readonly kinds: readonly PersonalDataKind[];
 }
 
-export interface LooksSpecialFunction {
-  (field: string): readonly SpecialWord[];
+export interface KindsNamedByFunction {
+  (field: string): readonly NamedKinds[];
 }
 
 /**
- * Every word of a field's name that says special categories of data or criminal data, in order.
+ * Every word of a field's name that says a kind of personal data, in order.
  */
-export const looksSpecial: LooksSpecialFunction = (field) =>
-  candidatesOf(field)
-    .filter((candidate) => SPECIAL.has(candidate) || CRIMINAL.has(candidate))
-    .map((word) => ({ word, special: SPECIAL.has(word), criminal: CRIMINAL.has(word) }));
+export const kindsNamedBy: KindsNamedByFunction = (field) =>
+  candidatesOf(field).flatMap((word) => {
+    const kinds = Object.hasOwn(KINDS, word) ? KINDS[word] : undefined;
+    return kinds === undefined ? [] : [{ word, kinds }];
+  });

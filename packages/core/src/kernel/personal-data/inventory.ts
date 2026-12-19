@@ -19,6 +19,7 @@ import type {
   PersonalDataSource,
   SpecificPurpose,
 } from "../../modules/personal-data.ts";
+import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import type { CountryCode, GdprRecipient } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { type FieldsRecord, fieldBuilder } from "../../modules/view.ts";
@@ -36,7 +37,8 @@ import {
 } from "./classification.ts";
 import type { ExportedWithheld } from "./export.ts";
 import { ANSWER_FIELDS, TEXT_FIELDS, WITHHELD_FOR_OTHERS } from "./export-stream.ts";
-import { looksPersonal, looksSpecial } from "./looks-personal.ts";
+import { checkIsNot } from "./kinds.ts";
+import { kindsNamedBy, looksPersonal, type NamedKinds } from "./looks-personal.ts";
 import { fieldCategory, personalMarksOf } from "./marks.ts";
 
 /**
@@ -68,6 +70,11 @@ export type InventorySealing = "sealed" | "sealed-indexed" | "clear";
 export interface InventoryField {
   readonly name: string;
   readonly category: string;
+  /**
+   * The kinds of data its mark says it does not hold, whatever its name suggests, listed for
+   * whoever reviews the record; none for most fields.
+   */
+  readonly isNot: readonly PersonalDataKind[];
   readonly sealing: InventorySealing;
 }
 
@@ -107,6 +114,11 @@ export interface InventoryCategory {
    * marked in it before is kept under its retention and exemptions.
    */
   readonly retired: boolean;
+  /**
+   * The kinds of data it contains, as `bounda.personal-data.ts` declares them; `null` for the
+   * default category, of which it says nothing.
+   */
+  readonly holds: readonly PersonalDataKind[] | null;
   /**
    * None for the default category.
    */
@@ -241,18 +253,18 @@ export interface InventoryUnmarked {
 /**
  * Why the record is not complete: `unclassified`, a field that can hold text and is marked
  * neither personal nor not; `looks-personal`, an unmarked field whose name says personal data;
- * `looks-special`, a personal field whose name says special categories of data (article 9) or
- * criminal data (article 10), in a category that does not declare them; `unmarkable`, text a mark
- * cannot reach (a payload that is not an object, or an object that keeps keys it does not
- * declare); `no-basis`, a personal field in the default category, which declares no legal basis;
- * `error-text`, logs that carry the text of errors, which may quote personal data; `no-location`,
- * a store of personal data, or the key wrapper, that declares no `location`, so the record cannot
- * say whether it is a transfer out of the European Economic Area (article 30(1)(e)).
+ * `looks-undeclared`, a personal field whose name says a kind of data its category's `holds` does
+ * not name, nor its own mark rules out with `isNot`; `unmarkable`, text a mark cannot reach (a
+ * payload that is not an object, or an object that keeps keys it does not declare); `no-basis`, a
+ * personal field in the default category, which declares no legal basis; `error-text`, logs that
+ * carry the text of errors, which may quote personal data; `no-location`, a store of personal data,
+ * or the key wrapper, that declares no `location`, so the record cannot say whether it is a
+ * transfer out of the European Economic Area (article 30(1)(e)).
  */
 export type InventoryFindingKind =
   | "unclassified"
   | "looks-personal"
-  | "looks-special"
+  | "looks-undeclared"
   | "unmarkable"
   | "no-basis"
   | "error-text"
@@ -432,9 +444,16 @@ const reviewSchema = (
       message: `${holder}: can hold text no mark reaches; make it an object that keeps only the keys it declares, and mark its fields`,
     });
   }
-  // What the runtime seals, read as it reads it: two persons are refused here as at boot.
+  // What the runtime seals, read as it reads it: two persons, or an `isNot` of a kind
+  // Bounda does not know, are refused here as at boot.
   const marks = personalMarksOf({ schema, path: holder });
   if (marks === null) return;
+  const ruledOut = new Map(
+    classified.fields.map(({ name, classification }) => [
+      name,
+      classification?.mark === "personal" ? classification.isNot : [],
+    ]),
+  );
   collected.holders.push({
     kind,
     name: holder,
@@ -442,12 +461,23 @@ const reviewSchema = (
     fields: marks.fields.map((field) => ({
       name: field,
       category: fieldCategory(marks, field),
+      isNot: ruledOut.get(field) ?? [],
       sealing: "sealed",
     })),
     stores,
     ...kept,
   });
 };
+
+// The first word of a personal field's name that says kinds of data neither its category holds nor
+// its mark rules out, with those kinds.
+const undeclaredKinds = (
+  { name, isNot }: Pick<InventoryField, "name" | "isNot">,
+  holds: readonly PersonalDataKind[] | null,
+): NamedKinds | undefined =>
+  kindsNamedBy(name)
+    .map(({ word, kinds }) => ({ word, kinds: kinds.filter((kind) => !isNot.includes(kind)) }))
+    .find(({ kinds }) => kinds.length > 0 && !kinds.some((kind) => holds?.includes(kind)));
 
 const sealingOf = (field: FieldsRecord[string]): InventorySealing =>
   field.clear ? "clear" : field.isIndexed || field.isUnique ? "sealed-indexed" : "sealed";
@@ -500,6 +530,9 @@ const collect = (registry: Registry, config: ResolvedConfig, laws: readonly Law[
     const person = Object.entries(fields).find(([, field]) => field.mark === "person")?.[0];
     const personal = Object.entries(fields).filter(([, field]) => field.mark === "personal");
     if (person === undefined && personal.length === 0) continue;
+    for (const [field, { isNot }] of personal) {
+      checkIsNot({ named: isNot, at: `Read model "${name}", field "${field}"` });
+    }
     collected.holders.push({
       kind: "read-model",
       name,
@@ -507,6 +540,7 @@ const collect = (registry: Registry, config: ResolvedConfig, laws: readonly Law[
       fields: personal.map(([field, definition]) => ({
         name: field,
         category: definition.category ?? DEFAULT_PERSONAL_CATEGORY,
+        isNot: definition.isNot,
         sealing: sealingOf(definition),
       })),
       stores: ["read-model"],
@@ -806,21 +840,13 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
   const findings: Found[] = [...collected.findings];
   for (const holder of collected.holders) {
     for (const field of holder.fields) {
-      const category = categories.of(field.category);
-      const said = looksSpecial(field.name).find(
-        ({ special, criminal }) =>
-          !((special && category?.special) || (criminal && category?.criminal)),
-      );
-      if (said === undefined) continue;
-      const data = [
-        ...(said.special ? ["special categories of data (article 9)"] : []),
-        ...(said.criminal ? ["criminal data (article 10)"] : []),
-      ].join(" or ");
+      const undeclared = undeclaredKinds(field, categories.of(field.category)?.holds ?? null);
+      if (undeclared === undefined) continue;
       findings.push({
-        kind: "looks-special",
+        kind: "looks-undeclared",
         holder: holder.name,
         field: field.name,
-        message: `${holder.name}: field "${field.name}" is named like ${data} ("${said.word}") and is in the category "${field.category}", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category`,
+        message: `${holder.name}: field "${field.name}" is named like ${undeclared.kinds.join(" or ")} ("${undeclared.word}"), which its category, "${field.category}", does not say it holds; name it in the holds of a category in bounda.personal-data.ts and give the field that category, or mark the field with isNot: [${undeclared.kinds.map((kind) => `"${kind}"`).join(", ")}] when it holds nothing of the kind`,
       });
     }
   }
@@ -853,6 +879,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
     categories: categories.all.map((category) => ({
       name: category.name,
       retired: category.retired,
+      holds: category.holds,
       purposes: category.purposes,
       processedFor: category.processedFor,
       sources: category.sources,

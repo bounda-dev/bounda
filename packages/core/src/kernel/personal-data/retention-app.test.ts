@@ -141,6 +141,7 @@ const categorized = stamped({
         basis: "consent",
         retention: "10d",
         purposes: ["Serve the person"],
+        holds: ["identifiers"],
         sources: ["data-subject"],
       },
     },
