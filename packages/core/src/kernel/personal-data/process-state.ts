@@ -69,11 +69,22 @@ export const checkStatePerson: CheckStatePersonFunction = (args) => {
   );
 };
 
+/**
+ * The key a field is sealed under, with the category it is of.
+ */
+export interface SealedUnder {
+  readonly key: PersonalKey;
+  readonly category: string;
+}
+
 export interface SealStateArgs {
   readonly marks: PersonalMarks;
   readonly state: Readonly<Record<string, unknown>>;
   readonly person: string;
-  readonly key: (person: string, category: string, field: string) => Promise<PersonalKey>;
+  /**
+   * `null` for a field no one may read, which is stored as `null`.
+   */
+  readonly key: (person: string, category: string, field: string) => Promise<SealedUnder | null>;
 }
 
 export interface SealStateFunction {
@@ -92,13 +103,8 @@ export const sealState: SealStateFunction = async ({ marks, state, person, key }
   for (const field of marks.fields) {
     const value = state[field];
     if (!holdsValue(value) || isSealed(value)) continue;
-    const category = fieldCategory(marks, field);
-    sealed[field] = await seal({
-      key: await key(person, category, field),
-      person,
-      category,
-      value,
-    });
+    const under = await key(person, fieldCategory(marks, field), field);
+    sealed[field] = under === null ? null : await seal({ ...under, person, value });
   }
   return sealed;
 };
@@ -107,7 +113,7 @@ export interface SealLifecycleEventArgs<Event extends LifecycleEvent> {
   readonly process: string;
   readonly marks: PersonalMarks;
   readonly event: Event;
-  readonly key: (person: string, category: string) => Promise<PersonalKey>;
+  readonly key: SealStateArgs["key"];
 }
 
 export interface LifecycleEvent {

@@ -413,6 +413,7 @@ describe("deadlineContext", () => {
       }),
       refused: null,
       persons: [],
+      carrier: null,
     };
     expect(deadlineContext(process, "o-1", instance, { field: "timeout", at: timeoutAt })).toEqual({
       correlationId: "c1",

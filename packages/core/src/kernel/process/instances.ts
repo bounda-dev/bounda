@@ -99,6 +99,7 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
             refused: { error: unread.error, unread: { person: carrier?.person ?? null } },
           }),
       persons: opened,
+      carrier: carrier ?? null,
       [VIEW]: view,
     };
     return instance;

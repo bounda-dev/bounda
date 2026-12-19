@@ -785,7 +785,7 @@ export const planEventReseal: PlanEventResealFunction = ({ event, aggregates, pr
           marks,
           state: opened,
           person: named,
-          key: async (_person, _category, field) => keyOf(field),
+          key: async (_person, category, field) => ({ key: await keyOf(field), category }),
         }),
       }),
       !retired,

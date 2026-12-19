@@ -174,6 +174,7 @@ const check = async (world: World, expected: Expected, say: Say): Promise<void> 
       });
     }
   }
+  compare(say, { by: "the process", read: valuesIn(world.stepped()), must: expected.handed });
   const letters = valuesIn(await world.letters());
   compare(say, { by: "a dead letter", read: letters, must: [], may: expected.reminded });
   for (const readModel of READ_MODELS) {

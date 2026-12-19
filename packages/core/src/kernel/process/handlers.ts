@@ -35,6 +35,7 @@ import type { ProcessRuntime } from "./build-processes.ts";
 import { afterFrom, type Deadline } from "./deadlines.ts";
 import { carriedState, instancePersonOf, type ProcessInstance } from "./lifecycle.ts";
 import { handlerOf } from "./routes.ts";
+import { decided } from "./state-keys.ts";
 
 export interface RunEventHandlerArgs {
   readonly process: ProcessRuntime;
@@ -339,7 +340,10 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
                 clock,
               }),
           });
-          return validState(process, merged(state, returned), instanceId);
+          return decided(validState(process, merged(state, returned), instanceId), {
+            carrier: instance.carrier,
+            event,
+          });
         },
       ),
     );
@@ -362,10 +366,11 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
       opened: instance.persons,
       touches: statePerson === null ? [] : [statePerson],
     };
+    const atDeadline = { carrier: instance.carrier, event: null };
     const handler = process.deadlineHandlers[due.field];
     if (handler === undefined) {
       return restrictedStep(process, context.actor, reads, within, async () => ({
-        state: validState(process, carriedState(instance), instanceId),
+        state: decided(validState(process, carriedState(instance), instanceId), atDeadline),
         decided: [],
       }));
     }
@@ -384,7 +389,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     return runOf(reaction, () =>
       restrictedStep(process, context.actor, reads, within, async (letThrough) => {
         const state = carriedState(instance);
-        const { returned, decided } = await traced({
+        const { returned, decided: dispatched } = await traced({
           tracer,
           errorText: config.runtime.telemetry.errorText,
           name: `bounda.process ${process.name} at ${due.field}`,
@@ -418,8 +423,8 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
             }),
         });
         return {
-          state: validState(process, merged(state, returned), instanceId),
-          decided,
+          state: decided(validState(process, merged(state, returned), instanceId), atDeadline),
+          decided: dispatched,
         };
       }),
     );

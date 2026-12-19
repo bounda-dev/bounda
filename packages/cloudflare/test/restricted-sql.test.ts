@@ -1,7 +1,11 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { DEFAULT_TABLE_PREFIX, tableNameFor } from "@bounda-dev/core/adapter/sql";
-import { keptValuesContract, restrictedSqlContract } from "@bounda-dev/core/adapter/testing";
+import {
+  keptProcessStateContract,
+  keptValuesContract,
+  restrictedSqlContract,
+} from "@bounda-dev/core/adapter/testing";
 import { describe } from "vitest";
 import { durableObjectAdapter } from "../src/adapter.ts";
 import { insideObject } from "./inside-object.ts";
@@ -20,7 +24,7 @@ const fresh = async () => {
   };
 };
 
-describe("hand-written SQL under restriction in a Durable Object's storage", () => {
+describe("restricted data in a Durable Object's storage", () => {
   restrictedSqlContract({
     create: async () => {
       const { stub, ...target } = await fresh();
@@ -33,4 +37,5 @@ describe("hand-written SQL under restriction in a Durable Object's storage", () 
     },
   });
   keptValuesContract({ create: fresh });
+  keptProcessStateContract({ create: async () => (await fresh()).storage });
 });

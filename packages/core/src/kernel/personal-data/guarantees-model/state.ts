@@ -144,6 +144,19 @@ export interface History {
   readonly under: number;
 }
 
+// A tax id in the process's state, and the key it is under.
+export interface Copied {
+  readonly text: string;
+  readonly person: Person;
+  readonly under: number;
+}
+
+// What the process holds of a customer: the tax ids of their first invoice and of their last.
+export interface Followed {
+  readonly first: Copied | null;
+  readonly last: Copied | null;
+}
+
 interface Reminder {
   readonly person: Person;
   // When it runs, and whether it did, and failed.
@@ -189,6 +202,9 @@ export interface Database {
   accounts: Partial<Record<Person, { readonly first: string; readonly last: string }>>;
   // The tax ids of every invoice by customer, in one field.
   histories: Partial<Record<Person, History>>;
+  // The state of the process by customer, and what every step of it wrote, which stays stored.
+  follows: Partial<Record<Person, Followed>>;
+  followed: Copied[];
   accepted: Accepted | null;
   // How many of the ledger's entries it holds.
   applied: number;
@@ -234,6 +250,8 @@ export interface State {
   // The last copy taken.
   readonly copy: Database | null;
   readonly nextId: number;
+  // The tax ids the process was handed in the last step, which no redaction of an invoice reaches.
+  readonly handed: readonly string[];
 }
 
 /**

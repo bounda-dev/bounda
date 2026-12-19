@@ -11,9 +11,11 @@ export interface ReadValue {
   readonly key: ReadKey;
 }
 
-// One projection handling one event: what it has read of its read model so far.
+// One projection handling one event: what it has read of its read model so far. Or one step of a
+// process: what it read of its state and of the event.
 export interface Handling {
-  readonly event: StoredEvent;
+  // `null` for a step of a process at a deadline.
+  readonly event: StoredEvent | null;
   readonly reads: readonly ReadValue[];
 }
 
@@ -78,6 +80,7 @@ export const writtenKey: WrittenKeyFunction = async ({
   const asEvent = () => keys.forWrite(person, category, handlings.at(-1)?.event ?? event, value);
   if (person === null) return asEvent();
   for (const { event: giver } of handlings.toReversed()) {
+    if (giver === null) continue;
     const given = await Promise.all(
       fieldsGiving(giver, value).map((field) => keys.forWrite(person, category, giver, field)),
     );
