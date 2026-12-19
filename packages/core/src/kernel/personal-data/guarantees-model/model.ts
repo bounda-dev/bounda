@@ -3,6 +3,7 @@ import type { Category, Declaration } from "./registry.ts";
 import {
   type Accepted,
   CATEGORIES,
+  DAY_MS,
   type Database,
   type Defect,
   type Entry,
@@ -13,6 +14,7 @@ import {
   type Key,
   keepsLess,
   type Person,
+  RETENTIONS,
   type Reason,
   type Restriction,
   type Rule,
@@ -52,6 +54,8 @@ export const initial = (declared: Declaration, now: number): State =>
         accounts: {},
         accepted: null,
         applied: 0,
+        events: { ana: 0, bo: 0 },
+        standing: [],
       },
       ledger: [],
       ledgerAccepted: null,
@@ -226,32 +230,37 @@ const forget = (draft: Draft, asked: Forget): void => {
   );
 };
 
-const sweep = (draft: Draft): boolean => {
-  const { db, now } = draft;
-  for (const person of ["ana", "bo"] as const) {
-    const { last, forgotten } = db.activity[person];
-    if (
-      draft.declared.idle !== null &&
-      last !== null &&
-      !forgotten &&
-      !db.restrictions.some((one) => one.person === person) &&
-      kept(draft, "default", last) <= now
-    ) {
-      forget(draft, { person, only: null, reason: "retention" });
-      return true;
-    }
-  }
-  const due = db.keys.find(
-    (key) =>
-      !restricted(draft, key.person, key.category) &&
-      ((key.category !== "default" &&
-        key.lastActive !== null &&
-        kept(draft, key.category, key.lastActive) <= now) ||
-        (key.keptBy !== null && !outlives(draft, key.category, "requested"))),
+// Whether the app's retention ended of a person as a whole.
+const idle = (draft: Draft, person: Person): boolean => {
+  const { last, forgotten } = draft.db.activity[person];
+  return (
+    draft.declared.idle !== null &&
+    last !== null &&
+    !forgotten &&
+    !draft.db.restrictions.some((one) => one.person === person) &&
+    kept(draft, "default", last) <= draft.now
   );
+};
+
+// Whether the retention of a key ended, or what a forgetting kept it for.
+const ended = (draft: Draft, { person, category, lastActive, keptBy }: Key): boolean =>
+  !restricted(draft, person, category) &&
+  ((category !== "default" &&
+    lastActive !== null &&
+    kept(draft, category, lastActive) <= draft.now) ||
+    (keptBy !== null && !outlives(draft, category, "requested")));
+
+const sweep = (draft: Draft): boolean => {
+  const { db } = draft;
+  for (const person of ["ana", "bo"] as const) {
+    if (!idle(draft, person)) continue;
+    forget(draft, { person, only: null, reason: "retention" });
+    return true;
+  }
+  const due = db.keys.find((key) => ended(draft, key));
   if (due === undefined) return false;
   if (db.restrictions.some((one) => one.person === due.person)) {
-    draft.defects.add("restriction holds other retentions");
+    draft.defects.add("PD22");
   }
   forget(draft, { person: due.person, only: null, keys: [due.id], reason: "retention" });
   return true;
@@ -327,29 +336,52 @@ const redact = (draft: Draft, text: string): void => {
 
 const reconcile = (draft: Draft): void => {
   const { db, ledger } = draft;
+  const expired = new Set<Person>();
+  // Who was forgotten again here, whose later retentions the app leaves to its sweep, and of whom
+  // it left one so.
+  const again = new Set<Person>();
+  const left = new Set<Person>();
   for (const entry of ledger.slice(db.applied)) {
     switch (entry.kind) {
       case "forgetting": {
         const { person, only, reason, keys } = entry;
-        if (only?.length === 0) break;
         const asked = { person, only, reason, named: keys };
-        // The sweep that follows forgets anew what the retention would.
-        if (reason === "retention" || covers(draft, asked).length === 0) break;
-        forget(draft, asked);
+        if (reason !== "retention") {
+          if (covers(draft, asked).length > 0) {
+            if (only === null && left.has(person)) draft.defects.add("whole forgetting undone");
+            forget(draft, asked);
+            again.add(person);
+          }
+        } else if (only === null) {
+          if (idle(draft, person)) forget(draft, asked);
+        } else {
+          const due = db.keys.filter((key) => keys.includes(key.id) && ended(draft, key));
+          if (due.length > 0) {
+            forget(draft, { ...asked, keys: due.map(({ id }) => id) });
+            if (again.has(person)) left.add(person);
+            again.add(person);
+            expired.add(person);
+          }
+        }
         break;
       }
       case "redaction":
         redact(draft, entry.text);
         break;
       case "restriction":
+        db.order += 1;
         db.restrictions.push(entry.restriction);
         break;
       case "lift":
+        db.order += 1;
         db.restrictions = db.restrictions.filter(({ id }) => !entry.ids.includes(id));
         break;
     }
   }
   db.applied = ledger.length;
+  if (db.restrictions.some(({ person }) => expired.has(person))) {
+    draft.defects.add("PD24");
+  }
 };
 
 const start = (draft: Draft): void => {
@@ -366,9 +398,39 @@ export interface After {
   readonly defects: ReadonlySet<Defect>;
 }
 
+// A reminder that fails leaves an event of its own.
+const remind = ({ db, now }: Draft): void => {
+  for (const reminder of db.reminders) {
+    if (reminder.ran || reminder.at > now) continue;
+    reminder.ran = true;
+    db.order += 1;
+    db.events[reminder.person] += 1;
+  }
+};
+
+// A snapshot is taken every two events, and the one after the first is refused while the customer's
+// events are sealed under two keys.
+const snapshot = ({ db }: Draft): void => {
+  for (const person of ["ana", "bo"] as const) {
+    const under = new Set(
+      db.values
+        .filter((value) => value.person === person && opens({ db }, value))
+        .map((value) => value.under),
+    );
+    under.delete("clear");
+    if (db.events[person] > 2 && under.size > 1 && !db.standing.includes("PD21")) {
+      db.standing.push("PD21");
+    }
+  }
+};
+
 const stepping = (state: State, now: number, work: (draft: Draft) => void): After => {
   const draft: Draft = { ...structuredClone(state), now, defects: new Set() } as Draft;
+  remind(draft);
   work(draft);
+  // Those a copy restored has yet to run.
+  remind(draft);
+  snapshot(draft);
   const { now: _, defects, ...after } = draft;
   return { state: after, defects };
 };
@@ -380,6 +442,8 @@ const write = (draft: Draft, step: Write, written: Written): void => {
     const under = (category: Category) => given(draft, who, category).id;
     db.reminders.push({
       person: who,
+      at: now + DAY_MS / 2,
+      ran: false,
       values: [
         { text: written.texts.email as string, under: under("contact") },
         { text: written.texts.taxId as string, under: under("invoices") },
@@ -388,6 +452,7 @@ const write = (draft: Draft, step: Write, written: Written): void => {
     return;
   }
   db.order += 1;
+  db.events[who] += 1;
   db.activity[who] = { last: now, forgotten: false };
   if (step.do !== "visit") {
     const { type, fields } = FIELDS[step.do];
@@ -426,6 +491,76 @@ const waits = ({ declared, db: { accepted } }: State): boolean => {
   );
 };
 
+interface End {
+  readonly category: Category;
+  readonly at: number;
+}
+
+// When each retention ends of what is held, as the app has it: of a person as a whole, under
+// `default`, and of each key, but of what a restriction holds.
+const endsOf = (state: State): readonly End[] => {
+  const draft: Draft = { ...state, ledger: [...state.ledger], now: 0, defects: new Set() };
+  const { activity, keys, restrictions } = state.db;
+  const persons = (["ana", "bo"] as const).flatMap((person) => {
+    const { last, forgotten } = activity[person];
+    return last === null || forgotten || restrictions.some((one) => one.person === person)
+      ? []
+      : [{ category: "default" as const, at: kept(draft, "default", last) }];
+  });
+  return [
+    ...persons,
+    ...keys.flatMap(({ person, category, lastActive }) =>
+      category === "default" || lastActive === null || restricted(draft, person, category)
+        ? []
+        : [{ category, at: kept(draft, category, lastActive) }],
+    ),
+  ].filter(({ at }) => at !== Number.POSITIVE_INFINITY);
+};
+
+/**
+ * When the next retention of each category ends, left out of one with nothing to end.
+ */
+export const nextEnds = (state: State): ReadonlyMap<Category, number> => {
+  const next = new Map<Category, number>();
+  for (const { category, at } of endsOf(state)) {
+    next.set(category, Math.min(at, next.get(category) ?? at));
+  }
+  return next;
+};
+
+// Past the whole days a wait says, so that no sum of waits falls on the end of a retention.
+const PAST_MS = 7 * 60_000;
+
+// The app is left to do what falls due within the half hour, so no wait ends close before an end:
+// of what the database or its copy holds, restricted or not, by any retention a deploy may declare.
+const HOUR_MS = 60 * 60_000;
+
+const clearOf = (state: State, at: number): number => {
+  const starts = [state.db, ...(state.copy === null ? [] : [state.copy])].flatMap((db) => [
+    ...Object.values(db.activity).map(({ last }) => last),
+    ...db.keys.map(({ lastActive }) => lastActive),
+  ]);
+  const ends = starts.flatMap((start) =>
+    start === null ? [] : RETENTIONS.map((retention) => endOf(start, { retention })),
+  );
+  const close = ends.filter((end) => end > at && end <= at + HOUR_MS);
+  return close.length === 0 ? at : clearOf(state, Math.max(...close) + PAST_MS);
+};
+
+/**
+ * How long a step waits from `now`, `null` when there is no moment for it to wait for.
+ */
+export const waitOf = (state: State, step: Step, now: number): number | null => {
+  if (step.do !== "wait" && step.do !== "near") return 0;
+  if (step.do === "wait") return clearOf(state, now + step.days * DAY_MS + PAST_MS) - now;
+  const moments = [...new Set(endsOf(state).map(({ at }) => at))]
+    .map((end) => end + (step.side === "before" ? -DAY_MS : DAY_MS))
+    .filter((at) => at > now)
+    .sort((one, other) => one - other);
+  const moment = moments[step.nth % moments.length];
+  return moment === undefined ? null : clearOf(state, moment) - now;
+};
+
 /**
  * Whether the app would take the step, for what it needs to be there.
  */
@@ -450,6 +585,17 @@ export const possible = (state: State, step: Step): boolean => {
       return true;
   }
 };
+
+// What was read in the database a copy replaces, moved since the copy, and is read no more.
+const movedAndLost = (replaced: State, draft: Draft): readonly Value[] =>
+  draft.db.values.filter((value) => {
+    if (value.field !== "address" || value.redacted || opens(draft, value)) return false;
+    const was = replaced.db.values.find(({ text }) => text === value.text);
+    const copied = draft.copy?.values.find(({ text }) => text === value.text);
+    return (
+      was !== undefined && !was.redacted && opens(replaced, was) && was.under !== copied?.under
+    );
+  });
 
 const taken = (state: State, step: Step, now: number, written: Written): After =>
   stepping(state, now, (draft) => {
@@ -527,6 +673,10 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
       case "restore":
         draft.db = structuredClone(draft.copy as Database);
         start(draft);
+        for (const value of movedAndLost(state, draft)) {
+          draft.defects.add("PD23");
+          value.under = given(draft, value.person, draft.declared.address as Category).id;
+        }
         break;
       case "rebuild":
         // Projects what the events give, which is nothing of a value no key opens.
@@ -534,6 +684,7 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
         for (const value of db.values) if (!opens(draft, value)) value.copiedUnder = "none";
         break;
       case "wait":
+      case "near":
         break;
     }
     converge(draft);

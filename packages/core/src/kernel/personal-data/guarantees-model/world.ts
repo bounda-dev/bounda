@@ -23,16 +23,6 @@ export type AdapterName = (typeof ADAPTERS)[number];
 
 export const START = Date.parse("2026-03-01T00:00:00.000Z");
 
-const DAY_MS = 86_400_000;
-
-// Past the whole days a wait says, so that no sum of waits falls on the end of a retention.
-const PAST_MS = 7 * 60_000;
-
-/**
- * How long a wait of so many days lasts.
- */
-export const waitOf = (days: number): number => days * DAY_MS + PAST_MS;
-
 // Less than what a restriction holds is read again after, which falls due for as long as it holds.
 const MOMENT_MS = HELD_RECHECK_MS / 2;
 
@@ -92,6 +82,8 @@ export interface World {
     step: Step,
     texts: Written["texts"],
     redacted: Value | null,
+    // How long a step that waits does.
+    wait: number,
   ): Promise<{ readonly refused: boolean; readonly event: string }>;
   /**
    * Since when the app says that work is due that running it never does; `null` for none.
@@ -109,9 +101,17 @@ export interface World {
   state(person: string): Promise<unknown>;
   letters(): Promise<readonly unknown[]>;
   /**
-   * The subscribers whose last run failed, each with why.
+   * The subscribers whose last run failed, each with why; `null` while a restriction withholds it.
    */
-  failures(): Promise<readonly { readonly subscriber: string; readonly why: string }[]>;
+  failures(): Promise<readonly { readonly subscriber: string; readonly why: string | null }[]>;
+  /**
+   * When the app says it has work next, `null` for never.
+   */
+  nextDueAt(): Promise<number | null>;
+  /**
+   * When the app says the next retention of each category ends.
+   */
+  ends(): Promise<ReadonlyMap<string, number>>;
   rebuild(readModel: ReadModel): Promise<void>;
   /**
    * Everything the database holds, as stored.
@@ -196,7 +196,7 @@ export const createWorld = async (
   };
 
   const none = { refused: false, event: "" };
-  const taking: World["take"] = async (step, texts, redacted) => {
+  const taking: World["take"] = async (step, texts, redacted, wait) => {
     switch (step.do) {
       case "register":
       case "invoice":
@@ -242,7 +242,8 @@ export const createWorld = async (
         await app.acceptPersonalDataChanges();
         return none;
       case "wait":
-        clock.advance(waitOf(step.days));
+      case "near":
+        clock.advance(wait);
         return none;
       case "backUp":
         copy = copyOf(db as DatabaseSync);
@@ -283,8 +284,8 @@ export const createWorld = async (
   return {
     stuck: () => stuckAt,
     now: () => still().getTime(),
-    take: async (step, texts, redacted) => {
-      const taken = await taking(step, texts, redacted);
+    take: async (step, texts, redacted, wait) => {
+      const taken = await taking(step, texts, redacted, wait);
       await settle(step);
       return taken;
     },
@@ -300,8 +301,19 @@ export const createWorld = async (
     failures: async () =>
       (await app.subscriberFailures.list()).map(({ subscriber, errorMessage }) => ({
         subscriber,
-        why: String(errorMessage),
+        why: errorMessage,
       })),
+    nextDueAt: async () => (await app.nextDueAt())?.getTime() ?? null,
+    ends: async () => {
+      const { retention } = await app.status();
+      if (retention === null) return new Map();
+      if (!("categories" in retention)) throw new Error("The retention could not be read");
+      return new Map(
+        retention.categories.flatMap(({ category, nextDueAt }) =>
+          nextDueAt === null ? [] : [[category, Date.parse(nextDueAt)]],
+        ),
+      );
+    },
     rebuild: async (readModel) => {
       await app.rebuildReadModel(readModel);
     },

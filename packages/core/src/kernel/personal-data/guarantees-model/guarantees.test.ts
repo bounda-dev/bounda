@@ -1,10 +1,11 @@
 import { appendFileSync } from "node:fs";
 import fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
+import { silentLogger } from "../../../contracts/logger.ts";
 import { type Category, type Declaration, FIRST } from "./registry.ts";
 import { type Outcome, runSequence } from "./sequence.ts";
 import type { Defect, Person, Step } from "./state.ts";
-import { ADAPTERS, type AdapterName } from "./world.ts";
+import { ADAPTERS, type AdapterName, createWorld } from "./world.ts";
 
 // A model of what Bounda promises of personal data, against an app:
 //   - a read model rebuilt is the one that was live;
@@ -73,16 +74,75 @@ const STEP: fc.Arbitrary<Step> = fc.oneof(
     objection: fc.constantFrom(false, false, true),
   }),
   stepOf(1, "restrict", { who: PERSON, only: fc.constantFrom("contact", "records", null) }),
-  stepOf(1, "lift", { who: PERSON }),
+  stepOf(2, "lift", { who: PERSON }),
   stepOf(1, "redact", { who: PERSON, nth: fc.nat({ max: 7 }) }),
   stepOf(1, "rebuild", { readModel: fc.constantFrom("entries", "accounts") }),
   stepOf(4, "deploy", { change: CHANGE }),
   stepOf(3, "accept"),
   // Past nothing, past the shortest retentions, past those of a year and past every one.
   stepOf(3, "wait", { days: fc.constantFrom(1, 1, 31, 31, 400, 2200) }),
+  stepOf(3, "near", { side: fc.constantFrom("before", "after"), nth: fc.nat({ max: 3 }) }),
   stepOf(1, "backUp"),
   stepOf(2, "restore"),
 );
+
+// A deploy that keeps less waits to be accepted only while the database holds what it would
+// destroy, which steps drawn one by one seldom reach.
+const ACCEPTING: fc.Arbitrary<readonly Step[]> = fc
+  .tuple(
+    PERSON,
+    fc.constantFrom<Partial<Declaration>>(
+      { address: "contact" },
+      { records: { exempt: false, retention: "30d" } },
+      { contact: { retention: "30d" } },
+      { idle: "3y" },
+    ),
+    fc.constantFrom(1, 31, 400),
+  )
+  .map(([who, change, days]) => [
+    { do: "invoice", who },
+    { do: "file", who },
+    { do: "deploy", change },
+    { do: "wait", days },
+    { do: "accept" },
+  ]);
+
+// A copy is of use once something happened since, and there only for what comes after it.
+const RESTORING: fc.Arbitrary<readonly Step[]> = fc
+  .array(STEP, { minLength: 1, maxLength: 3, size: "max" })
+  .map((since) => [{ do: "backUp" }, ...since, { do: "restore" }]);
+
+const stepsOf = (length: number): fc.Arbitrary<readonly Step[]> =>
+  fc
+    .array(
+      fc.oneof(
+        { weight: 12, arbitrary: STEP.map((step): readonly Step[] => [step]) },
+        { weight: 1, arbitrary: ACCEPTING },
+        { weight: 1, arbitrary: RESTORING },
+      ),
+      { minLength: 1, maxLength: length, size: "max" },
+    )
+    .map((drawn) => drawn.flat());
+
+// Every kind of step, with the adapters it is taken on.
+const KINDS: Readonly<Record<Step["do"], readonly AdapterName[]>> = {
+  register: ADAPTERS,
+  invoice: ADAPTERS,
+  file: ADAPTERS,
+  visit: ADAPTERS,
+  remind: ADAPTERS,
+  forget: ADAPTERS,
+  restrict: ADAPTERS,
+  lift: ADAPTERS,
+  redact: ADAPTERS,
+  rebuild: ADAPTERS,
+  deploy: ADAPTERS,
+  accept: ADAPTERS,
+  wait: ADAPTERS,
+  near: ADAPTERS,
+  backUp: ["sqlite"],
+  restore: ["sqlite"],
+};
 
 const ENV = "BOUNDA_GUARANTEES_";
 const env = (name: string): string | undefined => process.env[`${ENV}${name}`];
@@ -104,15 +164,29 @@ const report = (markdown: string): void => {
   if (file !== undefined) appendFileSync(file, `${markdown}\n\n`);
 };
 
+// Whether this run draws the sequences every pull request does.
+const DEFAULT = ["SEED", "RUNS", "LENGTH", "SECONDS"].every((name) => env(name) === undefined);
+
 const told = ({ trace, violations }: Outcome): string => [...trace, "", ...violations].join("\n");
 
-// What a sequence breaks, `null` for nothing.
-const broken = async (adapter: AdapterName, steps: readonly Step[]): Promise<string | null> => {
+interface Ran {
+  readonly taken: readonly Step[];
+  // What the sequence breaks, `null` for nothing.
+  readonly why: string | null;
+}
+
+const ran = async (adapter: AdapterName, steps: readonly Step[]): Promise<Ran> => {
   try {
     const outcome = await runSequence({ adapter, steps });
-    return outcome.violations.length === 0 ? null : told(outcome);
+    return {
+      taken: outcome.taken,
+      why: outcome.violations.length === 0 ? null : told(outcome),
+    };
   } catch (error) {
-    return error instanceof Error ? (error.stack ?? error.message) : String(error);
+    return {
+      taken: [],
+      why: error instanceof Error ? (error.stack ?? error.message) : String(error),
+    };
   }
 };
 
@@ -125,7 +199,7 @@ const shortest = async (adapter: AdapterName, steps: readonly Step[]) => {
     const before = left.length;
     for (let end = left.length; end > 0; end -= size) {
       const without = [...left.slice(0, Math.max(end - size, 0)), ...left.slice(end)];
-      if ((await broken(adapter, without)) !== null) left = without;
+      if ((await ran(adapter, without)).why !== null) left = without;
     }
     if (size > 1) size = Math.ceil(size / 2);
     else if (left.length === before) size = 0;
@@ -158,14 +232,18 @@ describe.skipIf(env("REPLAY") !== undefined || process.env.STRYKER_MUTATOR_WORKE
       "keep what is promised of personal data, on %s",
       async (adapter) => {
         const seconds = env("SECONDS");
+        const started = Date.now();
+        let sequences = 0;
+        let taken = 0;
+        const kinds = new Set<Step["do"]>();
         const result = await fc.check(
-          fc.asyncProperty(
-            fc.array(STEP, { minLength: 1, maxLength: LENGTH, size: "max" }),
-            async (steps) => {
-              const why = await broken(adapter, steps);
-              if (why !== null) throw new Error(why);
-            },
-          ),
+          fc.asyncProperty(stepsOf(LENGTH), async (steps) => {
+            const one = await ran(adapter, steps);
+            sequences += 1;
+            taken += one.taken.length;
+            for (const step of one.taken) kinds.add(step.do);
+            if (one.why !== null) throw new Error(one.why);
+          }),
           {
             seed: SEED,
             endOnFailure: true,
@@ -175,13 +253,22 @@ describe.skipIf(env("REPLAY") !== undefined || process.env.STRYKER_MUTATOR_WORKE
         );
         const found = result.counterexample?.[0];
         if (found === undefined) {
-          report(
-            `${result.numRuns} sequences kept every promise on \`${adapter}\`, seed \`${SEED}\`.`,
-          );
+          const run = `${sequences} sequences of ${taken} steps in all, in ${Math.round((Date.now() - started) / 1_000)} s, on \`${adapter}\`, seed \`${SEED}\``;
+          if (taken === 0) {
+            const nothing = `### Nothing was searched on \`${adapter}\`\n\nRan ${run}.`;
+            report(nothing);
+            throw new Error(nothing);
+          }
+          report(`Every promise was kept by ${run}.`);
+          const missing = Object.entries(KINDS)
+            .filter(([kind, on]) => on.includes(adapter) && !kinds.has(kind as Step["do"]))
+            .map(([kind]) => kind);
+          // A kind never taken is searched by no pull request, whatever breaks under it.
+          if (DEFAULT) expect(missing).toEqual([]);
           return;
         }
         const steps = await shortest(adapter, found);
-        const why = brokenBy(adapter, steps, (await broken(adapter, steps)) ?? "");
+        const why = brokenBy(adapter, steps, (await ran(adapter, steps)).why ?? "");
         report(why);
         throw new Error(why);
       },
@@ -224,6 +311,21 @@ const PINNED: readonly Pinned[] = [
   {
     name: "keeps what a law keeps, in both read models and a rebuild, until its retention ends",
     steps: [by("invoice"), forget(), wait(400), wait(2200)],
+  },
+  {
+    name: "keeps what a law keeps out of sight after a rebuild, with data given since",
+    steps: [by("invoice"), forget(), by("invoice"), { do: "rebuild", readModel: "entries" }],
+  },
+  {
+    name: "excuses the snapshot that fails for its known defect alone, its error withheld",
+    adapters: ["sqlite"],
+    steps: [
+      by("register"),
+      by("register"),
+      by("register"),
+      by("register"),
+      { do: "restrict", who: "ana", only: "contact" },
+    ],
   },
   {
     name: "ends with an objection what an exemption kept on request",
@@ -279,8 +381,51 @@ describe.skipIf(env("REPLAY") !== undefined)("a sequence pinned", () => {
     it.each(adapters)("on %s", async (adapter) => {
       const outcome = await runSequence({ adapter, steps, ...(declaration && { declaration }) });
       expect(outcome.violations, told(outcome)).toEqual([]);
-      expect(outcome.taken).toBe(steps.length);
+      expect(outcome.taken).toHaveLength(steps.length);
     });
+  });
+});
+
+// The dates are written out, so nothing the app or the model counts a retention with moves them.
+describe.skipIf(env("REPLAY") !== undefined)("a retention ends on its day", () => {
+  const opened = async (adapter: AdapterName, declaration: Declaration = FIRST) => {
+    const world = await createWorld(adapter, declaration, silentLogger);
+    const texts = { taxId: "<ana.taxId.1>", address: "<ana.address.2>", email: "<ana.email.3>" };
+    await world.take(by("invoice"), texts, null, 0);
+    return {
+      forget: () => world.take(forget(), {}, null, 0),
+      close: world.close,
+      at: async (date: string) => {
+        await world.take(wait(0), {}, null, Date.parse(date) - world.now());
+        const read = JSON.stringify(await world.exported("ana"));
+        return Object.entries(texts).flatMap(([field, text]) =>
+          read.includes(text) ? [field] : [],
+        );
+      },
+    };
+  };
+
+  it.each(ADAPTERS)("of a year and of six, from the 1st of March 2026, on %s", async (adapter) => {
+    const { at, forget: forgetting, close } = await opened(adapter);
+    try {
+      expect(await at("2027-02-28T12:00:00Z")).toEqual(["taxId", "address", "email"]);
+      expect(await at("2027-03-01T12:00:00Z")).toEqual(["taxId", "address"]);
+      await forgetting();
+      expect(await at("2032-02-29T12:00:00Z")).toEqual(["taxId", "address"]);
+      expect(await at("2032-03-01T12:00:00Z")).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
+
+  it.each(ADAPTERS)("of 30 days, from the 1st of March 2026, on %s", async (adapter) => {
+    const { at, close } = await opened(adapter, { ...FIRST, contact: { retention: "30d" } });
+    try {
+      expect(await at("2026-03-30T12:00:00Z")).toEqual(["taxId", "address", "email"]);
+      expect(await at("2026-03-31T12:00:00Z")).toEqual(["taxId", "address"]);
+    } finally {
+      await close();
+    }
   });
 });
 
@@ -311,12 +456,45 @@ const DEFECTS: readonly PinnedDefect[] = [
     steps: [by("invoice"), forget(["records"]), deploy({ address: "contracts" })],
   },
   {
-    defect: "restriction holds other retentions",
+    defect: "PD22",
     name: "a category restricted leaves the others to their own retention",
     steps: [by("invoice"), { do: "restrict", who: "ana", only: "records" }, wait(400)],
   },
   {
-    defect: "second snapshot",
+    defect: "PD23",
+    name: "a value moved since a copy is there once it is restored, the key it left forgotten",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, records: { exempt: false, retention: "30d" } },
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      deploy({ address: "invoices" }),
+      forget(["records"]),
+      { do: "restore" },
+    ],
+  },
+  {
+    defect: "PD24",
+    name: "what a law no longer kept is not back with a copy, the person restricted since",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      forget(),
+      { do: "backUp" },
+      wait(2200),
+      { do: "restrict", who: "ana", only: null },
+      { do: "restore" },
+    ],
+  },
+  {
+    defect: "whole forgetting undone",
+    name: "a command scheduled after a copy is restored waits for a person forgotten as a whole",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, records: { exempt: false, retention: "30d" } },
+    steps: [by("invoice"), { do: "backUp" }, wait(400), forget(), { do: "restore" }, by("remind")],
+  },
+  {
+    defect: "PD21",
     name: "a customer with data in two categories is snapshotted again",
     adapters: ["sqlite"],
     steps: [by("register"), by("register"), by("register"), by("register")],
@@ -339,7 +517,7 @@ describe.skipIf(env("REPLAY") !== undefined)("a defect known", () => {
       });
 
       it("shows at the last step of its sequence, and not before", () => {
-        expect(outcome.taken, told(outcome)).toBe(steps.length);
+        expect(outcome.taken, told(outcome)).toHaveLength(steps.length);
       });
 
       it.fails(name, () => {
@@ -351,7 +529,7 @@ describe.skipIf(env("REPLAY") !== undefined)("a defect known", () => {
 
 describe.runIf(env("REPLAY") !== undefined)("a sequence replayed", () => {
   it.each(ADAPTERS)("keeps what is promised of personal data, on %s", async (adapter) => {
-    const why = await broken(adapter, JSON.parse(env("REPLAY") ?? "[]") as readonly Step[]);
+    const { why } = await ran(adapter, JSON.parse(env("REPLAY") ?? "[]") as readonly Step[]);
     if (why !== null) throw new Error(why);
   });
 });

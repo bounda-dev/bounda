@@ -1,7 +1,7 @@
 import { type Logger, silentLogger } from "../../../contracts/logger.ts";
 import { expectedOf, redactable, refuses } from "./expected.ts";
-import { after, initial, possible } from "./model.ts";
-import { type Declaration, FIRST } from "./registry.ts";
+import { after, initial, nextEnds, possible, waitOf } from "./model.ts";
+import { type Category, type Declaration, FIRST } from "./registry.ts";
 import {
   type Basis,
   type Defect,
@@ -11,7 +11,11 @@ import {
   type State,
   type Step,
 } from "./state.ts";
-import { type AdapterName, createWorld, type World, waitOf } from "./world.ts";
+import { type AdapterName, createWorld, type World } from "./world.ts";
+
+const SECOND_SNAPSHOT: Defect = "PD21";
+
+const BASES: readonly Basis[] = [null, "erasure-exemption", "legal-claims"];
 
 const PERSONS: readonly Person[] = ["ana", "bo"];
 const READ_MODELS: readonly ReadModel[] = ["entries", "accounts"];
@@ -28,8 +32,8 @@ const ofPerson = (texts: Iterable<string>, person: Person): readonly string[] =>
 
 export interface Outcome {
   readonly violations: readonly string[];
-  // How many steps were taken, up to the first that broke a promise.
-  readonly taken: number;
+  // The steps taken, up to the first that broke a promise.
+  readonly taken: readonly Step[];
   // Each step taken, and each left out for a defect.
   readonly trace: readonly string[];
 }
@@ -59,7 +63,7 @@ export const runSequence: RunSequenceFunction = async ({
 }) => {
   const violations: string[] = [];
   const trace: string[] = [];
-  let taken = 0;
+  const taken: Step[] = [];
   const logged =
     (level: string): Logger["warn"] =>
     (message, fields) => {
@@ -86,7 +90,9 @@ export const runSequence: RunSequenceFunction = async ({
           texts[field] = `<${who}.${field}.${values}>`;
         }
       }
-      const at = world.now() + (step.do === "wait" ? waitOf(step.days) : 0);
+      const wait = waitOf(state, step, world.now());
+      if (wait === null) continue;
+      const at = world.now() + wait;
       const ahead = after(state, step, at, { event: "", texts });
       const avoided = [...ahead.defects].filter((defect) => !into.includes(defect));
       if (avoided.length > 0) {
@@ -95,12 +101,12 @@ export const runSequence: RunSequenceFunction = async ({
       }
       const reached = step.do === "redact" ? redactable(state, step.who) : [];
       const redacted = step.do === "redact" ? (reached[step.nth % reached.length] ?? null) : null;
-      taken += 1;
+      taken.push(step);
       const say = (violation: string): void => {
-        violations.push(`after step ${taken}: ${violation}`);
+        violations.push(`after step ${taken.length}: ${violation}`);
       };
-      trace.push(`${taken}. ${JSON.stringify(step)}`);
-      const answer = await world.take(step, texts, redacted).catch((error: unknown) => {
+      trace.push(`${taken.length}. ${JSON.stringify(step)}`);
+      const answer = await world.take(step, texts, redacted, wait).catch((error: unknown) => {
         say(`the app fails: ${error}`);
         return null;
       });
@@ -113,13 +119,16 @@ export const runSequence: RunSequenceFunction = async ({
       state = after(state, step, at, { event, texts }).state;
       if (world.stuck() !== null) say(`work due at ${world.stuck()} is never done`);
       for (const { subscriber, why } of await world.failures()) {
+        // Its error is withheld while a restriction covers the customer's data.
         const known =
           adapter === "sqlite" &&
           subscriber === "snapshot:customer" &&
-          why.startsWith("UNIQUE constraint failed: bounda_person_rows.");
-        if (!known || into.includes("second snapshot")) say(`${subscriber} fails: ${why}`);
+          state.db.standing.includes(SECOND_SNAPSHOT) &&
+          (why === null || why.startsWith("UNIQUE constraint failed: bounda_person_rows."));
+        if (!known || into.includes(SECOND_SNAPSHOT)) say(`${subscriber} fails: ${why}`);
       }
       await check(world, state, say);
+      await checkEnds(world, state, say);
       if (violations.length > 0) break;
     }
     if (violations.length === 0) {
@@ -174,9 +183,8 @@ const check = async (world: World, state: State, say: Say): Promise<void> => {
   }
   const letters = valuesIn(await world.letters());
   compare(say, { by: "a dead letter", read: letters, must: [], may: expected.reminded });
-  const bases: readonly Basis[] = [null, "erasure-exemption", "legal-claims"];
   for (const readModel of READ_MODELS) {
-    for (const basis of bases) {
+    for (const basis of BASES) {
       const { must, may } = expected.rows(readModel, basis);
       compare(say, {
         by: `${readModel} on ${basis ?? "no basis"}`,
@@ -194,6 +202,25 @@ const check = async (world: World, state: State, say: Say): Promise<void> => {
   });
 };
 
+// The moments of the model are those before a step, and the app's those of what it writes in it.
+const CLOSE_MS = 60_000;
+
+const checkEnds = async (world: World, state: State, say: Say): Promise<void> => {
+  const ends = nextEnds(state);
+  const told = await world.ends();
+  const dated = (at = Number.POSITIVE_INFINITY) =>
+    at === Number.POSITIVE_INFINITY ? "never" : new Date(at).toISOString();
+  for (const category of new Set([...ends.keys(), ...told.keys()])) {
+    const [end, says] = [ends.get(category as Category), told.get(category)];
+    if (end === undefined || says === undefined || Math.abs(end - says) > CLOSE_MS) {
+      say(`the retention of ${category} ends next ${dated(end)}, and the app says ${dated(says)}`);
+    }
+  }
+  const wakes = (await world.nextDueAt()) ?? Number.POSITIVE_INFINITY;
+  const first = Math.min(...ends.values());
+  if (wakes > first + CLOSE_MS) say(`the app has work next ${dated(wakes)}, after ${dated(first)}`);
+};
+
 const sorted = (rows: readonly Readonly<Record<string, unknown>>[], stale: ReadonlySet<string>) =>
   rows
     .map((row) =>
@@ -209,11 +236,25 @@ const sorted = (rows: readonly Readonly<Record<string, unknown>>[], stale: Reado
 const checkRebuilt = async (world: World, state: State, say: Say): Promise<void> => {
   const { stale, emails } = expectedOf(state);
   for (const readModel of READ_MODELS) {
-    const live = sorted(await world.rows(readModel, "legal-claims"), stale);
+    const read = () => Promise.all(BASES.map((basis) => world.rows(readModel, basis)));
+    const id = readModel === "entries" ? "entryId" : "customerId";
+    const live = await read();
+    // A row that holds such a copy is hidden with it, and shown once a rebuild leaves it out.
+    const copied = new Set(
+      live
+        .flat()
+        .filter((row) => Object.values(row).some((value) => stale.has(String(value))))
+        .map((row) => row[id]),
+    );
     await world.rebuild(readModel);
-    const rebuilt = sorted(await world.rows(readModel, "legal-claims"), new Set());
-    if (JSON.stringify(live) !== JSON.stringify(rebuilt)) {
-      say(`${readModel} rebuilt is ${rebuilt.join(" ")}, and was ${live.join(" ")}`);
+    const rebuilt = await read();
+    for (const [at, basis] of BASES.entries()) {
+      const compared = (rows: (typeof live)[number] = []) =>
+        basis === "legal-claims" ? rows : rows.filter((row) => !copied.has(row[id]));
+      const was = sorted(compared(live[at]), stale).join(" ");
+      const is = sorted(compared(rebuilt[at]), new Set()).join(" ");
+      if (was !== is)
+        say(`${readModel} rebuilt is, on ${basis ?? "no basis"}, ${is}, and was ${was}`);
     }
   }
   for (const { text, held } of emails) {

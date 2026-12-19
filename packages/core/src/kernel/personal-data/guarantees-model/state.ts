@@ -1,4 +1,3 @@
-import { parseRetention, retentionEnd } from "../../../contracts/duration.ts";
 import type { Category, Declaration } from "./registry.ts";
 
 // What the model keeps: what a deploy declares of each category, which keys each person holds and
@@ -30,12 +29,16 @@ export type Step =
   | { readonly do: "deploy"; readonly change: Change }
   | { readonly do: "accept" }
   | { readonly do: "wait"; readonly days: number }
+  // Waits until a day before, or after, a retention ends: the `nth` of those to come, round.
+  | { readonly do: "near"; readonly side: "before" | "after"; readonly nth: number }
   | { readonly do: "backUp" }
   | { readonly do: "restore" };
 
+export const RETENTIONS = ["30d", "1y", "3y", "6y"] as const;
+
 export interface Rule {
   // `null` for ever.
-  readonly retention: "3y" | "6y" | "1y" | "30d" | null;
+  readonly retention: (typeof RETENTIONS)[number] | null;
   // Whether it outlives a forgetting on request, and one after an objection.
   readonly request: boolean;
   readonly objection: boolean;
@@ -59,8 +62,22 @@ export const rulesOf = ({ records, contact, idle }: Declaration): Rules => ({
   contact: { retention: contact.retention, request: false, objection: false },
 });
 
-export const endOf = (start: number, { retention }: Rule): number =>
-  retention === null ? Number.POSITIVE_INFINITY : retentionEnd(start, parseRetention(retention));
+export const DAY_MS = 86_400_000;
+
+const YEARS = { "1y": 1, "3y": 3, "6y": 6 } as const;
+
+// Counted here rather than as the app counts it, so that one that ends early or late shows.
+export const endOf = (start: number, { retention }: Pick<Rule, "retention">): number => {
+  if (retention === null) return Number.POSITIVE_INFINITY;
+  if (retention === "30d") return start + 30 * DAY_MS;
+  const from = new Date(start);
+  const end = new Date(start);
+  end.setUTCFullYear(from.getUTCFullYear() + YEARS[retention]);
+  // From the 29th of February to a year without one: the very end of the 28th.
+  return end.getUTCMonth() === from.getUTCMonth()
+    ? end.getTime()
+    : Date.UTC(end.getUTCFullYear(), 2, 1) - 1;
+};
 
 const lasts = (rule: Rule): number => endOf(0, rule);
 
@@ -113,6 +130,9 @@ export interface Forgetting {
 
 interface Reminder {
   readonly person: Person;
+  // When it runs, and whether it did, and failed.
+  readonly at: number;
+  ran: boolean;
   readonly values: readonly { readonly text: string; readonly under: number }[];
 }
 
@@ -142,6 +162,10 @@ export interface Database {
   accepted: Accepted | null;
   // How many of the ledger's entries it holds.
   applied: number;
+  // How many events each customer has, one for each reminder that failed among them.
+  events: Record<Person, number>;
+  // The defects no step can be kept off, once the database is in one.
+  standing: Defect[];
 }
 
 export type Reason = "requested" | "objection" | "retention";
@@ -160,7 +184,8 @@ export type Entry =
 
 /**
  * The defects known and not fixed. Each is pinned by its name in `guarantees.test.ts`, and a step
- * that would run into one is not taken: once it is fixed, remove it here and what names it.
+ * that would run into one is not taken, or what it breaks is excused while it is `standing`: once it
+ * is fixed, remove it here and what names it.
  */
 export type Defect =
   // A value sealed, or moved, into a category a forgetting kept is destroyed.
@@ -169,12 +194,20 @@ export type Defect =
   | "PD2"
   // A value moved to a category a forgetting covered is destroyed with nothing to accept.
   | "PD18"
-  // A value kept, moved to a category no forgetting covered, is sealed in force.
+  // Part of PD18: a value kept, moved to a category no forgetting covered, is sealed in force.
   | "kept data moved in force"
-  // Restricting one category holds back the retention of every other.
-  | "restriction holds other retentions"
   // SQLite refuses every snapshot of a customer after the first, with data in two categories.
-  | "second snapshot";
+  | "PD21"
+  // Restricting one category holds back the retention of every other.
+  | "PD22"
+  // A copy from before a value was moved destroys it, when the key it was moved out of went since.
+  | "PD23"
+  // A copy from before a retention ended brings back what it destroyed, for as long as a restriction
+  // given since lasts.
+  | "PD24"
+  // A copy from before two retentions ended, and a forgetting as a whole, leaves that one short of
+  // the whole: what the person is given next goes by the retention of what they had.
+  | "whole forgetting undone";
 
 export interface State {
   readonly declared: Declaration;
