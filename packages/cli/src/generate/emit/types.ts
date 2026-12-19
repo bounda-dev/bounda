@@ -425,6 +425,7 @@ const emitRootContracts = (model: ProjectModel): readonly string[] => [
     ? []
     : [
         contract(PERSONAL_DATA_CONTRACT_NAME, [
+          ["Laws", "core.PersonalDataLaws"],
           ["Categories", "core.PersonalDataCategories"],
           ["AutomatedDecisions", "core.AutomatedDecisions"],
         ]),

@@ -46,14 +46,14 @@ describe("bounda personal-data inventory", () => {
     const held = (name: string) =>
       inventory.records.find((record) => record.name === name)?.withheld;
     const text = [
-      { field: "errorMessage", reason: "rights-of-others", article: "15(4)" },
-      { field: "errorStack", reason: "rights-of-others", article: "15(4)" },
+      { field: "errorMessage", reason: "rights-of-others" },
+      { field: "errorStack", reason: "rights-of-others" },
     ];
     expect(held("dead-letters")).toEqual(text);
     expect(held("subscriber-failures")).toEqual(text);
     expect(held("remembered-answers")).toEqual([
-      { field: "idempotencyKey", reason: "rights-of-others", article: "15(4)" },
-      { field: "outcome", reason: "rights-of-others", article: "15(4)" },
+      { field: "idempotencyKey", reason: "rights-of-others" },
+      { field: "outcome", reason: "rights-of-others" },
     ]);
     expect(held("persons")).toEqual([]);
     expect(inventory.findings).toEqual([]);
@@ -127,6 +127,26 @@ describe("bounda personal-data inventory", () => {
     expect(inventory.stdout).toContain("--json");
     expect(inventory.stdout).toContain("print it as JSON");
     expect(inventory.stdout).toContain("print it as a Markdown document");
+  });
+
+  it("prints the record for one of the laws the app declares", async () => {
+    for (const format of [[], ["--json"], ["--markdown"]]) {
+      const whole = await cli(["personal-data", "inventory", ...format]);
+      // The GDPR is the one law there is: its record is the whole one.
+      expect(await cli(["personal-data", "inventory", "--law", "gdpr", ...format])).toEqual(whole);
+    }
+    const { stdout } = await cli(["personal-data", "inventory", "--law", "gdpr", "--json"]);
+    expect(Object.keys((JSON.parse(stdout) as PersonalDataInventory).laws)).toEqual(["gdpr"]);
+    const { stdout: help } = await cli(["personal-data", "inventory", "--help"]);
+    expect(help).toContain("--law <law>");
+  });
+
+  it("exits 2 for a law the app is not under, naming those it is, and prints no record", async () => {
+    expect(await cli(["personal-data", "inventory", "--law", "ccpa"])).toEqual({
+      code: EXIT_FAILURE,
+      stdout: "",
+      stderr: 'error: the app is not under the law "ccpa": it is under "gdpr"\n',
+    });
   });
 
   it("refuses --json with --markdown, as any misuse", async () => {

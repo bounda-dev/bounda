@@ -99,6 +99,7 @@ export type RetiredPersonalCategory = core.RetiredPersonalCategoriesOf<typeof im
 export type PersonalDataDeclaration = Expect<core.DeclaresPersonalData<typeof import("../bounda.personal-data.ts")>>;
 
 export declare namespace PersonalData {
+  type Laws = core.PersonalDataLaws;
   type Categories = core.PersonalDataCategories;
   type AutomatedDecisions = core.AutomatedDecisions;
 }

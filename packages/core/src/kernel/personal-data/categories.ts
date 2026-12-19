@@ -27,6 +27,9 @@ import {
   type SpecificPurpose,
 } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { lawsOf } from "../laws/declared.ts";
+import { researched } from "../laws/gdpr-rights.ts";
+import type { Law } from "../laws/law.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import type { DeclaredField } from "./field-categories.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
@@ -86,6 +89,10 @@ export interface DeclaredDecision extends AutomatedDecision<string> {
  * in the order it declares them.
  */
 export interface PersonalCategories {
+  /**
+   * The laws the app is under, which say what each export and the record tell of a category.
+   */
+  readonly laws: readonly Law[];
   readonly all: readonly PersonalCategory[];
   /**
    * The declared ones alone, retired ones included, whose retention a sweep of their keys applies.
@@ -451,6 +458,7 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
   recorded,
   fields = new Map(),
 }) => {
+  const laws = lawsOf(module);
   const declared = declaredIn(module);
   const fallback: PersonalCategory = {
     name: DEFAULT_PERSONAL_CATEGORY,
@@ -468,6 +476,7 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
   const byName = new Map(all.map((category) => [category.name, category]));
   const atStart = recorded === undefined ? undefined : new Set(recorded);
   return {
+    laws,
     all,
     declared,
     default: fallback,
@@ -484,12 +493,6 @@ export interface CategoryTestFunction {
 
 export const isDefaultCategory: CategoryTestFunction = (category) =>
   category.name === DEFAULT_PERSONAL_CATEGORY;
-
-// Research or statistics on any basis but `public-task`: article 21(6) spares only a task carried
-// out for reasons of public interest.
-export const researched: CategoryTestFunction = (category) =>
-  category.basis !== "public-task" &&
-  serves(category.processedFor, ["scientific-or-historical-research", "statistics"]);
 
 // Whether an objection of article 21 reaches the category: (1), (2) or (6).
 export const objectable: CategoryTestFunction = (category) =>

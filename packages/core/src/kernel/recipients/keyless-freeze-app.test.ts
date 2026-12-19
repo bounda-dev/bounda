@@ -43,6 +43,7 @@ interface Code {
 const registryOf = ({ categories, recipients }: Code): Registry =>
   stamped({
     personalData: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: Object.fromEntries(categories.map((name) => [name, CATEGORY])),
     },

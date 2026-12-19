@@ -3,26 +3,26 @@ import { describe, expect, it } from "vitest";
 import { formatInventory, formatInventoryMarkdown } from "./inventory-output.ts";
 
 const TEXT_HELD = [
-  { field: "errorMessage", reason: "rights-of-others", article: "15(4)" },
-  { field: "errorStack", reason: "rights-of-others", article: "15(4)" },
+  { field: "errorMessage", reason: "rights-of-others" },
+  { field: "errorStack", reason: "rights-of-others" },
 ] as const;
 const ANSWER_HELD = [
-  { field: "idempotencyKey", reason: "rights-of-others", article: "15(4)" },
-  { field: "outcome", reason: "rights-of-others", article: "15(4)" },
+  { field: "idempotencyKey", reason: "rights-of-others" },
+  { field: "outcome", reason: "rights-of-others" },
 ] as const;
 
 const inventory: PersonalDataInventory = {
   version: 4,
+  laws: {
+    gdpr: { article: "30", withheld: [{ reason: "rights-of-others", article: "15(4)" }] },
+  },
   categories: [
     {
       retired: false,
       name: "default",
-      basis: null,
-      special: null,
-      criminal: null,
+      laws: { gdpr: { basis: null, special: null, criminal: null, erasureExemptions: [] } },
       purposes: [],
       processedFor: [],
-      erasureExemptions: [],
       sources: [],
       ports: [],
       retention: null,
@@ -31,12 +31,9 @@ const inventory: PersonalDataInventory = {
     {
       retired: false,
       name: "contact",
-      basis: "consent",
-      special: null,
-      criminal: null,
+      laws: { gdpr: { basis: "consent", special: null, criminal: null, erasureExemptions: [] } },
       purposes: ["Send the newsletter", "Answer | questions"],
       processedFor: ["direct-marketing"],
-      erasureExemptions: [],
       sources: [
         "data-subject",
         "derived",
@@ -50,12 +47,16 @@ const inventory: PersonalDataInventory = {
     {
       retired: false,
       name: "care",
-      basis: "contract",
-      special: { kinds: ["health", "genetic"], condition: "explicit-consent" },
-      criminal: null,
+      laws: {
+        gdpr: {
+          basis: "contract",
+          special: { kinds: ["health", "genetic"], condition: "explicit-consent" },
+          criminal: null,
+          erasureExemptions: [],
+        },
+      },
       purposes: ["Treat them"],
       processedFor: [],
-      erasureExemptions: [],
       sources: ["data-subject"],
       ports: [],
       retention: "1y",
@@ -64,15 +65,19 @@ const inventory: PersonalDataInventory = {
     {
       retired: false,
       name: "record",
-      basis: "public-task",
-      special: { kinds: ["biometric"], condition: "archiving-research-or-statistics" },
-      criminal: { authority: "official-authority" },
+      laws: {
+        gdpr: {
+          basis: "public-task",
+          special: { kinds: ["biometric"], condition: "archiving-research-or-statistics" },
+          criminal: { authority: "official-authority" },
+          erasureExemptions: [
+            { exemption: "public-task", article: "17(3)(b)" },
+            { exemption: "archiving-research-or-statistics", article: "17(3)(d)" },
+          ],
+        },
+      },
       purposes: ["Vet them"],
       processedFor: ["statistics", "archiving-in-the-public-interest"],
-      erasureExemptions: [
-        { exemption: "public-task", article: "17(3)(b)" },
-        { exemption: "archiving-research-or-statistics", article: "17(3)(d)" },
-      ],
       sources: ["data-subject"],
       ports: [],
       retention: "6y",
@@ -81,12 +86,9 @@ const inventory: PersonalDataInventory = {
     {
       retired: true,
       name: "points",
-      basis: "consent",
-      special: null,
-      criminal: null,
+      laws: { gdpr: { basis: "consent", special: null, criminal: null, erasureExemptions: [] } },
       purposes: ["Reward earlier orders"],
       processedFor: [],
-      erasureExemptions: [],
       sources: ["data-subject"],
       ports: [],
       retention: "1y",
@@ -101,7 +103,7 @@ const inventory: PersonalDataInventory = {
       significance: "Whether they get the newsletter",
       consequences: "No newsletter",
       profiling: true,
-      ground: "explicit-consent",
+      laws: { gdpr: { ground: "explicit-consent" } },
     },
     {
       name: "vetting",
@@ -110,7 +112,7 @@ const inventory: PersonalDataInventory = {
       significance: "Whether they may sign up",
       consequences: "No account",
       profiling: false,
-      ground: "law",
+      laws: { gdpr: { ground: "law" } },
     },
     {
       name: "triage",
@@ -119,33 +121,43 @@ const inventory: PersonalDataInventory = {
       significance: "How soon they are seen",
       consequences: "A later appointment",
       profiling: true,
-      ground: "explicit-consent",
+      laws: { gdpr: { ground: "explicit-consent" } },
       measures: "A nurse | reviews it",
     },
   ],
   holders: [
     {
       kind: "process-state",
+      laws: { gdpr: { transfer: null } },
       name: "order.lifecycle",
       person: null,
       fields: [{ name: "note", category: "default", sealing: "sealed" }],
       stores: ["event-store"],
       database: "cloudflare",
       location: "eu",
-      transfer: null,
     },
     {
       kind: "command",
+      laws: { gdpr: { transfer: null } },
       name: "order.remind",
       person: "customerId",
       fields: [],
       stores: ["scheduled-commands", "dead-letters"],
       database: "cloudflare",
       location: "eu",
-      transfer: null,
     },
     {
       kind: "read-model",
+      laws: {
+        gdpr: {
+          transfer: {
+            safeguard: "data-privacy-framework",
+            article: "45",
+            regime: "US",
+            partialAdequacy: PARTIAL_ADEQUACY.US,
+          },
+        },
+      },
       name: "customers",
       person: "customerId",
       fields: [
@@ -155,12 +167,6 @@ const inventory: PersonalDataInventory = {
       stores: ["read-model"],
       database: "postgresql",
       location: "fedramp",
-      transfer: {
-        safeguard: "data-privacy-framework",
-        article: "45",
-        regime: "US",
-        partialAdequacy: PARTIAL_ADEQUACY.US,
-      },
     },
   ],
   recipients: [
@@ -169,14 +175,18 @@ const inventory: PersonalDataInventory = {
       implementation: "mail-co",
       chosen: true,
       name: "Mail | Co",
-      kind: "processor",
-      country: "US",
-      transfer: {
-        safeguard: "data-privacy-framework",
-        article: "45",
-        regime: "US",
-        partialAdequacy: PARTIAL_ADEQUACY.US,
+      laws: {
+        gdpr: {
+          kind: "processor",
+          transfer: {
+            safeguard: "data-privacy-framework",
+            article: "45",
+            regime: "US",
+            partialAdequacy: PARTIAL_ADEQUACY.US,
+          },
+        },
       },
+      country: "US",
       categories: ["contact"],
     },
     {
@@ -184,9 +194,8 @@ const inventory: PersonalDataInventory = {
       implementation: "crm",
       chosen: true,
       name: "CRM",
-      kind: "joint-controller",
+      laws: { gdpr: { kind: "joint-controller", transfer: null } },
       country: "DE",
-      transfer: null,
       categories: ["contact", "default"],
     },
     {
@@ -194,9 +203,8 @@ const inventory: PersonalDataInventory = {
       implementation: "crm-us",
       chosen: false,
       name: "CRM US",
-      kind: "processor",
+      laws: { gdpr: { kind: "processor", transfer: null } },
       country: "FR",
-      transfer: null,
       categories: ["contact", "default"],
     },
   ],
@@ -205,7 +213,7 @@ const inventory: PersonalDataInventory = {
       name: "personal-keys",
       where: "cloudflare",
       location: "eu",
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     },
@@ -213,7 +221,7 @@ const inventory: PersonalDataInventory = {
       name: "remembered-answers",
       where: "cloudflare",
       location: "eu",
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: "1d",
       withheld: ANSWER_HELD,
     },
@@ -221,7 +229,7 @@ const inventory: PersonalDataInventory = {
       name: "dead-letters",
       where: "cloudflare",
       location: "eu",
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: "30d",
       withheld: TEXT_HELD,
     },
@@ -229,7 +237,7 @@ const inventory: PersonalDataInventory = {
       name: "subscriber-failures",
       where: "cloudflare",
       location: "eu",
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: "30d",
       withheld: TEXT_HELD,
     },
@@ -237,7 +245,7 @@ const inventory: PersonalDataInventory = {
       name: "master-key",
       where: "key-wrapper",
       location: "eu",
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     },
@@ -245,7 +253,11 @@ const inventory: PersonalDataInventory = {
       name: "tenant-keys",
       where: "tenant-keys",
       location: "ch",
-      transfer: { safeguard: "adequacy", article: "45", regime: "CH", partialAdequacy: null },
+      laws: {
+        gdpr: {
+          transfer: { safeguard: "adequacy", article: "45", regime: "CH", partialAdequacy: null },
+        },
+      },
       keptFor: null,
       withheld: [],
     },
@@ -253,7 +265,7 @@ const inventory: PersonalDataInventory = {
       name: "tenant-keys",
       where: "former-tenant-keys",
       location: "eu",
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     },
@@ -261,7 +273,7 @@ const inventory: PersonalDataInventory = {
       name: "forget-ledger",
       where: "forget-ledger",
       location: null,
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: "400d",
       withheld: [],
     },
@@ -269,7 +281,7 @@ const inventory: PersonalDataInventory = {
       name: "forget-ledger",
       where: "former-forget-ledgers",
       location: null,
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: "400d",
       withheld: [],
     },
@@ -277,7 +289,7 @@ const inventory: PersonalDataInventory = {
       name: "forget-ledger",
       where: "former-forget-ledgers",
       location: "eu",
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     },
@@ -285,7 +297,7 @@ const inventory: PersonalDataInventory = {
       name: "access-log",
       where: "bounda.audit.ts",
       location: null,
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     },
@@ -293,7 +305,7 @@ const inventory: PersonalDataInventory = {
       name: "host-log",
       where: "bounda.audit.ts",
       location: null,
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     },
@@ -304,21 +316,29 @@ const inventory: PersonalDataInventory = {
     { kind: "read-model", name: "customers", field: "total" },
   ],
   security: { masterKey: true, tenantKeys: true, forgetLedger: true },
-  findings: [{ kind: "no-basis", holder: null, field: null, message: "2 fields have no basis" }],
+  findings: [
+    {
+      kind: "no-basis",
+      holder: null,
+      field: null,
+      message: "2 fields have no basis",
+      askedBy: ["gdpr"],
+    },
+  ],
 };
 
 const empty: PersonalDataInventory = {
   version: 4,
+  laws: {
+    gdpr: { article: "30", withheld: [{ reason: "rights-of-others", article: "15(4)" }] },
+  },
   categories: [
     {
       retired: false,
       name: "default",
-      basis: null,
-      special: null,
-      criminal: null,
+      laws: { gdpr: { basis: null, special: null, criminal: null, erasureExemptions: [] } },
       purposes: [],
       processedFor: [],
-      erasureExemptions: [],
       sources: [],
       ports: [],
       retention: "2y",
@@ -333,7 +353,7 @@ const empty: PersonalDataInventory = {
       name: "dead-letters",
       where: "memory",
       location: null,
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     },
@@ -446,15 +466,24 @@ describe("formatInventory", () => {
       name: "dead-letters",
       where: "memory",
       location: null,
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [
-        { field: "errorMessage", reason: "rights-of-others", article: "15(4)" },
-        { field: "errorStack", reason: "rights-of-others", article: "15(4)" },
-        { field: "trace", reason: "rights-of-others", article: "23(1)(i)" },
+        { field: "errorMessage", reason: "rights-of-others" },
+        { field: "errorStack", reason: "rights-of-others" },
+        { field: "trace", reason: "rights-of-others" },
       ],
     } as const;
-    expect(formatInventory({ ...empty, records: [record] })).toContain(
+    const laws = {
+      gdpr: {
+        article: "30",
+        withheld: [
+          { reason: "rights-of-others", article: "15(4)" },
+          { reason: "rights-of-others", article: "23(1)(i)" },
+        ],
+      },
+    } as const;
+    expect(formatInventory({ ...empty, laws, records: [record] })).toContain(
       "an export holds its error message and stack and trace back from each person when it is sealed under someone else too (article 15(4), 23(1)(i))",
     );
   });
@@ -498,7 +527,7 @@ describe("formatInventory", () => {
             name: "subscriber-failures",
             where: "memory",
             location: null,
-            transfer: null,
+            laws: { gdpr: { transfer: null } },
             keptFor: null,
             withheld: TEXT_HELD,
           },
@@ -516,7 +545,7 @@ describe("formatInventory", () => {
             name: "personal-keys",
             where: "memory",
             location: null,
-            transfer: null,
+            laws: { gdpr: { transfer: null } },
             keptFor: "1d",
             withheld: [],
           },
@@ -532,7 +561,7 @@ describe("formatInventory", () => {
             name: "forget-ledger",
             where: "forget-ledger",
             location: null,
-            transfer: null,
+            laws: { gdpr: { transfer: null } },
             keptFor: null,
             withheld: [],
           },

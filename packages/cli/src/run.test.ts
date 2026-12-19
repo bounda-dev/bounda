@@ -835,16 +835,20 @@ describe("bounda forgotten and bounda forget", () => {
         port: "subscriber.mailer",
         implementation: "mailchimp",
         name: "Mailchimp",
-        kind: "processor",
-        country: "US",
-        transfer: {
-          safeguard: "standard-contractual-clauses",
-          article: "46(2)(c)",
-          regime: "US",
-          partialAdequacy: null,
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
+          },
         },
+        country: "US",
         status: "disclosed",
-        categories: [{ name: "contact", basis: "consent" }],
+        categories: [{ name: "contact", laws: { gdpr: { basis: "consent" } } }],
         firstDisclosedAt: expect.any(String),
         lastDisclosedAt: expect.any(String),
         declared: true,
@@ -915,7 +919,10 @@ describe("bounda forgotten and bounda forget", () => {
       code: EXIT_OK,
       stdout: "[]\n",
     });
-    expect(data.categories.default).toMatchObject({ basis: null, restrictedUntil: null });
+    expect(data.categories.default).toMatchObject({
+      restrictedUntil: null,
+      laws: { gdpr: { basis: null } },
+    });
     expect(data.events.length).toBeGreaterThan(0);
     const into = join(await list(), "export.json");
     const saved = await cli(["personal-data", "export", memberId, "--output", into], fixture);

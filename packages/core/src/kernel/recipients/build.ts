@@ -11,6 +11,7 @@ import {
   COUNTRY_CODES,
   type CountryCode,
   EEA_COUNTRIES,
+  type GdprRecipient,
   PARTIAL_ADEQUACY,
   type PartialAdequacyDecision,
   RECIPIENT_HANDLERS,
@@ -19,14 +20,13 @@ import {
   type RecipientHandlerName,
   type RecipientKind,
   type RecipientModule,
-  type RecipientTransfer,
   TRANSFER_SAFEGUARDS,
   type TransferSafeguard,
 } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { type Law, underLaws } from "../laws/law.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
 import type { CreatedPorts } from "../ports/ports.ts";
-import { recipientTransferOf } from "./transfer.ts";
 
 /**
  * Who receives what a port sends through one of its implementations, its declaration checked.
@@ -34,9 +34,9 @@ import { recipientTransferOf } from "./transfer.ts";
 export interface ImplementationRecipient {
   readonly implementation: string;
   readonly name: string;
-  readonly kind: RecipientKind;
   readonly country: CountryCode;
-  readonly transfer: RecipientTransfer | null;
+  // What each law the app declares says of it, as its lists read now.
+  readonly laws: { readonly gdpr: GdprRecipient };
 }
 
 /**
@@ -234,6 +234,7 @@ export interface ImplementationRecipientsArgs {
   // `"<aggregate or read model>.<port>"`.
   readonly port: string;
   readonly implementations: PortModules[string];
+  readonly laws: readonly Law[];
 }
 
 export interface ImplementationRecipientsFunction {
@@ -249,6 +250,7 @@ export interface ImplementationRecipientsFunction {
 export const implementationRecipients: ImplementationRecipientsFunction = ({
   port,
   implementations,
+  laws,
 }) =>
   new Map(
     Object.entries(implementations).map(([implementation, module]) => {
@@ -281,11 +283,13 @@ export const implementationRecipients: ImplementationRecipientsFunction = ({
         {
           implementation,
           name: name.trim(),
-          kind: kind as RecipientKind,
           country: country as CountryCode,
-          transfer: recipientTransferOf(
-            country as CountryCode,
-            safeguard as TransferSafeguard | undefined,
+          laws: underLaws(laws, (law) =>
+            law.recipient({
+              kind: kind as RecipientKind,
+              country: country as CountryCode,
+              safeguard: safeguard as TransferSafeguard | undefined,
+            }),
           ),
         },
       ];
@@ -407,7 +411,11 @@ export const buildRecipients: BuildRecipientsFunction = ({ registry, categories,
       }
       const declared = checked(port, module, categories);
       const modules = entry.ports[name];
-      const implementations = implementationRecipients({ port, implementations: modules });
+      const implementations = implementationRecipients({
+        port,
+        implementations: modules,
+        laws: categories.laws,
+      });
       const chosen = ports.chosen[port] ?? null;
       all.push({
         port,

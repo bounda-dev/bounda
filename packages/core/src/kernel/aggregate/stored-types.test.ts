@@ -156,6 +156,7 @@ const beginning = buildAggregates({
     readModels: {},
     // Retired, its whole declaration kept: a retired type's recorded marks may still seal in it.
     personalData: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         invoices: {

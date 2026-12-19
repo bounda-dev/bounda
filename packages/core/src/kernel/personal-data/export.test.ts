@@ -126,6 +126,7 @@ const registry: Registry = stamped({
     },
   },
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       invoices: {
@@ -145,13 +146,10 @@ const categories = buildPersonalCategories({
 
 const exportedCategories = {
   default: {
-    basis: null,
-    special: null,
-    criminal: null,
+    laws: { gdpr: { basis: null, special: null, criminal: null, erasureExemptions: [] } },
     purposes: [],
     processedFor: [],
     retired: false,
-    erasureExemptions: [],
     sources: [],
     retention: "30d",
     held: true,
@@ -159,13 +157,17 @@ const exportedCategories = {
     restrictedUntil: null,
   },
   invoices: {
-    basis: "legal-obligation",
-    special: null,
-    criminal: null,
+    laws: {
+      gdpr: {
+        basis: "legal-obligation",
+        special: null,
+        criminal: null,
+        erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }],
+      },
+    },
     purposes: ["Serve the person"],
     processedFor: [],
     retired: false,
-    erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }],
     sources: ["data-subject"],
     retention: "60d",
     held: true,
@@ -275,7 +277,7 @@ const setup = async (from: Registry = registry) => {
       batchSize,
       categories,
       recipients: NO_RECIPIENTS,
-      transfers: [],
+      stores: [],
       personId,
       includeWithheld,
       onPage: unchecked,
@@ -297,7 +299,7 @@ const setup = async (from: Registry = registry) => {
       batchSize: 2,
       categories,
       recipients: NO_RECIPIENTS,
-      transfers: [],
+      stores: [],
       personId,
       includeWithheld,
       onPage: unchecked,
@@ -416,13 +418,18 @@ describe("exportPersonalData", () => {
       personId: "c-1",
       exportedAt: "2026-01-01T00:00:00.000Z",
       position: 7,
+      laws: {
+        gdpr: {
+          rights: exportedRights,
+          withheld: [{ reason: "rights-of-others", article: "15(4)" }],
+        },
+      },
       categories: exportedCategories,
-      rights: exportedRights,
       automatedDecisions: [],
       restrictions: [],
       redactions: [],
       recipients: [],
-      transfers: [],
+      stores: [],
       events: [
         {
           id: "customer-c-1-1",
@@ -1058,7 +1065,7 @@ describe("exportPersonalData", () => {
         batchSize: 3,
         categories,
         recipients: NO_RECIPIENTS,
-        transfers: [],
+        stores: [],
         personId: "c-1",
         includeWithheld: false,
         onPage: unchecked,
@@ -1111,7 +1118,7 @@ describe("exportPersonalData", () => {
         batchSize: 2,
         categories,
         recipients: NO_RECIPIENTS,
-        transfers: [],
+        stores: [],
         personId: "c-1",
         includeWithheld: false,
         onPage: unchecked,
@@ -1235,7 +1242,7 @@ describe("exportPersonalData", () => {
       batchSize: 2,
       categories: buildPersonalCategories({ module: undefined, retention: null }),
       recipients: NO_RECIPIENTS,
-      transfers: [],
+      stores: [],
       personId: "c-1",
       includeWithheld: false,
       onPage: unchecked,
@@ -1261,7 +1268,7 @@ describe("exportPersonalData", () => {
       batchSize: 2,
       categories: buildPersonalCategories({ module: undefined, retention: null }),
       recipients: NO_RECIPIENTS,
-      transfers: [],
+      stores: [],
       personId: "c-1",
       includeWithheld: false,
       onPage: unchecked,
@@ -1269,13 +1276,10 @@ describe("exportPersonalData", () => {
     const none = { held: false, keptUntil: null, restrictedUntil: null };
     expect(exported.categories).toEqual({
       default: {
-        basis: null,
-        special: null,
-        criminal: null,
+        laws: { gdpr: { basis: null, special: null, criminal: null, erasureExemptions: [] } },
         purposes: [],
         processedFor: [],
         retired: false,
-        erasureExemptions: [],
         sources: [],
         retention: null,
         ...none,
@@ -1429,7 +1433,7 @@ describe("exportPersonalData", () => {
     });
 
     const forOthers = (...fields: string[]) =>
-      fields.map((field) => ({ field, reason: "rights-of-others", article: "15(4)" }));
+      fields.map((field) => ({ field, reason: "rights-of-others" }));
     const letters = (exported: Awaited<ReturnType<typeof exportOf>>) =>
       exported.deadLetters.map(({ id, errorMessage, errorStack, withheld }) => ({
         id,
@@ -1722,7 +1726,7 @@ describe("streamPersonalData's checks", () => {
       batchSize: 2,
       categories,
       recipients: NO_RECIPIENTS,
-      transfers: [],
+      stores: [],
       personId: "c-1",
       includeWithheld: false,
       onPage,

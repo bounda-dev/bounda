@@ -649,7 +649,9 @@ exemptions of article 17(3) that keep them past erasure, a [retired](/guides/per
 event, command, process state and read model that holds personal data, whose and where, the
 recipient each implementation of a port declares, those of implementations the configuration does not
 choose apart, what the runtime keeps about persons and for how long, with what a person's export holds
-back of it, the fields marked `notPersonal` and every field left unmarked. It loads the project as `bounda rebuild` does and opens no database; in a Cloudflare
+back of it, the fields marked `notPersonal` and every field left unmarked. `--law gdpr` prints it for
+one of the [laws the app is under](/guides/personal-data/#the-laws-the-app-is-under); without it, it
+says what each of them asks. It loads the project as `bounda rebuild` does and opens no database; in a Cloudflare
 project it reads modules that import the Workers runtime, without running them. Where each holder
 and record is kept names the database's adapter, and the jurisdiction it keeps the data in when it
 declares one, such as `postgresql, in eu`, or `cloudflare, in eu` for [Durable Objects in the
@@ -666,6 +668,7 @@ activities](/guides/personal-data/#the-record-of-processing-activities).
 bounda personal-data inventory
 bounda personal-data inventory --json
 bounda personal-data inventory --markdown > record-of-processing.md
+bounda personal-data inventory --law gdpr
 ```
 
 ```
@@ -715,6 +718,7 @@ personal data that declares no location, so the record cannot say whether it is 
 
 | Option | Meaning |
 | --- | --- |
+| `--law <law>` | Print what this one of the laws `bounda.personal-data.ts` declares asks, instead of every one: `gdpr`, the only one Bounda admits |
 | `--json` | Print the record as JSON, as `personalDataInventory` from `@bounda-dev/core` returns it |
 | `--markdown` | Print it as a Markdown document, for the controller to complete and keep |
 | `--root`, `--config`, `--registry`, `--tenant` | As for `bounda rebuild` |
@@ -725,7 +729,7 @@ personal data that declares no location, so the record cannot say whether it is 
 | --- | --- |
 | `0` | The record is complete |
 | `1` | It has findings, printed with it; or the command line is wrong |
-| `2` | The project failed to load, or its configuration is one the app refuses to start on, such as a read model kept in another [location](/reference/configuration/#data-location) than `storage` without the [safeguard](/reference/configuration/#stores-in-another-jurisdiction) it takes |
+| `2` | The project failed to load, or its configuration is one the app refuses to start on, such as a read model kept in another [location](/reference/configuration/#data-location) than `storage` without the [safeguard](/reference/configuration/#stores-in-another-jurisdiction) it takes; or `--law` names a law the app is not under |
 
 ## `bounda recipients`
 

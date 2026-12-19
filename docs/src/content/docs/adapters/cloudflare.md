@@ -486,8 +486,8 @@ export default defineConfig({
 - `bounda personal-data inventory` states the transfer next to the store, by the legal regime it
   goes to, `tenant-keys, in us, transferred to US under data-privacy-framework (article 45), on Commission
   Implementing Decision (EU) 2023/1795, ...`, with what to verify of the provider, and each
-  person's export lists it in `transfers`, with its `location`, its `regime` and its
-  `partialAdequacy`.
+  person's export lists it in `stores`, with its `location` and, in `laws.gdpr.transfer`, its
+  `regime` and its `partialAdequacy`.
 
 `create-bounda` writes `jurisdiction: "eu"`: Bounda's defaults favour personal data staying in
 the European Union, and an object placed elsewhere cannot be moved later. Take it out for an

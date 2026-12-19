@@ -56,6 +56,7 @@ type Deploy =
   | "customerRetired";
 
 const personalData = {
+  laws: ["gdpr"],
   automatedDecisions: {},
   categories: {
     invoices: {

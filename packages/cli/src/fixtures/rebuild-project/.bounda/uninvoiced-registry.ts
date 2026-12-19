@@ -5,6 +5,7 @@ import { registry as invoicing } from "./invoicing-registry.ts";
 export const registry = {
   ...invoicing,
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       invoices: { basis: "contract", retention: "30d", purposes: ["Serve the person"], sources: ["data-subject"] },

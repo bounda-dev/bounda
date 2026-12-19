@@ -3,7 +3,11 @@ import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedgerEntry, LedgerDisclosure } from "../../adapter/storage/forget-ledger.ts";
 import { testMetadata } from "../../adapter/testing/fixtures.ts";
 import { memory } from "../../memory/index.ts";
-import { PARTIAL_ADEQUACY, type RecipientTransfer } from "../../modules/recipient.ts";
+import {
+  PARTIAL_ADEQUACY,
+  type RecipientLaws,
+  type RecipientTransfer,
+} from "../../modules/recipient.ts";
 import { discloseAgain, disclosureHeld } from "./again.ts";
 import type { CurrentAddressFunction } from "./build.ts";
 
@@ -14,13 +18,17 @@ const SCC: RecipientTransfer = {
   partialAdequacy: null,
 };
 
+// The laws of a recipient whose transfer is `transfer`.
+const under = (transfer: RecipientTransfer | null): RecipientLaws => ({
+  gdpr: { kind: "processor", transfer },
+});
+
 const disclosure: LedgerDisclosure = {
   port: "customer.mailer",
   implementation: "mailchimp",
   recipient: "Mailchimp",
-  kind: "processor",
+  laws: under(SCC),
   country: "US",
-  transfer: SCC,
   category: "contact",
 };
 
@@ -83,11 +91,17 @@ describe("disclosureHeld", () => {
     partialAdequacy: PARTIAL_ADEQUACY.US,
   };
   const held = (transfer: RecipientTransfer | null, firstAt = "2026-01-01T00:00:00.000Z") => [
-    { person: "c-1", ...disclosure, transfer, firstAt, lastAt: "2026-03-01T00:00:00.000Z" },
+    {
+      person: "c-1",
+      ...disclosure,
+      laws: under(transfer),
+      firstAt,
+      lastAt: "2026-03-01T00:00:00.000Z",
+    },
   ];
   const of = (transfer: RecipientTransfer | null): LedgerDisclosure => ({
     ...disclosure,
-    transfer,
+    laws: under(transfer),
   });
   // No port renamed.
   const same: CurrentAddressFunction = (address) => address;
@@ -116,19 +130,22 @@ describe("disclosureHeld", () => {
         );
       }
       expect(disclosureHeld(held(adequacy, firstAt), of(null), same)).toBe(false);
+      // One made before the app declared a law that tells it a transfer, or none.
+      const before = held(null, firstAt).map((kept) => ({ ...kept, laws: {} }));
+      expect(disclosureHeld(before, of(null), same)).toBe(false);
     }
   });
 
   it("holds one made by a port since renamed, under the key it was made by or the one it goes by now", () => {
     const renamed: CurrentAddressFunction = (address) =>
       address.port === disclosure.port ? { ...address, port: "customer.newsletter" } : address;
-    const under = (port: string) => held(adequacy).map((kept) => ({ ...kept, port }));
+    const through = (port: string) => held(adequacy).map((kept) => ({ ...kept, port }));
     // Not moved yet, as a frozen tenant's store keeps it until it thaws.
-    expect(disclosureHeld(under(disclosure.port), of(adequacy), renamed)).toBe(true);
+    expect(disclosureHeld(through(disclosure.port), of(adequacy), renamed)).toBe(true);
     // Moved by the start that declared the rename, and after the two declarations join.
-    expect(disclosureHeld(under("customer.newsletter"), of(adequacy), renamed)).toBe(true);
-    expect(disclosureHeld(under("customer.newsletter"), of(adequacy), same)).toBe(false);
-    expect(disclosureHeld(under("customer.crm"), of(adequacy), renamed)).toBe(false);
+    expect(disclosureHeld(through("customer.newsletter"), of(adequacy), renamed)).toBe(true);
+    expect(disclosureHeld(through("customer.newsletter"), of(adequacy), same)).toBe(false);
+    expect(disclosureHeld(through("customer.crm"), of(adequacy), renamed)).toBe(false);
   });
 
   it("holds one that names no implementation, as a ledger of the app's own kept it before disclosures did", () => {
@@ -141,10 +158,10 @@ describe("disclosureHeld", () => {
     for (const other of [
       { port: "customer.crm" },
       { recipient: "Brevo" },
-      { kind: "third-party" },
+      { laws: { gdpr: { kind: "third-party", transfer: adequacy } } },
       { country: "CA" },
       { category: "profile" },
-    ]) {
+    ] as const) {
       expect(
         disclosureHeld(
           held(adequacy).map((kept) => ({ ...kept, ...other })),
@@ -195,9 +212,8 @@ describe("discloseAgain", () => {
         port: "customer.mailer",
         implementation: "mailchimp",
         recipient: "Mailchimp",
-        kind: "processor",
+        laws: disclosure.laws,
         country: "US",
-        transfer: disclosure.transfer,
         category: "contact",
         firstAt: at,
         lastAt: at,
@@ -222,7 +238,7 @@ describe("discloseAgain", () => {
       regime: "US",
       partialAdequacy: PARTIAL_ADEQUACY.US,
     };
-    const lost = { ...disclosure, transfer: adequacy };
+    const lost = { ...disclosure, laws: under(adequacy) };
     // What an adequacy decision changed alone since, and what else tells transfers apart.
     const changes = [
       ["partial", { ...adequacy, partialAdequacy: null }],
@@ -234,7 +250,10 @@ describe("discloseAgain", () => {
       for (const firstAt of ["2026-01-01T00:00:00.000Z", at]) {
         const person = `c-${name}-${firstAt === at ? "same" : "earlier"}`;
         await storage.transact((transaction) =>
-          transaction.recipients.disclose([{ person, ...disclosure, transfer: before }], firstAt),
+          transaction.recipients.disclose(
+            [{ person, ...disclosure, laws: under(before) }],
+            firstAt,
+          ),
         );
         const again = () =>
           discloseAgain({
@@ -246,8 +265,8 @@ describe("discloseAgain", () => {
         expect(await again(), person).toBe(true);
         expect(await again(), person).toBe(false);
         expect(
-          (await storage.recipients.disclosures(person)).map(({ transfer, firstAt: first }) => [
-            transfer,
+          (await storage.recipients.disclosures(person)).map(({ laws, firstAt: first }) => [
+            laws.gdpr?.transfer,
             first,
           ]),
           person,
@@ -266,19 +285,19 @@ describe("discloseAgain", () => {
     const at = "2026-02-01T00:00:00.000Z";
     const inEea = {
       ...entry("c-1", at),
-      disclosure: { ...disclosure, country: "FR", transfer: null },
+      disclosure: { ...disclosure, country: "FR", laws: under(null) },
     };
     expect(
       await discloseAgain({ storage, concurrencyRetries: 0, addressOf: same, entry: inEea }),
     ).toBe(true);
     expect(await storage.recipients.disclosures("c-1")).toEqual([
-      expect.objectContaining({ country: "FR", transfer: null }),
+      expect.objectContaining({ country: "FR", laws: under(null) }),
     ]);
   });
 
   it("records the transfer the ledger kept, though the lists would derive another now", async () => {
     const at = "2026-02-01T00:00:00.000Z";
-    const kept = { ...disclosure, transfer: { ...SCC, regime: "EEA" } } as const;
+    const kept = { ...disclosure, laws: under({ ...SCC, regime: "EEA" }) };
     expect(
       await discloseAgain({
         storage,
@@ -288,7 +307,7 @@ describe("discloseAgain", () => {
       }),
     ).toBe(true);
     expect(await storage.recipients.disclosures("c-1")).toEqual([
-      expect.objectContaining({ transfer: kept.transfer }),
+      expect.objectContaining({ laws: kept.laws }),
     ]);
   });
 

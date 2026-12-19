@@ -82,6 +82,7 @@ const postMessage = command(
 );
 
 const personalData = {
+  laws: ["gdpr"],
   automatedDecisions: {},
   categories: {
     invoices: {

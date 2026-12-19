@@ -154,7 +154,7 @@ const registry = stamped({
   },
 } as unknown as Registry);
 
-const FOR_OTHERS = { reason: "rights-of-others", article: "15(4)" } as const;
+const FOR_OTHERS = { reason: "rights-of-others" } as const;
 
 const setup = async () => {
   listing = { fails: true };

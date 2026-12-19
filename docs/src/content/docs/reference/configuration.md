@@ -178,9 +178,9 @@ export default defineConfig({
   the check, and a decision whose validity ends within six months warns of it.
 - The record of processing names each transfer, the legal regime it goes to, what it rests on and
   its article, next to everything kept there, as article 30(1)(e) asks, and each person's
-  [export](/guides/personal-data/#exporting-a-persons-data) lists it in `transfers`, as article
-  15(2) asks, each with its `location`, `safeguard`, `article`, `regime` and `partialAdequacy`, the
-  regime `regimeOf` names: a store in `"fedramp"` is under `"US"`. A store in a country an adequacy
+  [export](/guides/personal-data/#exporting-a-persons-data) lists it in `stores`, as article
+  15(2) asks, each with its `location` and, in `laws.gdpr.transfer`, its `safeguard`, `article`,
+  `regime` and `partialAdequacy`, the regime `regimeOf` names: a store in `"fedramp"` is under `"US"`. A store in a country an adequacy
   decision covers whole is listed too, though it declares nothing: it is a transfer, which the
   decision allows.
 - The safeguard itself, the clauses signed and the transfer impact assessment are yours: Bounda

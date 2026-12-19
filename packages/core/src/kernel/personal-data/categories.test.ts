@@ -19,6 +19,7 @@ import {
 // Without decisions given, a module that declares none.
 const module = (categories: unknown, ...decisions: unknown[]): PersonalDataModule =>
   ({
+    laws: ["gdpr"],
     categories,
     automatedDecisions: decisions.length === 0 ? {} : decisions[0],
   }) as PersonalDataModule;
@@ -37,6 +38,7 @@ describe("buildPersonalCategories", () => {
   it("puts the default category first, with the app's retention and no basis, then the declared ones in order", () => {
     const categories = buildPersonalCategories({
       module: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           profile: {
@@ -676,6 +678,7 @@ describe("pendsObjection", () => {
   const built = buildPersonalCategories({
     retention: null,
     module: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         profile: {
@@ -700,6 +703,7 @@ describe("pendsObjection", () => {
 describe("checkMarkedCategories", () => {
   const categories = buildPersonalCategories({
     module: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         profile: {
@@ -889,6 +893,7 @@ describe("a retired category", () => {
 // Declares profile, retires invoices.
 const storeCategories = buildPersonalCategories({
   module: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       profile: {
@@ -1005,7 +1010,7 @@ describe("an app whose bounda.personal-data.ts leaves out a category's basis or 
     ({
       aggregates: {},
       readModels: {},
-      personalData: { automatedDecisions: {}, categories: { profile } },
+      personalData: { laws: ["gdpr"], automatedDecisions: {}, categories: { profile } },
     }) as unknown as Registry;
 
   it("does not start", async () => {

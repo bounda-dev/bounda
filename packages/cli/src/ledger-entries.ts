@@ -148,11 +148,11 @@ const isRedaction = (value: unknown, eventId: string): value is LedgerRedaction 
   );
 };
 
-// As the ledger keeps it, its transfer as kept; `null` for anything else, an entry without its
-// transfer included.
+// As the ledger keeps it, its laws as kept; `null` for anything else, an entry without its laws
+// included.
 const disclosureOf = (value: unknown): LedgerDisclosure | null => {
-  const named = ["port", "implementation", "recipient", "kind", "country", "category"].every(
-    (name) => isName(fieldOf(value, name)),
+  const named = ["port", "implementation", "recipient", "country", "category"].every((name) =>
+    isName(fieldOf(value, name)),
   );
   return named ? ledgerDisclosureOf(value) : null;
 };

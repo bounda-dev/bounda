@@ -44,6 +44,7 @@ const CLEAN_AT = new Date(NOW.getTime() + 2 * FORGET_LEDGER_GRACE_MS);
 const NO_CATEGORIES = buildPersonalCategories({ module: undefined, retention: null });
 const PROFILE = buildPersonalCategories({
   module: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       profile: {

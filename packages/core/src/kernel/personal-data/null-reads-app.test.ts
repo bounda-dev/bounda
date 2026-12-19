@@ -181,6 +181,7 @@ describe("an upcast that cannot read null in a field marked personal", () => {
 });
 
 const CONTACT_CATEGORY = {
+  laws: ["gdpr"],
   automatedDecisions: {},
   categories: {
     contact: {

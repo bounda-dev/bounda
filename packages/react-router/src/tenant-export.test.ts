@@ -20,7 +20,7 @@ const header: TenantExportPart = {
     frozenAt: "2026-01-01T00:00:00.000Z",
     reached: { readModels: {}, forgetLedger: null },
     categories: {},
-    transfers: [],
+    stores: [],
     readModels: [],
   },
 };

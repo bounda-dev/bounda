@@ -9,11 +9,11 @@ import {
   type InventoryRecordName,
   type InventorySealing,
   type InventoryStore,
-  type InventoryTransfer,
   type PersonalDataInventory,
   type PersonalDataSource,
   SPECIAL_CATEGORY_CONDITIONS,
   type SpecialCategoryData,
+  type StoreTransfer,
 } from "@bounda-dev/core";
 import { formatTransfer } from "./transfer-output.ts";
 
@@ -137,12 +137,16 @@ const WITHHELD: Readonly<Record<string, string>> = {
   outcome: "answer",
 };
 
-// What the record holds, with what an export holds back of it, as its `withheld` says.
-const holdsOf = (record: InventoryRecord): string => {
+// What the record holds, with what an export holds back of it, as its `withheld` says, and the
+// article that asks for each reason.
+const holdsOf = (record: InventoryRecord, { laws }: PersonalDataInventory): string => {
   const { holds } = RECORDS[record.name];
   if (record.withheld.length === 0) return holds;
   const fields = record.withheld.map(({ field }) => WITHHELD[field] ?? field).join(" and ");
-  const articles = [...new Set(record.withheld.map(({ article }) => article))].join(", ");
+  const articles = laws.gdpr.withheld
+    .filter(({ reason }) => record.withheld.some((held) => held.reason === reason))
+    .map(({ article }) => article)
+    .join(", ");
   return `${holds}; an export holds its ${fields} back from each person when it is sealed under someone else too (article ${articles})`;
 };
 
@@ -175,14 +179,14 @@ const sourcesOf = ({ sources }: InventoryCategory): string =>
   sources.length === 0 ? "no source declared" : sources.map(sourceOf).join(", ");
 
 const decisionOf = (decision: InventoryAutomatedDecision): string =>
-  `${decision.profiling ? "profiling, " : ""}on ${decision.ground}, from ${decision.categories.join(", ")}`;
+  `${decision.profiling ? "profiling, " : ""}on ${decision.laws.gdpr.ground}, from ${decision.categories.join(", ")}`;
 
 // The database, the jurisdiction it keeps its data in when it declares one, and the transfer
 // when that is out of storage's.
 const placed = (
   database: string,
   location: string | null,
-  transfer: InventoryTransfer | null,
+  transfer: StoreTransfer | null,
 ): string =>
   `${location === null ? database : `${database}, in ${location}`}${transfer === null ? "" : `, ${formatTransfer(transfer, "provider")}`}`;
 
@@ -199,10 +203,10 @@ const criminalOf = ({ authority }: CriminalOffenceData): string =>
 const processedForOf = ({ processedFor }: InventoryCategory): string =>
   processedFor.length === 0 ? "none" : processedFor.join(", ");
 
-const exemptionsOf = ({ erasureExemptions }: InventoryCategory): string =>
-  erasureExemptions.length === 0
+const exemptionsOf = ({ laws }: InventoryCategory): string =>
+  laws.gdpr.erasureExemptions.length === 0
     ? "none"
-    : erasureExemptions
+    : laws.gdpr.erasureExemptions
         .map(({ exemption, article }) => `${exemption} (article ${article})`)
         .join(", ");
 
@@ -213,10 +217,10 @@ const specialDecidedOn = (
   inventory: PersonalDataInventory,
 ): string =>
   inventory.categories
-    .flatMap(({ name, special }) =>
-      special === null || !decision.categories.includes(name)
+    .flatMap(({ name, laws }) =>
+      laws.gdpr.special === null || !decision.categories.includes(name)
         ? []
-        : [`${name} (${specialOf(special)})`],
+        : [`${name} (${specialOf(laws.gdpr.special)})`],
     )
     .join("; ");
 
@@ -236,8 +240,10 @@ const byChoice = (
   recipients.filter(({ chosen }) => !chosen),
 ];
 
-const recipientLine = (recipient: InventoryRecipient): string =>
-  `  ${recipient.port}.${recipient.implementation}  ${recipient.name}, ${recipient.kind} in ${recipient.country}${recipient.transfer === null ? "" : `, ${formatTransfer(recipient.transfer, "recipient")}`}: ${recipient.categories.join(", ")}`;
+const recipientLine = (recipient: InventoryRecipient): string => {
+  const { kind, transfer } = recipient.laws.gdpr;
+  return `  ${recipient.port}.${recipient.implementation}  ${recipient.name}, ${kind} in ${recipient.country}${transfer === null ? "" : `, ${formatTransfer(transfer, "recipient")}`}: ${recipient.categories.join(", ")}`;
+};
 
 /**
  * The record as `bounda personal-data inventory` prints it in a terminal.
@@ -245,24 +251,25 @@ const recipientLine = (recipient: InventoryRecipient): string =>
 export const formatInventory: FormatInventoryFunction = (inventory) => {
   const lines: string[] = ["Personal data inventory (GDPR article 30)", "", "Categories"];
   for (const category of inventory.categories) {
+    const { basis, special, criminal, erasureExemptions } = category.laws.gdpr;
     lines.push(
-      `  ${categoryNameOf(category)}  ${basisOf(category.basis)}  ${retentionOf(category.retention)}  ${plural(category.fields, "field")}`,
+      `  ${categoryNameOf(category)}  ${basisOf(basis)}  ${retentionOf(category.retention)}  ${plural(category.fields, "field")}`,
       `    for: ${purposesOf(category)}`,
       `    from: ${sourcesOf(category)}`,
     );
     if (category.ports.length > 0) {
       lines.push(`    returned by: ${category.ports.join(", ")}`);
     }
-    if (category.special !== null) {
-      lines.push(`    special categories (article 9): ${specialOf(category.special)}`);
+    if (special !== null) {
+      lines.push(`    special categories (article 9): ${specialOf(special)}`);
     }
-    if (category.criminal !== null) {
-      lines.push(`    criminal data: ${criminalOf(category.criminal)}`);
+    if (criminal !== null) {
+      lines.push(`    criminal data: ${criminalOf(criminal)}`);
     }
     if (category.processedFor.length > 0) {
       lines.push(`    processed for: ${processedForOf(category)}`);
     }
-    if (category.erasureExemptions.length > 0) {
+    if (erasureExemptions.length > 0) {
       lines.push(`    kept past erasure: ${exemptionsOf(category)}`);
     }
   }
@@ -287,7 +294,7 @@ export const formatInventory: FormatInventoryFunction = (inventory) => {
       lines.push(`    ${field.name}  ${field.category}  ${SEALING[field.sealing]}`);
     }
     lines.push(
-      `    kept in: ${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, holder.transfer)})`,
+      `    kept in: ${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, holder.laws.gdpr.transfer)})`,
     );
   }
   lines.push("", "Recipients");
@@ -298,7 +305,7 @@ export const formatInventory: FormatInventoryFunction = (inventory) => {
   lines.push("", "Kept by the runtime");
   for (const record of inventory.records) {
     lines.push(
-      `  ${record.name}  ${holdsOf(record)}; ${keptFor(record)} (${placed(record.where, record.location, record.transfer)})`,
+      `  ${record.name}  ${holdsOf(record, inventory)}; ${keptFor(record)} (${placed(record.where, record.location, record.laws.gdpr.transfer)})`,
     );
   }
   lines.push("", "Keys", ...security(inventory).map((text) => `  ${text}`));
@@ -342,11 +349,11 @@ const recipientTable = (recipients: readonly InventoryRecipient[]): string[] =>
       `\`${recipient.port}\``,
       `\`${recipient.implementation}\``,
       recipient.name,
-      recipient.kind,
+      recipient.laws.gdpr.kind,
       recipient.country,
-      recipient.transfer === null
+      recipient.laws.gdpr.transfer === null
         ? "inside the EEA"
-        : formatTransfer(recipient.transfer, "recipient"),
+        : formatTransfer(recipient.laws.gdpr.transfer, "recipient"),
       recipient.categories.join(", "),
     ]),
   );
@@ -378,9 +385,9 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
       ],
       inventory.categories.map((category) => [
         categoryNameOf(category),
-        basisOf(category.basis),
-        category.special === null ? "none" : specialOf(category.special),
-        category.criminal === null ? "none" : criminalOf(category.criminal),
+        basisOf(category.laws.gdpr.basis),
+        category.laws.gdpr.special === null ? "none" : specialOf(category.laws.gdpr.special),
+        category.laws.gdpr.criminal === null ? "none" : criminalOf(category.laws.gdpr.criminal),
         purposesOf(category),
         processedForOf(category),
         sourcesOf(category),
@@ -413,7 +420,7 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
             decision.name,
             decision.categories.join(", "),
             decision.profiling ? "yes" : "no",
-            decision.ground,
+            decision.laws.gdpr.ground,
             decision.logic,
             decision.significance,
             decision.consequences,
@@ -438,7 +445,7 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
             field?.category ?? "",
             whose(holder),
             field === null ? "" : SEALING[field.sealing],
-            `${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, holder.transfer)})`,
+            `${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, holder.laws.gdpr.transfer)})`,
           ]),
         ),
       ),
@@ -460,9 +467,9 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
       ["Record", "Holds", "Kept", "Where"],
       inventory.records.map((record) => [
         record.name,
-        holdsOf(record),
+        holdsOf(record, inventory),
         keptFor(record),
-        placed(record.where, record.location, record.transfer),
+        placed(record.where, record.location, record.laws.gdpr.transfer),
       ]),
     ),
     "",

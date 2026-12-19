@@ -1,5 +1,5 @@
-import type { RecipientTransfer } from "../../modules/recipient.ts";
-import { transferText } from "./recipient-transfer.ts";
+import type { RecipientLaws } from "../../modules/recipient.ts";
+import { recipientLawsText } from "./recipient-laws.ts";
 
 /**
  * Personal data of one category of a person that a port handed to its recipient, under the
@@ -16,21 +16,20 @@ export interface Disclosure {
    */
   readonly implementation: string;
   readonly recipient: string;
-  readonly kind: string;
   readonly country: string;
   /**
-   * The transfer out of the European Economic Area the disclosure rested on, as
-   * `PersonRecipient.transfer` named it when it was recorded, `null` for a recipient in it. A store
-   * keeps it as it was given, every field: the regime of a country, the article of a safeguard and a
-   * partial adequacy decision are those of that day.
+   * What each law the app declared said of the recipient when the disclosure was recorded, as
+   * `PersonRecipient.laws` has it. A store keeps it as it was given, every law and every field: the
+   * regime of a country, the article of a safeguard and a partial adequacy decision are those of
+   * that day, and a law it does not name is one the app declared later.
    */
-  readonly transfer: RecipientTransfer | null;
+  readonly laws: RecipientLaws;
   readonly category: string;
 }
 
 /**
  * A disclosure as the store keeps it: when it was first and last recorded under its identity and
- * transfer, as ISO timestamps.
+ * laws, as ISO timestamps.
  */
 export interface StoredDisclosure extends Disclosure {
   readonly firstAt: string;
@@ -158,7 +157,7 @@ export type ForgottenRecipientStatus = "disclosed" | "presumed";
 
 /**
  * How many persons forgettings took off a recipient's list under one identity it had, its port,
- * implementation, name, kind, country and transfer, and one status: those whose data of `category`
+ * implementation, name, country and laws, and one status: those whose data of `category`
  * it was listed with, or, with `category` `null`, those it was listed with no more. A count, never
  * whom, and no time.
  */
@@ -166,12 +165,11 @@ export interface ForgottenRecipient {
   readonly port: string;
   readonly implementation: string;
   readonly recipient: string;
-  readonly kind: string;
   readonly country: string;
   /**
-   * As the person was listed with it: the transfer a disclosure was recorded with, kept as it was.
+   * As the person was listed with it: the laws a disclosure was recorded with, kept as they were.
    */
-  readonly transfer: RecipientTransfer | null;
+  readonly laws: RecipientLaws;
   readonly status: ForgottenRecipientStatus;
   readonly category: string | null;
   readonly persons: number;
@@ -183,8 +181,8 @@ export interface ForgottenRecipient {
  * value.
  *
  * `disclose` records disclosures at `at`, one apart from another by person, port, implementation,
- * the recipient's name, kind and country, transfer and category, so a later one to a recipient
- * under another identity or transfer is kept beside the first (article 15(2)): a new one with both
+ * the recipient's name and country, its laws and the category, so a later one to a recipient
+ * under another identity, kind or transfer is kept beside the first (article 15(2)): a new one with both
  * times at it, a known one with its last moved forward, never back; it resolves to those it had
  * not recorded before. `forget` removes the person's disclosures of those categories, of every
  * category when `null`. `declare` records the implementation of each port as `declaredAfter` says,
@@ -314,16 +312,15 @@ export interface DisclosureKeyFunction {
 
 /**
  * What tells one disclosure from another: the person, the port, the implementation, the recipient's
- * identity, its name, kind and country, the transfer and the category.
+ * identity, its name and country, what each law says of it, and the category.
  */
 export const disclosureKey: DisclosureKeyFunction = ({
   person,
   port,
   implementation,
   recipient,
-  kind,
   country,
-  transfer,
+  laws,
   category,
 }) =>
   JSON.stringify([
@@ -331,9 +328,8 @@ export const disclosureKey: DisclosureKeyFunction = ({
     port,
     implementation,
     recipient,
-    kind,
     country,
-    transferText(transfer),
+    recipientLawsText(laws),
     category,
   ]);
 
@@ -345,9 +341,8 @@ export const forgottenKey: ForgottenKeyFunction = ({
   port,
   implementation,
   recipient,
-  kind,
   country,
-  transfer,
+  laws,
   status,
   category,
 }) =>
@@ -355,9 +350,8 @@ export const forgottenKey: ForgottenKeyFunction = ({
     port,
     implementation,
     recipient,
-    kind,
     country,
-    transferText(transfer),
+    recipientLawsText(laws),
     status,
     category,
   ]);

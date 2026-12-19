@@ -7,11 +7,8 @@ import type {
   TenantForgottenEvent,
 } from "./bounda-events.ts";
 import type { LegalRegime } from "./data-location.ts";
-import type {
-  LegalBasis,
-  PersonalCategoryName,
-  RetiredPersonalCategoryName,
-} from "./personal-data.ts";
+import type { GdprRecipientCategory } from "./gdpr.ts";
+import type { PersonalCategoryName, RetiredPersonalCategoryName } from "./personal-data.ts";
 
 /**
  * Who a recipient is to the controller, as the GDPR tells them apart: a `processor` that processes
@@ -826,6 +823,24 @@ export type NamesRecipient<Name extends string, Module> = Module extends {
   : `Implementation ${Name} is of a port that sends personal data, so it exports recipient: who receives it, or null when nothing leaves the app through it`;
 
 /**
+ * What the GDPR says of a recipient: who it is to the controller, and the transfer sending it data
+ * is when its country is outside the European Economic Area, `null` inside it.
+ */
+export interface GdprRecipient {
+  readonly kind: RecipientKind;
+  readonly transfer: RecipientTransfer | null;
+}
+
+/**
+ * What each law the app declared when it disclosed data says of the recipient, by the law's name,
+ * kept as it was then. A law the disclosure does not name is one the app declared after it; one
+ * whose `transfer` is `null` found no transfer in it.
+ */
+export interface RecipientLaws {
+  readonly gdpr?: GdprRecipient;
+}
+
+/**
  * One recipient a person's data went to, or may go to, as the export and `recipientsOf` list it:
  * article 15(1)(c) and the last sentence of article 19.
  */
@@ -839,14 +854,13 @@ export interface PersonRecipient {
    */
   readonly implementation: string;
   readonly name: string;
-  readonly kind: RecipientKind;
   readonly country: CountryCode;
   /**
-   * The transfer when the country is outside the European Economic Area, `null` inside it: for a
-   * `disclosed` recipient, the one recorded with the disclosure, kept as it was, so a recipient comes
-   * once under each transfer its disclosures were recorded with; otherwise, the declaration's now.
+   * What each law says of it: for a `disclosed` recipient, as recorded with the disclosure, kept as
+   * it was, so a recipient comes once under each transfer its disclosures were recorded with;
+   * otherwise, as the declaration reads now.
    */
-  readonly transfer: RecipientTransfer | null;
+  readonly laws: RecipientLaws;
   /**
    * `disclosed` when a run handed the port data of the person, `presumed` when it cannot be ruled
    * out, as for a recipient declared after the data already existed, and `declared` when the
@@ -854,11 +868,11 @@ export interface PersonRecipient {
    */
   readonly status: "disclosed" | "presumed" | "declared";
   /**
-   * Each category concerned, with its basis, `null` for the default category.
+   * Each category concerned, with what each law the app declares says of it.
    */
   readonly categories: readonly {
     readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
-    readonly basis: LegalBasis | null;
+    readonly laws: { readonly gdpr: GdprRecipientCategory };
   }[];
   /**
    * When the first and the last disclosure were recorded, as ISO timestamps; `null` unless

@@ -190,7 +190,7 @@ describe("bounda binary end to end", () => {
       name: "forget-ledger",
       where: "forget-ledger",
       location: "eu",
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     });

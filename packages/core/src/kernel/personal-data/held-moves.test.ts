@@ -30,6 +30,7 @@ const declared = (categories: readonly string[] | null): AcceptedDeclaration => 
 
 const marking = buildPersonalCategories({
   module: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       invoices: { basis: "legal-obligation", retention: "6y", ...said },

@@ -11,7 +11,9 @@ import {
   type ObjectionPendingCategoriesOf,
   type PersonalDataCategories,
   type PersonalDataCategory,
+  type PersonalDataLaws,
   type PolicyModule,
+  type PrivacyLaw,
   type ProcessDeadlineField,
   type ProcessHandlerReturnCheck,
   type ProcessStateOf,
@@ -333,15 +335,18 @@ describe("what does not compile", () => {
     }
     type Complete = Expect<
       DeclaresPersonalData<{
+        readonly laws: readonly ["gdpr"];
         readonly categories: { readonly profile: Profile };
         readonly automatedDecisions: { readonly scoring: Scoring };
       }>
     >;
     type DeclaresDefault = {
+      readonly laws: readonly ["gdpr"];
       readonly categories: { readonly default: Profile };
       readonly automatedDecisions: Readonly<Record<string, never>>;
     };
     type UnknownBasis = {
+      readonly laws: readonly ["gdpr"];
       readonly categories: { readonly profile: Omit<Profile, "basis"> & { basis: "whim" } };
       readonly automatedDecisions: Readonly<Record<string, never>>;
     };
@@ -350,10 +355,12 @@ describe("what does not compile", () => {
     // @ts-expect-error a basis article 6 does not name
     type Basis = Expect<DeclaresPersonalData<UnknownBasis>>;
     type WithoutBasis = {
+      readonly laws: readonly ["gdpr"];
       readonly categories: { readonly profile: Omit<Profile, "basis"> };
       readonly automatedDecisions: Readonly<Record<string, never>>;
     };
     type WithoutRetention = {
+      readonly laws: readonly ["gdpr"];
       readonly categories: { readonly profile: Omit<Profile, "retention"> };
       readonly automatedDecisions: Readonly<Record<string, never>>;
     };
@@ -361,10 +368,15 @@ describe("what does not compile", () => {
     type Unbased = Expect<DeclaresPersonalData<WithoutBasis>>;
     // @ts-expect-error a category without a retention
     type Unbounded = Expect<DeclaresPersonalData<WithoutRetention>>;
+    type OnlyLaws = { readonly laws: readonly ["gdpr"] };
     // @ts-expect-error a module without categories
-    type Nothing = Expect<DeclaresPersonalData<{ readonly other: true }>>;
-    type SilentModule = { readonly categories: { readonly profile: Profile } };
+    type Nothing = Expect<DeclaresPersonalData<OnlyLaws>>;
+    type SilentModule = {
+      readonly laws: readonly ["gdpr"];
+      readonly categories: { readonly profile: Profile };
+    };
     type UndeclaredModule = {
+      readonly laws: readonly ["gdpr"];
       readonly categories: { readonly profile: Profile };
       readonly automatedDecisions: {
         readonly scoring: Omit<Scoring, "categories"> & {
@@ -373,10 +385,12 @@ describe("what does not compile", () => {
       };
     };
     type RetiredModule = {
+      readonly laws: readonly ["gdpr"];
       readonly categories: { readonly profile: Profile & { readonly retired: true } };
       readonly automatedDecisions: { readonly scoring: Scoring };
     };
     type GroundlessModule = {
+      readonly laws: readonly ["gdpr"];
       readonly categories: { readonly profile: Profile };
       readonly automatedDecisions: {
         readonly scoring: Omit<Scoring, "ground"> & { readonly ground: "whim" };
@@ -402,6 +416,49 @@ describe("what does not compile", () => {
       Retired?,
       Groundless?,
     ] = [];
+    void checks;
+  });
+
+  it("laws that name none, one twice or one Bounda does not admit", () => {
+    const declared = ["gdpr"] satisfies PersonalDataLaws;
+    expectTypeOf(declared).toEqualTypeOf<["gdpr"]>();
+    // @ts-expect-error a law Bounda does not admit
+    const unadmitted = ["ccpa"] satisfies PersonalDataLaws;
+    // @ts-expect-error nor beside one it does
+    const beside = ["gdpr", "ccpa"] satisfies PersonalDataLaws;
+    // @ts-expect-error an app is under at least one law
+    const none = [] satisfies PersonalDataLaws;
+    // @ts-expect-error and names it once
+    const twice = ["gdpr", "gdpr"] satisfies PersonalDataLaws;
+    // @ts-expect-error in a list
+    const bare = "gdpr" satisfies PersonalDataLaws;
+    void [unadmitted, beside, none, twice, bare];
+    type Expect<Check extends true> = Check;
+    type Under<Laws> = {
+      readonly laws: Laws;
+      readonly categories: Readonly<Record<never, never>>;
+      readonly automatedDecisions: Readonly<Record<string, never>>;
+    };
+    type Declared = Expect<DeclaresPersonalData<Under<typeof declared>>>;
+    type Constant = Expect<DeclaresPersonalData<Under<readonly ["gdpr"]>>>;
+    const refused =
+      "bounda.personal-data.ts exports laws that name none, one twice or one Bounda does not admit: it admits gdpr; type them with satisfies PersonalData.Laws" as const;
+    expectTypeOf<DeclaresPersonalData<Under<["ccpa"]>>>().toEqualTypeOf<typeof refused>();
+    expectTypeOf<DeclaresPersonalData<Under<[]>>>().toEqualTypeOf<typeof refused>();
+    expectTypeOf<DeclaresPersonalData<Under<["gdpr", "gdpr"]>>>().toEqualTypeOf<typeof refused>();
+    // What `export const laws = ["gdpr"]` says without `satisfies`.
+    expectTypeOf<DeclaresPersonalData<Under<string[]>>>().toEqualTypeOf<typeof refused>();
+    expectTypeOf<DeclaresPersonalData<Under<PrivacyLaw[]>>>().toEqualTypeOf<typeof refused>();
+    const missing =
+      'bounda.personal-data.ts must export laws, the privacy laws the app is under, ["gdpr"]: gdpr is the only one Bounda admits' as const;
+    expectTypeOf<DeclaresPersonalData<Omit<Under<["gdpr"]>, "laws">>>().toEqualTypeOf<
+      typeof missing
+    >();
+    // Said before what the categories lack.
+    expectTypeOf<DeclaresPersonalData<{ readonly other: true }>>().toEqualTypeOf<typeof missing>();
+    // @ts-expect-error which `.bounda/types.ts` fails to compile on
+    type Missing = Expect<DeclaresPersonalData<{ readonly other: true }>>;
+    const checks: [Declared?, Constant?, Missing?] = [];
     void checks;
   });
 
@@ -500,6 +557,7 @@ describe("what does not compile", () => {
     type Convictions = Omit<Care, "special"> & { readonly criminal: { readonly authority: "law" } };
     type Complete = Expect<
       DeclaresPersonalData<{
+        readonly laws: readonly ["gdpr"];
         readonly categories: {
           readonly care: Care;
           readonly public: Public;
@@ -518,12 +576,14 @@ describe("what does not compile", () => {
       }>
     >;
     type KeptModule = {
+      readonly laws: readonly ["gdpr"];
       readonly categories: {
         readonly care: Omit<Care, "basis"> & { readonly basis: "legal-obligation" };
       };
       readonly automatedDecisions: Readonly<Record<string, never>>;
     };
     type UnallowedModule = {
+      readonly laws: readonly ["gdpr"];
       readonly categories: { readonly care: Care; readonly treated: Treated };
       readonly automatedDecisions: {
         readonly triage: Omit<Triage, "categories"> & {
@@ -532,10 +592,12 @@ describe("what does not compile", () => {
       };
     };
     type UnmeasuredModule = {
+      readonly laws: readonly ["gdpr"];
       readonly categories: { readonly care: Care };
       readonly automatedDecisions: { readonly triage: Omit<Triage, "measures"> };
     };
     type UnknownKindModule = {
+      readonly laws: readonly ["gdpr"];
       readonly categories: {
         readonly care: Omit<Care, "special"> & {
           readonly special: {
@@ -627,11 +689,13 @@ describe("what does not compile", () => {
     } satisfies PersonalDataCategories;
     type Declared = Expect<
       DeclaresPersonalData<{
+        readonly laws: readonly ["gdpr"];
         readonly categories: typeof categories;
         readonly automatedDecisions: Readonly<Record<string, never>>;
       }>
     >;
     type With<Category> = {
+      readonly laws: readonly ["gdpr"];
       readonly categories: { readonly refused: Category };
       readonly automatedDecisions: Readonly<Record<string, never>>;
     };

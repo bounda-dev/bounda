@@ -83,54 +83,68 @@ describe("a person's export", () => {
         },
       },
     });
-    const transfers = [
+    const stores = [
       {
         store: "read-model",
         readModel: "orderNotes",
         location: "ch",
-        safeguard: "adequacy",
-        article: "45",
-        regime: "CH",
-        partialAdequacy: null,
+        laws: {
+          gdpr: {
+            transfer: { safeguard: "adequacy", article: "45", regime: "CH", partialAdequacy: null },
+          },
+        },
       },
       {
         store: "master-key",
         readModel: null,
         location: "us",
-        safeguard: "standard-contractual-clauses",
-        article: "46(2)(c)",
-        regime: "US",
-        partialAdequacy: null,
+        laws: {
+          gdpr: {
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
+          },
+        },
       },
       {
         store: "tenant-keys",
         readModel: null,
         location: "ch",
-        safeguard: "adequacy",
-        article: "45",
-        regime: "CH",
-        partialAdequacy: null,
+        laws: {
+          gdpr: {
+            transfer: { safeguard: "adequacy", article: "45", regime: "CH", partialAdequacy: null },
+          },
+        },
       },
       {
         store: "forget-ledger",
         readModel: null,
         // A location names where; the regime, which law it is kept under.
         location: "fedramp",
-        safeguard: "binding-corporate-rules",
-        article: "47",
-        regime: "US",
-        partialAdequacy: null,
+        laws: {
+          gdpr: {
+            transfer: {
+              safeguard: "binding-corporate-rules",
+              article: "47",
+              regime: "US",
+              partialAdequacy: null,
+            },
+          },
+        },
       },
     ];
-    expect((await app.exportPersonalData("ana")).transfers).toEqual(transfers);
+    expect((await app.exportPersonalData("ana")).stores).toEqual(stores);
     for await (const part of await app.streamPersonalData("ana")) {
-      expect(part.kind === "header" ? part.header.transfers : null).toEqual(transfers);
+      expect(part.kind === "header" ? part.header.stores : null).toEqual(stores);
       break;
     }
     // The tenant's export names the same, in its header, for the controller it is handed back to.
     await app.freezeTenant(DEFAULT_TENANT);
     for await (const part of await app.exportTenant(DEFAULT_TENANT)) {
-      expect(part.kind === "header" ? part.header.transfers : null).toEqual(transfers);
+      expect(part.kind === "header" ? part.header.stores : null).toEqual(stores);
       break;
     }
     await app.stop();
@@ -148,7 +162,7 @@ describe("a person's export", () => {
         ports: { order: { notifier: "memory" } },
       },
     });
-    expect((await app.exportPersonalData("ana")).transfers).toEqual([]);
+    expect((await app.exportPersonalData("ana")).stores).toEqual([]);
     await app.stop();
   });
 
@@ -164,7 +178,7 @@ describe("a person's export", () => {
         ports: { order: { notifier: "memory" } },
       },
     });
-    expect((await app.exportPersonalData("ana")).transfers).toEqual([]);
+    expect((await app.exportPersonalData("ana")).stores).toEqual([]);
     await app.stop();
   });
 });

@@ -53,7 +53,7 @@ const registryOf = (address: Address, retired: boolean, remind: 1 | 2, named: Na
     return { ...rest, address: addr };
   };
   return stamped({
-    personalData: { automatedDecisions: {}, categories: categoriesOf(retired) },
+    personalData: { laws: ["gdpr"], automatedDecisions: {}, categories: categoriesOf(retired) },
     aggregates: {
       customer: {
         state: { initialState: {} },

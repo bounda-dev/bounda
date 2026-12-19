@@ -76,6 +76,7 @@ export const registry = {
   },
   readModels: {},
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: { contact: { basis: "consent", retention: "730d", purposes: ["Welcome the person"], sources: ["data-subject"] } },
   },

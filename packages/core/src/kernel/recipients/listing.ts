@@ -3,14 +3,15 @@ import type {
   HeldPersonalKey,
   PersonalKeyStore,
 } from "../../adapter/storage/personal-key-store.ts";
+import { recipientLawsText } from "../../adapter/storage/recipient-laws.ts";
 import {
   type RecipientAddress,
   recipientAddress,
   recipientKey,
   type StoredDisclosure,
 } from "../../adapter/storage/recipient-store.ts";
-import { transferText } from "../../adapter/storage/recipient-transfer.ts";
-import type { CountryCode, PersonRecipient, RecipientKind } from "../../modules/recipient.ts";
+import type { CountryCode, PersonRecipient, RecipientLaws } from "../../modules/recipient.ts";
+import { underLaws } from "../laws/law.ts";
 import type { PersonalCategories, StoredCategoryName } from "../personal-data/categories.ts";
 import type { RecipientStatus } from "../status.ts";
 import { presumedOf, presumedOfMany } from "./addressing.ts";
@@ -34,14 +35,15 @@ export interface RecipientsOfFunction {
   (args: RecipientsOfArgs): Promise<readonly PersonRecipient[]>;
 }
 
-interface Identity extends ImplementationRecipient {
+interface Identity extends Omit<ImplementationRecipient, "laws"> {
   readonly port: string;
+  readonly laws: RecipientLaws;
 }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-const identityText = ({ kind, country, transfer }: PersonRecipient): string =>
-  JSON.stringify([kind, country, transferText(transfer)]);
+const identityText = ({ country, laws }: PersonRecipient): string =>
+  JSON.stringify([country, recipientLawsText(laws)]);
 
 const STATUS_ORDER: Readonly<Record<PersonRecipient["status"], number>> = {
   disclosed: 0,
@@ -54,9 +56,9 @@ const STATUS_ORDER: Readonly<Record<PersonRecipient["status"], number>> = {
  * each one recorded as disclosed data of theirs, under the identity it had then; each one first
  * declared after their data already existed, presumed to hold it; and the one each port sends to
  * now, through the implementation chosen, for a category the person has data of and that it
- * received none of yet, which it may receive. Every one with the categories concerned and their
- * basis, its country and the transfer out of the European Economic Area: for a disclosure, the one
- * it was recorded with; otherwise, the declaration's now.
+ * received none of yet, which it may receive. Every one with the categories concerned, its country
+ * and what each law says of it: for a disclosure, what it was recorded with; otherwise, what the
+ * declaration reads now.
  */
 export const recipientsOf: RecipientsOfFunction = async ({
   storage,
@@ -148,13 +150,12 @@ const recipientsFrom = ({
     port: identity.port,
     implementation: identity.implementation,
     name: identity.name,
-    kind: identity.kind,
     country: identity.country,
-    transfer: identity.transfer,
+    laws: identity.laws,
     status,
     categories: [...new Set(names)].sort().map((name) => ({
       name: name as StoredCategoryName,
-      basis: categories.of(name)?.basis ?? null,
+      laws: underLaws(categories.laws, (law) => law.recipientCategory(categories.of(name))),
     })),
     firstDisclosedAt: times.first,
     lastDisclosedAt: times.last,
@@ -177,9 +178,8 @@ const recipientsFrom = ({
       port,
       implementation,
       row.recipient,
-      row.kind,
       row.country,
-      transferText(row.transfer),
+      recipientLawsText(row.laws),
     ]);
     const held = disclosed.get(key);
     if (held === undefined) {
@@ -188,9 +188,8 @@ const recipientsFrom = ({
           port,
           implementation,
           name: row.recipient,
-          kind: row.kind as RecipientKind,
           country: row.country as CountryCode,
-          transfer: row.transfer,
+          laws: row.laws,
         },
         names: new Set([row.category]),
         first: row.firstAt,
@@ -304,16 +303,14 @@ export const recipientStatuses: RecipientStatusesFunction = async ({ storage, re
 
 const identityOf = ({
   name,
-  kind,
   country,
-  transfer,
+  laws,
 }: ImplementationRecipient): NonNullable<
   NonNullable<RecipientStatus["declared"]>["recipient"]
 > => ({
   name,
-  kind,
   country,
-  transfer,
+  laws,
 });
 
 // Every name a notice to the recipient may be filed under: one of an event that named a former

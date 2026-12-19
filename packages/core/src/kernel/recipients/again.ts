@@ -1,7 +1,7 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import type { ForgetLedgerEntry, LedgerDisclosure } from "../../adapter/storage/forget-ledger.ts";
+import { recipientLawsText } from "../../adapter/storage/recipient-laws.ts";
 import { recipientKey, type StoredDisclosure } from "../../adapter/storage/recipient-store.ts";
-import { transferText } from "../../adapter/storage/recipient-transfer.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import {
   BOUNDA_AGGREGATE,
@@ -50,7 +50,7 @@ export interface DisclosureHeldFunction {
   ): boolean;
 }
 
-// Whether the store holds the entry's disclosure: under its identity and its whole transfer. Any
+// Whether the store holds the entry's disclosure: under its identity and all its laws say. Any
 // other transfer, one that differs in the regime or the partial adequacy decision alone included,
 // is a disclosure of its own, whenever it was first recorded. Both are compared by their address
 // now, as a store not yet moved past a rename keeps the one they had. One a ledger of the app's own
@@ -62,10 +62,9 @@ export const disclosureHeld: DisclosureHeldFunction = (held, disclosure, address
     (each) =>
       recipientKey(addressOf(each)) === recipientKey(addressOf(disclosure)) &&
       each.recipient === disclosure.recipient &&
-      each.kind === disclosure.kind &&
       each.country === disclosure.country &&
       each.category === disclosure.category &&
-      transferText(each.transfer) === transferText(disclosure.transfer),
+      recipientLawsText(each.laws) === recipientLawsText(disclosure.laws),
   );
 
 /**

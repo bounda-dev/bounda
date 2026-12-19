@@ -1,6 +1,6 @@
 import { v5 as uuidV5 } from "uuid";
+import { recipientLawsText } from "../../adapter/storage/recipient-laws.ts";
 import type { Disclosure } from "../../adapter/storage/recipient-store.ts";
-import { transferText } from "../../adapter/storage/recipient-transfer.ts";
 
 const NAMESPACE = "55684f7b-5682-4a97-837e-a64a7c205ba5";
 
@@ -102,18 +102,16 @@ export interface DisclosureEntryIdFunction {
 
 /**
  * The id of a disclosure's entry in the forget ledger: a UUID v5 of what tells one disclosure from
- * another, the recipient's identity and the transfer among it, so recording it again, from another
- * run or after a restore, adds nothing, and a later transfer to the recipient adds an entry of its
- * own.
+ * another, the recipient's identity and its laws among it, so recording it again, from another run
+ * or after a restore, adds nothing, and a later transfer to the recipient adds an entry of its own.
  */
 export const disclosureEntryId: DisclosureEntryIdFunction = ({
   person,
   port,
   implementation,
   recipient,
-  kind,
   country,
-  transfer,
+  laws,
   category,
 }) =>
   uuidV5(
@@ -123,9 +121,8 @@ export const disclosureEntryId: DisclosureEntryIdFunction = ({
       port,
       implementation,
       recipient,
-      kind,
       country,
-      transferText(transfer),
+      recipientLawsText(laws),
       category,
     ]),
     NAMESPACE,

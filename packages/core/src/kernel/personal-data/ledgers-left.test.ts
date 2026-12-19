@@ -221,9 +221,8 @@ const disclosed = (eventId: string, port: string): ForgetLedgerEntry => ({
     port,
     implementation: "crm",
     recipient: "CRM",
-    kind: "processor",
+    laws: { gdpr: { kind: "processor", transfer: null } },
     country: "DE",
-    transfer: null,
     category: "contact",
   },
 });

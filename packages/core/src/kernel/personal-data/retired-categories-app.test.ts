@@ -37,6 +37,7 @@ const command = (field: string, handler: Handler) => ({
 const registryOf = (deploy: Deploy): Registry =>
   stamped({
     personalData: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         contact: { basis: "consent", retention: "30d", ...said },

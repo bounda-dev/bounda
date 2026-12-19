@@ -1,8 +1,8 @@
+import { recipientLawsText } from "../../adapter/storage/recipient-laws.ts";
 import type {
   ForgottenRecipient,
   ForgottenRecipientStatus,
 } from "../../adapter/storage/recipient-store.ts";
-import { transferText } from "../../adapter/storage/recipient-transfer.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
 
 export interface ForgottenFromArgs {
@@ -21,16 +21,8 @@ const COUNTED: ReadonlySet<PersonRecipient["status"]> = new Set<ForgottenRecipie
   "presumed",
 ]);
 
-const keyOf = ({
-  port,
-  implementation,
-  name,
-  kind,
-  country,
-  transfer,
-  status,
-}: PersonRecipient): string =>
-  JSON.stringify([port, implementation, name, kind, country, transferText(transfer), status]);
+const keyOf = ({ port, implementation, name, country, laws, status }: PersonRecipient): string =>
+  JSON.stringify([port, implementation, name, country, recipientLawsText(laws), status]);
 
 /**
  * What a forgetting took off the person's list of recipients, as counts of one: each category it
@@ -49,9 +41,8 @@ export const forgottenFrom: ForgottenFromFunction = ({ before, after }) => {
       port: recipient.port,
       implementation: recipient.implementation,
       recipient: recipient.name,
-      kind: recipient.kind,
       country: recipient.country,
-      transfer: recipient.transfer,
+      laws: recipient.laws,
       status: recipient.status as ForgottenRecipientStatus,
       category,
       persons: 1,

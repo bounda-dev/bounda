@@ -4,6 +4,7 @@ import {
   partialAdequacyOf,
   regimeOf,
 } from "../../modules/data-location.ts";
+import type { StoreTransfer } from "../../modules/gdpr.ts";
 import {
   type CountryCode,
   type PartialAdequacy,
@@ -11,6 +12,7 @@ import {
   TRANSFER_ARTICLES,
   type TransferSafeguard,
 } from "../../modules/recipient.ts";
+import type { PlacedStore } from "./law.ts";
 
 export interface TransferToFunction {
   <Safeguard extends TransferSafeguard>(
@@ -47,3 +49,17 @@ export interface RecipientTransferOfFunction {
 
 export const recipientTransferOf: RecipientTransferOfFunction = (country, safeguard) =>
   transferTo(regimeOf(country.toLowerCase() as Lowercase<CountryCode>), safeguard);
+
+export interface StoreTransferFunction {
+  (storage: PlacedStore, store: PlacedStore): StoreTransfer | null;
+}
+
+// Nothing tells a transfer where the store or the storage declares no location.
+export const storeTransfer: StoreTransferFunction = (
+  { location: where },
+  { location, safeguard },
+) => {
+  if (location === undefined || where === undefined) return null;
+  const regime = regimeOf(location);
+  return regime === regimeOf(where) ? null : transferTo(regime, safeguard);
+};

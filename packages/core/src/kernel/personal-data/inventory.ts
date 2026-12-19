@@ -1,29 +1,29 @@
 import type { z } from "zod";
 import { type AdapterDefinition, isAdapterDefinition } from "../../adapter/adapter-definition.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
-import { chosenImplementations } from "../../config/ports.ts";
+import { chosenImplementations, describeNames } from "../../config/ports.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config, ResolvedConfig } from "../../config/types.ts";
-import type { DataLocation, LegalRegime } from "../../modules/data-location.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
+import type { DataLocation } from "../../modules/data-location.ts";
+import type {
+  GdprAutomatedDecision,
+  GdprCategory,
+  GdprRecord,
+  GdprStore,
+} from "../../modules/gdpr.ts";
+import type { PrivacyLaw } from "../../modules/law.ts";
 import { capitalize } from "../../modules/naming.ts";
 import type {
   AutomatedDecision,
-  CriminalOffenceData,
-  LegalBasis,
   PersonalDataSource,
-  SpecialCategoryData,
   SpecificPurpose,
 } from "../../modules/personal-data.ts";
-import type {
-  CountryCode,
-  PartialAdequacy,
-  RecipientKind,
-  RecipientTransfer,
-  StoreSafeguard,
-} from "../../modules/recipient.ts";
+import type { CountryCode, GdprRecipient } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { type FieldsRecord, fieldBuilder } from "../../modules/view.ts";
 import { schemaArgs } from "../aggregate/build-aggregates.ts";
+import { decisionUnderLaws, type Law, type PlacedStore, underLaws } from "../laws/law.ts";
 import { buildPortReturns, portsByCategory } from "../ports/returns.ts";
 import { processStateArgs } from "../process/deadlines.ts";
 import { implementationRecipients } from "../recipients/build.ts";
@@ -34,15 +34,10 @@ import {
   type FieldClassification,
   schemaOf,
 } from "./classification.ts";
-import {
-  EXEMPTION_ARTICLES,
-  type ExportedErasureExemption,
-  type ExportedWithheld,
-} from "./export.ts";
+import type { ExportedWithheld } from "./export.ts";
 import { ANSWER_FIELDS, TEXT_FIELDS, WITHHELD_FOR_OTHERS } from "./export-stream.ts";
 import { looksPersonal, looksSpecial } from "./looks-personal.ts";
 import { fieldCategory, personalMarksOf } from "./marks.ts";
-import { storeTransfer } from "./transfers.ts";
 
 /**
  * What holds personal data: an event's payload, a command's, a process's state, or a read
@@ -100,32 +95,9 @@ export interface InventoryHolder {
    */
   readonly location: DataLocation | null;
   /**
-   * The transfer keeping them there is, under another legal regime than `storage`'s; `null` when
-   * they are kept where `storage` is, or in the European Economic Area.
+   * What each law says of keeping them there: the transfer it is, `null` when it is none.
    */
-  readonly transfer: InventoryTransfer | null;
-}
-
-/**
- * What allows, under chapter V of the GDPR, keeping a store under another legal regime than
- * `storage`'s, with the article it rests on: the transfer article 30(1)(e) asks the record to name.
- */
-export interface InventoryTransfer {
-  /**
-   * The safeguard the store declares, or `adequacy` in a country whose adequacy decision covers it
-   * whole.
-   */
-  readonly safeguard: "adequacy" | StoreSafeguard;
-  readonly article: string;
-  /**
-   * The legal regime the store is under, as `regimeOf` names its location.
-   */
-  readonly regime: LegalRegime;
-  /**
-   * The partial adequacy decision the store rests on, whose `condition` you verify of the provider
-   * keeping it; `null` unless the safeguard is the one of `PARTIAL_ADEQUACY` for its regime.
-   */
-  readonly partialAdequacy: PartialAdequacy | null;
+  readonly laws: { readonly gdpr: GdprStore };
 }
 
 export interface InventoryCategory {
@@ -136,18 +108,6 @@ export interface InventoryCategory {
    */
   readonly retired: boolean;
   /**
-   * `null` for the default category, which declares none.
-   */
-  readonly basis: LegalBasis | null;
-  /**
-   * The special categories of data it holds and their condition of article 9(2); `null` for none.
-   */
-  readonly special: SpecialCategoryData | null;
-  /**
-   * The authority of article 10 it processes criminal data under; `null` for none.
-   */
-  readonly criminal: CriminalOffenceData | null;
-  /**
    * None for the default category.
    */
   readonly purposes: readonly string[];
@@ -155,10 +115,6 @@ export interface InventoryCategory {
    * The purposes the GDPR has rules of its own for; none when it declares none.
    */
   readonly processedFor: readonly SpecificPurpose[];
-  /**
-   * The exemptions of article 17(3) that keep it past a forgetting; none when erasure reaches it.
-   */
-  readonly erasureExemptions: readonly ExportedErasureExemption[];
   readonly sources: readonly PersonalDataSource[];
   /**
    * The ports whose calls return data of it, by `<aggregate or read model>.<port>`, as their
@@ -174,10 +130,16 @@ export interface InventoryCategory {
    * How many personal fields are in it.
    */
   readonly fields: number;
+  /**
+   * What each law says of it: under the GDPR its basis, its special and criminal data, and what
+   * keeps it past a forgetting.
+   */
+  readonly laws: { readonly gdpr: GdprCategory };
 }
 
-export interface InventoryAutomatedDecision extends AutomatedDecision<string> {
+export interface InventoryAutomatedDecision extends Omit<AutomatedDecision<string>, "ground"> {
   readonly name: string;
+  readonly laws: { readonly gdpr: GdprAutomatedDecision };
 }
 
 export interface InventoryRecipient {
@@ -196,12 +158,11 @@ export interface InventoryRecipient {
    */
   readonly chosen: boolean;
   readonly name: string;
-  readonly kind: RecipientKind;
   readonly country: CountryCode;
   /**
-   * The transfer when the country is outside the European Economic Area; `null` inside it.
+   * What each law says of it: who it is to the controller, and the transfer sending it data is.
    */
-  readonly transfer: RecipientTransfer | null;
+  readonly laws: { readonly gdpr: GdprRecipient };
   readonly categories: readonly string[];
 }
 
@@ -245,10 +206,9 @@ export interface InventoryRecord {
    */
   readonly location: DataLocation | null;
   /**
-   * The transfer keeping it there is, under another legal regime than `storage`'s; `null` when it
-   * is kept where `storage` is, or in the European Economic Area.
+   * What each law says of keeping it there: the transfer it is, `null` when it is none.
    */
-  readonly transfer: InventoryTransfer | null;
+  readonly laws: { readonly gdpr: GdprStore };
   /**
    * How long an entry is kept, as configuration writes it, when a setting bounds it; `null`
    * otherwise.
@@ -256,8 +216,8 @@ export interface InventoryRecord {
   readonly keptFor: string | null;
   /**
    * Each field a person's export holds back of an entry sealed under someone else too, when the
-   * entry holds it, as the entry's `withheld` names it there (article 15(4)); none for a record
-   * whose entries it never holds back.
+   * entry holds it, as the entry's `withheld` names it there; none for a record whose entries it
+   * never holds back.
    */
   readonly withheld: readonly ExportedWithheld[];
 }
@@ -306,7 +266,13 @@ export interface InventoryFinding {
   readonly holder: string | null;
   readonly field: string | null;
   readonly message: string;
+  /**
+   * The laws whose record it keeps from being complete.
+   */
+  readonly askedBy: readonly PrivacyLaw[];
 }
+
+type Found = Omit<InventoryFinding, "askedBy">;
 
 /**
  * The version of the format a `PersonalDataInventory` is written in, as its `version` says.
@@ -326,6 +292,12 @@ export interface PersonalDataInventory {
    * record's `withheld`, and reports each personal field without a basis on its own.
    */
   readonly version: typeof PERSONAL_DATA_INVENTORY_VERSION;
+  /**
+   * What each law the record is drawn for says of it as a whole, by the law's name: the article
+   * that asks for it, and the one behind each reason an export holds a value back for. What a law
+   * says of a category, a decision, a holder, a recipient or a record is in that one's own `laws`.
+   */
+  readonly laws: { readonly gdpr: GdprRecord };
   readonly categories: readonly InventoryCategory[];
   /**
    * The decisions `bounda.personal-data.ts` says the app makes about a person by automated means
@@ -362,6 +334,10 @@ export interface PersonalDataInventory {
 export interface PersonalDataInventoryArgs {
   readonly registry: Registry;
   readonly config: Config;
+  /**
+   * The one law to draw the record for; every law `bounda.personal-data.ts` declares when left out.
+   */
+  readonly law?: PrivacyLaw | undefined;
 }
 
 export interface PersonalDataInventoryFunction {
@@ -375,7 +351,7 @@ interface Collected {
   readonly holders: InventoryHolder[];
   readonly notPersonal: InventoryNotPersonal[];
   readonly unmarked: InventoryUnmarked[];
-  readonly findings: InventoryFinding[];
+  readonly findings: Found[];
 }
 
 interface MarkedField {
@@ -420,17 +396,17 @@ const review = (
 interface KeptIn {
   readonly database: string;
   readonly location: DataLocation | null;
-  readonly transfer: InventoryTransfer | null;
+  readonly laws: { readonly gdpr: GdprStore };
 }
 
 interface KeptInFunction {
-  (config: ResolvedConfig, definition: AdapterDefinition): KeptIn;
+  (config: ResolvedConfig, laws: readonly Law[], definition: AdapterDefinition): KeptIn;
 }
 
-const keptIn: KeptInFunction = ({ storage }, definition) => ({
+const keptIn: KeptInFunction = ({ storage }, laws, definition) => ({
   database: definition.name,
   location: definition.location ?? null,
-  transfer: storeTransfer(storage, definition),
+  laws: underLaws(laws, (law) => law.store(storage, definition)),
 });
 
 const reviewSchema = (
@@ -476,9 +452,9 @@ const reviewSchema = (
 const sealingOf = (field: FieldsRecord[string]): InventorySealing =>
   field.clear ? "clear" : field.isIndexed || field.isUnique ? "sealed-indexed" : "sealed";
 
-const collect = (registry: Registry, config: ResolvedConfig): Collected => {
+const collect = (registry: Registry, config: ResolvedConfig, laws: readonly Law[]): Collected => {
   const collected: Collected = { holders: [], notPersonal: [], unmarked: [], findings: [] };
-  const storage = keptIn(config, config.storage);
+  const storage = keptIn(config, laws, config.storage);
   for (const [aggregate, entry] of Object.entries(registry.aggregates)) {
     const snapshots = config.forAggregate(aggregate).snapshot !== null;
     for (const [key, module] of Object.entries(entry.events)) {
@@ -536,7 +512,7 @@ const collect = (registry: Registry, config: ResolvedConfig): Collected => {
       stores: ["read-model"],
       ...(config.readModels[name] === undefined
         ? storage
-        : keptIn(config, config.readModels[name])),
+        : keptIn(config, laws, config.readModels[name])),
     });
   }
   return collected;
@@ -544,7 +520,11 @@ const collect = (registry: Registry, config: ResolvedConfig): Collected => {
 
 // Through every implementation that declares a recipient, chosen or not: data may have gone through
 // one no longer chosen, and the configuration may choose another where the app runs.
-const recipientsOf = (registry: Registry, config: ResolvedConfig): InventoryRecipient[] =>
+const recipientsOf = (
+  registry: Registry,
+  config: ResolvedConfig,
+  laws: readonly Law[],
+): InventoryRecipient[] =>
   [
     ...Object.entries(registry.aggregates).map(
       ([name, entry]) => [{ kind: "aggregate", name }, entry] as const,
@@ -562,7 +542,11 @@ const recipientsOf = (registry: Registry, config: ResolvedConfig): InventoryReci
     return Object.entries(recipients).flatMap(([name, { sendsPersonalData }]) => {
       const port = `${owner.name}.${name}`;
       // A record drawn without the app still names no transfer the app would refuse.
-      const received = implementationRecipients({ port, implementations: ports[name] ?? {} });
+      const received = implementationRecipients({
+        port,
+        implementations: ports[name] ?? {},
+        laws,
+      });
       return [...received.values()].flatMap((recipient) =>
         recipient === null
           ? []
@@ -589,9 +573,14 @@ const heldBack = (fields: readonly string[]): ExportedWithheld[] =>
 const recordsOf = (
   registry: Registry,
   config: ResolvedConfig,
+  laws: readonly Law[],
   recipients: readonly InventoryRecipient[],
 ): InventoryRecord[] => {
-  const { database: where, ...placed } = keptIn(config, config.storage);
+  const { database: where, ...placed } = keptIn(config, laws, config.storage);
+  const placedIn = (store: PlacedStore) => ({
+    location: store.location ?? null,
+    laws: underLaws(laws, (law) => law.store(config.storage, store)),
+  });
   const storage = { where, ...placed };
   const {
     keyWrapper,
@@ -631,8 +620,7 @@ const recordsOf = (
           {
             name: "master-key" as const,
             where: "key-wrapper",
-            location: keyWrapper.location ?? null,
-            transfer: storeTransfer(config.storage, keyWrapper),
+            ...placedIn(keyWrapper),
             keptFor: null,
             withheld: [],
           },
@@ -643,8 +631,7 @@ const recordsOf = (
           {
             name: "tenant-keys" as const,
             where: "tenant-keys",
-            location: tenantKeys.location ?? null,
-            transfer: storeTransfer(config.storage, tenantKeys),
+            ...placedIn(tenantKeys),
             keptFor: null,
             withheld: [],
           },
@@ -653,8 +640,7 @@ const recordsOf = (
     ...formersOf(tenantKeys, formerTenantKeys).map((former) => ({
       name: "tenant-keys" as const,
       where: "former-tenant-keys",
-      location: former.location ?? null,
-      transfer: storeTransfer(config.storage, former),
+      ...placedIn(former),
       keptFor: null,
       withheld: [],
     })),
@@ -664,8 +650,7 @@ const recordsOf = (
           {
             name: "forget-ledger" as const,
             where: "forget-ledger",
-            location: ledger.store.location ?? null,
-            transfer: storeTransfer(config.storage, ledger.store),
+            ...placedIn(ledger.store),
             keptFor: msText(ledger.keepForMs),
             withheld: [],
           },
@@ -675,8 +660,7 @@ const recordsOf = (
     ...formersOf(null, formerForgetLedgers).map((former) => ({
       name: "forget-ledger" as const,
       where: "former-forget-ledgers",
-      location: former.location ?? null,
-      transfer: storeTransfer(config.storage, former),
+      ...placedIn(former),
       keptFor: ledger === null ? null : msText(ledger.keepForMs),
       withheld: [],
     })),
@@ -686,16 +670,14 @@ const recordsOf = (
           {
             name: "access-log" as const,
             where: "bounda.audit.ts",
-            location: null,
-            transfer: null,
+            ...placedIn({}),
             keptFor: null,
             withheld: [],
           },
           {
             name: "host-log" as const,
             where: "bounda.audit.ts",
-            location: null,
-            transfer: null,
+            ...placedIn({}),
             keptFor: null,
             withheld: [],
           },
@@ -720,7 +702,7 @@ const unlocated = (
   config: ResolvedConfig,
   holders: readonly InventoryHolder[],
   recipients: readonly InventoryRecipient[],
-): InventoryFinding[] => {
+): Found[] => {
   // Nothing personal, nothing to place: a disclosure alone still names its person in storage.
   if (holders.length === 0 && recipients.length === 0) return [];
   const { storage, readModels } = config;
@@ -788,27 +770,40 @@ const unlocated = (
     }));
 };
 
+const lawsAsked = (declared: readonly Law[], law: PrivacyLaw | undefined): readonly Law[] => {
+  if (law === undefined) return declared;
+  const asked = declared.filter(({ name }) => name === law);
+  if (asked.length === 0) {
+    throw new ConfigurationError(
+      `the app is not under the law "${law}": it is under ${describeNames(declared.map(({ name }) => name))}`,
+    );
+  }
+  return asked;
+};
+
 /**
  * The record of processing activities (article 30) the app's registry and configuration hold: what
  * personal data is kept where, by whom it is received and on what each transfer rests, and what the
  * runtime keeps about persons. Throws `ConfigurationError` where the app would refuse to start: a
  * store kept where it may not be, a recipient whose transfer
- * nothing it declares allows, or a port with no implementation chosen.
+ * nothing it declares allows, or a port with no implementation chosen; and for a `law` it is not
+ * under.
  */
-export const personalDataInventory: PersonalDataInventoryFunction = ({ registry, config }) => {
+export const personalDataInventory: PersonalDataInventoryFunction = ({ registry, config, law }) => {
   const resolved = resolveConfig(config);
   const categories = buildPersonalCategories({
     module: registry.personalData,
     retention: resolved.runtime.personalData.retention,
   });
-  const collected = collect(registry, resolved);
+  const laws = lawsAsked(categories.laws, law);
+  const collected = collect(registry, resolved, laws);
   const counts = new Map<string, number>();
   for (const holder of collected.holders) {
     for (const field of holder.fields) {
       counts.set(field.category, (counts.get(field.category) ?? 0) + 1);
     }
   }
-  const findings = [...collected.findings];
+  const findings: Found[] = [...collected.findings];
   for (const holder of collected.holders) {
     for (const field of holder.fields) {
       const category = categories.of(field.category);
@@ -849,32 +844,27 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
         'runtime.telemetry.errorText is "include": logs and spans carry the text of errors, which may quote personal data no forgetting reaches',
     });
   }
-  const recipients = recipientsOf(registry, resolved);
+  const recipients = recipientsOf(registry, resolved, laws);
   findings.push(...unlocated(resolved, collected.holders, recipients));
   const returning = portsByCategory(buildPortReturns({ registry, categories }));
   return {
     version: PERSONAL_DATA_INVENTORY_VERSION,
+    laws: underLaws(laws, ({ record, withheld }) => ({ article: record, withheld })),
     categories: categories.all.map((category) => ({
       name: category.name,
       retired: category.retired,
-      basis: category.basis,
-      special: category.special,
-      criminal: category.criminal,
       purposes: category.purposes,
       processedFor: category.processedFor,
-      erasureExemptions: category.exemptions.map((exemption) => ({
-        exemption,
-        article: EXEMPTION_ARTICLES[exemption],
-      })),
       sources: category.sources,
       ports: returning.get(category.name) ?? [],
       retention: category.retention === null ? null : formatRetention(category.retention),
       fields: counts.get(category.name) ?? 0,
+      laws: underLaws(laws, (each) => each.category(category)),
     })),
-    automatedDecisions: categories.decisions,
+    automatedDecisions: categories.decisions.map((decision) => decisionUnderLaws(laws, decision)),
     holders: collected.holders,
     recipients,
-    records: recordsOf(registry, resolved, recipients),
+    records: recordsOf(registry, resolved, laws, recipients),
     notPersonal: collected.notPersonal,
     unmarked: collected.unmarked,
     security: {
@@ -882,6 +872,9 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
       tenantKeys: resolved.runtime.personalData.tenantKeys !== null,
       forgetLedger: resolved.runtime.personalData.forgetLedger !== null,
     },
-    findings,
+    findings: findings.flatMap((finding) => {
+      const askedBy = laws.filter((each) => each.findings.includes(finding.kind));
+      return askedBy.length === 0 ? [] : [{ ...finding, askedBy: askedBy.map(({ name }) => name) }];
+    }),
   };
 };

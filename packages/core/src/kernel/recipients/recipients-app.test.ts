@@ -195,6 +195,7 @@ const registryWith = ({
   if (crm !== null) recipients.crm = recipientModule("customer.crm", crm, told, failing);
   return stamped({
     personalData: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         contact: {
@@ -1884,14 +1885,18 @@ describe("recipients of personal data", () => {
         port: "customer.mailer",
         implementation: "mailchimp",
         recipient: "Mailchimp",
-        kind: "processor",
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            } as const,
+          },
+        },
         country: "US",
-        transfer: {
-          safeguard: "standard-contractual-clauses",
-          article: "46(2)(c)",
-          regime: "US",
-          partialAdequacy: null,
-        } as const,
         category: "contact",
       })),
       START.toISOString(),
@@ -2302,11 +2307,10 @@ describe("recipients of personal data", () => {
         port: "customer.crm",
         implementation: "brevo",
         name: "Brevo",
-        kind: "third-party",
+        laws: { gdpr: { kind: "third-party", transfer: null } },
         country: "FR",
-        transfer: null,
         status: "declared",
-        categories: [{ name: "contact", basis: "consent" }],
+        categories: [{ name: "contact", laws: { gdpr: { basis: "consent" } } }],
         firstDisclosedAt: null,
         lastDisclosedAt: null,
         declared: true,
@@ -2315,16 +2319,20 @@ describe("recipients of personal data", () => {
         port: "customer.mailer",
         implementation: "mailchimp",
         name: "Mailchimp",
-        kind: "processor",
-        country: "US",
-        transfer: {
-          safeguard: "standard-contractual-clauses",
-          article: "46(2)(c)",
-          regime: "US",
-          partialAdequacy: null,
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
+          },
         },
+        country: "US",
         status: "disclosed",
-        categories: [{ name: "contact", basis: "consent" }],
+        categories: [{ name: "contact", laws: { gdpr: { basis: "consent" } } }],
         firstDisclosedAt: START.toISOString(),
         lastDisclosedAt: START.toISOString(),
         declared: true,
@@ -2333,11 +2341,10 @@ describe("recipients of personal data", () => {
         port: "customers.audience",
         implementation: "audience",
         name: "Audience",
-        kind: "processor",
+        laws: { gdpr: { kind: "processor", transfer: null } },
         country: "DE",
-        transfer: null,
         status: "declared",
-        categories: [{ name: "contact", basis: "consent" }],
+        categories: [{ name: "contact", laws: { gdpr: { basis: "consent" } } }],
         firstDisclosedAt: null,
         lastDisclosedAt: null,
         declared: true,
@@ -2360,15 +2367,20 @@ describe("recipients of personal data", () => {
         persons: 2,
       })),
     );
-    expect(listed.filter(({ transfer }) => transfer !== null)).toEqual([
+    expect(listed.filter(({ laws }) => laws.gdpr?.transfer !== null)).toEqual([
       expect.objectContaining({
         port: "customer.mailer",
         country: "US",
-        transfer: {
-          safeguard: "standard-contractual-clauses",
-          article: "46(2)(c)",
-          regime: "US",
-          partialAdequacy: null,
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
+          },
         },
         status: "disclosed",
       }),
@@ -2402,22 +2414,26 @@ describe("recipients of personal data", () => {
       port: "customer.crm",
       implementation: "brevo",
       name: "Brevo",
-      kind: "third-party",
       country: "US",
     };
     const transfers = [
       {
         ...identity,
-        transfer: {
-          safeguard: "standard-contractual-clauses",
-          article: "46(2)(c)",
-          regime: "US",
-          partialAdequacy: null,
+        laws: {
+          gdpr: {
+            kind: "third-party",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
+          },
         },
         status: "disclosed",
         categories: [
-          { name: "contact", basis: "consent" },
-          { name: "invoices", basis: "legal-obligation" },
+          { name: "contact", laws: { gdpr: { basis: "consent" } } },
+          { name: "invoices", laws: { gdpr: { basis: "legal-obligation" } } },
         ],
         firstDisclosedAt: START.toISOString(),
         lastDisclosedAt: START.toISOString(),
@@ -2425,16 +2441,21 @@ describe("recipients of personal data", () => {
       },
       {
         ...identity,
-        transfer: {
-          safeguard: "data-privacy-framework",
-          article: "45",
-          regime: "US",
-          partialAdequacy: US_DECISION,
+        laws: {
+          gdpr: {
+            kind: "third-party",
+            transfer: {
+              safeguard: "data-privacy-framework",
+              article: "45",
+              regime: "US",
+              partialAdequacy: US_DECISION,
+            },
+          },
         },
         status: "disclosed",
         categories: [
-          { name: "contact", basis: "consent" },
-          { name: "invoices", basis: "legal-obligation" },
+          { name: "contact", laws: { gdpr: { basis: "consent" } } },
+          { name: "invoices", laws: { gdpr: { basis: "legal-obligation" } } },
         ],
         firstDisclosedAt: later.toISOString(),
         lastDisclosedAt: later.toISOString(),
@@ -2458,8 +2479,8 @@ describe("recipients of personal data", () => {
     expect(told.filter(({ port }) => port === "customer.crm")).toHaveLength(1);
     const counted = (await forgottenIn(second.app)).filter(({ port }) => port === "customer.crm");
     expect(
-      counted.map(({ transfer, status, persons, categories }) => ({
-        safeguard: transfer?.safeguard,
+      counted.map(({ laws, status, persons, categories }) => ({
+        safeguard: laws.gdpr?.transfer?.safeguard,
         status,
         persons,
         categories,
@@ -2470,7 +2491,7 @@ describe("recipients of personal data", () => {
         status: "disclosed",
         // The invoices the legal obligation keeps are still listed with it.
         persons: 0,
-        categories: [{ name: "contact", basis: "consent", persons: 1 }],
+        categories: [{ name: "contact", laws: { gdpr: { basis: "consent" } }, persons: 1 }],
       })),
     );
   });
@@ -2490,14 +2511,18 @@ describe("recipients of personal data", () => {
     port: "customer.mailer",
     implementation: "mailchimp",
     name: "Mailchimp",
-    kind: "processor",
-    country: "US",
-    transfer: {
-      safeguard: "standard-contractual-clauses",
-      article: "46(2)(c)",
-      regime: "US",
-      partialAdequacy: null,
+    laws: {
+      gdpr: {
+        kind: "processor",
+        transfer: {
+          safeguard: "standard-contractual-clauses",
+          article: "46(2)(c)",
+          regime: "US",
+          partialAdequacy: null,
+        },
+      },
     },
+    country: "US",
     declared: true,
   } as const;
 
@@ -2505,9 +2530,8 @@ describe("recipients of personal data", () => {
     port: "customer.crm",
     implementation: "brevo",
     name: "Brevo",
-    kind: "third-party",
+    laws: { gdpr: { kind: "third-party", transfer: null } },
     country: "FR",
-    transfer: null,
     declared: true,
   } as const;
 
@@ -2518,7 +2542,7 @@ describe("recipients of personal data", () => {
     await register("c-2");
     await app.forget("c-1", { categories: ["contact"] });
     await app.runUntilIdle();
-    const contact = { name: "contact", basis: "consent", persons: 1 };
+    const contact = { name: "contact", laws: { gdpr: { basis: "consent" } }, persons: 1 };
     // The CRM still holds the invoices, which a legal obligation keeps past the whole forgetting.
     const partly = [
       { ...CRM, status: "disclosed", persons: 0, categories: [contact] },
@@ -2554,7 +2578,7 @@ describe("recipients of personal data", () => {
         ...MAILER,
         status: "disclosed",
         persons: 1,
-        categories: [{ name: "contact", basis: "consent", persons: 1 }],
+        categories: [{ name: "contact", laws: { gdpr: { basis: "consent" } }, persons: 1 }],
       },
     ]);
   });
@@ -2572,7 +2596,7 @@ describe("recipients of personal data", () => {
     const after = await start({ told, adapter });
     await after.app.forget("c-1");
     await after.app.runUntilIdle();
-    const contact = [{ name: "contact", basis: "consent", persons: 1 }];
+    const contact = [{ name: "contact", laws: { gdpr: { basis: "consent" } }, persons: 1 }];
     expect(await forgottenIn(after.app)).toEqual([
       { ...CRM, status: "presumed", persons: 1, categories: contact },
       { ...MAILER, status: "presumed", persons: 1, categories: contact },
@@ -2698,14 +2722,18 @@ describe("recipients and the forget ledger", () => {
             port: "customer.mailer",
             implementation: "mailchimp",
             recipient: "Mailchimp",
-            kind: "processor",
-            country: "US",
-            transfer: {
-              safeguard: "standard-contractual-clauses",
-              article: "46(2)(c)",
-              regime: "US",
-              partialAdequacy: null,
+            laws: {
+              gdpr: {
+                kind: "processor",
+                transfer: {
+                  safeguard: "standard-contractual-clauses",
+                  article: "46(2)(c)",
+                  regime: "US",
+                  partialAdequacy: null,
+                },
+              },
             },
+            country: "US",
             category: "contact",
           },
         }),
@@ -2729,14 +2757,18 @@ describe("recipients and the forget ledger", () => {
         port: "customer.mailer",
         implementation: "mailchimp",
         recipient: "Mailchimp",
-        kind: "processor",
-        country: "US",
-        transfer: {
-          safeguard: "standard-contractual-clauses",
-          article: "46(2)(c)",
-          regime: "US",
-          partialAdequacy: null,
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
+          },
         },
+        country: "US",
         category: "contact",
       },
     };
@@ -2818,7 +2850,7 @@ describe("recipients and the forget ledger", () => {
       entries
         .map(({ forgottenAt, disclosure }) => [
           forgottenAt,
-          disclosure?.transfer?.safeguard,
+          disclosure?.laws.gdpr?.transfer?.safeguard,
           disclosure?.category,
         ])
         .sort(),
@@ -2845,9 +2877,9 @@ describe("recipients and the forget ledger", () => {
     expect(
       (await third.recipientsOf("c-1"))
         .filter(({ port }) => port === "customer.crm")
-        .map(({ status, transfer, firstDisclosedAt }) => [
+        .map(({ status, laws, firstDisclosedAt }) => [
           status,
-          transfer?.safeguard,
+          laws.gdpr?.transfer?.safeguard,
           firstDisclosedAt,
         ]),
     ).toEqual([
@@ -2872,16 +2904,15 @@ describe("recipients and the forget ledger", () => {
           port: "customer.mailer",
           implementation: "mailchimp",
           recipient: "Mailchimp",
-          kind: "processor",
+          laws: { gdpr: { kind: "processor", transfer: { ...adequacy, partialAdequacy: scoped } } },
           country: "US",
-          transfer: { ...adequacy, partialAdequacy: scoped },
           category: "contact",
         },
       },
     ]);
     const app = await startWithLedger(memory(), ledgerAdapter, []);
     expect(
-      (await app.recipientsOf("c-9")).map(({ status, transfer }) => [status, transfer]),
+      (await app.recipientsOf("c-9")).map(({ status, laws }) => [status, laws.gdpr?.transfer]),
     ).toMatchObject([["disclosed", { ...adequacy, partialAdequacy: US_DECISION }]]);
   });
 
@@ -3352,7 +3383,8 @@ describe("recipient declarations", () => {
         ports: { customer: { mailer: "mailchimp" } } as never,
       });
       const statuses = (await app.status()).recipients as readonly RecipientStatus[];
-      return statuses.find(({ port }) => port === "customer.mailer")?.declared?.recipient?.transfer;
+      return statuses.find(({ port }) => port === "customer.mailer")?.declared?.recipient?.laws.gdpr
+        .transfer;
     };
     expect(await transferOf({ ...unsafe, country: "CH" })).toEqual({
       safeguard: "adequacy",
@@ -3948,14 +3980,18 @@ describe("what the runtime reads of a person's stream in the transactions that t
       port: "customer.mailer",
       implementation: "mailchimp",
       recipient: "Mailchimp",
-      kind: "processor",
-      country: "US",
-      transfer: {
-        safeguard: "standard-contractual-clauses",
-        article: "46(2)(c)",
-        regime: "US",
-        partialAdequacy: null,
+      laws: {
+        gdpr: {
+          kind: "processor",
+          transfer: {
+            safeguard: "standard-contractual-clauses",
+            article: "46(2)(c)",
+            regime: "US",
+            partialAdequacy: null,
+          },
+        },
       },
+      country: "US",
       category: "contact",
     },
   };

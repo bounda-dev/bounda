@@ -124,6 +124,7 @@ const registry = stamped({
     },
   },
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       invoices: {

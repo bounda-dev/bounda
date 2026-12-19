@@ -48,6 +48,7 @@ const registryWith = (accesses: PersonalDataAccess[] = []) => {
   });
   const registry = stamped({
     personalData: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         contact: {
@@ -192,18 +193,22 @@ const start = async (
 
 const row = (overrides: object) => ({
   port: "customer.mailer",
-  kind: "processor",
-  categories: [{ name: "contact", basis: "consent" }],
+  categories: [{ name: "contact", laws: { gdpr: { basis: "consent" } } }],
   declared: true,
   ...overrides,
 });
 
-const BREVO = { implementation: "brevo", name: "Brevo", country: "FR", transfer: null };
+const BREVO = {
+  implementation: "brevo",
+  name: "Brevo",
+  country: "FR",
+  laws: { gdpr: { kind: "processor", transfer: null } },
+};
 const MAILCHIMP = {
   implementation: "mailchimp",
   name: "Mailchimp",
   country: "US",
-  transfer: SCC,
+  laws: { gdpr: { kind: "processor", transfer: SCC } },
 };
 const at = (day: number): string => new Date(START.getTime() + day * DAY).toISOString();
 const NEVER = { firstDisclosedAt: null, lastDisclosedAt: null };
@@ -261,7 +266,6 @@ describe("the recipient of the implementation chosen", () => {
       expect(started.inventory.recipients.filter(({ chosen }) => chosen)).toEqual([
         {
           port: "customer.mailer",
-          kind: "processor",
           chosen: true,
           categories: ["contact"],
           ...recipient,

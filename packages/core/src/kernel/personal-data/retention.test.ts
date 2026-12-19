@@ -590,6 +590,7 @@ describe("createRetentionSweep", () => {
     const live = await memory().createStorage();
     let change: (() => Promise<void>) | undefined;
     const profile = {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         profile: {
@@ -643,6 +644,7 @@ describe("createRetentionSweep", () => {
   it("waits for activity it has not recorded of a key in force, never of one a forgetting kept", async () => {
     const live = await memory().createStorage();
     const legal = {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         invoices: {
@@ -706,6 +708,7 @@ describe("createRetentionSweep", () => {
       {
         retentionMs: null,
         module: {
+          laws: ["gdpr"],
           automatedDecisions: {},
           categories: {
             profile: {
@@ -733,6 +736,7 @@ describe("createRetentionSweep", () => {
     const { storage, sweep, advance, clock, entries } = await setUp(undefined, {
       retentionMs: null,
       module: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           invoices: {
@@ -760,7 +764,7 @@ describe("createRetentionSweep", () => {
     const live = await memory().createStorage();
     const { sweep, clock, forgettings, entries } = await setUp(live, {
       retentionMs: null,
-      module: { automatedDecisions: {}, categories: {} },
+      module: { laws: ["gdpr"], automatedDecisions: {}, categories: {} },
       recorded: ["legacy"],
     });
     for (const [category, name] of [
@@ -800,7 +804,7 @@ describe("createRetentionSweep", () => {
           },
         },
       },
-      { retentionMs: null, module: { automatedDecisions: {}, categories: {} } },
+      { retentionMs: null, module: { laws: ["gdpr"], automatedDecisions: {}, categories: {} } },
     );
     await live.personalKeys.add("c-1", "orders", testPersonalKey("1"));
     await live.personalKeys.retain("c-1", testPersonalKey("1").fingerprint, {
@@ -839,7 +843,7 @@ describe("createRetentionSweep", () => {
           },
         },
       },
-      { retentionMs: null, module: { automatedDecisions: {}, categories: {} } },
+      { retentionMs: null, module: { laws: ["gdpr"], automatedDecisions: {}, categories: {} } },
     );
     await live.personalKeys.add("c-1", "orders", testPersonalKey("1"));
     await live.personalKeys.retain("c-1", testPersonalKey("1").fingerprint, {
@@ -859,7 +863,7 @@ describe("createRetentionSweep", () => {
         ...live,
         transact: () => Promise.reject(new Error("store down")),
       },
-      { retentionMs: null, module: { automatedDecisions: {}, categories: {} } },
+      { retentionMs: null, module: { laws: ["gdpr"], automatedDecisions: {}, categories: {} } },
     );
     await live.personalKeys.add("c-1", "orders", testPersonalKey("1"));
     await live.personalKeys.retain("c-1", testPersonalKey("1").fingerprint, {
@@ -1291,6 +1295,7 @@ describe("createRetentionSweep", () => {
       {
         retentionMs: null,
         module: {
+          laws: ["gdpr"],
           automatedDecisions: {},
           categories: {
             profile: {
@@ -1341,6 +1346,7 @@ describe("createRetentionSweep", () => {
       await setUp(undefined, {
         retentionMs: null,
         module: {
+          laws: ["gdpr"],
           automatedDecisions: {},
           categories: {
             profile: {
@@ -1385,6 +1391,7 @@ describe("createRetentionSweep", () => {
     const { storage, sweep, record, touch, clock } = await setUp(undefined, {
       retentionMs: null,
       module: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           profile: {
@@ -1414,6 +1421,7 @@ describe("createRetentionSweep", () => {
       await setUp(undefined, {
         retentionMs: null,
         module: {
+          laws: ["gdpr"],
           automatedDecisions: {},
           categories: {
             invoices: {
@@ -1472,6 +1480,7 @@ describe("createRetentionSweep", () => {
   it("destroys at once what a forgetting kept once no erasure exemption keeps its category", async () => {
     const live = await memory().createStorage();
     const legal = {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         invoices: {
@@ -1514,6 +1523,7 @@ describe("createRetentionSweep", () => {
     const changed = await setUp(live, {
       retentionMs: null,
       module: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           invoices: {
@@ -1547,6 +1557,7 @@ describe("createRetentionSweep", () => {
       failingForgets(live, () => failing),
       {
         module: {
+          laws: ["gdpr"],
           automatedDecisions: {},
           categories: {
             profile: {
@@ -1597,6 +1608,7 @@ describe("retains", () => {
     expect(
       retains(
         categoriesOf(null, {
+          laws: ["gdpr"],
           automatedDecisions: {},
           categories: {
             profile: {
@@ -1712,6 +1724,7 @@ describe("the retention and the forget ledger", () => {
     const { record, touch, advance, clock, storage } = await setUp(undefined, {
       retentionMs: null,
       module: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           profile: {
@@ -1731,6 +1744,7 @@ describe("the retention and the forget ledger", () => {
     });
     const due = retentionDueOf({
       categories: categoriesOf(null, {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           profile: {
@@ -1909,6 +1923,7 @@ describe("the retention and the forget ledger", () => {
     } = await setUp(undefined, {
       retentionMs: null,
       module: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           invoices: {
@@ -2133,6 +2148,7 @@ describe("the retention across instances", () => {
     const set = await setUp(undefined, {
       retentionMs: null,
       module: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           profile: {
@@ -2229,6 +2245,7 @@ describe("the retention across instances", () => {
 
   it("says, for each retention, how many are past it and when the next one comes due", async () => {
     const module: PersonalDataModule = {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         profile: {

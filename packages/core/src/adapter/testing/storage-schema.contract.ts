@@ -938,7 +938,6 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         id: `${type}-${aggregateId}`,
         metadata: { ...testMetadata, system: true },
       });
-      const transfer = null;
       await opened(target.adapter, async (storage) => {
         for (const event of [
           runtime("c-1", "ProcessingRestricted", {
@@ -1008,9 +1007,8 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           port: "crm",
           implementation: "acme",
           recipient: "Acme",
-          kind: "processor",
+          laws: { gdpr: { kind: "processor", transfer: null } } as const,
           country: "ES",
-          transfer,
         };
         await storage.recipients.disclose(
           [{ person: "c-1", ...recipient, category: "disclosed" }],
@@ -1109,9 +1107,8 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
               port: "crm",
               implementation: "acme",
               recipient: "Acme",
-              kind: "processor",
+              laws: { gdpr: { kind: "processor", transfer: null } },
               country: "ES",
-              transfer: null,
               category: "disclosed",
             },
           },
@@ -1249,9 +1246,8 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           port: "customer.mailer",
           implementation: "mailchimp",
           recipient: "Mailchimp",
-          kind: "processor",
+          laws: { gdpr: { kind: "processor", transfer: null } } as const,
           country: "FR",
-          transfer: null,
           category: "contact",
         };
         await opened(target.adapter, async (storage) => {
@@ -1303,45 +1299,61 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       });
     });
 
-    it("reads a disclosure and a count kept on adequacy when a declaration still wrote it, with the scope of a partial decision beside it", async () => {
+    it("reads a disclosure and a count kept with a field of a partial decision it does not know beside those it does", async () => {
       const target = await create();
       const adequacy = { safeguard: "adequacy", article: "45", regime: "US" };
       const decision = { decision: "d", celex: "c", covers: "o", condition: "n" };
-      const before = JSON.stringify({ ...adequacy, partialAdequacy: { scope: "s", ...decision } });
-      const transfer = { ...adequacy, partialAdequacy: decision };
+      const under = (partialAdequacy: object) => ({
+        gdpr: { kind: "processor", transfer: { ...adequacy, partialAdequacy } },
+      });
+      const before = JSON.stringify(under({ scope: "s", ...decision }));
+      const laws = under(decision);
       await opened(target.adapter, async (storage) => {
         await target.execute(
-          `INSERT INTO ${recipientTableOf(target, "disclosures")} ("person", "port", "implementation", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer") VALUES ('c-1', 'customer.mailer', 'mailchimp', 'Mailchimp', 'processor', 'US', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z', '${before}')`,
+          `INSERT INTO ${recipientTableOf(target, "disclosures")} ("person", "port", "implementation", "recipient", "country", "category", "first_at", "last_at", "laws") VALUES ('c-1', 'customer.mailer', 'mailchimp', 'Mailchimp', 'US', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z', '${before}')`,
         );
         await target.execute(
-          `INSERT INTO ${recipientTableOf(target, "forgottenRecipients")} ("port", "implementation", "recipient", "kind", "country", "status", "category", "persons", "transfer") VALUES ('customer.mailer', 'mailchimp', 'Mailchimp', 'processor', 'US', 'disclosed', '', 1, '${before}')`,
+          `INSERT INTO ${recipientTableOf(target, "forgottenRecipients")} ("port", "implementation", "recipient", "country", "status", "category", "persons", "laws") VALUES ('customer.mailer', 'mailchimp', 'Mailchimp', 'US', 'disclosed', '', 1, '${before}')`,
         );
-        expect(await storage.recipients.disclosures("c-1")).toMatchObject([{ transfer }]);
-        expect(await storage.recipients.forgottenCounts()).toMatchObject([{ transfer }]);
+        expect(await storage.recipients.disclosures("c-1")).toEqual([
+          expect.objectContaining({ laws }),
+        ]);
+        expect(await storage.recipients.forgottenCounts()).toEqual([
+          expect.objectContaining({ laws }),
+        ]);
       });
     });
 
-    it("fails the read of a disclosure or count whose transfer it cannot read, never reading it as none", async () => {
+    it("fails the read of a disclosure or count whose laws it cannot read, never reading one as a law that said nothing", async () => {
       const target = await create();
       const disclosures = recipientTableOf(target, "disclosures");
       const forgotten = recipientTableOf(target, "forgottenRecipients");
       await opened(target.adapter, async (storage) => {
-        for (const transfer of ["not json", "null", '{"safeguard":"adequacy"}']) {
+        for (const laws of [
+          "not json",
+          "null",
+          "[]",
+          '{"gdpr":null}',
+          '{"gdpr":{"kind":"processor"}}',
+          '{"gdpr":{"kind":"processor","transfer":{"safeguard":"adequacy"}}}',
+          '{"gdpr":{"kind":"anyone","transfer":null}}',
+          '{"elsewhere":{"kind":"processor","transfer":null}}',
+        ]) {
           await target.execute(
-            `INSERT INTO ${disclosures} ("person", "port", "implementation", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer") VALUES ('c-1', 'customer.mailer', 'mailchimp', 'Mailchimp', 'processor', 'US', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z', '${transfer}')`,
+            `INSERT INTO ${disclosures} ("person", "port", "implementation", "recipient", "country", "category", "first_at", "last_at", "laws") VALUES ('c-1', 'customer.mailer', 'mailchimp', 'Mailchimp', 'US', 'contact', '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z', '${laws}')`,
           );
-          await expect(storage.recipients.disclosures("c-1"), transfer).rejects.toThrow(
-            "The recipient store holds a transfer to Mailchimp of customer.mailer it cannot read",
+          await expect(storage.recipients.disclosures("c-1"), laws).rejects.toThrow(
+            "The recipient store holds laws of Mailchimp of customer.mailer it cannot read",
           );
-          await expect(storage.recipients.disclosuresOfMany(["c-1"]), transfer).rejects.toThrow(
+          await expect(storage.recipients.disclosuresOfMany(["c-1"]), laws).rejects.toThrow(
             "it cannot read",
           );
           await target.execute(`DELETE FROM ${disclosures}`);
           await target.execute(
-            `INSERT INTO ${forgotten} ("port", "implementation", "recipient", "kind", "country", "status", "category", "persons", "transfer") VALUES ('customer.mailer', 'mailchimp', 'Mailchimp', 'processor', 'US', 'disclosed', '', 1, '${transfer}')`,
+            `INSERT INTO ${forgotten} ("port", "implementation", "recipient", "country", "status", "category", "persons", "laws") VALUES ('customer.mailer', 'mailchimp', 'Mailchimp', 'US', 'disclosed', '', 1, '${laws}')`,
           );
-          await expect(storage.recipients.forgottenCounts(), transfer).rejects.toThrow(
-            "The recipient store holds a transfer to Mailchimp of customer.mailer it cannot read",
+          await expect(storage.recipients.forgottenCounts(), laws).rejects.toThrow(
+            "The recipient store holds laws of Mailchimp of customer.mailer it cannot read",
           );
           await target.execute(`DELETE FROM ${forgotten}`);
         }
@@ -1823,7 +1835,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       }
     });
 
-    it("leaves every disclosure as it was kept across the thirteenth version, and refuses one written before disclosures kept their transfer, which nothing derives any more", async () => {
+    it("leaves every disclosure as it was kept across the thirteenth version, and refuses one written before disclosures kept the laws, which nothing derives any more", async () => {
       const target = await create();
       const table = quoteIdentifier(
         storageTableNameFor({ prefix: target.prefix, table: "forgetLedger" }),
@@ -1838,7 +1850,6 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         port: "customer.mailer",
         implementation: "mailchimp",
         recipient: "Mailchimp",
-        kind: "processor",
       };
       const scc = {
         safeguard: "standard-contractual-clauses",
@@ -1848,17 +1859,19 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       } as const;
       const legacy = JSON.stringify({
         ...identity,
+        kind: "processor",
         country: "US",
-        safeguard: scc.safeguard,
+        transfer: scc,
         category: "contact",
       });
       // Kept with another regime than the lists give now: it stays as it was kept.
       const kept = {
         ...identity,
         country: "US",
-        transfer: { ...scc, regime: "EEA" },
+        laws: { gdpr: { kind: "processor", transfer: { ...scc, regime: "EEA" } } },
         category: "a",
       };
+      const within = { gdpr: { kind: "processor", transfer: null } };
       const insert = (rows: readonly (readonly [string, string, string | null])[]) =>
         target.execute(
           `INSERT INTO ${table} ("tenant", "event_id", "person", "forgotten_at", "disclosure") VALUES ${rows
@@ -1870,7 +1883,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         );
       const text = JSON.stringify(kept);
       await insert([
-        ["t-1", "e-1", JSON.stringify({ ...kept, transfer: null, country: "FR" })],
+        ["t-1", "e-1", JSON.stringify({ ...kept, laws: within, country: "FR" })],
         ["t-1", "e-2", text],
         ["t-1", "e-3", null],
         ["t-2", "e-1", legacy],
@@ -1890,7 +1903,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           reason: "requested",
         });
         expect(await ledger.read({ limit: 10 })).toEqual([
-          { ...entry("e-1"), disclosure: { ...kept, country: "FR", transfer: null } },
+          { ...entry("e-1"), disclosure: { ...kept, country: "FR", laws: within } },
           { ...entry("e-2"), disclosure: kept },
           entry("e-3"),
         ]);
@@ -1942,14 +1955,22 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         category: "contact",
       };
       const { transfer: _, ...older } = before;
+      const current = {
+        port: before.port,
+        implementation: "mailchimp",
+        recipient: before.recipient,
+        country: before.country,
+        laws: { gdpr: { kind: before.kind, transfer: before.transfer } },
+        category: before.category,
+      };
       const rows: readonly (readonly [string, string, string | null])[] = [
         ["t-1", "e-1", JSON.stringify(before)],
-        ["t-1", "e-2", JSON.stringify({ ...before, implementation: "mailchimp" })],
+        ["t-1", "e-2", JSON.stringify(current)],
         ["t-1", "e-3", JSON.stringify(older)],
         ["t-1", "e-4", null],
         ["t-2", "e-1", JSON.stringify(before)],
         ["t-3", "e-1", "not json"],
-        ["t-4", "e-1", JSON.stringify({ ...before, implementation: 1 })],
+        ["t-4", "e-1", JSON.stringify({ ...current, implementation: 1 })],
       ];
       await target.execute(
         `INSERT INTO ${table} ("tenant", "event_id", "person", "forgotten_at", "disclosure") VALUES ${rows

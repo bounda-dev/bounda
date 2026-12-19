@@ -39,6 +39,7 @@ const told = async () => undefined;
 const registryOf = ({ marketing, mailer = false }: Deploy): Registry =>
   stamped({
     personalData: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         contact: { basis: "consent", retention: "30d", ...said },
@@ -507,9 +508,8 @@ describe.each(adapters)("a category no key was added in, on %s", (_name, adapter
       port: "mailer",
       implementation: "mailchimp",
       recipient: "Mailchimp",
-      kind: "processor" as const,
+      laws: { gdpr: { kind: "processor" as const, transfer: null } },
       country: "DE",
-      transfer: null,
       category: "marketing",
     };
     const storage = await adapter.createStorage();

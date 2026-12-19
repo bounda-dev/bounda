@@ -1,30 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ForgottenRecipient } from "../../adapter/storage/recipient-store.ts";
-import type { PersonRecipient } from "../../modules/recipient.ts";
+import type { GdprRecipient, PersonRecipient } from "../../modules/recipient.ts";
 import { forgottenFrom } from "./forgotten.ts";
-
-const listed = (recipient: Partial<PersonRecipient> = {}): PersonRecipient => ({
-  port: "customer.mailer",
-  implementation: "mailchimp",
-  name: "Mailchimp",
-  kind: "processor",
-  country: "US",
-  transfer: {
-    safeguard: "standard-contractual-clauses",
-    article: "46(2)(c)",
-    regime: "US",
-    partialAdequacy: null,
-  },
-  status: "disclosed",
-  categories: [
-    { name: "contact", basis: "consent" },
-    { name: "invoices", basis: "legal-obligation" },
-  ],
-  firstDisclosedAt: "2026-01-02T00:00:00.000Z",
-  lastDisclosedAt: "2026-01-05T00:00:00.000Z",
-  declared: true,
-  ...recipient,
-});
 
 const SCC_TRANSFER = {
   safeguard: "standard-contractual-clauses",
@@ -33,6 +10,27 @@ const SCC_TRANSFER = {
   partialAdequacy: null,
 } as const;
 
+const listed = ({
+  kind = "processor",
+  transfer = SCC_TRANSFER,
+  ...recipient
+}: Partial<PersonRecipient & GdprRecipient> = {}): PersonRecipient => ({
+  port: "customer.mailer",
+  implementation: "mailchimp",
+  name: "Mailchimp",
+  laws: { gdpr: { kind, transfer } },
+  country: "US",
+  status: "disclosed",
+  categories: [
+    { name: "contact", laws: { gdpr: { basis: "consent" } } },
+    { name: "invoices", laws: { gdpr: { basis: "legal-obligation" } } },
+  ],
+  firstDisclosedAt: "2026-01-02T00:00:00.000Z",
+  lastDisclosedAt: "2026-01-05T00:00:00.000Z",
+  declared: true,
+  ...recipient,
+});
+
 const BCR_TRANSFER = {
   safeguard: "binding-corporate-rules",
   article: "47",
@@ -40,13 +38,16 @@ const BCR_TRANSFER = {
   partialAdequacy: null,
 } as const;
 
-const counted = (overrides: Partial<ForgottenRecipient> = {}): ForgottenRecipient => ({
+const counted = ({
+  kind = "processor",
+  transfer = SCC_TRANSFER,
+  ...overrides
+}: Partial<ForgottenRecipient & GdprRecipient> = {}): ForgottenRecipient => ({
   port: "customer.mailer",
   implementation: "mailchimp",
   recipient: "Mailchimp",
-  kind: "processor",
+  laws: { gdpr: { kind, transfer } },
   country: "US",
-  transfer: SCC_TRANSFER,
   status: "disclosed",
   category: null,
   persons: 1,
@@ -66,7 +67,7 @@ describe("forgottenFrom", () => {
         // Its times are the person's: what is left of them tells nothing here.
         after: [
           listed({
-            categories: [{ name: "contact", basis: "consent" }],
+            categories: [{ name: "contact", laws: { gdpr: { basis: "consent" } } }],
             firstDisclosedAt: "2026-01-03T00:00:00.000Z",
           }),
         ],
@@ -88,7 +89,7 @@ describe("forgottenFrom", () => {
         before: [
           listed({
             status: "presumed",
-            categories: [{ name: "contact", basis: "consent" }],
+            categories: [{ name: "contact", laws: { gdpr: { basis: "consent" } } }],
             firstDisclosedAt: null,
             lastDisclosedAt: null,
           }),
@@ -158,7 +159,7 @@ describe("forgottenFrom", () => {
           listed({
             country: "FR",
             transfer: null,
-            categories: [{ name: "contact", basis: "consent" }],
+            categories: [{ name: "contact", laws: { gdpr: { basis: "consent" } } }],
           }),
         ],
         after: [],

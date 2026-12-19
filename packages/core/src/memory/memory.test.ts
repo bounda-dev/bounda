@@ -824,9 +824,8 @@ describe("memory adapter", () => {
         port: "customer.mailer",
         implementation: "mailchimp",
         recipient: "Mailchimp",
-        kind: "processor",
+        laws: { gdpr: { kind: "processor", transfer: null } } as const,
         country: "US",
-        transfer: null,
         category: "contact",
       };
       await storage.recipients.disclose(
@@ -853,7 +852,7 @@ describe("memory adapter", () => {
         ["c-1", "c-2"].map((person) => ({
           person,
           ...disclosure,
-          transfer: "",
+          laws: JSON.stringify(disclosure.laws),
           first_at: "2026-03-01T00:00:00.000Z",
           last_at: "2026-03-01T00:00:00.000Z",
         })),

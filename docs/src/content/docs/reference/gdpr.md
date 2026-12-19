@@ -12,6 +12,12 @@ their data is the answer it gives them. This page goes through the regulation ar
 and says, for each, what Bounda does and what it leaves to the app and to the controller. It
 describes the software; it is not legal advice.
 
+An app says it is under the GDPR with `laws = ["gdpr"]` in
+[`bounda.personal-data.ts`](/guides/personal-data/#the-laws-the-app-is-under), and is under it
+without that file. What the regulation says of what the exports, the record of processing and
+`recipientsOf` tell, a basis, a right, an exemption, a transfer, each with its article, is there
+under `laws.gdpr`.
+
 Everything below rests on one rule, the limit to keep in mind for every article: Bounda knows the
 personal data it is told about. A field of an event, a command, a process state or a read model is
 personal data to Bounda once it is [marked](/guides/personal-data/#marking-a-field), and every field
@@ -182,12 +188,12 @@ answers every item of article 15(1) from what the app declares, nothing written 
 | Article 15 | In the export |
 | --- | --- |
 | confirmation that data is processed, and the data | every record that names the person, with the category of each field, and `held` per category |
-| (a) the purposes | each category's `purposes`, with its `basis` and, for special or criminal data, its `special` condition or `criminal` authority |
+| (a) the purposes | each category's `purposes`, with its `laws.gdpr.basis` and, for special or criminal data, its `special` condition or `criminal` authority beside it |
 | (b) the categories of data | `categories`, with the special categories of data each holds, and whether the app retired it |
-| (c) the recipients, and 15(2) the safeguards of a transfer | `recipients`, as `recipientsOf` lists them, a recipient once under each transfer the data went through, each `transfer` with its safeguard, article and legal regime, and `transfers`, the stores kept out of `storage`'s jurisdiction with their regime and safeguard |
+| (c) the recipients, and 15(2) the safeguards of a transfer | `recipients`, as `recipientsOf` lists them, a recipient once under each transfer the data went through, each `laws.gdpr.transfer` with its safeguard, article and legal regime, and `stores`, those kept out of `storage`'s jurisdiction, each with the transfer it is |
 | (d) how long it is kept | each category's `retention`, `keptUntil` and `restrictedUntil` |
-| (e) rectification, erasure, restriction and objection | `rights` |
-| (f) the complaint to a supervisory authority | `rights`, `complaint` |
+| (e) rectification, erasure, restriction and objection | `laws.gdpr.rights` |
+| (f) the complaint to a supervisory authority | `laws.gdpr.rights`, `complaint` |
 | (g) the source of data not collected from the person | each category's `sources` |
 | (h) automated decisions, profiling included | `automatedDecisions`, with their `measures` on special categories of data |
 
@@ -218,8 +224,8 @@ dispatched loaded, those whose rows a projection read and those a port's answer 
 named; a remembered rejection under the person
 the command touches and everyone whose data the state it was decided on held. A value sealed under
 the person alone comes out; one sealed under someone else too reads `null`, and its record names
-it in `withheld`, with `reason: "rights-of-others"` and `article: "15(4)"`, so the controller sees
-what was held back and why. See [someone else's data](/guides/personal-data/#someone-elses-data).
+it in `withheld`, with `reason: "rights-of-others"`, whose article the export's `laws.gdpr.withheld`
+gives, so the controller sees what was held back and why. See [someone else's data](/guides/personal-data/#someone-elses-data).
 
 Weighing the other person's rights against the person's is the controller's, and recital 63 asks
 that it never end in refusing the person everything: `includeWithheld` opens the held-back values,
@@ -745,9 +751,8 @@ other country its own, the Durable Object jurisdictions `"us"`, `"fedramp"` and 
 the United States, and `"global"`, where Workers KV keeps what it holds, none; a location Bounda
 does not know is refused rather than guessed. The record of processing states each one's location and, of each
 transfer, the regime it goes to, its safeguard and its article, 30(1)(e), and lists every store of personal data, and the key wrapper, that declares no
-location as a finding; each person's export lists the transfers in `transfers`, each with its
-location, regime and any partial decision, 15(2), and so does the header of a tenant's export,
-28(3)(g).
+location as a finding; each person's export lists those stores in `stores`, each with its location
+and the transfer it is, 15(2), and so does the header of a tenant's export, 28(3)(g).
 `create-bounda` writes `"eu"` in every project. See [Data
 location](/reference/configuration/#data-location) and [partial adequacy
 decisions](/reference/configuration/#partial-adequacy-decisions).

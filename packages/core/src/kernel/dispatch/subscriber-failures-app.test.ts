@@ -169,6 +169,7 @@ const categorized = {
     },
   },
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       marketing: {

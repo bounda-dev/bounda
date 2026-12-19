@@ -1234,22 +1234,30 @@ describe("cloudflare() with a jurisdiction", () => {
       name: "tenant-keys",
       where: "tenant-keys",
       location: "us",
-      transfer: {
-        safeguard: "standard-contractual-clauses",
-        article: "46(2)(c)",
-        regime: "US",
-        partialAdequacy: null,
+      laws: {
+        gdpr: {
+          transfer: {
+            safeguard: "standard-contractual-clauses",
+            article: "46(2)(c)",
+            regime: "US",
+            partialAdequacy: null,
+          },
+        },
       },
       keptFor: null,
       withheld: [],
     });
     expect(records.find(({ name }) => name === "forget-ledger")).toMatchObject({
       location: "us",
-      transfer: {
-        safeguard: "standard-contractual-clauses",
-        article: "46(2)(c)",
-        regime: "US",
-        partialAdequacy: null,
+      laws: {
+        gdpr: {
+          transfer: {
+            safeguard: "standard-contractual-clauses",
+            article: "46(2)(c)",
+            regime: "US",
+            partialAdequacy: null,
+          },
+        },
       },
     });
     expect(
@@ -1473,7 +1481,7 @@ describe("cloudflare() with a jurisdiction", () => {
       personalDataInventory({ registry: quietRegistry, config }).records.find(
         ({ name }) => name === "tenant-keys",
       ),
-    ).toMatchObject({ location: "eu", transfer: null });
+    ).toMatchObject({ location: "eu", laws: { gdpr: { transfer: null } } });
   });
 
   it("refuses Workers KV that declares a location without the safeguard of keeping it there", () => {
@@ -1531,7 +1539,7 @@ describe("cloudflare() with a jurisdiction", () => {
       name: "tenant-keys",
       where: "tenant-keys",
       location: "eu",
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     });

@@ -102,7 +102,7 @@ export interface CreateDisclosuresFunction {
 
 const disclosureOf = (
   port: string,
-  { implementation, name, kind, country, transfer }: ImplementationRecipient,
+  { implementation, name, country, laws }: ImplementationRecipient,
   person: string,
   category: string,
 ): Disclosure => ({
@@ -110,10 +110,9 @@ const disclosureOf = (
   port,
   implementation,
   recipient: name,
-  kind,
   country,
   // As the lists read now, kept so: a later change of them leaves what this disclosure rested on.
-  transfer,
+  laws,
   category,
 });
 

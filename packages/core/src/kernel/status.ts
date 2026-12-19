@@ -7,7 +7,7 @@ import type {
 } from "../adapter/storage/subscriber-failure-store.ts";
 import type { ResolvedConfig } from "../config/types.ts";
 import type { Logger } from "../contracts/logger.ts";
-import type { CountryCode, RecipientKind, RecipientTransfer } from "../modules/recipient.ts";
+import type { CountryCode, GdprRecipient } from "../modules/recipient.ts";
 import type { AppLag, PersonalDataBackfillLag } from "./app.ts";
 import type { DeadLetterRetention, DeadLetterRetentionStatus } from "./dead-letters/retention.ts";
 import type {
@@ -207,12 +207,11 @@ export interface RecipientStatus {
     readonly chosen: boolean;
     readonly recipient: {
       readonly name: string;
-      readonly kind: RecipientKind;
       readonly country: CountryCode;
       /**
-       * The transfer when the country is outside the European Economic Area; `null` inside it.
+       * What each law the app declares says of it.
        */
-      readonly transfer: RecipientTransfer | null;
+      readonly laws: { readonly gdpr: GdprRecipient };
     } | null;
     readonly categories: readonly string[];
   } | null;

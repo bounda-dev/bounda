@@ -19,7 +19,7 @@ const header: TenantExportPart = {
     frozenAt: "2026-01-01T00:00:00.000Z",
     reached: { readModels: { a: 1, b: 1 }, forgetLedger: null },
     categories: {},
-    transfers: [],
+    stores: [],
     readModels: ["a", "b"],
   },
 };
@@ -30,16 +30,20 @@ const recipient: TenantExportPart = {
     port: "customer.crm",
     implementation: "crm",
     name: "CRM",
-    kind: "processor",
-    country: "US",
-    transfer: {
-      safeguard: "standard-contractual-clauses",
-      article: "46(2)(c)",
-      regime: "US",
-      partialAdequacy: null,
+    laws: {
+      gdpr: {
+        kind: "processor",
+        transfer: {
+          safeguard: "standard-contractual-clauses",
+          article: "46(2)(c)",
+          regime: "US",
+          partialAdequacy: null,
+        },
+      },
     },
+    country: "US",
     status: "disclosed",
-    categories: [{ name: "contact", basis: "contract" }],
+    categories: [{ name: "contact", laws: { gdpr: { basis: "contract" } } }],
     firstDisclosedAt: "2026-01-01T00:00:00.000Z",
     lastDisclosedAt: "2026-01-01T00:00:00.000Z",
     declared: true,

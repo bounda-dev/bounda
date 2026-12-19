@@ -44,14 +44,18 @@ const disclosed: ForgetLedgerEntry = {
     port: "customer.mailer",
     implementation: "mailchimp",
     recipient: "Mailchimp",
-    kind: "processor",
-    country: "US",
-    transfer: {
-      safeguard: "standard-contractual-clauses",
-      article: "46(2)(c)",
-      regime: "US",
-      partialAdequacy: null,
+    laws: {
+      gdpr: {
+        kind: "processor",
+        transfer: {
+          safeguard: "standard-contractual-clauses",
+          article: "46(2)(c)",
+          regime: "US",
+          partialAdequacy: null,
+        },
+      },
     },
+    country: "US",
     category: "contact",
   },
 };
@@ -119,9 +123,8 @@ describe("addressedTenant", () => {
           port: "customer.crm",
           implementation: "brevo",
           recipient: "Brevo",
-          kind: "third-party",
+          laws: { gdpr: { kind: "third-party", transfer: null } },
           country: "FR",
-          transfer: null,
           category: "history",
         },
       ],

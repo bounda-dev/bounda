@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { recipientLawsText } from "../../adapter/storage/recipient-laws.ts";
 import type { Disclosure } from "../../adapter/storage/recipient-store.ts";
-import { transferText } from "../../adapter/storage/recipient-transfer.ts";
 import { testMetadata } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ConcurrencyError, ProcessingRestrictedError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
+import type { RecipientTransfer } from "../../modules/recipient.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import { recipientTransferOf } from "../laws/gdpr-transfer.ts";
 import type { RecordAccess } from "../personal-data/access.ts";
 import { fenceOf, stampFence } from "../personal-data/fences.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
@@ -19,16 +21,19 @@ import {
   openedOf,
   PersonalDataChangedError,
 } from "./gate.ts";
-import { recipientTransferOf } from "./transfer.ts";
 
 const NOW = new Date("2026-03-01T00:00:00.000Z");
 
 const MAILCHIMP: ImplementationRecipient = {
   implementation: "mailchimp",
   name: "Mailchimp",
-  kind: "processor",
+  laws: {
+    gdpr: {
+      kind: "processor",
+      transfer: recipientTransferOf("US", "standard-contractual-clauses"),
+    },
+  },
   country: "US",
-  transfer: recipientTransferOf("US", "standard-contractual-clauses"),
 };
 
 const recipient = (overrides: Partial<RecipientRuntime> = {}): RecipientRuntime => ({
@@ -283,19 +288,24 @@ describe("createDisclosures", () => {
     await key("c-1", "contact", "f-contact");
     await key("c-2", "contact", "f-contact-2");
     const adequate = recipient({
-      recipient: { ...MAILCHIMP, transfer: recipientTransferOf("US", "data-privacy-framework") },
+      recipient: {
+        ...MAILCHIMP,
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: recipientTransferOf("US", "data-privacy-framework"),
+          },
+        },
+      },
     });
-    const now = recipientTransferOf("US", "data-privacy-framework") as NonNullable<
-      Disclosure["transfer"]
-    >;
-    const held = (person: string, transfer: Disclosure["transfer"]): Disclosure => ({
+    const now = recipientTransferOf("US", "data-privacy-framework") as RecipientTransfer;
+    const held = (person: string, transfer: RecipientTransfer): Disclosure => ({
       person,
       port: "customer.mailer",
       implementation: "mailchimp",
       recipient: "Mailchimp",
-      kind: "processor",
+      laws: { gdpr: { kind: "processor", transfer } },
       country: "US",
-      transfer,
       category: "contact",
     });
     const before = new Date("2026-01-01T00:00:00.000Z").toISOString();
@@ -318,8 +328,8 @@ describe("createDisclosures", () => {
     expect(ledgered).toEqual([[held("c-1", now), held("c-2", now)]]);
     for (const person of ["c-1", "c-2"]) {
       expect(
-        (await storage.recipients.disclosures(person)).map(({ transfer, firstAt }) => [
-          transferText(transfer ?? null) === transferText(now),
+        (await storage.recipients.disclosures(person)).map(({ laws, firstAt }) => [
+          recipientLawsText(laws) === recipientLawsText(held(person, now).laws),
           firstAt,
         ]),
       ).toEqual([

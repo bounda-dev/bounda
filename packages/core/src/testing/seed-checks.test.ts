@@ -11,6 +11,7 @@ const same = ({ state }: { readonly state: object }) => state;
 
 const registry = stamped({
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       invoices: {

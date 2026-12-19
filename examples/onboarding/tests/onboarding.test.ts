@@ -183,7 +183,9 @@ describe("onboarding", () => {
         implementation: "postmark",
         name: "Postmark",
         status: "disclosed",
-        transfer: { safeguard: "standard-contractual-clauses", regime: "US" },
+        laws: {
+          gdpr: { transfer: { safeguard: "standard-contractual-clauses", regime: "US" } },
+        },
       },
     ]);
 

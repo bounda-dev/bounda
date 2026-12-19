@@ -35,7 +35,11 @@ interface Billing {
 
 const registryOf = ({ orders, told = true }: Deploy): Registry =>
   stamped({
-    personalData: { automatedDecisions: {}, categories: { orders: { ...orders, ...said } } },
+    personalData: {
+      laws: ["gdpr"],
+      automatedDecisions: {},
+      categories: { orders: { ...orders, ...said } },
+    },
     aggregates: {
       customer: {
         state: { initialState: {} },

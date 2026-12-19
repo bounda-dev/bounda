@@ -306,7 +306,6 @@ export const personalDataExportContract: PersonalDataExportContractFunction = ({
       const withheld = ["errorMessage", "errorStack"].map((field) => ({
         field,
         reason: "rights-of-others",
-        article: "15(4)",
       }));
       for (const person of ["ana", "bob"]) {
         const exported = await app.exportPersonalData(person);
@@ -351,12 +350,12 @@ export const personalDataExportContract: PersonalDataExportContractFunction = ({
           personId: "ana",
           exportedAt: whole.exportedAt,
           position: whole.position,
+          laws: whole.laws,
           categories: whole.categories,
-          rights: whole.rights,
           automatedDecisions: [],
           restrictions: [],
           recipients: [],
-          transfers: [],
+          stores: [],
           readModels: ["notes"],
         },
       });

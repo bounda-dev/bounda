@@ -793,14 +793,18 @@ export const tenancyContract: TenancyContractFunction = ({ create }) => {
           port,
           implementation: "mailchimp",
           recipient: "Mailchimp",
-          kind: "processor",
+          laws: {
+            gdpr: {
+              kind: "processor" as const,
+              transfer: {
+                safeguard: "standard-contractual-clauses",
+                article: "46(2)(c)",
+                regime: "US",
+                partialAdequacy: null,
+              } as const,
+            },
+          },
           country: "US",
-          transfer: {
-            safeguard: "standard-contractual-clauses",
-            article: "46(2)(c)",
-            regime: "US",
-            partialAdequacy: null,
-          } as const,
           category,
         });
         await storage.recipients.disclose(

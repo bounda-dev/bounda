@@ -25,6 +25,7 @@ type Events = Record<string, (payload: unknown) => unknown>;
 
 const registry = stamped({
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       invoices: {

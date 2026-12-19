@@ -1629,9 +1629,8 @@ describe("what the reconciliation commits again", () => {
       port: "customer.mailer",
       implementation: "mailer",
       recipient: "Mailer",
-      kind: "processor",
+      laws: { gdpr: { kind: "processor", transfer: null } } as const,
       country: "IE",
-      transfer: null,
       category: "default",
     };
     const told: unknown[] = [];
@@ -2124,6 +2123,7 @@ describe("forgetAgain", () => {
     } as const;
     const categories = buildPersonalCategories({
       module: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           census: { basis: "public-task", ...said },
@@ -2175,6 +2175,7 @@ describe("forgetAgain", () => {
     const storage = await memory().createStorage();
     const categories = buildPersonalCategories({
       module: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           profile: {
@@ -2241,6 +2242,7 @@ describe("forgetAgain", () => {
     const storage = await memory().createStorage();
     const categories = buildPersonalCategories({
       module: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           profile: {
@@ -2972,6 +2974,7 @@ describe("an entry the reconciliation leaves to apply later, in a ledger kept fo
   // Code that declares the category a round of the code before it met as newer code's.
   const NEWER_CODE = buildPersonalCategories({
     module: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         profile: {
@@ -3356,6 +3359,7 @@ describe("the reconciliation of changes of restrictions", () => {
       entries: [liftedMarketing()],
       categories: buildPersonalCategories({
         module: {
+          laws: ["gdpr"],
           automatedDecisions: {},
           categories: { marketing: { basis: "consent", retention: "30d", ...said } },
         },
@@ -3453,6 +3457,7 @@ describe("a restriction applied by hand whose lift announced a former store hold
   // r0 and A over a category only newer code declares.
   const PROFILE = buildPersonalCategories({
     module: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         profile: {

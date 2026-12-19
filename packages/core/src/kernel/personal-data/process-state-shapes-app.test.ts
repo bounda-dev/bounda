@@ -98,6 +98,7 @@ const registryOf = ({
     },
     readModels: {},
     personalData: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         contact: {

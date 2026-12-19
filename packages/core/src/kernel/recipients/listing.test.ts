@@ -5,14 +5,19 @@ import type { Disclosure } from "../../adapter/storage/recipient-store.ts";
 import { testMetadata } from "../../adapter/testing/fixtures.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
-import { PARTIAL_ADEQUACY } from "../../modules/recipient.ts";
+import {
+  type GdprRecipient,
+  PARTIAL_ADEQUACY,
+  type RecipientTransfer,
+} from "../../modules/recipient.ts";
+import { recipientTransferOf } from "../laws/gdpr-transfer.ts";
 import { buildPersonalCategories } from "../personal-data/categories.ts";
 import type { ImplementationRecipient, RecipientRuntime, RecipientsRuntime } from "./build.ts";
 import { recipientStatuses, recipientsOf, recipientsOfPage } from "./listing.ts";
-import { recipientTransferOf } from "./transfer.ts";
 
 const categories = buildPersonalCategories({
   module: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       contact: {
@@ -32,20 +37,30 @@ const categories = buildPersonalCategories({
   retention: null,
 });
 
+const SCC: RecipientTransfer = {
+  safeguard: "standard-contractual-clauses",
+  article: "46(2)(c)",
+  regime: "US",
+  partialAdequacy: null,
+};
+
 const MAILCHIMP: ImplementationRecipient = {
   implementation: "mailchimp",
   name: "Mailchimp",
-  kind: "processor",
+  laws: {
+    gdpr: {
+      kind: "processor",
+      transfer: recipientTransferOf("US", "standard-contractual-clauses"),
+    },
+  },
   country: "US",
-  transfer: recipientTransferOf("US", "standard-contractual-clauses"),
 };
 
 const BREVO: ImplementationRecipient = {
   implementation: "brevo",
   name: "Brevo",
-  kind: "third-party",
+  laws: { gdpr: { kind: "third-party", transfer: null } },
   country: "FR",
-  transfer: null,
 };
 
 const ADVERTISER: ImplementationRecipient = { ...MAILCHIMP, implementation: "ads", name: "Ads" };
@@ -94,19 +109,17 @@ const runtime: RecipientsRuntime = {
   byOwner: { customer: { mailer: MAILER, crm: CRM, ads: ADS } },
 };
 
-const disclosure = (overrides: Partial<Disclosure>): Disclosure => ({
+const disclosure = ({
+  kind = "processor",
+  transfer = SCC,
+  ...overrides
+}: Partial<Disclosure & GdprRecipient>): Disclosure => ({
   person: "c-1",
   port: "customer.mailer",
   implementation: "mailchimp",
   recipient: "Mailchimp",
-  kind: "processor",
+  laws: { gdpr: { kind, transfer } },
   country: "US",
-  transfer: {
-    safeguard: "standard-contractual-clauses",
-    article: "46(2)(c)",
-    regime: "US",
-    partialAdequacy: null,
-  },
   category: "contact",
   ...overrides,
 });
@@ -161,13 +174,12 @@ describe("recipientsOf", () => {
         port: "customer.crm",
         implementation: "brevo",
         name: "Brevo",
-        kind: "third-party",
+        laws: { gdpr: { kind: "third-party", transfer: null } },
         country: "FR",
-        transfer: null,
         status: "declared",
         categories: [
-          { name: "contact", basis: "consent" },
-          { name: "invoices", basis: "legal-obligation" },
+          { name: "contact", laws: { gdpr: { basis: "consent" } } },
+          { name: "invoices", laws: { gdpr: { basis: "legal-obligation" } } },
         ],
         firstDisclosedAt: null,
         lastDisclosedAt: null,
@@ -177,18 +189,22 @@ describe("recipientsOf", () => {
         port: "customer.mailer",
         implementation: "mailchimp",
         name: "Mailchimp",
-        kind: "processor",
-        country: "US",
-        transfer: {
-          safeguard: "standard-contractual-clauses",
-          article: "46(2)(c)",
-          regime: "US",
-          partialAdequacy: null,
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
+          },
         },
+        country: "US",
         status: "disclosed",
         categories: [
-          { name: "contact", basis: "consent" },
-          { name: "invoices", basis: "legal-obligation" },
+          { name: "contact", laws: { gdpr: { basis: "consent" } } },
+          { name: "invoices", laws: { gdpr: { basis: "legal-obligation" } } },
         ],
         firstDisclosedAt: "2026-02-01T00:00:00.000Z",
         lastDisclosedAt: "2026-02-03T00:00:00.000Z",
@@ -198,16 +214,20 @@ describe("recipientsOf", () => {
         port: "customer.mailer",
         implementation: "mailchimp",
         name: "Mandrill",
-        kind: "processor",
-        country: "US",
-        transfer: {
-          safeguard: "standard-contractual-clauses",
-          article: "46(2)(c)",
-          regime: "US",
-          partialAdequacy: null,
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
+          },
         },
+        country: "US",
         status: "disclosed",
-        categories: [{ name: "contact", basis: "consent" }],
+        categories: [{ name: "contact", laws: { gdpr: { basis: "consent" } } }],
         firstDisclosedAt: "2026-02-03T00:00:00.000Z",
         lastDisclosedAt: "2026-02-03T00:00:00.000Z",
         declared: true,
@@ -216,16 +236,20 @@ describe("recipientsOf", () => {
         port: "order.sms",
         implementation: "twilio",
         name: "Twilio",
-        kind: "processor",
-        country: "US",
-        transfer: {
-          safeguard: "standard-contractual-clauses",
-          article: "46(2)(c)",
-          regime: "US",
-          partialAdequacy: null,
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
+          },
         },
+        country: "US",
         status: "disclosed",
-        categories: [{ name: "contact", basis: "consent" }],
+        categories: [{ name: "contact", laws: { gdpr: { basis: "consent" } } }],
         firstDisclosedAt: "2026-02-04T00:00:00.000Z",
         lastDisclosedAt: "2026-02-04T00:00:00.000Z",
         declared: false,
@@ -298,9 +322,8 @@ describe("recipientsOf", () => {
     ]);
     expect(listed[1]).toMatchObject({
       name: "Brevo",
-      kind: "third-party",
+      laws: { gdpr: { kind: "third-party", transfer: null } },
       country: "FR",
-      transfer: null,
       firstDisclosedAt: null,
       lastDisclosedAt: null,
       declared: true,
@@ -564,8 +587,8 @@ describe("recipientsOf, merged and ordered", () => {
         "2026-02-01T00:00:00.000Z",
         "2026-02-06T00:00:00.000Z",
         [
-          { name: "contact", basis: "consent" },
-          { name: "invoices", basis: "legal-obligation" },
+          { name: "contact", laws: { gdpr: { basis: "consent" } } },
+          { name: "invoices", laws: { gdpr: { basis: "legal-obligation" } } },
         ],
       ],
       [
@@ -574,7 +597,7 @@ describe("recipientsOf, merged and ordered", () => {
         "disclosed",
         "2026-02-07T00:00:00.000Z",
         "2026-02-07T00:00:00.000Z",
-        [{ name: "marketing", basis: null }],
+        [{ name: "marketing", laws: { gdpr: { basis: null } } }],
       ],
       [
         "customer.mailer",
@@ -582,7 +605,7 @@ describe("recipientsOf, merged and ordered", () => {
         "disclosed",
         "2026-02-02T00:00:00.000Z",
         "2026-02-02T00:00:00.000Z",
-        [{ name: "contact", basis: "consent" }],
+        [{ name: "contact", laws: { gdpr: { basis: "consent" } } }],
       ],
     ]);
   });
@@ -591,14 +614,13 @@ describe("recipientsOf, merged and ordered", () => {
     await key("c-1", "contact");
     await key("c-1", "invoices");
     const crm = { port: "customer.crm", implementation: "brevo", recipient: "Brevo" };
-    const scc = disclosure({ ...crm }).transfer;
     const adequacy = {
       safeguard: "data-privacy-framework",
       article: "45",
       regime: "US",
       partialAdequacy: null,
     } as const;
-    const canada = { ...(scc as NonNullable<typeof scc>), regime: "CA" } as const;
+    const canada = { ...SCC, regime: "CA" } as const;
     await storage.recipients.disclose(
       [
         disclosure({ ...crm, category: "contact", transfer: adequacy }),
@@ -617,15 +639,15 @@ describe("recipientsOf, merged and ordered", () => {
     expect(
       (await recipientsOf({ storage, recipients: runtime, categories, personId: "c-1" }))
         .filter(({ port, status }) => port === "customer.crm" && status === "disclosed")
-        .map(({ country, transfer, firstDisclosedAt, lastDisclosedAt, categories: names }) => [
+        .map(({ country, laws, firstDisclosedAt, lastDisclosedAt, categories: names }) => [
           country,
-          transfer,
+          laws.gdpr?.transfer,
           firstDisclosedAt,
           lastDisclosedAt,
           names.map(({ name }) => name),
         ]),
     ).toEqual([
-      ["US", scc, "2026-02-01T00:00:00.000Z", "2026-02-05T00:00:00.000Z", ["contact", "invoices"]],
+      ["US", SCC, "2026-02-01T00:00:00.000Z", "2026-02-05T00:00:00.000Z", ["contact", "invoices"]],
       ["CA", canada, "2026-02-03T00:00:00.000Z", "2026-02-03T00:00:00.000Z", ["invoices"]],
       ["US", adequacy, "2026-02-03T00:00:00.000Z", "2026-02-03T00:00:00.000Z", ["contact"]],
     ]);
@@ -648,7 +670,7 @@ describe("recipientsOf, merged and ordered", () => {
       implementation: "brevo",
       recipient: "Brevo",
       kind: "third-party",
-    };
+    } as const;
     for (const [index, transfer] of before.entries()) {
       await storage.recipients.disclose(
         [disclosure({ ...crm, transfer })],
@@ -666,8 +688,8 @@ describe("recipientsOf, merged and ordered", () => {
     expect(
       (await recipientsOf({ storage, recipients: runtime, categories, personId: "c-1" }))
         .filter(({ port, status }) => port === "customer.crm" && status === "disclosed")
-        .map(({ transfer, firstDisclosedAt, lastDisclosedAt }) => [
-          transfer,
+        .map(({ laws, firstDisclosedAt, lastDisclosedAt }) => [
+          laws.gdpr?.transfer,
           firstDisclosedAt,
           lastDisclosedAt,
         ]),
@@ -788,14 +810,18 @@ describe("recipientStatuses", () => {
           chosen: true,
           recipient: {
             name: "Ads",
-            kind: "processor",
-            country: "US",
-            transfer: {
-              safeguard: "standard-contractual-clauses",
-              article: "46(2)(c)",
-              regime: "US",
-              partialAdequacy: null,
+            laws: {
+              gdpr: {
+                kind: "processor",
+                transfer: {
+                  safeguard: "standard-contractual-clauses",
+                  article: "46(2)(c)",
+                  regime: "US",
+                  partialAdequacy: null,
+                },
+              },
             },
+            country: "US",
           },
           categories: ["default"],
         },
@@ -810,9 +836,8 @@ describe("recipientStatuses", () => {
           chosen: true,
           recipient: {
             name: "Brevo",
-            kind: "third-party",
+            laws: { gdpr: { kind: "third-party", transfer: null } },
             country: "FR",
-            transfer: null,
           },
           categories: ["invoices", "contact"],
         },
@@ -827,14 +852,18 @@ describe("recipientStatuses", () => {
           chosen: true,
           recipient: {
             name: "Mailchimp",
-            kind: "processor",
-            country: "US",
-            transfer: {
-              safeguard: "standard-contractual-clauses",
-              article: "46(2)(c)",
-              regime: "US",
-              partialAdequacy: null,
+            laws: {
+              gdpr: {
+                kind: "processor",
+                transfer: {
+                  safeguard: "standard-contractual-clauses",
+                  article: "46(2)(c)",
+                  regime: "US",
+                  partialAdequacy: null,
+                },
+              },
             },
+            country: "US",
           },
           categories: ["contact"],
         },

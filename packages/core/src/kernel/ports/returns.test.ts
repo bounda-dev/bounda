@@ -6,6 +6,7 @@ import { bindReturns, buildPortReturns, type ReturnedRead } from "./returns.ts";
 
 const categories = buildPersonalCategories({
   module: {
+    laws: ["gdpr"],
     categories: {
       contact: {
         basis: "contract",

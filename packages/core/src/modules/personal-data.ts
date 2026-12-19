@@ -5,6 +5,7 @@ import type {
   AppRegistry,
   AppRetiredPersonalCategory,
 } from "../register/index.ts";
+import type { PersonalDataLaws } from "./law.ts";
 
 /**
  * The lawful basis of processing a category of personal data, as article 6(1) of the GDPR names
@@ -313,6 +314,7 @@ export type PersonalDataCategories = Readonly<Record<string, PersonalDataCategor
  * `bounda.personal-data.ts`.
  */
 export interface PersonalDataModule {
+  readonly laws: PersonalDataLaws;
   readonly categories: PersonalDataCategories;
   readonly automatedDecisions: AutomatedDecisions<string>;
 }
@@ -530,16 +532,26 @@ type CategoryRules<Module> = [BreakingIn<Module, "unserved">] extends [never]
     : "bounda.personal-data.ts declares an erasureExemption that does not apply: never on consent, public-health only on special data on health-or-social-care or public-health, archiving-research-or-statistics only for a purpose of article 89(1)"
   : "bounda.personal-data.ts declares special data on archiving-research-or-statistics without naming in processedFor the purpose of article 89(1) it serves";
 
+// What the module's `laws` get wrong, as its message says it, `true` when nothing.
+type LawRules<Module> = Module extends { readonly laws: infer Laws }
+  ? Laws extends PersonalDataLaws
+    ? true
+    : "bounda.personal-data.ts exports laws that name none, one twice or one Bounda does not admit: it admits gdpr; type them with satisfies PersonalData.Laws"
+  : 'bounda.personal-data.ts must export laws, the privacy laws the app is under, ["gdpr"]: gdpr is the only one Bounda admits';
+
 /**
- * `true` when a `bounda.personal-data.ts` module exports `categories` and `automatedDecisions` as
- * Bounda reads them, declares no category `default`, gives special data on
+ * `true` when a `bounda.personal-data.ts` module exports `laws`, `categories` and
+ * `automatedDecisions` as Bounda reads them, declares no category `default`, gives special data on
  * `archiving-research-or-statistics` its purpose of article 89(1), claims an `erasureExemption`
  * only where it applies, keeps past a forgetting neither special data on `explicit-consent` nor a
  * category for `direct-marketing`, and its decisions name only categories it declares or
  * `"default"`, and decide on special categories only as article 22(4) allows; otherwise a message
  * saying what to change, which the generator's `.bounda/types.ts` fails to compile on.
  */
-export type DeclaresPersonalData<Module> = [CategoriesOf<Module>] extends [never]
+export type DeclaresPersonalData<Module> =
+  LawRules<Module> extends true ? DeclaresCategories<Module> : LawRules<Module>;
+
+type DeclaresCategories<Module> = [CategoriesOf<Module>] extends [never]
   ? "bounda.personal-data.ts must export categories, each with its basis, retention, purposes and sources"
   : CategoriesOf<Module> extends PersonalDataCategories
     ? typeof DEFAULT_PERSONAL_CATEGORY extends Extract<keyof CategoriesOf<Module>, string>
