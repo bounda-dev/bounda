@@ -47,7 +47,7 @@ export interface InPlaceFunction {
 // The field in a place no walk has begun for, with `held`, where its values may be until one
 // reaches the end, beside it.
 export const inPlace: InPlaceFunction = (
-  { behind: _, walked: __, ...place }: AcceptedField,
+  { behind: _, walked: __, ahead: ___, ...place }: AcceptedField,
   held,
 ) => {
   const behind = [...movedOn(held, place)].filter(([name]) => !place.categories.includes(name));

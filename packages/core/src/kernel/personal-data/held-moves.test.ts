@@ -51,6 +51,7 @@ describe("opening what a reseal moves while its move waits", () => {
       },
       categories: marking,
       open: async () => ({ value: "1 Main St" }),
+      owner: () => FIELD.slice(0, FIELD.lastIndexOf(":")),
     });
     return { open, sealed };
   };

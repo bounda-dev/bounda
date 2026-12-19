@@ -34,15 +34,25 @@ type Category = keyof typeof CATEGORIES;
 type Held = Readonly<Record<string, unknown>>;
 
 // What a deploy declares of the event `Ordered`: its fields, each in a category, and how an upcast
-// makes them of those it had before.
+// makes them of those it had before; and a category declared as another.
 interface Shape {
   readonly fields: Readonly<Record<string, Category>>;
   readonly upcast?: (payload: Held) => Held;
+  readonly as?: Readonly<Partial<Record<Category, Category>>>;
 }
 
-const registryOf = ({ fields, upcast }: Shape): Registry =>
+const registryOf = ({ fields, upcast, as = {} }: Shape): Registry =>
   stamped({
-    personalData: { laws: ["gdpr"], automatedDecisions: {}, categories: CATEGORIES },
+    personalData: {
+      laws: ["gdpr"],
+      automatedDecisions: {},
+      categories: Object.fromEntries(
+        Object.entries(CATEGORIES).map(([name, declared]) => {
+          const other = as[name as Category];
+          return [name, other === undefined ? declared : CATEGORIES[other]];
+        }),
+      ),
+    },
     aggregates: {
       customer: {
         state: { initialState: {} },
@@ -103,11 +113,10 @@ afterEach(async () => {
 let starts = 0;
 
 // One deployment: a clock, a forget ledger and keys, whichever database its deploys run on.
-const deployment = () => {
+const deployment = (store: Adapter = memory()) => {
   const clock = runningClock();
   const keys = createTestKeys();
-  const store = memory();
-  return async (adapter: Adapter, shape: Shape) => {
+  return async (adapter: Adapter, shape: Shape, ledger: Adapter = store) => {
     starts += 1;
     const app = await createApp({
       registry: registryOf(shape),
@@ -115,7 +124,7 @@ const deployment = () => {
         storage: adapter,
         runtime: {
           dispatcher: { batchSize: 1 },
-          personalData: { ...keys, forgetLedger: { store } },
+          personalData: { ...keys, forgetLedger: { store: ledger } },
         },
       },
       ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
@@ -196,6 +205,66 @@ const stoppingPast = (adapter: Adapter, position: number): Adapter => ({
             },
           }),
         ),
+    };
+  },
+});
+
+// A database whose process dies right after the walk sealed the first values it moved.
+const dyingOnceSealed = (adapter: Adapter): Adapter => {
+  let sealed = false;
+  const unlessDead = async <T>(work: () => Promise<T>): Promise<T> => {
+    if (sealed) throw new Error("the process died");
+    return work();
+  };
+  return {
+    ...adapter,
+    createStorage: async (...args) => {
+      const opened = await adapter.createStorage(...args);
+      const { checkpointStore } = opened;
+      return {
+        ...opened,
+        transact: (work) =>
+          unlessDead(async () => {
+            let sealing = false;
+            const done = await opened.transact((transaction) =>
+              work({
+                ...transaction,
+                eventStore: {
+                  ...transaction.eventStore,
+                  reseal: (events) => {
+                    sealing ||= events.length > 0;
+                    return transaction.eventStore.reseal(events);
+                  },
+                },
+              }),
+            );
+            sealed ||= sealing;
+            return done;
+          }),
+        checkpointStore: {
+          ...checkpointStore,
+          set: (...given) => unlessDead(() => checkpointStore.set(...given)),
+          compareAndSet: (...given) => unlessDead(() => checkpointStore.compareAndSet(...given)),
+        },
+      };
+    },
+  };
+};
+
+// A forget ledger that stops taking marks once it took some of a declaration.
+const stoppingLedger = (store: Adapter): Adapter => ({
+  ...store,
+  createForgetLedger: async (...args) => {
+    const opened = await store.createForgetLedger(...args);
+    let taken = 0;
+    return {
+      ...opened,
+      raiseMark: (name, mark) => {
+        if (name.startsWith("personal-data:declaration")) taken += 1;
+        return taken > 3
+          ? Promise.reject(new Error("the ledger is down"))
+          : opened.raiseMark(name, mark);
+      },
     };
   },
 });
@@ -350,6 +419,41 @@ describe.each(adapters)("a field moved before its values followed, on %s", (_nam
     await second.app.stop();
     const last = await deploy(adapter, { fields: { email: "offers", address: "contact" }, upcast });
     expect(await last.asked()).toEqual(["invoices->contact", "invoices->offers"]);
+  });
+
+  it.each(["books", "contact"] as const)(
+    "asks from where they still are when what they were moved to keeps less since, the field now in %s",
+    async (into) => {
+      const adapter = adapterOf();
+      const deploy = deployment();
+      const first = await deploy(adapter, address("invoices"));
+      await first.order();
+      await first.app.stop();
+      await (await deploy(adapter, address("books"))).app.stop();
+      const last = await deploy(adapter, { ...address(into), as: { books: "contact" } });
+      expect(await last.asked()).toEqual(["undefined->books", `invoices->${into}`]);
+      await last.pass(31);
+      expect(await last.held()).toEqual({ address: "invoices" });
+
+      await last.app.acceptPersonalDataChanges();
+      await last.pass();
+      expect(await last.held()).toEqual({ address: null });
+    },
+  );
+
+  it("are left where they are by the walk of the code before, still running beside", async () => {
+    const adapter = adapterOf();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("contact"));
+    await first.order();
+    await first.app.stop();
+    const before = await deploy(adapter, address("books"));
+    const now = await deploy(adapter, address("invoices"));
+    await before.pass(0.001);
+    expect(await before.held()).toEqual({ address: "contact" });
+    await before.app.stop();
+    await now.pass(0.001);
+    expect(await now.held()).toEqual({ address: "invoices" });
   });
 
   it("asks nothing to come back to where they never left", async () => {
@@ -621,6 +725,75 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
       expect(await restored.held()).toEqual(expected);
     },
   );
+
+  // A value in `contact`, copied, which a deploy moves to `books`; one back, which waits; and the
+  // person forgotten, whom the law keeps it of.
+  const movedAndBack = async (
+    ledger: Adapter,
+    move: (
+      deploy: ReturnType<typeof deployment>,
+      adapter: Adapter,
+    ) => Promise<{ readonly app: { readonly stop: () => Promise<void> } }>,
+  ) => {
+    const { adapter, copy } = files();
+    const deploy = deployment(ledger);
+    const first = await deploy(adapter, address("contact"));
+    await first.order();
+    const before = copy();
+    await first.app.stop();
+    await (await move(deploy, adapter)).app.stop();
+    const back = await deploy(adapter, address("contact"));
+    expect(await back.asked()).toEqual(["books->contact"]);
+    await back.app.forget("c-1");
+    await back.pass();
+    const live = await back.held();
+    await back.app.stop();
+    const restored = await deploy(before, address("contact"));
+    await restored.pass();
+    return { live, restored: await restored.held() };
+  };
+  const kept = { live: { address: "books" }, restored: { address: "books" } };
+
+  it("keeps what a walk moved before its process died, noting no more", async () => {
+    const held = await movedAndBack(memory(), async (deploy, adapter) => {
+      const moving = await deploy(dyingOnceSealed(adapter), address("books"));
+      await moving.app.runUntilIdle().catch(() => {});
+      return moving;
+    });
+    expect(held).toEqual(kept);
+  });
+
+  it("keeps what a walk moved though the ledger holds its place from before", async () => {
+    const ledger = memory();
+    const held = await movedAndBack(ledger, async (deploy, adapter) => {
+      await (await deploy(adapter, address("books"), stoppingLedger(ledger))).app.stop();
+      const moving = await deploy(adapter, address("books"));
+      await moving.pass();
+      return moving;
+    });
+    expect(held).toEqual(kept);
+  });
+
+  it("asks from where the copy has the values of a field renamed since", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("invoices"));
+    await first.order();
+    await first.app.stop();
+    const second = await deploy(adapter, address("books"));
+    await second.pass();
+    const before = copy();
+    await second.app.stop();
+    const renamed: Shape = {
+      fields: { street: "contact" },
+      upcast: (payload) => ({ street: payload.address }),
+    };
+    await (await deploy(adapter, renamed)).app.stop();
+    const restored = await deploy(before, renamed);
+    expect(await restored.asked()).toEqual(["books->contact"]);
+    await restored.pass(31);
+    expect(await restored.held()).toEqual({ address: "books" });
+  });
 
   it("applies a redaction the forget ledger holds once the move of what it would take along is accepted", async () => {
     const { adapter, copy } = files();

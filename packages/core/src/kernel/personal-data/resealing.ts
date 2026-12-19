@@ -580,11 +580,11 @@ export interface OpenedReseal<Value> {
 }
 
 /**
- * Opens a sealed value, `null` when no key the person holds opens it any more, or, for a value
- * moving `into` another category, when it stays where it is.
+ * Opens a sealed value, `null` when no key the person holds opens it any more, or, for the value of
+ * `field` moving `into` another category, when it stays where it is.
  */
 export interface OpenSealedFunction {
-  (sealed: SealedValue, into?: string): Promise<{ readonly value: unknown } | null>;
+  (sealed: SealedValue, into?: string, field?: string): Promise<{ readonly value: unknown } | null>;
 }
 
 /**
@@ -645,7 +645,7 @@ const openMoved = async (
   for (const field of moved) {
     const sealed = fields[field] as SealedValue;
     const category = fieldCategory(marks, field);
-    const value = await open(sealed, category);
+    const value = await open(sealed, category, field);
     if (value === null) continue;
     opened[field] = value.value;
     sealing.push({ field, category, from: [sealed.$personal.key] });

@@ -45,6 +45,11 @@ export interface AcceptedFieldPlace {
    */
   readonly walked?: number;
   /**
+   * The positions past `walked` of the events whose values a walk brought here already, while it
+   * is halfway through a batch.
+   */
+  readonly ahead?: readonly number[];
+  /**
    * Set where the place before waited for an operator and a copy restored held nothing of it: the
    * field waits no more there, though nobody accepted its move.
    */

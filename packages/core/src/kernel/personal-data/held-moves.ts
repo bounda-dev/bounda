@@ -1,10 +1,16 @@
 import type { StorageTransaction } from "../../adapter/adapter.ts";
 import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import { acceptedOf, fieldAcceptedAt, waitingMovesOf } from "./accepted-declaration.ts";
+import {
+  acceptedFieldOf,
+  acceptedOf,
+  fieldAcceptedAt,
+  waitingMovesOf,
+} from "./accepted-declaration.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { categoryOf, isSealed } from "./crypto.ts";
 import { latestOf } from "./declaration-ledger.ts";
+import { markedIn } from "./field-moves.ts";
 import type { FieldToSeal, OpenSealedFunction, SealedBefore } from "./resealing.ts";
 
 // Values a reseal left where they are, as their move waits: `position`, the first event that holds
@@ -32,7 +38,8 @@ export const addHeld: AddHeldFunction = (one, other) => {
 };
 
 // Opens what a reseal moves to another category, but for a value whose move the database has yet
-// to accept: it stays sealed where it is, and `held` tells.
+// to accept, or whose field it has elsewhere, as once newer code runs beside, whose own walk moves
+// it: it stays sealed where it is, and `held` tells.
 export interface HoldingOpen {
   readonly open: OpenSealedFunction;
   held(): boolean;
@@ -43,6 +50,8 @@ export interface HoldingOpenArgs {
   // `null` holds nothing, as for a store no app runs on.
   readonly categories: PersonalCategories | null;
   readonly open: OpenSealedFunction;
+  // The id the fields of the record share, `null` for none.
+  readonly owner: () => string | null;
 }
 
 export interface CreateHoldingOpenFunction {
@@ -104,14 +113,28 @@ const waitingOf = (
   return read;
 };
 
-export const createHoldingOpen: CreateHoldingOpenFunction = ({ transaction, categories, open }) => {
+export const createHoldingOpen: CreateHoldingOpenFunction = ({
+  transaction,
+  categories,
+  open,
+  owner,
+}) => {
   let held = false;
+  const elsewhere = async (field: string | undefined, into: string): Promise<boolean> => {
+    const of = field === undefined || categories === null ? null : owner();
+    if (of === null) return false;
+    const accepted = acceptedFieldOf(await declarationOf(transaction), `${of}:${field}`);
+    return accepted !== undefined && markedIn(accepted) !== into;
+  };
   return {
-    open: async (sealed, into) => {
+    open: async (sealed, into, field) => {
       const opened = await open(sealed);
       const from = categoryOf(sealed);
       if (opened === null || into === undefined || from === into) return opened;
-      if (!(await waitingOf(transaction, categories)).has(JSON.stringify([from, into]))) {
+      if (
+        !(await waitingOf(transaction, categories)).has(JSON.stringify([from, into])) &&
+        !(await elsewhere(field, into))
+      ) {
         return opened;
       }
       held = true;

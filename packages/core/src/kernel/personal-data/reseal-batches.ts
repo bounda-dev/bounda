@@ -24,6 +24,7 @@ import {
 } from "../process/lifecycle.ts";
 import { recordSealedForGood } from "../read-model/settled-scrubs.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { walkedAhead } from "./accepted-declaration.ts";
 import { openAnswer } from "./answers.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import type { PersonalCategories } from "./categories.ts";
@@ -366,7 +367,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     if (marks === undefined || marks === null || !isRecord(held)) return false;
     for (const field of marks.fields) {
       const value = held[field];
-      if (isSealed(value)) await holding.open(value, fieldCategory(marks, field));
+      if (isSealed(value)) await holding.open(value, fieldCategory(marks, field), field);
     }
     return (
       holding.held() ||
@@ -488,6 +489,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         return { ...NOTHING_SEALED, left: items.length };
       }
       const discardedTypes = new Set<string>();
+      const moved: { readonly id: string; readonly into: string; readonly position: number }[] = [];
       const resealed = [];
       const unreadOfPerson: UnreadEvent[] = [];
       let held: HeldMoves | null = null;
@@ -496,6 +498,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           transaction,
           categories,
           open: keys.open,
+          owner: () => eventOwner({ aggregates, processes }, event),
         });
         const hold = async (whole: boolean): Promise<void> => {
           const { position } = event;
@@ -528,6 +531,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         resealed.push({
           event,
           person: plan.person,
+          moved: opened.sealing.filter(({ from }) => from.length > 0),
           written: {
             position: event.position,
             payload: await opened.seal(keyOfChosen(chosen)),
@@ -543,8 +547,12 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       );
       const done = resealed.filter(({ event }) => !left.has(event.position));
       const streams = new Map<string, StoredEvent>();
-      for (const { event, person, discarded } of done) {
+      for (const { event, person, discarded, moved: sealing } of done) {
         if (discarded) discardedTypes.add(qualified(event));
+        const owner = sealing.length === 0 ? null : eventOwner({ aggregates, processes }, event);
+        for (const { field, category } of owner === null ? [] : sealing) {
+          moved.push({ id: `${owner}:${field}`, into: category, position: event.position });
+        }
         streams.set(`${event.aggregateType}:${event.aggregateId}`, event);
         if (recordsActivity && event.person === null) {
           await transaction.persons.record({
@@ -554,6 +562,10 @@ export const createResealBatches: CreateResealBatchesFunction = ({
             forgottenAt: null,
           });
         }
+      }
+      if (moved.length > 0) {
+        const told = walkedAhead(await transaction.acceptedDeclaration.get(), moved);
+        if (told !== null) await transaction.acceptedDeclaration.put(told);
       }
       // With the values, so a read model that projected them in the clear is never left serving
       // them for a crash in between.
@@ -665,6 +677,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           transaction,
           categories,
           open: keys.open,
+          owner: () => commandOwnerOf(scheduledCommandOf(entry)),
         });
         const opened = await plan.opened(holding.open);
         if (holding.held()) {
@@ -917,6 +930,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         transaction,
         categories,
         open: keys.open,
+        owner: () => commandOwnerOf(letterCommandOf(letter)),
       });
       const opened = await payload.opened(holding.open);
       held ||= holding.held();

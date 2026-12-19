@@ -20,9 +20,12 @@ import {
   fieldPlace,
   keepingOf,
   leftWaiting,
+  walkedAhead,
+  walkedFields,
 } from "./accepted-declaration.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 import { readDeclarationLedger } from "./declaration-ledger.ts";
+import { inPlace, movedTo, whereaboutsOf } from "./field-moves.ts";
 
 const START = "2026-03-01T00:00:00.000Z";
 const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
@@ -1052,6 +1055,7 @@ describe("a field moved to another category", () => {
         categories: marking("orders"),
         field: { categories: ["orders"], acceptedAt: START },
         from: "orders",
+        position: 1,
         asked: START,
       }),
     ).toBe(false);
@@ -1073,6 +1077,48 @@ describe("a field moved to another category", () => {
     await at(marking("audits", "2y"), { storage, ledger: earlier }, days(2)).settle();
     expect(await fieldOf({ storage })).toEqual({ ...place, before });
     expect(before).toEqual([{ categories: ["orders"], acceptedAt: START }]);
+  });
+
+  it("tells what its walk moved past where it noted to be, until it notes more or the field moves on", () => {
+    const place = {
+      acceptedAt: days(1).now,
+      before: [{ categories: ["audits"], acceptedAt: START }],
+    };
+    const field = { categories: ["orders"], behind: { audits: "orders" }, walked: 2, ...place };
+    const told = (of: AcceptedField, into: string, ...positions: readonly number[]) =>
+      walkedAhead(
+        { categories: {}, fields: { [FIELD]: of } },
+        positions.map((position) => ({ id: FIELD, into, position })),
+      )?.fields?.[FIELD];
+    const ahead = told(field, "orders", 2, 4, 7, 4);
+    expect(ahead).toEqual({ ...field, ahead: [4, 7] });
+    expect(told(field, "audits", 4)).toBeUndefined();
+    const { behind: _, ...walked } = field;
+    expect(told(walked, "orders", 4)).toBeUndefined();
+
+    const noted = walkedFields({
+      declaration: { categories: {}, fields: { [FIELD]: ahead as AcceptedField } },
+      categories: marking("orders"),
+      through: 2,
+      ended: false,
+    });
+    expect(noted?.fields?.[FIELD]).toEqual(field);
+    // As a copy restored takes it, which no walk went through.
+    expect(inPlace(ahead as AcceptedField, whereaboutsOf(field))).toEqual({
+      categories: ["orders"],
+      behind: { audits: "orders" },
+      ...place,
+    });
+    const next = movedTo(ahead as AcceptedField, ["letters"], days(2).now);
+    expect(next).toEqual({
+      categories: ["letters"],
+      acceptedAt: days(2).now,
+      before: [
+        ...place.before,
+        { categories: ["orders"], acceptedAt: days(1).now, walked: 2, ahead: [4, 7] },
+      ],
+      behind: { audits: "letters", orders: "letters" },
+    });
   });
 
   it("is kept by the move that waited when a forgetting was asked for alone", async () => {

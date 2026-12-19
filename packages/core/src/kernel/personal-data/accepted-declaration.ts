@@ -133,8 +133,8 @@ export interface CategoryAtArgs {
 }
 
 // Whether the walk of a place brought there a value written at `position` before it.
-const walkedPast = ({ walked = 0 }: AcceptedFieldPlace, position: number): boolean =>
-  position <= walked;
+const walkedPast = ({ walked = 0, ahead = [] }: AcceptedFieldPlace, position: number): boolean =>
+  position <= walked || ahead.includes(position);
 
 export interface CategoryAtFunction {
   (args: CategoryAtArgs): string | undefined;
@@ -496,12 +496,13 @@ export const walkedFields: WalkedFieldsFunction = ({ declaration, categories, th
   for (const [id, { category }] of categories.fields) {
     const field = acceptedFieldOf(declaration, id);
     if (field?.behind === undefined || markedIn(field) !== category) continue;
-    const { behind, ...place } = field;
+    const { behind, ahead, ...place } = field;
     const left = Object.entries(behind).filter(
       ([name]) => !ended || waiting.has(JSON.stringify([name, category])),
     );
     const far = Math.max(field.walked ?? 0, through);
-    if (left.length === Object.keys(behind).length && far === (field.walked ?? 0)) continue;
+    const stands = left.length === Object.keys(behind).length && far === (field.walked ?? 0);
+    if (stands && ahead === undefined) continue;
     walked[id] = {
       ...place,
       ...(far === 0 ? {} : { walked: far }),
@@ -511,6 +512,31 @@ export const walkedFields: WalkedFieldsFunction = ({ declaration, categories, th
   return declaration === null || Object.keys(walked).length === 0
     ? null
     : { ...declaration, fields: { ...declaration.fields, ...walked } };
+};
+
+export interface WalkedAheadFunction {
+  (
+    declaration: AcceptedDeclaration | null,
+    // Each value moved, by the id of its field, with the category it is in now and the position of
+    // its event.
+    moved: readonly { readonly id: string; readonly into: string; readonly position: number }[],
+  ): AcceptedDeclaration | null;
+}
+
+// The declaration once the transaction that moves the values tells which, `null` when that changes
+// nothing of it: a walk that stops before the end of its batch leaves the rest where it was.
+export const walkedAhead: WalkedAheadFunction = (declaration, moved) => {
+  const told: Record<string, AcceptedField> = {};
+  for (const { id, into, position } of moved) {
+    const field = told[id] ?? acceptedFieldOf(declaration, id);
+    if (field?.behind === undefined || markedIn(field) !== into || walkedPast(field, position)) {
+      continue;
+    }
+    told[id] = { ...field, ahead: [...(field.ahead ?? []), position] };
+  }
+  return declaration === null || Object.keys(told).length === 0
+    ? null
+    : { ...declaration, fields: { ...declaration.fields, ...told } };
 };
 
 // Where the database accepted the values of a field it knows nothing of: in those of the fields of
@@ -761,8 +787,33 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         // Inactivity past the app's own retention forgets a person as a whole, one who holds no
         // key too, whom any event may name.
         const anyEvent = (await eventStore.lastPosition()) > 0;
-        const holds = (name: string): boolean =>
+        const sealed = (name: string): boolean =>
           name === DEFAULT_PERSONAL_CATEGORY ? anyEvent : holding.includes(name);
+        const placedOf = fields.map(([id, { category: own }]) => {
+          const inCopy = acceptedFieldOf(accepted, id);
+          const former = inCopy ?? inheritedOf(accepted, categories, id);
+          const listed = taking ? sinceFields.get(id) : undefined;
+          // Of a place the copy is in too, the copy knows more: how far its own walk went.
+          const inLedger =
+            listed === undefined || listed.acceptedAt === inCopy?.acceptedAt
+              ? undefined
+              : withEarlier(listed, inCopy);
+          const placed = inLedger ?? former;
+          const values: Whereabouts =
+            inLedger === undefined
+              ? placed === undefined
+                ? new Map()
+                : whereaboutsOf(placed)
+              : whereaboutsIn(former, inLedger);
+          return { id, own, inCopy, inLedger, placed, values };
+        });
+        // A category holds what a move that no walk followed yet took there too.
+        const counted = new Set(
+          placedOf.flatMap(({ values }) =>
+            [...values].flatMap(([name, as]) => (sealed(name) ? [as] : [])),
+          ),
+        );
+        const holds = (name: string): boolean => sealed(name) || counted.has(name);
         for (const { category, name, rule } of declared) {
           const known = replaced.get(name) ?? acceptedOf(accepted, name);
           const settled =
@@ -778,23 +829,17 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         // keeps as much, they move with nothing to accept.
         const ruleIn = (name: string): AcceptedCategory | undefined =>
           replaced.get(name) ?? acceptedOf(accepted, name);
-        for (const [id, { category: own }] of fields) {
-          const inCopy = acceptedFieldOf(accepted, id);
-          const listed = taking ? sinceFields.get(id) : undefined;
-          const inLedger = listed === undefined ? undefined : withEarlier(listed, inCopy);
-          const placed = inLedger ?? inCopy ?? inheritedOf(accepted, categories, id);
+        for (const { id, own, inCopy, inLedger, placed, values } of placedOf) {
           if (placed === undefined) {
             replacedFields.set(id, { categories: [own], acceptedAt });
             continue;
           }
-          const values: Whereabouts =
-            inLedger === undefined ? whereaboutsOf(placed) : whereaboutsIn(inCopy, inLedger);
           const category = categories.of(own);
           const asks = (name: string): boolean =>
             category !== undefined && changeOf(category, ruleIn(name)) !== null;
           // Judged by where they may be, and by what was accepted of them there since.
           const others = [...values]
-            .filter(([name, as]) => name !== own && holds(name) && asks(name) && asks(as))
+            .filter(([name, as]) => name !== own && sealed(name) && asks(name) && asks(as))
             .map(([name]) => name);
           const next = [...others, own];
           if (!sameCategories(placed.categories, next)) {

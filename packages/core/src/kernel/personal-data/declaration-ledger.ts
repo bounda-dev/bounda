@@ -26,6 +26,9 @@ const placeAt = (at: number, field: string, place: number, nth: number): string 
 // How far its walk went in each of those places, and in the one it is in, numbered last.
 const walkedAt = (at: number, field: string, place: number): string =>
   `${CHANGES}:${at}:walked:${field}:${place}`;
+// What it took past there, numbered from `0`.
+const aheadAt = (at: number, field: string, place: number, nth: number): string =>
+  `${CHANGES}:${at}:ahead:${field}:${place}:${nth}`;
 // Whether it is one that left a move unanswered.
 const unansweredAt = (at: number, field: string, place: number): string =>
   `${CHANGES}:${at}:unanswered:${field}:${place}`;
@@ -188,9 +191,16 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       ): Promise<AcceptedFieldPlace> => {
         const [walked] = await store.readMark(walkedAt(latest, field, nth));
         const [unanswered] = await store.readMark(unansweredAt(latest, field, nth));
+        const ahead: number[] = [];
+        for (;;) {
+          const [mark] = await store.readMark(aheadAt(latest, field, nth, ahead.length));
+          if (mark === undefined) break;
+          ahead.push(mark.value);
+        }
         return {
           ...place,
           ...(walked === undefined ? {} : { walked: walked.value }),
+          ...(ahead.length === 0 ? {} : { ahead }),
           ...(unanswered === undefined ? {} : { unanswered: true }),
         };
       };
@@ -237,10 +247,17 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
         for (const [index, earlier] of before.entries()) {
           await place(earlier, (nth) => placeAt(at, field, index, nth));
         }
-        for (const [index, { walked, unanswered, acceptedAt }] of [...before, accepted].entries()) {
+        for (const [index, each] of [...before, accepted].entries()) {
+          const { walked, ahead = [], unanswered, acceptedAt } = each;
           if (walked !== undefined) {
             await ledger.raiseMark(walkedAt(at, field, index), {
               value: walked,
+              raisedAt: acceptedAt,
+            });
+          }
+          for (const [nth, position] of ahead.entries()) {
+            await ledger.raiseMark(aheadAt(at, field, index, nth), {
+              value: position,
               raisedAt: acceptedAt,
             });
           }
