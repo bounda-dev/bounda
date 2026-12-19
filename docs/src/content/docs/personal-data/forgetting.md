@@ -11,8 +11,8 @@ const forgotten = await app.forget("c-42");
 await app.catchUpReadModels({ through: forgotten });
 ```
 
-`forget` is on every `BoundaClient`: the app, the Durable Object through `connect`, the `bounda`
-context of React Router. In one transaction it:
+`forget` is on every `BoundaClient`: the app itself, and the client each [host](/guides/serving-requests/)
+gives, such as the Durable Object's through `connect`. In one transaction it:
 
 - deletes the person's keys, but those an
   [exemption of article 17(3) keeps](/personal-data/categories/);
@@ -50,8 +50,8 @@ scheduled commands, dead letters and snapshots that hold data sealed under them,
 [remembered answers](#remembered-answers) sealed under them are erased; the rest of the person's
 data, and what holds it, stays. Naming a category the app does not
 have, or none, is refused with `ValidationError`. It resolves like a command, with the event's
-position, so `catchUpReadModels({ through })` waits for the read models that handle it, and the Durable Object's `forget` and the one in React
-Router's `bounda` context wait for them themselves unless `consistency` is `"eventual"`. A person
+position, so `catchUpReadModels({ through })` waits for the read models that handle it, and a host that
+reads its own writes waits for them itself. A person
 without a key is forgotten all the same, since a read model may hold what their events carried in
 the clear, and forgetting twice appends twice. An empty id is refused with `ValidationError`.
 
@@ -94,10 +94,10 @@ class, its code and the ids of what failed, and the line that files a dead lette
 whose text `app.deadLetters` opens for as long as the person is not forgotten. Only
 [`runtime.telemetry.errorText: "include"`](/reference/observability/#error-text), or
 `BOUNDA_ERROR_TEXT=include`, puts the message and the stack there, in the clear, out of `forget`'s
-reach: keep it to development. A React Router app logs what its requests throw by the same rule
-once `app/entry.server.tsx` exports Bounda's `handleError`
-([logging errors](/guides/react-router/#logging-errors)); without it, React Router logs every
-message and stack.
+reach: keep it to development. What your server throws outside the app is logged by your server, and
+many frameworks log every message and stack: log it through
+[`errorFields`](/guides/serving-requests/#a-whole-host), which follows the same rule, or, with React
+Router, through [Bounda's `handleError`](/guides/react-router/#logging-errors).
 
 What `forget` does not reach is text your code writes elsewhere and data left unmarked: your logs
 keep whatever you wrote to them, an event's payload written in the clear, with the data in a field

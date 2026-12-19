@@ -134,7 +134,7 @@ and `pages` typed.
 
 **Forms that can be sent again.** Every form that dispatches a command carries a hidden
 idempotency key that its loader makes, and the middleware keys the commands with it
-([keys in React Router](/guides/idempotent-commands/#keys-in-react-router)). Registering also
+([retrying a request safely](/guides/react-router/#retrying-a-request-safely)). Registering also
 makes the user's id in the loader, so a registration sent again after a lost response is the same
 registration, answered as the first, instead of `AlreadyRegistered`:
 
