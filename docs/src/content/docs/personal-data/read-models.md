@@ -178,6 +178,10 @@ is written of them from then on goes under it and reads as any other row, while 
 stay out of sight. When the kept key's retention ends the key goes, and the old values read as
 `null`, while the new ones still read: the key, not the text, tells them apart.
 
+An event can hold both at once in one category, once a field [moved](/personal-data/changing-the-declaration/#changing-a-category)
+there already kept. Each value copied as it is then follows the field that holds it, and one a
+projection makes out of them, or one both hold alike, counts as kept.
+
 ## Written around the runtime
 
 A projection that takes `client.raw` writes through the driver, around the runtime. Whatever it

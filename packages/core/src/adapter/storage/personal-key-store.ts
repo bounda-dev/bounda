@@ -248,6 +248,13 @@ export const namesPerson: NamesPersonFunction = (row, person, keep = []) =>
  * `touch` records the person's last activity on every key of theirs in force, never moving one
  * back.
  *
+ * `keep` stores `key` as one a forgetting already kept, as `retain` leaves it, with the `since` and
+ * `lastActiveAt` given, whatever keys of the category the person holds, and records the category as
+ * `add` does: what a value kept in another category is sealed under once its field moves to this
+ * one, so it stays kept and its retention runs from where it ran. It never becomes the key in force,
+ * nor changes it. Called inside a transaction, with a new key: one the person already holds under
+ * that fingerprint is left as it is, and the call rejects.
+ *
  * `listDue` lists, least recently active first, the keys of a category, in force or retained,
  * whose person is not restricted, and `holdDue` sets the hold of one of them, which only the
  * retention reads, while it still records `lastActiveAt`. `nextDueHoldEnd` answers the earliest
@@ -292,6 +299,12 @@ export interface PersonalKeyStore {
   add(person: string, category: string, key: StoredPersonalKey): Promise<StoredPersonalKey>;
   remove(person: string, fingerprint: string): Promise<boolean>;
   retain(person: string, fingerprint: string, args: RetainKeyArgs): Promise<boolean>;
+  keep(
+    person: string,
+    category: string,
+    key: StoredPersonalKey,
+    args: RetainKeyArgs,
+  ): Promise<void>;
   touch(person: string, lastActiveAt: string): Promise<void>;
   listDue(args: ListDueArgs): Promise<readonly DueKey[]>;
   holdDue(person: string, fingerprint: string, lastActiveAt: string, hold: Hold): Promise<void>;

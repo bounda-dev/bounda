@@ -39,6 +39,7 @@ import { isSealed, type PersonalKey } from "./crypto.ts";
 import { isEarlierAnswer } from "./earlier-answers.ts";
 import { sealUnderAll } from "./errors.ts";
 import { envelopesIn } from "./event-store.ts";
+import { commandOwner, eventOwner } from "./field-categories.ts";
 import {
   addHeld,
   createHoldingOpen,
@@ -46,6 +47,7 @@ import {
   type HoldingOpen,
   heldAt,
   holdsRewrite,
+  sealedBeforeIn,
 } from "./held-moves.ts";
 import { fieldCategory } from "./marks.ts";
 import { personOfEvent } from "./persons.ts";
@@ -53,6 +55,7 @@ import { lifecycleStateOf, statePersonOf } from "./process-state.ts";
 import {
   type ChosenKey,
   createResealKeys,
+  type FieldToSeal,
   type OpenedReseal,
   type OpenSealedFunction,
   planEventReseal,
@@ -60,6 +63,7 @@ import {
   planUpcastReseal,
   type ResealKeys,
   type ResealPlan,
+  type SealedBefore,
 } from "./resealing.ts";
 import { marksAgree, type StoredMarks, storedMarksOf } from "./stored-marks.ts";
 import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
@@ -240,32 +244,33 @@ export interface Chosen {
 
 export interface ChosenForFunction {
   (
-    categories: readonly string[],
-    choose: (category: string) => Promise<ChosenKey>,
+    sealing: readonly FieldToSeal[],
+    before: (sealing: FieldToSeal) => Promise<SealedBefore | undefined>,
+    choose: (category: string, before: SealedBefore | undefined) => Promise<ChosenKey>,
   ): Promise<Chosen>;
 }
 
-// The key of each category a plan seals, chosen by `choose`.
-export const chosenFor: ChosenForFunction = async (categories, choose) => {
+// The key of each value a plan seals, chosen by `choose`.
+export const chosenFor: ChosenForFunction = async (sealing, before, choose) => {
   const keys = new Map<string, PersonalKey>();
   let discarded = false;
-  for (const category of categories) {
-    const chosen = await choose(category);
-    keys.set(category, chosen.key);
+  for (const value of sealing) {
+    const chosen = await choose(value.category, await before(value));
+    keys.set(value.field, chosen.key);
     discarded ||= chosen.discarded;
   }
   return { keys, discarded };
 };
 
 export interface KeyOfChosenFunction {
-  (chosen: Chosen): (category: string) => PersonalKey;
+  (chosen: Chosen): (field: string) => PersonalKey;
 }
 
-// A plan seals under the categories it names alone, each of which a key was chosen for.
+// A plan seals the fields it names alone, each of which a key was chosen for.
 export const keyOfChosen: KeyOfChosenFunction =
   ({ keys }) =>
-  (category) =>
-    keys.get(category) as PersonalKey;
+  (field) =>
+    keys.get(field) as PersonalKey;
 
 // Whom a resealed payload names: who it named before, and the person under the keys its values
 // are sealed under now, but for a key a moved value left that none of its values is under any more.
@@ -273,13 +278,13 @@ const personsAfter = (
   persons: readonly KeyedPerson[] | undefined,
   person: string,
   payload: Readonly<Record<string, unknown>>,
-  movedFrom: readonly string[],
+  sealing: readonly FieldToSeal[],
 ): readonly KeyedPerson[] => {
   const sealedUnder = Object.values(payload)
     .filter(isSealed)
     .filter(({ $personal }) => $personal.person === person)
     .map(({ $personal }) => $personal.key);
-  const left = new Set<string | null>(movedFrom);
+  const left = new Set<string | null>(sealing.flatMap(({ from }) => from));
   return mergedPersons(
     (persons ?? []).filter((held) => held.person !== person || !left.has(held.fingerprint)),
     sealedUnder.map((fingerprint) => ({ person, fingerprint })),
@@ -338,6 +343,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   // after it expired changes: each is opened once, and forgotten once it expires.
   const current = new Map<string, number>();
   const outside = wrapping.over(storage.personalKeys);
+
+  const commandOwnerOf = ({ type }: StoredCommand): string | null => {
+    const of = aggregates.commandLineage.get(type);
+    return of === undefined ? null : commandOwner(of);
+  };
 
   // Whether the event, as stored, holds a value its marks of today move to another category whose
   // move waits, as `holding` tells it.
@@ -508,8 +518,10 @@ export const createResealBatches: CreateResealBatchesFunction = ({
             { eventId: event.id, fields: opened.guessed },
           );
         }
-        const chosen = await chosenFor(opened.categories, (category) =>
-          keys.event(plan.person, category, event.position),
+        const chosen = await chosenFor(
+          opened.sealing,
+          sealedBeforeIn(transaction, () => eventOwner({ aggregates, processes }, event)),
+          (category, before) => keys.event(plan.person, category, event.position, before),
         );
         resealed.push({
           event,
@@ -657,8 +669,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           held = addHeld(held, { position: STORES_ONLY, at: await heldAt(transaction) });
         }
         if (opened === null) continue;
-        const chosen = await chosenFor(opened.categories, (category) =>
-          keys.payload(plan.person, category, entry.scheduledAt ?? null),
+        const chosen = await chosenFor(
+          opened.sealing,
+          sealedBeforeIn(transaction, () => commandOwnerOf(scheduledCommandOf(entry))),
+          (category, before) =>
+            keys.payload(plan.person, category, entry.scheduledAt ?? null, before),
         );
         if (chosen.discarded) discarded += 1;
         const payload = await opened.seal(keyOfChosen(chosen));
@@ -666,7 +681,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           dedupeKey: entry.dedupeKey,
           from: entry.command.payload,
           payload,
-          persons: personsAfter(entry.persons, plan.person, payload, opened.movedFrom),
+          persons: personsAfter(entry.persons, plan.person, payload, opened.sealing),
         });
         resealed += 1;
       }
@@ -689,8 +704,14 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           continue;
         }
         resealed += 1;
-        const written = await rewriteCommand(plan, (person, category) =>
-          keys.payload(person, category, entry.scheduledAt ?? null),
+        const before = sealedBeforeIn(transaction, () => commandOwnerOf(scheduledCommandOf(entry)));
+        const written = await rewriteCommand(plan, async (value) =>
+          keys.payload(
+            value.person,
+            value.category,
+            entry.scheduledAt ?? null,
+            await before(value),
+          ),
         );
         if (written.discarded) discarded += 1;
         await transaction.scheduler.reseal({
@@ -867,6 +888,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     // Whether it writes anything but what a move that waits leaves as it is.
     let changed = false;
     let held = false;
+    const before = sealedBeforeIn(transaction, () => commandOwnerOf(letterCommandOf(letter)));
     const rewriting =
       payloadAsRead &&
       rewrite !== null &&
@@ -879,8 +901,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     if (payloadAsRead && rewrite !== null && !rewriting) held = true;
     if (rewriting) {
       changed = true;
-      const written = await rewriteCommand(rewrite, (of, category) =>
-        keys.payload(of, category, letter.firstFailedAt),
+      const written = await rewriteCommand(rewrite, async (value) =>
+        keys.payload(value.person, value.category, letter.firstFailedAt, await before(value)),
       );
       discarded ||= written.discarded;
       stored = written.payload;
@@ -896,13 +918,13 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       held ||= holding.held();
       if (opened !== null) {
         changed = true;
-        const chosen = await chosenFor(opened.categories, (category) =>
-          keys.payload(payload.person, category, letter.firstFailedAt),
+        const chosen = await chosenFor(opened.sealing, before, (category, sealed) =>
+          keys.payload(payload.person, category, letter.firstFailedAt, sealed),
         );
         discarded ||= chosen.discarded;
         const sealed = await opened.seal(keyOfChosen(chosen));
         stored = sealed;
-        persons = personsAfter(persons, payload.person, sealed, opened.movedFrom);
+        persons = personsAfter(persons, payload.person, sealed, opened.sealing);
       }
     }
     if (held) onHeld({ position: STORES_ONLY, at: await heldAt(transaction) });

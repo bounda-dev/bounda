@@ -281,6 +281,23 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
         update(kept, { retainedSince: since, lastActiveAt, dueHold: null });
         return true;
       },
+      keep: async (person, category, key, { since, lastActiveAt }) => {
+        if (keys.has(idOf(person, key.fingerprint))) {
+          throw new Error(`A key "${key.fingerprint}" of the person is stored already`);
+        }
+        recorded.set(category, (recorded.get(category) ?? 0) + 1);
+        keys.set(idOf(person, key.fingerprint), {
+          person,
+          category,
+          key: key.key,
+          fingerprint: key.fingerprint,
+          kid: key.kid,
+          hold: null,
+          lastActiveAt,
+          retainedSince: since,
+          dueHold: null,
+        });
+      },
       touch: async (person, lastActiveAt) => {
         for (const kept of of(person)) {
           if (

@@ -387,6 +387,108 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
+    name: "a field moved between categories a law keeps alike, after a forgetting, is kept",
+    steps: [by("invoice"), forget(), deploy({ address: "contracts" }), wait(2200)],
+  },
+  {
+    name: "a field moved after a forgetting that kept it is still read only on a basis",
+    steps: [by("invoice"), forget(["records"]), deploy({ address: "contracts" })],
+  },
+  {
+    name: "a field in force moved to a category a forgetting covered stays in force",
+    steps: [by("invoice"), forget(["contracts"]), deploy({ address: "contracts" })],
+  },
+  {
+    name: "what a forgetting kept lives by the category it moved to once that keeps less for it",
+    steps: [by("invoice"), forget(), deploy({ address: "contact" }), wait(31), { do: "accept" }],
+  },
+  {
+    name: "a rebuild shows a field in force moved to the category its column lost",
+    steps: [
+      by("invoice"),
+      forget(["contact"]),
+      deploy({ address: "contact" }),
+      { do: "accept" },
+      { do: "rebuild", readModel: "entries" },
+    ],
+  },
+  {
+    name: "what one forgetting kept of two events stays kept once moved",
+    steps: [by("invoice"), by("invoice"), forget(), deploy({ address: "contracts" })],
+  },
+  {
+    name: "a forgetting replayed before a move keeps what the law keeps of where it goes",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      deploy({ address: "contracts" }),
+      forget(["contracts", "contact"]),
+      { do: "restore" },
+    ],
+  },
+  {
+    name: "an objection replayed before a move ends what was kept of where it goes",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, address: "contracts" },
+    steps: [
+      by("invoice"),
+      by("file"),
+      forget(),
+      { do: "backUp" },
+      deploy({ address: "records" }),
+      { do: "accept" },
+      forget(["records"], true),
+      { do: "restore" },
+    ],
+  },
+  {
+    name: "a copy a redaction projected once a value moved stays until a rebuild, though it moved on",
+    steps: [
+      by("invoice"),
+      wait(400),
+      by("invoice", "bo"),
+      deploy({ address: "contact" }),
+      by("register"),
+      { do: "accept" },
+      { do: "redact", who: "bo", nth: 4 },
+      deploy({ address: "contracts" }),
+    ],
+  },
+  {
+    name: "a rebuild leaves out of a column what moved on from its category, forgotten since",
+    steps: [
+      by("invoice"),
+      wait(400),
+      { do: "restrict", who: "ana", only: "contact" },
+      deploy({ address: "contact" }),
+      { do: "accept" },
+      { do: "rebuild", readModel: "entries" },
+      deploy({ address: "invoices" }),
+      { do: "rebuild", readModel: "entries" },
+    ],
+  },
+  {
+    name: "a rebuild tells apart what an event holds in force and kept in one category",
+    steps: [
+      by("invoice"),
+      forget(["records", "contact"]),
+      deploy({ address: "invoices" }),
+      { do: "rebuild", readModel: "entries" },
+      { do: "rebuild", readModel: "accounts" },
+    ],
+  },
+  {
+    name: "what a forgetting kept moves back, kept as it was",
+    steps: [
+      by("invoice"),
+      forget(),
+      deploy({ address: "contracts" }),
+      by("invoice"),
+      deploy({ address: "records" }),
+    ],
+  },
+  {
     name: "a field marked after a forgetting kept its category is kept as the rest of it",
     declaration: { ...FIRST, address: null },
     steps: [by("invoice"), forget(), deploy({ address: "invoices" })],
@@ -487,16 +589,6 @@ const DEFECTS: readonly PinnedDefect[] = [
     defect: "PD2",
     name: "a row written whole keeps out of sight what a forgetting kept of it",
     steps: [by("invoice"), forget(), by("invoice"), by("visit")],
-  },
-  {
-    defect: "PD18",
-    name: "a field moved between categories a law keeps alike, after a forgetting, is kept",
-    steps: [by("invoice"), forget(), deploy({ address: "contracts" })],
-  },
-  {
-    defect: "kept data moved in force",
-    name: "a field moved after a forgetting that kept it is still read only on a basis",
-    steps: [by("invoice"), forget(["records"]), deploy({ address: "contracts" })],
   },
   {
     defect: "PD23",

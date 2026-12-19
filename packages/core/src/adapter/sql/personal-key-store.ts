@@ -123,6 +123,11 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
     );
     return row === undefined ? null : keyOf(row);
   };
+  const recordCategory = async (category: string): Promise<void> => {
+    await db.run(`INSERT INTO ${categories} ("category") VALUES (${p(1)}) ON CONFLICT DO NOTHING`, [
+      category,
+    ]);
+  };
   return {
     get,
     // A superseded key reads with the one that took its place, while both are kept.
@@ -183,10 +188,7 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
     // made for an inactive person, as the backfill makes, still comes due. The category is
     // recorded first, so outside a transaction too no key holds one the catalogue lacks.
     add: async (person, category, key) => {
-      await db.run(
-        `INSERT INTO ${categories} ("category") VALUES (${p(1)}) ON CONFLICT DO NOTHING`,
-        [category],
-      );
+      await recordCategory(category);
       await db.run(
         `INSERT INTO ${table} ("person", "category", "key", "fingerprint", "kid", "last_active_at") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, (SELECT "last_active_at" FROM ${persons} WHERE "person" = ${p(6)} AND "forgotten_at" IS NULL)) ON CONFLICT ("person", "category") WHERE ${IN_FORCE} DO NOTHING`,
         [person, category, key.key, key.fingerprint, key.kid, person],
@@ -209,10 +211,7 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
       ).map(({ category }) => String(category)),
     recordCategories: async (named) => {
       for (const category of [...new Set(named)].sort(codePointOrder)) {
-        await db.run(
-          `INSERT INTO ${categories} ("category") VALUES (${p(1)}) ON CONFLICT DO NOTHING`,
-          [category],
-        );
+        await recordCategory(category);
       }
     },
     recordedCategories: async () =>
@@ -245,6 +244,13 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
           [since, lastActiveAt, person, fingerprint],
         )
       ).length === 1,
+    keep: async (person, category, key, { since, lastActiveAt }) => {
+      await recordCategory(category);
+      await db.run(
+        `INSERT INTO ${table} ("person", "category", "key", "fingerprint", "kid", "last_active_at", "retained_since") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)})`,
+        [person, category, key.key, key.fingerprint, key.kid, lastActiveAt, since],
+      );
+    },
     touch: async (person, lastActiveAt) => {
       await db.run(
         `UPDATE ${table} SET "last_active_at" = ${p(1)}, "forget_held_until" = NULL, "forget_attempts" = 0 WHERE "person" = ${p(2)} AND ${IN_FORCE} AND ("last_active_at" IS NULL OR "last_active_at" < ${p(3)})`,

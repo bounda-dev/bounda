@@ -1,7 +1,9 @@
 import type { Category } from "./registry.ts";
 import {
   type Basis,
+  type Database,
   FIELDS,
+  type Forgetting,
   isWrite,
   type Key,
   type Person,
@@ -15,6 +17,32 @@ import {
 
 export const opens = (state: Pick<State, "db">, value: Value): boolean =>
   value.under === "clear" || state.db.keys.some(({ id }) => id === value.under);
+
+// Whether a rebuild projects the value where the read model holds no copy of it any more: a column
+// takes what an event holds in its own category under the event's key. The address goes to one of
+// `contact`.
+export const regains = ({ keys }: Pick<State["db"], "keys">, value: Value): boolean =>
+  value.copiedUnder !== null &&
+  !keys.some(({ id }) => id === value.copiedUnder) &&
+  keys.some(({ id, category }) => id === value.under && category === "contact");
+
+export const coverOf = (one: Forgetting, category: Category): "forgot" | "retained" | null => {
+  if (one.categories.includes(category)) return "forgot";
+  if (one.retained.includes(category)) return "retained";
+  return one.whole ? "forgot" : null;
+};
+
+// Whether a rebuild leaves out the value the read model holds a copy of: its event holds it in
+// another category again, and the column's was forgotten since the event.
+export const loses = ({ keys, forgettings }: Database, value: Value): boolean =>
+  keys.some(({ id }) => id === value.copiedUnder) &&
+  !keys.some(({ id, category }) => id === value.under && category === "contact") &&
+  forgettings.some(
+    (one) =>
+      one.person === value.person &&
+      one.order > value.order &&
+      coverOf(one, "contact") === "forgot",
+  );
 
 // The categories of a read model's columns: a restriction of any hides its person's every row.
 const COLUMNS: Readonly<Record<ReadModel, readonly Category[]>> = {
@@ -39,6 +67,11 @@ export interface Expected {
   // The read models' copies of what its event no longer opens, kept in the category of the column
   // until the next rebuild, which projects what the event gives.
   readonly stale: ReadonlySet<string>;
+  // What the next rebuild projects again: the read model's copy went with the category of the
+  // column, and the event's value moved there since.
+  readonly regained: ReadonlySet<string>;
+  // What it leaves out, though the event still opens: the event's value left the column's category.
+  readonly lost: ReadonlySet<string>;
   // In a field no mark reached yet.
   readonly clear: ReadonlySet<string>;
   // Every email an event was written with, for a search by it.
@@ -85,15 +118,26 @@ export const expectedOf = ({ db }: State): Expected => {
         .map(rowOf),
     );
     const shown = copied.filter((value) => !hidden.has(rowOf(value)));
+    // A redaction rebuilds the read model on its own.
+    const again = read.filter(
+      (value) =>
+        readModel === "entries" &&
+        regains(db, value) &&
+        !hidden.has(rowOf(value)) &&
+        (basis === "legal-claims" || !covered(value.person, COLUMNS[readModel])) &&
+        (basis !== null || !value.kept),
+    );
     return {
       must: [...texts(shown.filter((value) => opened.includes(value)))],
-      may: [...texts(shown.filter((value) => !opened.includes(value)))],
+      may: [...texts([...shown.filter((value) => !opened.includes(value)), ...again])],
     };
   };
   return {
     held: texts(opened.filter(({ under }) => under !== "clear")),
     inForce: texts(opened.filter((value) => !value.kept)),
     stale: texts(read.filter((value) => !opened.includes(value) && copyKey(value) !== undefined)),
+    regained: texts(read.filter((value) => regains(db, value))),
+    lost: texts(read.filter((value) => loses(db, value))),
     clear: texts(read.filter(({ under }) => under === "clear")),
     emails: db.values
       .filter(({ field }) => field === "email")

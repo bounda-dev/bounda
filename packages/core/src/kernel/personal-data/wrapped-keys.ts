@@ -1,5 +1,6 @@
 import type {
   PersonalKeyStore,
+  RetainKeyArgs,
   RewrappedKey,
   StoredPersonalKey,
 } from "../../adapter/storage/personal-key-store.ts";
@@ -67,6 +68,10 @@ export interface PersonalKeys extends PersonalKeyStore {
    * force.
    */
   create(person: string, category: string): Promise<PersonalKey>;
+  /**
+   * Stores a new key for the person and category as one a forgetting already kept, as `keep` does.
+   */
+  createKept(person: string, category: string, kept: RetainKeyArgs): Promise<PersonalKey>;
   /**
    * A new key no store keeps, for a value of the person that must read as forgotten: what is
    * sealed under it opens nowhere once it is let go.
@@ -422,6 +427,12 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
         remember(fresh.key.fingerprint, person, Promise.resolve(fresh.key.cryptoKey));
         return fresh.key;
       },
+      createKept: async (person, category, args) => {
+        const fresh = await generate();
+        await keys.keep(person, category, fresh.stored, args);
+        remember(fresh.key.fingerprint, person, Promise.resolve(fresh.key.cryptoKey));
+        return { ...fresh.key, retained: true };
+      },
       // What this instance kept goes with the row; another instance's goes when it expires, and
       // is never read again meanwhile, since every read starts from the row.
       remove: async (person, fingerprint) => {
@@ -430,6 +441,14 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
         return removed;
       },
       retain: (person, fingerprint, args) => keys.retain(person, fingerprint, args),
+      // Wrapped on the way in, as `add` does.
+      keep: async (person, category, key, args) =>
+        keys.keep(
+          person,
+          category,
+          { ...(await wrapped(key)), fingerprint: key.fingerprint },
+          args,
+        ),
       touch: (person, lastActiveAt) => keys.touch(person, lastActiveAt),
       listDue: (args) => keys.listDue(args),
       holdDue: (person, fingerprint, lastActiveAt, hold) =>
@@ -508,6 +527,7 @@ export const keylessWrapping: KeylessWrappingFunction = () => {
         (await keys.listMany(persons)).size === 0 ? new Map() : refuse(),
       open: async () => refuse(),
       create: async () => refuse(),
+      createKept: async () => refuse(),
       discarded: () => createDisposableKey(),
     }),
     close: () => undefined,

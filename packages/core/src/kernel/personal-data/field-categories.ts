@@ -1,6 +1,8 @@
+import type { StoredEvent } from "../../contracts/event.ts";
 import { everyAggregate } from "../aggregate/build-aggregates.ts";
-import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { AggregateRuntime, AggregatesRuntime, CommandOf } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
+import { processOfStream } from "../process/lifecycle.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 
 // A field the code marks personal: the category its values are sealed in, and how an operator
@@ -9,6 +11,40 @@ export interface DeclaredField {
   readonly name: string;
   readonly category: string;
 }
+
+const ofEvent = (aggregate: AggregateRuntime, type: string): string =>
+  `event:${aggregate.identity}.${aggregate.lineage.get(type)?.identity ?? type}`;
+
+const ofProcess = ({ identity }: { readonly identity: string }): string => `process:${identity}`;
+
+export interface CommandOwnerFunction {
+  (of: CommandOf): string;
+}
+
+// What the ids of a command's fields start with, before `:<field>`.
+export const commandOwner: CommandOwnerFunction = ({ aggregate, command }) =>
+  `command:${aggregate.identity}.${command.identity}`;
+
+export interface EventOwnerArgs {
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
+  readonly processes: Pick<ProcessesRuntime, "byName">;
+}
+
+export interface EventOwnerFunction {
+  (args: EventOwnerArgs, event: Pick<StoredEvent, "aggregateType" | "type">): string | null;
+}
+
+// What the ids of an event's fields start with, those of its process's state for a lifecycle event;
+// `null` for one this code does not declare.
+export const eventOwner: EventOwnerFunction = ({ aggregates, processes }, event) => {
+  const name = processOfStream(event.aggregateType);
+  if (name !== null) {
+    const process = processes.byName[name];
+    return process === undefined ? null : ofProcess(process);
+  }
+  const aggregate = aggregates.byName[event.aggregateType];
+  return aggregate === undefined ? null : ofEvent(aggregate, event.type);
+};
 
 export interface DeclaredFieldsArgs {
   readonly aggregates: AggregatesRuntime;
@@ -33,23 +69,18 @@ export const declaredFields: DeclaredFieldsFunction = ({ aggregates, processes }
   };
   for (const aggregate of everyAggregate(aggregates)) {
     for (const event of Object.values(aggregate.eventsByType)) {
-      const identity = aggregate.lineage.get(event.type)?.identity ?? event.type;
-      add(
-        `event:${aggregate.identity}.${identity}`,
-        `${aggregate.name}.${event.type}`,
-        event.personal,
-      );
+      add(ofEvent(aggregate, event.type), `${aggregate.name}.${event.type}`, event.personal);
     }
     for (const command of Object.values(aggregate.commands)) {
       add(
-        `command:${aggregate.identity}.${command.identity}`,
+        commandOwner({ aggregate, command }),
         `${aggregate.name}.${command.type}`,
         command.personal,
       );
     }
   }
   for (const process of processes.all) {
-    add(`process:${process.identity}`, process.name, process.personal);
+    add(ofProcess(process), process.name, process.personal);
   }
   return fields;
 };

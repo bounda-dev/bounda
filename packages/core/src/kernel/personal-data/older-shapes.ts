@@ -6,6 +6,7 @@ import { probedFrom, probeValue, probing } from "../aggregate/null-reads.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { shapeRuntimeOf } from "../aggregate/stored-types.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { sameValueText } from "../shared/value-search.ts";
 import type { EnvelopedField, Envelopes, FedEnvelopes } from "./event-store.ts";
 
 // An event stored in an older shape than its type's current one, or a lifecycle event than its
@@ -430,6 +431,48 @@ export const fedBy: FedByFunction = ({ shape, payload, at, field }) => {
   return read ? [...fed] : null;
 };
 
+export interface FedFromArgs {
+  readonly shape: OlderShape;
+  // The stored payload as the upcasts read it.
+  readonly payload: Readonly<Record<string, unknown>>;
+  // The stored fields to tell of.
+  readonly fields: readonly string[];
+}
+
+export interface FedFromFunction {
+  (args: FedFromArgs): ReadonlyMap<string, readonly string[]>;
+}
+
+// By each field of the current shape, those of `fields` whose value gives it, as `fedBy` tells:
+// every one of them where the upcasts cannot tell.
+export const fedFrom: FedFromFunction = ({ shape, payload, fields }) => {
+  const current = shape.shapesOf(payload)?.at(-1);
+  const feeding = new Map<string, readonly string[]>();
+  for (const from of fields) {
+    const fed = fedBy({ shape, payload, at: 0, field: from });
+    for (const field of fed ?? (isRecord(current) ? Object.keys(current) : [])) {
+      feeding.set(field, [...(feeding.get(field) ?? []), from]);
+    }
+  }
+  return feeding;
+};
+
+export interface CopiedFromFunction {
+  (
+    value: unknown,
+    fields: readonly string[],
+    payload: Readonly<Record<string, unknown>>,
+  ): readonly string[];
+}
+
+// Of the stored `fields` that give `value`, those it is a copy of, as the rest only tell whether it
+// is there: all of them when it copies none.
+export const copiedFrom: CopiedFromFunction = (value, fields, payload) => {
+  const text = sameValueText(value);
+  const copied = fields.filter((field) => sameValueText(payload[field]) === text);
+  return copied.length > 0 ? copied : fields;
+};
+
 export interface ChangedByArgs {
   readonly shape: OlderShape;
   // The stored payload as the upcasts read it.
@@ -541,16 +584,32 @@ export interface FedEnvelopesFunction {
 export const fedEnvelopes: FedEnvelopesFunction = ({ envelopes, personal, ...args }) => {
   const held = Object.entries(envelopes);
   const fed = new Map<string, EnvelopedField>();
-  const givers = new Map<string, EnvelopedField[]>();
+  const giving = new Map<string, string[]>();
   for (const [field, enveloped] of held) {
     const { fields, guessed } = redactedFeeds({ ...args, marked: personal, redacted: [field] });
     if (guessed) continue;
     for (const given of fields) {
       if (!fed.has(given) || given === field) fed.set(given, enveloped);
-      givers.set(given, [...(givers.get(given) ?? []), enveloped]);
+      giving.set(given, [...(giving.get(given) ?? []), field]);
     }
   }
   for (const [field, enveloped] of held) if (!fed.has(field)) fed.set(field, enveloped);
-  const shared = [...givers].filter(([, all]) => new Set(all.map(({ person }) => person)).size > 1);
-  return { envelopes: Object.fromEntries(fed), shared: Object.fromEntries(shared) };
+  const enveloping = (fields: readonly string[]) =>
+    fields.map((field) => envelopes[field] as EnvelopedField);
+  const shared = [...giving]
+    .map(([given, fields]) => [given, enveloping(fields)] as const)
+    .filter(([, all]) => new Set(all.map(({ person }) => person)).size > 1);
+  const { payload, current } = args;
+  const givers = [...giving].map(
+    ([given, fields]) =>
+      [
+        given,
+        enveloping(copiedFrom(isRecord(current) ? current[given] : undefined, fields, payload)),
+      ] as const,
+  );
+  return {
+    envelopes: Object.fromEntries(fed),
+    givers: Object.fromEntries(givers),
+    shared: Object.fromEntries(shared),
+  };
 };

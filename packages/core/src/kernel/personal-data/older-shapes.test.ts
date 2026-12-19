@@ -22,6 +22,7 @@ import {
   changedBy,
   fedBy,
   fedEnvelopes,
+  fedFrom,
   olderShapeOf,
   redactedFeeds,
   shapeHolding,
@@ -203,6 +204,48 @@ describe("fedBy", () => {
     expect(fed(looked, { code: "BIO" }, "code")).toBeNull();
     const unshaped: Upcast[] = [({ value }) => (value === null ? { address: null } : value)];
     expect(fed(unshaped, { value: "Bilbao" }, "value")).toBeNull();
+  });
+});
+
+describe("fedFrom", () => {
+  const fed = (payload: Record<string, unknown>, upcast: Upcast) => {
+    const shape = olderShapeOf({
+      event: stored(payload),
+      aggregates: aggregatesOf(registryOf(upcast)),
+    });
+    if (shape === null) throw new Error("not older");
+    return fedFrom({ shape, payload, fields: Object.keys(payload) });
+  };
+
+  it("tells by each current field every stored one whose value gives it", () => {
+    expect(
+      fed({ street: "Main", town: "Oz", note: "x" }, ({ street, town, note }) => ({
+        address: `${street}, ${town}`,
+        note,
+      })),
+    ).toEqual(
+      new Map([
+        ["address", ["street", "town"]],
+        ["note", ["note"]],
+      ]),
+    );
+  });
+
+  it("tells nothing of an event the upcasts make no object of", () => {
+    expect(fed({ street: "Main" }, () => null)).toEqual(new Map());
+  });
+
+  it("takes every current field as given by one the upcasts cannot tell of", () => {
+    const strict: Upcast = ({ street }) => {
+      if (street !== "Main") throw new Error("another street");
+      return { address: street, country: "Oz" };
+    };
+    expect(fed({ street: "Main" }, strict)).toEqual(
+      new Map([
+        ["address", ["street"]],
+        ["country", ["street"]],
+      ]),
+    );
   });
 });
 
@@ -2370,7 +2413,17 @@ describe("fedEnvelopes", () => {
       note: [ANN, BOB],
     });
     const again = { person: "ann", category: "default" };
-    expect(fedWith(joined, given, { remark: ANN, gift: again }).shared).toEqual({});
+    const one = fedWith(joined, given, { remark: ANN, gift: again });
+    expect(one.shared).toEqual({});
+    expect(one.givers).toEqual({ note: [ANN, again] });
+  });
+
+  it("tells a field is made of the values it copies, and not of those that only decide whether it is there", () => {
+    const told = ({ gift, remark }: Shape) => ({ note: gift === "ring" ? remark : null });
+    const given = { gift: "ring", remark: "twice" };
+    expect(fedWith(told, given, { gift: BOB, remark: ANN }).givers).toEqual({ note: [ANN] });
+    const alike = { gift: "ring", remark: "ring" };
+    expect(fedWith(told, alike, { gift: BOB, remark: ANN }).givers).toEqual({ note: [BOB, ANN] });
   });
 
   it("gives no personal field the upcasts leave null what gives no personal field", () => {

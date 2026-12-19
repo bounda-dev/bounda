@@ -72,8 +72,9 @@ export interface NamedByFunction {
 
 // The fingerprints the forgettings name. A key still kept that is among them is named by the one
 // that kept it, as one that names it later destroys it. A key kept that is not was put in place of
-// one that is by a reseal, or was kept by a forgetting recorded before they named any: only the
-// names of those it replaced tell which.
+// one that is by a reseal, was kept by a forgetting recorded before they named any, or holds what
+// was kept in another category until its field moved to this one: only the names of those it replaced
+// tell which.
 export const namedBy: NamedByFunction = (forgettings) =>
   new Set(forgettings.flatMap(({ payload }) => payload?.fingerprints ?? []));
 
@@ -103,6 +104,8 @@ export interface KeptUnderFunction {
 // Never by when each was kept: a forgetting is dated when it was asked for, before it keeps a key,
 // and days before when a restore commits it again. Only a key no forgetting names, kept by one
 // recorded before they named any, has nothing else to go by: it is of the last such one by then.
+// Where there is none, it holds what moved to the category already kept, which no forgetting found
+// there: never what one left of it.
 export const keptUnder: KeptUnderFunction = ({ forgettings, category, by, kept }) => {
   const keeperOf = ({ names, retainedSince }: (typeof kept)[number]): Forgetting | undefined =>
     forgettings.find(({ payload }) =>
@@ -114,9 +117,10 @@ export const keptUnder: KeptUnderFunction = ({ forgettings, category, by, kept }
         coverOf(one, category) === "retained" &&
         one.timestamp <= retainedSince,
     );
-  const candidates = kept
-    .map((one) => ({ ...one, position: keeperOf(one)?.position ?? 0 }))
-    .filter(({ position }) => position <= by.position);
+  const candidates = kept.flatMap((one) => {
+    const position = keeperOf(one)?.position;
+    return position === undefined || position > by.position ? [] : [{ ...one, position }];
+  });
   const [first, ...rest] = candidates;
   if (first === undefined) return null;
   return rest.reduce(
@@ -134,14 +138,17 @@ export interface OnlyKeptArgs<Key> extends Omit<KeptUnderArgs<Key>, "kept"> {
 }
 
 export interface OnlyKeptFunction {
-  <Key>(args: OnlyKeptArgs<Key>): Key | null;
+  <Key extends { readonly key: { readonly fingerprint: string } }>(
+    args: OnlyKeptArgs<Key>,
+  ): Key | null;
 }
 
-// What `keptUnder` answers when it takes no names, which cost a read of the store: the one key
-// kept of the category, when no later forgetting could have kept it.
+// What `keptUnder` answers without the names of the keys replaced, which cost a read of the store:
+// the one key kept of the category, when a forgetting names it and no later one could have kept it.
 export const onlyKept: OnlyKeptFunction = ({ forgettings, category, by, kept }) => {
   const [only, ...others] = kept;
   if (only === undefined || others.length > 0) return null;
+  if (!namedBy(forgettings).has(only.key.fingerprint)) return null;
   const later = forgettings.some(
     (one) => one.position > by.position && coverOf(one, category) === "retained",
   );

@@ -23,7 +23,7 @@ interface Sealed {
 
 const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
 
-// Kept by law for years, and kept for a month on consent.
+// Kept by law for years, as long or for one, and kept for a month on consent.
 const categoriesOf = (retired: boolean) => ({
   invoices: {
     basis: "legal-obligation",
@@ -31,11 +31,13 @@ const categoriesOf = (retired: boolean) => ({
     ...said,
     ...(retired ? { retired } : {}),
   },
+  books: { basis: "legal-obligation", retention: "6y", ...said },
+  receipts: { basis: "legal-obligation", retention: "1y", ...said },
   contact: { basis: "consent", retention: "30d", ...said },
 });
 
 // The category the address is marked in, `undefined` for the default one.
-type Address = "invoices" | "contact" | undefined;
+type Address = "invoices" | "books" | "receipts" | "contact" | undefined;
 
 // How the address is named: `address`, `addr`, or `address` as an upcast renames `addr`.
 type Named = "address" | "addr" | "renamed";
@@ -223,6 +225,17 @@ const started = async (
   return { app, clock, order, pass, address, forgotten, remind, reminded };
 };
 
+// One that runs while the app works, as outside a test: a forgetting keeps a key after it is asked.
+const runningClock = (): FixedClock => {
+  const clock = createFixedClock(START);
+  const still = clock.now;
+  clock.now = () => {
+    clock.advance(1);
+    return still();
+  };
+  return clock;
+};
+
 // The categories the database accepted the address's values in.
 const acceptedFor = async (adapter: Adapter): Promise<readonly string[] | undefined> => {
   const declaration = await (await adapter.createStorage()).acceptedDeclaration.get();
@@ -240,7 +253,7 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
   // A customer of the first deploy, and the second one started over the same database.
   const moved = async (first: Deploy, second: Deploy, act = async (_: Started) => {}) => {
     const adapter = adapterOf();
-    const before = await started(adapter, first);
+    const before = await started(adapter, first, runningClock());
     await before.order("c-1");
     await act(before);
     await before.app.stop();
@@ -416,6 +429,195 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     await app.acceptPersonalDataChanges();
     await pass(1);
     expect(await address()).toBeNull();
+  });
+
+  const forgetting =
+    (categories?: readonly string[]) =>
+    async ({ app }: Started): Promise<void> => {
+      await app.forget("c-1", categories === undefined ? {} : { categories: categories as never });
+    };
+  const keyOf = async (adapter: Adapter, category: string) =>
+    (await (await adapter.createStorage()).personalKeys.list("c-1")).filter(
+      (key) => key.category === category,
+    );
+
+  it("goes on keeping what a forgetting kept in a category that keeps as much, with nothing to accept, until its retention ends", async () => {
+    const { adapter, app, pass, address, forgotten } = await moved(
+      { address: "invoices" },
+      { address: "books" },
+      forgetting(),
+    );
+    expect(await app.personalDataChanges()).toEqual([]);
+    expect(await address()).toBe("books");
+    const [left] = await keyOf(adapter, "invoices");
+    const keys = await keyOf(adapter, "books");
+    expect(left?.retainedSince).not.toBeNull();
+    expect(keys).toEqual([
+      expect.objectContaining({
+        retainedSince: left?.retainedSince,
+        lastActiveAt: left?.lastActiveAt,
+      }),
+    ]);
+    expect(await forgotten()).toHaveLength(1);
+
+    await pass(6 * 365);
+    expect(await address()).toBe("books");
+    await pass(3);
+    expect(await address()).toBeNull();
+    expect((await forgotten()).slice(1).flatMap(({ expired }) => expired)).toContain("books");
+  });
+
+  it("keeps in force what it was, whatever a forgetting did before to the category it moves to", async () => {
+    const { adapter, address } = await moved(
+      { address: "invoices" },
+      { address: "books" },
+      forgetting(["books"]),
+    );
+    expect(await address()).toBe("books");
+    expect(await keyOf(adapter, "books")).toMatchObject([{ retainedSince: null }]);
+  });
+
+  it("goes by what a forgetting did to the category once it is the field's, though its value was not moved yet", async () => {
+    const { adapter, app, pass, address } = await moved(
+      { address: "invoices" },
+      { address: "contact" },
+    );
+    expect(await address()).toBe("invoices");
+    await app.acceptPersonalDataChanges();
+    await app.forget("c-1", { categories: ["contact"] as never });
+    await pass(1);
+    expect(await address()).toBeNull();
+    expect(await keyOf(adapter, "contact")).toEqual([]);
+  });
+
+  it("keeps what the law keeps of a forgetting asked after the deploy, before the value was moved", async () => {
+    for (const [before, after] of [
+      [async () => {}, { categories: ["books"] }],
+      [async () => {}, {}],
+      [forgetting(), { objection: true }],
+    ] as const) {
+      const adapter = adapterOf();
+      const first = await started(adapter, { address: "invoices" }, runningClock());
+      await first.order("c-1");
+      await before(first);
+      await first.app.stop();
+      const { app, address, pass } = await started(adapter, { address: "books" }, first.clock);
+      await app.forget("c-1", after as never);
+      await pass(1);
+      expect(await address()).toBe("books");
+      expect(await keyOf(adapter, "books")).toMatchObject([{ retainedSince: expect.any(String) }]);
+      await pass(6 * 365 + 3);
+      expect(await address()).toBeNull();
+    }
+  });
+
+  it("leaves what a forgetting kept to the term of a category that keeps it for less, once accepted", async () => {
+    const { app, pass, address, forgotten } = await moved(
+      { address: "invoices" },
+      { address: "receipts" },
+      forgetting(),
+    );
+    expect(await address()).toBe("invoices");
+    expect((await app.previewPersonalDataChanges()).changes).toMatchObject([
+      { category: "receipts", moved: { from: "invoices" }, persons: 0, restricted: 0 },
+    ]);
+    await app.acceptPersonalDataChanges();
+    await pass(1);
+    expect(await address()).toBe("receipts");
+    await pass(360);
+    expect(await address()).toBe("receipts");
+    await pass(5);
+    expect(await address()).toBeNull();
+    expect((await forgotten()).at(-1)).toMatchObject({
+      reason: "retention",
+      expired: ["receipts"],
+    });
+  });
+
+  it("counts whom accepting a move would have forgotten at once, and whom a restriction of the category holds", async () => {
+    const previewed = async (
+      deploy: Deploy,
+      days: number,
+      act: (one: Started) => Promise<void>,
+    ): Promise<readonly [persons: number, restricted: number, went: boolean]> => {
+      const { app, pass, address } = await moved({ address: "invoices" }, deploy, act);
+      await pass(days);
+      const change = (await app.previewPersonalDataChanges()).changes.find((one) => one.moved);
+      await app.acceptPersonalDataChanges();
+      await pass(1);
+      return [change?.persons ?? -1, change?.restricted ?? -1, (await address()) === null];
+    };
+    const restricting =
+      (categories: readonly string[]) =>
+      async ({ app }: Started): Promise<void> => {
+        await app.restrict("c-1", {
+          ground: "accuracy-contested",
+          categories: categories as never,
+        });
+      };
+    const both =
+      (...acts: readonly ((one: Started) => Promise<void>)[]) =>
+      async (one: Started): Promise<void> => {
+        for (const act of acts) await act(one);
+      };
+    // In force, and kept, in a category that keeps past a forgetting: by their retention alone.
+    expect(await previewed({ address: "receipts" }, 1, async () => {})).toEqual([0, 0, false]);
+    expect(await previewed({ address: "receipts" }, 1, forgetting())).toEqual([0, 0, false]);
+    expect(await previewed({ address: "receipts" }, 367, forgetting())).toEqual([1, 0, true]);
+    // One that keeps nothing past a forgetting.
+    expect(await previewed({ address: "contact" }, 1, forgetting())).toEqual([1, 0, true]);
+    expect(await previewed({ address: "contact" }, 1, forgetting(["contact"]))).toEqual([
+      0,
+      0,
+      false,
+    ]);
+    // Held only by a restriction of the category it goes to.
+    const held = both(forgetting(), restricting(["receipts"]));
+    expect(await previewed({ address: "receipts" }, 1, held)).toEqual([0, 0, false]);
+    expect(await previewed({ address: "receipts" }, 367, held)).toEqual([0, 1, false]);
+    expect(
+      await previewed({ address: "contact" }, 1, both(forgetting(), restricting(["books"]))),
+    ).toEqual([1, 0, true]);
+    expect(
+      await previewed({ address: undefined }, 1, both(forgetting(), restricting(["books"]))),
+    ).toEqual([1, 0, true]);
+    // What was kept goes apart from what is in force since, past the app's retention too.
+    expect(
+      await previewed(
+        { address: undefined, retention: "90d" },
+        100,
+        both(forgetting(), ({ order }) => order("c-1"), restricting(["books"])),
+      ),
+    ).toEqual([1, 0, true]);
+  });
+
+  it("goes on keeping what an upcast renames and the code moves at once", async () => {
+    const { address, adapter, pass } = await moved(
+      { address: "invoices", named: "addr" },
+      { address: "books", named: "renamed" },
+      forgetting(),
+    );
+    await pass(1);
+    expect(await address()).toBe("books");
+    expect(await keyOf(adapter, "books")).toMatchObject([{ retainedSince: expect.any(String) }]);
+  });
+
+  it("keeps a command scheduled with a value in force, moved to a category forgotten before", async () => {
+    for (const [named, then] of [
+      ["address", "address"],
+      ["addr", "renamed"],
+    ] as const) {
+      const { reminded, pass } = await moved(
+        { address: "invoices", named },
+        { address: "books", named: then },
+        async (one) => {
+          await one.remind("30d");
+          await one.app.forget("c-1", { categories: ["books"] as never });
+        },
+      );
+      await pass(1);
+      expect(await reminded()).toMatchObject({ category: "books" });
+    }
   });
 
   it("destroys nothing after a restore while the ledger that holds what was accepted cannot be read", async () => {

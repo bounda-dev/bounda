@@ -4,7 +4,7 @@ import { type StoredCommand, upcastCommand } from "../command/stored-commands.ts
 import { isRecord } from "../shared/merge-fields.ts";
 import type { EnvelopedField, Envelopes } from "./event-store.ts";
 import type { PersonalMarks } from "./marks.ts";
-import { fedBy, type OlderShape, olderShapeThrough } from "./older-shapes.ts";
+import { fedFrom, type OlderShape, olderShapeThrough } from "./older-shapes.ts";
 
 export interface OlderCommandShapeOfArgs {
   readonly of: CommandOf;
@@ -47,6 +47,8 @@ export interface CommandAsHeld {
   readonly envelopes: Envelopes;
   // The fields of `payload` the values of more than one person feed.
   readonly shared: readonly string[];
+  // By the field of `payload`, every stored field whose envelope feeds it.
+  readonly feeding: ReadonlyMap<string, readonly string[]>;
   readonly marks: PersonalMarks | null;
 }
 
@@ -77,30 +79,24 @@ const everyField = (
 const envelopesFed = (
   shape: OlderShape,
   payload: Readonly<Record<string, unknown>>,
-  current: Readonly<Record<string, unknown>>,
   envelopes: Envelopes,
   person: string | undefined,
-): { readonly envelopes: Envelopes; readonly shared: readonly string[] } => {
-  const feeding = new Map<
-    string,
-    { readonly from: string; readonly enveloped: EnvelopedField }[]
-  >();
-  for (const [from, enveloped] of Object.entries(envelopes)) {
-    for (const field of fedBy({ shape, payload, at: 0, field: from }) ?? Object.keys(current)) {
-      feeding.set(field, [...(feeding.get(field) ?? []), { from, enveloped }]);
-    }
-  }
+): Pick<CommandAsHeld, "envelopes" | "shared" | "feeding"> => {
+  const feeding = fedFrom({ shape, payload, fields: Object.keys(envelopes) });
   const fed: Record<string, EnvelopedField> = {};
   const shared: string[] = [];
-  for (const [field, feeds] of feeding) {
+  for (const [field, stored] of feeding) {
+    const feeds = stored.map((from) => ({ from, enveloped: envelopes[from] as EnvelopedField }));
     const theirs = feeds.filter(({ enveloped }) => enveloped.person === person);
     const among = theirs.length > 0 ? theirs : feeds;
     const chosen = among.find(({ from }) => from === field) ?? among[0];
     if (chosen !== undefined) fed[field] = chosen.enveloped;
     if (new Set(feeds.map(({ enveloped }) => enveloped.person)).size > 1) shared.push(field);
   }
-  return { envelopes: fed, shared };
+  return { envelopes: fed, shared, feeding };
 };
+
+const feedingNone: ReadonlyMap<string, readonly string[]> = new Map();
 
 /**
  * A stored command's payload as what reads personal data judges it: brought to the shape its
@@ -115,21 +111,22 @@ export const commandAsHeld: CommandAsHeldFunction = ({
   envelopes,
   person,
 }) => {
-  if (of === undefined) return { payload, envelopes, shared: [], marks: null };
+  const asStored = { payload, envelopes, shared: [], feeding: feedingNone };
+  if (of === undefined) return { ...asStored, marks: null };
   const { schemaVersion: known, personal: marks } = of.command;
   const shape = olderCommandShapeOf({ of, stored });
-  if (stored.schemaVersion === known) return { payload, envelopes, shared: [], marks };
+  if (stored.schemaVersion === known) return { ...asStored, marks };
   if (shape !== null) {
     let current: unknown;
     try {
       current = upcastCommand({ of, stored, payload });
     } catch {
-      return { payload, envelopes, shared: [], marks: everyField(marks, payload, envelopes) };
+      return { ...asStored, marks: everyField(marks, payload, envelopes) };
     }
     if (!isRecord(payload) || !isRecord(current)) {
-      return { payload: current, envelopes: {}, shared: [], marks };
+      return { ...asStored, payload: current, envelopes: {}, marks };
     }
-    return { payload: current, ...envelopesFed(shape, payload, current, envelopes, person), marks };
+    return { payload: current, ...envelopesFed(shape, payload, envelopes, person), marks };
   }
-  return { payload, envelopes, shared: [], marks: everyField(marks, payload, envelopes) };
+  return { ...asStored, marks: everyField(marks, payload, envelopes) };
 };

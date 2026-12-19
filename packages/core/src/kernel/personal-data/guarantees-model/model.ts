@@ -1,4 +1,13 @@
-import { expectedOf, opens, redactable, refuses, writtenIn } from "./expected.ts";
+import {
+  coverOf,
+  expectedOf,
+  loses,
+  opens,
+  redactable,
+  refuses,
+  regains,
+  writtenIn,
+} from "./expected.ts";
 import type { Category, Declaration } from "./registry.ts";
 import {
   type Accepted,
@@ -83,11 +92,38 @@ const given = (draft: Draft, person: Person, category: Category): Key => {
     category,
     lastActive: forgotten ? null : last,
     keptBy: null,
+    moved: false,
   };
   draft.nextId += 1;
   draft.db.keys.push(key);
   return key;
 };
+
+// The key of the category what a forgetting kept in another goes on being kept under.
+const keptAs = (draft: Draft, { person, keptBy, lastActive }: Key, category: Category): Key => {
+  const held = draft.db.keys.find(
+    (key) =>
+      key.person === person &&
+      key.category === category &&
+      key.keptBy === keptBy &&
+      key.lastActive === lastActive,
+  );
+  if (held !== undefined) return held;
+  const key: Key = { id: draft.nextId, person, category, lastActive, keptBy, moved: true };
+  draft.nextId += 1;
+  draft.db.keys.push(key);
+  return key;
+};
+
+const ruledSince = (known: Accepted | null, rules: Rules, now: number): Accepted["ruled"] =>
+  Object.fromEntries(
+    CATEGORIES.map((name) => [
+      name,
+      known !== null && JSON.stringify(known.rules[name]) === JSON.stringify(rules[name])
+        ? known.ruled[name]
+        : now,
+    ]),
+  ) as Record<Category, number>;
 
 // What a start accepts by itself: what keeps as much or more, and what no data is held of.
 const settle = (draft: Draft): void => {
@@ -95,19 +131,20 @@ const settle = (draft: Draft): void => {
   const declared = rulesOf(draft.declared);
   const own = draft.declared.address;
   const behind = db.accepted === null ? null : ledgerAccepted;
-  const known = behind?.rules ?? db.accepted?.rules;
+  const ruled = behind?.rules ?? db.accepted?.rules;
   const holds = (name: Category): boolean =>
     name === "default" ? db.order > 0 : db.keys.some((key) => key.category === name);
   const rules = Object.fromEntries(
     CATEGORIES.map((name) => [
       name,
-      known === undefined || !holds(name) ? declared[name] : widest(known[name], declared[name]),
+      ruled === undefined || !holds(name) ? declared[name] : widest(ruled[name], declared[name]),
     ]),
   ) as unknown as Rules;
   // A copy that holds the address in its own category alone has no value elsewhere.
   const inCopy = db.accepted?.address ?? null;
   const settled = inCopy !== null && inCopy.length === 1 && inCopy[0] === own;
-  const address = settled ? inCopy : (behind?.address ?? inCopy);
+  const known = settled || behind === null ? db.accepted : behind;
+  const address = known?.address ?? null;
   if (settled) {
     draft.undone = [...draft.undone, ...(behind?.address ?? []).filter((name) => name !== own)];
   } else if (own !== null) {
@@ -117,17 +154,21 @@ const settle = (draft: Draft): void => {
     if (waited) draft.defects.add("PD30");
     else draft.undone = [];
   }
+  const next =
+    own === null
+      ? address
+      : [
+          ...(address ?? []).filter(
+            (name) => name !== own && holds(name) && keepsLess(declared[own], rules[name]),
+          ),
+          own,
+        ];
+  const same = known !== null && next?.join() === address?.join();
   db.accepted = {
     rules,
-    address:
-      own === null
-        ? address
-        : [
-            ...(address ?? []).filter(
-              (name) => name !== own && holds(name) && keepsLess(declared[own], rules[name]),
-            ),
-            own,
-          ],
+    ruled: ruledSince(behind ?? db.accepted, rules, draft.now),
+    address: next,
+    since: same ? known.since : draft.now,
   };
   draft.ledgerAccepted = db.accepted;
 };
@@ -165,8 +206,9 @@ interface Forget {
   readonly only: readonly Category[] | null;
   readonly keys?: readonly number[];
   readonly reason: Reason;
-  // The keys a ledger's entry names, which are all it may reach.
+  // A ledger's entry: when it was asked for, and the keys it names, which are all it may reach.
   readonly named?: readonly number[];
+  readonly at?: number;
 }
 
 const covers = (draft: Draft, { person, only, keys, reason, named }: Forget): readonly Key[] =>
@@ -185,7 +227,7 @@ const covers = (draft: Draft, { person, only, keys, reason, named }: Forget): re
 
 const forget = (draft: Draft, asked: Forget): void => {
   const { db, now } = draft;
-  const { person, only, keys, reason } = asked;
+  const { person, only, keys, reason, at = now } = asked;
   const covered = covers(draft, asked);
   if (asked.named === undefined) {
     const categories =
@@ -197,6 +239,7 @@ const forget = (draft: Draft, asked: Forget): void => {
       person,
       only: categories,
       reason,
+      at,
       keys: covered.map(({ id }) => id),
     });
     db.applied = draft.ledger.length;
@@ -230,6 +273,9 @@ const forget = (draft: Draft, asked: Forget): void => {
       (name) => gone.has(name) || (!keeping.has(name) && !holding.has(name)),
     ),
     retained: keys === undefined ? named.filter((name) => keeping.has(name)) : [],
+    at,
+    reason,
+    keys: covered.map(({ id }) => id),
   });
   if (whole) db.activity[person].forgotten = true;
   // What waits to run or failed goes with any of the keys its payload is sealed under.
@@ -271,32 +317,62 @@ const sweep = (draft: Draft): boolean => {
   return true;
 };
 
-const coverOf = (one: Forgetting, category: Category): "forgot" | "retained" | null => {
-  if (one.categories.includes(category)) return "forgot";
-  if (one.retained.includes(category)) return "retained";
-  return one.whole ? "forgot" : null;
-};
-
 // Seals the address where the code marks it: in the clear until then, or in another category,
-// where it stays while the move waits.
+// where it stays while the move waits. In the clear, it is left as the first forgetting since left
+// the category. Moved, it follows its key: what forgettings did to the category before it was the
+// address's is nothing to it, and one since destroys nothing the category kept of what was there.
 const move = (draft: Draft): void => {
   const { db } = draft;
   const own = draft.declared.address;
   if (own === null) return;
-  const { rules, address } = db.accepted as Accepted;
+  const { rules, ruled, address, since } = db.accepted as Accepted;
   const declared = rulesOf(draft.declared)[own];
   for (const value of db.values) {
     if (value.field !== "address" || value.under === null || value.redacted) continue;
     const from = value.under === "clear" ? null : keyOf(draft, value.under);
     if (from === undefined || from?.category === own) continue;
-    const less = from !== null && keepsLess(declared, rules[from.category]);
-    if (less && address?.includes(from.category) === true) continue;
-    const first = db.forgettings
-      .filter(({ order, person }) => order > value.order && person === value.person)
-      .find((one) => coverOf(one, own) !== null);
+    if (
+      from !== null &&
+      address?.includes(from.category) === true &&
+      keepsLess(declared, rules[from.category])
+    ) {
+      continue;
+    }
+    const reaching = db.forgettings.filter(
+      (one) =>
+        one.person === value.person &&
+        one.order > value.order &&
+        (from === null || one.at >= since) &&
+        coverOf(one, own) !== null,
+    );
+    const spares = (one: Forgetting): boolean =>
+      from !== null &&
+      ruled[own] <= one.at &&
+      (one.reason === "objection"
+        ? rules[own].objection
+        : (one.reason === "requested" || one.whole) && rules[own].request);
+    const objected = reaching.some(
+      (one) =>
+        one.reason === "objection" &&
+        coverOf(one, own) === "forgot" &&
+        !spares(one) &&
+        !(from !== null && from.keptBy !== null && one.keys.includes(from.id)),
+    );
+    if (from !== null && from.keptBy !== null) {
+      value.under = objected ? null : keptAs(draft, from, own).id;
+      continue;
+    }
+    const [first] = reaching;
     if (first === undefined) {
-      if (from !== null && from.keptBy !== null) draft.defects.add("kept data moved in force");
       value.under = given(draft, value.person, own).id;
+      continue;
+    }
+    if (from !== null && coverOf(first, own) === "forgot" && spares(first)) {
+      const lastActive = Math.min(from.lastActive ?? first.at, first.at);
+      value.under = objected
+        ? null
+        : keptAs(draft, { ...from, keptBy: first.order, lastActive }, own).id;
+      value.kept ||= !objected;
       continue;
     }
     const latest = db.keys
@@ -304,21 +380,14 @@ const move = (draft: Draft): void => {
         (key) =>
           key.person === value.person &&
           key.category === own &&
+          !key.moved &&
           key.keptBy !== null &&
           key.keptBy <= first.order,
       )
       .at(-1);
-    if (coverOf(first, own) === "retained" && latest !== undefined) {
-      value.under = latest.id;
-      value.kept = true;
-      continue;
-    }
-    // Nothing accepted it: the value stays where it was kept, or in force.
-    if (from !== null && !less) {
-      draft.defects.add("PD18");
-      continue;
-    }
-    value.under = null;
+    const retained = coverOf(first, own) === "retained" ? latest : undefined;
+    value.under = retained?.id ?? null;
+    value.kept ||= retained !== undefined;
   }
 };
 
@@ -329,6 +398,14 @@ const converge = (draft: Draft): void => {
   move(draft);
   while (sweep(draft)) {
     // What moved goes by the rules of where it is now.
+  }
+};
+
+// A rebuild projects what the event gives the column now, whatever its copy held.
+const project = ({ db }: Draft): void => {
+  for (const value of db.values) {
+    if (loses(db, value)) value.copiedUnder = "none";
+    else if (regains(db, value)) value.copiedUnder = value.under as number;
   }
 };
 
@@ -349,8 +426,8 @@ const reconcile = (draft: Draft): void => {
   for (const entry of ledger.slice(db.applied)) {
     switch (entry.kind) {
       case "forgetting": {
-        const { person, only, reason, keys } = entry;
-        const asked = { person, only, reason, named: keys };
+        const { person, only, reason, keys, at } = entry;
+        const asked = { person, only, reason, named: keys, at };
         if (reason !== "retention") {
           if (covers(draft, asked).length > 0) {
             if (only === null && left.has(person)) draft.defects.add("PD29");
@@ -640,6 +717,8 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
         const reached = redactable(state, step.who);
         const { text } = reached[step.nth % reached.length] as Value;
         redact(draft, text);
+        // It rebuilds the read models.
+        project(draft);
         draft.ledger.push({ kind: "redaction", text });
         db.applied = draft.ledger.length;
         break;
@@ -651,9 +730,12 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
       case "accept": {
         const own = draft.declared.address;
         const accepted = db.accepted as Accepted;
+        const rules = rulesOf(draft.declared);
         db.accepted = {
-          rules: rulesOf(draft.declared),
+          rules,
+          ruled: ruledSince(accepted, rules, draft.now),
           address: own === null ? accepted.address : [own],
+          since: draft.now,
         };
         draft.ledgerAccepted = db.accepted;
         break;
@@ -673,6 +755,7 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
         // Projects what the events give, which is nothing of a value no key opens.
         if (step.readModel === "accounts") break;
         for (const value of db.values) if (!opens(draft, value)) value.copiedUnder = "none";
+        project(draft);
         break;
       case "wait":
       case "near":

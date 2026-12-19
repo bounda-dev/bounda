@@ -47,19 +47,33 @@ const metadata = {
 
 const customer = {
   name: "customer",
+  identity: "customer",
+  lineage: new Map(),
   snapshot: { every: 1, verify: 0, fingerprint: "f" },
   retired: new Set(),
   retiredProcesses: new Set(),
 };
-const order = { name: "order", snapshot: null, retired: new Set(), retiredProcesses: new Set() };
+const order = {
+  name: "order",
+  identity: "order",
+  lineage: new Map(),
+  snapshot: null,
+  retired: new Set(),
+  retiredProcesses: new Set(),
+};
 
-const marked = (personal: object) => ({ command: { personal, schemaVersion: 1, upcasts: [] } });
+const marked = (personal: object) => ({
+  aggregate: customer,
+  command: { identity: "command", personal, schemaVersion: 1, upcasts: [] },
+});
 
 const commands = {
   RemindCustomer: marked({ person: null, fields: ["email"], categories: {} }),
   // Once `RemindCustomer`, which took a `mail`, or `NotifyCustomer`, which threw it away.
   ContactCustomer: {
+    aggregate: customer,
     command: {
+      identity: "command",
       personal: { person: null, fields: ["email"], categories: {} },
       schemaVersion: 2,
       schema: null,
@@ -72,7 +86,9 @@ const commands = {
     },
   },
   ContactBuyer: {
+    aggregate: customer,
     command: {
+      identity: "command",
       personal: { person: "customerId", fields: ["email"], categories: {} },
       schemaVersion: 2,
       schema: null,
@@ -80,7 +96,9 @@ const commands = {
     },
   },
   JoinCustomers: {
+    aggregate: customer,
     command: {
+      identity: "command",
       personal: { person: null, fields: ["email"], categories: {} },
       schemaVersion: 2,
       schema: null,
@@ -123,7 +141,10 @@ const aggregates = {
 
 const processes = {
   byName: {
-    "signup.onboarding": { personal: { person: "customerId", fields: ["email"], categories: {} } },
+    "signup.onboarding": {
+      identity: "signup.onboarding",
+      personal: { person: "customerId", fields: ["email"], categories: {} },
+    },
   },
 } as unknown as Pick<ProcessesRuntime, "byName">;
 

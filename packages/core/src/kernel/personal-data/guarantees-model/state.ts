@@ -101,6 +101,9 @@ export interface Key {
   lastActive: number | null;
   // The forgetting that kept it, `null` in force.
   keptBy: number | null;
+  // Whether a move made it, for what was kept in another category: that forgetting left nothing of
+  // this one under it.
+  readonly moved: boolean;
 }
 
 export interface Value {
@@ -126,6 +129,10 @@ export interface Forgetting {
   readonly whole: boolean;
   readonly categories: readonly Category[];
   readonly retained: readonly Category[];
+  // When it was asked for, which a copy restored does not change, and the keys it reached.
+  readonly at: number;
+  readonly reason: Reason;
+  readonly keys: readonly number[];
 }
 
 interface Reminder {
@@ -144,8 +151,12 @@ export interface Restriction {
 
 export interface Accepted {
   readonly rules: Rules;
+  // Since when each category has its rule.
+  readonly ruled: Readonly<Record<Category, number>>;
   // The categories the address may be in, its own last; `null` before any deploy marked it.
   readonly address: readonly Category[] | null;
+  // Since when it is there.
+  readonly since: number;
 }
 
 // What the database holds, which a copy of it brings back.
@@ -172,6 +183,7 @@ export type Entry =
       readonly person: Person;
       readonly only: readonly Category[] | null;
       readonly reason: Reason;
+      readonly at: number;
       readonly keys: readonly number[];
     }
   | { readonly kind: "redaction"; readonly text: string }
@@ -185,10 +197,6 @@ export type Entry =
 export type Defect =
   // A projection that writes a row whole seals what it read of a kept category in force.
   | "PD2"
-  // A value moved to a category a forgetting covered is destroyed with nothing to accept.
-  | "PD18"
-  // Part of PD18: a value kept, moved to a category no forgetting covered, is sealed in force.
-  | "kept data moved in force"
   // A copy from before a value was moved destroys it, when the key it was moved out of went since.
   | "PD23"
   // A copy from before a retention ended brings back what it destroyed, for as long as a restriction

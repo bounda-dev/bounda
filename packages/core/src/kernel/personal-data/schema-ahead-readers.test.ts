@@ -451,13 +451,33 @@ describe("what the runtime reads again in the transaction that writes", () => {
     const older = await createTestApp({ registry: registryOf(1), adapter });
     await register(older.app, "c-1");
     await older.app.stop();
-    const { app, clock, raw, race } = await racedApp({ adapter });
-    // The backfill, which would write the event in its current shape first, cannot run.
-    race(async (read) => {
-      if (read.method === "load" && read.aggregateType === BOUNDA_AGGREGATE) {
-        throw new Error("the database is busy");
-      }
+    let started = false;
+    const { app, clock, raw } = await racedApp({
+      adapter: {
+        ...adapter,
+        createStorage: async () => {
+          const storage = await adapter.createStorage();
+          return {
+            ...storage,
+            transact: (work) =>
+              storage.transact((transaction) =>
+                work({
+                  ...transaction,
+                  acceptedDeclaration: {
+                    ...transaction.acceptedDeclaration,
+                    get: async () => {
+                      if (started) throw new Error("the database is busy");
+                      return transaction.acceptedDeclaration.get();
+                    },
+                  },
+                }),
+              ),
+          };
+        },
+      },
     });
+    // The backfill, which would write the event in its current shape first, cannot run.
+    started = true;
     const [before] = await raw.eventStore.readAll({ afterPosition: 0, limit: 1 });
     await rotateAndReseal(app, clock);
     expect(await app.status()).toMatchObject({ keyRotation: { reseal: { superseded: 0 } } });

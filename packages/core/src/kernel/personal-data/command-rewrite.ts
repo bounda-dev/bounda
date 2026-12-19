@@ -9,8 +9,8 @@ import { commandAsHeld } from "./command-shapes.ts";
 import type { OpenedPayload } from "./commands.ts";
 import { isSealed, seal } from "./crypto.ts";
 import { fieldCategory, personNamedBy } from "./marks.ts";
-import { undeclaredIn } from "./older-shapes.ts";
-import type { ChosenKey } from "./resealing.ts";
+import { copiedFrom, undeclaredIn } from "./older-shapes.ts";
+import type { ChosenKey, FieldToSeal } from "./resealing.ts";
 
 export interface PlanCommandRewriteArgs {
   readonly of: CommandOf;
@@ -20,10 +20,8 @@ export interface PlanCommandRewriteArgs {
   readonly opened: OpenedPayload;
 }
 
-interface Sealing {
-  readonly field: string;
+export interface CommandFieldToSeal extends FieldToSeal {
   readonly person: string;
-  readonly category: string;
 }
 
 /**
@@ -36,7 +34,7 @@ export interface CommandRewrite {
   // Everyone a value is sealed for, `person` included.
   readonly persons: readonly string[];
   readonly schemaVersion: number;
-  readonly sealing: readonly Sealing[];
+  readonly sealing: readonly CommandFieldToSeal[];
   readonly current: Readonly<Record<string, unknown>>;
 }
 
@@ -95,26 +93,31 @@ const passedAlong = (
  */
 export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
   const { of, stored, opened } = args;
+  const read = opened.payload;
   const marks = of.command.personal;
-  if (marks === null || opened.forgotten || !isRecord(opened.payload)) return null;
+  if (marks === null || opened.forgotten || !isRecord(read)) return null;
   let current: unknown;
   try {
-    current = upcastCommand({ of, stored, payload: opened.payload });
+    current = upcastCommand({ of, stored, payload: read });
   } catch (error) {
     return { left: "throws", error };
   }
   if (!isRecord(current)) return null;
-  const kept = passedAlong(args, opened.payload, current);
-  const { envelopes, shared } = commandAsHeld({
+  const kept = passedAlong(args, read, current);
+  const { envelopes, shared, feeding } = commandAsHeld({
     of,
     stored,
-    payload: opened.payload,
+    payload: read,
     envelopes: opened.envelopes,
   });
   if (shared.length > 0) return { left: "shared", fields: shared };
   const named = marks.person === null ? stored.aggregateId : personNamedBy(current[marks.person]);
   const undeclared = undeclaredIn(of.command.schema, current);
-  const sealing: Sealing[] = [];
+  const keyOf = (field: string): readonly string[] => {
+    const value = isRecord(args.payload) ? args.payload[field] : undefined;
+    return isSealed(value) ? [value.$personal.key] : [];
+  };
+  const sealing: CommandFieldToSeal[] = [];
   for (const [field, value] of Object.entries(current)) {
     if (value === undefined || field in kept) continue;
     const marked = marks.fields.includes(field);
@@ -123,7 +126,8 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     const person = fed?.person ?? named;
     if (person === null) return "unsealable";
     const category = marked ? fieldCategory(marks, field) : DEFAULT_PERSONAL_CATEGORY;
-    sealing.push({ field, person, category });
+    const from = [...new Set(copiedFrom(value, feeding.get(field) ?? [], read).flatMap(keyOf))];
+    sealing.push({ field, person, category, from });
   }
   const [first] = sealing;
   if (first === undefined) return null;
@@ -148,28 +152,19 @@ export interface RewrittenCommand {
 export interface RewriteCommandFunction {
   (
     rewrite: CommandRewrite,
-    choose: (person: string, category: string) => Promise<ChosenKey>,
+    choose: (sealing: CommandFieldToSeal) => Promise<ChosenKey>,
   ): Promise<RewrittenCommand>;
 }
 
 /**
- * The payload a rewrite writes, each value sealed under the key `choose` gives its person and
- * category, chosen once for each.
+ * The payload a rewrite writes, each value sealed under the key `choose` gives it.
  */
 export const rewriteCommand: RewriteCommandFunction = async ({ sealing, current }, choose) => {
-  const chosen = new Map<string, Promise<ChosenKey>>();
-  const keyOf = (person: string, category: string): Promise<ChosenKey> => {
-    const id = JSON.stringify([person, category]);
-    const known = chosen.get(id);
-    if (known !== undefined) return known;
-    const key = choose(person, category);
-    chosen.set(id, key);
-    return key;
-  };
   const payload: Record<string, unknown> = { ...current };
   let discarded = false;
-  for (const { field, person, category } of sealing) {
-    const { key, discarded: thrownAway } = await keyOf(person, category);
+  for (const one of sealing) {
+    const { field, person, category } = one;
+    const { key, discarded: thrownAway } = await choose(one);
     discarded ||= thrownAway;
     payload[field] = await seal({ key, person, category, value: current[field] });
   }
