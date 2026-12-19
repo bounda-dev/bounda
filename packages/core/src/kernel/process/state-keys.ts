@@ -113,8 +113,8 @@ export const stateKeys: StateKeysFunction = ({ state, keys, eventStore, inForce,
     });
     if (key === fresh) return current();
     if (key.retained) return under(key);
-    // In force, or no one's: one the person holds none of, unless no forgetting ever reached the
-    // category.
+    // The key in force, or one no store keeps: for a copy in a category a forgetting destroyed, or
+    // in one no forgetting reached and the person holds no key of yet.
     if ((await ring.forOpen(person, key.fingerprint)) !== null) return current();
     const forgettings = (await source.forgettingsOf([person])).get(person) ?? [];
     return forgettings.some((one) => coverOf(one, category) !== null) ? null : current();
