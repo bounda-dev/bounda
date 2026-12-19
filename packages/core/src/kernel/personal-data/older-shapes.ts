@@ -430,6 +430,32 @@ export const fedBy: FedByFunction = ({ shape, payload, at, field }) => {
   return read ? [...fed] : null;
 };
 
+export interface FedFromArgs {
+  readonly shape: OlderShape;
+  // The stored payload as the upcasts read it.
+  readonly payload: Readonly<Record<string, unknown>>;
+  // The stored fields to tell of.
+  readonly fields: readonly string[];
+}
+
+export interface FedFromFunction {
+  (args: FedFromArgs): ReadonlyMap<string, readonly string[]>;
+}
+
+// By each field of the current shape, those of `fields` whose value gives it, as `fedBy` tells:
+// every one of them where the upcasts cannot tell.
+export const fedFrom: FedFromFunction = ({ shape, payload, fields }) => {
+  const current = shape.shapesOf(payload)?.at(-1);
+  const feeding = new Map<string, readonly string[]>();
+  for (const from of fields) {
+    const fed = fedBy({ shape, payload, at: 0, field: from });
+    for (const field of fed ?? (isRecord(current) ? Object.keys(current) : [])) {
+      feeding.set(field, [...(feeding.get(field) ?? []), from]);
+    }
+  }
+  return feeding;
+};
+
 export interface ChangedByArgs {
   readonly shape: OlderShape;
   // The stored payload as the upcasts read it.

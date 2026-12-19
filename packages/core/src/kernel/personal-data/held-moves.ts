@@ -1,10 +1,11 @@
 import type { StorageTransaction } from "../../adapter/adapter.ts";
+import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import { waitingMovesOf } from "./accepted-declaration.ts";
+import { fieldAcceptedAt, waitingMovesOf } from "./accepted-declaration.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { categoryOf, isSealed } from "./crypto.ts";
 import { latestOf } from "./declaration-ledger.ts";
-import type { OpenSealedFunction } from "./resealing.ts";
+import type { FieldToSeal, OpenSealedFunction, SealedBefore } from "./resealing.ts";
 
 // Values a reseal left where they are, as their move waits: `position`, the first event that holds
 // one, `Infinity` when only a stored command or a dead letter does; `at`, when the declaration that
@@ -41,7 +42,42 @@ export interface CreateHoldingOpenFunction {
   (args: HoldingOpenArgs): HoldingOpen;
 }
 
-// The moves that wait, read once a transaction, whose reseals of one person all ask.
+type Accepting = Pick<StorageTransaction, "acceptedDeclaration">;
+
+// What the database accepted, read once a transaction, whose reseals of one person all ask.
+const declarationIn = new WeakMap<object, Promise<AcceptedDeclaration | null>>();
+
+const declarationOf = (transaction: Accepting): Promise<AcceptedDeclaration | null> => {
+  const known = declarationIn.get(transaction);
+  if (known !== undefined) return known;
+  const read = transaction.acceptedDeclaration.get();
+  declarationIn.set(transaction, read);
+  return read;
+};
+
+export interface SealedBeforeInFunction {
+  (
+    transaction: Accepting,
+    owner: () => string | null,
+  ): (sealing: Pick<FieldToSeal, "field" | "from">) => Promise<SealedBefore | undefined>;
+}
+
+// What each value to seal again was sealed under, `undefined` for one written in the clear, with
+// when the database accepted its field where the code marks it: by the id the fields of its event,
+// command or process share, as `eventOwner` gives it.
+export const sealedBeforeIn: SealedBeforeInFunction =
+  (transaction, owner) =>
+  async ({ field, from }) => {
+    if (from.length === 0) return undefined;
+    const of = owner();
+    return {
+      from,
+      acceptedAt:
+        of === null ? null : fieldAcceptedAt(await declarationOf(transaction), `${of}:${field}`),
+    };
+  };
+
+// The moves that wait.
 const waitingIn = new WeakMap<object, Promise<ReadonlySet<string>>>();
 
 const waitingOf = (
@@ -51,9 +87,9 @@ const waitingOf = (
   if (categories === null) return Promise.resolve(new Set());
   const known = waitingIn.get(transaction);
   if (known !== undefined) return known;
-  const read = transaction.acceptedDeclaration
-    .get()
-    .then((declaration) => waitingMovesOf(declaration, categories));
+  const read = declarationOf(transaction).then((declaration) =>
+    waitingMovesOf(declaration, categories),
+  );
   waitingIn.set(transaction, read);
   return read;
 };

@@ -226,25 +226,27 @@ const sorted = (rows: readonly Readonly<Record<string, unknown>>[], stale: Reado
     .sort();
 
 const checkRebuilt = async (world: World, state: State, say: Say): Promise<void> => {
-  const { stale, emails } = expectedOf(state);
+  const { stale, regained, emails } = expectedOf(state);
+  const apart = new Set([...stale, ...regained]);
   for (const readModel of READ_MODELS) {
     const read = () => Promise.all(BASES.map((basis) => world.rows(readModel, basis)));
     const id = readModel === "entries" ? "entryId" : "customerId";
     const live = await read();
-    // A row that holds such a copy is hidden with it, and shown once a rebuild leaves it out.
-    const copied = new Set(
-      live
-        .flat()
-        .filter((row) => Object.values(row).some((value) => stale.has(String(value))))
-        .map((row) => row[id]),
-    );
     await world.rebuild(readModel);
     const rebuilt = await read();
+    // A row that holds such a copy is hidden with it, and shown once a rebuild leaves it out, or
+    // the other way round.
+    const copied = new Set(
+      [...live, ...rebuilt]
+        .flat()
+        .filter((row) => Object.values(row).some((value) => apart.has(String(value))))
+        .map((row) => row[id]),
+    );
     for (const [at, basis] of BASES.entries()) {
       const compared = (rows: (typeof live)[number] = []) =>
         basis === "legal-claims" ? rows : rows.filter((row) => !copied.has(row[id]));
-      const was = sorted(compared(live[at]), stale).join(" ");
-      const is = sorted(compared(rebuilt[at]), new Set()).join(" ");
+      const was = sorted(compared(live[at]), apart).join(" ");
+      const is = sorted(compared(rebuilt[at]), regained).join(" ");
       if (was !== is)
         say(`${readModel} rebuilt is, on ${basis ?? "no basis"}, ${is}, and was ${was}`);
     }

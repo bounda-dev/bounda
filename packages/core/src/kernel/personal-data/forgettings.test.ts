@@ -134,19 +134,10 @@ describe("keptUnder", () => {
     expect(keptUnder({ ...on, by: first, kept })).toBe("f9");
   });
 
-  it("takes a key no forgetting names as kept before all that are, the latest kept among several", () => {
+  it("is never a key no forgetting names, which holds what was kept elsewhere until it moved to the category", () => {
     const unnamed = [held("new", ["new"], "2026-01-02"), held("old", ["old"], "2026-01-01")];
-    expect(keptUnder({ ...on, by: first, kept: unnamed })).toBe("new");
-    expect(keptUnder({ ...on, by: first, kept: unnamed.toReversed() })).toBe("new");
+    expect(keptUnder({ ...on, by: first, kept: unnamed })).toBeNull();
     expect(keptUnder({ ...on, by: first, kept: [...unnamed, held("f1")] })).toBe("f1");
-    expect(
-      keptUnder({
-        ...on,
-        forgettings: [{ ...first, payload: null }],
-        by: first,
-        kept: [held("f1")],
-      }),
-    ).toBe("f1");
   });
 
   it("tells keys kept by forgettings recorded before they named any apart by when each was kept", () => {
@@ -168,14 +159,16 @@ describe("keptUnder", () => {
     expect(keptUnder({ ...older, by: january, kept: kept.slice(1) })).toBeNull();
   });
 
-  it("needs no names for the one key kept of a category, unless a later forgetting may have kept it", () => {
-    expect(onlyKept({ ...on, by: second, kept: ["k"] })).toBe("k");
-    expect(onlyKept({ ...on, by: first, kept: ["k"] })).toBeNull();
-    expect(onlyKept({ ...on, by: second, kept: ["k", "l"] })).toBeNull();
+  it("needs no names for the one key kept of a category that a forgetting names, unless a later one may have kept it", () => {
+    const named = (fingerprint: string) => ({ key: { fingerprint } });
+    expect(onlyKept({ ...on, by: second, kept: [named("f2")] })).toEqual(named("f2"));
+    expect(onlyKept({ ...on, by: second, kept: [named("moved")] })).toBeNull();
+    expect(onlyKept({ ...on, by: first, kept: [named("f1")] })).toBeNull();
+    expect(onlyKept({ ...on, by: second, kept: [named("f1"), named("f2")] })).toBeNull();
     expect(onlyKept({ ...on, by: second, kept: [] })).toBeNull();
     const forgot = recorded(9, { categories: ["invoices"] });
     const elsewhere = recorded(10, { retained: ["contact"] });
     const forgettings = [...on.forgettings, forgot, elsewhere];
-    expect(onlyKept({ ...on, forgettings, by: second, kept: ["k"] })).toBe("k");
+    expect(onlyKept({ ...on, forgettings, by: second, kept: [named("f2")] })).toEqual(named("f2"));
   });
 });

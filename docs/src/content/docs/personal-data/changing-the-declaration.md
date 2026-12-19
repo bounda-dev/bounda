@@ -56,7 +56,8 @@ await app.as("ops-ana").acceptPersonalDataChanges();
 
 - **The count is of the next passes.** It leaves out whose data goes later, as their retention ends
   or they are forgotten. For a field moved, it counts whoever loses its values once they move: whose
-  key of the category they go to was forgotten, or is past its retention. It reads every person the
+  retention in the category they go to has ended, or who was forgotten when that category keeps
+  nothing past a forgetting. It reads every person the
   database holds, so call it before accepting, not
   on every request; and while `behind` is above `0` the worker has that many events to read before it
   knows when each person was last active, so the numbers may change.
@@ -102,8 +103,10 @@ A field moved to another category, or out of a category into the default one or 
 anew under the person's key of its new category by the [backfill](/personal-data/marking-later/), in every
 event, process state, scheduled command and dead letter that holds it: the marks changed, so the
 worker walks the stream again, opens each value sealed under a category its field is no longer in
-and seals it under the right one, as the forgettings since it was written say, a category kept or
-forgotten included. From then on forgetting the old category no longer reaches the value, and
+and seals it under the right one. A value takes what happened to it along: in force, it stays in
+force, whatever was forgotten of the new category before the field was in it; kept by a forgetting,
+it stays kept, read only by a query that [names a basis](/personal-data/read-models/#what-a-forgetting-kept), and its
+retention goes on from when the person was last active. From then on forgetting the old category no longer reaches the value, and
 forgetting the new one does. A [remembered answer](/personal-data/forgetting/#remembered-answers) sealed under the earlier
 marks, which may quote it, is erased, and a snapshot of its stream is dropped and folded again. A
 value no key opens any more, its
@@ -126,10 +129,11 @@ declared to keep less than the database accepted; nothing is destroyed for it un
   and a forgetting keeps what either exempts. What `contact` holds of its own follows `contact`
   alone, as do the values written since under the new marks.
 - **Once you accept it, the values move.** The worker walks back to them and seals them in
-  `contact`, as a forgetting or a retention there since says: a person forgotten in `contact`, or
-  past its 30 days, loses them.
+  `contact`, and from then on they live by its rules: they go once its 30 days from when the person
+  was last active end. What a forgetting had kept goes at once, as `contact` keeps nothing past one;
+  in a category that does, it is kept until the end of that category's retention.
 - **A move to a category that keeps as much needs nothing.** The database takes the field in its
-  new category at once.
+  new category at once, and what a forgetting had kept goes on being kept.
 - **The same holds for any move**: into or out of the default category, out of a [retired
   one](#retiring-a-category), or to a category that replaces one retired with it. An instance of the
   earlier code still running keeps writing the field where its code marks it, and one that starts

@@ -14,6 +14,7 @@ import {
   createResealKeys,
   marksFingerprint,
   needsUpcastRewrite,
+  type OpenedReseal,
   planEventReseal,
   planPayloadReseal,
   planUpcastReseal,
@@ -157,6 +158,10 @@ const event = (overrides: Partial<StoredEvent>): StoredEvent => ({
 const byAggregate: PersonalMarks = { person: null, fields: ["email"], categories: {} };
 const byField: PersonalMarks = { person: "customerId", fields: ["address"], categories: {} };
 
+const categoriesIn = ({ sealing }: Pick<OpenedReseal<unknown>, "sealing">) => [
+  ...new Set(sealing.map(({ category }) => category)),
+];
+
 const sealedWith = async <Value>(plan: ResealPlanOf<Value>) => {
   if (plan === null || plan === "unsealable") throw new Error(`no plan: ${String(plan)}`);
   const key = await openedKey(await newStoredKey());
@@ -164,7 +169,7 @@ const sealedWith = async <Value>(plan: ResealPlanOf<Value>) => {
   if (opened === null) throw new Error("nothing to seal");
   return {
     person: plan.person,
-    categories: opened.categories,
+    categories: categoriesIn(opened),
     key,
     value: await opened.seal(() => key),
   };
@@ -523,15 +528,14 @@ describe("planEventReseal", () => {
     });
     if (planned === null || planned === "unsealable") throw new Error("no plan");
     const opened = await planned.opened(async () => null);
-    expect(opened?.categories).toEqual(["default", "profile"]);
+    expect(opened && categoriesIn(opened)).toEqual(["default", "profile"]);
     const keys = {
       default: await openedKey(await newStoredKey()),
       profile: await openedKey(await newStoredKey()),
     };
-    const value = (await opened?.seal((category) => keys[category as keyof typeof keys])) as Record<
-      string,
-      { $personal: { category?: string; key: string } }
-    >;
+    const value = (await opened?.seal((field) =>
+      field === "email" ? keys.default : keys.profile,
+    )) as Record<string, { $personal: { category?: string; key: string } }>;
     expect(value.email?.$personal).not.toHaveProperty("category");
     expect(value.email?.$personal.key).toBe(keys.default.fingerprint);
     expect(value.phone?.$personal).toMatchObject({
@@ -671,7 +675,9 @@ describe("planEventReseal", () => {
       value: await unseal({ key, sealed }),
     }));
     if (opened === null) throw new Error("nothing to seal");
-    expect(opened).toMatchObject({ categories: ["profile"], movedFrom: [key.fingerprint] });
+    expect(opened).toMatchObject({
+      sealing: [{ field: "email", category: "profile", from: [key.fingerprint] }],
+    });
     const { state } = (await opened.seal(() => key)) as { state: Record<string, unknown> };
     expect(categoryOf(state.email as never)).toBe("profile");
     expect(await unseal({ key, sealed: state.email as never })).toBe("a@b.c");
@@ -1005,9 +1011,13 @@ describe("createResealKeys", () => {
     const { storage, keep, forget } = await forgettings("ro");
     const named = await keep("invoices");
     const at = await forget({ retained: ["invoices"], fingerprints: [named.fingerprint] });
-    const unnamed = await keep("profile");
+    const first = await keep("profile");
+    await forget({ retained: ["profile"], fingerprints: [first.fingerprint] });
     await forget({ retained: ["profile"], fingerprints: [] });
-    await forget({ retained: ["profile"], fingerprints: [] });
+    const replacing = { ...(await newStoredKey()), at: "2026-03-01T00:00:00.000Z" };
+    await storage.transact((transaction) =>
+      transaction.personalKeys.supersede("ro", first, replacing),
+    );
     const asked: (readonly string[])[] = [];
     const keys = createResealKeys({
       transaction: storage,
@@ -1022,7 +1032,7 @@ describe("createResealKeys", () => {
     for (const category of ["invoices", "profile", "invoices", "profile"]) {
       expect(await keys.event("ro", category, at - 1)).toMatchObject({ discarded: false });
     }
-    expect(asked).toEqual([[unnamed.fingerprint]]);
+    expect(asked).toEqual([[replacing.fingerprint]]);
   });
 
   it("reads what a forgetting left retained, the person holding no key in force of it, under the one an earlier forgetting names", async () => {
@@ -1040,7 +1050,7 @@ describe("createResealKeys", () => {
 
   it("takes, of two keys of a category no forgetting names, retained at the same instant, the one the store lists last", async () => {
     const { storage } = await setup();
-    const since = "2026-01-01T00:00:00.000Z";
+    const since = "2026-01-02T00:00:00.250Z";
     for (let kept = 0; kept < 2; kept += 1) {
       const key = await storage.personalKeys.add("ty", "invoices", await newStoredKey());
       await storage.personalKeys.retain("ty", key.fingerprint, { since, lastActiveAt: since });
@@ -1064,6 +1074,111 @@ describe("createResealKeys", () => {
         key: { fingerprint: listed[1]?.key.fingerprint, retained: true },
       });
     }
+  });
+
+  describe("for a value that was sealed", () => {
+    const SINCE = "2026-01-02T00:00:00.250Z";
+    // The forgettings the tests record are asked on the 2nd of January.
+    const EARLIER = "2026-01-01T00:00:00.000Z";
+    const LATER = "2026-01-03T00:00:00.000Z";
+
+    it("keeps it in force when its key is, and kept as its key is, whatever was forgotten of the category before it was the field's", async () => {
+      const { storage, reseal, keep, forget } = await forgettings("mo");
+      const inForce = await storage.personalKeys.add("mo", "records", await newStoredKey());
+      const kept = await keep("invoices");
+      await forget({ categories: ["books"] });
+      const now = reseal();
+      for (const acceptedAt of [LATER, null]) {
+        const before = { from: [inForce.fingerprint], acceptedAt };
+        const event = await now.event("mo", "books", 1, before);
+        expect(event).toMatchObject({ discarded: false });
+        expect(event.key).not.toHaveProperty("retained", true);
+        expect(await now.payload("mo", "books", null, before)).toEqual(event);
+      }
+      const moved = await now.event("mo", "books", 1, {
+        from: [kept.fingerprint],
+        acceptedAt: LATER,
+      });
+      expect(moved).toMatchObject({ discarded: false, key: { retained: true } });
+      const keys = (await storage.personalKeys.list("mo")).filter(
+        (one) => one.category === "books",
+      );
+      expect(keys).toHaveLength(2);
+      expect(keys).toContainEqual(
+        expect.objectContaining({ retainedSince: SINCE, lastActiveAt: SINCE }),
+      );
+      // Another transaction finds the key made by this one.
+      expect(
+        (await reseal().event("mo", "books", 1, { from: [kept.fingerprint], acceptedAt: LATER }))
+          .key.fingerprint,
+      ).toBe(moved.key.fingerprint);
+    });
+
+    it("goes by the first forgetting of the category asked since the field is there and the record was written, when its key is in force", async () => {
+      const { storage, reseal, keep, forget } = await forgettings("mo");
+      const from = [
+        (await storage.personalKeys.add("mo", "records", await newStoredKey())).fingerprint,
+      ];
+      const books = await keep("books");
+      const at = await forget({ retained: ["books"], fingerprints: [books.fingerprint] });
+      await forget({ categories: ["books"] });
+      const before = { from, acceptedAt: EARLIER };
+      expect(await reseal().event("mo", "books", at - 1, before)).toMatchObject({
+        discarded: false,
+        key: { fingerprint: books.fingerprint, retained: true },
+      });
+      expect(await reseal().event("mo", "books", at, before)).toMatchObject({ discarded: true });
+      expect(await reseal().event("mo", "books", at + 1, before)).toMatchObject({
+        discarded: false,
+      });
+      expect(await reseal().payload("mo", "books", LATER, before)).toMatchObject({
+        discarded: false,
+      });
+      expect(await reseal().payload("mo", "books", EARLIER, before)).toMatchObject({
+        key: { fingerprint: books.fingerprint },
+      });
+    });
+
+    it("ends what is kept only with an objection to the category that did not keep it", async () => {
+      for (const [reason, names, discarded] of [
+        ["requested", [], false],
+        ["objection", [], true],
+        ["objection", ["it"], false],
+      ] as const) {
+        const { reseal, keep, forget } = await forgettings("mo");
+        const kept = await keep("records");
+        await forget({
+          reason,
+          categories: ["books"],
+          fingerprints: names.map(() => kept.fingerprint),
+        });
+        expect(
+          await reseal().event("mo", "books", 1, {
+            from: [kept.fingerprint],
+            acceptedAt: EARLIER,
+          }),
+        ).toMatchObject({ discarded });
+      }
+    });
+
+    it("keeps what is made of several no longer than the first of them to end, and discards a key once none of theirs is left", async () => {
+      const { storage, reseal, keep } = await forgettings("mo");
+      const inForce = await storage.personalKeys.add("mo", "default", await newStoredKey());
+      const last = await keep("invoices", "2026-02-01T00:00:00.000Z");
+      const first = await keep("records", "2026-01-15T00:00:00.000Z");
+      const from = [inForce, last, first].map(({ fingerprint }) => fingerprint);
+      const before = { from: [...from, "gone"], acceptedAt: null };
+      expect(await reseal().event("mo", "books", 1, before)).toMatchObject({
+        discarded: false,
+        key: { retained: true },
+      });
+      expect(
+        (await storage.personalKeys.list("mo")).filter(({ category }) => category === "books"),
+      ).toMatchObject([{ lastActiveAt: "2026-01-15T00:00:00.000Z" }]);
+      expect(
+        await reseal().event("mo", "books", 1, { from: ["gone"], acceptedAt: null }),
+      ).toMatchObject({ discarded: true });
+    });
   });
 
   it("goes by the first forgetting after the event to cover the category, not by a later one", async () => {
@@ -1568,7 +1683,9 @@ describe("planUpcastReseal", () => {
       const opened = await planned.opened(async (value) =>
         opens ? { value: await unseal({ key, sealed: value }) } : null,
       );
-      expect(opened).toMatchObject({ categories: ["default"], movedFrom: [] });
+      expect(opened?.sealing).toEqual([
+        { field: "email", category: "default", from: opens ? [key.fingerprint] : [] },
+      ]);
       const rewritten = (await opened?.seal(() => key)) as Record<string, unknown>;
       expect(rewritten.customerId).toBe("c-1");
       expect(rewritten).not.toHaveProperty("mail");
@@ -1690,7 +1807,7 @@ describe("planUpcastReseal", () => {
       { person: "customerId", fields: ["email", "name"], categories: { email: "contact" } },
       { customerId: "c-1", mail: await redactedValue("ana@example.com"), name },
     );
-    expect(opened.categories).toEqual([]);
+    expect(categoriesIn(opened)).toEqual([]);
     expect(opened.guessed).toBeUndefined();
     expect(redactedAgain(rewritten.email, "contact")).toBe(true);
     await expect(unseal({ key, sealed: rewritten.email as never })).resolves.toBeNull();
@@ -1727,7 +1844,7 @@ describe("planUpcastReseal", () => {
       { customerId: "c-1", mail: await redactedValue("ana@example.com") },
     );
     expect(opened.guessed).toEqual(["email"]);
-    expect(opened.categories).toEqual(["default"]);
+    expect(categoriesIn(opened)).toEqual(["default"]);
     expect(redactedAgain(rewritten.email)).toBe(true);
     expect(redactedAgain(rewritten.name)).toBe(false);
     expect(isSealed(rewritten.name)).toBe(true);
@@ -1763,7 +1880,7 @@ describe("planUpcastReseal", () => {
       { ...marked, fields: ["email", "legacy"], categories: { legacy: "profile" } },
     );
     expect(rewritten.legacy).toEqual(stored.note);
-    expect(opened.categories).toEqual(["default"]);
+    expect(categoriesIn(opened)).toEqual(["default"]);
   });
 
   it("seals in the default category what the upcasts make, under a key the current schema does not declare, of a value they opened, and each marked field in its own", async () => {
@@ -1777,7 +1894,7 @@ describe("planUpcastReseal", () => {
       async (sealed) => ({ customerId: "c-1", mail: await sealed("ana@example.com") }),
       { ...marked, categories: { email: "profile" } },
     );
-    expect(opened.categories).toEqual(["profile", "default"]);
+    expect(categoriesIn(opened)).toEqual(["profile", "default"]);
     expect(categoryOf(rewritten.email as never)).toBe("profile");
     expect(rewritten.domain).toMatchObject({ $personal: { person: "c-1" } });
     expect(categoryOf(rewritten.domain as never)).toBe("default");
@@ -1808,13 +1925,13 @@ describe("planUpcastReseal", () => {
       (payload) => ({ customerId: payload.customerId }),
       async () => ({ customerId: "c-1" }),
     );
-    expect(left.opened.categories).toEqual([]);
+    expect(categoriesIn(left.opened)).toEqual([]);
     expect(left.rewritten).toEqual({ customerId: "c-1" });
     const unshaped = await rewrittenBy(
       () => null,
       async (sealed) => ({ customerId: "c-1", mail: await sealed("ana@example.com") }),
     );
-    expect(unshaped.opened.categories).toEqual([]);
+    expect(categoriesIn(unshaped.opened)).toEqual([]);
     expect(unshaped.rewritten).toBeNull();
     expect(
       plan(

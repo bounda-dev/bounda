@@ -376,6 +376,55 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
       ]);
     });
 
+    it("keeps a key as one a forgetting already kept, beside the key in force and others kept, never in force itself", async () => {
+      const earlier = {
+        since: "2026-02-01T00:00:00.000Z",
+        lastActiveAt: "2026-01-15T00:00:00.000Z",
+      };
+      const later = { since: "2026-04-01T00:00:00.000Z", lastActiveAt: "2026-03-15T00:00:00.000Z" };
+      await store.keep("c-1", "invoices", wrapped("moved", "kid-1"), earlier);
+      expect(await store.get("c-1", "invoices")).toBeNull();
+      expect(await store.find("c-1", "f-moved")).toEqual({
+        category: "invoices",
+        key: wrapped("moved", "kid-1"),
+        retainedSince: earlier.since,
+        lastActiveAt: earlier.lastActiveAt,
+      });
+      expect(await store.recordedCategories()).toEqual(["invoices"]);
+      expect(await store.add("c-1", "invoices", stored("new"))).toEqual(stored("new"));
+      await store.keep("c-1", "invoices", stored("other"), later);
+      expect(await store.get("c-1", "invoices")).toEqual(stored("new"));
+      await store.touch("c-1", "2026-05-01T00:00:00.000Z");
+      expect(
+        (await store.list("c-1")).map(({ key, lastActiveAt }) => [key.fingerprint, lastActiveAt]),
+      ).toEqual([
+        ["f-moved", earlier.lastActiveAt],
+        ["f-new", "2026-05-01T00:00:00.000Z"],
+        ["f-other", later.lastActiveAt],
+      ]);
+      const listed = (name: string, { since, lastActiveAt }: typeof earlier) => ({
+        person: "c-1",
+        category: "invoices",
+        fingerprint: `f-${name}`,
+        lastActiveAt,
+        retainedSince: since,
+        hold: null,
+      });
+      expect(await store.listRetained({ except: [], limit: 10 })).toEqual([
+        listed("moved", earlier),
+        listed("other", later),
+      ]);
+      expect(
+        await store.listDue({
+          category: "invoices",
+          activeBefore: new Date(earlier.lastActiveAt),
+          limit: 10,
+        }),
+      ).toEqual([listed("moved", earlier)]);
+      expect(await store.remove("c-1", "f-moved")).toBe(true);
+      expect(await store.find("c-1", "f-moved")).toBeNull();
+    });
+
     it("records the last activity on the keys in force, never moving it back", async () => {
       await store.add("c-1", D, stored("1"));
       await store.add("c-1", "invoices", stored("2"));

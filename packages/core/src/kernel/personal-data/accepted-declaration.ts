@@ -232,6 +232,14 @@ const acceptedFieldOf = (
     ? declaration.fields[id]
     : undefined;
 
+export interface FieldAcceptedAtFunction {
+  (declaration: AcceptedDeclaration | null, id: string): string | null;
+}
+
+// When the database accepted the field where it is now, `null` for one it knows nothing of.
+export const fieldAcceptedAt: FieldAcceptedAtFunction = (declaration, id) =>
+  acceptedFieldOf(declaration, id)?.acceptedAt ?? null;
+
 // Whether the field's values are accepted in the category alone.
 const solelyIn = (field: AcceptedField | undefined, category: string): boolean =>
   field !== undefined && field.categories.length === 1 && field.categories[0] === category;

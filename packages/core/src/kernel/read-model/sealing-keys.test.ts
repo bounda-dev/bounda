@@ -387,7 +387,7 @@ describe("a forgetting recorded after the event", () => {
     },
   );
 
-  it("asks nothing of a person with one key kept by one forgetting, which needs no name", async () => {
+  it("asks nothing of a person with one key kept by one forgetting, which names it", async () => {
     const { keys, asked, of } = await replacedTwice("ana", "bo");
     const ring = createSealingKeyRing({
       keys: {
@@ -400,7 +400,7 @@ describe("a forgetting recorded after the event", () => {
         forgettingsOf: async (persons) =>
           new Map([
             ...(await keys.forgettingsOf(persons)),
-            ["bo", [forgetting(5, { kept: ["invoices"], named: [of("bo").first] })]],
+            ["bo", [forgetting(5, { kept: ["invoices"], named: [of("bo").firstNow] })]],
           ]),
       },
       fetching: false,

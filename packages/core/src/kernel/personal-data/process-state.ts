@@ -73,7 +73,7 @@ export interface SealStateArgs {
   readonly marks: PersonalMarks;
   readonly state: Readonly<Record<string, unknown>>;
   readonly person: string;
-  readonly key: (person: string, category: string) => Promise<PersonalKey>;
+  readonly key: (person: string, category: string, field: string) => Promise<PersonalKey>;
 }
 
 export interface SealStateFunction {
@@ -93,7 +93,12 @@ export const sealState: SealStateFunction = async ({ marks, state, person, key }
     const value = state[field];
     if (!holdsValue(value) || isSealed(value)) continue;
     const category = fieldCategory(marks, field);
-    sealed[field] = await seal({ key: await key(person, category), person, category, value });
+    sealed[field] = await seal({
+      key: await key(person, category, field),
+      person,
+      category,
+      value,
+    });
   }
   return sealed;
 };

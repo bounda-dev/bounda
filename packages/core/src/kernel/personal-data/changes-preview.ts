@@ -78,6 +78,12 @@ export interface PreviewChangesFunction {
   (args: PreviewChangesArgs): Promise<PersonalDataChangesPreview>;
 }
 
+interface Forgets {
+  readonly of: readonly string[];
+  // Whether the app's retention does, the person as a whole.
+  readonly whole: boolean;
+}
+
 interface Tally {
   persons: number;
   restricted: number;
@@ -111,23 +117,24 @@ export const previewChanges: PreviewChangesFunction = async ({
   const ends = (category: string, lastActiveAt: string | null): boolean =>
     ended(declared, category, lastActiveAt) && !ended(inForce, category, lastActiveAt);
 
-  // What the worker would forget of the person for one change, `[]` for nothing: for fields moved,
-  // the values left in the category they come from, once they go to one whose key of the person was
-  // forgotten, or is due.
+  // What the worker would forget of the person for one change, `null` for nothing. Fields moved take
+  // what happened to their values with them, so each key they leave is judged by the rules of the
+  // category they go to.
   const forgetsFor = (
     { category: changed, moved }: PersonalDataChange,
     row: StoredPerson | null,
     keys: readonly HeldPersonalKey[],
-  ): readonly string[] => {
+  ): Forgets | null => {
     if (moved !== null) {
-      if (!keys.some(({ category }) => category === moved.from)) return [];
-      const into = keys.find(({ category }) => category === changed);
-      const goes =
-        into === undefined
-          ? (row?.forgottenAt ?? null) !== null ||
-            ended(declared, changed, row?.lastActiveAt ?? null)
-          : ended(declared, changed, into.lastActiveAt);
-      return goes ? [moved.from] : [];
+      const going = keys.filter(
+        ({ category, retainedSince, lastActiveAt }) =>
+          category === moved.from &&
+          (ended(declared, changed, lastActiveAt) ||
+            (retainedSince !== null && !declared.keeps(changed, "requested"))),
+      );
+      if (going.length === 0) return null;
+      const inForce = going.some(({ retainedSince }) => retainedSince === null);
+      return { of: [changed], whole: changed === DEFAULT_PERSONAL_CATEGORY && inForce };
     }
     if (
       changed === DEFAULT_PERSONAL_CATEGORY &&
@@ -139,9 +146,10 @@ export const previewChanges: PreviewChangesFunction = async ({
         ({ category, lastActiveAt }) =>
           declared.keeps(category, "retention") && !ended(declared, category, lastActiveAt),
       );
-      return categories.all
+      const of = categories.all
         .map(({ name }) => name)
         .filter((name) => !kept.some(({ category }) => category === name));
+      return { of, whole: true };
     }
     const goes = keys.some(
       ({ category, retainedSince, lastActiveAt }) =>
@@ -151,18 +159,16 @@ export const previewChanges: PreviewChangesFunction = async ({
             inForce.keeps(category, "requested") &&
             !declared.keeps(category, "requested"))),
     );
-    return goes ? [changed] : [];
+    return goes ? { of: [changed], whole: false } : null;
   };
 
   // Any restriction holds the app's retention, which forgets the person as a whole; a category's is
   // held only by one that covers it.
   const isHeld = (
-    { category, moved }: PersonalDataChange,
+    { category }: PersonalDataChange,
+    { whole }: Forgets,
     restrictions: readonly StoredRestriction[],
-  ): boolean =>
-    category === DEFAULT_PERSONAL_CATEGORY || moved !== null
-      ? restrictions.length > 0
-      : covers(restrictions, category);
+  ): boolean => (whole ? restrictions.length > 0 : covers(restrictions, category));
 
   const tallies = waiting.map((change): readonly [PersonalDataChange, Tally] => [
     change,
@@ -184,8 +190,11 @@ export const previewChanges: PreviewChangesFunction = async ({
   );
   for await (const page of pages) {
     const keys = await storage.personalKeys.listMany(page);
-    const forgotten: { readonly person: string; readonly tally: Tally; readonly of: string[] }[] =
-      [];
+    const forgotten: {
+      readonly person: string;
+      readonly tally: Tally;
+      readonly of: readonly string[];
+    }[] = [];
     for (const person of page) {
       // A row is read before its person comes out of the merge.
       const row = rows.get(person) ?? null;
@@ -193,14 +202,14 @@ export const previewChanges: PreviewChangesFunction = async ({
       const restrictions =
         (row?.restrictedSince ?? null) === null ? [] : await storage.persons.restrictions(person);
       for (const [change, tally] of tallies) {
-        const of = forgetsFor(change, row, keys.get(person) ?? []);
-        if (of.length === 0) continue;
-        if (isHeld(change, restrictions)) {
+        const forgets = forgetsFor(change, row, keys.get(person) ?? []);
+        if (forgets === null) continue;
+        if (isHeld(change, forgets, restrictions)) {
           tally.restricted += 1;
           continue;
         }
         tally.persons += 1;
-        forgotten.push({ person, tally, of: [...of] });
+        forgotten.push({ person, tally, of: forgets.of });
       }
     }
     if (forgotten.length === 0) continue;

@@ -57,7 +57,7 @@ describe("planCommandRewrite", () => {
       person: "c-1",
       persons: ["c-1"],
       schemaVersion: 2,
-      sealing: [{ field: "email", person: "c-1", category: "contact" }],
+      sealing: [{ field: "email", person: "c-1", category: "contact", from: [] }],
       current: { customerId: "c-1", name: ADA, email: "ada@example.com" },
     });
   });
@@ -79,7 +79,14 @@ describe("planCommandRewrite", () => {
     ).toMatchObject({
       person: "c-1",
       persons: ["c-1", "c-9"],
-      sealing: [{ field: "email", person: "c-9", category: "contact" }],
+      sealing: [
+        {
+          field: "email",
+          person: "c-9",
+          category: "contact",
+          from: [testSealedValue("c-9", "9").$personal.key],
+        },
+      ],
       current: { customerId: "c-1", email: "ada@example.com" },
     });
   });
@@ -99,7 +106,9 @@ describe("planCommandRewrite", () => {
         ),
       }),
     ).toMatchObject({
-      sealing: [{ field: "contact", person: "c-1", category: "default" }],
+      sealing: [
+        { field: "contact", person: "c-1", category: "default", from: [ADA.$personal.key] },
+      ],
       current: { customerId: "c-1", email: ADA, contact: "ada@example.com" },
     });
   });
@@ -133,7 +142,14 @@ describe("planCommandRewrite", () => {
       person: "c-1",
       persons: ["c-1", "c-9"],
       schemaVersion: 2,
-      sealing: [{ field: "email", person: "c-9", category: "contact" }],
+      sealing: [
+        {
+          field: "email",
+          person: "c-9",
+          category: "contact",
+          from: [testSealedValue("c-9", "9").$personal.key],
+        },
+      ],
       current: { customerId: "c-1", label: "C-1@EXAMPLE.COM", email: "c-1@example.com" },
     });
   });
@@ -182,7 +198,7 @@ describe("planCommandRewrite", () => {
       person: "c-1",
       persons: ["c-1"],
       schemaVersion: 2,
-      sealing: [{ field: "email", person: "c-1", category: "contact" }],
+      sealing: [{ field: "email", person: "c-1", category: "contact", from: [ADA.$personal.key] }],
       current: { customerId: "c-1", email: "ada@example.com" },
     });
   });
@@ -205,7 +221,14 @@ describe("planCommandRewrite", () => {
       person: "c-9",
       persons: ["c-9"],
       schemaVersion: 2,
-      sealing: [{ field: "email", person: "c-9", category: "contact" }],
+      sealing: [
+        {
+          field: "email",
+          person: "c-9",
+          category: "contact",
+          from: [testSealedValue("c-9", "9").$personal.key],
+        },
+      ],
       current: { email: "ada@example.com", name: undefined, note: "hi" },
     });
   });
@@ -267,7 +290,7 @@ describe("planCommandRewrite", () => {
 });
 
 describe("rewriteCommand", () => {
-  it("seals each value under the key chosen once for its person and category, naming whom it is sealed for", async () => {
+  it("seals each value under the key chosen for it, naming whom it is sealed for", async () => {
     const key = await createDisposableKey();
     const chosen: string[] = [];
     const written = await rewriteCommand(
@@ -276,9 +299,9 @@ describe("rewriteCommand", () => {
         persons: ["c-1", "c-9"],
         schemaVersion: 2,
         sealing: [
-          { field: "name", person: "c-1", category: "contact" },
-          { field: "email", person: "c-1", category: "contact" },
-          { field: "phone", person: "c-9", category: "contact" },
+          { field: "name", person: "c-1", category: "contact", from: [] },
+          { field: "email", person: "c-1", category: "contact", from: ["k"] },
+          { field: "phone", person: "c-9", category: "contact", from: [] },
         ],
         current: {
           customerId: "c-1",
@@ -288,12 +311,12 @@ describe("rewriteCommand", () => {
           old: ADA,
         },
       },
-      async (person, category) => {
-        chosen.push(`${person}:${category}`);
+      async ({ field, person, category, from }) => {
+        chosen.push(`${field}:${person}:${category}:${from}`);
         return { key, discarded: person === "c-9" };
       },
     );
-    expect(chosen).toEqual(["c-1:contact", "c-9:contact"]);
+    expect(chosen).toEqual(["name:c-1:contact:", "email:c-1:contact:k", "phone:c-9:contact:"]);
     expect(written.discarded).toBe(true);
     const kept = await rewriteCommand(
       { person: "c-1", persons: ["c-1"], schemaVersion: 2, sealing: [], current: { old: ADA } },

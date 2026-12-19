@@ -117,6 +117,14 @@ reads nothing in it.
 Over SQL, `createSqlAcceptedDeclarationStore` and `acceptedDeclarationTableStatement` in
 `@bounda-dev/core/adapter/sql` cover it.
 
+### A key kept from the start
+
+`PersonalKeyStore.keep` stores a new key as one a forgetting already kept, with the `since` and
+`lastActiveAt` it is given, beside the key in force and others kept of the category, and records the
+category as `add` does. It is never the key in force. The runtime calls it for what a forgetting had
+kept, when its field [moves to another category](/personal-data/changing-the-declaration/#changing-a-category).
+A custom adapter adds it; the storage contracts cover it.
+
 ### The categories a write names
 
 `PersonalKeyStore.recordCategories` records [categories](/personal-data/categories/) in the catalogue

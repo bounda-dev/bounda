@@ -66,7 +66,9 @@ import {
   unseal,
 } from "./crypto.ts";
 import { openTextWith, textPersons } from "./errors.ts";
+import { eventOwner } from "./field-categories.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
+import { sealedBeforeIn } from "./held-moves.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import {
   changedBy,
@@ -1345,13 +1347,15 @@ const scrubbed = async (
 const rewritingIn = (
   transaction: StorageTransaction,
   keys: ResealKeys,
-  rewrites: RewritesFunction,
+  { rewrites, ...declared }: Pick<RedactWithinArgs, "rewrites" | "aggregates" | "processes">,
 ): Rewriting => ({
   allowed: once(() => rewrites(transaction.checkpointStore)),
   payload: async (plan, event) => {
     const opened = await plan.opened(keys.open);
-    const chosen = await chosenFor(opened.categories, (category) =>
-      keys.event(plan.person, category, event.position),
+    const chosen = await chosenFor(
+      opened.sealing,
+      sealedBeforeIn(transaction, () => eventOwner(declared, event)),
+      (category, before) => keys.event(plan.person, category, event.position, before),
     );
     return opened.seal(keyOfChosen(chosen));
   },
@@ -1429,7 +1433,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
   const resealKeys = createResealKeys({ transaction, keys: args.keys });
   const reading = {
     open: resealKeys.open,
-    rewriting: rewritingIn(transaction, resealKeys, args.rewrites),
+    rewriting: rewritingIn(transaction, resealKeys, args),
   };
   const disposable = await createDisposableKey();
   const values: RedactedValue[] = [];

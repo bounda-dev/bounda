@@ -16,6 +16,14 @@ import {
 export const opens = (state: Pick<State, "db">, value: Value): boolean =>
   value.under === "clear" || state.db.keys.some(({ id }) => id === value.under);
 
+// Whether a rebuild projects the value where the read model holds no copy of it any more: a column
+// takes what an event holds in its own category under the event's key. The address goes to one of
+// `contact`.
+export const regains = ({ keys }: Pick<State["db"], "keys">, value: Value): boolean =>
+  value.copiedUnder !== null &&
+  !keys.some(({ id }) => id === value.copiedUnder) &&
+  keys.some(({ id, category }) => id === value.under && category === "contact");
+
 // The categories of a read model's columns: a restriction of any hides its person's every row.
 const COLUMNS: Readonly<Record<ReadModel, readonly Category[]>> = {
   entries: ["default", "invoices", "records", "contact"],
@@ -39,6 +47,9 @@ export interface Expected {
   // The read models' copies of what its event no longer opens, kept in the category of the column
   // until the next rebuild, which projects what the event gives.
   readonly stale: ReadonlySet<string>;
+  // What the next rebuild projects again: the read model's copy went with the category of the
+  // column, and the event's value moved there since.
+  readonly regained: ReadonlySet<string>;
   // In a field no mark reached yet.
   readonly clear: ReadonlySet<string>;
   // Every email an event was written with, for a search by it.
@@ -85,15 +96,25 @@ export const expectedOf = ({ db }: State): Expected => {
         .map(rowOf),
     );
     const shown = copied.filter((value) => !hidden.has(rowOf(value)));
+    // A redaction rebuilds the read model on its own.
+    const again = read.filter(
+      (value) =>
+        readModel === "entries" &&
+        regains(db, value) &&
+        !hidden.has(rowOf(value)) &&
+        (basis === "legal-claims" || !covered(value.person, COLUMNS[readModel])) &&
+        (basis !== null || !value.kept),
+    );
     return {
       must: [...texts(shown.filter((value) => opened.includes(value)))],
-      may: [...texts(shown.filter((value) => !opened.includes(value)))],
+      may: [...texts([...shown.filter((value) => !opened.includes(value)), ...again])],
     };
   };
   return {
     held: texts(opened.filter(({ under }) => under !== "clear")),
     inForce: texts(opened.filter((value) => !value.kept)),
     stale: texts(read.filter((value) => !opened.includes(value) && copyKey(value) !== undefined)),
+    regained: texts(read.filter((value) => regains(db, value))),
     clear: texts(read.filter(({ under }) => under === "clear")),
     emails: db.values
       .filter(({ field }) => field === "email")

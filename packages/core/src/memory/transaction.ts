@@ -236,6 +236,12 @@ const trackedPersonalKeys = (
         personalKeys.retain(person, fingerprint, args),
       );
     },
+    keep: async (person, category, key, args) => {
+      await tracked(entries, id(person, key.fingerprint), () =>
+        personalKeys.keep(person, category, key, args),
+      );
+      undos.push(() => unrecord(category));
+    },
     touch: async (person, lastActiveAt) =>
       trackedAll(
         entries,
