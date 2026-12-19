@@ -100,7 +100,7 @@ export const repository = async ({ client, email }: Query.RepositoryArgs) =>
   );
 ```
 
-`matching` names the sealed fields the statement goes by ([why](#in-sql-you-write)).
+`matching` names the sealed fields the statement mentions ([why](#in-sql-you-write)).
 
 While a [reseal](/personal-data/rotating-keys/#recovering-from-a-full-compromise) moves the table under the database's new key,
 a value has two indexes, one under each key, and the table holds one of them. `where` matches both;
@@ -209,8 +209,10 @@ a projection makes out of them, or one both hold alike, counts as kept.
 
 Your SQL sees what is stored, so it would match a row by the value that was kept. `client.unrestricted()`
 therefore leaves out every row that holds one, whatever else is in it, and a page, a count or a total
-of the statement lacks rows that `table` reads. To read them, name in `matching` the sealed fields the
-statement filters, joins, groups or sorts by, or `[]` when it only selects them:
+of the statement lacks rows that `table` reads. To read them, name in `matching` every sealed field the
+statement mentions, its `__index` and `__key` columns included. Only selecting the field itself, under
+its own name or through `*`, needs no name; a column under another name or inside an expression does.
+`[]` is for a statement that mentions none otherwise:
 
 ```ts
 // app/read/customer-orders/queries/spent.ts
@@ -221,7 +223,9 @@ export const repository = ({ client }: Query.RepositoryArgs) =>
   );
 ```
 
-It then reads the rows `table` does, except those whose kept value is in a field you name.
+It then reads the rows `table` does, except those whose kept value is in a field you name. A field
+you mention and do not name may tell of its kept value
+([what is not covered](/reference/limitations/#restricted-rows)).
 
 ### Written back by a projection
 

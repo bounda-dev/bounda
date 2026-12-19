@@ -272,7 +272,10 @@ A [restriction](/personal-data/restricting/) leaves a person's rows out of what 
   check only that one is there:
   - a statement that reads the table under a second alias needs it on that one too;
   - one that gives it [`matching`](/personal-data/read-models/#in-sql-you-write) without a sealed field
-    it goes by may find a row by a value that was kept, which still reads as `null`;
+    it mentions may tell of a value that was kept. `SELECT c.email__index AS ix` answers its blind index,
+    the same for every row with that value, and `SELECT CASE WHEN c.email__index = '…' THEN 1 END AS hit`
+    whether it is the one compared. With `email` in `matching`, neither answers the row. The value itself
+    still reads as `null`, and a row that shows its key or its sealed text under another name is dropped;
   - one that puts it beside an `OR` lets the rows reach a `COUNT` or a `SUM`. A row it answers is still
     dropped;
   - one through `client.raw`, the driver, leaves the rows out only when it holds it.

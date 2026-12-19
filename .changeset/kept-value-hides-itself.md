@@ -7,8 +7,10 @@
 What to look at in an app:
 
 - **A projection that writes new data on a person's old rows brings them back** to lists, counts and totals, with their columns that are not personal. Do not write to those rows, or mark those columns `.personal()` in the category that is kept: [What a forgetting kept](https://docs.bounda.dev/personal-data/read-models/#what-a-forgetting-kept).
-- **SQL you write leaves those rows out, as before, until it says what it matches by.** `client.unrestricted(alias, { matching: ["email"] })` names the sealed fields the statement filters, joins, groups or sorts by, `[]` for none, and then reads the rows `table` does, except those whose kept value is in a field named. Without it, a count in SQL is lower than that of `table`.
+- **SQL you write leaves those rows out, as before, until it says what it matches by.** `client.unrestricted(alias, { matching: ["email"] })` names every sealed field the statement mentions, its `__index` and `__key` columns included, but to select the field itself under its own name or through `*`; `[]` is for a statement that mentions none otherwise. It then reads the rows `table` does, except those whose kept value is in a field named. Without `matching`, a count in SQL is lower than that of `table`. A field mentioned and not named, as in `SELECT c.email__index AS ix`, may tell of its kept value: [Restricted rows](https://docs.bounda.dev/reference/limitations/#restricted-rows).
 - **An adapter of your own** takes `matching` as the third argument of `RestrictedReads.condition`, and leaves a row out by `isReadOnNoBasis`; `keptValuesContract` proves it. An adapter built on `createSqlRestrictedReads` has nothing to do.
+
+A row with a kept value in a `clear` column is now left out from the moment of the forgetting, not once the read model has projected it.
 
 A value written in a category already forgotten is now marked as no one's when it is written. Rows written before count once too many beside a kept value, though no query reads the value, until the read model is rebuilt.
 
