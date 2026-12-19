@@ -72,16 +72,14 @@ That is polling, and the only way for now: nothing pushes new events to a reader
 browser does the same through a route of its own:
 
 ```ts
-// app/routes/stream.ts, fetched by the page every few seconds with the last position it holds
-import { bounda } from "@bounda-dev/react-router/app";
-import { data } from "react-router";
-import type { Route } from "./+types/stream";
-
-export const loader = async ({ request, context }: Route.LoaderArgs) => {
+// GET /stream?after=42, fetched by the page every few seconds with the last position it holds
+const stream = async (request: Request): Promise<Response> => {
   await requireOperator(request); // your authentication
   const after = Number(new URL(request.url).searchParams.get("after") ?? 0);
-  if (!Number.isSafeInteger(after) || after < 0) throw data("Not a position", { status: 400 });
-  return context.get(bounda).events.read({ after });
+  if (!Number.isSafeInteger(after) || after < 0) {
+    return Response.json({ error: "Not a position" }, { status: 400 });
+  }
+  return Response.json(await app.events.read({ after }));
 };
 ```
 
@@ -91,8 +89,8 @@ export const loader = async ({ request, context }: Route.LoaderArgs) => {
   every role.
 - **On Cloudflare.** `connect(stub).events.read`: the Durable Object answers it over RPC, a
   refusal included, and each read is one request to the object.
-- **In React Router.** `context.get(bounda).events.read` in a loader or an action, on Node and on
-  Cloudflare alike.
+- **On the client an integration gives**, such as [React Router's](/guides/react-router/)
+  `context.get(bounda)`, on Node and on Cloudflare alike.
 
 The JSON API of `createWorker` does not serve it: it has no operator endpoint.
 

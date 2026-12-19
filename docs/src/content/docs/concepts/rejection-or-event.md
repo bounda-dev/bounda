@@ -95,9 +95,8 @@ dead-letters, and never turns into an answer the handler might ignore.
   the run, so a refusal would end as a dead letter like a bug. Dudycz makes the same point about
   asynchronous handlers: with no caller to catch the error, a refusal should be data.
 - **A `Result` type everywhere.** A reaction's `await` already returns the rejection as a value,
-  which is what a `Result` would give; at `app.commands`, a throw is what an HTTP action or a test
-  expects, and [`failure`](/guides/react-router/#errors-from-the-domain) turns it into a React
-  Router action's response.
+  which is what a `Result` would give; at `app.commands`, a throw is what a request handler or a test
+  expects, and its `code` says [which status answers it](/reference/errors/#over-http).
 
 ## What stays outside
 

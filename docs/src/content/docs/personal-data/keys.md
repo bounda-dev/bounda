@@ -191,9 +191,8 @@ another tenant's. Which tenant an app serves depends on the host:
   }));
   ```
 
-  `boot()`, the CLI and the React Router host call it with the tenant they serve; the React Router
-  host boots one app per tenant its middleware's `tenant` names (see
-  [React Router](/guides/react-router/#tenants)). `configForTenant` gives the configuration of one
+  `boot()` and the CLI call it with the tenant they serve, and so does a host that boots an app for each
+  ([tenants](/guides/deployment/#tenants)). `configForTenant` gives the configuration of one
   tenant, for code of your own.
 
 A tenant whose name changes is another tenant: its database is refused with the old name's record.

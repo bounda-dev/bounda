@@ -70,7 +70,11 @@ export const SECTIONS: readonly DocsSection[] = [
       },
       {
         label: "The app",
-        pages: [{ slug: "guides/testing" }, { slug: "guides/react-router", label: "React Router" }],
+        pages: [
+          { slug: "guides/testing" },
+          { slug: "guides/serving-requests" },
+          { slug: "guides/react-router", label: "With React Router" },
+        ],
       },
       {
         label: "Changing what is stored",
