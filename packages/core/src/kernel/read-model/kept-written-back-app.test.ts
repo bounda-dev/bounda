@@ -210,6 +210,7 @@ const setUp = async (adapter: Adapter, project: Project, deploy: Deploy = {}) =>
   const read = async () => ({ open: await rows(), kept: await rows("erasure-exemption") });
   return {
     app,
+    send,
     order: sent("order"),
     move: sent("move"),
     // Their events are projected in one batch.
@@ -550,6 +551,44 @@ it.each(adapters)(
     await next.app.runUntilIdle();
     await next.app.rebuildReadModel("homes");
     expect(await next.read()).toEqual({ open: [card], kept: [card, made] });
+  },
+);
+
+describe.each(adapters)(
+  "a value in the clear written back before its forgetting is projected, of a person already back, %s",
+  (_, adapterOf) => {
+    it.each<[string, (payload: Payload) => Fields]>([
+      ["alone in its row", () => ({})],
+      ["beside a sealed one", ({ address }) => ({ address })],
+    ])("stays restricted, %s", async (_how, beside) => {
+      const project: Project = async ({ event: { aggregateId: customerId, payload }, table }) => {
+        const { rowId } = payload;
+        if (rowId !== "r-2") {
+          const given = { plain: payload.address, ...beside(payload) };
+          await table.upsert({ rowId, customerId, ...given } as Row);
+          return;
+        }
+        const row = await rowOf(table);
+        await table.upsert(row);
+        await table.upsert({ ...row, rowId });
+      };
+      const { app, move, send, settled } = await setUp(adapterOf(), project);
+      await move("r-1", OLD);
+      await send("move", "r-2", NEW);
+      await app.forget("ana");
+      await send("move", "r-3", NEW);
+      await app.runUntilIdle();
+      const row = (rowId: string, address: string) => ({
+        rowId,
+        plain: address,
+        ...beside({ address } as Payload),
+      });
+      const back = row("r-3", NEW);
+      expect(await settled()).toEqual({
+        open: [back],
+        kept: [row("r-1", OLD), row("r-2", OLD), back],
+      });
+    });
   },
 );
 

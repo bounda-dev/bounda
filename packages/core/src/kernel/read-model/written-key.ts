@@ -41,7 +41,7 @@ export const fieldsGiving: FieldsGivingFunction = ({ payload }, value) => {
 };
 
 export interface WrittenKeyArgs {
-  readonly keys: Pick<SealingKeys, "forWrite" | "forCopy" | "inPlaceOf">;
+  readonly keys: Pick<SealingKeys, "forWrite" | "forCopy" | "forOpen" | "inPlaceOf">;
   // The handlings the value may come from: the one that writes it, or, for one written through
   // `client.raw` and sealed once the batch is projected, each that took it. None outside a
   // projection.
@@ -90,9 +90,19 @@ export const writtenKey: WrittenKeyFunction = async ({
   const text = sameValueText(value);
   const equal = reads.filter((read) => sameValueText(read.value) === text);
   const here = equal.filter((read) => read.category === category);
-  if (here.some(({ key }) => !key.retained)) return keys.forWrite(person, category, null);
+  if (here.length > 0) {
+    // A value in the clear was read under the key its row names, which the runtime marks as kept
+    // only once the read model projects the forgetting: the person's keys say it from before.
+    const held = await Promise.all(here.map(({ key }) => keys.forOpen(person, key.fingerprint)));
+    const under = held.filter((key) => key !== null);
+    return under.some((key) => !key.retained)
+      ? keys.forWrite(person, category, null)
+      : keys.inPlaceOf(
+          person,
+          under.map((key) => ({ key })),
+        );
+  }
   if (kept.length === 0) return asEvent();
-  if (here.length > 0) return keys.inPlaceOf(person, here);
   const [elsewhere] = equal;
   if (elsewhere !== undefined) {
     return equal.some(({ key }) => !key.retained)
