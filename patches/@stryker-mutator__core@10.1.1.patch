@@ -1,0 +1,13 @@
+diff --git a/dist/src/reporters/mutation-test-report-helper.js b/dist/src/reporters/mutation-test-report-helper.js
+index a192b93286cd9f6ad9ac3e93505ec3546a2f6c0c..6db8c6612c3cf9d6d5fddc3f9f19917ee19f2a17 100644
+--- a/dist/src/reporters/mutation-test-report-helper.js
++++ b/dist/src/reporters/mutation-test-report-helper.js
+@@ -128,7 +128,7 @@ export class MutationTestReportHelper {
+         await this.fs.mkdir(path.dirname(this.options.incrementalFile), {
+             recursive: true,
+         });
+-        await this.fs.writeFile(this.options.incrementalFile, JSON.stringify(report, null, 2), 'utf-8');
++        await this.fs.writeFile(this.options.incrementalFile, JSON.stringify(report), 'utf-8');
+     }
+     determineExitCode(metrics) {
+         const { mutationScore } = metrics.systemUnderTestMetrics.metrics;
