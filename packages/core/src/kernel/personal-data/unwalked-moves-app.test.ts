@@ -200,6 +200,42 @@ const stoppingPast = (adapter: Adapter, position: number): Adapter => ({
   },
 });
 
+// A database on which something happens once the walk, which left a value whose move waits, has
+// read every event, and whose walk seals nothing from then on.
+const onceAllRead = (adapter: Adapter, happens: () => Promise<unknown>): Adapter => {
+  let happened = false;
+  const stopping = stoppingPast(adapter, 0);
+  return {
+    ...adapter,
+    createStorage: async (...args) => {
+      const [opened, stopped] = [
+        await adapter.createStorage(...args),
+        await stopping.createStorage(...args),
+      ];
+      return {
+        ...opened,
+        transact: (work) => (happened ? stopped : opened).transact(work),
+        checkpointStore: {
+          ...opened.checkpointStore,
+          // What it reads next, before it goes through the commands and the dead letters.
+          get: async (subscriber) => {
+            if (subscriber.endsWith(":stores") && !happened) {
+              const left = (await opened.checkpointStore.list()).some(
+                (row) => row.subscriber.endsWith(":waiting") && row.position > 0,
+              );
+              if (left) {
+                happened = true;
+                await happens();
+              }
+            }
+            return opened.checkpointStore.get(subscriber);
+          },
+        },
+      };
+    },
+  };
+};
+
 const adapters: readonly [string, () => Adapter][] = [
   ["memory", () => memory()],
   ["SQLite (node:sqlite)", () => createNodeSqliteAdapter().adapter],
@@ -266,6 +302,22 @@ describe.each(adapters)("a field moved before its values followed, on %s", (_nam
     ]);
   });
 
+  it("asks of a field renamed in the same deploy from everywhere the one it was may be", async () => {
+    const adapter = adapterOf();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("invoices"));
+    await first.order();
+    await first.app.stop();
+    await (await deploy(adapter, address("books"))).app.stop();
+    const last = await deploy(adapter, {
+      fields: { street: "contact" },
+      upcast: ({ address: held }) => ({ street: held }),
+    });
+    expect(await last.asked()).toEqual(["invoices->contact"]);
+    await last.pass(31);
+    expect(await last.held()).toEqual({ address: "invoices" });
+  });
+
   it("asks only from where they went once the walk reached the end", async () => {
     const adapter = adapterOf();
     const deploy = deployment();
@@ -318,6 +370,26 @@ describe.each(adapters)("a field moved before its values followed, on %s", (_nam
     await last.pass(8);
     expect(await last.held()).toEqual({ address: "invoices" });
   });
+
+  it("asks of a move accepted while the walk, which left its values, reached the end", async () => {
+    const adapter = adapterOf();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("invoices"));
+    await first.order();
+    await first.app.stop();
+    const operator = await deploy(adapter, address("contact"));
+    const second = await deploy(
+      onceAllRead(adapter, () => operator.app.acceptPersonalDataChanges()),
+      address("contact"),
+    );
+    await second.pass();
+    expect(await second.asked()).toEqual([]);
+    expect(await second.held()).toEqual({ address: "invoices" });
+    await second.app.stop();
+    await operator.app.stop();
+    const last = await deploy(adapter, address("offers"));
+    expect(await last.asked()).toEqual(["invoices->offers"]);
+  });
 });
 
 describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", () => {
@@ -332,9 +404,9 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
     const live = open("live.db");
     return {
       adapter: live.adapter,
-      copy: (): Adapter => {
-        live.db.exec(`VACUUM INTO '${join(directory, "copy.db")}'`);
-        return open("copy.db").adapter;
+      copy: (name = "copy"): Adapter => {
+        live.db.exec(`VACUUM INTO '${join(directory, `${name}.db`)}'`);
+        return open(`${name}.db`).adapter;
       },
     };
   };
@@ -357,6 +429,26 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
     expect(await restored.asked()).toEqual(["invoices->contact"]);
     await restored.pass(31);
     expect(await restored.held()).toEqual({ address: "invoices" });
+  });
+
+  it("asks again what nobody accepted, restored twice", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("invoices"));
+    await first.order();
+    const before = copy("before");
+    const restored = copy("restored");
+    await first.app.stop();
+    const second = await deploy(adapter, address("contact"));
+    await second.pass();
+    await second.app.stop();
+    for (const each of [before, restored]) {
+      const again = await deploy(each, address("contact"));
+      expect(await again.asked()).toEqual(["invoices->contact"]);
+      await again.pass(31);
+      expect(await again.held()).toEqual({ address: "invoices" });
+      await again.app.stop();
+    }
   });
 
   it("asks nothing again of a move accepted, two moves later", async () => {
@@ -457,6 +549,18 @@ const labelled = (category: Category): Shape => ({
 });
 const SHARED: readonly [Shape, Shape] = [{ fields: { full: "invoices" } }, labelled("contact")];
 
+// A label made of a field its upcast cannot read gone beside that street, and an address that moves.
+const UNSEALABLE: readonly [Shape, Shape] = [
+  { fields: { full: "invoices", street: "invoices" } },
+  {
+    fields: { label: "invoices", address: "contact" },
+    upcast: ({ full, street }) => ({
+      label: street === "the street" ? (full as string).trim() : full,
+      address: street,
+    }),
+  },
+];
+
 describe.each(adapters)(
   "a redaction of an event in an older shape while the move of one of its values waits, on %s",
   (_name, adapterOf) => {
@@ -510,6 +614,17 @@ describe.each(adapters)(
       await pass(0);
       await redact("label");
       expect(await held()).toEqual({ label: null, address: "contact" });
+    });
+
+    it("refuses one its upcasts cannot read once sealed, naming the move that keeps it in that shape", async () => {
+      const { redact, held } = await deployed(UNSEALABLE, false);
+      await expect(redact("label")).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+        message: expect.stringMatching(
+          /its upcasts cannot read "label" once what it comes from is gone, and the event stays .* to be accepted: accept it\b(?!, or)/,
+        ),
+      });
+      expect(await held()).toEqual({ full: "invoices", street: "invoices" });
     });
 
     it("redacts both at once", async () => {

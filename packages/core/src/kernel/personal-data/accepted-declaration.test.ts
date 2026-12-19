@@ -953,6 +953,28 @@ describe("a field moved to another category", () => {
       ],
       unanswered: true,
     });
+    // As the ledger tells it to another copy.
+    await restore();
+    await at(marking("orders"), { storage, ledger }, days(4)).settle();
+    expect(await fieldOf({ storage })).toMatchObject({
+      acceptedAt: days(3).now,
+      unanswered: true,
+    });
+  });
+
+  it("is told by the ledger with how far a walk brought it in each place", async () => {
+    const { ledger } = await opened();
+    const places = [
+      { categories: ["orders"], acceptedAt: START },
+      { categories: ["audits"], acceptedAt: days(1).now, walked: 4 },
+    ];
+    const field = { categories: ["orders"], acceptedAt: days(2).now, walked: 7, before: places };
+    await (await readDeclarationLedger({ ledger })).record({
+      categories: {},
+      fields: { [FIELD]: field },
+    });
+    const read = await readDeclarationLedger({ ledger });
+    expect((await read.fields([FIELD], ["orders", "audits"])).get(FIELD)).toEqual(field);
   });
 
   it("has yet to be accepted where a value would go that nobody accepted leaving where it was", () => {

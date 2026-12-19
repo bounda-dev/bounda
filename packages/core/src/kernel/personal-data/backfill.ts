@@ -1,3 +1,4 @@
+import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type {
   EventStore,
@@ -632,19 +633,28 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     });
   };
 
+  // Whether the database accepted anything since the walk left values where they were, which it has
+  // yet to go back for.
+  const acceptedSince = async (
+    { checkpointStore: stored }: Pick<GuardedStorage, "checkpointStore">,
+    declaration: AcceptedDeclaration | null,
+  ): Promise<boolean> =>
+    (await stored.get(rows.waiting)) !== 0 &&
+    latestOf(declaration) > (await stored.get(rows.waitingAt));
+
   // Tells the declaration how far the values of the fields that moved were brought, short of the
-  // first event left in an older shape.
+  // first event left in an older shape: nothing once a move it left values for was accepted.
   const noteWalked = async (through: number, ended: boolean): Promise<void> => {
     if (categories === undefined) return;
-    const noted = await checkpointStore.get(rows.rewrite);
-    const far = noted === 0 ? through : Math.min(through, noted - 1);
-    const walked = async ({ acceptedDeclaration }: Pick<GuardedStorage, "acceptedDeclaration">) =>
-      walkedFields({
-        declaration: await acceptedDeclaration.get(),
-        categories,
-        through: far,
-        ended,
-      });
+    const walked = async (
+      stores: Pick<GuardedStorage, "acceptedDeclaration" | "checkpointStore">,
+    ): Promise<AcceptedDeclaration | null> => {
+      const declaration = await stores.acceptedDeclaration.get();
+      if (await acceptedSince(stores, declaration)) return null;
+      const noted = await stores.checkpointStore.get(rows.rewrite);
+      const far = noted === 0 ? through : Math.min(through, noted - 1);
+      return walkedFields({ declaration, categories, through: far, ended });
+    };
     if ((await walked(storage)) === null) return;
     await storage.transact(async (transaction) => {
       const declaration = await walked(transaction);
@@ -656,9 +666,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // to the first and goes through the stores again: an operator may have accepted their move.
   const comeBack = async (reached: number): Promise<number | "moved"> => {
     const waiting = await checkpointStore.get(rows.waiting);
-    if (waiting === 0) return reached;
-    const accepted = latestOf(await storage.acceptedDeclaration.get());
-    if (accepted <= (await checkpointStore.get(rows.waitingAt))) return reached;
+    const declaration = await storage.acceptedDeclaration.get();
+    if (waiting === 0 || !(await acceptedSince(storage, declaration))) return reached;
     const back = Math.min(reached, waiting - 1);
     if (!(await checkpointStore.compareAndSet(rows.position, reached, back))) return "moved";
     await storage.transact(async ({ checkpointStore: within }) => {

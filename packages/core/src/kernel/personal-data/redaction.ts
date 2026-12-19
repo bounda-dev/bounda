@@ -597,14 +597,14 @@ const reachOlder = async ({
         : null;
   // Not while code before it runs, which may read only the stored shape, nor while a value it holds
   // waits for its move: a field the stored shape cannot give up alone waits for that.
-  const moving = (await rewriting?.waitsFor(holder, marks)) ?? null;
-  const rewriteBy = async (by: Rewriting): Promise<Rewrite | null> => {
-    const plan = planUpcastRewrite({ event, aggregates, person: personId });
-    return plan !== null && moving === null && (await by.allowed())
-      ? rewriteWith(args, event, plan, by)
+  const plan =
+    rewriting === null ? null : planUpcastRewrite({ event, aggregates, person: personId });
+  const moving =
+    rewriting === null || plan === null ? null : await rewriting.waitsFor(holder, marks);
+  const rewrite =
+    rewriting !== null && plan !== null && moving === null && (await rewriting.allowed())
+      ? rewriteWith(args, event, plan, rewriting)
       : null;
-  };
-  const rewrite = rewriting === null ? null : await rewriteBy(rewriting);
   // Why a client's redaction is refused, with the ways out where accepting a move is one.
   const refused = (why: string, beside?: string): ValidationError =>
     refusal(
