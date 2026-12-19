@@ -1,8 +1,6 @@
 ---
 title: The storefront example
 description: A small shop that uses every kind of module, in the repository under examples/storefront.
-sidebar:
-  order: 0
 ---
 
 `examples/storefront` in the repository is a complete app on Node and SQLite. It is small enough
@@ -92,7 +90,7 @@ export default defineConfig({
 ```
 
 Orders name their customer with `person()`, so the whole file also keeps a
-[forget ledger](/guides/personal-data/#the-forget-ledger) apart from the database, in
+[forget ledger](/personal-data/forget-ledger/) apart from the database, in
 `./ledger/forget-ledger.db` (`STOREFRONT_LEDGER_DB`): without one the app does not start.
 
 **A checkout that can be sent again.** The checkout makes an

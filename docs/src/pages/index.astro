@@ -1,30 +1,239 @@
 ---
-import { DESCRIPTION, START, socialImage } from "../site.ts";
+import { getCollection } from "astro:content";
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import Live from "../components/live/Live.astro";
+import { QUESTIONS } from "../questions.ts";
+import { SECTIONS } from "../sidebar.ts";
+import { DESCRIPTION } from "../site.ts";
 
-// GitHub Pages cannot answer with a redirect, so `/` is a page that forwards to the start. It
-// carries the card a redirect page would not, for a link to the bare domain shared somewhere, and
-// no `noindex`: the sitemap lists it, and the canonical already points search at the start.
-const title = "Bounda docs";
-const start = new URL(START, Astro.site).href;
+const titles = new Map(
+  (await getCollection("docs")).map(({ id, data }) => [id, data.title] as const),
+);
 ---
 
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <title>{title}</title>
-    <meta name="description" content={DESCRIPTION} />
-    <link rel="canonical" href={start} />
-    <meta http-equiv="refresh" content={`0;url=${START}`} />
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Bounda" />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={DESCRIPTION} />
-    <meta property="og:url" content={start} />
-    <meta name="twitter:card" content="summary_large_image" />
-    {socialImage(new URL("/og.jpg", Astro.site).href).map(({ attrs }) => <meta {...attrs} />)}
-  </head>
-  <body>
-    <a href={START}>{title}</a>
-  </body>
-</html>
+<StarlightPage
+  frontmatter={{
+    title: "Bounda docs",
+    description: DESCRIPTION,
+    template: "splash",
+    hero: {},
+    pagefind: false,
+  }}
+>
+  <div class="not-content home">
+    <Live scene="shop" />
+
+    <section aria-labelledby="map">
+      <h2 id="map">The map</h2>
+      <ol class="map">
+        {
+          SECTIONS.map(({ label, summary, groups }, index) => {
+            const pages = groups.flatMap((group) => group.pages);
+            return (
+              <li>
+                <span class="bounda-number">{String(index + 1).padStart(2, "0")}</span>
+                <div>
+                  <h3>
+                    <a href={`/${pages[0]?.slug}/`}>{label}</a>
+                  </h3>
+                  <p>{summary}</p>
+                </div>
+                <ul>
+                  {groups.map((group) => (
+                    <li>
+                      <span class="group">{group.label}</span>
+                      <span class="pages">
+                        {group.pages.map(({ slug, label: name }) => (
+                          <a href={`/${slug}/`}>{name ?? titles.get(slug)}</a>
+                        ))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            );
+          })
+        }
+      </ol>
+    </section>
+
+    <section aria-labelledby="questions">
+      <h2 id="questions">If you came with a question</h2>
+      <ul class="questions">
+        {
+          QUESTIONS.map(([question, href]) => (
+            <li>
+              <a href={href}>{question}</a>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section aria-labelledby="agents" class="agents">
+      <h2 id="agents">Your agent reads these too</h2>
+      <p>
+        The docs of the version you installed are in your project, as Markdown, at{" "}
+        <code>node_modules/@bounda-dev/core/docs/</code>, and a new project's{" "}
+        <code>AGENTS.md</code>{" "}points there. Every page here has its Markdown one click away, and{" "}
+        <a href="/llms.txt">llms.txt</a>{" "}lists them all.
+      </p>
+    </section>
+  </div>
+</StarlightPage>
+
+<style is:global>
+  :root[data-has-hero] {
+    --sl-content-width: 76rem;
+  }
+</style>
+
+<style>
+  .home {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(3.5rem, 7vw, 6rem);
+  }
+
+  .home > :global(bounda-live) {
+    margin-block: 1.5rem 0;
+  }
+
+  h2 {
+    margin: 0 0 1.5rem;
+    font-family: var(--bounda-display);
+    font-weight: 600;
+    font-stretch: 106%;
+    letter-spacing: -0.01em;
+    font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2.125rem);
+    line-height: 1.15;
+    color: var(--sl-color-white);
+  }
+
+  ol,
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  a {
+    color: var(--sl-color-white);
+    text-decoration: none;
+  }
+
+  a:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--bounda-accent);
+    text-underline-offset: 0.25em;
+  }
+
+  .map > li {
+    display: grid;
+    grid-template-columns: 2.5rem minmax(0, 17rem) minmax(0, 1fr);
+    column-gap: 1rem;
+    align-items: baseline;
+    padding-block: 1.75rem;
+    border-top: 1px solid var(--sl-color-hairline);
+  }
+
+  .map > li:last-child {
+    border-bottom: 1px solid var(--sl-color-hairline);
+  }
+
+  h3 {
+    margin: 0;
+    font-size: var(--sl-text-xl);
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  .map p {
+    margin: 0.375rem 0 0;
+    font-size: var(--sl-text-sm);
+    line-height: 1.5;
+    color: var(--sl-color-gray-3);
+    text-wrap: pretty;
+  }
+
+  .map ul > li {
+    display: grid;
+    grid-template-columns: 11rem minmax(0, 1fr);
+    gap: 0.125rem 1rem;
+    align-items: baseline;
+    font-size: var(--sl-text-sm);
+    line-height: 1.7;
+  }
+
+  .map ul > li + li {
+    margin-top: 0.625rem;
+  }
+
+  .group {
+    color: var(--sl-color-gray-3);
+  }
+
+  .pages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.25rem;
+  }
+
+  .pages a {
+    color: var(--sl-color-gray-2);
+  }
+
+  .pages a:hover {
+    color: var(--sl-color-white);
+  }
+
+  .questions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr));
+    column-gap: 2.5rem;
+  }
+
+  .questions a {
+    display: block;
+    padding-block: 0.875rem;
+    border-top: 1px solid var(--sl-color-hairline);
+    line-height: 1.4;
+  }
+
+  .agents p {
+    max-width: 44rem;
+    line-height: 1.65;
+    color: var(--sl-color-gray-2);
+  }
+
+  .agents code {
+    padding: 0.125rem 0.375rem;
+    background: var(--sl-color-gray-5);
+    font-family: var(--sl-font-mono);
+    font-size: 0.8125em;
+    overflow-wrap: anywhere;
+  }
+
+  .agents a {
+    text-decoration: underline;
+    text-decoration-color: var(--bounda-accent);
+    text-underline-offset: 0.25em;
+  }
+
+  @media (max-width: 60rem) {
+    .map > li {
+      grid-template-columns: 2rem minmax(0, 1fr);
+      row-gap: 1.25rem;
+    }
+
+    .map > li > ul {
+      grid-column: 2;
+    }
+  }
+
+  @media (max-width: 40rem) {
+    .map ul > li {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

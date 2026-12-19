@@ -1,8 +1,6 @@
 ---
 title: A broker goes behind the event store
 description: Why Bounda puts no broker between an app's writes and its read models, where Kafka or RabbitMQ does belong, and which pieces connect one without rewriting modules.
-sidebar:
-  order: 11
 ---
 
 Sooner or later someone asks where Kafka goes. The answer has two halves. Inside an app, nowhere:
@@ -43,7 +41,7 @@ Put a broker between the writes and the read models and three things get worse a
 - **It limits replay to its retention.** Kafka keeps events for a per-topic period, after which old
   ones are discarded, and its own introduction contrasts that with traditional messaging systems,
   which delete a message once it is consumed.
-  [`bounda rebuild`](/guides/deployment/#rebuilding-a-read-model) needs the whole history, and a new
+  [`bounda rebuild`](/guides/rebuilding/) needs the whole history, and a new
   read model starts from the first event. The event store keeps all of it, because it is the source
   of truth, not a transport.
 

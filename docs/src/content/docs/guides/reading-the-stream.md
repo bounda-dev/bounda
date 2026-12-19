@@ -1,8 +1,6 @@
 ---
 title: Reading the global stream
 description: Read a store's events by position, as they were stored, for an operator's console, an audit trail or a page that follows the stream.
-sidebar:
-  order: 11
 ---
 
 Every event a store commits takes the next position in its
@@ -31,7 +29,7 @@ Each event comes whole, as the `StoredEvent` type of `@bounda-dev/core` describe
 | `aggregateType`, `aggregateId`, `version` | The stream it belongs to, and its place there |
 | `type`, `payload` | What happened, with its data |
 | `timestamp` | When it was stored, on the app's clock |
-| `person` | The person the event names, when its type has [personal fields](/guides/personal-data/) or it is on their stream `bounda:<personId>`; `null` otherwise |
+| `person` | The person the event names, when its type has [personal fields](/personal-data/) or it is on their stream `bounda:<personId>`; `null` otherwise |
 | `metadata` | `correlationId`, `causationId`, `commandId`, `depth`, `schemaVersion` and `system`: where it came from, as [Ids, causation and correlation](/concepts/ids-causation-and-correlation/) explains; and `actor`, the id of [who acted](/concepts/ids-causation-and-correlation/#who-acts), when the call that caused it named someone |
 
 The lifecycle events of a process are rows like any other: `ProcessStarted`, `ProcessHandled`,
@@ -41,13 +39,13 @@ The lifecycle events of a process are rows like any other: `ProcessStarted`, `Pr
 **Payloads come as they were stored.** An event written before its type had an
 [upcaster](/guides/changing-events/) keeps its old shape, and `metadata.schemaVersion` says
 which; only handlers see it upcast. Its `type` is the name it was stored under, too: one written
-before its type was [renamed](/guides/changing-events/#renaming-an-event-type) keeps the name it
+before its type was [renamed](/guides/renaming-events/#renaming-an-event-type) keeps the name it
 had, which handlers see as the current one. So is its `aggregateType`: the stream of an aggregate
-or a process that was [renamed](/guides/changing-events/#renaming-an-aggregate-or-a-process) is
+or a process that was [renamed](/guides/renaming-aggregates/#renaming-an-aggregate-or-a-process) is
 stored, and read here, under the name it was first stored under, which handlers and projections
 see as the current one. So a read shows what the store holds, and an event written by
 newer code, which this code cannot upcast, does not make it fail. A field marked
-[`personal`](/guides/personal-data/) comes as the store holds it too: an envelope with the
+[`personal`](/personal-data/) comes as the store holds it too: an envelope with the
 ciphertext and the person's id, never the value, so the stream can be read by an operator without
 reading anyone's data. A `PersonalDataForgotten` event is a row like any other, on the stream
 `bounda:<personId>` with `system: true`.

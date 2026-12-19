@@ -1,8 +1,6 @@
 ---
 title: Long streams close their books
-description: What to do in Bounda with a stream that keeps growing, an account or the stock of a SKU, why closing the books comes before snapshots, and how snapshots work when a stream has nothing to close, with a validity the runtime checks itself.
-sidebar:
-  order: 51
+description: "What to do with a stream that keeps growing: why closing the books comes before snapshots, and how snapshots work when there is nothing to close."
 ---
 
 Every command in Bounda loads its aggregate's whole stream and folds it: `begin` for the first
@@ -137,7 +135,7 @@ The generator computes a fingerprint of every aggregate's state and writes it to
 `stateFingerprint`: a digest of `state.ts`, of every event module with its upcasts, of every module
 those reach through relative imports, and of the state type it inferred. A snapshot is written
 under that fingerprint and used only under the same one, so a change to any of those files, a
-reformat, a comment or a [rename](/guides/changing-events/#renaming-an-aggregate-or-a-process)
+reformat, a comment or a [rename](/guides/renaming-aggregates/#renaming-an-aggregate-or-a-process)
 included, retires every snapshot of the aggregate at the next deploy: each
 stream is folded from its first event once, and the subscriber writes a fresh snapshot the next
 time it reads that stream, at the latest when the stream reaches its next multiple of `every`. Nobody decides when; the cost is one slow load per stream, and a wrong state is never
@@ -175,7 +173,7 @@ nested plain objects and arrays come back as they were. A class instance or a fu
 state cannot be kept: the subscriber logs it and writes no snapshot for that stream, and a test app
 throws `SnapshotError` from `runUntilIdle()`. Keep the state to data.
 
-The state is kept as it was folded, in the clear, [personal fields](/guides/personal-data/)
+The state is kept as it was folded, in the clear, [personal fields](/personal-data/)
 included. Each snapshot names the people whose fields it holds and the key it read each one
 under, and forgetting one of them removes their snapshots in the same transaction that removes
 their key, so no snapshot keeps what the events no longer show; one folded before that
@@ -230,7 +228,7 @@ transaction is never written after it, even once the person has a new key.
 
 - [`snapshot`](/reference/configuration/#per-aggregate) in the configuration reference, and
   [Changing an event's shape](/guides/changing-events/) for the upcasters every fold runs.
-- [State](/guides/project-layout/#state) and [policies](/guides/project-layout/#policies-policies),
+- [State](/guides/events/#state) and [policies](/guides/policies/),
   for the modules used above.
 - Oskar Dudycz,
   [Keep your streams short](https://event-driven.io/en/keep-your-streams-short-temporal-modelling-for-fast-reads-and-optimal-data-retention/),

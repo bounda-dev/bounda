@@ -2,52 +2,47 @@
 import { Badge } from "@astrojs/starlight/components";
 import MobileMenuFooter from "@astrojs/starlight/components/MobileMenuFooter.astro";
 import SidebarPersister from "@astrojs/starlight/components/SidebarPersister.astro";
-import { positionsOf } from "../positions.ts";
+import { docsSectionsOf } from "../positions.ts";
 
-// The sidebar as an index of the docs, set like a ledger: every group open, every page with its
-// position, the page being read marked as the head. A link outside a group has no position.
-const { sidebar } = Astro.locals.starlightRoute;
+// The section being read, set like a ledger: its groups, every page with its position, the page
+// being read marked as the head. A phone, which has no row of sections, gets them all, folded; so
+// does a page outside every section.
+const sections = docsSectionsOf(Astro.locals.starlightRoute.sidebar);
+const inSection = sections.some(({ isCurrent }) => isCurrent);
 ---
 
 <SidebarPersister>
-  <div class="bounda-index">
+  <div class:list={["bounda-index", { scoped: inSection }]}>
     {
-      sidebar.map((entry, index) =>
-        entry.type === "link" ? (
-          <a
-            href={entry.href}
-            aria-current={entry.isCurrent ? "page" : undefined}
-            {...entry.attrs}
-            class:list={["loose", entry.attrs.class]}
-          >
-            <span>{entry.label}</span>
-            {entry.badge && <Badge {...entry.badge} />}
-          </a>
-        ) : (
-          <section aria-labelledby={`bounda-index-${index}`}>
-            <p id={`bounda-index-${index}`} class="bounda-label">
-              {entry.label}
-            </p>
-            <ol>
-              {positionsOf([entry]).map(({ link, number }) => (
-                <li>
-                  <a
-                    href={link.href}
-                    aria-current={link.isCurrent ? "page" : undefined}
-                    {...link.attrs}
-                  >
-                    <span class="bounda-number">{number}</span>
-                    <span>
-                      {link.label}
-                      {link.badge && <Badge {...link.badge} />}
-                    </span>
-                  </a>
-                </li>
-              ))}
-            </ol>
-          </section>
-        ),
-      )
+      sections.map((section) => (
+        <details open={section.isCurrent} class:list={{ current: section.isCurrent }}>
+          <summary class="bounda-label">{section.label}</summary>
+          <div class="groups">
+            {section.groups.map((group) => (
+              <section>
+                <p class="group">{group.label}</p>
+                <ol>
+                  {group.links.map(({ link, number }) => (
+                    <li>
+                      <a
+                        href={link.href}
+                        aria-current={link.isCurrent ? "page" : undefined}
+                        {...link.attrs}
+                      >
+                        <span class="bounda-number">{number}</span>
+                        <span>
+                          {link.label}
+                          {link.badge && <Badge {...link.badge} />}
+                        </span>
+                      </a>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            ))}
+          </div>
+        </details>
+      ))
     }
   </div>
 </SidebarPersister>
@@ -58,17 +53,50 @@ const { sidebar } = Astro.locals.starlightRoute;
 
 <style>
   .bounda-index {
-    display: flex;
-    flex-direction: column;
-    gap: 1.75rem;
-    padding-block: 0.5rem 1rem;
+    padding-block: 0 1rem;
   }
 
-  .bounda-label {
-    margin: 0 0 0.5rem;
-    padding-bottom: 0.5rem;
+  summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 1rem 0.625rem;
     border-bottom: 1px solid var(--sl-color-hairline);
+    color: var(--sl-color-gray-2);
+    list-style: none;
+    cursor: pointer;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  summary::after {
+    content: "+";
+    font-family: var(--sl-font-mono);
+    font-stretch: 100%;
+    font-size: 0.875rem;
+    letter-spacing: 0;
     color: var(--sl-color-gray-3);
+  }
+
+  details[open] > summary::after {
+    content: "−";
+  }
+
+  .groups {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    padding-block: 1.25rem 1.75rem;
+  }
+
+  .group {
+    margin: 0 0 0.375rem;
+    padding-inline-start: 0.625rem;
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+    color: var(--sl-color-white);
   }
 
   ol {
@@ -90,11 +118,6 @@ const { sidebar } = Astro.locals.starlightRoute;
     transition: background-color 160ms cubic-bezier(0.22, 0.8, 0.16, 1);
   }
 
-  a.loose {
-    display: block;
-    padding-inline-start: 0.625rem;
-  }
-
   a:hover,
   a:focus-visible {
     background: var(--sl-color-gray-6);
@@ -110,5 +133,17 @@ const { sidebar } = Astro.locals.starlightRoute;
 
   a[aria-current="page"] .bounda-number {
     color: var(--sl-color-accent);
+  }
+
+  /* Beside the page, the header names the section: here only its pages. */
+  @media (min-width: 50rem) {
+    .scoped details:not(.current),
+    .scoped summary {
+      display: none;
+    }
+
+    .scoped .groups {
+      padding-block: 0.5rem;
+    }
   }
 </style>

@@ -1,0 +1,634 @@
+---
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Code } from "@astrojs/starlight/components";
+import { openShop } from "../../live/shop.ts";
+import {
+  ACTION_LABELS,
+  clockText,
+  eventsHtml,
+  lagText,
+  rowsHtml,
+  SCENES,
+  type SceneName,
+} from "../../live/view.ts";
+
+interface Props {
+  readonly scene: SceneName;
+}
+
+// A Bounda app the reader operates. What it shows first is drawn in the build by the same app, so the
+// page has it before any script, and the runtime is only fetched once someone reaches for a button.
+const { scene } = Astro.props;
+const { opening, actions } = SCENES[scene];
+const FILES = {
+  place: "app/domain/order/commands/place-order.ts",
+  pay: "app/domain/order/commands/pay-order.ts",
+  cancel: "app/domain/order/commands/cancel-order.ts",
+  wait: "app/domain/order/processes/payment-window/at-timeout.ts",
+  rebuild: "app/read/orders/projections/order/order-placed.ts",
+  forget: "app/read/orders/projections/bounda/personal-data-forgotten.ts",
+} as const;
+const shop = await openShop(opening);
+const view = await shop.view();
+const sources = await Promise.all(
+  actions.map(async (action) => ({
+    path: FILES[action],
+    code: await readFile(join(process.cwd(), "live", FILES[action]), "utf8"),
+  })),
+);
+---
+
+<bounda-live
+  class="not-content"
+  data-scene={scene}
+  data-live
+  data-pagefind-ignore="all"
+>
+  <div class="top">
+    <p class="bounda-label">Live</p>
+    <p class="what">Bounda itself, running in this tab</p>
+    <p class="clock"><span class="sr-only">The app's clock:</span> <time data-clock>{clockText(view)}</time></p>
+  </div>
+  <div class="actions" role="group" aria-label="Operate the app">
+    {
+      actions.map((action) => (
+        <button type="button" data-action={action}>
+          {ACTION_LABELS[action]}
+        </button>
+      ))
+    }
+    <button type="button" class="reset" data-reset>Start over</button>
+  </div>
+  <p class="outcome" aria-live="polite" data-outcome>
+    <span class="hint">Press a button: the call, its answer and what it changed appear here.</span>
+  </p>
+  <div class="panes">
+    <section class="pane stream">
+      <h3 class="bounda-label">Event store</h3>
+      <div class="scroll" tabindex="0" role="region" aria-label="The events of the store, in order">
+        <table>
+          <thead class="sr-only">
+            <tr><th>Position</th><th>Stream</th><th>Event</th><th>Payload</th></tr>
+          </thead>
+          <tbody data-events set:html={eventsHtml(view.events)} />
+        </table>
+      </div>
+    </section>
+    <section class="pane model">
+      <h3 class="bounda-label">
+        Read model <span class="lag" data-lag>{lagText(view)}</span>
+      </h3>
+      <table>
+        <thead>
+          <tr><th>order</th><th>customer</th><th>status</th><th class="amount">total</th><th>note</th></tr>
+        </thead>
+        <tbody data-rows set:html={rowsHtml(view)} />
+      </table>
+    </section>
+    <section class="pane source" aria-label="The module that decided">
+      <button type="button" class="reveal" data-reveal aria-expanded="false">
+        The module that decided
+      </button>
+      {
+        sources.map(({ path, code }, index) => (
+          <div data-source={path} inert={index > 0}>
+            <Code code={code.trim()} lang="ts" title={path} wrap />
+          </div>
+        ))
+      }
+    </section>
+  </div>
+  {Astro.slots.has("default") && <div class="caption"><slot /></div>}
+</bounda-live>
+
+<script>
+  import type { Shop } from "../../live/shop.ts";
+  import {
+    type ActionName,
+    clockText,
+    eventsHtml,
+    lagText,
+    type LiveView,
+    type Outcome,
+    rowsHtml,
+    SCENES,
+    type SceneName,
+  } from "../../live/view.ts";
+
+  // Long enough to see that the event is stored before anything has reacted to it.
+  const REACTION_MS = 650;
+  const ROW = 32;
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const pause = (ms: number): Promise<void> =>
+    new Promise((resolve) => setTimeout(resolve, still.matches ? 0 : ms));
+
+  class BoundaLive extends HTMLElement {
+    #shop: Promise<Shop> | undefined;
+    #busy = false;
+
+    connectedCallback() {
+      const warm = () => void this.#open().catch(() => {});
+      this.addEventListener("pointerenter", warm, { once: true });
+      this.addEventListener("focusin", warm, { once: true });
+      for (const button of this.querySelectorAll<HTMLButtonElement>("[data-action]")) {
+        button.addEventListener("click", () => this.#run(button.dataset.action as ActionName));
+      }
+      this.#part("[data-reset]").addEventListener("click", () => this.#reset());
+      const reveal = this.#part("[data-reveal]");
+      reveal.addEventListener("click", () => {
+        reveal.ariaExpanded = String(reveal.ariaExpanded !== "true");
+      });
+      this.#scrollToHead("instant");
+    }
+
+    #part(selector: string): HTMLElement {
+      return this.querySelector(selector) as HTMLElement;
+    }
+
+    #open(): Promise<Shop> {
+      this.#shop ??= import("../../live/shop.ts")
+        .then(({ openShop }) => openShop(SCENES[this.dataset.scene as SceneName].opening))
+        .catch((error) => {
+          this.#shop = undefined;
+          throw error;
+        });
+      return this.#shop;
+    }
+
+    async #run(action: ActionName) {
+      if (this.#busy) return;
+      this.#busy = true;
+      this.setAttribute("aria-busy", "true");
+      try {
+        const shop = await this.#open();
+        const outcome = await shop.act(action);
+        this.#tell(outcome);
+        this.#show(await shop.view());
+        await pause(REACTION_MS);
+        await shop.settle();
+        this.#show(await shop.view());
+        if (action === "rebuild") await this.#sweep();
+      } catch {
+        this.#part("[data-outcome]").textContent =
+          "The runtime did not load. Reload the page to try again.";
+      } finally {
+        this.#busy = false;
+        this.removeAttribute("aria-busy");
+      }
+    }
+
+    async #reset() {
+      if (this.#busy) return;
+      this.#shop = undefined;
+      const shop = await this.#open();
+      this.#part("[data-outcome]").replaceChildren();
+      this.#part("[data-events]").replaceChildren();
+      this.#show(await shop.view());
+    }
+
+    #tell({ call, answer, refused, file }: Outcome) {
+      const code = document.createElement("code");
+      code.textContent = call;
+      const result = document.createElement("span");
+      result.className = refused ? "answer refused" : "answer";
+      result.textContent = answer;
+      this.#part("[data-outcome]").replaceChildren(code, result);
+      for (const source of this.querySelectorAll<HTMLElement>("[data-source]")) {
+        source.inert = source.dataset.source !== file;
+      }
+    }
+
+    #show(view: LiveView) {
+      const events = this.#part("[data-events]");
+      const rows = this.#part("[data-rows]");
+      const head = events.childElementCount;
+      let forgotten: Element | undefined;
+      for (const row of events.children) row.classList.remove("new");
+      // As in the store, what is written stays and the new goes after it.
+      events.insertAdjacentHTML("beforeend", eventsHtml(view.events.slice(head)));
+      for (const row of [...events.children].slice(head)) row.classList.add("new");
+      view.events.slice(0, head).forEach(({ fields }, index) => {
+        const sealed = events.children[index]?.querySelectorAll(".sealed") ?? [];
+        fields
+          .filter((field) => field.sealed)
+          .forEach(({ lost }, nth) => {
+            const field = sealed[nth];
+            if (lost && !field?.classList.contains("lost")) forgotten ??= events.children[index];
+            field?.classList.toggle("lost", lost);
+          });
+      });
+      const before = new Set(
+        [...rows.children].map((row) => (row as HTMLElement).dataset.row),
+      );
+      rows.innerHTML = rowsHtml(view);
+      for (const row of rows.children) {
+        row.classList.toggle("new", !before.has((row as HTMLElement).dataset.row));
+      }
+      this.#part("[data-lag]").textContent = lagText(view);
+      this.#part("[data-lag]").classList.toggle("behind", view.behind > 0);
+      this.#part("[data-clock]").textContent = clockText(view);
+      // What a forgetting does shows where the person's events are, not at the end of the store.
+      if (forgotten) this.#scrollTo((forgotten as HTMLElement).offsetTop - ROW, "smooth");
+      else if (view.events.length > head) this.#scrollToHead("smooth");
+    }
+
+    // A rebuild reads every event again, from position 1.
+    async #sweep() {
+      const scroll = this.#part(".scroll");
+      const rows = [...this.#part("[data-events]").children];
+      for (const row of rows) {
+        row.classList.remove("new");
+        row.classList.add("read");
+        scroll.scrollTo({ top: (row as HTMLElement).offsetTop - scroll.clientHeight / 2 });
+        await pause(Math.min(90, 900 / rows.length));
+      }
+      for (const row of this.#part("[data-rows]").children) row.classList.add("new");
+      await pause(500);
+      for (const row of rows) row.classList.remove("read");
+    }
+
+    #scrollToHead(behavior: ScrollBehavior) {
+      this.#scrollTo(this.#part(".scroll").scrollHeight, behavior);
+    }
+
+    #scrollTo(top: number, behavior: ScrollBehavior) {
+      this.#part(".scroll").scrollTo({ top, behavior: still.matches ? "instant" : behavior });
+    }
+  }
+  customElements.define("bounda-live", BoundaLive);
+</script>
+
+<style>
+  bounda-live {
+    display: block;
+    margin-block: 2rem;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 2px;
+    background: var(--bounda-surface);
+    font-size: var(--sl-text-sm);
+    line-height: 1.5;
+    container-type: inline-size;
+  }
+
+  .top {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--sl-color-hairline);
+    color: var(--sl-color-gray-3);
+  }
+
+  .top .bounda-label {
+    color: var(--sl-color-accent);
+  }
+
+  .clock {
+    margin-inline-start: auto;
+    font-family: var(--sl-font-mono);
+    font-size: 0.75rem;
+    white-space: nowrap;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 1rem 1rem 0.75rem;
+  }
+
+  button {
+    height: 2.125rem;
+    padding: 0 0.875rem;
+    border: 1px solid var(--bounda-rule-strong);
+    border-radius: 2px;
+    background: var(--sl-color-black);
+    color: var(--sl-color-white);
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      border-color 160ms cubic-bezier(0.22, 0.8, 0.16, 1),
+      background-color 160ms cubic-bezier(0.22, 0.8, 0.16, 1);
+  }
+
+  button:hover {
+    border-color: var(--sl-color-gray-3);
+  }
+
+  button:active {
+    background: var(--sl-color-accent-low);
+  }
+
+  .reset {
+    margin-inline-start: auto;
+    border-color: transparent;
+    background: none;
+    color: var(--sl-color-gray-3);
+    font-weight: 400;
+  }
+
+  .outcome {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    min-height: 2.75rem;
+    padding: 0 1rem 0.875rem;
+    font-size: 0.8125rem;
+  }
+
+  .outcome :global(code) {
+    font-family: var(--sl-font-mono);
+    font-size: 0.75rem;
+    line-height: 1.6;
+    color: var(--sl-color-white);
+  }
+
+  .outcome :global(.answer) {
+    color: var(--sl-color-green);
+  }
+
+  .outcome :global(.refused) {
+    color: var(--sl-color-red);
+  }
+
+  .hint {
+    color: var(--sl-color-gray-3);
+  }
+
+  .caption {
+    padding: 0.875rem 1rem;
+    border-top: 1px solid var(--sl-color-hairline);
+    color: var(--sl-color-gray-2);
+    line-height: 1.6;
+  }
+
+  .panes {
+    display: grid;
+    border-top: 1px solid var(--sl-color-hairline);
+  }
+
+  .pane + .pane {
+    border-top: 1px solid var(--sl-color-hairline);
+  }
+
+  h3 {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0.75rem 1rem 0.5rem;
+    color: var(--sl-color-gray-3);
+  }
+
+  .lag {
+    font-family: var(--sl-font);
+    font-stretch: 100%;
+    font-weight: 400;
+    font-size: 0.75rem;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  .lag.behind {
+    color: var(--sl-color-orange);
+  }
+
+  .scroll {
+    height: 11rem;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--bounda-rule-strong) transparent;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--sl-font-mono);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  bounda-live :global(:is(td, th)) {
+    padding: 0.3125rem 0.5rem;
+    border-top: 1px solid var(--sl-color-hairline);
+    text-align: start;
+    vertical-align: baseline;
+    white-space: nowrap;
+    color: var(--sl-color-gray-2);
+    font-weight: 400;
+    transition: background-color 700ms cubic-bezier(0.22, 0.8, 0.16, 1);
+  }
+
+  bounda-live :global(:is(td, th):first-child) {
+    padding-inline-start: 1rem;
+  }
+
+  bounda-live :global(th) {
+    font-family: var(--sl-font);
+    font-stretch: 100%;
+    font-size: 0.75rem;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--sl-color-gray-3);
+  }
+
+  bounda-live :global(.position),
+  bounda-live :global(.stream),
+  bounda-live :global(.name),
+  bounda-live :global(.null) {
+    color: var(--sl-color-gray-3);
+  }
+
+  bounda-live :global(td.type) {
+    color: var(--sl-color-white);
+    font-weight: 500;
+  }
+
+  bounda-live :global(.runtime td) {
+    color: var(--sl-color-gray-3);
+    font-weight: 400;
+  }
+
+  bounda-live :global(.payload) {
+    width: 100%;
+    white-space: normal;
+  }
+
+  bounda-live :global(.field) {
+    margin-inline-end: 0.625rem;
+    white-space: nowrap;
+  }
+
+  bounda-live :global(.sealed) {
+    padding: 0.0625rem 0.25rem;
+    background: var(--bounda-raised);
+    color: var(--sl-color-gray-3);
+  }
+
+  bounda-live :global(.lost) {
+    color: var(--sl-color-red);
+    text-decoration: line-through;
+  }
+
+  bounda-live :global(.amount) {
+    text-align: end;
+  }
+
+  bounda-live :global(tr.new td) {
+    animation: arrive 1.2s cubic-bezier(0.22, 0.8, 0.16, 1);
+  }
+
+  bounda-live :global(tr.read td) {
+    background: var(--sl-color-accent-low);
+    transition: none;
+  }
+
+  bounda-live :global(tr:last-child:not(.runtime).new .position) {
+    color: var(--sl-color-accent);
+  }
+
+  @keyframes arrive {
+    from {
+      background: var(--sl-color-accent-low);
+    }
+  }
+
+  .model {
+    min-width: 0;
+    overflow-x: auto;
+    padding-bottom: 0.75rem;
+  }
+
+  /* The modules share one cell, so changing which one shows never moves the page. */
+  .source {
+    display: grid;
+    min-width: 0;
+  }
+
+  .source > div {
+    grid-area: 2 / 1;
+    min-width: 0;
+  }
+
+  .reveal[aria-expanded="false"] ~ div {
+    display: none;
+  }
+
+  .source > [inert] {
+    visibility: hidden;
+  }
+
+  .reveal {
+    grid-area: auto;
+    width: 100%;
+    height: 2.75rem;
+    padding-inline: 1rem;
+    border: 0;
+    background: none;
+    color: var(--sl-color-gray-2);
+    font-weight: 400;
+    text-align: start;
+  }
+
+  .reveal::before {
+    content: "+";
+    display: inline-block;
+    width: 1.25rem;
+    font-family: var(--sl-font-mono);
+    color: var(--sl-color-accent);
+  }
+
+  .reveal[aria-expanded="true"]::before {
+    content: "−";
+  }
+
+  .source :global(.expressive-code) {
+    margin: 0;
+  }
+
+  .source :global(.frame),
+  .source :global(pre) {
+    border: 0;
+  }
+
+  .source :global(pre) {
+    font-size: 0.75rem;
+  }
+
+  .source :global(.bounda-code-language) {
+    display: none;
+  }
+
+  @container (min-width: 62rem) {
+    .panes {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      grid-template-rows: auto 1fr;
+    }
+
+    .stream {
+      grid-row: 1 / 3;
+    }
+
+    .reveal {
+      display: none;
+    }
+
+    .reveal[aria-expanded="false"] ~ div {
+      display: block;
+    }
+
+    .stream {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .stream .scroll {
+      flex: 1;
+      height: 0;
+      min-height: 25rem;
+    }
+
+    .pane.model,
+    .pane.source {
+      border-inline-start: 1px solid var(--sl-color-hairline);
+    }
+
+    .pane.model {
+      border-top: 0;
+    }
+  }
+
+  @container (max-width: 40rem) {
+    bounda-live :global(.stream td.stream),
+    bounda-live :global(.field .name),
+    bounda-live :global(.amount),
+    .source > [inert] {
+      display: none;
+    }
+
+    bounda-live :global(.model td:last-child) {
+      white-space: normal;
+    }
+
+    bounda-live :global(:is(td, th) + :is(td, th)) {
+      padding-inline-start: 0.25rem;
+    }
+
+    .what {
+      display: none;
+    }
+
+    .reset {
+      margin-inline-start: 0;
+      padding-inline: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    bounda-live :global(tr.new td) {
+      animation: none;
+    }
+  }
+</style>

@@ -1,0 +1,25 @@
+---
+import { movedFrom } from "../../moved.ts";
+
+// The page that became a section of its own. A redirect of Astro's would drop the anchor, which says
+// which of the new pages the reader was after.
+const target = "/personal-data/";
+const moved = movedFrom("/guides/personal-data/") ?? {};
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Personal data</title>
+    <meta name="robots" content="noindex" />
+    <link rel="canonical" href={new URL(target, Astro.site).href} />
+    <script is:inline define:vars={{ moved, target }}>
+      location.replace(moved[location.hash.slice(1)] ?? target);
+    </script>
+    <noscript><meta http-equiv="refresh" content={`0;url=${target}`} /></noscript>
+  </head>
+  <body>
+    <a href={target}>Personal data</a>
+  </body>
+</html>

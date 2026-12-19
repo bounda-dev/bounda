@@ -1,8 +1,6 @@
 ---
 title: The host decides read-your-writes
-description: Why a query right after a command may not see it, why the wait for the read models belongs to the host that serves the request and not to the core, and what the core offers for it.
-sidebar:
-  order: 41
+description: Why a query right after a command may not see it, and why the wait belongs to the host that serves the request, not to the core.
 ---
 
 A command in Bounda commits its events and returns. The read models learn about them afterwards:

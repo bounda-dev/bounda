@@ -5,6 +5,11 @@ import PageActions from "./PageActions.astro";
 
 const { entry, sidebar } = Astro.locals.starlightRoute;
 const position = positionsOf(sidebar).find(({ link }) => link.isCurrent);
+
+// Prose only: code is looked up rather than read through.
+const WORDS_PER_MINUTE = 230;
+const words = (entry.body ?? "").replace(/^ *```[\s\S]*?^ *```/gm, "").split(/\s+/).length;
+const minutes = Math.max(1, Math.round(words / WORDS_PER_MINUTE));
 ---
 
 {
@@ -12,8 +17,9 @@ const position = positionsOf(sidebar).find(({ link }) => link.isCurrent);
   position && (
     <div class="bounda-masthead" data-pagefind-ignore="all">
       <p class="bounda-position">
-        <span class="bounda-label">{position.group}</span>
+        <span class="bounda-label">{position.section}</span>
         <span class="bounda-number">{position.number}</span>
+        <span class="minutes">{minutes} min</span>
       </p>
       <PageActions />
     </div>
@@ -33,6 +39,7 @@ const position = positionsOf(sidebar).find(({ link }) => link.isCurrent);
 
   .bounda-position {
     margin: 0;
+    white-space: nowrap;
   }
 
   .bounda-masthead > :global(.actions) {
@@ -41,6 +48,21 @@ const position = positionsOf(sidebar).find(({ link }) => link.isCurrent);
 
   .bounda-label {
     color: var(--sl-color-accent);
+  }
+
+  .minutes {
+    font-size: 0.75rem;
+    color: var(--sl-color-gray-3);
+  }
+
+  @media (max-width: 40rem) {
+    .bounda-masthead {
+      gap: 0.5rem;
+    }
+
+    .bounda-number {
+      display: none;
+    }
   }
 
   .bounda-masthead + :global(h1) {

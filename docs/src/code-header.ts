@@ -71,10 +71,14 @@ const baseStyles = `
   .copy {
     inset-block-start: 0.25rem;
   }
+
+  /* With no file to name there is nothing to head: a command is only the command. */
+  .frame:not(.has-title) .header {
+    display: none;
+  }
 `;
 
-// Every block gets a header, as a ledger gets a heading: the file on the left, the language on
-// the right, so a block without a title still says what it is.
+// The header of a block that names its file: the file on the left, the language on the right.
 export const codeHeader = (): ExpressiveCodePlugin =>
   definePlugin({
     name: "bounda-code-header",
