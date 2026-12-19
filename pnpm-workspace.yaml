@@ -73,3 +73,10 @@ allowBuilds:
   protobufjs: false
   ssh2: false
   workerd: true
+
+patchedDependencies:
+  # Stryker writes its incremental file indented, as one string, and `core`'s grew past the longest
+  # string Node takes (2^29 - 24 characters): the run tested its mutants, then died writing them.
+  # The patch writes it without indentation. An upgrade of Stryker needs the patch made again for
+  # its version, unless it writes the file so itself: pnpm refuses a patch no package takes.
+  "@stryker-mutator/core@10.1.1": patches/@stryker-mutator__core@10.1.1.patch
