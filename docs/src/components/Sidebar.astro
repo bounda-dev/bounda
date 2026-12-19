@@ -4,9 +4,10 @@ import MobileMenuFooter from "@astrojs/starlight/components/MobileMenuFooter.ast
 import SidebarPersister from "@astrojs/starlight/components/SidebarPersister.astro";
 import { docsSectionsOf } from "../positions.ts";
 
-// The section being read, set like a ledger: its groups, every page with its position, the page
-// being read marked as the head. A phone, which has no row of sections, gets them all, folded; so
-// does a page outside every section.
+// The section being read, set like a ledger: its groups, each page with its position, the page
+// being read marked as the head. A page others go deeper into says how many, and shows them while
+// it or one of them is read. A phone, which has no row of sections, gets them all, folded; so does
+// a page outside every section.
 const sections = docsSectionsOf(Astro.locals.starlightRoute.sidebar);
 const inSection = sections.some(({ isCurrent }) => isCurrent);
 ---
@@ -22,7 +23,7 @@ const inSection = sections.some(({ isCurrent }) => isCurrent);
               <section>
                 <p class="group">{group.label}</p>
                 <ol>
-                  {group.links.map(({ link, number }) => (
+                  {group.pages.map(({ link, number, details, isOpen }) => (
                     <li>
                       <a
                         href={link.href}
@@ -34,7 +35,28 @@ const inSection = sections.some(({ isCurrent }) => isCurrent);
                           {link.label}
                           {link.badge && <Badge {...link.badge} />}
                         </span>
+                        {details.length > 0 && !isOpen && (
+                          <span class="bounda-number more">
+                            <span aria-hidden="true">+{details.length}</span>
+                            <span class="sr-only">and {details.length} more</span>
+                          </span>
+                        )}
                       </a>
+                      {isOpen && details.length > 0 && (
+                        <ol class="details">
+                          {details.map(({ link: detail }) => (
+                            <li>
+                              <a
+                                href={detail.href}
+                                aria-current={detail.isCurrent ? "page" : undefined}
+                                {...detail.attrs}
+                              >
+                                {detail.label}
+                              </a>
+                            </li>
+                          ))}
+                        </ol>
+                      )}
                     </li>
                   ))}
                 </ol>
@@ -107,7 +129,7 @@ const inSection = sections.some(({ isCurrent }) => isCurrent);
 
   a {
     display: grid;
-    grid-template-columns: 1.75rem 1fr;
+    grid-template-columns: 1.75rem 1fr auto;
     align-items: baseline;
     padding: 0.3125rem 0.5rem 0.3125rem 0.625rem;
     font-size: var(--sl-text-sm);
@@ -116,6 +138,20 @@ const inSection = sections.some(({ isCurrent }) => isCurrent);
     text-decoration: none;
     overflow-wrap: anywhere;
     transition: background-color 160ms cubic-bezier(0.22, 0.8, 0.16, 1);
+  }
+
+  .more {
+    padding-inline-start: 0.5rem;
+  }
+
+  .details {
+    margin: 0.125rem 0 0.375rem 1.125rem;
+    border-inline-start: 1px solid var(--sl-color-hairline);
+  }
+
+  .details a {
+    display: block;
+    padding-inline-start: 1.1875rem;
   }
 
   a:hover,

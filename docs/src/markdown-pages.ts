@@ -2,7 +2,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AstroIntegration } from "astro";
 import { parsePage, renderComponents } from "../../packages/core/src/docs/markdown.ts";
-import { SECTIONS } from "./sidebar.ts";
+import { type DocsPage, SECTIONS } from "./sidebar.ts";
 
 const CONTENT = join(import.meta.dirname, "content/docs");
 
@@ -24,12 +24,16 @@ export const indexOf: IndexOfFunction = async (site) =>
   (
     await Promise.all(
       SECTIONS.map(async ({ label, groups }) => {
+        const line = async ({ slug }: DocsPage, indent: string) => {
+          const { title, description } = await pageOf(slug);
+          return `${indent}- [${title}](${site}/${slug}.md): ${description}`;
+        };
         const pages = await Promise.all(
           groups.flatMap((group) =>
-            group.pages.map(async ({ slug }) => {
-              const { title, description } = await pageOf(slug);
-              return `- [${title}](${site}/${slug}.md): ${description}`;
-            }),
+            group.pages.flatMap((page) => [
+              line(page, ""),
+              ...(page.details ?? []).map((detail) => line(detail, "  ")),
+            ]),
           ),
         );
         return [`## ${label}`, "", ...pages].join("\n");

@@ -2,6 +2,9 @@ export interface DocsPage {
   readonly slug: string;
   // What the sidebar calls the page, when its title is too long or only reads well on the page.
   readonly label?: string;
+  // The pages that go deeper into this one, which links to each. The sidebar shows them only while
+  // the reader is on this page or one of them.
+  readonly details?: readonly DocsPage[];
 }
 
 export interface DocsGroup {
@@ -30,13 +33,8 @@ export const SECTIONS: readonly DocsSection[] = [
           { slug: "getting-started" },
           { slug: "getting-started/core-concepts" },
           { slug: "guides/project-layout" },
-        ],
-      },
-      {
-        label: "Examples",
-        pages: [
-          { slug: "examples/storefront", label: "Storefront" },
-          { slug: "examples/onboarding", label: "Onboarding" },
+          { slug: "examples/storefront", label: "Storefront example" },
+          { slug: "examples/onboarding", label: "Onboarding example" },
         ],
       },
     ],
@@ -46,7 +44,7 @@ export const SECTIONS: readonly DocsSection[] = [
     summary: "One page per kind of module, then how they change over the years.",
     groups: [
       {
-        label: "Deciding",
+        label: "Events and commands",
         pages: [
           { slug: "guides/events" },
           { slug: "guides/commands" },
@@ -60,23 +58,25 @@ export const SECTIONS: readonly DocsSection[] = [
         pages: [{ slug: "guides/read-models" }, { slug: "guides/reading-the-stream" }],
       },
       {
-        label: "Reacting",
+        label: "Policies and processes",
         pages: [
           { slug: "guides/reacting-to-events" },
-          { slug: "guides/deadlines-and-delays" },
           { slug: "guides/policies" },
           { slug: "guides/processes" },
+          { slug: "guides/deadlines-and-delays" },
           { slug: "guides/sagas" },
         ],
       },
       {
-        label: "The app",
+        label: "Testing and serving",
         pages: [
           { slug: "guides/testing" },
-          { slug: "guides/testing-old-history" },
           { slug: "guides/serving-requests" },
-          { slug: "guides/react-router", label: "With React Router" },
-          { slug: "guides/react-router-hosting" },
+          {
+            slug: "guides/react-router",
+            label: "With React Router",
+            details: [{ slug: "guides/react-router-hosting" }],
+          },
         ],
       },
       {
@@ -86,10 +86,12 @@ export const SECTIONS: readonly DocsSection[] = [
           { slug: "guides/renaming-events" },
           { slug: "guides/merging-events" },
           { slug: "guides/retiring-events" },
-          { slug: "guides/what-a-start-refuses" },
-          { slug: "guides/stored-state", label: "Process states and commands" },
-          { slug: "guides/renaming-aggregates", label: "Aggregates and processes" },
-          { slug: "guides/guarding-the-store" },
+          { slug: "guides/stored-state", label: "States and delayed commands" },
+          { slug: "guides/renaming-aggregates", label: "Renaming aggregates" },
+          {
+            slug: "guides/testing-old-history",
+            details: [{ slug: "guides/guarding-the-store" }],
+          },
         ],
       },
     ],
@@ -102,71 +104,82 @@ export const SECTIONS: readonly DocsSection[] = [
         label: "Declaring it",
         pages: [
           { slug: "personal-data", label: "Overview" },
-          { slug: "personal-data/marking" },
-          { slug: "personal-data/categories" },
+          {
+            slug: "personal-data/marking",
+            details: [{ slug: "personal-data/marking-later" }],
+          },
+          {
+            slug: "personal-data/categories",
+            details: [{ slug: "personal-data/changing-the-declaration" }],
+          },
+          { slug: "personal-data/retention" },
           { slug: "personal-data/read-models", label: "In read models" },
-          { slug: "personal-data/marking-later" },
-          { slug: "personal-data/changing-the-declaration" },
         ],
       },
       {
         label: "What a person can ask",
         pages: [
           { slug: "personal-data/forgetting", label: "Forget me" },
-          { slug: "personal-data/exporting", label: "Show me my data" },
-          { slug: "personal-data/what-an-export-holds" },
-          { slug: "personal-data/correcting", label: "Correct it" },
-          { slug: "personal-data/how-a-correction-works" },
-          { slug: "personal-data/restricting", label: "Stop using it" },
-          { slug: "personal-data/restrictions-and-restores" },
-          { slug: "personal-data/retention" },
-          { slug: "personal-data/testing" },
+          {
+            slug: "personal-data/exporting",
+            label: "Show me my data",
+            details: [{ slug: "personal-data/what-an-export-holds" }],
+          },
+          {
+            slug: "personal-data/correcting",
+            label: "Correct it",
+            details: [{ slug: "personal-data/how-a-correction-works" }],
+          },
+          {
+            slug: "personal-data/restricting",
+            label: "Stop using it",
+            details: [{ slug: "personal-data/restrictions-and-restores" }],
+          },
         ],
       },
       {
-        label: "Accounting for it",
+        label: "Proving it",
         pages: [
-          { slug: "personal-data/access-log" },
-          { slug: "personal-data/access-log-changes" },
-          { slug: "personal-data/host-log" },
-          { slug: "personal-data/recipients" },
-          { slug: "personal-data/recipients-over-time" },
+          {
+            slug: "personal-data/access-log",
+            details: [
+              { slug: "personal-data/access-log-changes" },
+              { slug: "personal-data/host-log" },
+            ],
+          },
+          {
+            slug: "personal-data/recipients",
+            details: [{ slug: "personal-data/recipients-over-time" }],
+          },
           { slug: "personal-data/transfers" },
           { slug: "personal-data/processing-record" },
+          { slug: "personal-data/testing", label: "In your tests" },
         ],
       },
       {
-        label: "Keys",
-        pages: [{ slug: "personal-data/keys" }, { slug: "personal-data/rotating-keys" }],
-      },
-      {
-        label: "Tenants",
+        label: "When a tenant leaves",
         pages: [
-          { slug: "personal-data/freezing-a-tenant", label: "Freezing one" },
-          { slug: "personal-data/handing-back-a-tenant", label: "Handing one back" },
-          { slug: "personal-data/forgetting-a-tenant", label: "Forgetting one" },
+          { slug: "personal-data/freezing-a-tenant", label: "Freeze it" },
+          { slug: "personal-data/handing-back-a-tenant", label: "Hand its data back" },
+          { slug: "personal-data/forgetting-a-tenant", label: "Forget it" },
         ],
       },
       {
-        label: "Backups",
+        label: "Keys and backups",
         pages: [
-          { slug: "personal-data/forget-ledger" },
-          { slug: "personal-data/ledger-entries", label: "What it records" },
-          { slug: "personal-data/ledger-upkeep" },
-          { slug: "personal-data/moving-the-ledger" },
+          {
+            slug: "personal-data/keys",
+            details: [{ slug: "personal-data/rotating-keys" }],
+          },
+          {
+            slug: "personal-data/forget-ledger",
+            details: [
+              { slug: "personal-data/ledger-entries", label: "What it records" },
+              { slug: "personal-data/ledger-upkeep" },
+              { slug: "personal-data/moving-the-ledger" },
+            ],
+          },
           { slug: "personal-data/restores" },
-        ],
-      },
-      {
-        label: "The GDPR, article by article",
-        pages: [
-          { slug: "reference/gdpr", label: "What Bounda covers" },
-          { slug: "reference/gdpr/principles", label: "Principles (5 to 10)" },
-          { slug: "reference/gdpr/access", label: "Access (12 to 15)" },
-          { slug: "reference/gdpr/erasure", label: "Erasure (17)" },
-          { slug: "reference/gdpr/rights", label: "The other rights (16 to 22)" },
-          { slug: "reference/gdpr/controller", label: "Your duties (25 to 39)" },
-          { slug: "reference/gdpr/transfers", label: "Transfers (44 to 49)" },
         ],
       },
     ],
@@ -178,15 +191,24 @@ export const SECTIONS: readonly DocsSection[] = [
       {
         label: "Databases",
         pages: [
-          { slug: "adapters", label: "Choosing one" },
+          {
+            slug: "adapters",
+            label: "Choosing one",
+            details: [
+              { slug: "adapters/tables", label: "The tables it creates" },
+              { slug: "adapters/your-own" },
+            ],
+          },
           { slug: "adapters/sqlite" },
           { slug: "adapters/postgresql" },
-          { slug: "adapters/cloudflare" },
-          { slug: "adapters/cloudflare/keys", label: "Cloudflare: keys and ledger" },
-          { slug: "adapters/cloudflare/data-location", label: "Cloudflare: data location" },
-          { slug: "adapters/cloudflare/http-api", label: "Cloudflare: HTTP API" },
-          { slug: "adapters/tables", label: "The tables it creates" },
-          { slug: "adapters/your-own", label: "One of your own" },
+          {
+            slug: "adapters/cloudflare",
+            details: [
+              { slug: "adapters/cloudflare/keys", label: "Keys and the forget ledger" },
+              { slug: "adapters/cloudflare/data-location", label: "Data location" },
+              { slug: "adapters/cloudflare/http-api", label: "The HTTP API" },
+            ],
+          },
         ],
       },
       {
@@ -195,14 +217,14 @@ export const SECTIONS: readonly DocsSection[] = [
           { slug: "guides/deployment" },
           { slug: "guides/releasing" },
           { slug: "guides/rebuilding" },
-          { slug: "guides/backups" },
-          { slug: "guides/after-a-restore" },
+          { slug: "guides/backups", details: [{ slug: "guides/after-a-restore" }] },
         ],
       },
       {
         label: "When something fails",
         pages: [
           { slug: "guides/dead-letters", label: "Dead letters" },
+          { slug: "guides/what-a-start-refuses" },
           { slug: "reference/observability" },
         ],
       },
@@ -245,58 +267,93 @@ export const SECTIONS: readonly DocsSection[] = [
   },
   {
     label: "Reference",
-    summary: "Every command, key, file name and error.",
+    summary: "Every command, key, file and error, and the GDPR by article.",
     groups: [
       {
-        label: "Commands",
+        label: "Look it up",
         pages: [
-          { slug: "reference/cli" },
-          { slug: "reference/cli/generate" },
-          { slug: "reference/cli/operations" },
-          { slug: "reference/cli/database" },
-          { slug: "reference/cli/person" },
-          { slug: "reference/cli/declaration" },
-          { slug: "reference/cli/tenant" },
-          { slug: "reference/cli/tenant-key" },
-          { slug: "reference/cli/forget-ledger" },
-          { slug: "reference/cli/shared" },
-          { slug: "reference/cli/in-code" },
+          {
+            slug: "reference/cli",
+            details: [
+              { slug: "reference/cli/generate" },
+              { slug: "reference/cli/operations" },
+              { slug: "reference/cli/database" },
+              { slug: "reference/cli/person" },
+              { slug: "reference/cli/declaration" },
+              { slug: "reference/cli/tenant" },
+              { slug: "reference/cli/tenant-key" },
+              { slug: "reference/cli/forget-ledger" },
+              { slug: "reference/cli/shared" },
+              { slug: "reference/cli/in-code" },
+            ],
+          },
+          {
+            slug: "reference/configuration",
+            label: "Every key",
+            details: [
+              { slug: "reference/configuration/runtime" },
+              { slug: "reference/configuration/personal-data" },
+            ],
+          },
+          {
+            slug: "reference/conventions",
+            details: [
+              { slug: "reference/conventions/aggregate" },
+              { slug: "reference/conventions/reactions" },
+              { slug: "reference/conventions/read-model" },
+              { slug: "reference/conventions/root" },
+              { slug: "reference/conventions/generated" },
+              { slug: "reference/conventions/checks" },
+            ],
+          },
+          { slug: "reference/errors", label: "Every error" },
+          {
+            slug: "reference/gdpr",
+            details: [
+              { slug: "reference/gdpr/principles", label: "Principles (5 to 10)" },
+              { slug: "reference/gdpr/access", label: "Access (12 to 15)" },
+              { slug: "reference/gdpr/erasure", label: "Erasure (17)" },
+              { slug: "reference/gdpr/rights", label: "The other rights (16 to 22)" },
+              { slug: "reference/gdpr/controller", label: "Your duties (25 to 39)" },
+              { slug: "reference/gdpr/transfers", label: "Transfers (44 to 49)" },
+            ],
+          },
+          { slug: "reference/limitations" },
         ],
-      },
-      {
-        label: "Configuration",
-        pages: [
-          { slug: "reference/configuration", label: "Every key" },
-          { slug: "reference/configuration/runtime" },
-          { slug: "reference/configuration/personal-data" },
-        ],
-      },
-      {
-        label: "Files",
-        pages: [
-          { slug: "reference/conventions", label: "Every file" },
-          { slug: "reference/conventions/aggregate" },
-          { slug: "reference/conventions/reactions" },
-          { slug: "reference/conventions/read-model" },
-          { slug: "reference/conventions/root" },
-          { slug: "reference/conventions/generated" },
-          { slug: "reference/conventions/checks" },
-        ],
-      },
-      {
-        label: "Errors and limits",
-        pages: [{ slug: "reference/errors" }, { slug: "reference/limitations" }],
       },
     ],
   },
 ];
 
+export interface PagesOfFunction {
+  (section: DocsSection): readonly DocsPage[];
+}
+
+// Every page of a section in reading order, each before the ones that go deeper into it.
+export const pagesOf: PagesOfFunction = ({ groups }) =>
+  groups.flatMap(({ pages }) => pages.flatMap((page) => [page, ...(page.details ?? [])]));
+
+export interface NumberOfFunction {
+  (place: { readonly page: number; readonly detail?: number }): string;
+}
+
+// A page's number in its section, from 1, as the ledger writes a position: `07`, and `07.2` for the
+// second page that goes deeper into it.
+export const numberOf: NumberOfFunction = ({ page, detail }) =>
+  `${String(page).padStart(2, "0")}${detail === undefined ? "" : `.${detail}`}`;
+
+const linkTo = ({ slug, label }: DocsPage) => (label === undefined ? { slug } : { slug, label });
+
+// For Starlight, a page and its details are a group that nothing shows the label of: the first link
+// of one is the page, as `positions.ts` reads it back.
 export const SIDEBAR = SECTIONS.map(({ label, groups }) => ({
   label,
   items: groups.map((group) => ({
     label: group.label,
-    items: group.pages.map(({ slug, label: name }) =>
-      name === undefined ? { slug } : { slug, label: name },
+    items: group.pages.map((page) =>
+      page.details === undefined
+        ? linkTo(page)
+        : { label: page.slug, items: [page, ...page.details].map(linkTo) },
     ),
   })),
 }));

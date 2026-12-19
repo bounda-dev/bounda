@@ -29,6 +29,13 @@ const titles = new Map(
         {
           SECTIONS.map(({ label, summary, groups }, index) => {
             const pages = groups.flatMap((group) => group.pages);
+            // By group, each starting at its first page; a section of one group, by page.
+            const entries =
+              groups.length === 1
+                ? pages.map(({ slug, label: name }) => ({ slug, name: name ?? titles.get(slug) }))
+                : groups.flatMap((group) =>
+                    group.pages.slice(0, 1).map(({ slug }) => ({ slug, name: group.label })),
+                  );
             return (
               <li>
                 <span class="bounda-number">{String(index + 1).padStart(2, "0")}</span>
@@ -39,14 +46,9 @@ const titles = new Map(
                   <p>{summary}</p>
                 </div>
                 <ul>
-                  {groups.map((group) => (
+                  {entries.map(({ slug, name }) => (
                     <li>
-                      <span class="group">{group.label}</span>
-                      <span class="pages">
-                        {group.pages.map(({ slug, label: name }) => (
-                          <a href={`/${slug}/`}>{name ?? titles.get(slug)}</a>
-                        ))}
-                      </span>
+                      <a href={`/${slug}/`}>{name}</a>
                     </li>
                   ))}
                 </ul>
@@ -156,34 +158,20 @@ const titles = new Map(
     text-wrap: pretty;
   }
 
-  .map ul > li {
+  .map ul {
     display: grid;
-    grid-template-columns: 11rem minmax(0, 1fr);
-    gap: 0.125rem 1rem;
-    align-items: baseline;
-    font-size: var(--sl-text-sm);
-    line-height: 1.7;
+    grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr));
+    gap: 0.25rem 1.5rem;
   }
 
-  .map ul > li + li {
-    margin-top: 0.625rem;
-  }
-
-  .group {
-    color: var(--sl-color-gray-3);
-  }
-
-  .pages {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 1.25rem;
-  }
-
-  .pages a {
+  .map ul a {
+    display: block;
+    padding-block: 0.25rem;
+    line-height: 1.4;
     color: var(--sl-color-gray-2);
   }
 
-  .pages a:hover {
+  .map ul a:hover {
     color: var(--sl-color-white);
   }
 
@@ -228,12 +216,6 @@ const titles = new Map(
 
     .map > li > ul {
       grid-column: 2;
-    }
-  }
-
-  @media (max-width: 40rem) {
-    .map ul > li {
-      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

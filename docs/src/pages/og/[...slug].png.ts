@@ -1,6 +1,6 @@
 import { getCollection } from "astro:content";
 import type { GetStaticPaths } from "astro";
-import { SECTIONS } from "../../sidebar.ts";
+import { numberOf, SECTIONS } from "../../sidebar.ts";
 import { SITE } from "../../site.ts";
 import { socialCard } from "../../social-card.ts";
 
@@ -10,7 +10,13 @@ export const getStaticPaths = (async () => {
   const placed = SECTIONS.flatMap(({ label, groups }) =>
     groups
       .flatMap((group) => group.pages)
-      .map(({ slug }, index) => [slug, `${label} ${String(index + 1).padStart(2, "0")}`] as const),
+      .flatMap(({ slug, details = [] }, index) => [
+        [slug, `${label} ${numberOf({ page: index + 1 })}`] as const,
+        ...details.map(
+          (detail, at) =>
+            [detail.slug, `${label} ${numberOf({ page: index + 1, detail: at + 1 })}`] as const,
+        ),
+      ]),
   );
   const positions = new Map(placed);
   return pages.map((entry) => {

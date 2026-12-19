@@ -1,9 +1,14 @@
 ---
+import { getCollection } from "astro:content";
 import { Icon } from "@astrojs/starlight/components";
 import { positionsOf } from "../positions.ts";
 
 const { dir, pagination, sidebar } = Astro.locals.starlightRoute;
 const positions = positionsOf(sidebar);
+// The page's own title: the sidebar's label of one, such as "Freeze it", reads well only there.
+const titles: ReadonlyMap<string, string> = new Map(
+  (await getCollection("docs")).map(({ id, data }) => [`/${id}/`, data.title] as const),
+);
 const links = [
   {
     rel: "prev",
@@ -38,7 +43,7 @@ const links = [
               </span>
             )}
           </span>
-          <span class="title">{link.label}</span>
+          <span class="title">{titles.get(link.href) ?? link.label}</span>
         </a>
       ))}
     </div>

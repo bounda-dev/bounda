@@ -1,14 +1,14 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { headingAnchors, parsePage } from "../../packages/core/src/docs/markdown.ts";
+import { headingAnchors, type Page, parsePage } from "../../packages/core/src/docs/markdown.ts";
 import moved from "./moved.json" with { type: "json" };
 import { QUESTIONS } from "./questions.ts";
-import { SECTIONS } from "./sidebar.ts";
+import { pagesOf, SECTIONS } from "./sidebar.ts";
 
 const CONTENT = join(import.meta.dirname, "content/docs");
 
-const anchorsOfPages = async (): Promise<ReadonlyMap<string, ReadonlySet<string>>> => {
+const readPages = async (): Promise<ReadonlyMap<string, Page>> => {
   const files = (await readdir(CONTENT, { recursive: true })).filter((file) =>
     /\.mdx?$/.test(file),
   );
@@ -17,13 +17,14 @@ const anchorsOfPages = async (): Promise<ReadonlyMap<string, ReadonlySet<string>
       files.map(async (file) => {
         const source = await readFile(join(CONTENT, file), "utf8");
         const slug = file.replaceAll("\\", "/").replace(/(?:\/index)?\.mdx?$/, "");
-        return [`/${slug}/`, headingAnchors(parsePage({ path: file, source }))] as const;
+        return [`/${slug}/`, parsePage({ path: file, source })] as const;
       }),
     ),
   );
 };
 
-const pages = await anchorsOfPages();
+const read = await readPages();
+const pages = new Map([...read].map(([path, page]) => [path, headingAnchors(page)] as const));
 
 // The links of the content are checked as the docs are packed; these live in the site's own code.
 const broken = (href: string): boolean => {
@@ -33,10 +34,18 @@ const broken = (href: string): boolean => {
 
 describe("the docs site's own links", () => {
   it("lists every page once in the sidebar", () => {
-    const listed = SECTIONS.flatMap(({ groups }) =>
-      groups.flatMap((group) => group.pages.map(({ slug }) => `/${slug}/`)),
-    );
+    const listed = SECTIONS.flatMap(pagesOf).map(({ slug }) => `/${slug}/`);
     expect(listed.toSorted()).toEqual([...pages.keys()].toSorted());
+  });
+
+  it("links every page that goes deeper from the one it goes deeper into, as the sidebar hides it", () => {
+    const details = SECTIONS.flatMap(pagesOf).flatMap(({ slug, details: deeper = [] }) =>
+      deeper.map((detail) => ({ page: `/${slug}/`, detail: `/${detail.slug}/` })),
+    );
+    expect(details.length).toBeGreaterThan(0);
+    expect(
+      details.filter(({ page, detail }) => !read.get(page)?.body.includes(`](${detail}`)),
+    ).toEqual([]);
   });
 
   it("answers every question of the front page", () => {
