@@ -40,9 +40,12 @@ export const coverOf: CoverOfFunction = (forgetting, category) => {
   if (payload === null || !Array.isArray(payload.categories)) return "forgot";
   const retained: readonly string[] = payload.retained;
   const forgot: readonly string[] = payload.categories;
+  // One that destroyed the key in force names the category in both while a key an earlier one kept
+  // still stands: it kept nothing of what it found in force.
+  if (forgot.includes(category)) return "forgot";
   if (retained.includes(category)) return "retained";
   // A forgetting as a whole forgot every category it did not keep, one declared since included.
-  return payload.whole !== false || forgot.includes(category) ? "forgot" : null;
+  return payload.whole === false ? null : "forgot";
 };
 
 export interface FirstCoveringFunction {
@@ -73,7 +76,8 @@ export interface KeptKey<Key> {
 export interface KeptUnderArgs<Key> {
   // The person's, oldest first.
   readonly forgettings: readonly Forgetting[];
-  // The one that kept the category.
+  readonly category: string;
+  // The one that kept it.
   readonly by: Forgetting;
   // What the person still holds kept of the category.
   readonly kept: readonly KeptKey<Key>[];
@@ -86,17 +90,21 @@ export interface KeptUnderFunction {
 // The key a forgetting left the category kept under, `null` once it is gone: the one it names, or
 // when it found none in force to keep, the one an earlier forgetting names, which it left standing.
 // Never by when each was kept: a forgetting is dated when it was asked for, before it keeps a key,
-// and days before when a restore commits it again. A key no forgetting names was kept by one
-// recorded before they named any, so before all that do.
-export const keptUnder: KeptUnderFunction = ({ forgettings, by, kept }) => {
+// and days before when a restore commits it again. Only a key no forgetting names, kept by one
+// recorded before they named any, has nothing else to go by: it is of the last such one by then.
+export const keptUnder: KeptUnderFunction = ({ forgettings, category, by, kept }) => {
+  const keeperOf = ({ names, retainedSince }: (typeof kept)[number]): Forgetting | undefined =>
+    forgettings.find(({ payload }) =>
+      payload?.fingerprints?.some((fingerprint) => names.includes(fingerprint)),
+    ) ??
+    forgettings.findLast(
+      (one) =>
+        one.payload?.fingerprints === undefined &&
+        coverOf(one, category) === "retained" &&
+        one.timestamp <= retainedSince,
+    );
   const candidates = kept
-    .map((one) => ({
-      ...one,
-      position:
-        forgettings.find(({ payload }) =>
-          payload?.fingerprints?.some((fingerprint) => one.names.includes(fingerprint)),
-        )?.position ?? 0,
-    }))
+    .map((one) => ({ ...one, position: keeperOf(one)?.position ?? 0 }))
     .filter(({ position }) => position <= by.position);
   const [first, ...rest] = candidates;
   if (first === undefined) return null;

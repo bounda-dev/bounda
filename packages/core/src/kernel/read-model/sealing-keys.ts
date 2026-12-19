@@ -92,6 +92,7 @@ const chosen = ({
   if (since.cover === "forgot") return null;
   return keptUnder({
     forgettings,
+    category,
     by: since.forgetting,
     kept: kept.map((one) => ({
       ...one,

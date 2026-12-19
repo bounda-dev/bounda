@@ -277,8 +277,9 @@ const sweep = (draft: Draft): boolean => {
 };
 
 const coverOf = (one: Forgetting, category: Category): "forgot" | "retained" | null => {
+  if (one.categories.includes(category)) return "forgot";
   if (one.retained.includes(category)) return "retained";
-  return one.whole || one.categories.includes(category) ? "forgot" : null;
+  return one.whole ? "forgot" : null;
 };
 
 // Seals the address where the code marks it: in the clear until then, or in another category,

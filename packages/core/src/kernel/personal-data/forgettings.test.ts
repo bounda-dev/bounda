@@ -63,6 +63,12 @@ describe("coverOf", () => {
     );
   });
 
+  it("says a category was forgotten when the forgetting destroyed its key in force, though one an earlier forgetting kept still stands", () => {
+    expect(
+      coverOf(forgetting({ categories: ["invoices"], retained: ["invoices"] }), "invoices"),
+    ).toBe("forgot");
+  });
+
   it("takes one recorded before categories, or without a payload it can read, as forgetting every category", () => {
     expect(coverOf({ ...forgetting({}), payload: null }, "contact")).toBe("forgot");
     expect(coverOf(forgetting({ categories: undefined }), "contact")).toBe("forgot");
@@ -99,7 +105,7 @@ describe("keptUnder", () => {
   const first = recorded(3, { retained: ["invoices"], fingerprints: ["f1"] });
   const standing = recorded(5, { whole: true, retained: ["invoices"], fingerprints: [] });
   const second = recorded(7, { retained: ["invoices"], fingerprints: ["f2"] });
-  const forgettings = [first, standing, second];
+  const on = { forgettings: [first, standing, second], category: "invoices" };
   const held = (key: string, names: readonly string[] = [key], retainedSince = "2026-02-01") => ({
     key,
     names,
@@ -111,29 +117,53 @@ describe("keptUnder", () => {
       [held("f1"), held("f2")],
       [held("f2"), held("f1")],
     ]) {
-      expect(keptUnder({ forgettings, by: first, kept })).toBe("f1");
-      expect(keptUnder({ forgettings, by: second, kept })).toBe("f2");
+      expect(keptUnder({ ...on, by: first, kept })).toBe("f1");
+      expect(keptUnder({ ...on, by: second, kept })).toBe("f2");
     }
   });
 
   it("is the key an earlier forgetting names when it names none, never one a later forgetting does", () => {
-    expect(keptUnder({ forgettings, by: standing, kept: [held("f1"), held("f2")] })).toBe("f1");
-    expect(keptUnder({ forgettings, by: standing, kept: [held("f2")] })).toBeNull();
-    expect(keptUnder({ forgettings, by: first, kept: [] })).toBeNull();
+    expect(keptUnder({ ...on, by: standing, kept: [held("f1"), held("f2")] })).toBe("f1");
+    expect(keptUnder({ ...on, by: standing, kept: [held("f2")] })).toBeNull();
+    expect(keptUnder({ ...on, by: first, kept: [] })).toBeNull();
   });
 
   it("is the key a reseal replaced the one named by", () => {
     const kept = [held("f2"), held("f9", ["f9", "f1"])];
-    expect(keptUnder({ forgettings, by: first, kept })).toBe("f9");
+    expect(keptUnder({ ...on, by: first, kept })).toBe("f9");
   });
 
   it("takes a key no forgetting names as kept before all that are, the latest kept among several", () => {
     const unnamed = [held("new", ["new"], "2026-01-02"), held("old", ["old"], "2026-01-01")];
-    expect(keptUnder({ forgettings, by: first, kept: unnamed })).toBe("new");
-    expect(keptUnder({ forgettings, by: first, kept: unnamed.toReversed() })).toBe("new");
-    expect(keptUnder({ forgettings, by: first, kept: [...unnamed, held("f1")] })).toBe("f1");
+    expect(keptUnder({ ...on, by: first, kept: unnamed })).toBe("new");
+    expect(keptUnder({ ...on, by: first, kept: unnamed.toReversed() })).toBe("new");
+    expect(keptUnder({ ...on, by: first, kept: [...unnamed, held("f1")] })).toBe("f1");
     expect(
-      keptUnder({ forgettings: [{ ...first, payload: null }], by: first, kept: [held("f1")] }),
+      keptUnder({
+        ...on,
+        forgettings: [{ ...first, payload: null }],
+        by: first,
+        kept: [held("f1")],
+      }),
     ).toBe("f1");
+  });
+
+  it("tells keys kept by forgettings recorded before they named any apart by when each was kept", () => {
+    const dated = (position: number, month: string, category = "invoices"): Forgetting => ({
+      ...recorded(position, { retained: [category] }),
+      timestamp: `2026-${month}-01`,
+    });
+    const [january, march] = [dated(3, "01"), dated(7, "03")];
+    const older = {
+      forgettings: [january, march, dated(9, "03", "contact")],
+      category: "invoices",
+    };
+    const kept = [held("k1", ["k1"], "2026-01-02"), held("k2", ["k2"], "2026-03-02")];
+    for (const keys of [kept, kept.toReversed()]) {
+      expect(keptUnder({ ...older, by: january, kept: keys })).toBe("k1");
+      expect(keptUnder({ ...older, by: march, kept: keys })).toBe("k2");
+    }
+    // Once its own is gone, never the one a later forgetting kept.
+    expect(keptUnder({ ...older, by: january, kept: kept.slice(1) })).toBeNull();
   });
 });

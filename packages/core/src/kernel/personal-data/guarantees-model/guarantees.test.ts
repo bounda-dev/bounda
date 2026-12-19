@@ -411,6 +411,20 @@ const PINNED: readonly Pinned[] = [
       deploy({ address: "records" }),
     ],
   },
+  {
+    name: "what a forgetting destroyed is not back under a key an earlier one kept",
+    declaration: { ...FIRST, address: null },
+    steps: [
+      by("invoice"),
+      by("file"),
+      forget(),
+      deploy({ records: { exempt: false, retention: "6y" } }),
+      by("invoice"),
+      by("file"),
+      { do: "forget", who: "ana", only: null, objection: true },
+      deploy({ address: "records" }),
+    ],
+  },
 ];
 
 describe.skipIf(env("REPLAY") !== undefined)("a sequence pinned", () => {

@@ -317,6 +317,7 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
   ): Promise<ChosenKey> => {
     const key = keptUnder({
       forgettings: await forgettingsOf(person),
+      category,
       by,
       kept: await retainedOf(person, category),
     });
