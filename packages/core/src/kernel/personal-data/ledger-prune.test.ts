@@ -136,7 +136,7 @@ interface DatabaseArgs {
   // The events of the app's aggregates it holds.
   readonly stored?: readonly StoredEvent[];
   // When `p-1` was last active as the retention recorded it, and whether it is restricted.
-  readonly person?: { readonly lastActiveAt: string; readonly restrictedSince?: string };
+  readonly person?: { readonly lastActiveAt: string };
   // The rows of `p-1`'s restrictions.
   readonly restrictions?: readonly StoredRestriction[];
 }
@@ -213,7 +213,7 @@ const database = ({
           ? {
               person: asked,
               lastActiveAt: person.lastActiveAt,
-              restrictedSince: person.restrictedSince ?? null,
+              restrictedSince: restrictions[0]?.since ?? null,
               forgottenAt: null,
             }
           : null,
@@ -899,15 +899,20 @@ describe("pruning intentions nothing applies, with no app running", () => {
       ...key("f-1", "contact"),
       lastActiveAt: new Date(NOW.getTime() - days * DAY).toISOString(),
     });
+    const only = (category: string | null): StoredRestriction => ({
+      ground: "accuracy-contested",
+      category,
+      since: at(1),
+      by: "r-1",
+    });
     for (const [intention, args, expected] of [
       // Past `contact`'s 30 days, and recorded as the retention reads it: due.
       [{ categories: ["contact"] }, { keys: [idle(31)] }, KEPT],
       [{ categories: ["contact"] }, { keys: [idle(29)] }, REMOVED],
-      [
-        { categories: ["contact"] },
-        { keys: [idle(31)], person: { lastActiveAt: at(0), restrictedSince: at(1) } },
-        REMOVED,
-      ],
+      // A restriction holds it only when it covers the category.
+      [{ categories: ["contact"] }, { keys: [idle(31)], restrictions: [only("contact")] }, REMOVED],
+      [{ categories: ["contact"] }, { keys: [idle(31)], restrictions: [only(null)] }, REMOVED],
+      [{ categories: ["contact"] }, { keys: [idle(31)], restrictions: [only("default")] }, KEPT],
       // The person as a whole, under the app's retention, which this app does not set.
       [{ categories: null }, { keys: [idle(31)], person: { lastActiveAt: at(40) } }, REMOVED],
     ] as const) {
