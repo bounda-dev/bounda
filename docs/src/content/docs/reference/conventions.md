@@ -1,8 +1,6 @@
 ---
 title: Conventions and generated files
 description: Every file the generator reads, what it must export, what it refuses or warns about, and what it writes.
-sidebar:
-  order: 2
 ---
 
 `bounda generate` reads `app/domain` and `app/read` by file and directory names, and looks for
@@ -30,25 +28,25 @@ Names are kebab-case. `<x>` is a name you choose.
 
 | Path | Exports |
 | --- | --- |
-| `app/domain/<aggregate>/state.ts` | optional: `initialState`, without which the state is inferred; `aggregateId` (the payload field holding the id); `formerly`, the names the aggregate had, oldest first, which needs `aggregateId` (see [renaming an aggregate or a process](/guides/changing-events/#renaming-an-aggregate-or-a-process)) |
-| `app/domain/<aggregate>/state.ts`, retired | `retired = true` and `formerly` (optional), alone in the aggregate's folder: an aggregate whose stored events are read as stored, and that nothing folds, projects or reacts to (see [retiring an aggregate or a process](/guides/changing-events/#retiring-an-aggregate-or-a-process)) |
+| `app/domain/<aggregate>/state.ts` | optional: `initialState`, without which the state is inferred; `aggregateId` (the payload field holding the id); `formerly`, the names the aggregate had, oldest first, which needs `aggregateId` (see [renaming an aggregate or a process](/guides/renaming-aggregates/#renaming-an-aggregate-or-a-process)) |
+| `app/domain/<aggregate>/state.ts`, retired | `retired = true` and `formerly` (optional), alone in the aggregate's folder: an aggregate whose stored events are read as stored, and that nothing folds, projects or reacts to (see [retiring an aggregate or a process](/guides/renaming-aggregates/#retiring-an-aggregate-or-a-process)) |
 | `app/domain/<aggregate>/<event>.ts` | `payload` (optional), and `begin` for the event that opens the aggregate or `evolve`, or both; nothing else at run time |
-| `app/domain/<aggregate>/<event>.ts`, retired | `retired = true` and nothing else: an event type the domain no longer records, whose stored events are read as stored and skipped by every fold (see [retiring an event type](/guides/changing-events/#retiring-an-event-type)) |
-| `app/domain/<aggregate>/<event>.upcast.ts` | next to its event, `upcasts`, `formerly`, `merged`, or any of them together. `upcasts`, oldest version first: a tuple, declared with `satisfies Event.Upcasts` or `as const` and no annotation, of upcasters that each take the payload and, optionally, [the event's context](/guides/changing-events/#what-an-upcaster-knows-about-the-event) (see [what the types check](/guides/changing-events/#what-the-types-check)). `formerly`, the names the type itself was stored under before, oldest first: an array of string literals (see [renaming an event type](/guides/changing-events/#renaming-an-event-type)). `merged`, every name the types merged into it were stored under, in any order: an array of string literals (see [merging event types](/guides/changing-events/#merging-event-types)). Next to a retired event, `formerly` and `merged` alone |
-| `app/domain/<aggregate>/<port>.ts` | `interface <Port>`, named after the file; it is a port because `infrastructure/<port>/` exists. For a port that sends personal data out, `sendsPersonalData`, `satisfies Port.SendsPersonalData`, and the six handlers that tell whoever received it: `onPersonalDataForgotten`, `onProcessingRestricted`, `onProcessingRestrictionLiftAnnounced`, `onProcessingRestrictionLifted`, `onPersonalDataRedacted` and `onTenantForgotten` (see [Recipients](/guides/personal-data/#recipients)). For a port whose calls answer what can hold text, `returnsPersonalData`, `satisfies Port.ReturnsPersonalData`: whose personal data each call returns, or `false` (see [personal data a port returns](/guides/calling-the-outside-world/#personal-data-a-port-returns)) |
+| `app/domain/<aggregate>/<event>.ts`, retired | `retired = true` and nothing else: an event type the domain no longer records, whose stored events are read as stored and skipped by every fold (see [retiring an event type](/guides/renaming-events/#retiring-an-event-type)) |
+| `app/domain/<aggregate>/<event>.upcast.ts` | next to its event, `upcasts`, `formerly`, `merged`, or any of them together. `upcasts`, oldest version first: a tuple, declared with `satisfies Event.Upcasts` or `as const` and no annotation, of upcasters that each take the payload and, optionally, [the event's context](/guides/changing-events/#what-an-upcaster-knows-about-the-event) (see [what the types check](/guides/changing-events/#what-the-types-check)). `formerly`, the names the type itself was stored under before, oldest first: an array of string literals (see [renaming an event type](/guides/renaming-events/#renaming-an-event-type)). `merged`, every name the types merged into it were stored under, in any order: an array of string literals (see [merging event types](/guides/renaming-events/#merging-event-types)). Next to a retired event, `formerly` and `merged` alone |
+| `app/domain/<aggregate>/<port>.ts` | `interface <Port>`, named after the file; it is a port because `infrastructure/<port>/` exists. For a port that sends personal data out, `sendsPersonalData`, `satisfies Port.SendsPersonalData`, and the six handlers that tell whoever received it: `onPersonalDataForgotten`, `onProcessingRestricted`, `onProcessingRestrictionLiftAnnounced`, `onProcessingRestrictionLifted`, `onPersonalDataRedacted` and `onTenantForgotten` (see [Recipients](/personal-data/recipients/)). For a port whose calls answer what can hold text, `returnsPersonalData`, `satisfies Port.ReturnsPersonalData`: whose personal data each call returns, or `false` (see [personal data a port returns](/guides/calling-the-outside-world/#personal-data-a-port-returns)) |
 | `app/domain/<aggregate>/infrastructure/<port>/<implementation>.ts` | `export default ... satisfies <Port>`, or `create`, typed as `CreateImplementation<Port>`. For a port that sends personal data out, `recipient`, who receives it, `satisfies Port.Recipient` from the port's `+types`, or `null` when nothing leaves the app through it |
 | `app/domain/<aggregate>/commands/<command>.ts` | `payload` (optional), `rejections` (optional), `handler` |
-| `app/domain/<aggregate>/commands/<command>.upcast.ts` | next to its command, `upcasts`, `formerly`, or both, and nothing else. `upcasts`, oldest version first: a tuple, declared with `satisfies Command.Upcasts` or `as const` and no annotation, of upcasters that each take the stored payload and, optionally, a `CommandUpcastContext`, the last returning the payload as the command's caller gives it. `formerly`, the names the command was stored under before, oldest first: an array of string literals (see [scheduled commands](/guides/changing-events/#scheduled-commands)) |
-| `app/domain/<aggregate>/policies/<action>-on-<event>.ts` | `handler`; `on`, `delay` and `restricted`, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway), optional. `on` is a string literal or an array of them: the event types it reacts to, as they are named now |
+| `app/domain/<aggregate>/commands/<command>.upcast.ts` | next to its command, `upcasts`, `formerly`, or both, and nothing else. `upcasts`, oldest version first: a tuple, declared with `satisfies Command.Upcasts` or `as const` and no annotation, of upcasters that each take the stored payload and, optionally, a `CommandUpcastContext`, the last returning the payload as the command's caller gives it. `formerly`, the names the command was stored under before, oldest first: an array of string literals (see [scheduled commands](/guides/stored-state/#scheduled-commands)) |
+| `app/domain/<aggregate>/policies/<action>-on-<event>.ts` | `handler`; `on`, `delay` and `restricted`, the [basis it processes restricted data on](/personal-data/restricting/#processing-restricted-data-anyway), optional. `on` is a string literal or an array of them: the event types it reacts to, as they are named now |
 | `app/domain/<aggregate>/policies/<other-aggregate>/<action>-on-<event>.ts` | the same, for that aggregate's events; `bounda` for the runtime's own: `PersonalDataForgotten`, `ProcessingRestricted`, `ProcessingRestrictionLiftAnnounced`, `ProcessingRestrictionLifted` |
-| `app/domain/<aggregate>/processes/<process>/index.ts` | `config` (`startedBy`, `completedBy`, `timeout`), `state` (optional), `correlate` (optional), `restricted` (optional, the [basis it processes restricted data on](/guides/personal-data/#processing-restricted-data-anyway)), `formerly` (optional, the names the process had, oldest first) |
+| `app/domain/<aggregate>/processes/<process>/index.ts` | `config` (`startedBy`, `completedBy`, `timeout`), `state` (optional), `correlate` (optional), `restricted` (optional, the [basis it processes restricted data on](/personal-data/restricting/#processing-restricted-data-anyway)), `formerly` (optional, the names the process had, oldest first) |
 | `app/domain/<aggregate>/processes/<process>/index.ts`, retired | `retired = true` and `formerly` (optional), alone in the process's folder: a process whose instances stay in the store and that nothing runs |
-| `app/domain/<aggregate>/processes/<process>/state.upcast.ts` | `upcasts`: the upcasters of the process's state, oldest version first, a tuple declared with `satisfies Process.StateUpcasts` or `as const`, as an event's (see [a process's state](/guides/changing-events/#a-processs-state)). `deadlines`, optional: each name a `deadline()` field had before to the field it is now, declared with `satisfies Process.RenamedDeadlines` or `as const` (see [renaming a deadline](/guides/changing-events/#renaming-a-deadline)). Nothing else |
+| `app/domain/<aggregate>/processes/<process>/state.upcast.ts` | `upcasts`: the upcasters of the process's state, oldest version first, a tuple declared with `satisfies Process.StateUpcasts` or `as const`, as an event's (see [a process's state](/guides/stored-state/#a-processs-state)). `deadlines`, optional: each name a `deadline()` field had before to the field it is now, declared with `satisfies Process.RenamedDeadlines` or `as const` (see [renaming a deadline](/guides/stored-state/#renaming-a-deadline)). Nothing else |
 | `app/domain/<aggregate>/processes/<process>/on-<event>.ts` | `handler` |
 | `app/domain/<aggregate>/processes/<process>/at-<deadline>.ts`, `at-timeout.ts` | `handler` |
 | `app/domain/<aggregate>/processes/<process>/<other-aggregate>/on-<event>.ts` | `handler`, for that aggregate's event |
-| `bounda.audit.ts`, at the project root | optional: `onPersonalDataAccess`, typed as `Audit.OnPersonalDataAccess`, where the [access log](/guides/personal-data/#who-opened-what) goes, and `onHostRejection`, typed as `Audit.OnHostRejection`, where the [host log](/guides/personal-data/#refused-requests) goes; without it, the host's logger |
-| `bounda.personal-data.ts`, at the project root | optional: `laws`, `satisfies PersonalData.Laws`, the [privacy laws the app is under](/guides/personal-data/#the-laws-the-app-is-under), `["gdpr"]`, the only one Bounda admits, `categories`, `satisfies PersonalData.Categories`, the [categories of personal data](/guides/personal-data/#categories) with their basis, retention, purposes, sources, any special or criminal data, the purposes the GDPR has rules for and an exemption from erasure they claim, `retired: true` on one no field is marked in any more, which keeps its declaration for good (see [retiring a category](/guides/personal-data/#retiring-a-category)), and `automatedDecisions`, `satisfies PersonalData.AutomatedDecisions`, `{}` for none; without the file, the app is under the GDPR and every personal field is in the default category |
+| `bounda.audit.ts`, at the project root | optional: `onPersonalDataAccess`, typed as `Audit.OnPersonalDataAccess`, where the [access log](/personal-data/access-log/) goes, and `onHostRejection`, typed as `Audit.OnHostRejection`, where the [host log](/personal-data/access-log/#refused-requests) goes; without it, the host's logger |
+| `bounda.personal-data.ts`, at the project root | optional: `laws`, `satisfies PersonalData.Laws`, the [privacy laws the app is under](/personal-data/categories/#the-laws-the-app-is-under), `["gdpr"]`, the only one Bounda admits, `categories`, `satisfies PersonalData.Categories`, the [categories of personal data](/personal-data/categories/) with their basis, retention, purposes, the [kinds of data](/personal-data/categories/#what-a-category-holds) each `holds`, sources, the condition or authority of any special or criminal data, the purposes the GDPR has rules for and an exemption from erasure they claim, `retired: true` on one no field is marked in any more, which keeps its declaration for good (see [retiring a category](/personal-data/changing-the-declaration/#retiring-a-category)), and `automatedDecisions`, `satisfies PersonalData.AutomatedDecisions`, `{}` for none; without the file, the app is under the GDPR and every personal field is in the default category |
 | `app/read/<read-model>/view.ts` | `fields`; `.person()` on at most one field, `.personal()` on those that hold that person's data, `.notPersonal()` on those that hold none; `holdsPersonalData = false` (optional) to state it keeps nothing of anyone's data though it projects events with personal fields |
 | `app/read/<read-model>/projections/<aggregate>/<event>.ts` | `project`; `on` optional, a string literal or an array of them, as a policy's |
 | `app/read/<read-model>/projections/bounda/personal-data-forgotten.ts` | `project`. A projection of `PersonalDataForgotten`, this one or another of `projections/bounda/` whose `on` names it, is required once the view keeps a field in the clear with `.personal({ clear: true })`, or a projection of the read model sees a field marked `personal` and the view marks no field `.personal()`; this file counts only when it is handed `PersonalDataForgotten`, so an `on` that leaves it out does not |
@@ -59,11 +57,11 @@ Names are kebab-case. `<x>` is a name you choose.
 A policy, a projection or a process handler named after a name an event type had before, one its
 `formerly` lists, reacts to the event it became, under its own name: renaming an event type leaves
 the files named after it as they are ([renaming an event
-type](/guides/changing-events/#renaming-an-event-type)). One named after a type merged into
+type](/guides/renaming-events/#renaming-an-event-type)). One named after a type merged into
 another, one its `merged` lists, would react to every event of the type it was merged into, so it
 is refused unless a policy or a projection exports `on`: fold it into the reaction to that type,
 or make it tell the events apart by their payload and name the type, in its `on` or, for a process
-handler, in its file's name ([merging event types](/guides/changing-events/#merging-event-types)).
+handler, in its file's name ([merging event types](/guides/renaming-events/#merging-event-types)).
 
 Any other module or directory at the root of an aggregate or a read model is yours: a value
 object, a domain service, a helper the handlers import. The generator leaves it alone, and so it
@@ -161,15 +159,16 @@ payload or of a process's state that can hold text is marked neither `personal`,
 neither `.personal()`, `.person()` nor `.notPersonal()`, while a payload or a state is not an
 object or keeps keys it does not declare, and while it holds a mark the runtime never reads, under a
 root that is not a `z.object` or inside a field, naming each
-([fields that hold no personal data](/guides/personal-data/#fields-that-hold-no-personal-data)).
+([fields that hold no personal data](/personal-data/marking/#fields-that-hold-no-personal-data)).
 `<Module>PortReturns` fails to compile while a port answers what can hold text and its module does
 not export `returnsPersonalData`, or exports one that does not fit the port
 ([personal data a port returns](/guides/calling-the-outside-world/#personal-data-a-port-returns)).
 The app refuses to start on the same rules, with `ConfigurationError`. The generated registry is checked against
 `Registry`, so a `bounda.audit.ts` whose `onPersonalDataAccess` is not an `OnPersonalDataAccess`,
 or whose `onHostRejection` is not an `OnHostRejection`, fails to compile there. `PersonalDataDeclaration` fails to compile while `bounda.personal-data.ts`
-exports no `laws`, or a list of none, of one twice or of one Bounda does not admit; declares a category named `default`, or one without a basis Bounda knows, a retention, a purpose
-or a source, or with special or criminal data without a kind, condition or authority Bounda knows,
+exports no `laws`, or a list of none, of one twice or of one Bounda does not admit; declares a category named `default`, or one without a basis Bounda knows, a retention, a purpose,
+a list of the kinds of data it `holds` that Bounda knows or a source, or that holds special or
+criminal data without its condition or authority, or gives one while it holds no such data,
 or with a purpose in `processedFor` or an `erasureExemption` Bounda does not know; special data on
 `archiving-research-or-statistics` without a purpose of article 89(1) in `processedFor`; an
 `erasureExemption` that does not apply, on `consent`, `public-health` without special data on
@@ -185,10 +184,10 @@ does not declare does not compile where it is written, nor does one it retired i
 port's module exports `sendsPersonalData` and lacks one of the six handlers, naming the port and the
 event it tells, or while a method of the port answers something other than a promise, or one of its
 implementations exports no `recipient`. A category the app does not declare does not compile at
-the port's `satisfies Port.SendsPersonalData`, and a `recipient` without the [safeguard its country takes](/guides/personal-data/#a-transfer-by-its-country), or
+the port's `satisfies Port.SendsPersonalData`, and a `recipient` without the [safeguard its country takes](/personal-data/recipients/#a-transfer-by-its-country), or
 with one where it takes none, a kind the GDPR does not name, or a country that is no ISO 3166-1 code
 does not compile at its `satisfies Port.Recipient`. See
-[Personal data in read models](/guides/personal-data/#personal-data-in-read-models).
+[Personal data in read models](/personal-data/read-models/).
 
 ## What boot refuses
 
@@ -243,7 +242,7 @@ Some rules need the modules themselves, so the app checks them when it is create
   those, as one that checks it reads a string does, on plain text, then on a plain number. One
   that throws on all of them, as one that checks the form of an email does, is not judged: once
   the person is forgotten every read of its events fails, and a
-  [redaction](/guides/personal-data/#correcting-a-persons-data) meets them with a refusal of its
+  [redaction](/personal-data/correcting/) meets them with a refusal of its
   own;
 - a `deadline()` field without its `at-` file, and an `at-` file without its field; the name
   `timeout` is reserved for the process's lifetime;
@@ -284,8 +283,10 @@ Some rules need the modules themselves, so the app checks them when it is create
   admit or one twice, whose `categories` is not an object, declares `default`, names a
   category with anything but letters, digits, `-` and `_` after a first letter, or gives one a
   basis article 6 does not name, a retention that is not a duration longer than none, no purpose
-  in words or a source Bounda does not know, `special` data without kinds of article 9(1) or a
-  condition of article 9(2), `criminal` data without an authority of article 10, a `processedFor`
+  in words or a source Bounda does not know, a `holds` that is not a list of kinds of data Bounda
+  knows, kinds of article 9(1) without a condition of article 9(2) in `special`,
+  `criminal-records` without an authority of article 10 in `criminal`, either given without such
+  data, a `processedFor`
   without purposes Bounda knows, special data on `archiving-research-or-statistics` without a
   purpose of article 89(1), an `erasureExemption` Bounda does not know or that does not apply, or a
   category an exemption of article 17(3) keeps past a forgetting with special data on
@@ -296,6 +297,7 @@ Some rules need the modules themselves, so the app checks them when it is create
   `substantial-public-interest`, or that gives no `measures`; a `retired` that is not `true`; a
   field marked personal, a decision, or a port's `sendsPersonalData` or `returnsPersonalData` in a category the
   file does not declare, or in one it retired;
+- a field marked personal whose `isNot` is not a list of kinds of data Bounda knows;
 - a `payload`, `repository`, process `state` or `correlate` export that is not a function;
 - a configuration that names a port, an implementation, an aggregate or a read model that does
   not exist, or leaves out a port that has several implementations.

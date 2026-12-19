@@ -1,8 +1,6 @@
 ---
 title: When a process fails
-description: Why a failed process instance in Bounda parks its later events in its own stream, in order, until the failure is retried, and how that compares with error queues, blocking and Axon's sequenced dead-letter queue.
-sidebar:
-  order: 31
+description: Why a failed process parks its later events in its own stream, in order, until the failure is retried, and how Axon and error queues do it.
 ---
 
 A process step can fail for good: a bug, a provider that stays down past every retry, a command

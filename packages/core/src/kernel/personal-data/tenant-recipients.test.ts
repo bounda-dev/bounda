@@ -15,6 +15,7 @@ const categories = buildPersonalCategories({
         basis: "legal-obligation",
         retention: "60d",
         purposes: ["Bill the customer"],
+        holds: ["identifiers"],
         sources: ["data-subject"],
       },
     },

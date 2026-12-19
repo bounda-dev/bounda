@@ -152,6 +152,7 @@ const registry = stamped({
         basis: "legal-obligation",
         retention: "6y",
         purposes: ["Serve the person"],
+        holds: ["identifiers"],
         sources: ["data-subject"],
       },
     },

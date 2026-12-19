@@ -1,8 +1,6 @@
 ---
 title: Dead letters and failed processes
 description: What happens to a handler run the runtime gave up on, how to retry or discard it, and how a failed process keeps its later events in order.
-sidebar:
-  order: 5
 ---
 
 This page is about what an operator does with a run the runtime gave up on. When a run is retried
@@ -35,8 +33,8 @@ What a retry runs, and when it marks the letter, depends on the kind:
 | Policy | The handler again, for the stored event, with the event's correlation. The inbox is bypassed on purpose: it already says the handler ran, and you are asking for another run. | In the same transaction as what the run writes |
 | Process | The handler again for the stored event, with the instance's current state, or for a deadline's letter (`deadline:<field>`) the handler of that deadline, with a new `idempotencyKey`; an event that completes the process completes it. Then the events parked behind the failure, in order, and the process is `started` again, its deadlines scheduled at their moments (one already past runs at once); see [a failed process](#a-failed-process). | Once the instance has drained what was parked; a retry cut short is taken up by retrying the same letter |
 | Follow-up of a timed-out process | Its handler and nothing else: the process stays timed out, and a handler a deploy removed lets the event through. | In the same transaction as what the run writes |
-| Scheduled command | The dropped command again, with the payload the letter recorded, its [personal fields](/guides/personal-data/#in-a-commands-payload) opened, as the command it is now: one filed under a former name or in an older shape goes through the command's [upcasters](/guides/changing-events/#scheduled-commands) first, and one newer code filed is refused with `CommandAheadError`, the letter left `failed`. A rejection settles the letter too: it is the aggregate's answer, logged as `command rejected`. | In the same transaction as what the run writes |
-| Recipient | The [recipient's](/guides/personal-data/#recipients) handler again, `handler` naming its port and implementation, `customer.mailer.mailchimp`, for the stored event, with a new `idempotencyKey`; a notice a later forgetting of the person as a whole superseded is settled without running it. A port or an implementation the app no longer has is refused with the error that filed it, until it is added again or named in the [`formerly`](/guides/personal-data/#recipients-declared-late-renamed-or-removed) of what took it over. | Once the handler resolves |
+| Scheduled command | The dropped command again, with the payload the letter recorded, its [personal fields](/personal-data/marking/#in-a-commands-payload) opened, as the command it is now: one filed under a former name or in an older shape goes through the command's [upcasters](/guides/stored-state/#scheduled-commands) first, and one newer code filed is refused with `CommandAheadError`, the letter left `failed`. A rejection settles the letter too: it is the aggregate's answer, logged as `command rejected`. | In the same transaction as what the run writes |
+| Recipient | The [recipient's](/personal-data/recipients/) handler again, `handler` naming its port and implementation, `customer.mailer.mailchimp`, for the stored event, with a new `idempotencyKey`; a notice a later forgetting of the person as a whole superseded is settled without running it. A port or an implementation the app no longer has is refused with the error that filed it, until it is added again or named in the [`formerly`](/personal-data/recipients/#recipients-declared-late-renamed-or-removed) of what took it over. | Once the handler resolves |
 
 Two retries of one letter, or a retry and a discard, never both settle it, even when they run at
 once: whichever gets there second is refused with `DeadLetterSettledError`
@@ -52,7 +50,7 @@ The same operations are on the app as `app.deadLetters` — `list`, `count`, `ge
 `discard` — for a script or an admin route.
 
 One kind of letter the runtime retries itself: those of a person whose [processing was
-restricted](/guides/personal-data/#restricting-processing), `errorCode: "PROCESSING_RESTRICTED"`
+restricted](/personal-data/restricting/), `errorCode: "PROCESSING_RESTRICTED"`
 with the person in `person`. `unrestrict` schedules a run of the worker that retries them in the
 order of `list`, each as `retry` would, in its own transaction, so a crash leaves the rest to the
 next run. A letter that fails again for good is written again under the same id, as that
@@ -80,7 +78,7 @@ export default defineConfig({
 ```
 
 A resolved letter that names a person whose processing is
-[restricted](/guides/personal-data/#restricting-processing), in `person`, `statePerson`,
+[restricted](/personal-data/restricting/), in `person`, `statePerson`,
 `readPersons` or the fields of its command, stays past the retention until the restriction is
 lifted: a restriction keeps data from being erased. The check is made in the step that removes the
 letter, so a restriction recorded meanwhile still keeps it, and the letters kept are read again
@@ -96,7 +94,7 @@ instance whose letter was discarded stays given up once the letter is gone: disc
 `ProcessAbandoned` in its stream, so the events that reach it afterwards are dropped whatever
 became of the letter.
 
-[Forgetting a tenant](/guides/personal-data/#forgetting-a-tenant) removes every letter, failed or
+[Forgetting a tenant](/personal-data/forgetting-a-tenant/) removes every letter, failed or
 not, but those of the notices of the forgetting to its recipients, which go once every recipient
 was told: no letter of the tenant's work is retried again, and another instance that still holds
 keys in memory has no text left to open.
@@ -105,10 +103,10 @@ keys in memory has no text left to open.
 
 A letter records what gave up and why: its `kind` and `handler`, the event it was about (or the
 dropped command, with its payload as stored), its type under the name it has now, even for a letter
-filed before the type was [renamed](/guides/changing-events/#renaming-an-event-type) or the
-command [renamed](/guides/changing-events/#scheduled-commands), its handler and aggregate under the
+filed before the type was [renamed](/guides/renaming-events/#renaming-an-event-type) or the
+command [renamed](/guides/stored-state/#scheduled-commands), its handler and aggregate under the
 names they have now, even for one filed before
-[a rename](/guides/changing-events/#renaming-an-aggregate-or-a-process), for a scheduled command its
+[a rename](/guides/renaming-aggregates/#renaming-an-aggregate-or-a-process), for a scheduled command its
 payload's `schemaVersion` and `scheduledAt`, when it was scheduled, neither of them kept by a letter
 filed before Bounda kept them, for a process the `instanceId` it failed in, how many
 `attempts` were made and when, the `errorType`, and
@@ -119,20 +117,20 @@ The message of an error a handler throws may quote what the handler read of a pe
 ana@example.com`. So a letter also names the `person` its work was about, the one the event names
 for a policy, process or recipient letter and the one the command's payload names for a scheduled command,
 and stores the message and the stack encrypted with that person's key, as a
-[personal field](/guides/personal-data/) is. A process letter whose event names one person while
+[personal field](/personal-data/) is. A process letter whose event names one person while
 the state of its instance names another names that one too, as `statePerson`, and its text is
 encrypted under the keys of both, one inside the other: forgetting either leaves it unreadable, and
-either finds it in their [export](/guides/personal-data/#exporting-a-persons-data). So does
+either finds it in their [export](/personal-data/exporting/). So does
 everyone else whose data the work read, as the aggregates the commands it dispatched loaded: the
 letter names them in `readPersons`, and its text is encrypted under their keys too. The export of
 each holds back a text encrypted under more than one person, which may quote another's data, as
-[article 15(4)](/guides/personal-data/#someone-elses-data) asks. A letter that names nobody keeps them in the clear:
+[article 15(4)](/personal-data/exporting/#someone-elses-data) asks. A letter that names nobody keeps them in the clear:
 a process deadline's, a policy's or process's for an event without personal fields, or whose
 fields were forgotten before the handler read them, and a scheduled command's whose payload holds
 no marked field. A letter filed before the fields its work holds were marked is sealed in place
-once they are, by the [backfill](/guides/personal-data/#marking-a-field-later). `app.deadLetters` and `bounda dead-letters list` open them for you, and every
+once they are, by the [backfill](/personal-data/marking-later/). `app.deadLetters` and `bounda dead-letters list` open them for you, and every
 `list`, `get`, `retry` and `discard` is recorded in the
-[access log](/guides/personal-data/#who-opened-what), naming the persons its letters name, with
+[access log](/personal-data/access-log/), naming the persons its letters name, with
 `outcome: "failed"` for a retry that fails again, whose error may quote them, and
 `outcome: "refused"`, naming no one, for a call refused before it opened a letter, such as a retry
 of one already settled. Once the person is
@@ -142,7 +140,7 @@ the process can still be retried, and the stream
 still says it failed. `ProcessFailed` and `ScheduledCommandFailed` name the error
 the same way, `errorName` and `errorCode`, and never carry its text.
 
-While a person a letter names is [restricted](/guides/personal-data/#restricting-processing),
+While a person a letter names is [restricted](/personal-data/restricting/),
 `list` and `get` keep its message, its stack and its payload's fields sealed, reading as `null`,
 and say `restricted: true`; so does a scheduled command's letter whose fields a forgetting kept under
 an erasure exemption. `app.deadLetters.list(args, { includeRestricted: "legal-claims" })` and
@@ -200,10 +198,10 @@ parking until its failure is retried.
 
 A process's letter names the instance it failed in, `instanceId`, so a retry or a discard reaches
 that instance without routing the event to one again. A process that failed on an event of a type
-its aggregate [retired](/guides/changing-events/#retiring-an-event-type) since, which no longer
+its aggregate [retired](/guides/renaming-events/#retiring-an-event-type) since, which no longer
 routes anywhere, is retried as any other: the event it failed on is let through, since no handler
 of the process takes it any more, and what is parked behind it runs; or discarded, and abandoned.
-A letter of a process [retired](/guides/changing-events/#retiring-an-aggregate-or-a-process) since,
+A letter of a process [retired](/guides/renaming-aggregates/#retiring-an-aggregate-or-a-process) since,
 or of one whose aggregate was, can only be discarded: `retry` refuses it, saying the process is
 retired.
 

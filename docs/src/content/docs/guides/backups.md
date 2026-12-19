@@ -1,33 +1,31 @@
 ---
 title: Backups and restores
 description: Taking a backup, restoring it with the app stopped or running, and what Bounda guarantees about the persons forgotten or restricted in between.
-sidebar:
-  order: 12
 ---
 
 A backup is a copy of the database at one moment. Restoring it takes every table back to that
 moment, the keys of the persons forgotten since included, so their data would open again. With a
-[forget ledger](/guides/personal-data/#the-forget-ledger), a record of every forgetting and every
+[forget ledger](/personal-data/forget-ledger/), a record of every forgetting and every
 change of a person's restrictions kept outside the database, Bounda forgets them again, and
 restricts again or lifts again whoever was restricted or lifted since. This page is what an
 operator does, and what the runtime then guarantees.
 
 ## Before you need one
 
-- Give the [forget ledger](/guides/personal-data/#the-forget-ledger), which an app that declares
+- Give the [forget ledger](/personal-data/forget-ledger/), which an app that declares
   personal data requires, a store the restore does not touch, and set its `keepFor` longer than
   your oldest backup.
-- Keep the [tenant key store](/guides/personal-data/#the-tenant-key-store) apart from the
+- Keep the [tenant key store](/personal-data/keys/#the-tenant-key-store) apart from the
   database, and back it up apart: a restore of the database never touches it, which is what lets a
-  [forgotten tenant](/guides/personal-data/#forgetting-a-tenant) stay forgotten in every copy.
+  [forgotten tenant](/personal-data/forgetting-a-tenant/) stay forgotten in every copy.
   Never restore a backup of it taken before a tenant's forgetting: the tenant's key comes back
   with it, and the forget ledger no longer holds the tenant's entries once its recipients were
   told.
 - Keep every version of the tenant's key a backup's keys are wrapped under, and every [master
-  key](/guides/personal-data/#rotating-the-master-key) a backup of the tenant key store was taken
+  key](/personal-data/rotating-keys/#rotating-the-master-key) a backup of the tenant key store was taken
   under, as long as the backup: retire an older version of the tenant's key only once the backups
   that need it have expired, or they open nothing personal. After a
-  [reseal](/guides/personal-data/#recovering-from-a-full-compromise), the backups taken before it
+  [reseal](/personal-data/rotating-keys/#recovering-from-a-full-compromise), the backups taken before it
   hold the keys that leaked: keep the versions they need only as long as you may restore one, and
   reseal again after restoring it.
 - Back up the read models that live in [another database](/reference/configuration/) on the
@@ -62,7 +60,7 @@ At start, stop the app, put the copy back and start it:
 
 The app finds the restore before it serves anything, by the forget ledger's mark, reads the
 ledger, and every store it was kept in before that the configuration names among
-[`formerForgetLedgers`](/guides/personal-data/#moving-the-ledger), forgets again whoever the copy
+[`formerForgetLedgers`](/personal-data/ledger-upkeep/#moving-the-ledger), forgets again whoever the copy
 brought back, and the read models hear of it before the start resolves. The start waits for the reconciliation however long it takes, and a ledger it
 cannot read fails it with [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#codes): start again
 once the ledger is back. An app that declares no personal data has no ledger, and nothing outside
@@ -85,7 +83,7 @@ or as the copy has it, never half restored:
   in the same transaction: every instance finds it, running or started after, with a forget ledger
   or without one, so no `bounda restored` is needed. A statement of the app that waits for the
   transaction past the busy timeout fails, as one that met any other lock does. The database keeps
-  its own [fence](/guides/personal-data/#freezing-a-tenant), whatever the copy's: a forgotten
+  its own [fence](/personal-data/freezing-a-tenant/), whatever the copy's: a forgotten
   tenant stays forgotten, and a frozen one refuses the restore, with `TenantFrozenError`, until it
   is unfrozen, since a restore is a write the export it is frozen for would not see.
   `adapter.restore({ copy })` is the same in code.
@@ -103,7 +101,7 @@ afresh after such a wait, so any long write from another process leaves the app 
 
 Every instance finds it on its next pass, before the pass delivers any event or claims any
 scheduled command, and an instance in the `web` role within five seconds;
-[restores](/guides/personal-data/#restores) says how. It logs
+[restores](/personal-data/restores/) says how. It logs
 
 ```
 the database went back to an earlier copy; background jobs start over
@@ -129,7 +127,7 @@ stream, and can come back from another moment than it:
   database is marked with the event it stands at; a mark the stream does not hold at that position
   empties the read model and projects it again from the start, and its database's copy of who is
   restricted with it.
-- **Before a seal**, its copy older than a [seal for good](/guides/personal-data/#marking-a-field-later)
+- **Before a seal**, its copy older than a [seal for good](/personal-data/marking-later/)
   the stream holds: sealing appends no event, nor does the rebuild after it, so the copy may stand
   at the very checkpoint of the table rebuilt since, and hold what the seal took away. Its table
   keeps the marks of the seals it was filled after, which every pass of the worker, and every query
@@ -141,13 +139,13 @@ projected back; and while it runs, on every pass, and within five seconds in the
 then a query of such a read model, or an export, is refused with
 [`READ_MODEL_RESTORING`](/reference/errors/#codes): try again once it caught up. A refused export,
 or query of a read model with personal fields, is in the
-[access log](/guides/personal-data/#who-opened-what) as `refused`, having read nothing. A copy taken in the
+[access log](/personal-data/access-log/) as `refused`, having read nothing. A copy taken in the
 five seconds before a checkpoint was recorded differs from it as a projection that lags does, and
 catches up as one.
 
 ## Reads after a restore
 
-In an app with a [forget ledger](/guides/personal-data/#what-the-runtime-does-with-it), every
+In an app with a [forget ledger](/personal-data/forget-ledger/#what-the-runtime-does-with-it), every
 query, export, and read of the dead letters and of the subscribers' failures checks after it read
 that the database did not go back meanwhile, by the same counters and newest event the passes check, and
 that the read model's database of its own stands where it did, and that the read model's table was
@@ -167,7 +165,7 @@ the ledger is not yet reconciled with, refuses the read with
 not be read: the reconciliation runs at once, and the read models project what it committed again
 before anything is served. A read under way when the ledger gets reconciled is still refused
 once, since it read before; the read after succeeds, and a refused read is in the [access
-log](/guides/personal-data/#who-opened-what) as `failed`. A restore a pass of the worker or the
+log](/personal-data/access-log/) as `failed`. A restore a pass of the worker or the
 watch of a `web` instance finds is settled by them: once the ledger is reconciled with it and read
 through, and a pass of the read models
 delivers nothing more, the reads that start then are served without one being refused. `bounda restored`, and
@@ -195,7 +193,7 @@ moment than the other.
   database.
 - **Their scheduled commands never run**, even when they fall due as the copy comes back.
 - **A forgetting of some categories alone** goes again for those categories alone, and what a
-  [erasure exemption](/guides/personal-data/#categories) keeps after a person is forgotten stays readable.
+  [erasure exemption](/personal-data/categories/) keeps after a person is forgotten stays readable.
 - **A forgetting whose commit never happened**, recorded in the ledger by a process that stopped
   before committing it, is committed at the restored start too.
 - **A forgetting kept only in the store the ledger moved from**, named among
@@ -203,7 +201,7 @@ moment than the other.
   the copy was restored under, and the restore it tells is counted once.
 - **A ledger that cannot be read** fails the restored start before it serves anything; the next
   start, once it can, applies the whole restore.
-- **Whoever was [restricted](/guides/personal-data/#restricting-processing) after the copy is
+- **Whoever was [restricted](/personal-data/restricting/) after the copy is
   restricted again, and whoever's restriction was lifted is lifted again,** each change committed
   once more with its id and time, whatever the clocks of the instances that made them: their rows
   leave the queries, their commands are refused, and a lift announced is scheduled again. A copy
@@ -212,14 +210,14 @@ moment than the other.
   never read, is committed at the restored start too, as it was asked. A lift or an announcement
   whose commit the ledger never read is not, so such a copy is never restricted on less than the
   database answered, and may be on more:
-  [in doubt the person stays restricted](/guides/personal-data/#restrictions-and-restores).
+  [in doubt the person stays restricted](/personal-data/restricting/#restrictions-and-restores).
 - **What a port disclosed after the copy is recorded again,** from the first disclosure of each
-  category of a person to a [recipient](/guides/personal-data/#recipients), under each
+  category of a person to a [recipient](/personal-data/recipients/), under each
   implementation, identity and transfer, the ledger holds, unless
   a forgetting of that category came after it: a later forgetting tells that recipient.
 - **Who is presumed to hold data no disclosure recorded is lost with a copy taken before the port was
   declared.** The first start on it presumes the implementation chosen then, not the one the port was
-  first declared with: [start once with that one chosen](/guides/personal-data/#disclosures-and-restores)
+  first declared with: [start once with that one chosen](/personal-data/recipients/#disclosures-and-restores)
   if the configuration has changed since.
 - **Whoever was forgotten before the copy stays forgotten,** once: the copy holds their forgetting.
   Someone who registered after the copy is gone with it, and their entry in the ledger finds no
@@ -233,7 +231,7 @@ moment than the other.
   `TenantForgotten` the copy lacks, under the id and time the store recorded. Until it starts, a
   read model's fields not marked `.personal()` are in the clear in the copy, as they were in the
   database.
-- **A copy taken during a [reseal](/guides/personal-data/#recovering-from-a-full-compromise)**
+- **A copy taken during a [reseal](/personal-data/rotating-keys/#recovering-from-a-full-compromise)**
   goes on with it from the step the copy holds, and one taken before it holds the keys the reseal
   replaced: whoever a forgetting since named is forgotten again all the same, since the ledger
   names the keys a reseal replaced along with those that took their place.
@@ -255,7 +253,7 @@ moment than the other.
   every restore found, past one on a copy a later restore took back; and `bounda restored` run again
   where handling the last restore left the database counts nothing, unless `--again` says the copy
   was taken right then, or the ledger tells a restore counted since. Restore counting is also tested against
-  [a model](/guides/personal-data/#restores) of every interleaving of copies, restores, crashes,
+  [a model](/personal-data/restores/) of every interleaving of copies, restores, crashes,
   two instances and a ledger that fails.
 - **In an app that declares no personal data,** which has no ledger, `bounda restored` counts the
   restore and starts the jobs over.
@@ -291,5 +289,5 @@ describe("my adapter", () => {
 `hot` says whether the engine restores in place under a running app; `restore` is then given the
 adapter the app opened, through which a file encrypted under the tenant's keys restores, as
 `bounda restore` does. Each forgotten person is
-checked with [`expectForgotten`](/guides/personal-data/#in-tests) over the adapter's `inspect`, every table
+checked with [`expectForgotten`](/personal-data/testing/) over the adapter's `inspect`, every table
 under its prefix, and over what the app reads back of them.

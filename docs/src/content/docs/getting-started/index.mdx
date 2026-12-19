@@ -1,27 +1,23 @@
 ---
 title: Getting started
 description: Create a project, run it, add a command, test it. Fifteen minutes.
-sidebar:
-  order: 0
 ---
 
 import { FileTree, Steps, TabItem, Tabs } from "@astrojs/starlight/components";
 
 Bounda is event sourcing and CQRS for TypeScript: commands, events and projections are small
 files, every type is inferred, and the app runs on one database. This page takes a new project
-from nothing to a tested command; [Core concepts](/getting-started/core-concepts/) defines the
-words it uses.
-
-:::caution[Before 1.0]
-Until 1.0 the API can still change between minor versions (0.1 to 0.2), and every change that
-breaks something is called out in the changelogs. [What is not there yet](/reference/limitations/)
-is one honest list.
-:::
+from nothing to a tested command.
 
 ## Create a project
 
-`npm create bounda@latest my-shop` asks where the app runs, which framework it uses and, on
-Node, which database. Pass the answers after `--` to skip the questions:
+```bash
+npm create bounda@latest my-shop
+cd my-shop
+```
+
+It asks where the app runs, which framework it uses and, on Node, which database. The defaults, a
+Node script on SQLite, need nothing else installed. To skip the questions, pass the answers:
 
 <Tabs syncKey="stack">
 <TabItem label="Node">
@@ -30,18 +26,6 @@ A Node script, on SQLite or PostgreSQL.
 
 ```bash
 npm create bounda@latest my-shop -- --runtime node --framework none --database sqlite
-cd my-shop
-```
-
-</TabItem>
-<TabItem label="React Router">
-
-A [React Router](/guides/react-router/) app with a page that dispatches from an action and
-reads from a loader, on SQLite or PostgreSQL.
-
-```bash
-npm create bounda@latest my-shop -- --runtime node --framework react-router --database sqlite
-cd my-shop
 ```
 
 </TabItem>
@@ -52,26 +36,19 @@ whose store is the object's own SQLite, so it takes no database.
 
 ```bash
 npm create bounda@latest my-shop -- --runtime cloudflare --framework none
-cd my-shop
-```
-
-</TabItem>
-<TabItem label="React Router on Cloudflare">
-
-The same React Router app, [on Cloudflare](/guides/react-router/#on-cloudflare): React Router
-in the Worker, and the store in a Durable Object per tenant.
-
-```bash
-npm create bounda@latest my-shop -- --runtime cloudflare --framework react-router
-cd my-shop
 ```
 
 </TabItem>
 </Tabs>
 
-`@latest` on purpose: npx reuses a `create-bounda` it cached earlier, and a stale one pins the
-Bounda packages to whatever version it shipped with. With the defaults, a Node script on SQLite,
-you get a project with one aggregate, one read model and a test:
+That is an app with no web framework, which [any server can call](/guides/serving-requests/). To start
+with pages instead, `--framework react-router` adds them to either, with
+[React Router](/guides/react-router/).
+
+Keep the `@latest`: npx reuses a `create-bounda` it cached earlier, and a stale one pins the Bounda
+packages to whatever version it shipped with.
+
+With the defaults you get one aggregate, one read model and a test:
 
 <FileTree>
 - app/
@@ -133,19 +110,21 @@ export const handler = ({ command, state, events, reject }: Command.HandlerArgs)
 };
 ```
 
-`command.payload` is typed from the Zod schema above it, `state` from what the order's events
-return, and `events` only offers the events of this aggregate. `rejections` declares how the
-command may say no, and `reject` only takes those codes. `person` and `personal` mark the
-customer's id and the note they wrote as [personal data](/guides/personal-data/): stored
-encrypted, gone for good with `app.forget(customerId)`, which `tests/orders.test.ts` checks with
-`expectForgotten`. An app that marks personal data does not start without a master key, a
-tenant key store and a [forget ledger](/guides/personal-data/#the-forget-ledger), each kept apart
-from the database, which `bounda.config.ts` names; the project comes with all three, and the test
-app keeps its own in memory. `order-placed.ts` opens the order
-with `begin`, so before it every field of `state` is `undefined`, and after it `status` and the
-rest are always set. Nothing here is registered anywhere: the file's place
-and name are the declaration. The [project layout](/guides/project-layout/) guide has the whole
-map.
+Nothing here is registered anywhere: the file's place and name are the declaration, and
+[Project layout](/guides/project-layout/) has the whole map. What each part gives you:
+
+- **`payload`** is a Zod schema, and `command.payload` is typed from it.
+- **`state`** is what the order's events return. `order-placed.ts` opens the order with `begin`, so
+  before it every field is `undefined`, and after it `status` and the rest are always set.
+- **`events`** only offers the events of this aggregate, and **`reject`** only the codes declared in
+  `rejections`.
+- **`person`** and **`personal`** mark the customer's id and the note they wrote as
+  [personal data](/personal-data/): stored encrypted, gone for good with
+  `app.forget(customerId)`. `tests/orders.test.ts` checks it with `expectForgotten`.
+
+An app that marks personal data does not start without a master key, a tenant key store and a
+[forget ledger](/personal-data/forget-ledger/), each kept apart from the database. The project comes
+with all three named in `bounda.config.ts`, and the test app keeps its own in memory.
 
 ## Add a command
 
@@ -262,39 +241,25 @@ See [adapters](/adapters/).
 ## Working with an agent
 
 A new project carries an `AGENTS.md`, which Claude Code, Codex, Cursor and other coding agents
-read, telling the agent to read the docs before it writes a module. The docs it points at ship inside `@bounda-dev/core`, as
-plain Markdown in `node_modules/@bounda-dev/core/docs/`, so the agent reads the ones for the
-version you installed, not whatever it remembers. Every page here also has
+read, telling the agent to read the docs before it writes a module. Those docs ship inside
+`@bounda-dev/core`, as plain Markdown in `node_modules/@bounda-dev/core/docs/`, so the agent reads
+the ones for the version you installed, not whatever it remembers. Every page here also has
 **Copy Markdown** and **Open** in ChatGPT or Claude, and
 [llms.txt](https://docs.bounda.dev/llms.txt) lists the whole site for an agent that is still
 deciding.
 
+:::note[Before 1.0]
+The API can still change between minor versions (0.1 to 0.2), and the changelogs call out every
+change that breaks something. [What is not there yet](/reference/limitations/) is one honest list.
+:::
+
 ## Where next
 
-- [Core concepts](/getting-started/core-concepts/): every word the docs use, one line each.
-- [Project layout](/guides/project-layout/): every kind of module, with a template each.
-- [Read models](/guides/read-models/): the view, the projections that fill it and the queries
-  that read it.
-- [Reacting to events](/guides/reacting-to-events/): when a policy is enough, when the work needs
-  a process, deadlines and retries.
-- [Calling the outside world](/guides/calling-the-outside-world/): where an effect goes, and how
-  the idempotency key keeps it from happening twice.
-- [Sagas and compensation](/guides/sagas/): a business transaction of several steps, and how each
-  one is undone when a later one fails.
-- [Dead letters and failed processes](/guides/dead-letters/): retrying or discarding a run that
-  failed for good.
-- [Testing](/guides/testing/): an app in memory, a clock you move by hand, and assertions that
-  do not flake.
-- [Changing an event's shape](/guides/changing-events/): an upcaster next to the event, applied as
-  old events are read.
-- [Bounda with React Router](/guides/react-router/): actions that dispatch, loaders that query,
-  and the [onboarding example](/examples/onboarding/) that puts it together.
-- [Deployment](/guides/deployment/): roles, several instances, rebuilding a read model and
-  observability.
-- [The storefront example](/examples/storefront/): policies, a checkout that compensates
-  when the payment fails, an effect after the commit and hand-written SQL in one small app.
-- [How Bounda runs](/concepts/how-it-runs/): one global stream per store, the ceiling with numbers,
-  and the way out when you reach it.
-- Reference: the [CLI](/reference/cli/), every [configuration](/reference/configuration/) key,
-  the [conventions](/reference/conventions/) the generator reads, [errors](/reference/errors/),
-  [observability](/reference/observability/) and [what is not there yet](/reference/limitations/).
+- **Understand it**: [Core concepts](/getting-started/core-concepts/) has every word the docs use, one
+  line each, next to an app you can operate.
+- **Keep building**: [Read models](/guides/read-models/) for the pages people see, then
+  [Reacting to events](/guides/reacting-to-events/) for what happens on its own.
+- **See a whole app**: [the storefront](/examples/storefront/) has policies, a checkout that
+  compensates when the payment fails and an effect after the commit.
+
+Everything else is on [the map](https://docs.bounda.dev/#map).

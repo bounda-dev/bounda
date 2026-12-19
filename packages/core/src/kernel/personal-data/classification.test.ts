@@ -103,7 +103,7 @@ describe("classifySchema", () => {
         },
         {
           name: "email",
-          classification: { mark: "personal", category: "contact" },
+          classification: { mark: "personal", category: "contact", isNot: [] },
           holdsText: true,
           unreadMark: false,
         },
@@ -126,7 +126,7 @@ describe("classifySchema", () => {
 
   it("reads a moment marked personal as personal", () => {
     const [field] = classifySchema(z.object({ born: personal(processStateArgs.instant()) })).fields;
-    expect(field?.classification).toEqual({ mark: "personal", category: "default" });
+    expect(field?.classification).toEqual({ mark: "personal", category: "default", isNot: [] });
   });
 
   it("tells text no mark reaches: a payload that is not an object, or keys it does not declare", () => {

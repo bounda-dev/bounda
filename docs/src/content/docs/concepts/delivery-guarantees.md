@@ -1,8 +1,6 @@
 ---
 title: At least once, and exactly once per batch
 description: Why Bounda delivers events to policies and processes at least once with an inbox, applies projections exactly once per batch, and where each promise stops.
-sidebar:
-  order: 10
 ---
 
 Bounda makes two different promises about delivery, and the difference is deliberate. Policies and
@@ -109,7 +107,7 @@ keeps its checkpoint in that database, next to its rows, because a transaction c
   batch it is the driver's transaction handle. An HTTP call or a write to another database is not:
   a batch that rolls back makes it again. That is why projections get no ports
   ([why](/guides/read-models/#ports)) and an external index is fed by a policy.
-- **A rebuild.** [`bounda rebuild`](/guides/deployment/#rebuilding-a-read-model) replays history
+- **A rebuild.** [`bounda rebuild`](/guides/rebuilding/) replays history
   into a fresh table on purpose. Exactly once holds per table, not across rebuilds.
 - **The provider's side of a reaction.** Without a key the provider honours, at least once means
   what it says. Bounda never promises a reaction exactly once, and neither should the code around
@@ -142,7 +140,7 @@ framework that is precise about it lands on the same line. Bounda draws it at th
 - [Idempotent commands](/guides/idempotent-commands/), the same question at the door: a command
   a client sends twice is answered once, under the key it names.
 - [What more instances do](/concepts/how-it-runs/#what-more-instances-do)
-  and [a projection that keeps failing](/guides/deployment/#a-projection-that-keeps-failing).
+  and [a projection that keeps failing](/guides/rebuilding/#a-projection-that-keeps-failing).
 - [Your event store is your outbox](/concepts/event-store-as-outbox/) and
   [where a broker goes](/concepts/where-a-broker-goes/).
 - Tyler Treat,

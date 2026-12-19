@@ -17,7 +17,7 @@ import {
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 
 const START = "2026-03-01T00:00:00.000Z";
-const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
+const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
 
 interface Declared {
   readonly basis?: string;

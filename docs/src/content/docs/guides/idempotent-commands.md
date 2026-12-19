@@ -1,8 +1,6 @@
 ---
 title: Idempotent commands
-description: Let a client send a command again without running it twice, with the idempotencyKey option, the Idempotency-Key header and a form's idempotencyKey field.
-sidebar:
-  order: 9
+description: Let a client send a command again without running it twice, with a key that names the operation.
 ---
 
 A command can reach the app twice: the client retried after a timeout, the user clicked twice, a
@@ -43,20 +41,20 @@ means to do once, such as a UUID made when the form is submitted and sent again 
 it. It is remembered for `runtime.commands.idempotencyKeyLifetime`, 24 hours by default; past it
 the key is free for another command, and the scheduled-command worker purges the record from
 `bounda_idempotency_keys` ([configuration](/reference/configuration/#commands)).
-What a command answered is the [personal data](/guides/personal-data/#remembered-answers) of the
+What a command answered is the [personal data](/personal-data/forgetting/#remembered-answers) of the
 person it touches, so it is kept encrypted under their keys, and erased when they are forgotten or
 their data redacted: the same key then rejects with `IdempotentAnswerErasedError`
 (`IDEMPOTENT_ANSWER_ERASED`) and runs nothing until it expires, so a late retry neither repeats the
 command nor brings back what the person had erased. The key is stored only as an HMAC under the
 database's key, its text sealed with the answer, so a key that quotes someone is never kept in the
-clear either. An answer sealed under other [personal-data marks](/guides/personal-data/#remembered-answers)
+clear either. An answer sealed under other [personal-data marks](/personal-data/forgetting/#remembered-answers)
 than the app runs with is erased, and its key rejects the same way: a deploy that changes what is
 marked personal erases the answers remembered before it. One that
-[renames an event type](/guides/changing-events/#renaming-an-event-type) changes no mark, so the
+[renames an event type](/guides/renaming-events/#renaming-an-event-type) changes no mark, so the
 answers remembered before it replay after it, their `eventTypes` under the current names.
 
 A key names a command by its lineage, not by its name, so a command
-[renamed](/guides/changing-events/#scheduled-commands) keeps its keys: the same key sent again under
+[renamed](/guides/stored-state/#scheduled-commands) keeps its keys: the same key sent again under
 the new name, with the same payload and `delay`, answers what the command answered under the old
 one, and a delayed command stays scheduled once. A payload in a new shape is another payload, so
 the key with it is refused with `IdempotencyKeyConflictError`.
@@ -67,104 +65,65 @@ for the provider the handler calls, the same across the runs a concurrency confl
 option is for whoever dispatches the command, and reaches the handler as `command.metadata`
 does not: a replay never runs it.
 
-## Keys in React Router
+## From a request
 
-The `boundaMiddleware` takes a request's key from its `Idempotency-Key` header or, when there is
-none, from the `idempotencyKey` field of the form it posts, urlencoded or multipart. It gives every
-command the request dispatches an `idempotencyKey` of its own, `idempotencyKeyFor(key,
-commandName)`, on Node and on Cloudflare alike, so an action has nothing to add, even one that
-dispatches two commands. The form is read from a copy of the request, so the action still reads it
-with `request.formData()`; a multipart form is therefore parsed twice, files included, so a form
-that declares a length over a mebibyte is not read for its key: a route that takes uploads keys
-its requests with the header. The host never makes keys up: a request with neither
-dispatches as before, and an empty key is refused like any other.
+The host reads the key from the request and passes it on. A client that calls the route itself, a
+script or another service, sends it in the `Idempotency-Key` header; a browser form, which sends no
+headers, carries it in a hidden field. A request with neither dispatches without a key: never make
+one up for it, since a key made on arrival is new on every retry.
+
+```ts
+const key = request.headers["idempotency-key"];
+await app.commands.placeOrder(payload, typeof key === "string" ? { idempotencyKey: key } : {});
+```
+
+[Serving requests](/guides/serving-requests/) has the rest of that server. The
+[React Router](/guides/react-router/#retrying-a-request-safely) integration reads the header and the
+field by itself.
 
 ### From a form
 
-A browser form sends no headers, so a form carries its key in a hidden field.
-`@bounda-dev/react-router/form` has both halves: `createIdempotencyKey()` makes one in the loader,
-so the page hydrates with the key it was rendered with, and `<IdempotencyKeyField>` renders it:
+Make the key on the server as the page is rendered, so that sending the same form again, twice in a
+row or after a response that never came back, sends the same key and answers what the first submit
+did:
 
-```tsx
-// app/routes/activate.tsx
-import { bounda, failure } from "@bounda-dev/react-router/app";
-import { createIdempotencyKey, IdempotencyKeyField } from "@bounda-dev/react-router/form";
-import { Form, redirect } from "react-router";
-import type { Route } from "./+types/activate";
-
-export const loader = () => ({ idempotencyKey: createIdempotencyKey() });
-
-export const action = async ({ request, context }: Route.ActionArgs) => {
-  const form = await request.formData();
-  const userId = String(form.get("userId"));
-  try {
-    // Keyed with the form's idempotencyKey field.
-    await context.get(bounda).commands.activateUser({ userId });
-  } catch (error) {
-    return failure(error);
-  }
-  return redirect(`/users/${userId}`);
-};
-
-export default function Activate({ loaderData }: Route.ComponentProps) {
-  return (
-    <Form method="post">
-      <IdempotencyKeyField value={loaderData.idempotencyKey} />
-      <input name="userId" required />
-      <button type="submit">Activate</button>
-    </Form>
-  );
-}
+```html
+<input type="hidden" name="idempotencyKey" value="5f0c…" />
 ```
 
-The same form submitted again unchanged, twice in a row or after a response that never came back,
-sends the same key and answers what the first submit did. Once the user edits the form, the field
-takes a fresh key, so a form corrected after a rejection is a new request rather than a
-conflict: React Router does not run the loader again after an action that answers 4xx, which would
-otherwise leave the old key in place. A new key from the loader, after a successful submit,
-replaces it too. A payload that comes from the page rather than the user, such as the id of what
-the form creates, belongs in the loader as well, so that a retry sends the same one:
-
-```ts
-export const loader = () => ({ userId: crypto.randomUUID(), idempotencyKey: createIdempotencyKey() });
-```
+- **Once the user edits the form, it needs a fresh key.** A form corrected after a rejection is a new
+  request, and under the old key it would be a conflict.
+- **An id the form creates is made with the key**, on the server too, so that a retry sends the same
+  payload.
 
 ### From `fetch`
 
-A client that calls the action itself, a script or another service, sends the header, made once per
-operation and sent again on every retry of it:
+The client makes the key once per operation and sends it again on every retry of it:
 
 ```ts
 const key = crypto.randomUUID();
-await fetch("/activate", { method: "POST", body, headers: { "Idempotency-Key": key } });
+await fetch("/orders", { method: "POST", body, headers: { "Idempotency-Key": key } });
 ```
-
-The header wins over the field when a request has both.
 
 ### Two dispatches of one command
 
-A key names one command, so an action that dispatches the same command twice shares one key
-between them: the second answers what the first did with the same payload, and conflicts with
-another. Pass `idempotencyKey` yourself, which wins over the request's key, derived with
-`idempotencyKeyFor` from `@bounda-dev/core`:
+A key names one command, so a request that dispatches several needs one for each, derived from its
+own with `idempotencyKeyFor` from `@bounda-dev/core`:
 
 ```ts
-const form = await request.formData();
-const key = request.headers.get("Idempotency-Key") ?? form.get("idempotencyKey");
 for (const [index, seat] of seats.entries()) {
-  const keyed =
-    typeof key === "string" ? { idempotencyKey: idempotencyKeyFor(key, `seat-${index}`) } : {};
-  await commands.reserveSeat(seat, keyed);
+  await app.commands.reserveSeat(seat, { idempotencyKey: idempotencyKeyFor(key, `seat-${index}`) });
 }
 ```
 
-`failure()` answers a conflict with a 422 ([errors from the domain](/guides/react-router/#errors-from-the-domain)).
+Under one key, the second dispatch would answer what the first did with the same payload, and
+conflict with another. Answer a conflict with a 422 ([the status of each
+refusal](/reference/errors/#over-http)).
 
 ## On Cloudflare
 
-`connect(stub)` sends the option to the Durable Object with the command, where it works as above;
-React Router on Cloudflare reads the header and the field the same way. The JSON API of
-`createWorker` takes `delay` and `correlationId` from the query string and no key.
+`connect(stub)` sends the option to the Durable Object with the command, where it works as above. The
+JSON API of `createWorker` takes `delay` and `correlationId` from the query string and no key.
 
 ## In a policy or a process
 

@@ -1,36 +1,72 @@
 import type { StarlightRouteData } from "@astrojs/starlight/route-data";
 
 type SidebarEntry = StarlightRouteData["sidebar"][number];
-type SidebarLink = Extract<SidebarEntry, { type: "link" }>;
+export type SidebarLink = Extract<SidebarEntry, { type: "link" }>;
 
-export interface Position {
+export interface PositionedLink {
   readonly link: SidebarLink;
-  readonly group: string;
+  // Its number in the section, as the ledger writes a position.
   readonly number: string;
+}
+
+export interface PositionedGroup {
+  readonly label: string;
+  readonly links: readonly PositionedLink[];
+}
+
+export interface PositionedSection {
+  readonly label: string;
+  // Where the section starts, which its name in the header links to.
+  readonly href: string;
+  readonly isCurrent: boolean;
+  readonly groups: readonly PositionedGroup[];
+}
+
+export interface DocsSectionsOfFunction {
+  (sidebar: readonly SidebarEntry[]): readonly PositionedSection[];
+}
+
+const linksOf = (entry: SidebarEntry): readonly SidebarLink[] =>
+  entry.type === "link" ? [entry] : entry.entries.flatMap(linksOf);
+
+// The sidebar as `sidebar.ts` writes it, sections of groups of pages, each page with its number:
+// they run through the whole section, whichever group a page is in.
+export const docsSectionsOf: DocsSectionsOfFunction = (sidebar) =>
+  sidebar.flatMap((section) => {
+    if (section.type === "link") return [];
+    const order = linksOf(section);
+    const [first] = order;
+    if (first === undefined) return [];
+    const numberOf = (link: SidebarLink): string =>
+      String(order.indexOf(link) + 1).padStart(2, "0");
+    return [
+      {
+        label: section.label,
+        href: first.href,
+        isCurrent: order.some(({ isCurrent }) => isCurrent),
+        groups: section.entries.flatMap((group) =>
+          group.type === "link"
+            ? []
+            : [
+                {
+                  label: group.label,
+                  links: linksOf(group).map((link) => ({ link, number: numberOf(link) })),
+                },
+              ],
+        ),
+      },
+    ];
+  });
+
+export interface Position extends PositionedLink {
+  readonly section: string;
 }
 
 export interface PositionsOfFunction {
   (sidebar: readonly SidebarEntry[]): readonly Position[];
 }
 
-const linksOf = (entries: readonly SidebarEntry[]): readonly SidebarEntry[] =>
-  entries.flatMap((entry) => (entry.type === "group" ? linksOf(entry.entries) : [entry]));
-
-// A page's place in the docs, as the ledger writes a position: its sidebar group and its number
-// within it, in the order the sidebar lists it.
 export const positionsOf: PositionsOfFunction = (sidebar) =>
-  sidebar.flatMap((group) =>
-    group.type === "group"
-      ? linksOf(group.entries).flatMap((link, index) =>
-          link.type === "link"
-            ? [
-                {
-                  link,
-                  group: group.label,
-                  number: String(index + 1).padStart(2, "0"),
-                },
-              ]
-            : [],
-        )
-      : [],
+  docsSectionsOf(sidebar).flatMap(({ label, groups }) =>
+    groups.flatMap(({ links }) => links.map((link) => ({ ...link, section: label }))),
   );

@@ -26,7 +26,7 @@ import { masterKey } from "./master-key.ts";
 import { defineTenantKeyStore } from "./tenant-key-source.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
-const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
+const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
 
 // Whether the code declares `marketing`, and whether a recipient is told of it.
 interface Deploy {

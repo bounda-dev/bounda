@@ -1,8 +1,6 @@
 ---
 title: How Bounda runs, and how far it scales
-description: One event store and one global stream per store, one writer at a time, subscribers with checkpoints. What that buys, what it costs, and what to do when you hit the ceiling.
-sidebar:
-  order: 0
+description: "One global stream per store, one writer at a time, subscribers with checkpoints: what that buys, what it costs, and what to do at the ceiling."
 ---
 
 This page is for the moment before you adopt Bounda, or the moment someone asks "does this
@@ -66,7 +64,7 @@ aggregate. The distinction matters for everything below.
 - **Operations hang off it.** `app.getLag()` is "head of the global stream minus checkpoint",
   where a subscriber at rest counts as at the head: its `position` is how far it has handled the
   stream, so a lag of 0 means nothing is left for it.
-  [`bounda rebuild`](/guides/deployment/#rebuilding-a-read-model) is "project the global stream
+  [`bounda rebuild`](/guides/rebuilding/) is "project the global stream
   again into a fresh table". `runUntilIdle()` is "pass until nobody moves".
   [`app.events.read({ after })`](/guides/reading-the-stream/) is "the next page after a
   position". The checkpoint is advanced with a compare-and-set, so nothing written from outside is

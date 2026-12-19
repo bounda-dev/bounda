@@ -10,6 +10,10 @@
   /* The brand as a fill (DESIGN.md's --accent), for the focus ring. Starlight's accent is the one
      for text, which in Bone is the darker ochre. */
   --bounda-accent: #d9a04a;
+  --bounda-surface: #1b1c1e;
+  --bounda-raised: #232426;
+  /* DESIGN.md's --faint, for the edge of what can be pressed: never text. */
+  --bounda-rule-strong: #6e6a62;
 
   --sl-text-body: 1.03125rem;
   --sl-line-height: 1.62;
@@ -56,6 +60,9 @@
 :root[data-theme="light"] {
   /* Bone */
   --bounda-accent: #b07114;
+  --bounda-surface: #f7f6f2;
+  --bounda-raised: #e3e0d8;
+  --bounda-rule-strong: #8f8a7f;
   --sl-color-white: #1a1916;
   --sl-color-gray-1: #23211d;
   --sl-color-gray-2: #2b2925;
@@ -123,7 +130,7 @@ h1#_top,
 /* Labels: the same face at its widest, in capitals. */
 .sidebar-content .group-label .large,
 .right-sidebar-panel h2,
-.sl-markdown-content th,
+.sl-markdown-content th:not(:where(.not-content *)),
 .bounda-label,
 .starlight-aside__title {
   font-family: var(--bounda-display);
@@ -192,6 +199,23 @@ pre {
 .sl-markdown-content :is(.card, .sl-link-card, img, figure),
 .sl-link-button {
   border-radius: 2px;
+}
+
+/* The header's second row, the sections, where there is room for a sidebar beside the page. */
+:root {
+  --bounda-sections-height: 0rem;
+}
+
+@media (min-width: 50rem) {
+  :root {
+    --bounda-sections-height: 2.75rem;
+    --sl-nav-height: calc(3.75rem + var(--bounda-sections-height));
+  }
+}
+
+/* Starlight's dark mode hides the header's edge, which here is the line the sections sit on. */
+header.header {
+  border-bottom-color: var(--sl-color-hairline);
 }
 
 /* The header as bounda.dev's: the lockup at its size, its gap between the controls, and no

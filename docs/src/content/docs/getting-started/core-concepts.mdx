@@ -1,12 +1,20 @@
 ---
 title: Core concepts
 description: Every word the rest of the docs uses, one line each.
-sidebar:
-  order: 1
 ---
+
+import Live from "../../../components/live/Live.astro";
 
 Bounda uses the vocabulary of event sourcing and CQRS, each word for one thing. This page defines
 them in the order a request meets them; every other page assumes them.
+
+<Live scene="shop">
+
+Place an order and every word below happens once: a **command** decides an **event**, the event takes
+the next **position** in the store, a **projection** writes it into the **read model**, and a
+**process** starts counting the two days the customer has to pay.
+
+</Live>
 
 ## The write side
 
@@ -78,9 +86,9 @@ handled again, but a handler that fails midway runs again, so calls it makes out
 - **Implementation**: one way to fulfil a port, under `infrastructure/<port>/`, chosen by name in
   `bounda.config.ts` and replaced by a double in tests
   ([Every module is a hexagon](/concepts/every-module-is-a-hexagon/)).
-- **Host**: what serves the app's requests: a Node process with the app inside it (a script, a
-  server, a React Router app), or a Cloudflare Worker with the app in a Durable Object behind it
-  (its own `fetch` or a React Router app).
+- **Host**: the code in front of the app, which [receives each request](/guides/serving-requests/) and
+  calls it: a script, a server or any web framework, with the app inside the same Node process, or a
+  Cloudflare Worker with the app in a Durable Object behind it.
 
 [How Bounda runs](/concepts/how-it-runs/) puts these together with numbers;
 [Project layout](/guides/project-layout/) says which file holds each one.

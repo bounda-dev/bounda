@@ -1,0 +1,234 @@
+---
+title: Changing the declaration
+description: What happens when a retention, a legal basis or a category changes after data is stored, and why nothing is destroyed until you accept it.
+---
+
+A category's retention, basis, condition or claim can change at any time, and so can
+[`runtime.personalData.retention`](/personal-data/retention/#inactivity), the default category's. What keeps data for longer
+applies at once, to everyone. What keeps it for less destroys nothing until you accept it, since a
+key destroyed never comes back: a typo in a retention, or a basis edited in a refactor, would take
+with it what the law asks you to keep.
+
+Each database keeps the declaration it last accepted, in `bounda_accepted_declaration`. While the
+code declares something else, data is destroyed only when both allow it: the retention waits for the
+later of the two ends, and a forgetting, one the [forget ledger](/personal-data/forget-ledger/#what-the-runtime-does-with-it)
+applies again after a restore included, keeps what either exempts. A start compares them, category
+by category:
+
+| The change | What happens |
+| --- | --- |
+| Keeps as long or longer, under as many exemptions | accepted by the start |
+| Of a category nobody holds a key in, or of the default one before any event is stored | accepted by the start, and waits once an instance of the previous code, still running, stores some |
+| A shorter retention, such as `6y` to `30d` | waits |
+| An [exemption](/personal-data/categories/) dropped, such as `legal-obligation` to `contract`, that keeps the category past a forgetting, an [objection](/personal-data/forgetting/#after-an-objection) or [the tenant's](/personal-data/forgetting-a-tenant/) | waits |
+| Keeps longer in one way and for less in another | the longer part is accepted by the start, and the rest waits |
+
+Months against days are compared by their shortest and longest, so `1mo` to `30d` waits too. A start
+that leaves something waiting logs a warning that names the categories, and
+[`bounda status`](/reference/cli/#bounda-status) lists them. See what waits and whose data it would
+destroy, writing nothing, and accept it:
+
+```bash
+bounda personal-data changes
+bounda personal-data changes --apply --actor ops-ana
+```
+
+```
+declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply
+  invoices  kept 30d instead of 6y, no longer kept past a forgetting on request, an objection or the tenant's (in force since 2026-03-01T00:00:00.000Z)
+    once accepted, destroys the data of 12 persons now, telling customer.billing.stripe of 9; that of 2 restricted persons once their restriction is lifted
+```
+
+`app.personalDataChanges()`, `app.previewPersonalDataChanges()`, which counts, and
+`app.acceptPersonalDataChanges()` do the same from code, on every client, so a Worker can answer
+them too:
+
+```ts
+const waiting = await app.personalDataChanges();
+// [{ category: "invoices", acceptedAt: "2026-03-01T00:00:00.000Z",
+//    retention: { accepted: "6y", declared: "30d" },
+//    erasedBy: ["requested", "objection", "tenant"], moved: null }]
+const { changes, behind } = await app.previewPersonalDataChanges();
+// [{ ...waiting[0], persons: 12, restricted: 2,
+//    recipients: [{ port: "customer.billing", persons: 9 }] }]
+await app.as("ops-ana").acceptPersonalDataChanges();
+```
+
+- **The count is of the next passes.** It leaves out whose data goes later, as their retention ends
+  or they are forgotten. For a field moved, it counts whoever loses its values once they move: whose
+  key of the category they go to was forgotten, or is past its retention. It reads every person the
+  database holds, so call it before accepting, not
+  on every request; and while `behind` is above `0` the worker has that many events to read before it
+  knows when each person was last active, so the numbers may change.
+- **Accepting destroys nothing itself.** The worker's next passes do, as they would for any
+  retention that ended: each key goes with a `PersonalDataForgotten`, with `reason: "retention"`,
+  and the recipients of what it held are told. What a forgetting kept goes named in `expired`. A
+  [restricted](/personal-data/restricting/) person is left alone until the restriction is lifted.
+- **Accept once the new code runs everywhere.** An instance of the previous code goes on keeping what
+  it declares, and one that starts after you accepted makes the database accept its longer
+  declaration again, so the change waits once more. Nothing is lost either way.
+- **Each database accepts on its own.** `--all-tenants` goes through every tenant that holds
+  personal data. A [frozen](/personal-data/freezing-a-tenant/) tenant accepts nothing, and rejects with
+  `TENANT_FROZEN`.
+- **A restore does not bring an earlier one back.** The forget ledger keeps every declaration
+  accepted, by you or by a start, so a copy of the database takes the last one as it starts: what you
+  accepted is not asked again, and what earlier code widened since waits again. While that cannot be
+  read of the ledger, or the database cannot take it, nothing is destroyed: an app does not start,
+  and one that runs rejects a `forget` and leaves the retention for later. What you accept is
+  recorded there first: when the ledger does not take it, the call rejects with
+  [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) and nothing is accepted. Without a ledger,
+  [what the copy accepted](/reference/limitations/) is in force.
+- **Make an objection again once accepted.** One [upheld](/personal-data/forgetting/#after-an-objection) while the change waits
+  keeps what the accepted declaration exempts, until its retention ends. After accepting, call
+  `forget` with `objection: true` again for whoever objected meanwhile.
+- **A field's category is part of it.** The database also keeps the category it accepted each
+  field in, so a field [moved to a category](#changing-a-category) that keeps less waits as a change
+  of its own, listed under the category it moves to with `moved: { from, fields }`, and `moved:
+  null` for a change of the category itself.
+- **What people are told follows what is kept.** The [export](/personal-data/exporting/) describes
+  each category as the code declares it, and its `keptUntil` and `restrictedUntil` say when the
+  runtime forgets what it holds, under both.
+- **Forgetting the tenant asks too.** [`forgetTenant`](/personal-data/forgetting-a-tenant/) refuses while a category
+  that left `legal-obligation` waits, as it does before the change, unless `despiteLegalObligations`
+  says otherwise.
+
+## Changing a category
+
+A category no field is marked in any more is [retired](#retiring-a-category), not removed from the
+file.
+
+A field moved to another category, or out of a category into the default one or back, is sealed
+anew under the person's key of its new category by the [backfill](/personal-data/marking-later/), in every
+event, process state, scheduled command and dead letter that holds it: the marks changed, so the
+worker walks the stream again, opens each value sealed under a category its field is no longer in
+and seals it under the right one, as the forgettings since it was written say, a category kept or
+forgotten included. From then on forgetting the old category no longer reaches the value, and
+forgetting the new one does. A [remembered answer](/personal-data/forgetting/#remembered-answers) sealed under the earlier
+marks, which may quote it, is erased, and a snapshot of its stream is dropped and folded again. A
+value no key opens any more, its
+person forgotten in its old category, stays as it is: it was forgotten already. Going back to
+earlier marks walks the stream again too. An event of a [retired
+type](/guides/renaming-events/#retiring-an-event-type) has no marks of today to move to: what it
+holds sealed stays in the category it was sealed under.
+
+A move to a category that keeps less, `invoices` kept 6 years by law to `contact` kept 30 days on
+consent, destroys nothing until you [accept it](/personal-data/changing-the-declaration/), as a shorter retention
+does:
+
+```
+declared to keep less than the database accepted; nothing is destroyed for it until bounda personal-data changes --apply
+  contact  takes customer.InvoiceIssued.address from invoices: kept 30d instead of 6y, no longer kept past a forgetting on request, an objection or the tenant's (in force since 2026-03-01T00:00:00.000Z)
+```
+
+- **Until you accept it, the values stay where they were.** The walk leaves the address sealed in
+  `invoices`, which lets it go only once `contact` would too: the retention waits for the later end,
+  and a forgetting keeps what either exempts. What `contact` holds of its own follows `contact`
+  alone, as do the values written since under the new marks.
+- **Once you accept it, the values move.** The worker walks back to them and seals them in
+  `contact`, as a forgetting or a retention there since says: a person forgotten in `contact`, or
+  past its 30 days, loses them.
+- **A move to a category that keeps as much needs nothing.** The database takes the field in its
+  new category at once.
+- **The same holds for any move**: into or out of the default category, out of a [retired
+  one](#retiring-a-category), or to a category that replaces one retired with it. An instance of the
+  earlier code still running keeps writing the field where its code marks it, and one that starts
+  again takes nothing back of what waits.
+- **A field renamed in the same deploy waits too.** A field an event, a command or a process state
+  gains while it loses one the database accepted is taken to hold what that one held, as an
+  [upcast](/guides/changing-events/) may have renamed it: its move waits, and is listed under its new
+  name.
+- **A read model's column does not move with the field.** It is sealed in the category the read
+  model marks it in, which a forgetting goes by while the move waits, and a rebuild projects it again
+  from the event.
+
+A category a deploy adds is one the previous code does not know while the deploy rolls across
+instances, so it cannot tell whether the new code keeps a key given in it. The store records every
+category a key was ever given in, and every category a write it holds names: a restriction and its
+lifts, a forgetting of a person or of a tenant, a redaction, a disclosure, a recipient's
+declaration, one that waits in the tenant key store's record while the tenant is
+[frozen](/personal-data/freezing-a-tenant/) included, and an entry of the forget ledger. An instance reads that
+record when it starts: a category recorded then that the app neither declares nor retires refuses the start, as
+[below](#retiring-a-category), and one recorded after the start is the new code's. Its keys are never taken by the previous code: a forget of a
+person as a whole, and a tenant's forget whatever `despiteLegalObligations` says, fails with
+[`SCHEMA_AHEAD`](/reference/errors/#codes) (`CategoryAheadError`, naming the category), forgetting
+nothing; a reaction's `forget` tries again every `dispatcher.backoff.baseDelay`; the
+[retention](/personal-data/retention/) holds the person to try again later and keeps what a forgetting kept in
+that category; the forget ledger's reconciliation waits for the new code to forget again what
+it forgot in that category, and a lift of a person's restrictions for it to commit first a change
+of them the ledger holds in that category, all spending none of their attempts. A forget of other categories goes
+ahead. Once the new code runs on every instance, the forget goes through: roll forward, never back.
+
+## Retiring a category
+
+A category the app no longer collects anything in still holds what it collected: values sealed in
+events, kept by a forgetting under an exemption, or told to recipients. Retiring it keeps its whole
+declaration, its basis, retention, purposes, contents, sources and exemptions, with `retired: true`:
+
+```ts
+// bounda.personal-data.ts
+export const categories = {
+  loyalty: {
+    basis: "consent",
+    retention: "730d",
+    purposes: ["Run the loyalty programme"],
+    holds: ["identifiers", "purchases"],
+    sources: ["data-subject"],
+    retired: true,
+  },
+  // …
+} satisfies PersonalData.Categories;
+```
+
+- **Nothing new goes in it.** A retired category leaves `PersonalCategoryName`: a field marked in
+  it with `personal` or `.personal`, an [automated decision](/personal-data/categories/) on it, a
+  [recipient](/personal-data/recipients/) declared for it and a port whose
+  [`returnsPersonalData`](/guides/calling-the-outside-world/#personal-data-a-port-returns) names it
+  do not compile, and
+  the app refuses to start on them, recording nothing, for a project that skipped the type check:
+  `<field> is marked personal in the category "loyalty", which bounda.personal-data.ts retired: mark
+  it in a category in use`. `retired` takes `true` or nothing.
+- **What it holds is kept as it says.** Its [retention](/personal-data/retention/#each-category-for-its-own-time) forgets
+  each person's key in its time, its exemptions keep it past a forgetting, and `forget`, `restrict`
+  and `unrestrict` take its name, as [`expectForgotten`](/personal-data/testing/) does: those name a category as
+  `PersonalCategoryName | RetiredPersonalCategoryName`, both from `@bounda-dev/core`, and so does
+  every runtime event, export and record that names one. The [export](/personal-data/exporting/)
+  and the tenant export describe it with `retired: true`, and `bounda personal-data inventory`
+  prints it as `loyalty (retired)`.
+- **A port keeps being told to erase it.** A recipient that named it leaves it out of
+  `categories` once it is retired, and the store keeps it in the port's declaration all the same: a
+  port [declared late](/personal-data/recipients/#recipients-declared-late-renamed-or-removed) is still presumed to hold it of
+  every person whose data existed then, so a forgetting and the end of its retention keep telling
+  the port to erase it. A port recorded as receiving it is told as any recorded one is.
+- **What moved out of it.** A field moved from it to a category in use is sealed anew there by the
+  [backfill](/personal-data/marking-later/), as for any move, once [accepted](#changing-a-category) when
+  that category keeps less: once the walk catches up, what the retired category holds is what a
+  forgetting kept, what a move that waits left there, and what events of [retired
+  types](/guides/renaming-events/#retiring-an-event-type) sealed in it.
+
+The entry stays in the file for good, as a retired event type's module does. The store records every
+category a key was given in and every category a write it holds names, [as
+above](#changing-a-category), and an app, a [rebuild](/guides/rebuilding/),
+a `bounda forget-ledger prune` and a `bounda forget-ledger stranded` refuse to start on a database
+that recorded one the file neither declares nor retires, with a `ConfigurationError` that names
+each, forgetting nothing:
+
+```
+bounda.personal-data.ts neither declares nor retires categories the store has recorded: "loyalty". Newer code may declare them, or this code dropped them: deploy that code, or declare each again, its whole declaration with retired: true, which keeps what was marked in it under its retention and exemptions
+```
+
+An app refuses the same way a category that an entry of the [forget
+ledger](/personal-data/forget-ledger/#what-the-runtime-does-with-it) names and the database has yet to read: the ledger is kept
+outside the database, so a forgetting or a restriction newer code recorded there before its commit,
+or one a restore took back, would record its category only once the reconciliation applies it. The
+message names them apart, `categories the forget ledger names in entries the database has yet to
+read: "marketing"`. Every start reads those entries, so it reads the ledger twice; when it cannot,
+it checks once its reconciliation has read the ledger, or, for a frozen tenant, at the thaw.
+`applyAgain` (`bounda forget-ledger apply`) refuses with a `ValidationError`, before it applies
+anything, an entry that names a category the app neither declares nor retires.
+
+This code cannot tell a category it dropped, whose keys forgetting at once would destroy before
+their retention and past their exemptions, from one that newer code in a rolling deploy declares and
+keeps. A category the store never recorded, which no key and no write it holds ever named, may be
+deleted from the file. A [retired event type](/guides/renaming-events/#what-a-start-refuses)
+whose recorded marks seal in a category the file neither declares nor retires is refused the same
+way.

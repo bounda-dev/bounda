@@ -11,7 +11,7 @@ import { addHeld, createHoldingOpen } from "./held-moves.ts";
 const AT = "2026-03-01T00:00:00.000Z";
 
 const FIELD = "event:customer.Ordered:address";
-const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
+const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
 
 // The address is marked in contact, kept 30 days, and the database accepted invoices, kept 6 years
 // by law, and the address in `categories`.

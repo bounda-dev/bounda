@@ -1,8 +1,6 @@
 ---
 title: The host decides read-your-writes
-description: Why a query right after a command may not see it, why the wait for the read models belongs to the host that serves the request and not to the core, and what the core offers for it.
-sidebar:
-  order: 41
+description: Why a query right after a command may not see it, and why the wait belongs to the host that serves the request, not to the core.
 ---
 
 A command in Bounda commits its events and returns. The read models learn about them afterwards:
@@ -11,12 +9,11 @@ events ([how Bounda runs](/concepts/how-it-runs/#one-global-stream-per-store)). 
 and that pass, a query reads the read model as it was. That gap is what eventual consistency means
 in practice, and most of the time nobody notices it.
 
-A form submission notices it. In the [onboarding example](/examples/onboarding/), the `register`
-action dispatches `registerUser` and redirects to `/users/<id>`, whose loader asks `getUserDetails`
-for the row and answers 404 when there is none. Without a wait, a redirect that lands before the
-`user-details` projection has run tells the user who just registered that they do not exist. React
-Router makes this the common case, not the rare one: once an action completes, it
-[revalidates every loader on the page](https://reactrouter.com/start/framework/actions).
+A form submission notices it. Someone registers, the server dispatches `registerUser` and redirects
+to `/users/<id>`, and that page asks `getUserDetails` for the row and answers 404 when there is none.
+Without a wait, a redirect that lands before the `user-details` projection has run tells the user who
+just registered that they do not exist. Any server that answers a write by rendering what it wrote
+meets this on every form, not once in a while.
 
 **Whether a request has to wait for its own writes is something only the host serving the
 request knows**, so the host decides it. The core offers the means and no default.
@@ -31,25 +28,25 @@ your own writes](/guides/deployment/#reading-your-own-writes) has how they wait 
 
 ## Who decides, and how
 
-- **React Router.** `createBounda({ consistency })`, or `bounda({ consistency })` in the Vite
-  plugin, defaults to `"read-your-writes"`: on Node the app it puts in every request's context is
-  wrapped in `readYourWrites`, and on Cloudflare the setting goes to `connect`. `"eventual"` serves
-  the app as booted, for pages that tolerate the delay
-  ([Reading what you just wrote](/guides/react-router/#reading-what-you-just-wrote)).
+- **Your own server.** It picks, request by request if need be: `readYourWrites(app)` where a page
+  follows the write, or one `catchUpReadModels` where it matters, and `app` itself where nothing reads
+  after ([serving requests](/guides/serving-requests/)). A script or a test picks too: the storefront's
+  dispatches and then calls `runUntilIdle()`, which is right for a script that wants every consequence
+  before it prints.
 - **Cloudflare.** `connect(stub, { consistency })` and `createWorker({ consistency })` default to
   `"read-your-writes"`: the Durable Object's command call runs `catchUpReadModels({ through })`
   after the dispatch and before it answers, so the projections run inside the command's request.
   `"eventual"` answers once the events are stored, and the object's alarm projects them right
   after. Policies, processes and scheduled commands run in the alarm either way
   ([how it runs](/adapters/cloudflare/#how-it-runs)).
-- **Anything else.** A script, a test or another framework picks: `readYourWrites(app)`, one
-  `catchUpReadModels` where it matters, or nothing. The storefront's script dispatches and then
-  calls `runUntilIdle()`, which is right for a script that wants every consequence before it
-  prints.
+- **React Router.** The integration takes it as a setting, `consistency`, which defaults to
+  `"read-your-writes"`: on Node it wraps the app in `readYourWrites`, and on Cloudflare the setting
+  goes to `connect`
+  ([Reading what you just wrote](/guides/react-router/#reading-what-you-just-wrote)).
 
 ## Why not the other ways
 
-- **`runUntilIdle()` in every action.** It looks like the simple answer, and it is the wrong
+- **`runUntilIdle()` in every request.** It looks like the simple answer, and it is the wrong
   amount of work. It runs every subscriber, policies and processes included, so a policy that
   calls a slow provider would hold the request; and it runs due scheduled commands. It goes on
   until nothing moves, with no time limit. It ignores the back-off, so every request would trip
@@ -60,7 +57,7 @@ your own writes](/guides/deployment/#reading-your-own-writes) has how they wait 
   import script with ten thousand commands, a webhook that answers 200. A default in the core
   would make all of them pay for a read they never do, or make each turn it off. Where a read
   follows is a fact about the request, which the core never sees; the host does, which is why
-  React Router and Cloudflare each take it as a setting of their own.
+  the hosts Bounda brings take it as a setting of their own.
 
 ## What other frameworks do
 
@@ -100,11 +97,10 @@ of the event store reaches.
 ## Where to read more
 
 - [Reading your own writes](/guides/deployment/#reading-your-own-writes), for the API and the
-  settings, and [Bounda with React Router](/guides/react-router/#reading-what-you-just-wrote).
+  settings, and [Serving requests](/guides/serving-requests/), for a host of your own.
 - [The Cloudflare adapter](/adapters/cloudflare/#how-it-runs), for read models in the command's
   request or in the alarm, and reactions in the alarm.
 - The other frameworks: Marten's [projections](https://martendb.io/events/projections/) and
   [inline projections](https://martendb.io/events/projections/inline.html), Kurrent's
   [appending events](https://docs.kurrent.io/clients/python/v1.1/appending-events), Axon's
-  [subscription queries](https://docs.axoniq.io/axon-framework-reference/4.11/queries/query-dispatchers/),
-  and React Router's [actions](https://reactrouter.com/start/framework/actions).
+  [subscription queries](https://docs.axoniq.io/axon-framework-reference/4.11/queries/query-dispatchers/).

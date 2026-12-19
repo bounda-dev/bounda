@@ -1,8 +1,6 @@
 ---
 title: SQLite
 description: A file, memory, or Turso through one adapter built on libSQL.
-sidebar:
-  order: 1
 ---
 
 `@bounda-dev/sqlite` stores everything in SQLite through
@@ -62,17 +60,17 @@ Cloudflare Durable Object.
 ## Encryption
 
 In an app with a key wrapper and a tenant key store, the file is encrypted under a key of its
-tenant's own, which [forgetting the tenant](/guides/personal-data/#forgetting-a-tenant) destroys
+tenant's own, which [forgetting the tenant](/personal-data/forgetting-a-tenant/) destroys
 with every copy of the file: see [Encrypted database
-files](/guides/personal-data/#encrypted-database-files). A file in the clear is encrypted when the
+files](/personal-data/keys/#encrypted-database-files). A file in the clear is encrypted when the
 app first starts with it to itself, and from then on only what holds the tenant's keys opens it:
 the app, `bounda migrate`, `bounda forgotten`, `bounda rebuild` and `withEncryptedFiles`. Pass
 `encrypt: false` to keep it in the clear, for a tool of your own that reads the file directly. A
 tenant key store's or a forget ledger's file is never encrypted: neither is a tenant's.
 
 An adapter pointed at another file also serves as a [tenant key
-store](/guides/personal-data/#the-tenant-key-store), `tenantKeys: sqlite({ path:
-"./keys/tenant-keys.db" })`, or as a [forget ledger](/guides/personal-data/#the-forget-ledger):
+store](/personal-data/keys/#the-tenant-key-store), `tenantKeys: sqlite({ path:
+"./keys/tenant-keys.db" })`, or as a [forget ledger](/personal-data/forget-ledger/):
 it creates its table there on first use. One pointed at the storage's own file is refused.
 
 ## In a bundle

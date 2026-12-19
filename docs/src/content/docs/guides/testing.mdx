@@ -1,8 +1,6 @@
 ---
 title: Testing
 description: An app in memory, a clock that only moves when told to, and assertions that do not flake.
-sidebar:
-  order: 6
 ---
 
 import { TabItem, Tabs } from "@astrojs/starlight/components";
@@ -87,7 +85,7 @@ A run that is retried counts its rejections only from the attempt that commits.
 
 The clock starts at `2026-01-01T00:00:00Z` and stays there until you advance it. A scheduled
 command becomes due, a delayed policy runs, a process deadline comes due and a person past the
-[retention](/guides/personal-data/#retention) is forgotten because the clock moved — never because
+[retention](/personal-data/retention/) is forgotten because the clock moved — never because
 the test waited.
 
 The examples from here on come from the storefront's
@@ -223,7 +221,7 @@ every test app over that adapter. A `forgetLedger` the test configures wins. Tes
 database through two adapters, as two instances would, pass the same `createTestKeys()` from
 `@bounda-dev/core/testing` to each as `runtime.personalData`, and one forget ledger, such as
 `forgetLedger: { store: ledger }` with one `memory()` for both: each adapter keeps a ledger of its
-own otherwise (see [Personal data in tests](/guides/personal-data/#in-tests)).
+own otherwise (see [Personal data in tests](/personal-data/testing/)).
 
 ## Doubles
 
@@ -303,7 +301,7 @@ await app.runUntilIdle();
 
 The bound client has no `runUntilIdle` or `stop`: those stay on `app`.
 
-The [access log](/guides/personal-data/#who-opened-what) names the actor too. A test app never
+The [access log](/personal-data/access-log/) names the actor too. A test app never
 calls the project's `bounda.audit.ts`, as it reaches no port the test did not ask for: its records
 go to `logger`, or to the `onPersonalDataAccess` the test passes:
 
@@ -322,7 +320,7 @@ expect(records).toMatchObject([
 ]);
 ```
 
-The [host log](/guides/personal-data/#refused-requests) goes the same way: to `logger`, or to the
+The [host log](/personal-data/access-log/#refused-requests) goes the same way: to `logger`, or to the
 `onHostRejection` the test passes, which receives each call the app refuses for its tenant's
 forgetting or freeze.
 
@@ -350,15 +348,15 @@ await app.runUntilIdle();
 await expectForgotten(app, "c-1");
 ```
 
-A read model's fields [sealed at rest](/guides/personal-data/#sealed-at-rest) hold only ciphertext,
+A read model's fields [sealed at rest](/personal-data/read-models/#sealed-at-rest) hold only ciphertext,
 which it opens with the keys the person still holds, so a sealed column passes once the person is
 forgotten, projection of the forgetting or not; a column kept in the clear, or one the read model
 did not mark, is found until the read model's projection of `PersonalDataForgotten` clears it.
 Key and blind index columns are key material, compared whole and never searched inside.
-[Personal data in tests](/guides/personal-data/#in-tests) says what it looks for and where. An
+[Personal data in tests](/personal-data/testing/) says what it looks for and where. An
 app built with `createApp`, `boot()` or `createBounda`, or run by a Durable Object, takes a witness
 from `createWitness()` instead, and every expectation searches it as it searches a test app: see
-[An app built otherwise](/guides/personal-data/#an-app-built-otherwise).
+[An app built otherwise](/personal-data/testing/#an-app-built-otherwise).
 
 ## Nothing left of a forgotten tenant
 
@@ -382,7 +380,7 @@ await expectTenantForgotten(app);
 It rejects with `TenantNotForgottenError`, whose `problems` and `found` say what is left. Given an
 adapter instead, such as one over a copy restored from before the forgetting, it checks that
 adapter's tables for the `values` the test passes. See
-[Forgetting a tenant](/guides/personal-data/#forgetting-a-tenant).
+[Forgetting a tenant](/personal-data/forgetting-a-tenant/).
 
 ## Nothing left of a value corrected
 
@@ -403,8 +401,8 @@ await expectRedacted(app, "c-1");
 A read model writes `null` over its copies of an old value as it projects the redaction, and the
 worker rebuilds every one that projects a redacted event, so call it after `runUntilIdle()`: until
 the worker has, it rejects, naming each redaction a read model may still hold a copy derived from;
-see [Correcting a person's data](/guides/personal-data/#correcting-a-persons-data)
-and [Personal data in tests](/guides/personal-data/#in-tests).
+see [Correcting a person's data](/personal-data/correcting/)
+and [Personal data in tests](/personal-data/testing/).
 
 ## Nothing handed out of a restricted person
 
@@ -424,11 +422,11 @@ await expectRestricted(app, "c-1", {
 ```
 
 It looks for every value the person's export marks restricted, and the `values` the test adds;
-see [Personal data in tests](/guides/personal-data/#in-tests).
+see [Personal data in tests](/personal-data/testing/).
 
 ## Recipients told
 
-A port that [sends personal data](/guides/personal-data/#recipients) takes a double as any port
+A port that [sends personal data](/personal-data/recipients/) takes a double as any port
 does, and on its own the double is nobody: what it is sent is recorded as disclosed to no one, as
 through an implementation whose `recipient` is `null`. `standInFor` makes it stand in for one of the
 port's implementations, by its file name: what it is sent is recorded as disclosed to the recipient
@@ -541,9 +539,9 @@ result.
 - `schemaVersion` defaults to 1, `timestamp` to the clock's start. Add `timestamp` when the
   upcaster reads it.
 - Each stream's versions follow one another in the order given, from where the store stands.
-- `type` is one the aggregate reads, or one it [retired](/guides/changing-events/#retiring-an-event-type).
+- `type` is one the aggregate reads, or one it [retired](/guides/renaming-events/#retiring-an-event-type).
 - `aggregateType` is any name the aggregate had, current or
-  [former](/guides/changing-events/#renaming-an-aggregate-or-a-process), or a retired aggregate's:
+  [former](/guides/renaming-aggregates/#renaming-an-aggregate-or-a-process), or a retired aggregate's:
   the seed is stored under the identity of its lineage, as the code that wrote it stored it, and
   read under the name the aggregate has now.
 - `begins: true` says the event's module exported `begin` in the version that stored it: a seed of
@@ -559,7 +557,7 @@ result.
 
 History you wrote is history you remembered. To test against what the store really holds, capture
 redacted samples of it and check them with `checkStoredSamples`, as
-[guarding what the store holds](/guides/changing-events/#guarding-what-the-store-holds) says.
+[guarding what the store holds](/guides/guarding-the-store/) says.
 
 ### Personal data in old history
 
@@ -582,7 +580,7 @@ const history: readonly SeededEvent[] = [
 
 `person` states whom the event names, and must be the one the marks name. Without `marks`, a seed is
 history written before its schema marked anything: its fields stay in the clear and it names
-nobody, until the [backfill walk](/guides/personal-data/#marking-a-field-later) seals them under
+nobody, until the [backfill walk](/personal-data/marking-later/) seals them under
 today's marks. The walk runs in the background, so call `await app.runUntilIdle()` before asserting
 what a `forget` left of such a seed. A retired type has no marks today: one of its seeds without
 `marks` keeps its fields in the clear for good.
@@ -590,7 +588,7 @@ what a `forget` left of such a seed. A retired type has no marks today: one of i
 ### A process's instances in old history
 
 An instance of a process that an earlier version left, its
-[state](/guides/changing-events/#a-processs-state) in an older shape, is seeded the same way, on
+[state](/guides/stored-state/#a-processs-state) in an older shape, is seeded the same way, on
 the process's stream, `process:<aggregate>.<process>`, with the instance's
 id as `aggregateId` and the lifecycle events the runtime wrote for it:
 
@@ -611,8 +609,8 @@ const history: readonly SeededEvent[] = [
 ```
 
 - `aggregateType` names the aggregate and the process by any name each had, current or
-  [former](/guides/changing-events/#renaming-an-aggregate-or-a-process), or a
-  [retired](/guides/changing-events/#retiring-an-aggregate-or-a-process) process's: the seed is
+  [former](/guides/renaming-aggregates/#renaming-an-aggregate-or-a-process), or a
+  [retired](/guides/renaming-aggregates/#retiring-an-aggregate-or-a-process) process's: the seed is
   stored under the identity of their lineage, and read under the names they have now.
 - `ProcessStarted`, `ProcessHandled`, `ProcessDeadlineReached` and `ProcessTimedOut` carry the
   state as `state`, in a version up to the one its `state.upcast.ts` reaches, any for a retired

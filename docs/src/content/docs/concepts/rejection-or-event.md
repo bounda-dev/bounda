@@ -1,8 +1,6 @@
 ---
 title: Not every no is a fact
 description: How a command in Bounda says no, why some refusals are events and most are rejections that are neither stored nor published, and where the line falls.
-sidebar:
-  order: 21
 ---
 
 A command is a request, and a request can be refused. Greg Young's
@@ -97,9 +95,8 @@ dead-letters, and never turns into an answer the handler might ignore.
   the run, so a refusal would end as a dead letter like a bug. Dudycz makes the same point about
   asynchronous handlers: with no caller to catch the error, a refusal should be data.
 - **A `Result` type everywhere.** A reaction's `await` already returns the rejection as a value,
-  which is what a `Result` would give; at `app.commands`, a throw is what an HTTP action or a test
-  expects, and [`failure`](/guides/react-router/#errors-from-the-domain) turns it into a React
-  Router action's response.
+  which is what a `Result` would give; at `app.commands`, a throw is what a request handler or a test
+  expects, and its `code` says [which status answers it](/reference/errors/#over-http).
 
 ## What stays outside
 
@@ -115,7 +112,7 @@ dead-letters, and never turns into an answer the handler might ignore.
 
 ## Where to read more
 
-- [Rejections](/guides/project-layout/#rejections), the file contract, and
+- [Rejections](/guides/commands/#rejections), the file contract, and
   [testing rejections](/guides/testing/#rejections-inside-reactions).
 - [Two ways to fail, no hook for either](/guides/sagas/#two-ways-to-fail-no-hook-for-either) in the
   saga guide, and [Sagas, policies and processes](/concepts/sagas-policies-and-processes/) for why

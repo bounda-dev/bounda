@@ -135,6 +135,7 @@ export type {
   GdprExport,
   GdprRecipientCategory,
   GdprRecord,
+  GdprSpecialCategories,
   GdprStore,
   GdprWithholding,
   PersonalDataRight,
@@ -238,7 +239,6 @@ export type {
   RetiredPersonalCategoryName,
   SpecialCategoryCondition,
   SpecialCategoryData,
-  SpecialCategoryKind,
   SpecificPurpose,
   UnrestrictOptions,
 } from "./personal-data.ts";
@@ -250,9 +250,10 @@ export {
   RESTRICTION_BASES,
   RESTRICTION_GROUNDS,
   SPECIAL_CATEGORY_CONDITIONS,
-  SPECIAL_CATEGORY_KINDS,
   SPECIFIC_PURPOSES,
 } from "./personal-data.ts";
+export type { PersonalDataKind, SpecialCategoryKind } from "./personal-data-kind.ts";
+export { PERSONAL_DATA_KINDS, SPECIAL_CATEGORY_KINDS } from "./personal-data-kind.ts";
 export type { PolicyHandlerArgs, PolicyModule, ReactionForgetFunction } from "./policy.ts";
 export type {
   CreateArgs,

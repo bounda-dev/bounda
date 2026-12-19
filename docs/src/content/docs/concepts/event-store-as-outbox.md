@@ -1,8 +1,6 @@
 ---
 title: Your event store is your outbox
 description: Why a policy or process attempt in Bounda writes everything or nothing without an outbox table or a relay, what that buys, and what stays outside the promise.
-sidebar:
-  order: 12
 ---
 
 Every messaging framework meets the same problem the day a handler does two things: it changes

@@ -5,6 +5,7 @@ import { personalMarkOf } from "../../modules/personal.ts";
 import { everyAggregate } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
+import { checkIsNot } from "./kinds.ts";
 
 /**
  * What an event's or a command's payload schema, or a process's state schema, marks: the fields to
@@ -40,6 +41,7 @@ export const personalMarksOf: PersonalMarksOfFunction = ({ schema, path }) => {
   for (const [name, field] of Object.entries(schema.shape)) {
     const marked = personalMarkOf(field as z.ZodType);
     if (marked?.mark === "personal") {
+      checkIsNot({ named: marked.isNot, at: `${path}: field "${name}"` });
       fields.push(name);
       categories[name] = marked.category;
     }

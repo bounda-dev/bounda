@@ -6,7 +6,6 @@ export interface Page {
   readonly path: string;
   readonly title: string;
   readonly description: string;
-  readonly order: number;
   readonly body: string;
 }
 
@@ -21,8 +20,8 @@ export interface ParsePageFunction {
 
 const FRONTMATTER = /^---\n([\s\S]*?)\n---\n/;
 
-// The frontmatter of a docs page is flat `key: value` lines plus `sidebar:` with an indented
-// `order:`; a YAML parser would be a dependency for three fields.
+// The frontmatter of a docs page is flat `key: value` lines; a YAML parser would be a dependency for
+// two fields.
 const field = (frontmatter: string, key: string): string | undefined => {
   const value = new RegExp(`^${key}: (.+)$`, "m").exec(frontmatter)?.[1]?.trim();
   if (value !== undefined && /^[>|][-+]?$/.test(value)) {
@@ -50,12 +49,10 @@ export const parsePage: ParsePageFunction = ({ path, source }) => {
   if (title === undefined || description === undefined) {
     throw new Error(`${path}: the frontmatter needs a title and a description`);
   }
-  const order = /^ {2}order: (\d+)$/m.exec(frontmatter)?.[1];
   return {
     path,
     title,
     description,
-    order: order === undefined ? Number.POSITIVE_INFINITY : Number(order),
     body: source.slice(match[0].length),
   };
 };
@@ -370,6 +367,10 @@ export interface RenderComponentsFunction {
 }
 
 const STARLIGHT_IMPORT = /^import \{[^}]*\} from "@astrojs\/starlight\/components";$/;
+// A component of the docs site that only a browser can show: it goes with its import and the caption
+// it wraps, so the page has to read without it.
+const SITE_ONLY: ReadonlySet<string> = new Set(["Live"]);
+const SITE_IMPORT = /^import (\w+) from "(?:\.\.\/)+components\/[\w/-]+\.astro";$/;
 const COMPONENT = /^<(\/?)([A-Z]\w*)([^>]*?)\/?>$/;
 // Any other capitalised tag outside inline code: a component inside a sentence, or one whose tag
 // spans lines, which a Markdown reader would get as raw JSX.
@@ -379,8 +380,8 @@ const LABEL = /\blabel="([^"]*)"/;
 // label in bold over its content.
 const UNWRAPPED: ReadonlySet<string> = new Set(["Tabs", "Steps", "FileTree"]);
 
-// Pages are MDX only for Starlight's layout components; any other component has no Markdown form
-// and throws, so a page that needs one is a decision, not a silent loss.
+// Pages are MDX only for Starlight's layout components and what runs live on the site; any other
+// component has no Markdown form and throws, so a page that needs one is a decision, not a silent loss.
 export const renderComponents: RenderComponentsFunction = ({ path, body }) => {
   const lines: string[] = [];
   // Outside code, a blank line where a dropped tag leaves two in a row is not repeated.
@@ -390,7 +391,13 @@ export const renderComponents: RenderComponentsFunction = ({ path, body }) => {
   let fence: string | undefined;
   let indent: number | undefined;
   let inTab = false;
+  let inSiteOnly = false;
   for (const raw of body.split("\n")) {
+    if (inSiteOnly) {
+      const closed = COMPONENT.exec(raw.trim());
+      inSiteOnly = !(closed?.[1] === "/" && SITE_ONLY.has(closed[2] ?? ""));
+      continue;
+    }
     const blank = raw.trim() === "";
     const depth = raw.length - raw.trimStart().length;
     if (inTab && indent === undefined && !blank) indent = depth;
@@ -408,7 +415,7 @@ export const renderComponents: RenderComponentsFunction = ({ path, body }) => {
     }
     const trimmed = line.trim();
     if (trimmed.startsWith("import ")) {
-      if (!STARLIGHT_IMPORT.test(trimmed))
+      if (!STARLIGHT_IMPORT.test(trimmed) && !SITE_ONLY.has(SITE_IMPORT.exec(trimmed)?.[1] ?? ""))
         throw new Error(`${path}: cannot pack the import ${trimmed}`);
       continue;
     }
@@ -422,6 +429,10 @@ export const renderComponents: RenderComponentsFunction = ({ path, body }) => {
     }
     const [, closing = "", name = "", attributes = ""] = tag;
     if (UNWRAPPED.has(name)) continue;
+    if (SITE_ONLY.has(name)) {
+      inSiteOnly = !trimmed.endsWith("/>");
+      continue;
+    }
     if (name !== "TabItem") {
       throw new Error(`${path}: <${name}> has no Markdown form; use Tabs, Steps or FileTree`);
     }

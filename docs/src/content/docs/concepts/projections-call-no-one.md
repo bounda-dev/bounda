@@ -1,8 +1,6 @@
 ---
 title: Your projection should not call anyone
-description: Why a Bounda projection receives no ports and writes only to a database that commits its rows with its checkpoint, where outside data goes instead, and why an external search index is a different kind of read model.
-sidebar:
-  order: 50
+description: Why a projection receives no ports and writes only to a database that commits its rows with its checkpoint, and where outside data goes instead.
 ---
 
 Sooner or later a projection wants something it does not have: the exchange rate of the day, a
@@ -42,7 +40,7 @@ model (see [below](#an-external-index-is-another-kind-of-read-model)).
 
 ## Why a projection gets no ports
 
-The [project layout](/guides/read-models/#ports) lists the three reasons in
+[Read models](/guides/read-models/#ports) lists the three reasons in
 three lines. Each one is enough on its own; here is why.
 
 **Exactly once ends at the edge of the transaction.** What a projection writes to its tables is
@@ -56,7 +54,7 @@ the handler has run, asks for an idempotent handler. Bounda gives projections on
 kind, so it can say "exactly once per batch" without a footnote.
 
 **A rebuild is a second run of the whole history.**
-[`bounda rebuild`](/guides/deployment/#rebuilding-a-read-model) projects every event again into a
+[`bounda rebuild`](/guides/rebuilding/) projects every event again into a
 fresh table and swaps it in. A projection that calls out would call once per event again, millions
 of times for a large read model, and get today's answers: the rate of today applied to an order of
 last year, a geocode that the service has since refined. The rebuilt table would differ from the one
@@ -66,9 +64,8 @@ the world breaks that.
 
 **On some hosts a projection runs inside the command's request.** On Cloudflare the Durable
 Object brings the read models a command changed up to date before the command answers, unless the
-caller asks for `"eventual"`. A React Router app does the same through `createBounda`, whose
-`consistency` is `"read-your-writes"` by default, and so does any Node app that wraps itself in
-`readYourWrites`. Only an app that leaves
+caller asks for `"eventual"`. On Node, an app wrapped in
+[`readYourWrites`](/guides/deployment/#reading-your-own-writes) does the same. Only an app that leaves
 projections to a background worker keeps them out of the request. The catch-up timeout bounds the
 wait, but it is checked between batches, not inside one: a call that hangs holds the request for
 as long as it hangs. When the read model lives in the store's own database, the default, and that

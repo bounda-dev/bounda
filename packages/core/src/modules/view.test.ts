@@ -41,6 +41,17 @@ describe("fieldBuilder", () => {
     expect(f.string().primaryKey().mark).toBeNull();
   });
 
+  it("keeps the kinds of data a personal field was found not to hold, none without", () => {
+    expect(f.string().isNot).toEqual([]);
+    expect(f.string().personal().isNot).toEqual([]);
+    expect(
+      f
+        .string()
+        .personal({ isNot: ["government-ids"] })
+        .optional().isNot,
+    ).toEqual(["government-ids"]);
+  });
+
   it("marks a field not personal, keeping every other flag", () => {
     const id = f.string().primaryKey().notPersonal().unique();
     expect(id).toMatchObject({
