@@ -19,6 +19,7 @@ import {
   createDeclarationAcceptance,
   fieldPlace,
   keepingOf,
+  leftWaiting,
 } from "./accepted-declaration.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 import { readDeclarationLedger } from "./declaration-ledger.ts";
@@ -877,24 +878,51 @@ describe("a field moved to another category", () => {
     expect(where(field([2, "a"], [3, "c"]), "a", 1, 2)).toBe("a");
   });
 
-  it("goes on waiting in a restored copy to leave what only the ledger says it was in", async () => {
-    const { storage, ledger } = await opened(["orders"]);
+  it("waits for nothing in a restored copy that holds it only where it is, and tells no move as accepted", async () => {
+    const { storage, ledger } = await opened(["orders", "audits"]);
     await at(marking("orders"), { storage, ledger }).settle();
     const restore = await copyOf({ storage });
     await at(marking("audits", "2y"), { storage, ledger }, days(1)).settle();
+    await at(marking("orders"), { storage, ledger }, days(2)).settle();
+    expect((await fieldOf({ storage }))?.categories).toEqual(["audits", "orders"]);
     await restore();
-    const back = marking("orders");
-    for (const later of [2, 3]) {
-      await at(back, { storage, ledger }, days(later)).settle();
-      expect(await fieldOf({ storage })).toEqual({
-        categories: ["audits", "orders"],
-        acceptedAt: days(2).now,
-        before: [
-          { categories: ["orders"], acceptedAt: START },
-          { categories: ["audits"], acceptedAt: days(1).now },
-        ],
+    await at(marking("orders"), { storage, ledger }, days(3)).settle();
+    expect(await fieldOf({ storage })).toEqual({
+      categories: ["orders"],
+      acceptedAt: days(3).now,
+      before: [
+        { categories: ["orders"], acceptedAt: START },
+        { categories: ["audits"], acceptedAt: days(1).now },
+      ],
+    });
+  });
+
+  it("has yet to be accepted where a value would go that nobody accepted leaving where it was", () => {
+    const kept = { retention: null, survivesRequest: true, survivesObjection: true };
+    const declaration = {
+      categories: { audits: { ...kept, survivesTenant: true, acceptedAt: START } },
+    };
+    const left = (...places: readonly (readonly string[])[]): boolean => {
+      const [last, ...before] = places
+        .map((categories, day) => ({ categories, acceptedAt: days(day).now }))
+        .reverse();
+      return leftWaiting({
+        declaration,
+        categories: marking("orders"),
+        field: { ...(last as AcceptedField), before: before.reverse() },
+        from: places[0]?.at(0) as string,
+        asked: START,
       });
-    }
+    };
+    expect(left(["audits"], ["orders"])).toBe(true);
+    expect(left(["audits"], ["audits", "orders"])).toBe(true);
+    expect(left(["audits"], ["audits", "orders"], ["orders"])).toBe(false);
+    expect(left(["audits", "orders"], ["orders"])).toBe(false);
+    expect(left(["audits"], ["audits", "letters"], ["orders"])).toBe(true);
+    expect(left(["orders"], ["audits"])).toBe(false);
+    expect(left(["orders"], ["audits"], ["orders"])).toBe(true);
+    expect(left(["orders"], ["audits"], ["audits", "orders"])).toBe(true);
+    expect(left(["audits"])).toBe(false);
   });
 
   it("was first where the copy says, past a ledger that held only where it is, as earlier code left it", async () => {

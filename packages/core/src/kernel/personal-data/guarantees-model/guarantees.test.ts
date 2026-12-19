@@ -544,7 +544,7 @@ const PINNED: readonly Pinned[] = [
     steps: [by("invoice"), { do: "backUp" }, wait(400), forget(), { do: "restore" }, by("remind")],
   },
   {
-    name: "a restored copy goes on waiting for the address to leave a category only the ledger says it was in",
+    name: "a forgetting destroys a category the address was in only before a copy was restored",
     adapters: ["sqlite"],
     declaration: { ...FIRST, address: "contact" },
     steps: [
@@ -636,7 +636,7 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
-    name: "a forgetting replayed of where the address had left leaves it where it was then",
+    name: "a forgetting replayed of where the address had left leaves it back where it is now",
     adapters: ["sqlite"],
     declaration: { ...FIRST, address: "invoices" },
     steps: [

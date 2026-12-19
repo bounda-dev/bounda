@@ -150,6 +150,47 @@ export const categoryAt: CategoryAtFunction = ({ field, from, written, asked }) 
     );
 };
 
+export interface LeftWaitingArgs {
+  readonly declaration: AcceptedDeclaration;
+  readonly categories: PersonalCategories;
+  readonly field: AcceptedField;
+  // The category a value of it was in at `asked`.
+  readonly from: string;
+  readonly asked: string;
+}
+
+export interface LeftWaitingFunction {
+  (args: LeftWaitingArgs): boolean;
+}
+
+// Whether a value that was in `from` at `asked` has yet to be accepted where the field is now: some
+// move since then goes to a category that keeps less, and nobody accepted it. An acceptance is a
+// place where the field no longer waits, after one where it did.
+export const leftWaiting: LeftWaitingFunction = ({
+  declaration,
+  categories,
+  field,
+  from,
+  asked,
+}) => {
+  let category = from;
+  let place = fieldPlace(field, asked);
+  for (const next of [...(field.before ?? []), field]) {
+    if (next.acceptedAt <= place.acceptedAt) continue;
+    const into = markedIn(next);
+    // An acceptance leaves the field marked where it was; another deploy moves it elsewhere.
+    const accepted = place.categories.slice(0, -1).includes(category) && into === markedIn(place);
+    place = next;
+    if (into === undefined || next.categories.includes(category)) continue;
+    const declared = categories.of(into);
+    const asks =
+      declared !== undefined && changeOf(declared, acceptedOf(declaration, category)) !== null;
+    if (asks && !accepted) return true;
+    category = into;
+  }
+  return field.categories.slice(0, -1).includes(category);
+};
+
 // The categories a field the code marks may still have values in, but the one it marks it in: a
 // move the database has yet to accept leaves them there, kept as long as that one keeps them too,
 // so they go only once both let them. A field the code does not mark, as of a retired type, moves
@@ -667,15 +708,14 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           const listed = taking ? sinceFields.get(id) : undefined;
           const inLedger = listed === undefined ? undefined : withEarlier(listed, inCopy);
           const placed = inLedger ?? inCopy ?? inheritedOf(accepted, categories, id);
+          // What the copy holds in the category the code marks the field in alone is in that
+          // category alone, whatever was accepted since.
+          const known = solelyIn(inCopy, own) ? inCopy : placed;
           const category = categories.of(own);
-          // A forgetting the copy lacks is applied again where the ledger says its values were, so
-          // they may come to be in a category the copy holds no data of yet: one a move waits for
-          // goes on waiting, whatever is held.
-          const waits = inLedger !== undefined || (inCopy?.categories.length ?? 0) > 1;
-          const others = (placed?.categories ?? []).filter(
+          const others = (known?.categories ?? []).filter(
             (name) =>
               name !== own &&
-              (waits || holds(name)) &&
+              holds(name) &&
               category !== undefined &&
               changeOf(category, ruleIn(name)) !== null,
           );
@@ -683,7 +723,15 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           if (placed === undefined) {
             replacedFields.set(id, { categories: next, acceptedAt });
           } else if (!sameCategories(placed.categories, next)) {
-            replacedFields.set(id, movedTo(placed, next, acceptedAt));
+            // A move that waited and has nothing to wait for in the copy was accepted by nobody:
+            // it is not told as one that was.
+            const undone = inLedger !== undefined && placed.categories.at(-1) === own;
+            replacedFields.set(
+              id,
+              undone && placed.before !== undefined
+                ? { categories: next, acceptedAt, before: placed.before }
+                : movedTo(placed, next, acceptedAt),
+            );
           } else if (placed !== inCopy) {
             replacedFields.set(id, placed);
           }

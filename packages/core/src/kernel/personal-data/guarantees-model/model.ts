@@ -165,26 +165,33 @@ const settle = (draft: Draft): void => {
       ruled === undefined || !holds(name) ? declared[name] : widest(ruled[name], declared[name]),
     ]),
   ) as unknown as Rules;
-  const address = (behind ?? db.accepted)?.address ?? null;
-  // A category the address waits to leave goes on so whatever is held of it, as does each one the
-  // ledger says it was in and the copy lacks: a forgetting applied again may put a value there.
-  const waiting =
-    (db.accepted?.address?.length ?? 0) > 1 ||
-    (behind !== null && JSON.stringify(behind) !== JSON.stringify(db.accepted));
+  // A copy that holds the address in its own category alone has no value elsewhere.
+  const inCopy = db.accepted?.address ?? null;
+  const settled = inCopy !== null && inCopy.length === 1 && inCopy[0] === own;
+  const address = (settled || behind === null ? db.accepted : behind)?.address ?? null;
   const next =
     own === null
       ? address
       : [
           ...(address ?? []).filter(
-            (name) =>
-              name !== own && (waiting || holds(name)) && keepsLess(declared[own], rules[name]),
+            (name) => name !== own && holds(name) && keepsLess(declared[own], rules[name]),
           ),
           own,
         ];
+  // A move the ledger says waited and that has nothing to wait for in the copy was accepted by
+  // nobody.
+  const undone =
+    behind !== null &&
+    JSON.stringify(behind) !== JSON.stringify(db.accepted) &&
+    behind.before.length > 0 &&
+    behind.address?.at(-1) === own &&
+    behind.address?.join() !== next?.join();
   db.accepted = {
     rules,
     ruled: ruledSince(behind ?? db.accepted, rules, draft.now),
-    ...movedTo(placeIn(behind) === null ? db.accepted : behind, next, draft.now),
+    ...(undone
+      ? { address: next, since: draft.now, before: behind?.before ?? [] }
+      : movedTo(placeIn(behind) === null ? db.accepted : behind, next, draft.now)),
   };
   draft.ledgerAccepted = db.accepted;
 };
@@ -453,11 +460,40 @@ const placesOf = (draft: Draft, person: Person, at?: number): readonly Placed[] 
   });
 };
 
+// Whether nobody accepted an address leaving `from`, where it was at `at`, for where it is now: a
+// move since goes to a category that keeps less, with no acceptance of it.
+const leftWaiting = (draft: Draft, from: Category, at: number): boolean => {
+  const accepted = draft.db.accepted as Accepted;
+  const declared = rulesOf(draft.declared);
+  let category = from;
+  let place = placeAt(accepted, at) as Place;
+  for (const next of [...accepted.before, placeIn(accepted) as Place]) {
+    if (next.since <= place.since) continue;
+    const into = next.address.at(-1) as Category;
+    const taken = place.address.slice(0, -1).includes(category) && into === place.address.at(-1);
+    place = next;
+    if (next.address.includes(category)) continue;
+    if (!taken && keepsLess(declared[into], accepted.rules[category])) return true;
+    category = into;
+  }
+  return place.address.slice(0, -1).includes(category);
+};
+
 // Puts the person's addresses there, before a forgetting, resolving to the keys of those written by
 // `at`, which an entry reached whatever keys it names.
 const place = (draft: Draft, person: Person, at?: number): readonly number[] => {
   const placed = placesOf(draft, person, at);
   for (const { value, from, into } of placed) {
+    const { accepted } = draft.db;
+    if (
+      at !== undefined &&
+      value.at <= at &&
+      into !== draft.declared.address &&
+      accepted?.address?.includes(into) === false &&
+      leftWaiting(draft, into, at)
+    ) {
+      draft.db.accepted = { ...accepted, address: [into, ...accepted.address] };
+    }
     if (into === from.category) continue;
     if (into === draft.declared.address) move(draft, [value]);
     else {

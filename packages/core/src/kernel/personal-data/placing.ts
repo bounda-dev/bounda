@@ -1,5 +1,8 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
-import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
+import type {
+  AcceptedDeclaration,
+  AcceptedField,
+} from "../../adapter/storage/accepted-declaration-store.ts";
 import type { HeldPersonalKey, RetainKeyArgs } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -10,7 +13,12 @@ import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { recordSealedForGood } from "../read-model/settled-scrubs.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import { acceptedFieldOf, categoryAt, waitingMovesOf } from "./accepted-declaration.ts";
+import {
+  acceptedFieldOf,
+  categoryAt,
+  leftWaiting,
+  waitingMovesOf,
+} from "./accepted-declaration.ts";
 import { lastActivity } from "./activity.ts";
 import { walkAgain, walkBegun, walkedThrough } from "./backfill.ts";
 import type { PersonalCategories } from "./categories.ts";
@@ -265,6 +273,8 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     const discarded = new Set<string>();
     let away = Number.POSITIVE_INFINITY;
     let moved = false;
+    // The categories nobody accepted some field's values leaving, by the field.
+    const left = new Map<string, Set<string>>();
     for (const event of events) {
       const placed = placedIn(declared, declaration, person, event, again?.asked);
       if (placed === null) continue;
@@ -272,6 +282,22 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       const then = again !== undefined && event.timestamp <= again.asked ? again : undefined;
       const sealed: Record<string, unknown> = {};
       for (const { field, value, into, own } of placed.values) {
+        if (then !== undefined && !own) {
+          const id = `${placed.owner}:${field}`;
+          const accepted = acceptedFieldOf(declaration, id) as AcceptedField;
+          const { asked } = then;
+          if (
+            leftWaiting({
+              declaration: declaration as AcceptedDeclaration,
+              categories: declared.categories,
+              field: accepted,
+              from: into,
+              asked,
+            })
+          ) {
+            left.set(id, (left.get(id) ?? new Set(accepted.categories)).add(into));
+          }
+        }
         const given = then?.since.get(into);
         const there = into === categoryOf(value);
         if (there && (given === undefined || given !== value.$personal.key)) {
@@ -320,6 +346,17 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       await recordSealedForGood({
         checkpoints: transaction.checkpointStore,
         types: [...discarded],
+      });
+    }
+    if (left.size > 0 && declaration !== null) {
+      const waiting = [...left].map(([id, into]) => {
+        const field = acceptedFieldOf(declaration, id) as AcceptedField;
+        const held = [...into].filter((category) => !field.categories.includes(category));
+        return [id, { ...field, categories: [...held, ...field.categories] }] as const;
+      });
+      await transaction.acceptedDeclaration.put({
+        ...declaration,
+        fields: { ...declaration.fields, ...Object.fromEntries(waiting) },
       });
     }
     if (moved) await walkBegun(transaction.checkpointStore, marks, clock.now().getTime());
