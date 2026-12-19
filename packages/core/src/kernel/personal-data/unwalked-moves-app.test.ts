@@ -763,27 +763,31 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
     expect(held).toEqual(kept);
   });
 
-  it("keeps what a walk moved past an event it left whole, and forgets what it left there", async () => {
+  it("keeps what a walk moved among events it left whole, and forgets what it left there", async () => {
     const { adapter, copy } = files();
     const deploy = deployment();
     const upcast = (payload: Held) => ({ ...payload });
     const shape = (email: Category): Shape => ({ fields: { email, address: "contact" }, upcast });
     const first = await deploy(adapter, { fields: { email: "contact", address: "invoices" } });
     await first.order();
-    await first.app.stop();
     const second = await deploy(adapter, shape("contact"));
     await second.order("c-2");
+    await first.order("c-3");
+    await first.app.stop();
     await second.pass();
     const before = copy();
     await second.app.stop();
     const third = await deploy(adapter, shape("books"));
     await third.pass();
-    expect(await third.held("c-1")).toEqual({ email: "contact", address: "invoices" });
+    for (const customer of ["c-1", "c-3"]) {
+      expect(await third.held(customer)).toEqual({ email: "contact", address: "invoices" });
+    }
     await third.app.stop();
     const back = await deploy(adapter, shape("contact"));
     for (const customer of ["c-1", "c-2"]) await back.app.forget(customer);
     await back.pass();
-    const live = [await back.held("c-1"), await back.held("c-2")];
+    const held = ({ held }: typeof back) => Promise.all(["c-1", "c-2"].map(held));
+    const live = await held(back);
     expect(live).toEqual([
       { email: null, address: "invoices" },
       { email: "books", address: null },
@@ -791,7 +795,7 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
     await back.app.stop();
     const restored = await deploy(before, shape("contact"));
     await restored.pass();
-    expect([await restored.held("c-1"), await restored.held("c-2")]).toEqual(live);
+    expect(await held(restored)).toEqual(live);
   });
 
   it("keeps what a walk moved though the ledger holds its place from before", async () => {

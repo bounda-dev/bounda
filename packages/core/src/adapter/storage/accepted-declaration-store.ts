@@ -45,10 +45,11 @@ export interface AcceptedFieldPlace {
    */
   readonly walked?: number;
   /**
-   * The first and the last position, up to `walked`, between which that walk left events as they
-   * were: no value written between them is told as brought here.
+   * The first and the last position, up to `walked`, between which that walk left events in an
+   * older shape, with the newest `version` of their schema among them: no value of one stored in it
+   * or before is told as brought here.
    */
-  readonly skipped?: readonly [first: number, last: number];
+  readonly skipped?: { readonly first: number; readonly last: number; readonly version: number };
   /**
    * The positions past `walked` of the events whose values a walk brought here already, while it
    * is halfway through a batch.

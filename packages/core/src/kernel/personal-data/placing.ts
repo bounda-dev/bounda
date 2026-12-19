@@ -155,6 +155,7 @@ const placedIn = (
           from,
           written: event.timestamp,
           position: event.position,
+          schemaVersion: event.metadata.schemaVersion,
           asked: at,
           reached: reached && ((category) => reached(value, category)),
         });
@@ -355,6 +356,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
               field: accepted,
               from: into,
               position: event.position,
+              schemaVersion: event.metadata.schemaVersion,
               asked,
             })
           ) {

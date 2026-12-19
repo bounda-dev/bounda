@@ -986,7 +986,14 @@ describe("a field moved to another category", () => {
       { categories: ["orders"], acceptedAt: START },
       { categories: ["audits"], acceptedAt: days(1).now, walked: 4 },
     ];
-    const field = { categories: ["orders"], acceptedAt: days(2).now, walked: 7, before: places };
+    const field = {
+      categories: ["orders"],
+      acceptedAt: days(2).now,
+      walked: 7,
+      skipped: { first: 2, last: 5, version: 1 },
+      ahead: [9, 8],
+      before: places,
+    };
     await (await readDeclarationLedger({ ledger })).record({
       categories: {},
       fields: { [FIELD]: field },
@@ -1042,6 +1049,25 @@ describe("a field moved to another category", () => {
     // The walk never brought it there to be left.
     expect(leftAt(6, ["orders"], ["audits"], ["audits", "orders"])).toBe(false);
     expect(leftAt(6, ["audits"], ["letters"], ["orders"])).toBe(true);
+    const skipping = { categories: ["audits"], skipped: { first: 5, last: 5, version: 1 } };
+    const back = { categories: ["audits", "orders"], acceptedAt: days(2).now };
+    const skipped = (schemaVersion: number): boolean =>
+      leftWaiting({
+        declaration,
+        categories: marking("orders"),
+        field: {
+          ...back,
+          before: [
+            { categories: ["orders"], acceptedAt: START },
+            { ...skipping, acceptedAt: days(1).now, walked: 5 },
+          ],
+        },
+        from: "orders",
+        position: 5,
+        schemaVersion,
+        asked: START,
+      });
+    expect([skipped(1), skipped(2)]).toEqual([false, true]);
     // Nor here, but what was accepted of it took it there, before it was asked for or since.
     expect(leftAt(6, ["audits"], ["notes"], ["orders"])).toBe(false);
     expect(leftAt(6, ["audits"], ["notes"], ["audits"], ["orders"])).toBe(true);
@@ -1101,18 +1127,22 @@ describe("a field moved to another category", () => {
       categories: marking("orders"),
       from: 0,
       through: 2,
-      skipping: { first: 0, last: 0 },
+      waiting: 0,
+      skipped: new Map(),
       ended: false,
     });
     expect(noted?.fields?.[FIELD]).toEqual(field);
     // As a copy restored takes it, which no walk went through.
-    expect(inPlace({ ...(ahead as AcceptedField), skipped: [1, 1] }, whereaboutsOf(field))).toEqual(
-      {
-        categories: ["orders"],
-        behind: { audits: "orders" },
-        ...place,
-      },
-    );
+    expect(
+      inPlace(
+        { ...(ahead as AcceptedField), skipped: { first: 1, last: 1, version: 1 } },
+        whereaboutsOf(field),
+      ),
+    ).toEqual({
+      categories: ["orders"],
+      behind: { audits: "orders" },
+      ...place,
+    });
     const next = movedTo(ahead as AcceptedField, ["letters"], days(2).now);
     expect(next).toEqual({
       categories: ["letters"],
@@ -1133,11 +1163,12 @@ describe("a field moved to another category", () => {
       before: [{ categories: ["audits"], acceptedAt: START }],
       behind,
     };
+    const left = (first: number, last: number, version = 1) => ({ first, last, version });
     const walk = (
       field: AcceptedField,
       from: number,
       through: number,
-      [first, last]: readonly [number, number],
+      { waiting = 0, skipped }: { waiting?: number; skipped?: ReturnType<typeof left> } = {},
       ended = false,
     ): AcceptedField =>
       walkedFields({
@@ -1145,38 +1176,68 @@ describe("a field moved to another category", () => {
         categories: marking("orders"),
         from,
         through,
-        skipping: { first, last },
+        waiting,
+        skipped: new Map([
+          ["event:other.Thing", left(1, 9)],
+          ...(skipped === undefined
+            ? []
+            : [[FIELD.slice(0, FIELD.lastIndexOf(":")), skipped] as const]),
+        ]),
         ended,
       })?.fields?.[FIELD] ?? field;
-    const at = (field: AcceptedField): readonly number[] =>
+    const at = (field: AcceptedField, schemaVersion?: number): readonly number[] =>
       [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(
         (position) =>
-          categoryAt({ field, from: "audits", written: START, position, reached: () => false }) ===
-          "orders",
+          categoryAt({
+            field,
+            from: "audits",
+            written: START,
+            position,
+            ...(schemaVersion === undefined ? {} : { schemaVersion }),
+            reached: () => false,
+          }) === "orders",
       );
 
-    it("tells none between the first and the last as brought, until the walk goes back", () => {
-      const one = walk(moved, 0, 3, [2, 2]);
-      expect(one).toEqual({ ...moved, walked: 3, skipped: [2, 2] });
-      const other = walk(one, 3, 6, [2, 5]);
-      expect(other).toEqual({ ...moved, walked: 6, skipped: [2, 5] });
-      const past = walk(other, 6, 8, [2, 0]);
-      expect(past).toEqual({ ...moved, walked: 8, skipped: [2, 5] });
+    it("tells as brought none of their shape between the first and the last, until it goes back", () => {
+      const one = walk(moved, 0, 3, { waiting: 2, skipped: left(2, 2) });
+      expect(one).toEqual({ ...moved, walked: 3, skipped: left(2, 2) });
+      const other = walk(one, 3, 6, { waiting: 2, skipped: left(5, 5, 2) });
+      expect(other).toEqual({ ...moved, walked: 6, skipped: left(2, 5, 2) });
+      const past = walk(other, 6, 8, { waiting: 2 });
+      expect(past).toEqual({ ...moved, walked: 8, skipped: left(2, 5, 2) });
       expect(at(past)).toEqual([1, 6, 7, 8]);
+      expect(at(past, 2)).toEqual([1, 6, 7, 8]);
+      expect(at(past, 3)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
 
-      const back = walk(past, 1, 4, [0, 0]);
-      expect(back).toEqual({ ...moved, walked: 8, skipped: [5, 5] });
-      expect(walk(back, 4, 8, [0, 0])).toEqual({ ...moved, walked: 8 });
+      const back = walk(past, 1, 4);
+      expect(back).toEqual({ ...moved, walked: 8, skipped: left(5, 5, 2) });
+      expect(walk(past, 1, 4, { waiting: 4, skipped: left(4, 4) })).toEqual({
+        ...moved,
+        walked: 8,
+        skipped: left(4, 5, 2),
+      });
+      expect(walk(past, 2, 3)).toEqual(past);
+      expect(walk(past, 3, 8)).toEqual({ ...moved, walked: 8, skipped: left(2, 3, 2) });
+      expect(walk(back, 4, 8)).toEqual({ ...moved, walked: 8 });
       const { behind: _, ...place } = moved;
-      expect(walk(past, 8, 8, [0, 0], true)).toEqual({ ...place, walked: 8 });
+      expect(walk(past, 0, 8, {}, true)).toEqual({ ...place, walked: 8 });
     });
 
     it("tells none up to where it goes on from, of one left before, and keeps what it told", () => {
-      expect(walk(moved, 4, 7, [2, 0])).toEqual({ ...moved, walked: 7, skipped: [2, 4] });
-      expect(walk({ ...moved, walked: 3 }, 3, 7, [2, 5])).toEqual({
+      expect(walk(moved, 4, 7, { waiting: 2 })).toEqual({
         ...moved,
         walked: 7,
-        skipped: [4, 5],
+        skipped: left(2, 4, Number.MAX_SAFE_INTEGER),
+      });
+      expect(walk(moved, 4, 7, { waiting: 6, skipped: left(6, 6) })).toEqual({
+        ...moved,
+        walked: 7,
+        skipped: left(6, 6),
+      });
+      expect(walk({ ...moved, walked: 3 }, 3, 7, { waiting: 2, skipped: left(2, 5) })).toEqual({
+        ...moved,
+        walked: 7,
+        skipped: left(4, 5),
       });
     });
   });

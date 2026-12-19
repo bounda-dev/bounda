@@ -506,7 +506,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           held = addHeld(held, {
             position,
             at,
-            ...(whole ? { whole: position, wholeLast: position } : {}),
+            ...(whole ? { whole: position, wholes: new Set([position]) } : {}),
           });
         };
         // Rewritten in its current shape, an event is sealed anew whole.

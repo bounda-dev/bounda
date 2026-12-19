@@ -26,9 +26,14 @@ const placeAt = (at: number, field: string, place: number, nth: number): string 
 // How far its walk went in each of those places, and in the one it is in, numbered last.
 const walkedAt = (at: number, field: string, place: number): string =>
   `${CHANGES}:${at}:walked:${field}:${place}`;
-// Between which positions short of there it left events as they were, its first at `0`.
-const skippedAt = (at: number, field: string, place: number, nth: 0 | 1): string =>
-  `${CHANGES}:${at}:skipped:${field}:${place}:${nth}`;
+// What it left in an older shape short of there.
+const SKIPPED = ["first", "last", "version"] as const;
+const skippedAt = (
+  at: number,
+  field: string,
+  place: number,
+  each: (typeof SKIPPED)[number],
+): string => `${CHANGES}:${at}:skipped:${field}:${place}:${each}`;
 // What it took past there, numbered from `0`.
 const aheadAt = (at: number, field: string, place: number, nth: number): string =>
   `${CHANGES}:${at}:ahead:${field}:${place}:${nth}`;
@@ -194,8 +199,11 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       ): Promise<AcceptedFieldPlace> => {
         const [walked] = await store.readMark(walkedAt(latest, field, nth));
         const [unanswered] = await store.readMark(unansweredAt(latest, field, nth));
-        const [first] = await store.readMark(skippedAt(latest, field, nth, 0));
-        const [last] = await store.readMark(skippedAt(latest, field, nth, 1));
+        const [first, last, version] = await Promise.all(
+          SKIPPED.map(
+            async (each) => (await store.readMark(skippedAt(latest, field, nth, each)))[0],
+          ),
+        );
         const ahead: number[] = [];
         for (;;) {
           const [mark] = await store.readMark(aheadAt(latest, field, nth, ahead.length));
@@ -205,9 +213,9 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
         return {
           ...place,
           ...(walked === undefined ? {} : { walked: walked.value }),
-          ...(first === undefined || last === undefined
+          ...(first === undefined || last === undefined || version === undefined
             ? {}
-            : { skipped: [first.value, last.value] as const }),
+            : { skipped: { first: first.value, last: last.value, version: version.value } }),
           ...(ahead.length === 0 ? {} : { ahead }),
           ...(unanswered === undefined ? {} : { unanswered: true }),
         };
@@ -264,9 +272,9 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
             });
           }
           if (skipped !== undefined) {
-            for (const nth of [0, 1] as const) {
-              await ledger.raiseMark(skippedAt(at, field, index, nth), {
-                value: skipped[nth],
+            for (const each of SKIPPED) {
+              await ledger.raiseMark(skippedAt(at, field, index, each), {
+                value: skipped[each],
                 raisedAt: acceptedAt,
               });
             }

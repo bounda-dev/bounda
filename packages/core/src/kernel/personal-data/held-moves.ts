@@ -16,12 +16,12 @@ import type { FieldToSeal, OpenSealedFunction, SealedBefore } from "./resealing.
 // Values a reseal left where they are, as their move waits: `position`, the first event that holds
 // one, `Infinity` when only a stored command or a dead letter does; `at`, when the declaration that
 // kept them there was accepted last, in milliseconds. `whole`, the first left whole, in an older
-// shape, with values in it whose own moves wait for nothing, and `wholeLast`, the last.
+// shape, with values in it whose own moves wait for nothing, and `wholes`, each of them.
 export interface HeldMoves {
   readonly position: number;
   readonly at: number;
   readonly whole?: number | undefined;
-  readonly wholeLast?: number | undefined;
+  readonly wholes?: ReadonlySet<number> | undefined;
 }
 
 export interface AddHeldFunction {
@@ -30,13 +30,13 @@ export interface AddHeldFunction {
 
 export const addHeld: AddHeldFunction = (one, other) => {
   if (one === null || other === null) return one ?? other;
-  const whole = [one.whole, one.wholeLast, other.whole, other.wholeLast].filter(
-    (position) => position !== undefined,
-  );
+  const whole = [one.whole, other.whole].filter((position) => position !== undefined);
+  const wholes = new Set([...(one.wholes ?? []), ...(other.wholes ?? [])]);
   return {
     position: Math.min(one.position, other.position),
     at: Math.min(one.at, other.at),
-    ...(whole.length === 0 ? {} : { whole: Math.min(...whole), wholeLast: Math.max(...whole) }),
+    ...(whole.length === 0 ? {} : { whole: Math.min(...whole) }),
+    ...(wholes.size === 0 ? {} : { wholes }),
   };
 };
 
