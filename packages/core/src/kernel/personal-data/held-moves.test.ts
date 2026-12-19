@@ -6,7 +6,7 @@ import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { createDisposableKey, seal } from "./crypto.ts";
 import { readDeclarationLedger } from "./declaration-ledger.ts";
-import { addHeld, createHoldingOpen, sealedBeforeIn } from "./held-moves.ts";
+import { addHeld, createHoldingOpen, type HeldMoves, sealedBeforeIn } from "./held-moves.ts";
 
 const AT = "2026-03-01T00:00:00.000Z";
 
@@ -83,6 +83,18 @@ describe("opening what a reseal moves while its move waits", () => {
     expect(addHeld(null, null)).toBeNull();
     expect(addHeld({ position: 3, at: 5 }, null)).toEqual({ position: 3, at: 5 });
     expect(addHeld({ position: 3, at: 5 }, { position: 1, at: 9 })).toEqual({ position: 1, at: 5 });
+  });
+
+  it("keeps the earliest of those left whole, and each of them", () => {
+    const left = (position: number): HeldMoves => ({
+      position,
+      at: 5,
+      whole: position,
+      wholes: new Set([position]),
+    });
+    const [one, other] = [left(3), left(2)];
+    expect(addHeld(one, other)).toEqual({ ...other, wholes: new Set([2, 3]) });
+    expect(addHeld(one, { position: 1, at: 5 })).toEqual({ ...one, position: 1 });
   });
 });
 
