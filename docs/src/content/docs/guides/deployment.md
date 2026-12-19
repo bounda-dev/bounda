@@ -149,7 +149,7 @@ makes a page stale; a read model that is backing off after failures
 all. The timeout is checked between batches, so a projection that itself waits on something that
 never answers holds the request past it: keep projections to their own database. This is
 read-your-writes in the usual sense: you see your own writes, not necessarily everyone else's from
-the same instant. Both settings are in [Configuration](/reference/configuration/#dispatcher).
+the same instant. Both settings are in [Configuration](/reference/configuration/runtime/#dispatcher).
 
 `app.catchUpReadModels({ through: result })` is the primitive underneath. Without `through`, it
 runs every projection until every read model reflects what is stored. Both leave policies,
@@ -163,7 +163,7 @@ The hosts Bounda brings take this as a setting rather than a call, `consistency`
 ## Tuning
 
 The dispatcher runs passes on a timer, every `pollInterval`, each reading up to `batchSize` events
-per subscriber. [Configuration](/reference/configuration/#dispatcher) lists every
+per subscriber. [Configuration](/reference/configuration/runtime/#dispatcher) lists every
 `runtime.dispatcher` key with its default.
 
 ```ts
@@ -234,7 +234,7 @@ processes in the jurisdiction `bounda.config.ts` declares: `location: "eu"` on e
 `jurisdiction` on `cloudflare()`. The app refuses to start on a store that declares another place
 than its storage, but it cannot see where a server or a host is: a declared location is yours to
 keep true, and the record of processing repeats it. Change it before you deploy if your databases
-run elsewhere than `create-bounda`'s `"eu"`. See [data location](/reference/configuration/#data-location).
+run elsewhere than `create-bounda`'s `"eu"`. See [data location](/personal-data/transfers/).
 
 ## Observability
 

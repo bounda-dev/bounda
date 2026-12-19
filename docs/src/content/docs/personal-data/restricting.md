@@ -101,7 +101,7 @@ commits:
   restricted person sealed, its error text and fields reading as `null`, and say `restricted: true`;
   so do `subscriberFailures.list` and `get`. A subscriber's last failure whose text is sealed under
   a restricted person is kept past
-  [`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures) until
+  [`runtime.subscriberFailures.retention`](/reference/configuration/runtime/#subscriberfailuresretention) until
   the restriction is lifted, since keeping the data is what the person asked for, and so is a
   resolved letter that names them past
   [`runtime.deadLetters.retention`](/guides/dead-letters/#keeping-resolved-letters); `bounda status`
@@ -182,7 +182,7 @@ each restriction it lifted and every restriction the person still has, and sched
 run, the processes resume and the scheduled commands are dispatched, without an operator. A letter
 that fails again for good stays `failed`, as that failure's letter, for the operator; one that
 fails in a way worth retrying, a timeout or a store that does not answer, stays as it was and the
-run is retried with the [retry settings](/reference/configuration/#retry) of policies; one refused
+run is retried with the [retry settings](/reference/configuration/runtime/#retry) of policies; one refused
 because the person is still restricted waits for the next lift. Nothing to lift appends nothing
 and resolves without events.
 

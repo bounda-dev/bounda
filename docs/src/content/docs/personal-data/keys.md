@@ -64,7 +64,7 @@ that names the variable, never its value. The keys are wrapped with AES-KW; each
 derived from it, so a wrong master key is told apart from the right one: reading a key it did not
 wrap fails with a `ConfigurationError` saying under which id that key is. `location` declares where
 the host whose environment holds the master key runs, `masterKey({ from, location: "eu" })`, and a
-storage that declares a [location](/reference/configuration/#data-location) refuses a master key
+storage that declares a [location](/personal-data/transfers/) refuses a master key
 declared anywhere else, or nowhere: whoever holds the key can open what it protects.
 
 An app whose registry marks a field `personal` needs both `keyWrapper` and `tenantKeys`: without
@@ -313,9 +313,9 @@ export default defineConfig({
 ```
 
 `location` declares where the KMS keeps the key, the region of its ARN: one outside the storage's
-location is refused without the `safeguard` its country takes, since encryption protects the data from a transfer only
-while the key stays where the data is (see [stores in another
-jurisdiction](#stores-in-another-jurisdiction)).
+location is refused without the `safeguard` its country takes, since encryption protects the data from
+a transfer only while the key stays where the data is (see [where data is
+kept](/personal-data/transfers/#in-another-jurisdiction)).
 
 `kid` is stored next to every version of the tenant's key the wrapper wraps; `unwrap` receives it
 back, with what `wrap` returned. A KMS needs the key's raw bytes, so the tenant's key exists as bytes
@@ -331,50 +331,3 @@ version of its tenant's key, and once more every five minutes while it runs.
 
 A wrapper that fails, because KMS is unreachable, fails the command that needed the tenant's key,
 which the caller or the reaction's retry sees; the person's data is not touched.
-
-## Stores in another jurisdiction
-
-Every store is kept under the legal regime of where `storage` declares the app's data is, unless
-chapter V of the GDPR allows keeping it under another: the keys in a country an adequacy decision
-covers whole and the data in the EU, say. See how [locations are
-compared](/reference/configuration/#data-location). The store declares its `location`, and the
-`safeguard` a [recipient](/personal-data/recipients/#a-transfer-by-its-country) there takes, but for a derogation:
-
-```ts
-export default defineConfig({
-  storage: postgresql({ url: process.env.DATABASE_URL!, location: "eu" }),
-  readModels: {
-    search: postgresql({
-      url: process.env.SEARCH_URL!,
-      location: "us",
-      safeguard: "standard-contractual-clauses",
-    }),
-  },
-  runtime: {
-    personalData: {
-      keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", location: "ch" }),
-      tenantKeys: sqlite({ path: "./keys/tenant-keys.db", location: "ch" }),
-      forgetLedger: { store: sqlite({ path: "./ledger/forget-ledger.db", location: "eu" }) },
-    },
-  },
-});
-```
-
-- A store kept under another regime without the safeguard it takes is refused when the app starts,
-  with a `ConfigurationError` that names it, its location and regime and the safeguards it may
-  declare. So is a safeguard where none is taken, a safeguard on `storage` itself or under a
-  `storage` that declares no location, and a `derogation`, which article 49 allows for occasional
-  transfers alone, never for a store that keeps data as long as the app runs.
-- In Canada, Japan, the Republic of Korea and the United States, `"fedramp"` and `"fedramp-high"`
-  included, the adequacy decision covers some providers alone, so the safeguard that names it says
-  you verified the provider is one: see [partial adequacy
-  decisions](/reference/configuration/#partial-adequacy-decisions).
-- The [record of processing](/personal-data/processing-record/) names each transfer next to the
-  store by the legal regime it goes to, `in ch, transferred to CH under adequacy (article 45)`, and
-  every person's
-  [export](/personal-data/exporting/) lists it in `stores`, as does the tenant's when it is
-  [handed back](/personal-data/handing-back-a-tenant/).
-- On Cloudflare the keeper takes a `jurisdiction` and a `safeguard` of its own: see [keepers in
-  another jurisdiction](/adapters/cloudflare/#keepers-in-another-jurisdiction).
-- Bounda states what you declare: the safeguard itself, the clauses signed and the transfer impact
-  assessment are yours. See [Data location](/reference/configuration/#stores-in-another-jurisdiction).

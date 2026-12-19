@@ -24,7 +24,7 @@ try {
 
 **Terminal** means a policy, process or scheduled command that fails with it becomes a dead letter
 at once, with `errorType: "terminal"`, since it would fail the same way again. Anything else is
-retried by the [retry settings](/reference/configuration/#retry) and, when they run out, becomes a
+retried by the [retry settings](/reference/configuration/runtime/#retry) and, when they run out, becomes a
 dead letter with `errorType: "retriable_exhausted"`.
 
 - **`DOMAIN_ERROR`** (`DomainError`; terminal). A command handler rejected with `reject(code)`.
@@ -108,7 +108,7 @@ dead letter with `errorType: "retriable_exhausted"`.
   an app that declares personal data, a field marked `personal()` or `person()`, a read model that
   projects `PersonalDataForgotten` or a category in `bounda.personal-data.ts`, or whose store holds
   events of types an earlier deploy marked so, without
-  [`runtime.personalData.forgetLedger`](/reference/configuration/#personal-data), over any storage
+  [`runtime.personalData.forgetLedger`](/reference/configuration/personal-data/), over any storage
   but `memory()`, or with `formerForgetLedgers` alone; by a configuration that still sets
   `forgetLedger.strict`, which is gone: the ledger is always strict; and by a forget ledger, in
   force or among `formerForgetLedgers`, that still declares `visibilityDelayMs`, which is gone too:

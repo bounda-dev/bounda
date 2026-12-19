@@ -207,7 +207,7 @@ categories concerned and their basis, its country and, in `laws.gdpr`, its `kind
 `transfer` sending it data is, `null` inside the European Economic Area: its safeguard, or
 `adequacy` for a country an adequacy decision covers whole, the article it rests on, the legal
 regime the data goes to and, when the safeguard names a [partial adequacy
-decision](/reference/configuration/#partial-adequacy-decisions), that decision as
+decision](/personal-data/transfers/#partial-adequacy-decisions), that decision as
 `partialAdequacy`, as article 15(1)(c) asks.
 
 `stores` are the stores the app keeps out of the jurisdiction `storage` declares and of the
@@ -216,9 +216,9 @@ European Economic Area, as article 15(2) asks: a read model that holds personal 
 `location` and, in `laws.gdpr`, the `transfer` keeping it there is: the `safeguard` that allows it,
 or `adequacy` for a country an adequacy decision covers whole, the `article` it rests on, the
 `regime`, the legal regime the store is under as
-[`regimeOf`](/reference/configuration/#data-location) names its location: a store in `"fedramp"` is
+[`regimeOf`](/personal-data/transfers/) names its location: a store in `"fedramp"` is
 under `"US"`, and `partialAdequacy`, the partial adequacy decision it rests on or `null`. It is
-empty while every store is kept where `storage` is. See [stores in another jurisdiction](/personal-data/keys/#stores-in-another-jurisdiction).
+empty while every store is kept where `storage` is. See [stores in another jurisdiction](/personal-data/transfers/#in-another-jurisdiction).
 
 `redactions` are the [redactions](/personal-data/correcting/) of their data, in the order they
 were made, each with the id of its `PersonalDataRedacted`, when, and the events and fields it

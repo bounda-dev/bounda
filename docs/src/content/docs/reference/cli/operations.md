@@ -77,14 +77,14 @@ So a check that runs `bounda status` alerts on a store that is down, and still h
 | `retention` | One line for the app's [retention](/personal-data/retention/#inactivity), under `default`, which forgets persons as a whole, and one for each category, which [forgets its keys](/personal-data/retention/#each-category-for-its-own-time): how many are past it now and when the next comes due. Then the keys a forgetting kept that no erasure exemption keeps any more. `not configured` when it is off |
 | `personal data changes` | Only while the code declares that it keeps personal data for less than the database [accepted](/personal-data/changing-the-declaration/): what waits, as [`bounda personal-data changes`](/reference/cli/declaration/#bounda-personal-data-changes) prints it |
 | `dead letter retention` | When the next [resolved letter](/guides/dead-letters/#keeping-resolved-letters) is purged; how many past it are kept while a person whose data they hold is restricted; and the failed letters of a handler the app no longer runs, which wait for you to discard them |
-| `subscriber failure retention` | The same for [subscribers' failures](/reference/configuration/#subscriber-failures): the next purge, and how many past it are kept for a restricted person |
+| `subscriber failure retention` | The same for [subscribers' failures](/reference/configuration/runtime/#subscriberfailuresretention): the next purge, and how many past it are kept for a restricted person |
 | `recipients` | Every port that sends personal data and its [recipient](/personal-data/recipients/), as [`bounda recipients`](/reference/cli/declaration/#bounda-recipients) prints them |
 
 ### A subscriber's last failure
 
 Its state, its class and code, the event, how many deliveries in a row failed and since when. The line
 of a subscriber the app no longer runs says `no longer run`: the store keeps its failure until the
-[failure retention](/reference/configuration/#subscriber-failures) removes it.
+[failure retention](/reference/configuration/runtime/#subscriberfailuresretention) removes it.
 
 | State | Means |
 | --- | --- |

@@ -111,7 +111,7 @@ rows its projection read, named in `readPersons`, or in the clear when that is n
 `.get(subscriber)`, or `bounda status --error-text`, open it, and each call is recorded in the
 [access log](/personal-data/access-log/); once the person is forgotten it reads `null`.
 A failure the subscriber got past, or of a subscriber the app no longer runs, is removed with its
-text once [`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures),
+text once [`runtime.subscriberFailures.retention`](/reference/configuration/runtime/#subscriberfailuresretention),
 30 days by default, has passed since it was resolved or last failed, by the scheduled-command
 worker, or on a host without one when `nextDueAt()` wakes it; one whose text is sealed under a
 [restricted](/personal-data/restricting/) person stays while the restriction
@@ -129,7 +129,7 @@ Check what your framework logs by itself when a request fails: many log every me
 production too. `@bounda-dev/react-router` brings a `handleError` that logs by the same rule
 ([logging errors](/guides/react-router/#logging-errors)).
 
-[`runtime.telemetry.errorText: "include"`](/reference/configuration/#telemetry) adds the message
+[`runtime.telemetry.errorText: "include"`](/reference/configuration/runtime/#telemetryerrortext) adds the message
 and the stack everywhere: `errorMessage` and `errorStack` in log lines, `exception.message` and
 `exception.stacktrace` on spans, the message as a failed span's status and `errorMessage` in the
 lag. It is for development: `createTestApp` and the [dev server](/guides/react-router/) of

@@ -44,10 +44,10 @@ being complete. The record lists:
   event store, the aggregate's [snapshots](/concepts/long-streams/#snapshots) when it takes them,
   scheduled commands and dead letters for a command, the read model's table, each in the database
   its adapter names, and the jurisdiction that database keeps it in, as its
-  [`location`](/reference/configuration/#data-location) declares it, or
+  [`location`](/personal-data/transfers/) declares it, or
   [a Durable Object jurisdiction](/adapters/cloudflare/#data-location), with the transfer when it
   is kept out of `storage`'s: the legal regime it goes to, its safeguard and the article it rests
-  on, and on a [partial adequacy decision](/reference/configuration/#partial-adequacy-decisions),
+  on, and on a [partial adequacy decision](/personal-data/transfers/#partial-adequacy-decisions),
   the decision, whom it covers and what to verify of the provider;
 - each [recipient](/personal-data/recipients/) an implementation declares, the one the configuration chooses for each
   port first and the others apart, since data may have gone through them while they were chosen: its
@@ -60,7 +60,7 @@ being complete. The record lists:
   them and then for as long as
   [`runtime.deadLetters.retention`](/guides/dead-letters/#keeping-resolved-letters) keeps resolved
   ones, longer while a person whose data they hold is restricted, the last failure of each subscriber until its next one replaces it or
-  [`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures) has passed
+  [`runtime.subscriberFailures.retention`](/reference/configuration/runtime/#subscriberfailuresretention) has passed
   since the subscriber got past it or the app stopped running it, each with the error
   text encrypted under everyone whose data the work read and [held back](/personal-data/exporting/#someone-elses-data) from
   an export when that is more than one person, which each record's `withheld` names as the export
@@ -103,7 +103,7 @@ so a CI step fails on it:
   text of errors, personal data included, in logs no forgetting reaches;
 - a store of personal data, the storage, a read model in `readModels`, the tenant key store or the
   forget ledger, or the key wrapper, that declares no
-  [location](/reference/configuration/#data-location), so the record cannot say whether keeping it
+  [location](/personal-data/transfers/), so the record cannot say whether keeping it
   there is a transfer out of the European Economic Area.
 
 A name says personal data when one of its words, or two of them joined, is one the GDPR's

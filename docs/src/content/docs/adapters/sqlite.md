@@ -24,8 +24,8 @@ sqlite({ url: "libsql://my-app-me.turso.io", authToken: process.env.TURSO_AUTH_T
 | `memory: true` | | An in-memory database that lives as long as the app |
 | `url`, `authToken` | | A libSQL URL (`libsql://`, `https://` or `file:`) and its token |
 | `tablePrefix` | `bounda_` | Put in front of every table Bounda creates |
-| `location` | | Where the database keeps its data, a country in lower case such as `"de"` or an area such as `"eu"`: where the host runs for a file or memory, where the server is for a URL. See [data location](/reference/configuration/#data-location) |
-| `safeguard` | | What allows keeping the data in `location`, under another legal regime than `storage`'s, such as `"standard-contractual-clauses"`, or `"data-privacy-framework"` in the United States once you verified the provider is on its list, for a read model or store kept apart. None in the European Economic Area or in a country an adequacy decision covers whole. See [stores in another jurisdiction](/reference/configuration/#stores-in-another-jurisdiction) |
+| `location` | | Where the database keeps its data, a country in lower case such as `"de"` or an area such as `"eu"`: where the host runs for a file or memory, where the server is for a URL. See [data location](/personal-data/transfers/) |
+| `safeguard` | | What allows keeping the data in `location`, under another legal regime than `storage`'s, such as `"standard-contractual-clauses"`, or `"data-privacy-framework"` in the United States once you verified the provider is on its list, for a read model or store kept apart. None in the European Economic Area or in a country an adequacy decision covers whole. See [stores in another jurisdiction](/personal-data/transfers/#in-another-jurisdiction) |
 
 ## How it stores things
 

@@ -119,6 +119,7 @@ export const SECTIONS: readonly DocsSection[] = [
         pages: [
           { slug: "personal-data/access-log" },
           { slug: "personal-data/recipients" },
+          { slug: "personal-data/transfers" },
           { slug: "personal-data/processing-record" },
           { slug: "reference/gdpr", label: "The GDPR, article by article" },
         ],
@@ -232,9 +233,16 @@ export const SECTIONS: readonly DocsSection[] = [
         ],
       },
       {
+        label: "Configuration",
+        pages: [
+          { slug: "reference/configuration", label: "Every key" },
+          { slug: "reference/configuration/runtime" },
+          { slug: "reference/configuration/personal-data" },
+        ],
+      },
+      {
         label: "Look it up",
         pages: [
-          { slug: "reference/configuration" },
           { slug: "reference/conventions", label: "Conventions" },
           { slug: "reference/errors" },
           { slug: "reference/limitations" },

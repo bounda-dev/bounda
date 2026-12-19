@@ -35,7 +35,7 @@ const flat = (source: string): string => source.replace(/\n\s*\*\s*/g, " ").repl
 // Where the list is written in prose: the reference and the JSDoc of `ADEQUATE_COUNTRIES`.
 const configuration = flat(
   readFileSync(
-    new URL("../../../docs/src/content/docs/reference/configuration.md", import.meta.url),
+    new URL("../../../docs/src/content/docs/personal-data/transfers.md", import.meta.url),
     "utf8",
   ),
 );

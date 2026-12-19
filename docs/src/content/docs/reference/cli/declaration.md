@@ -68,7 +68,7 @@ Takes the [project flags](/reference/cli/shared/#project-flags). It opens no dat
 | --- | --- |
 | `0` | The record is complete |
 | `1` | The record has [findings](#findings-of-the-inventory), printed with it. Or the command line is wrong |
-| `2` | The project could not be loaded; `--law` names a law the app is not under; or the app would refuse to start on its configuration, as on a read model kept in another [location](/reference/configuration/#data-location) than `storage` without the [safeguard](/reference/configuration/#stores-in-another-jurisdiction) it takes |
+| `2` | The project could not be loaded; `--law` names a law the app is not under; or the app would refuse to start on its configuration, as on a read model kept in another [location](/personal-data/transfers/) than `storage` without the [safeguard](/personal-data/transfers/#in-another-jurisdiction) it takes |
 
 **On Cloudflare** it runs as anywhere: it reads the modules that import the Workers runtime without
 running them.

@@ -109,7 +109,7 @@ until it was resolved longer ago than
 [`runtime.deadLetters.retention`](/guides/dead-letters/#keeping-resolved-letters), 30 days by
 default. A subscriber's last failure, kept in the clear when its
 event names nobody, goes once the subscriber got past it, or the app stopped running it, longer ago
-than [`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures), 30
+than [`runtime.subscriberFailures.retention`](/reference/configuration/runtime/#subscriberfailuresretention), 30
 days by default.
 
 Nor does it reach the `actor` in the metadata of events, who acted on them (see

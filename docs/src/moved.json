@@ -58,7 +58,7 @@
     "tenants": "/personal-data/keys/#tenants",
     "encrypted-database-files": "/personal-data/keys/#encrypted-database-files",
     "a-kms-or-a-vault": "/personal-data/keys/#a-kms-or-a-vault",
-    "stores-in-another-jurisdiction": "/personal-data/keys/#stores-in-another-jurisdiction",
+    "stores-in-another-jurisdiction": "/personal-data/transfers/#in-another-jurisdiction",
     "rotating-the-master-key": "/personal-data/rotating-keys/#rotating-the-master-key",
     "rotating-the-tenants-key": "/personal-data/rotating-keys/#rotating-the-tenants-key",
     "moving-a-tenants-key-to-another-store": "/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store",
@@ -146,5 +146,27 @@
     "bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply": "/reference/cli/forget-ledger/#bounda-forget-ledger-stranded",
     "bounda-samples-capture": "/reference/cli/database/#bounda-samples-capture",
     "programmatic-use": "/reference/cli/in-code/"
+  },
+  "/reference/configuration/": {
+    "top-level": "/reference/configuration/#every-key",
+    "data-location": "/personal-data/transfers/",
+    "stores-in-another-jurisdiction": "/personal-data/transfers/#in-another-jurisdiction",
+    "partial-adequacy-decisions": "/personal-data/transfers/#partial-adequacy-decisions",
+    "what-a-decision-for-a-whole-country-leaves-out": "/personal-data/transfers/#what-a-decision-for-a-whole-country-leaves-out",
+    "runtime": "/reference/configuration/runtime/",
+    "commands": "/reference/configuration/runtime/#commands",
+    "policies": "/reference/configuration/runtime/#policies",
+    "processes": "/reference/configuration/runtime/#processes",
+    "dispatcher": "/reference/configuration/runtime/#dispatcher",
+    "personal-data": "/reference/configuration/personal-data/",
+    "dead-letters": "/reference/configuration/runtime/#deadlettersretention",
+    "subscriber-failures": "/reference/configuration/runtime/#subscriberfailuresretention",
+    "telemetry": "/reference/configuration/runtime/#telemetryerrortext",
+    "per-aggregate": "/reference/configuration/runtime/#per-aggregate",
+    "retry": "/reference/configuration/runtime/#retry",
+    "outside-boundaconfigts": "/reference/configuration/#outside-the-file"
+  },
+  "/personal-data/keys/": {
+    "stores-in-another-jurisdiction": "/personal-data/transfers/#in-another-jurisdiction"
   }
 }

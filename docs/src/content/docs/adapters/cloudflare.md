@@ -409,7 +409,7 @@ configuration names none, refuses to start with a `ConfigurationError`.
 - A read model that `readModels` puts on `cloudflare()` lives in the tenant's object, so its
   `cloudflare()` names the same jurisdiction as `storage`, or none when `storage` names none. The
   app refuses to start on one that names another, and so does `bounda personal-data inventory`.
-- The jurisdiction is the app's [location](/reference/configuration/#data-location), compared with
+- The jurisdiction is the app's [location](/personal-data/transfers/), compared with
   every other by the legal regime it is under: `"eu"` the European Economic Area, `"us"`,
   `"fedramp"` and `"fedramp-high"` the United States. A read model on another adapter, such as a
   PostgreSQL server or a Turso database, declares the same with `location: "eu"`, or another under
@@ -441,12 +441,12 @@ configuration names none, refuses to start with a `ConfigurationError`.
 
 `durableObjectTenantKeys` and `durableObjectForgetLedger` take a **`jurisdiction`** of their own,
 with the **`safeguard`** it takes, as for any [store in another
-jurisdiction](/reference/configuration/#stores-in-another-jurisdiction): none in `"eu"`, and in
+jurisdiction](/personal-data/transfers/#in-another-jurisdiction): none in `"eu"`, and in
 `"us"`, `"fedramp"` and `"fedramp-high"`, `"data-privacy-framework"` or one of articles 46 and 47.
 Here the objects are in the EU and the tenants' keys in the US, under the EU-US Data Privacy
 Framework's adequacy decision, which covers organisations on its list alone: the safeguard that
 names it says you verified Cloudflare is one (see [partial adequacy
-decisions](/reference/configuration/#partial-adequacy-decisions)):
+decisions](/personal-data/transfers/#partial-adequacy-decisions)):
 
 ```ts
 const storage = cloudflare({ jurisdiction: "eu" });

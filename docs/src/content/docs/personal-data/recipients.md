@@ -160,9 +160,9 @@ export const recipient = {
 
 Writing it says you verified that Mailchimp is on the list, with a certification that covers the
 data sent: Bounda cannot. What each of the four decisions leaves out, article by article, is in
-[partial adequacy decisions](/reference/configuration/#partial-adequacy-decisions), and what those
+[partial adequacy decisions](/personal-data/transfers/#partial-adequacy-decisions), and what those
 for the Faroe Islands, Brazil and Israel do, in [what a decision for a whole country leaves
-out](/reference/configuration/#what-a-decision-for-a-whole-country-leaves-out).
+out](/personal-data/transfers/#what-a-decision-for-a-whole-country-leaves-out).
 
 The types refuse any other combination, and so do the app when it starts and the record of
 processing, saying what to write. The [record of
@@ -201,7 +201,7 @@ event touches went through, with those categories, `retained` and `presumed`. Th
 outbox. A subscriber of its own, `recipients`, hands each one to the port's handler, with the
 implementation the data went through, once at least and in the order of the
 person's events, with the timeout, retries and back-off of the policies of the port's aggregate,
-[`policies.timeout` and `policies.retry`](/reference/configuration/#policies); a handler that keeps failing is filed as a
+[`policies.timeout` and `policies.retry`](/reference/configuration/runtime/#policies); a handler that keeps failing is filed as a
 [dead letter](/guides/dead-letters/) of kind `recipient`, its handler the port and the
 implementation, `customer.mailer.mailchimp`, which
 `app.deadLetters.retry` tells again and `discard` closes once the recipient was told by hand. A

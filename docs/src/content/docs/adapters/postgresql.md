@@ -22,8 +22,8 @@ postgresql({ host: "localhost", port: 5432, database: "shop", user: "shop", pass
 | `schema` | `public` | The schema that holds every Bounda table; created if missing |
 | `tablePrefix` | `bounda_` | Put in front of every table Bounda creates |
 | `maxConnections` | `10` | Size of the connection pool |
-| `location` | | Where the server keeps its data, a country in lower case such as `"de"` or an area such as `"eu"`. See [data location](/reference/configuration/#data-location) |
-| `safeguard` | | What allows keeping the data in `location`, under another legal regime than `storage`'s, such as `"standard-contractual-clauses"`, or `"data-privacy-framework"` in the United States once you verified the provider is on its list, for a read model or store kept apart. None in the European Economic Area or in a country an adequacy decision covers whole. See [stores in another jurisdiction](/reference/configuration/#stores-in-another-jurisdiction) |
+| `location` | | Where the server keeps its data, a country in lower case such as `"de"` or an area such as `"eu"`. See [data location](/personal-data/transfers/) |
+| `safeguard` | | What allows keeping the data in `location`, under another legal regime than `storage`'s, such as `"standard-contractual-clauses"`, or `"data-privacy-framework"` in the United States once you verified the provider is on its list, for a read model or store kept apart. None in the European Economic Area or in a country an adequacy decision covers whole. See [stores in another jurisdiction](/personal-data/transfers/#in-another-jurisdiction) |
 
 ## How it stores things
 
