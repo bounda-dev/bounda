@@ -34,9 +34,8 @@ store](/personal-data/keys/#the-tenant-key-store), apart from its database. `boo
 or `BOUNDA_TENANT` names it, `default` without either. To serve several tenants from one
 deployment, each with its own database, export the configuration as a function of the tenant and
 boot an app for each: one process per tenant, or several apps in one, each with its own
-`boot({ tenant })`. The React Router host does the latter when its middleware takes a `tenant`
-([React Router](/guides/react-router/#tenants)); on Cloudflare every tenant is its own Durable
-Object. Give every database its own tenant name: a second database that claims a tenant whose key
+`boot({ tenant })`, which the [React Router](/guides/react-router/#tenants) integration does for you.
+On Cloudflare every tenant is its own Durable Object. Give every database its own tenant name: a second database that claims a tenant whose key
 belongs to another is refused at the start. Run `bounda migrate --tenant <name>` once per tenant's
 database. When a tenant's service ends, [freeze it](/personal-data/freezing-a-tenant/) with
 `bounda freeze-tenant`, which holds every instance's writes at once, [hand its data
@@ -54,7 +53,7 @@ everything — the right answer until it is not.
 | `web` | watches for a [restore](/personal-data/restores/) of the database, nothing else |
 | `worker` | runs the dispatcher and the scheduled command worker |
 
-Serving HTTP is your app's business, not Bounda's: the role only decides whether this process also
+[Serving HTTP](/guides/serving-requests/) is your server's business, not Bounda's: the role only decides whether this process also
 does the background work. `web` and `worker` differ in that alone, and the names are there to make
 a deployment readable.
 
@@ -156,10 +155,10 @@ the same instant. Both settings are in [Configuration](/reference/configuration/
 runs every projection until every read model reflects what is stored. Both leave policies,
 processes and scheduled commands to the background.
 
-In a React Router app this is a setting rather than a call — `createBounda({ consistency })`,
-`"read-your-writes"` by default. See [Bounda with React Router](/guides/react-router/). On
-Cloudflare it is the same setting on `connect` and `createWorker`
-([the Cloudflare adapter](/adapters/cloudflare/#how-it-runs)).
+The hosts Bounda brings take this as a setting rather than a call, `consistency`, which is
+`"read-your-writes"` by default: `connect` and `createWorker` on
+[Cloudflare](/adapters/cloudflare/#how-it-runs), and the
+[React Router](/guides/react-router/#reading-what-you-just-wrote) integration.
 
 ## Tuning
 
