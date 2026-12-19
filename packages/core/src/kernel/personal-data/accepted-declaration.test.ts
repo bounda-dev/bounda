@@ -814,6 +814,43 @@ describe("a field moved to another category", () => {
   const fieldOf = async ({ storage }: { readonly storage: Storage }) =>
     (await storage.acceptedDeclaration.get())?.fields?.[FIELD];
 
+  it("is listed with the others that wait by the category each moved to, as declared, then by the one it left", async () => {
+    const law = { basis: "legal-obligation", retention: "6y", ...said };
+    const over = (placed: Readonly<Record<string, string>>): PersonalCategories =>
+      buildPersonalCategories({
+        module: {
+          laws: ["gdpr"],
+          automatedDecisions: {},
+          categories: {
+            orders: { basis: "contract", retention: "1y", ...said },
+            letters: { basis: "contract", retention: "1y", ...said },
+            books: law,
+            audits: law,
+          },
+        } as unknown as PersonalDataModule,
+        retention: null,
+        fields: new Map(
+          Object.entries(placed).map(([name, category]) => [
+            `event:customer.ordered:${name}`,
+            { name: `customer.ordered.${name}`, category },
+          ]),
+        ),
+      });
+    const { storage, ledger } = await opened(["audits", "books"]);
+    await at(over({ one: "audits", two: "books", three: "audits" }), { storage, ledger }).settle();
+    const now = at(
+      over({ one: "letters", two: "orders", three: "orders" }),
+      { storage, ledger },
+      days(1),
+    );
+    await now.settle();
+    expect((await now.changes()).map(({ category, moved }) => [category, moved?.from])).toEqual([
+      ["orders", "audits"],
+      ["orders", "books"],
+      ["letters", "audits"],
+    ]);
+  });
+
   it("remembers every place it was in, which a copy restored takes from the ledger", async () => {
     const { storage, ledger } = await opened(["orders", "audits"]);
     await at(marking("orders", "2y"), { storage, ledger }).settle();
@@ -876,6 +913,7 @@ describe("a field moved to another category", () => {
     // Before anything is known of it.
     expect(where(field([2, "b", "a"], [3, "c"]), "a", 1, 2)).toBe("b");
     expect(where(field([2, "a"], [3, "c"]), "a", 1, 2)).toBe("a");
+    expect(where({ categories: ["a"], acceptedAt: days(2).now }, "a", 1, 3)).toBe("a");
   });
 
   it("waits for nothing in a restored copy that holds it only where it is, and tells no move as accepted", async () => {
@@ -923,6 +961,15 @@ describe("a field moved to another category", () => {
     expect(left(["orders"], ["audits"], ["orders"])).toBe(true);
     expect(left(["orders"], ["audits"], ["audits", "orders"])).toBe(true);
     expect(left(["audits"])).toBe(false);
+    expect(
+      leftWaiting({
+        declaration,
+        categories: marking("orders"),
+        field: { categories: ["orders"], acceptedAt: START },
+        from: "orders",
+        asked: START,
+      }),
+    ).toBe(false);
   });
 
   it("was first where the copy says, past a ledger that held only where it is, as earlier code left it", async () => {
