@@ -60,11 +60,25 @@ describe("an app's start", () => {
       registry: registryOf(["gdpr"]),
       config: { storage: memory() },
     });
-    expect((await app.exportPersonalData("ana")).laws.gdpr.rights).toContainEqual({
+    const exported = await app.exportPersonalData("ana");
+    expect(exported.laws.gdpr.rights).toContainEqual({
       right: "access",
       article: "15",
       categories: null,
     });
+    // In the order the guide shows them, as its JSON prints them.
+    expect(Object.keys(exported).slice(0, 10)).toEqual([
+      "version",
+      "personId",
+      "exportedAt",
+      "position",
+      "laws",
+      "categories",
+      "automatedDecisions",
+      "restrictions",
+      "recipients",
+      "stores",
+    ]);
     await app.stop();
   });
 });

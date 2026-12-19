@@ -536,7 +536,9 @@ type CategoryRules<Module> = [BreakingIn<Module, "unserved">] extends [never]
 type LawRules<Module> = Module extends { readonly laws: infer Laws }
   ? Laws extends PersonalDataLaws
     ? true
-    : "bounda.personal-data.ts exports laws that name none, one twice or one Bounda does not admit: it admits gdpr; type them with satisfies PersonalData.Laws"
+    : number extends (Laws extends readonly unknown[] ? Laws["length"] : never)
+      ? 'bounda.personal-data.ts exports laws that TypeScript widened, as it does to string[], so their type no longer says which they are: write ["gdpr"] satisfies PersonalData.Laws, or ["gdpr"] as const'
+      : "bounda.personal-data.ts exports laws that name none, one twice or one Bounda does not admit: it admits gdpr; type them with satisfies PersonalData.Laws"
   : 'bounda.personal-data.ts must export laws, the privacy laws the app is under, ["gdpr"]: gdpr is the only one Bounda admits';
 
 /**

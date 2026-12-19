@@ -1226,8 +1226,8 @@ data with the transfer [kept with the disclosure](#what-a-disclosure-keeps), onc
 transfer, where version 1 derived it as the export was written. Version 3 says of each category
 whether it is [`retired`](#retiring-a-category). Version 4 names the `implementation` of the port
 each recipient receives the data through, and keeps apart, in `laws`, what each [law the app is
-under](#the-laws-the-app-is-under) says: of the export as a whole beside `version`, and of a
-category, a decision, a recipient or a store in its own.
+under](#the-laws-the-app-is-under) says: of the export as a whole right after its `position`, and
+of a category, a decision, a recipient or a store in its own.
 
 The export says everything article 15(1) of the GDPR asks besides the data, from what the app
 declares, so nothing has to be written by hand next to it:

@@ -446,9 +446,15 @@ describe("what does not compile", () => {
     expectTypeOf<DeclaresPersonalData<Under<["ccpa"]>>>().toEqualTypeOf<typeof refused>();
     expectTypeOf<DeclaresPersonalData<Under<[]>>>().toEqualTypeOf<typeof refused>();
     expectTypeOf<DeclaresPersonalData<Under<["gdpr", "gdpr"]>>>().toEqualTypeOf<typeof refused>();
-    // What `export const laws = ["gdpr"]` says without `satisfies`.
-    expectTypeOf<DeclaresPersonalData<Under<string[]>>>().toEqualTypeOf<typeof refused>();
-    expectTypeOf<DeclaresPersonalData<Under<PrivacyLaw[]>>>().toEqualTypeOf<typeof refused>();
+    expectTypeOf<DeclaresPersonalData<Under<"gdpr">>>().toEqualTypeOf<typeof refused>();
+    const bareList = ["gdpr"];
+    const constant = ["gdpr"] as const;
+    const widened =
+      'bounda.personal-data.ts exports laws that TypeScript widened, as it does to string[], so their type no longer says which they are: write ["gdpr"] satisfies PersonalData.Laws, or ["gdpr"] as const' as const;
+    expectTypeOf<DeclaresPersonalData<Under<typeof bareList>>>().toEqualTypeOf<typeof widened>();
+    expectTypeOf<DeclaresPersonalData<Under<PrivacyLaw[]>>>().toEqualTypeOf<typeof widened>();
+    expectTypeOf<DeclaresPersonalData<Under<typeof constant>>>().toEqualTypeOf<true>();
+    void [bareList, constant];
     const missing =
       'bounda.personal-data.ts must export laws, the privacy laws the app is under, ["gdpr"]: gdpr is the only one Bounda admits' as const;
     expectTypeOf<DeclaresPersonalData<Omit<Under<["gdpr"]>, "laws">>>().toEqualTypeOf<

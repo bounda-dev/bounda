@@ -83,11 +83,11 @@ export const personalDataInformation: PersonalDataInformationFunction = ({
     decision.categories.some((category) => held.has(category)),
   );
   return {
-    categories: exported,
-    automatedDecisions: decisions.map((decision) => decisionUnderLaws(laws, decision)),
     laws: underLaws(laws, ({ rights, withheld }) => ({
       rights: rights({ categories, decisions }),
       withheld,
     })),
+    categories: exported,
+    automatedDecisions: decisions.map((decision) => decisionUnderLaws(laws, decision)),
   };
 };
