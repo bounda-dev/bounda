@@ -207,7 +207,7 @@ export type Defect =
   | "PD24"
   // A copy from before two retentions ended, and a forgetting as a whole, leaves that one short of
   // the whole: what the person is given next goes by the retention of what they had.
-  | "whole forgetting undone";
+  | "PD29";
 
 export interface State {
   readonly declared: Declaration;

@@ -487,7 +487,7 @@ const DEFECTS: readonly PinnedDefect[] = [
     ],
   },
   {
-    defect: "whole forgetting undone",
+    defect: "PD29",
     name: "a command scheduled after a copy is restored waits for a person forgotten as a whole",
     adapters: ["sqlite"],
     declaration: { ...FIRST, records: { exempt: false, retention: "30d" } },

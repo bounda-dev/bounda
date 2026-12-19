@@ -348,7 +348,7 @@ const reconcile = (draft: Draft): void => {
         const asked = { person, only, reason, named: keys };
         if (reason !== "retention") {
           if (covers(draft, asked).length > 0) {
-            if (only === null && left.has(person)) draft.defects.add("whole forgetting undone");
+            if (only === null && left.has(person)) draft.defects.add("PD29");
             forget(draft, asked);
             again.add(person);
           }
