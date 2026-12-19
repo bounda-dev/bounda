@@ -234,6 +234,12 @@ export const createWorld = async (
         await app.rebuildReadModel(step.readModel);
         return none;
       case "deploy":
+        if (step.over !== undefined) {
+          const address = step.over;
+          await restart(() => {
+            declared = { ...declared, address };
+          });
+        }
         await restart(() => {
           declared = { ...declared, ...step.change };
         });
