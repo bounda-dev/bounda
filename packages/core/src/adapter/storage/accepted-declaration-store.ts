@@ -45,6 +45,11 @@ export interface AcceptedFieldPlace {
    */
   readonly walked?: number;
   /**
+   * The first and the last position, up to `walked`, between which that walk left events as they
+   * were: no value written between them is told as brought here.
+   */
+  readonly skipped?: readonly [first: number, last: number];
+  /**
    * The positions past `walked` of the events whose values a walk brought here already, while it
    * is halfway through a batch.
    */

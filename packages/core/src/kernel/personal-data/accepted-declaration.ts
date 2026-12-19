@@ -133,8 +133,11 @@ export interface CategoryAtArgs {
 }
 
 // Whether the walk of a place brought there a value written at `position` before it.
-const walkedPast = ({ walked = 0, ahead = [] }: AcceptedFieldPlace, position: number): boolean =>
-  position <= walked || ahead.includes(position);
+const walkedPast = (
+  { walked = 0, skipped: [first, last] = [1, 0], ahead = [] }: AcceptedFieldPlace,
+  position: number,
+): boolean =>
+  (position <= walked && (position < first || position > last)) || ahead.includes(position);
 
 export interface CategoryAtFunction {
   (args: CategoryAtArgs): string | undefined;
@@ -478,10 +481,27 @@ export const waitingMovesOf: WaitingMovesOfFunction = (declaration, categories) 
 export interface WalkedFieldsArgs {
   readonly declaration: AcceptedDeclaration | null;
   readonly categories: PersonalCategories;
-  // The position the walk went through, and whether it reached the end, the stores included.
+  // The position the walk went on from and the one it went through, with whether it reached the end,
+  // the stores included.
+  readonly from: number;
   readonly through: number;
   readonly ended: boolean;
+  // The first event it has yet to come back to, as it left it in an older shape, and the last it
+  // left so since `from`, `0` for none.
+  readonly skipping: { readonly first: number; readonly last: number };
 }
+
+// Between which positions the walk left events of the field's: those known before stay so until
+// it goes through them again, and what it brought before it left any stays told.
+const skippedBy = (
+  { walked = 0, skipped }: AcceptedField,
+  { from, through, skipping }: Pick<WalkedFieldsArgs, "from" | "through" | "skipping">,
+): readonly [number, number] | undefined => {
+  const told = skipped === undefined ? walked : skipped[0] - 1;
+  const first = Math.max(told, skipping.first === 0 ? through : skipping.first - 1) + 1;
+  const last = Math.max(skipping.last, skipped?.[1] ?? from);
+  return first <= last ? [first, last] : undefined;
+};
 
 export interface WalkedFieldsFunction {
   (args: WalkedFieldsArgs): AcceptedDeclaration | null;
@@ -490,22 +510,34 @@ export interface WalkedFieldsFunction {
 // The declaration once the walk brought the values of the fields that moved as far as `through`,
 // `null` when that changes nothing of it: at the end, none is left where its field was, but for
 // what waits there for some other field's move.
-export const walkedFields: WalkedFieldsFunction = ({ declaration, categories, through, ended }) => {
+export const walkedFields: WalkedFieldsFunction = ({
+  declaration,
+  categories,
+  from,
+  through,
+  skipping,
+  ended,
+}) => {
   const walked: Record<string, AcceptedField> = {};
   const waiting = waitingMovesOf(declaration, categories);
   for (const [id, { category }] of categories.fields) {
     const field = acceptedFieldOf(declaration, id);
     if (field?.behind === undefined || markedIn(field) !== category) continue;
-    const { behind, ahead, ...place } = field;
+    const { behind, ahead, skipped, ...place } = field;
     const left = Object.entries(behind).filter(
       ([name]) => !ended || waiting.has(JSON.stringify([name, category])),
     );
     const far = Math.max(field.walked ?? 0, through);
-    const stands = left.length === Object.keys(behind).length && far === (field.walked ?? 0);
+    const over = skippedBy(field, { from, through, skipping });
+    const stands =
+      left.length === Object.keys(behind).length &&
+      far === (field.walked ?? 0) &&
+      JSON.stringify(over) === JSON.stringify(skipped);
     if (stands && ahead === undefined) continue;
     walked[id] = {
       ...place,
       ...(far === 0 ? {} : { walked: far }),
+      ...(over === undefined ? {} : { skipped: over }),
       ...(left.length === 0 ? {} : { behind: Object.fromEntries(left) }),
     };
   }

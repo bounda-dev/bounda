@@ -763,6 +763,37 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
     expect(held).toEqual(kept);
   });
 
+  it("keeps what a walk moved past an event it left whole, and forgets what it left there", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const upcast = (payload: Held) => ({ ...payload });
+    const shape = (email: Category): Shape => ({ fields: { email, address: "contact" }, upcast });
+    const first = await deploy(adapter, { fields: { email: "contact", address: "invoices" } });
+    await first.order();
+    await first.app.stop();
+    const second = await deploy(adapter, shape("contact"));
+    await second.order("c-2");
+    await second.pass();
+    const before = copy();
+    await second.app.stop();
+    const third = await deploy(adapter, shape("books"));
+    await third.pass();
+    expect(await third.held("c-1")).toEqual({ email: "contact", address: "invoices" });
+    await third.app.stop();
+    const back = await deploy(adapter, shape("contact"));
+    for (const customer of ["c-1", "c-2"]) await back.app.forget(customer);
+    await back.pass();
+    const live = [await back.held("c-1"), await back.held("c-2")];
+    expect(live).toEqual([
+      { email: null, address: "invoices" },
+      { email: "books", address: null },
+    ]);
+    await back.app.stop();
+    const restored = await deploy(before, shape("contact"));
+    await restored.pass();
+    expect([await restored.held("c-1"), await restored.held("c-2")]).toEqual(live);
+  });
+
   it("keeps what a walk moved though the ledger holds its place from before", async () => {
     const ledger = memory();
     const held = await movedAndBack(ledger, async (deploy, adapter) => {

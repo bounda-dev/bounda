@@ -503,7 +503,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const hold = async (whole: boolean): Promise<void> => {
           const { position } = event;
           const at = await heldAt(transaction);
-          held = addHeld(held, { position, at, ...(whole ? { whole: position } : {}) });
+          held = addHeld(held, {
+            position,
+            at,
+            ...(whole ? { whole: position, wholeLast: position } : {}),
+          });
         };
         // Rewritten in its current shape, an event is sealed anew whole.
         if (plan.schemaVersion !== undefined && (await holdsMoveIn(event, holding, transaction))) {

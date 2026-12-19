@@ -651,11 +651,15 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     (await stored.get(rows.waiting)) !== 0 &&
     latestOf(declaration) > (await stored.get(rows.waitingAt));
 
-  // Tells the declaration how far the values of the fields that moved were brought, short of the
-  // first event left in an older shape, and, with none left so, whether that is all: nothing once
-  // a move it left values for was accepted, nor once another took the walk from `stands`, as a
-  // forgetting applied again that put values back where their field was.
-  const noteWalked = async (stands: number, through: number, ended: boolean): Promise<void> => {
+  // Tells the declaration how far the values of the fields that moved were brought, between which
+  // events left in an older shape they may not have been, `skipped` the last of those, and, with
+  // none left so, whether that is all: nothing once a move it left values for was accepted, nor
+  // once another took the walk from `stands`, as a forgetting applied again that put values back
+  // where their field was.
+  const noteWalked = async (
+    stands: number,
+    { through, skipped, ended }: Readonly<{ through: number; skipped: number; ended: boolean }>,
+  ): Promise<void> => {
     if (categories === undefined) return;
     const walked = async (
       stores: Pick<GuardedStorage, "acceptedDeclaration" | "checkpointStore">,
@@ -670,7 +674,9 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       return walkedFields({
         declaration,
         categories,
-        through: Math.min(through, ...left.map((position) => position - 1)),
+        from: stands,
+        through,
+        skipping: { first: left.length === 0 ? 0 : Math.min(...left), last: skipped },
         ended: ended && left.length === 0,
       });
     };
@@ -770,7 +776,12 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     // Noted before the position moves past it: a crash between the two leaves a note, never a
     // value no walk comes back to.
     await noteHeld(sealed.held, through);
-    await noteWalked(position, through, false);
+    const skipped = [
+      sealed.held?.wholeLast,
+      kept.findLast((event) => needsUpcastRewrite({ event, aggregates }))?.position,
+      asStored.at(-1)?.event.position,
+    ].filter((at) => at !== undefined);
+    await noteWalked(position, { through, skipped: Math.max(0, ...skipped), ended: false });
     if (!(await checkpointStore.compareAndSet(rows.position, position, through))) return "moved";
     walkedHere = through;
     await walkedTo(through);
@@ -961,7 +972,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     caughtUp = !others && (await checkpointStore.get(rows.rewrite)) === 0;
     // Not while a value waits where it was: these marks do not say where every value is.
     if (caughtUp && (await checkpointStore.get(rows.waiting)) === 0) await recordSealed(listed);
-    if (caughtUp) await noteWalked(walkedHere, walkedHere, true);
+    if (caughtUp) await noteWalked(walkedHere, { through: walkedHere, skipped: 0, ended: true });
     restUntil = at + BACKFILL_FOLLOW_INTERVAL_MS;
     await releaseHold();
     await removeStale(at, listed);
