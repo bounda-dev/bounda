@@ -197,13 +197,18 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
         field: string,
         nth: number,
       ): Promise<AcceptedFieldPlace> => {
-        const [walked] = await store.readMark(walkedAt(latest, field, nth));
-        const [unanswered] = await store.readMark(unansweredAt(latest, field, nth));
-        const [first, last, version] = await Promise.all(
-          SKIPPED.map(
-            async (each) => (await store.readMark(skippedAt(latest, field, nth, each)))[0],
-          ),
-        );
+        const [[walked], [unanswered]] = await Promise.all([
+          store.readMark(walkedAt(latest, field, nth)),
+          store.readMark(unansweredAt(latest, field, nth)),
+        ]);
+        const [first, last, version] =
+          walked === undefined
+            ? []
+            : await Promise.all(
+                SKIPPED.map(
+                  async (each) => (await store.readMark(skippedAt(latest, field, nth, each)))[0],
+                ),
+              );
         const ahead: number[] = [];
         for (;;) {
           const [mark] = await store.readMark(aheadAt(latest, field, nth, ahead.length));
