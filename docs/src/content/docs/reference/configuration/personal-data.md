@@ -116,11 +116,11 @@ What the app does with it:
 
 - **Before it commits**, each forgetting, restriction, redaction and disclosure is written there.
   One the ledger has not taken fails with
-  [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) and changes nothing,
+  [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#forget_ledger_unavailable) and changes nothing,
   so trying again is safe.
 - **When it starts**, it waits for the ledger to be reconciled, however long that takes. A ledger it
   cannot read fails the start with
-  [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#codes).
+  [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#forget_ledger_unreconciled).
 - **In the background**, it copies every `PersonalDataForgotten` of the stream to it again, which
   marks each intention committed.
 - A command that touches no personal data never calls it. [`bounda
@@ -191,7 +191,7 @@ entries named. It must be longer than `reconcileEvery`.
 ## `forgetLedger.timeout`
 
 How long one call to the ledger may take before it is given up with
-[`FORGET_LEDGER_TIMEOUT`](/reference/errors/#codes). Default `"10s"`
+[`FORGET_LEDGER_TIMEOUT`](/reference/errors/#forget_ledger_timeout). Default `"10s"`
 (`DEFAULT_FORGET_LEDGER_TIMEOUT_MS`).
 
 It bounds each call alone. The start waits for the reconciliation as a whole however long it takes.

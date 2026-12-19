@@ -48,7 +48,7 @@ Restricted data is kept and nothing else, as article 18(2) asks. From the moment
 commits:
 
 - **Commands.** A command that touches a person restricted as a whole is refused with
-  [`ProcessingRestrictedError`](/reference/errors/) (`PROCESSING_RESTRICTED`, with the id in
+  [`ProcessingRestrictedError`](/reference/errors/#processing_restricted) (`PROCESSING_RESTRICTED`, with the id in
   `personId`) before it runs, and before it is scheduled when it has a `delay`: one whose payload
   names them with `person`, or whose aggregate is the person. So is one whose aggregate's events
   hold data the restriction covers, a field of a restricted category or anything of a person

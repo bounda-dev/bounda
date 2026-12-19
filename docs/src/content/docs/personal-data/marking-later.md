@@ -50,7 +50,7 @@ alone, or the database restored under the running app to a copy taken while the 
 pass of the worker, and every query or export once it read, compares each table with the one found
 past every seal; a query or export that read one gone back is refused, though it was rebuilt again
 by the time the read is checked, and the read model is rebuilt again. Until the rebuild is done, a query or export of the
-read model is refused with [`READ_MODEL_RESTORING`](/reference/errors/#codes), serving nothing: on
+read model is refused with [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring), serving nothing: on
 the instance whose worker sealed them at once, on any other that runs the worker from its next
 pass, and on one that runs none from its next read. A read runs a slice of the rebuild, as many
 events as the worker's, and the worker rebuilds it a few batches a pass; a rebuild under way that

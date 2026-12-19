@@ -169,7 +169,7 @@ Every forgetting writes its intention to the ledger first, and commits after: `f
 or process, the retention, `forgetAgain`. So does every restriction, redaction and first
 disclosure; a lift of restrictions and its announcement are written once they commit. Nothing is forgotten, restricted, redacted or disclosed that the ledger has not taken:
 an intention it does not take, refused or not answered within its `timeout`, fails the call with
-[`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes), the ledger's error as its `cause`, and
+[`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#forget_ledger_unavailable), the ledger's error as its `cause`, and
 nothing is changed, so trying again is safe; a policy's run fails and is retried as any other, a
 port that would disclose is not called, and the retention holds the person and tries again later.
 Commands that touch no personal data never call the ledger.
@@ -212,7 +212,7 @@ version of Bounda does not know, as a kind of entry a later one adds, or a chang
 a type it does not know, is never applied as another kind, which as a forgetting would forget the
 person as a whole: the reconciliation leaves it for the newer code that wrote it, applies the rest,
 and counts it in `waiting`, and `applyAgain` and `forgetAgain` reject with
-[`ForgetLedgerEntryAheadError`](/reference/errors/#codes) before applying any entry.
+[`ForgetLedgerEntryAheadError`](/reference/errors/#schema_ahead) before applying any entry.
 
 A `forget` that rejected once its intention was written is [recorded](/personal-data/access-log/#erasures-restrictions-and-redactions)
 `failed`; the reconciliation that commits it then is recorded as one `reconciliation`, which counts
@@ -265,10 +265,10 @@ restarts it anyway. A database restored under a running app is reconciled at onc
 pass that [finds the restore](/personal-data/restores/).
 
 Each call to the ledger is given up after its `timeout`, ten seconds unless you set it, with
-[`FORGET_LEDGER_TIMEOUT`](/reference/errors/#codes); the call may still land after it. The
+[`FORGET_LEDGER_TIMEOUT`](/reference/errors/#forget_ledger_timeout); the call may still land after it. The
 `timeout` bounds each call, not the start: the start waits for the reconciliation however long it
 takes, and a ledger it cannot read fails it with
-[`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#codes), the ledger's error as its `cause`;
+[`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#forget_ledger_unreconciled), the ledger's error as its `cause`;
 starting again tries again. The CLI's commands that start the app need the ledger too;
 `bounda forgotten` does not, since it reads the event store without starting the app. A round that
 fails while the app runs is tried again by the worker after 30 seconds, then twice as long after

@@ -235,7 +235,7 @@ retry writes, its log line and its access log record name.
 | `2` | The project could not be loaded, the handler failed again, or the letter cannot be retried or was settled first. The error is printed, as [error text](/reference/cli/shared/#error-text) says |
 
 - A letter whose handler fails again stays `failed`.
-- One that [cannot be retried](/reference/errors/#codes) stays `failed` too: its
+- One that [cannot be retried](/reference/errors/#dead_letter_not_retriable) stays `failed` too: its
   handler is gone, its process failed on another step first, or the person its command names was
   forgotten since.
 - For a process's letter, it also says when one of the events parked behind it failed the process

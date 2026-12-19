@@ -63,7 +63,7 @@ when `forget` commits stores nothing it decided on their data, nor anything seal
 events name the key they seal each person's fields under, and the store appends them only while
 every one of those people still holds that key, checked in the append's own transaction. A
 `forget` that commits first makes the append fail with
-[`ConcurrencyError`](/reference/errors/), as on a stream that moved, even when another command
+[`ConcurrencyError`](/reference/errors/#concurrency_conflict), as on a stream that moved, even when another command
 gave the person a fresh key meanwhile; the retry decides on the state without their data, and
 seals what it writes of them under their fresh key, as for someone registered again.
 

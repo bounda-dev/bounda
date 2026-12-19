@@ -127,7 +127,7 @@ None starts the background work. What each needs to be up:
 A command that opens the app starts it as any start does. In an app that declares personal data,
 that reconciles the [forget ledger](/personal-data/forget-ledger/#what-the-runtime-does-with-it)
 first, so the ledger must be reachable. One that cannot be read fails the command with
-[`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#codes) before it does anything.
+[`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#forget_ledger_unreconciled) before it does anything.
 
 These run while the ledger is down: [`bounda
 forgotten`](/reference/cli/forget-ledger/#bounda-forgotten), which reads the event store alone, and

@@ -24,7 +24,7 @@ migrated
 - Each database migrates under its own lock, as at a start. Run it twice, or while an instance
   starts, and each migrates once.
 - Tables a newer release migrated are refused untouched, with
-  [`STORAGE_SCHEMA_TOO_NEW`](/reference/errors/#codes).
+  [`STORAGE_SCHEMA_TOO_NEW`](/reference/errors/#storage_schema_too_new).
 - A SQLite file [encrypted under the tenant's key](/personal-data/keys/#encrypted-database-files)
   opens under the keys of the tenant `--tenant` names, with the master key read from the environment.
   One still in the clear is encrypted first, as a start would. `bounda forgotten` and `bounda

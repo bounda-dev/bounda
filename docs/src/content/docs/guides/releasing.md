@@ -31,7 +31,7 @@ app starts, before it serves anything, or before the deploy with
   version it was at, nothing of it half-applied, and the sets before it migrated; the next start
   tries again.
 - One that a newer version of Bounda migrated is refused, untouched, with
-  [`STORAGE_SCHEMA_TOO_NEW`](/reference/errors/#codes). Bounda never takes a schema back: to go
+  [`STORAGE_SCHEMA_TOO_NEW`](/reference/errors/#storage_schema_too_new). Bounda never takes a schema back: to go
   back to an older version after an upgrade, restore a backup taken before it, so take one before
   you upgrade.
 - One created before the tables were versioned, by Bounda 0.2.0 or later, is taken in with
@@ -72,7 +72,7 @@ event types tells each instance which events it can read
 
 - An instance of the previous code that meets an event the new code wrote never reads it in a
   shape it does not know. A command that meets it fails with
-  [`SCHEMA_AHEAD`](/reference/errors/#codes), which the hosts answer with a 503, so a load
+  [`SCHEMA_AHEAD`](/reference/errors/#schema_ahead), which the hosts answer with a 503, so a load
   balancer sends it again elsewhere; reactions and scheduled work try again every
   `dispatcher.backoff.baseDelay`, spending none of their attempts; a projection stops before the event, and its lag in `bounda status` and
   `app.status()` grows until an instance of the new code projects it.

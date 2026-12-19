@@ -186,7 +186,7 @@ A rolling deploy has the previous code meet commands the new one scheduled. It n
 shape it does not know: one in a schema version past its own, under a new name the store records for
 one of its commands, or under a name the store recorded after it started, waits in the scheduler,
 spending none of its attempts and filing no letter, until an instance of the new code runs it;
-`deadLetters.retry` rejects with [`CommandAheadError`](/reference/errors/#codes) (`SCHEMA_AHEAD`)
+`deadLetters.retry` rejects with [`CommandAheadError`](/reference/errors/#schema_ahead) (`SCHEMA_AHEAD`)
 and leaves the letter `failed`, a person's or a tenant's export fails whole, and a host answers 503.
 Its restart is refused once an instance of the new code that renames a command has started, as for
 an event's rename; restarted after a deploy that only adds a command, it takes that command for a
