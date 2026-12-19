@@ -1228,12 +1228,16 @@ describe("createResealKeys", () => {
       const inForce = await storage.personalKeys.add("mo", "default", await newStoredKey());
       const last = await keep("invoices", "2026-02-01T00:00:00.000Z");
       const first = await keep("records", "2026-01-15T00:00:00.000Z");
-      const from = [inForce, last, first].map(({ fingerprint }) => fingerprint);
-      const before = { from: [...from, "gone"], acceptedAt: null };
-      expect(await reseal().event("mo", "books", 1, before)).toMatchObject({
-        discarded: false,
-        key: { retained: true },
-      });
+      for (const of of [
+        [inForce, last, first],
+        [first, last, inForce],
+      ]) {
+        const from = [...of.map(({ fingerprint }) => fingerprint), "gone"];
+        expect(await reseal().event("mo", "books", 1, { from, acceptedAt: null })).toMatchObject({
+          discarded: false,
+          key: { retained: true },
+        });
+      }
       expect(
         (await storage.personalKeys.list("mo")).filter(({ category }) => category === "books"),
       ).toMatchObject([{ lastActiveAt: "2026-01-15T00:00:00.000Z" }]);
@@ -1753,6 +1757,19 @@ describe("planUpcastReseal", () => {
       expect(rewritten).not.toHaveProperty("mail");
       expect(await unseal({ key, sealed: rewritten.email as never })).toBe(expected);
     }
+  });
+
+  it("has nothing to seal of a payload that is no object", async () => {
+    const planned = plan(
+      upcasting(marked, (payload) => payload),
+      { person: "c-1", payload: "as it was" as never },
+    );
+    if (planned === null || planned === "unsealable" || "bare" in planned) {
+      throw new Error("no plan");
+    }
+    const opened = await planned.opened(async () => null);
+    expect(opened?.sealing).toEqual([]);
+    expect(await opened?.seal(() => newStoredKey() as never)).toBe("as it was");
   });
 
   it("follows the value a field copies, not the one that only decides whether it is there", async () => {

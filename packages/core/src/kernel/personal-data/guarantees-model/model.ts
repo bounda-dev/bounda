@@ -1,4 +1,13 @@
-import { expectedOf, opens, redactable, refuses, regains, writtenIn } from "./expected.ts";
+import {
+  coverOf,
+  expectedOf,
+  loses,
+  opens,
+  redactable,
+  refuses,
+  regains,
+  writtenIn,
+} from "./expected.ts";
 import type { Category, Declaration } from "./registry.ts";
 import {
   type Accepted,
@@ -308,12 +317,6 @@ const sweep = (draft: Draft): boolean => {
   return true;
 };
 
-const coverOf = (one: Forgetting, category: Category): "forgot" | "retained" | null => {
-  if (one.categories.includes(category)) return "forgot";
-  if (one.retained.includes(category)) return "retained";
-  return one.whole ? "forgot" : null;
-};
-
 // Seals the address where the code marks it: in the clear until then, or in another category,
 // where it stays while the move waits. In the clear, it is left as the first forgetting since left
 // the category. Moved, it follows its key: what forgettings did to the category before it was the
@@ -395,6 +398,14 @@ const converge = (draft: Draft): void => {
   move(draft);
   while (sweep(draft)) {
     // What moved goes by the rules of where it is now.
+  }
+};
+
+// A rebuild projects what the event gives the column now, whatever its copy held.
+const project = ({ db }: Draft): void => {
+  for (const value of db.values) {
+    if (loses(db, value)) value.copiedUnder = "none";
+    else if (regains(db, value)) value.copiedUnder = value.under as number;
   }
 };
 
@@ -706,6 +717,8 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
         const reached = redactable(state, step.who);
         const { text } = reached[step.nth % reached.length] as Value;
         redact(draft, text);
+        // It rebuilds the read models.
+        project(draft);
         draft.ledger.push({ kind: "redaction", text });
         db.applied = draft.ledger.length;
         break;
@@ -741,10 +754,8 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
       case "rebuild":
         // Projects what the events give, which is nothing of a value no key opens.
         if (step.readModel === "accounts") break;
-        for (const value of db.values) {
-          if (!opens(draft, value)) value.copiedUnder = "none";
-          else if (regains(db, value)) value.copiedUnder = null;
-        }
+        for (const value of db.values) if (!opens(draft, value)) value.copiedUnder = "none";
+        project(draft);
         break;
       case "wait":
       case "near":

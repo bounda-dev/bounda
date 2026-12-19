@@ -231,6 +231,10 @@ describe("fedFrom", () => {
     );
   });
 
+  it("tells nothing of an event the upcasts make no object of", () => {
+    expect(fed({ street: "Main" }, () => null)).toEqual(new Map());
+  });
+
   it("takes every current field as given by one the upcasts cannot tell of", () => {
     const strict: Upcast = ({ street }) => {
       if (street !== "Main") throw new Error("another street");

@@ -1,7 +1,9 @@
 import type { Category } from "./registry.ts";
 import {
   type Basis,
+  type Database,
   FIELDS,
+  type Forgetting,
   isWrite,
   type Key,
   type Person,
@@ -23,6 +25,24 @@ export const regains = ({ keys }: Pick<State["db"], "keys">, value: Value): bool
   value.copiedUnder !== null &&
   !keys.some(({ id }) => id === value.copiedUnder) &&
   keys.some(({ id, category }) => id === value.under && category === "contact");
+
+export const coverOf = (one: Forgetting, category: Category): "forgot" | "retained" | null => {
+  if (one.categories.includes(category)) return "forgot";
+  if (one.retained.includes(category)) return "retained";
+  return one.whole ? "forgot" : null;
+};
+
+// Whether a rebuild leaves out the value the read model holds a copy of: its event holds it in
+// another category again, and the column's was forgotten since the event.
+export const loses = ({ keys, forgettings }: Database, value: Value): boolean =>
+  keys.some(({ id }) => id === value.copiedUnder) &&
+  !keys.some(({ id, category }) => id === value.under && category === "contact") &&
+  forgettings.some(
+    (one) =>
+      one.person === value.person &&
+      one.order > value.order &&
+      coverOf(one, "contact") === "forgot",
+  );
 
 // The categories of a read model's columns: a restriction of any hides its person's every row.
 const COLUMNS: Readonly<Record<ReadModel, readonly Category[]>> = {
@@ -50,6 +70,8 @@ export interface Expected {
   // What the next rebuild projects again: the read model's copy went with the category of the
   // column, and the event's value moved there since.
   readonly regained: ReadonlySet<string>;
+  // What it leaves out, though the event still opens: the event's value left the column's category.
+  readonly lost: ReadonlySet<string>;
   // In a field no mark reached yet.
   readonly clear: ReadonlySet<string>;
   // Every email an event was written with, for a search by it.
@@ -115,6 +137,7 @@ export const expectedOf = ({ db }: State): Expected => {
     inForce: texts(opened.filter((value) => !value.kept)),
     stale: texts(read.filter((value) => !opened.includes(value) && copyKey(value) !== undefined)),
     regained: texts(read.filter((value) => regains(db, value))),
+    lost: texts(read.filter((value) => loses(db, value))),
     clear: texts(read.filter(({ under }) => under === "clear")),
     emails: db.values
       .filter(({ field }) => field === "email")

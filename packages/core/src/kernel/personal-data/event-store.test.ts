@@ -28,6 +28,7 @@ import {
   carryOpening,
   envelopesIn,
   hidingRetained,
+  keysHolding,
   openedUnder,
   redactedIn,
   retainedHidden,
@@ -694,6 +695,14 @@ describe("withPersonalData", () => {
     expect(envelopesIn({ ...(billed as StoredEvent) })).toEqual({});
     const [opened] = await sealing.readByPerson({ person: "c-1", afterPosition: 0, limit: 1 });
     expect(envelopesIn(opened as StoredEvent)).toEqual(sealed);
+    const holding = (event: StoredEvent | undefined, person: string, value: unknown) => [
+      ...keysHolding({ event: event as StoredEvent, person, value }),
+    ];
+    expect(holding(billed, "c-1", "Ana")).toEqual([profile?.fingerprint]);
+    // Another person's, one no field holds sealed, and none.
+    expect(holding(billed, "c-2", "Ana")).toEqual([]);
+    expect(holding(billed, "c-1", "none")).toEqual([]);
+    expect(holding(billed, "c-1", undefined)).toEqual([]);
 
     await storage.personalKeys.retain("c-1", invoices?.fingerprint ?? "", {
       since: "2026-02-01T00:00:00.000Z",
@@ -713,6 +722,7 @@ describe("withPersonalData", () => {
     await removeKeys(storage.personalKeys, "c-1");
     const [forgotten] = await sealing.readAll({ afterPosition: 0, limit: 1 });
     expect(forgotten?.payload).toEqual({ name: null, iban: null });
+    expect(holding(forgotten, "c-1", null)).toEqual([]);
     expect(envelopesIn(forgotten as StoredEvent)).toEqual({
       name: { person: "c-1", category: "profile" },
       iban: { person: "c-1", category: "invoices" },

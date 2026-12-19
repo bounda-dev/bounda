@@ -413,6 +413,49 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
+    name: "what one forgetting kept of two events stays kept once moved",
+    steps: [by("invoice"), by("invoice"), forget(), deploy({ address: "contracts" })],
+  },
+  {
+    name: "a forgetting replayed before a move keeps what the law keeps of where it goes",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      deploy({ address: "contracts" }),
+      forget(["contracts", "contact"]),
+      { do: "restore" },
+    ],
+  },
+  {
+    name: "an objection replayed before a move ends what was kept of where it goes",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, address: "contracts" },
+    steps: [
+      by("invoice"),
+      by("file"),
+      forget(),
+      { do: "backUp" },
+      deploy({ address: "records" }),
+      { do: "accept" },
+      forget(["records"], true),
+      { do: "restore" },
+    ],
+  },
+  {
+    name: "a copy projected once a value moved stays until the next rebuild, though it moved on",
+    steps: [
+      by("invoice"),
+      wait(400),
+      { do: "restrict", who: "ana", only: "contact" },
+      deploy({ address: "contact" }),
+      { do: "accept" },
+      { do: "rebuild", readModel: "entries" },
+      deploy({ address: "invoices" }),
+      { do: "rebuild", readModel: "entries" },
+    ],
+  },
+  {
     name: "a rebuild tells apart what an event holds in force and kept in one category",
     steps: [
       by("invoice"),

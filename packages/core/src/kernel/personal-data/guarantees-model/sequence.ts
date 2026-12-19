@@ -226,8 +226,8 @@ const sorted = (rows: readonly Readonly<Record<string, unknown>>[], stale: Reado
     .sort();
 
 const checkRebuilt = async (world: World, state: State, say: Say): Promise<void> => {
-  const { stale, regained, emails } = expectedOf(state);
-  const apart = new Set([...stale, ...regained]);
+  const { stale, regained, lost, emails } = expectedOf(state);
+  const apart = new Set([...stale, ...regained, ...lost]);
   for (const readModel of READ_MODELS) {
     const read = () => Promise.all(BASES.map((basis) => world.rows(readModel, basis)));
     const id = readModel === "entries" ? "entryId" : "customerId";
