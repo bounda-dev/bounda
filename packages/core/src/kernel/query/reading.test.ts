@@ -4,6 +4,7 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
+import type { BlindIndexer } from "../personal-data/blind-index.ts";
 import { createDisposableKey, type PersonalKey } from "../personal-data/crypto.ts";
 import { sealedLayoutOf } from "../read-model/sealed-rows.ts";
 import type { SealingKeyRing } from "../read-model/sealing-keys.ts";
@@ -13,6 +14,14 @@ const fields: FieldsRecord = {
   orderId: f.string().primaryKey(),
   customerId: f.string().optional().person(),
   email: f.string().personal({ category: "profile" }),
+};
+
+const indexer: BlindIndexer = {
+  epoch: "epoch-1",
+  index: async ({ field, value }) => `${field}=${JSON.stringify(value)}`,
+  forTable: async () => indexer,
+  pinned: async () => ({ ...indexer, number: 1 }),
+  indexAll: async (args) => [await indexer.index(args)],
 };
 
 // One key per person, those named kept by a forgetting; `fetches` says whose keys each read asked for.
@@ -438,6 +447,51 @@ describe("reading what a copy has not caught up with", () => {
       view: "unrestricted",
     });
     expect((await client.client.all("all")).map((row) => row.orderId)).toEqual(["o-2"]);
+  });
+
+  it("reads no row by what was kept, nor one with nothing in force, while its keys are not marked", async () => {
+    const twoFields: FieldsRecord = {
+      orderId: f.string().primaryKey(),
+      customerId: f.string().person(),
+      email: f.string().optional().personal().index(),
+      note: f.string().optional().personal(),
+    };
+    const { layout, keys, storage } = await setUp(twoFields, ["cy"]);
+    const writer = reading({ storage, layout, keys, indexer, view: "all" });
+    await writer.table.insert({ orderId: "kept", customerId: "cy", email: "old@x" });
+    await writer.table.insert({ orderId: "mixed", customerId: "cy", email: "old@x" });
+    await writer.table.insert({ orderId: "given", customerId: "ana", note: "n" });
+    // The projection has not marked the kept keys yet; `mixed` was given a note since.
+    const [given] = await storage.table.findMany({ where: { orderId: "given" } });
+    await storage.table.update(
+      { orderId: "mixed" },
+      { note: given?.note, note__key: given?.note__key },
+    );
+    for (const orderId of ["kept", "mixed"]) {
+      const [row] = await storage.table.findMany({ where: { orderId } });
+      await storage.table.update(
+        { orderId },
+        { email__key: String(row?.email__key).replace("retained:", "") },
+      );
+    }
+    const lagging = reading({
+      storage: {
+        ...storage,
+        restricted: { ...noRestrictions, unrestricted: storage.table },
+        client: { get: async () => null, all: () => storage.table.findMany(), raw: null },
+      },
+      layout,
+      keys,
+      indexer,
+      view: "unrestricted",
+    });
+    const ids = (rows: readonly Record<string, unknown>[]) => rows.map(({ orderId }) => orderId);
+    expect(ids(await lagging.table.findMany()).sort()).toEqual(["given", "mixed"]);
+    expect(await lagging.table.findMany({ where: { email: "old@x" } })).toEqual([]);
+    lagging.client.unrestricted(undefined, { matching: [] });
+    expect(ids(await lagging.client.all("")).sort()).toEqual(["given", "mixed"]);
+    lagging.client.unrestricted(undefined, { matching: ["email" as never] });
+    expect(ids(await lagging.client.all(""))).toEqual(["given"]);
   });
 });
 

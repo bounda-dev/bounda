@@ -16,13 +16,14 @@ export const INDEX_FIELD_SUFFIX = "__index";
 
 /**
  * Before a fingerprint in a key field, once a forgetting kept the key under an erasure exemption:
- * the row is restricted from then on, until the key's retention ends.
+ * the value is restricted from then on, until the key's retention ends.
  */
 export const RETAINED_KEY_PREFIX = "retained:";
 
 /**
- * What a key field holds once a forgetting destroyed the key its value was written under: the value
- * is no one's to read any more, and no later forgetting or retention has anything to do with it.
+ * What a key field holds when no one can read its value: a forgetting destroyed the key it was
+ * written under, before or after it was written, or a field that needs a value was given none. No
+ * later forgetting or retention has anything to do with it.
  */
 export const FORGOTTEN_KEY = "forgotten";
 

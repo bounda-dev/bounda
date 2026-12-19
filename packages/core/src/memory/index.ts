@@ -22,6 +22,7 @@ import { type InspectedTable, opaqueColumnsOf } from "../adapter/storage/inspect
 import type { StoredRestriction } from "../adapter/storage/person-store.ts";
 import {
   isLeftOut,
+  isReadOnNoBasis,
   isRetainedKey,
   type RestrictedReads,
   type RestrictionView,
@@ -170,15 +171,21 @@ export const memory: MemoryFunction = (options = {}) => {
         categories: restricted.categories,
         view,
       });
-    const retained = (row: Readonly<Record<string, unknown>>): boolean =>
-      (restricted?.keyFields ?? []).some((field) => isRetainedKey(row[field]));
+    const seenIn =
+      (view: RestrictionView) =>
+      (row: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> | null => {
+        if (restricted === null) return row;
+        if (leftOut(row[restricted.person], view)) return null;
+        if (view !== "unrestricted") return row;
+        if (!isReadOnNoBasis(row, restricted)) return null;
+        const kept = Object.entries(restricted.keyFieldByIndex).filter(([, key]) =>
+          isRetainedKey(row[key]),
+        );
+        return { ...row, ...Object.fromEntries(kept.map(([index]) => [index, null])) };
+      };
     const keeping = (view: RestrictionView): Table<Row> => {
       const current = (): Table<Row> =>
-        target.current.keeping(
-          (row) =>
-            restricted === null ||
-            (!leftOut(row[restricted.person], view) && (view !== "unrestricted" || !retained(row))),
-        ) as unknown as Table<Row>;
+        target.current.seenAs(seenIn(view)) as unknown as Table<Row>;
       return {
         ...fence.guard(through<Row>(target), FENCED_WRITES.table),
         findOne: (where) => current().findOne(where),

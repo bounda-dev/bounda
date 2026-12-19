@@ -130,6 +130,8 @@ export interface BuildWhereArgs {
   readonly dialect: SqlDialect;
   // How many parameters precede this fragment in the statement, for `$n` placeholders.
   readonly offset?: number;
+  // By field, the condition true for a row whose value there counts as none.
+  readonly kept?: Readonly<Record<string, string>>;
 }
 
 export interface BuildWhereFunction {
@@ -143,7 +145,19 @@ const COMPARISONS: Readonly<Record<RangeOperator, string>> = {
   lte: "<=",
 };
 
-export const buildWhere: BuildWhereFunction = ({ where, columns, dialect, offset = 0 }) => {
+// Whether a row without a value meets it.
+const meetsNone = (condition: Condition): boolean =>
+  condition.operator === "nin" ||
+  (condition.operator === "eq" && condition.value === null) ||
+  (condition.operator === "ne" && condition.value !== null);
+
+export const buildWhere: BuildWhereFunction = ({
+  where,
+  columns,
+  dialect,
+  offset = 0,
+  kept = {},
+}) => {
   const conditions = conditionsOf({ where, columns });
   if (conditions.length === 0) return { sql: "", params: [] };
   const params: unknown[] = [];
@@ -153,7 +167,7 @@ export const buildWhere: BuildWhereFunction = ({ where, columns, dialect, offset
   };
   // `ne` keeps the rows without a value, as `!==` does: SQL's `<>` would leave them out.
   const distinct = dialect.name === "postgresql" ? "IS DISTINCT FROM" : "IS NOT";
-  const clauses = conditions.map((condition) => {
+  const clauseOf = (condition: Condition): string => {
     const name = quoteIdentifier(condition.column.name);
     switch (condition.operator) {
       case "in":
@@ -176,6 +190,12 @@ export const buildWhere: BuildWhereFunction = ({ where, columns, dialect, offset
       default:
         return `${name} ${COMPARISONS[condition.operator]} ${bind(condition, condition.value)}`;
     }
+  };
+  const clauses = conditions.map((condition) => {
+    const clause = clauseOf(condition);
+    const none = kept[condition.column.field];
+    if (none === undefined) return clause;
+    return meetsNone(condition) ? `(${clause} OR ${none})` : `(${clause} AND NOT ${none})`;
   });
   return { sql: ` WHERE ${clauses.join(" AND ")}`, params };
 };

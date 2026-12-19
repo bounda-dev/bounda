@@ -93,6 +93,9 @@ export const historyWith = (
   };
 };
 
+// The fields of the entries a query finds them by.
+export type Searched = "email" | "taxId";
+
 export interface ExpectedRows {
   // What the query answers, and what it may besides.
   readonly must: readonly string[];
@@ -118,8 +121,8 @@ export interface Expected {
   readonly lost: ReadonlySet<string>;
   // In a field no mark reached yet.
   readonly clear: ReadonlySet<string>;
-  // Every email an event was written with, for a search by it.
-  readonly emails: readonly { readonly text: string; readonly held: boolean }[];
+  // Every value an event was written with that the entries are searched by.
+  readonly searched: readonly { readonly by: Searched; readonly text: string }[];
   // What waits to run, or failed, holds them.
   readonly reminded: ReadonlySet<string>;
   // Whose history is not the one a rebuild would leave, for the one key it is under.
@@ -188,18 +191,18 @@ export const expectedOf = ({ db }: State, into: readonly Defect[] = []): Expecte
         copyKey(value) !== undefined && (readModel === "entries" || inAccounts.has(value.text)),
     );
     const rowOf = (value: Value) => (readModel === "entries" ? value.event : value.person);
-    // What hides a row hides every value of it.
+    // A restriction the person asked for hides every value of their rows.
     const hidden = new Set(
       copied
         .filter((value) => {
-          const key = copyKey(value) as Key;
-          if (basis === "legal-claims") return false;
-          if (covered(value.person, COLUMNS[readModel])) return true;
-          return basis === null && key.keptBy !== null;
+          return basis !== "legal-claims" && covered(value.person, COLUMNS[readModel]);
         })
         .map(rowOf),
     );
-    const shown = copied.filter((value) => !hidden.has(rowOf(value)));
+    // What a forgetting kept hides itself alone, whatever else its row holds.
+    const shown = copied.filter(
+      (value) => !hidden.has(rowOf(value)) && (basis !== null || copyKey(value)?.keptBy === null),
+    );
     // A redaction rebuilds the read model on its own.
     const again = read.filter(
       (value) =>
@@ -226,9 +229,9 @@ export const expectedOf = ({ db }: State, into: readonly Defect[] = []): Expecte
     regained: texts(read.filter((value) => regains(db, value))),
     lost: texts(read.filter((value) => loses(db, value))),
     clear: texts(read.filter(({ under }) => under === "clear")),
-    emails: db.values
-      .filter(({ field }) => field === "email")
-      .map((value) => ({ text: value.text, held: opened.includes(value) })),
+    searched: db.values.flatMap(({ field, text }) =>
+      field === "email" || field === "taxId" ? [{ by: field, text }] : [],
+    ),
     reminded: new Set(db.reminders.flatMap(({ values }) => values.map(({ text }) => text))),
     short,
     rows,

@@ -271,6 +271,8 @@ A [restriction](/personal-data/restricting/) leaves a person's rows out of what 
   through `client.unrestricted()`, which `client.get` and `client.all` require in every statement. They
   check only that one is there:
   - a statement that reads the table under a second alias needs it on that one too;
+  - one that gives it [`matching`](/personal-data/read-models/#in-sql-you-write) without a sealed field
+    it goes by may find a row by a value that was kept, which still reads as `null`;
   - one that puts it beside an `OR` lets the rows reach a `COUNT` or a `SUM`. A row it answers is still
     dropped;
   - one through `client.raw`, the driver, leaves the rows out only when it holds it.

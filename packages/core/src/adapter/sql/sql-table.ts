@@ -60,6 +60,10 @@ export interface CreateSqlTableArgs {
    * Added to the condition of `findOne`, `findMany` and `count`; writes never see it.
    */
   readonly reads?: SqlCondition;
+  /**
+   * By field, the condition true for a row whose value there those reads take for no value.
+   */
+  readonly kept?: Readonly<Record<string, string>>;
 }
 
 export interface CreateSqlTableFunction {
@@ -77,10 +81,11 @@ export const createSqlTable: CreateSqlTableFunction = <Row extends object>({
   dialect,
   executor,
   reads,
+  kept = {},
 }: CreateSqlTableArgs): Table<Row> => {
   const columns = columnsOf({ readModel, fields, dialect });
   const readWhere = (where: Where<Row> | undefined) => {
-    const clause = buildWhere({ where, columns, dialect });
+    const clause = buildWhere({ where, columns, dialect, kept });
     if (reads === undefined) return clause;
     const added = reads(clause.params.length);
     return {

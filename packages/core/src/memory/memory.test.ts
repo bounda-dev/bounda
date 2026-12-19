@@ -14,6 +14,7 @@ import {
   idempotencyStoreContract,
   inboxLedgerContract,
   inspectionContract,
+  keptValuesContract,
   pendingEvent,
   personalDataExportContract,
   personalKeyStoreContract,
@@ -561,6 +562,7 @@ describe("memory adapter", () => {
   readModelRebuildContract({ create: async () => memory() });
   readModelTransactionContract({ create: async () => memory(), locking: "per-subscriber" });
   restrictedReadsContract({ create: async () => memory() });
+  keptValuesContract({ create: async () => ({ storage: memory() }), sql: false });
 
   it("runs no SQL, so renders no condition for it", async () => {
     const orders = await memory().createReadModel<RestrictedRow>({

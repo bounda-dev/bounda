@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { fieldBuilder as f } from "../../modules/view.ts";
-import { isLeftOut, isRetainedKey, restrictedFieldsOf } from "./restricted-persons.ts";
+import {
+  isInForceKey,
+  isLeftOut,
+  isReadOnNoBasis,
+  isRetainedKey,
+  restrictedFieldsOf,
+} from "./restricted-persons.ts";
 import { storedFields } from "./sealed-fields.ts";
 
 describe("restrictedFieldsOf", () => {
@@ -8,7 +14,7 @@ describe("restrictedFieldsOf", () => {
     orderId: f.string().primaryKey(),
     customerId: f.string().person(),
     note: f.string().personal({ category: "profile" }),
-    email: f.string().personal(),
+    email: f.string().personal().index(),
     address: f.string().personal({ category: "invoices", clear: true }),
     alias: f.string().personal({ category: "profile" }),
     total: f.number(),
@@ -19,6 +25,8 @@ describe("restrictedFieldsOf", () => {
       person: "customerId",
       categories: ["default", "invoices", "profile"],
       keyFields: ["note__key", "email__key", "address__key", "alias__key"],
+      clearKeyFields: ["address__key"],
+      keyFieldByIndex: { email__index: "email__key" },
     });
   });
 
@@ -30,7 +38,13 @@ describe("restrictedFieldsOf", () => {
     expect(restrictedFieldsOf({ orderId: f.string().primaryKey() })).toBeNull();
     expect(
       restrictedFieldsOf({ customerId: f.string().primaryKey().person(), total: f.number() }),
-    ).toEqual({ person: "customerId", categories: [], keyFields: [] });
+    ).toEqual({
+      person: "customerId",
+      categories: [],
+      keyFields: [],
+      clearKeyFields: [],
+      keyFieldByIndex: {},
+    });
   });
 });
 
@@ -59,5 +73,29 @@ describe("isRetainedKey", () => {
     expect(isRetainedKey("f-1")).toBe(false);
     expect(isRetainedKey(null)).toBe(false);
     expect(isRetainedKey(undefined)).toBe(false);
+  });
+});
+
+describe("isInForceKey", () => {
+  it("is true of a fingerprint alone, neither kept nor gone", () => {
+    expect(isInForceKey("f-1")).toBe(true);
+    expect(isInForceKey("retained:f-1")).toBe(false);
+    expect(isInForceKey("forgotten")).toBe(false);
+    expect(isInForceKey(null)).toBe(false);
+  });
+});
+
+describe("isReadOnNoBasis", () => {
+  const fields = { keyFields: ["a__key", "b__key"], clearKeyFields: ["b__key"] };
+  it.each([
+    ["nothing personal", {}, true],
+    ["all forgotten", { a__key: "forgotten", b__key: null }, true],
+    ["all in force", { a__key: "f-1", b__key: "f-1" }, true],
+    ["kept alone", { a__key: "retained:f-1", b__key: null }, false],
+    ["kept beside forgotten", { a__key: "retained:f-1", b__key: "forgotten" }, false],
+    ["kept beside one in force", { a__key: "retained:f-1", b__key: "f-2" }, true],
+    ["kept in the clear beside one in force", { a__key: "f-2", b__key: "retained:f-1" }, false],
+  ])("of a row with %s", (_, row, read) => {
+    expect(isReadOnNoBasis(row, fields)).toBe(read);
   });
 });

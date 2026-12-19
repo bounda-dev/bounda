@@ -56,6 +56,12 @@ export type {
 } from "./inspection.contract.ts";
 export { inspectionContract } from "./inspection.contract.ts";
 export type {
+  KeptValuesContractArgs,
+  KeptValuesContractFunction,
+  KeptValuesTarget,
+} from "./kept-values.contract.ts";
+export { keptValuesContract } from "./kept-values.contract.ts";
+export type {
   LatestSchemaContractArgs,
   LatestSchemaContractFunction,
   LatestSchemaTarget,

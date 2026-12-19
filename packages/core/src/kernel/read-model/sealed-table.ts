@@ -103,8 +103,11 @@ export interface SealedTableArgs {
   // The adapter's table, on the stored fields.
   readonly table: Table<Row>;
   // What each row read went through: a query notes whose rows it read, and leaves out those it may
-  // not read.
-  readonly read?: (rows: readonly Row[]) => Promise<readonly OpenedRow[]>;
+  // not read, for what `where` named too.
+  readonly read?: (
+    rows: readonly Row[],
+    where: Where<Row> | undefined,
+  ) => Promise<readonly OpenedRow[]>;
   // The same table without the rows `table` leaves out of its reads, where a patch of personal
   // fields finds the persons of the rows it changes: its writes change those rows too.
   readonly unfiltered?: Table<Row>;
@@ -138,8 +141,10 @@ export const sealedTable: SealedTableFunction = ({
   };
   const whole = async (row: Row): Promise<Row> =>
     sealedValues({ context, values: row, person: personOf(row), whole: true });
-  const opened = async (rows: readonly Row[]): Promise<readonly Row[]> =>
-    (await read(rows)).map(({ row }) => row);
+  const opened = async (
+    rows: readonly Row[],
+    where: Where<Row> | undefined,
+  ): Promise<readonly Row[]> => (await read(rows, where)).map(({ row }) => row);
   return {
     upsert: async (row) => table.upsert(await whole(row)),
     insert: async (row) => table.insert(await whole(row)),
@@ -170,12 +175,15 @@ export const sealedTable: SealedTableFunction = ({
     count: async (where) => table.count(await storedWhere({ context, where })),
     findOne: async (where) => {
       const found = await table.findOne((await storedWhere({ context, where })) ?? {});
-      return found === null ? null : ((await opened([found]))[0] ?? null);
+      return found === null ? null : ((await opened([found], where))[0] ?? null);
     },
     findMany: async (args = {}) => {
       checkOrder(context, args);
       const where = await storedWhere({ context, where: args.where });
-      return opened(await table.findMany({ ...args, ...(where === undefined ? {} : { where }) }));
+      return opened(
+        await table.findMany({ ...args, ...(where === undefined ? {} : { where }) }),
+        args.where,
+      );
     },
   };
 };

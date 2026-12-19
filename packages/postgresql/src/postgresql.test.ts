@@ -30,6 +30,7 @@ import {
   idempotencyStoreContract,
   inboxLedgerContract,
   inspectionContract,
+  keptValuesContract,
   latestSchemaContract,
   pendingEvent,
   personalDataExportContract,
@@ -347,6 +348,13 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
     create: async () => {
       await closeOpened();
       return fresh();
+    },
+  });
+  keptValuesContract({
+    create: async () => {
+      const storage = fresh();
+      const prefix = `t${run}_${prefixes}_`;
+      return { storage, table: (readModel) => tableNameFor({ prefix, readModel }) };
     },
   });
   restrictedSqlContract({

@@ -1,5 +1,5 @@
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
-import { isRetainedKey } from "../../adapter/storage/restricted-persons.ts";
+import { isInForceKey, isRetainedKey } from "../../adapter/storage/restricted-persons.ts";
 import {
   FORGOTTEN_KEY,
   RETAINED_KEY_PREFIX,
@@ -18,7 +18,7 @@ import {
   seal,
   unseal,
 } from "../personal-data/crypto.ts";
-import type { SealingKeys } from "./sealing-keys.ts";
+import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
 import { type Handling, type ReadValue, writtenKey } from "./written-key.ts";
 
 type Row = Record<string, unknown>;
@@ -77,8 +77,15 @@ export interface SealingContext {
   readonly onRead?: (read: ReadValue) => void;
 }
 
-const keyText = (key: PersonalKey): string =>
-  key.retained ? `${RETAINED_KEY_PREFIX}${key.fingerprint}` : key.fingerprint;
+export interface KeyTextOfFunction {
+  (key: ReadKey | null): string;
+}
+
+// What a key field holds for a value under the key, `null` for one no store holds.
+export const keyTextOf: KeyTextOfFunction = (key) => {
+  if (key === null) return FORGOTTEN_KEY;
+  return key.retained ? `${RETAINED_KEY_PREFIX}${key.fingerprint}` : key.fingerprint;
+};
 
 export interface FingerprintInFunction {
   (keyText: string): string;
@@ -188,7 +195,13 @@ export const sealedValues: SealedValuesFunction = async ({
             category,
             value,
           }));
-    stored[field.keyField] = keyText(key);
+    // Under a key no one keeps the value is never read again, nor is a blank one: neither is in
+    // force, so a row of those alone is no one's to list beside what a forgetting kept.
+    const read =
+      person === null || isBlank(value)
+        ? null
+        : await context.keys.forOpen(person, key.fingerprint);
+    stored[field.keyField] = keyTextOf(read);
     if (!field.sealed) continue;
     const envelope = await seal({
       key,
@@ -198,11 +211,9 @@ export const sealedValues: SealedValuesFunction = async ({
     });
     stored[field.field] = JSON.stringify(envelope);
     if (field.indexField !== null) {
-      // Under a key no one keeps the value is never read again, so nothing finds it either: an
-      // index would tell a forgotten value apart, and hold its place among unique ones.
-      const read =
-        !isBlank(value) && (await context.keys.forOpen(person ?? "", key.fingerprint)) !== null;
-      stored[field.indexField] = read ? await indexOf({ context, field, value }) : null;
+      // Nothing finds one never read again either: an index would tell a forgotten value apart,
+      // and hold its place among unique ones.
+      stored[field.indexField] = read === null ? null : await indexOf({ context, field, value });
     }
   }
   return stored;
@@ -235,6 +246,8 @@ export interface OpenedRow {
   readonly retained: boolean;
   // The fields whose value is under such a key.
   readonly retainedFields: readonly string[];
+  // Whether a value of the row is under a key in force.
+  readonly inForce: boolean;
 }
 
 export interface OpenRowArgs {
@@ -263,6 +276,7 @@ export const openRow: OpenRowFunction = async ({
   const own = layout.person === null ? undefined : stored[layout.person];
   if (typeof own === "string") persons.add(own);
   const retainedFields = new Set<string>();
+  let inForce = false;
   for (const field of layout.personal) {
     delete row[field.keyField];
     if (field.indexField !== null) delete row[field.indexField];
@@ -271,6 +285,7 @@ export const openRow: OpenRowFunction = async ({
     const value = stored[field.field];
     if (value === undefined || value === null) continue;
     if (!field.sealed) {
+      if (isInForceKey(keyText)) inForce = true;
       // A value in the clear is the row's person's, under the key its key field names.
       if (typeof own === "string" && typeof keyText === "string") {
         onOpen?.(
@@ -313,6 +328,7 @@ export const openRow: OpenRowFunction = async ({
     const opened = typed(field.definition.type, await unseal({ key, sealed: envelope }));
     row[field.field] = opened;
     if (opened !== null) {
+      if (!key.retained) inForce = true;
       onRead?.({
         person: envelope.$personal.person,
         category: field.category,
@@ -326,5 +342,6 @@ export const openRow: OpenRowFunction = async ({
     persons: [...persons],
     retained: retainedFields.size > 0,
     retainedFields: [...retainedFields],
+    inForce,
   };
 };

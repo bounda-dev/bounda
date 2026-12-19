@@ -216,6 +216,7 @@ export type {
 export type {
   IsLeftOutArgs,
   IsLeftOutFunction,
+  IsReadOnNoBasisFunction,
   IsRetainedKeyFunction,
   RestrictedFields,
   RestrictedFieldsOfFunction,
@@ -226,6 +227,7 @@ export type {
 } from "./storage/restricted-persons.ts";
 export {
   isLeftOut,
+  isReadOnNoBasis,
   isRetainedKey,
   restrictedFieldsOf,
 } from "./storage/restricted-persons.ts";
@@ -265,10 +267,12 @@ export type {
   OrderableField,
   RangeFilter,
   ReadClient,
+  SealedField,
   SetFilter,
   StoredReadClient,
   Table,
   TableOrder,
+  UnrestrictedOptions,
   Where,
 } from "./storage/table.ts";
 export type { Tenancy, TenancyStore } from "./storage/tenancy-store.ts";
