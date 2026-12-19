@@ -191,8 +191,6 @@ export type Defect =
   | "PD18"
   // Part of PD18: a value kept, moved to a category no forgetting covered, is sealed in force.
   | "kept data moved in force"
-  // Restricting one category holds back the retention of every other.
-  | "PD22"
   // A copy from before a value was moved destroys it, when the key it was moved out of went since.
   | "PD23"
   // A copy from before a retention ended brings back what it destroyed, for as long as a restriction

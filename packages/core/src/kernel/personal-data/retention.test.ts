@@ -622,15 +622,19 @@ describe("createRetentionSweep", () => {
     await touch("c-1");
     await record();
     advance(31);
-    change = () =>
+    const restrict = (restricted: readonly string[] | null) => () =>
       live.persons
         .restrict("c-1", {
           ground: "accuracy-contested",
-          categories: null,
+          categories: restricted,
           since: clock.now(),
           by: "r-2",
         })
         .then(() => undefined);
+    change = restrict(null);
+    expect(await sweep.sweep(clock.now())).toBe(0);
+    await live.persons.unrestrict("c-1", await live.persons.restrictions("c-1"));
+    change = restrict(["profile"]);
     expect(await sweep.sweep(clock.now())).toBe(0);
     await live.persons.unrestrict("c-1", await live.persons.restrictions("c-1"));
     change = () => live.personalKeys.touch("c-1", clock.now().toISOString());
@@ -640,6 +644,10 @@ describe("createRetentionSweep", () => {
     expect((await live.personalKeys.list("c-1")).map(({ category }) => category)).toEqual([
       "profile",
     ]);
+    advance(31);
+    change = restrict(["invoices"]);
+    expect(await sweep.sweep(clock.now())).toBe(1);
+    expect(await live.personalKeys.list("c-1")).toEqual([]);
   });
 
   it("waits for activity it has not recorded of a key in force, never of one a forgetting kept", async () => {
@@ -816,15 +824,19 @@ describe("createRetentionSweep", () => {
       since: day(0),
       lastActiveAt: day(0),
     });
-    change = () =>
+    const restrict = (categories: readonly string[] | null) => () =>
       live.persons
         .restrict("c-1", {
           ground: "accuracy-contested",
-          categories: null,
+          categories,
           since: clock.now(),
           by: "r-3",
         })
         .then(() => undefined);
+    change = restrict(null);
+    expect(await sweep.sweep(clock.now())).toBe(0);
+    await live.persons.unrestrict("c-1", await live.persons.restrictions("c-1"));
+    change = restrict(["orders"]);
     expect(await sweep.sweep(clock.now())).toBe(0);
     await live.persons.unrestrict("c-1", await live.persons.restrictions("c-1"));
     change = async () => {
@@ -834,6 +846,72 @@ describe("createRetentionSweep", () => {
     expect(await forgettings()).toEqual([]);
     expect(entries.filter(({ level }) => level === "error")).toEqual([]);
   });
+
+  it("ends what a forgetting kept and nothing keeps any more while another category is restricted", async () => {
+    const { sweep, clock, storage } = await setUp(undefined, {
+      retentionMs: null,
+      module: { laws: ["gdpr"], automatedDecisions: {}, categories: {} },
+    });
+    await storage.personalKeys.add("c-1", "orders", testPersonalKey("1"));
+    await storage.personalKeys.retain("c-1", testPersonalKey("1").fingerprint, {
+      since: day(0),
+      lastActiveAt: day(0),
+    });
+    await storage.persons.restrict("c-1", {
+      ground: "accuracy-contested",
+      categories: ["profile"],
+      since: clock.now(),
+      by: "r-1",
+    });
+    expect(await sweep.sweep(clock.now())).toBe(1);
+    expect(await storage.personalKeys.list("c-1")).toEqual([]);
+    expect(await sweep.nextDueAt()).toBeNull();
+  });
+
+  it.each([
+    ["its own category", "profile", [1, 0]],
+    ["another category", "invoices", [RETENTION_SWEEP_LIMIT, 1]],
+  ] as const)(
+    "never has a pass full of persons restricted in %s keep others past their retention",
+    async (_, restricted, passes) => {
+      const said = {
+        basis: "consent",
+        retention: "30d",
+        purposes: ["Serve the person"],
+        holds: ["identifiers"],
+        sources: ["data-subject"],
+      } as const;
+      const { sweep, record, touch, advance, clock, storage } = await setUp(undefined, {
+        retentionMs: null,
+        module: {
+          laws: ["gdpr"],
+          automatedDecisions: {},
+          categories: { profile: said, invoices: { ...said, retention: "6y" } },
+        },
+      });
+      const persons = Array.from({ length: RETENTION_SWEEP_LIMIT }, (_, n) => `c-${n}`);
+      for (const person of persons) {
+        await storage.persons.restrict(person, {
+          ground: "accuracy-contested",
+          categories: [restricted],
+          since: clock.now(),
+          by: `r-${person}`,
+        });
+      }
+      for (const person of [...persons, "free"]) {
+        await storage.personalKeys.add(person, "profile", testPersonalKey(person));
+        await touch(person);
+        advance(0.0001);
+      }
+      await record();
+      advance(31);
+      const forgot = [];
+      for (const _pass of passes) forgot.push(await sweep.sweep(clock.now()));
+      expect(forgot).toEqual(passes);
+      expect(await storage.personalKeys.list("free")).toEqual([]);
+      expect(await sweep.nextDueAt()).toBeNull();
+    },
+  );
 
   it("leaves a key the store no longer says a forgetting kept, once it reads it after the list", async () => {
     const live = await memory().createStorage();
@@ -1798,6 +1876,16 @@ describe("the retention and the forget ledger", () => {
     expect(await isDue("profile", "invoices")).toBe(false);
     expect(await isDue("retired")).toBe(false);
     expect(await due(storage, "c-1", clock.now(), null)).toBe(false);
+    await storage.persons.restrict("c-1", {
+      ground: "legal-claims",
+      categories: ["invoices"],
+      since: new Date(day(30)),
+      by: "r-5",
+    });
+    expect(await isDue("profile")).toBe(true);
+    advance(30);
+    expect(await isDue("invoices")).toBe(false);
+    expect(await isDue("profile", "invoices")).toBe(false);
     await storage.persons.restrict("c-1", {
       ground: "accuracy-contested",
       categories: null,

@@ -127,6 +127,17 @@ const categorized = stamped({
             ],
           },
         },
+        remindCustomer: {
+          module: {
+            payload: ({ z, notPersonal, personal }: CommandPayloadArgs) =>
+              z.object({
+                customerId: notPersonal(z.string()),
+                note: personal(z.string()),
+                nickname: personal(z.string(), { category: "profile" as never }),
+              }),
+            handler: () => [],
+          },
+        },
       },
       policies: {},
       processes: {},
@@ -424,6 +435,71 @@ describe("retention", () => {
     expect(await storage.personalKeys.get("c-1", "default")).not.toBeNull();
     expect((await storage.persons.get("c-1"))?.forgottenAt).toBeNull();
     expect(await app.nextDueAt()).toBeNull();
+  });
+
+  it("forgets a category past its retention while another of the person is restricted", async () => {
+    const { app, run, advance, forgotten, storage } = await setUp({}, categorized);
+    await run("touchCustomer", "c-1");
+    await app.restrict("c-1", { ground: "accuracy-contested", categories: ["default"] as never });
+    await advance(11);
+    expect(await forgotten()).toMatchObject([
+      { personId: "c-1", reason: "retention", whole: false, categories: ["profile"] },
+    ]);
+    expect((await storage.personalKeys.list("c-1")).map(({ category }) => category)).toEqual([
+      "default",
+    ]);
+    expect(await app.nextDueAt()).toBeNull();
+  });
+
+  it("leaves a restricted category alone past its retention, and forgets it once that restriction is lifted, whatever others stand", async () => {
+    const { app, run, advance, forgotten } = await setUp({}, categorized);
+    await run("touchCustomer", "c-1");
+    await app.restrict("c-1", { ground: "accuracy-contested", categories: ["profile"] as never });
+    await app.restrict("c-1", { ground: "legal-claims", categories: ["default"] as never });
+    await advance(11);
+    expect(await forgotten()).toEqual([]);
+    expect(await app.nextDueAt()).toBeNull();
+    await app.unrestrict("c-1", { notice: "given", ground: "accuracy-contested" });
+    await app.runUntilIdle();
+    expect(await forgotten()).toMatchObject([
+      { personId: "c-1", reason: "retention", categories: ["profile"] },
+    ]);
+    expect(await app.nextDueAt()).toBeNull();
+  });
+
+  it("holds the app's retention of a person while any category of theirs is restricted, and no other category's own", async () => {
+    const { app, run, advance, forgotten } = await setUp(retention, categorized);
+    await run("touchCustomer", "c-1");
+    await app.restrict("c-1", { ground: "accuracy-contested", categories: ["default"] as never });
+    await advance(31);
+    const profile = { reason: "retention", whole: false, categories: ["profile"] };
+    expect(await forgotten()).toMatchObject([profile]);
+    expect(await app.nextDueAt()).toBeNull();
+    await app.unrestrict("c-1", { notice: "given" });
+    await app.runUntilIdle();
+    expect(await forgotten()).toMatchObject([profile, { reason: "retention", whole: true }]);
+  });
+
+  it("removes with a category past its retention a dead letter that holds it, what the letter holds of a restricted one included", async () => {
+    const { app, run, advance, forgotten } = await setUp({}, categorized);
+    await run("touchCustomer", "c-1");
+    const commands = app.commands as unknown as Record<
+      string,
+      (payload: object, options: object) => Promise<unknown>
+    >;
+    await commands.remindCustomer?.(
+      { customerId: "c-1", note: "contested", nickname: "Al" },
+      { delay: "5d" },
+    );
+    await app.restrict("c-1", { ground: "accuracy-contested", categories: ["default"] as never });
+    await advance(6);
+    const [letter] = await app.deadLetters.list();
+    expect(letter).toMatchObject({ errorCode: "PROCESSING_RESTRICTED", restricted: true });
+    await advance(5);
+    expect(await app.deadLetters.list()).toEqual([]);
+    expect(await forgotten()).toMatchObject([
+      { categories: ["profile"], removedDeadLetters: [{ id: letter?.id }] },
+    ]);
   });
 
   it("runs no retention without the setting or a declared category: nothing is recorded, due or forgotten", async () => {

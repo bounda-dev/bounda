@@ -89,13 +89,14 @@ export interface ExportedCategory {
    */
   readonly held: boolean;
   /**
-   * When the retention forgets what they hold of it unless they are active again before, or
-   * restricted then, which the retention waits on; `null` when it does not, or they hold none.
+   * When the retention forgets what they hold of it unless they are active again before, or a
+   * restriction holds it then, which the retention waits on; `null` when it does not, or they hold
+   * none.
    */
   readonly keptUntil: string | null;
   /**
-   * When what a forgetting kept of it under an erasure exemption goes, unless they are restricted
-   * then, as `keptUntil`; `null` when it kept nothing.
+   * When what a forgetting kept of it under an erasure exemption goes, unless a restriction holds
+   * it then, as `keptUntil`; `null` when it kept nothing.
    */
   readonly restrictedUntil: string | null;
   readonly laws: { readonly gdpr: GdprCategory };

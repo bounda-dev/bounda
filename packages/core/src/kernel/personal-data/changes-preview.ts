@@ -1,6 +1,6 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import { codePointOrder } from "../../adapter/sql/order.ts";
-import type { StoredPerson } from "../../adapter/storage/person-store.ts";
+import type { StoredPerson, StoredRestriction } from "../../adapter/storage/person-store.ts";
 import {
   DEFAULT_PERSONAL_CATEGORY,
   type HeldPersonalKey,
@@ -18,6 +18,7 @@ import {
 } from "./accepted-declaration.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { mergedIds } from "./merged-ids.ts";
+import { covers } from "./refusal.ts";
 
 /**
  * A change that waits, with what accepting it would have the worker destroy in its next passes.
@@ -30,7 +31,8 @@ export interface PersonalDataChangePreview extends PersonalDataChange {
    */
   readonly persons: number;
   /**
-   * How many more it would once the restriction of their processing is lifted.
+   * How many more it would once the restriction that holds it is lifted: one that covers the
+   * category, or for `default` any of the person's.
    */
   readonly restricted: number;
   /**
@@ -152,6 +154,16 @@ export const previewChanges: PreviewChangesFunction = async ({
     return goes ? [changed] : [];
   };
 
+  // Any restriction holds the app's retention, which forgets the person as a whole; a category's is
+  // held only by one that covers it.
+  const isHeld = (
+    { category, moved }: PersonalDataChange,
+    restrictions: readonly StoredRestriction[],
+  ): boolean =>
+    category === DEFAULT_PERSONAL_CATEGORY || moved !== null
+      ? restrictions.length > 0
+      : covers(restrictions, category);
+
   const tallies = waiting.map((change): readonly [PersonalDataChange, Tally] => [
     change,
     { persons: 0, restricted: 0, told: new Map() },
@@ -178,10 +190,12 @@ export const previewChanges: PreviewChangesFunction = async ({
       // A row is read before its person comes out of the merge.
       const row = rows.get(person) ?? null;
       rows.delete(person);
+      const restrictions =
+        (row?.restrictedSince ?? null) === null ? [] : await storage.persons.restrictions(person);
       for (const [change, tally] of tallies) {
         const of = forgetsFor(change, row, keys.get(person) ?? []);
         if (of.length === 0) continue;
-        if ((row?.restrictedSince ?? null) !== null) {
+        if (isHeld(change, restrictions)) {
           tally.restricted += 1;
           continue;
         }

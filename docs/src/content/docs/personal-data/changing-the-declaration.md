@@ -62,8 +62,9 @@ await app.as("ops-ana").acceptPersonalDataChanges();
   knows when each person was last active, so the numbers may change.
 - **Accepting destroys nothing itself.** The worker's next passes do, as they would for any
   retention that ended: each key goes with a `PersonalDataForgotten`, with `reason: "retention"`,
-  and the recipients of what it held are told. What a forgetting kept goes named in `expired`. A
-  [restricted](/personal-data/restricting/) person is left alone until the restriction is lifted.
+  and the recipients of what it held are told. What a forgetting kept goes named in `expired`. What a
+  [restriction](/personal-data/restricting/) holds waits until it is lifted: any of the person's for
+  `runtime.personalData.retention`, and for a category's retention one that covers the category.
 - **Accept once the new code runs everywhere.** An instance of the previous code goes on keeping what
   it declares, and one that starts after you accepted makes the database accept its longer
   declaration again, so the change waits once more. Nothing is lost either way.
