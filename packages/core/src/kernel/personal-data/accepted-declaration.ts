@@ -232,6 +232,10 @@ const acceptedFieldOf = (
     ? declaration.fields[id]
     : undefined;
 
+export interface AcceptedRuleFunction {
+  (declaration: AcceptedDeclaration | null, category: string): AcceptedCategory | undefined;
+}
+
 export interface FieldAcceptedAtFunction {
   (declaration: AcceptedDeclaration | null, id: string): string | null;
 }
@@ -248,10 +252,7 @@ const sameCategories = (one: readonly string[], other: readonly string[]): boole
   one.length === other.length && one.every((name, at) => name === other[at]);
 
 // A category may go by a name every object has, as `constructor`.
-const acceptedOf = (
-  declaration: AcceptedDeclaration | null,
-  name: string,
-): AcceptedCategory | undefined =>
+export const acceptedOf: AcceptedRuleFunction = (declaration, name) =>
   declaration !== null && Object.hasOwn(declaration.categories, name)
     ? declaration.categories[name]
     : undefined;

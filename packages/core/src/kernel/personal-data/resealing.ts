@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { StorageTransaction } from "../../adapter/adapter.ts";
 import { codePointOrder } from "../../adapter/sql/order.ts";
+import type { AcceptedCategory } from "../../adapter/storage/accepted-declaration-store.ts";
 import {
   DEFAULT_PERSONAL_CATEGORY,
   type HeldPersonalKey,
@@ -42,6 +43,7 @@ import {
 } from "./forgettings.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import {
+  copiedFrom,
   fedFrom,
   olderShapeThrough,
   type RedactedFeeds,
@@ -208,6 +210,12 @@ export interface SealedBefore {
    * `null` when nothing says, as for a field no schema declares.
    */
   readonly acceptedAt: string | null;
+  /**
+   * What the database accepted of that category, left out for one it knows nothing of. A forgetting
+   * asked before the value was moved found no key of it there to keep, and names the category as
+   * forgotten all the same.
+   */
+  readonly rule?: AcceptedCategory;
 }
 
 /**
@@ -288,6 +296,17 @@ export interface OpenSealedWithFunction {
 export const openSealedWith: OpenSealedWithFunction = (keys) => async (sealed) => {
   const key = await keys.opened(sealed.$personal.person, sealed.$personal.key);
   return key === null ? null : { value: await unseal({ key, sealed }) };
+};
+
+// Whether the category the value goes to kept what the forgetting reached when it was asked for.
+const spared = (
+  { rule }: SealedBefore,
+  { payload, timestamp }: Pick<Forgetting, "payload" | "timestamp">,
+): boolean => {
+  if (rule === undefined || rule.acceptedAt > timestamp) return false;
+  if (payload?.reason === "objection") return rule.survivesObjection;
+  // A category's own retention ends what the law keeps in it too; the app's, as a request, does not.
+  return (payload?.reason === "requested" || payload?.whole === true) && rule.survivesRequest;
 };
 
 type Retained = Omit<KeptKey<StoredPersonalKey>, "names">;
@@ -385,7 +404,7 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
   const keptAs = (
     person: string,
     category: string,
-    { retainedSince, lastActiveAt }: KeptSource,
+    { retainedSince, lastActiveAt }: Pick<KeptSource, "retainedSince" | "lastActiveAt">,
   ): Promise<PersonalKey> =>
     following(JSON.stringify([person, category, retainedSince, lastActiveAt]), async () => {
       const alike = (await keys.list(person)).find(
@@ -399,20 +418,19 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
         : { ...(await keys.open(person, alike.key)), retained: true };
     });
 
-  // Whether an objection asked once the field was in the category ended what it kept there, but for
-  // the one that kept the value where it was. A request leaves what another forgetting kept.
+  // Whether an objection among those that ended what the category held ended what was kept of it, but
+  // for the one that kept `source` where it was. A request leaves what another forgetting kept.
   const objectedTo = async (
     person: string,
-    category: string,
-    { key }: KeptSource,
-    reaching: readonly Forgetting[],
+    source: KeptSource | null,
+    ending: readonly Forgetting[],
   ): Promise<boolean> => {
-    const ending = reaching.filter(
-      (one) => one.payload?.reason === "objection" && coverOf(one, category) === "forgot",
+    const objections = ending.filter(({ payload }) => payload?.reason === "objection");
+    if (objections.length === 0) return false;
+    const names = source === null ? [] : await namesOf(person, source.key.fingerprint);
+    return objections.some(
+      ({ payload }) => !payload?.fingerprints?.some((of) => names.includes(of)),
     );
-    if (ending.length === 0) return false;
-    const names = await namesOf(person, key.fingerprint);
-    return ending.some(({ payload }) => !payload?.fingerprints?.some((of) => names.includes(of)));
   };
 
   // The key for a value that opened under those of `from`, `written` telling the forgettings that
@@ -420,9 +438,10 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
   const followed = async (
     person: string,
     category: string,
-    { from, acceptedAt }: SealedBefore,
+    before: SealedBefore,
     written: (forgetting: Forgetting) => boolean,
   ): Promise<ChosenKey> => {
+    const { from, acceptedAt } = before;
     const found = await Promise.all(
       from.map((fingerprint) =>
         sources(JSON.stringify([person, fingerprint]), () => keys.find(person, fingerprint)),
@@ -434,22 +453,36 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
     const reaching =
       acceptedAt === null || held.every((one) => one.category === category)
         ? []
-        : (await forgettingsOf(person)).filter((one) => one.timestamp > acceptedAt && written(one));
+        : (await forgettingsOf(person)).filter(
+            (one) => one.timestamp > acceptedAt && written(one) && coverOf(one, category) !== null,
+          );
+    const ending = reaching.filter(
+      (one) => coverOf(one, category) === "forgot" && !spared(before, one),
+    );
     const [first, ...rest] = held.filter(isKeptSource);
     if (first !== undefined) {
-      const ending = rest.reduce(
+      const source = rest.reduce(
         (soonest, one) => (one.lastActiveAt < soonest.lastActiveAt ? one : soonest),
         first,
       );
-      return (await objectedTo(person, category, ending, reaching))
+      return (await objectedTo(person, source, ending))
         ? thrownAway(person)
-        : { key: await keptAs(person, category, ending), discarded: false };
+        : { key: await keptAs(person, category, source), discarded: false };
     }
-    const by = reaching.find((one) => coverOf(one, category) !== null);
+    const [by] = reaching;
     if (by === undefined) return kept(person, category);
-    return coverOf(by, category) === "retained"
-      ? retainedBy(person, category, by)
-      : thrownAway(person);
+    if (coverOf(by, category) === "retained") return retainedBy(person, category, by);
+    if (ending.includes(by) || (await objectedTo(person, null, ending))) return thrownAway(person);
+    // As that forgetting would have kept it, had the value been there.
+    const lastActiveAt = held.reduce(
+      (soonest, one) =>
+        one.lastActiveAt !== null && one.lastActiveAt < soonest ? one.lastActiveAt : soonest,
+      by.timestamp,
+    );
+    return {
+      key: await keptAs(person, category, { retainedSince: by.timestamp, lastActiveAt }),
+      discarded: false,
+    };
   };
 
   return {
@@ -992,7 +1025,13 @@ const upcastPlanOf = (event: StoredEvent, rewrite: UpcastRewrite, person: string
         field,
         category: fieldCategory(sealed, field),
         from: [
-          ...new Set((feeding.get(field) ?? []).map((stored) => all?.from.get(stored) as string)),
+          ...new Set(
+            copiedFrom(
+              isRecord(current) ? current[field] : undefined,
+              feeding.get(field) ?? [],
+              all?.fields ?? {},
+            ).map((stored) => all?.from.get(stored) as string),
+          ),
         ],
       }));
       return {

@@ -106,6 +106,16 @@ const keptAs = (draft: Draft, { person, keptBy, lastActive }: Key, category: Cat
   return key;
 };
 
+const ruledSince = (known: Accepted | null, rules: Rules, now: number): Accepted["ruled"] =>
+  Object.fromEntries(
+    CATEGORIES.map((name) => [
+      name,
+      known !== null && JSON.stringify(known.rules[name]) === JSON.stringify(rules[name])
+        ? known.ruled[name]
+        : now,
+    ]),
+  ) as Record<Category, number>;
+
 // What a start accepts by itself: what keeps as much or more, and what no data is held of.
 const settle = (draft: Draft): void => {
   const { db, ledgerAccepted } = draft;
@@ -145,7 +155,12 @@ const settle = (draft: Draft): void => {
           own,
         ];
   const same = known !== null && next?.join() === address?.join();
-  db.accepted = { rules, address: next, since: same ? known.since : draft.now };
+  db.accepted = {
+    rules,
+    ruled: ruledSince(behind ?? db.accepted, rules, draft.now),
+    address: next,
+    since: same ? known.since : draft.now,
+  };
   draft.ledgerAccepted = db.accepted;
 };
 
@@ -302,12 +317,12 @@ const coverOf = (one: Forgetting, category: Category): "forgot" | "retained" | n
 // Seals the address where the code marks it: in the clear until then, or in another category,
 // where it stays while the move waits. In the clear, it is left as the first forgetting since left
 // the category. Moved, it follows its key: what forgettings did to the category before it was the
-// address's is nothing to it.
+// address's is nothing to it, and one since destroys nothing the category kept of what was there.
 const move = (draft: Draft): void => {
   const { db } = draft;
   const own = draft.declared.address;
   if (own === null) return;
-  const { rules, address, since } = db.accepted as Accepted;
+  const { rules, ruled, address, since } = db.accepted as Accepted;
   const declared = rulesOf(draft.declared)[own];
   for (const value of db.values) {
     if (value.field !== "address" || value.under === null || value.redacted) continue;
@@ -327,19 +342,34 @@ const move = (draft: Draft): void => {
         (from === null || one.at >= since) &&
         coverOf(one, own) !== null,
     );
+    const spares = (one: Forgetting): boolean =>
+      from !== null &&
+      ruled[own] <= one.at &&
+      (one.reason === "objection"
+        ? rules[own].objection
+        : (one.reason === "requested" || one.whole) && rules[own].request);
+    const objected = reaching.some(
+      (one) =>
+        one.reason === "objection" &&
+        coverOf(one, own) === "forgot" &&
+        !spares(one) &&
+        !(from !== null && from.keptBy !== null && one.keys.includes(from.id)),
+    );
     if (from !== null && from.keptBy !== null) {
-      const objected = reaching.some(
-        (one) =>
-          one.reason === "objection" &&
-          coverOf(one, own) === "forgot" &&
-          !one.keys.includes(from.id),
-      );
       value.under = objected ? null : keptAs(draft, from, own).id;
       continue;
     }
     const [first] = reaching;
     if (first === undefined) {
       value.under = given(draft, value.person, own).id;
+      continue;
+    }
+    if (from !== null && coverOf(first, own) === "forgot" && spares(first)) {
+      const lastActive = Math.min(from.lastActive ?? first.at, first.at);
+      value.under = objected
+        ? null
+        : keptAs(draft, { ...from, keptBy: first.order, lastActive }, own).id;
+      value.kept ||= !objected;
       continue;
     }
     const latest = db.keys
@@ -687,8 +717,10 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
       case "accept": {
         const own = draft.declared.address;
         const accepted = db.accepted as Accepted;
+        const rules = rulesOf(draft.declared);
         db.accepted = {
-          rules: rulesOf(draft.declared),
+          rules,
+          ruled: ruledSince(accepted, rules, draft.now),
           address: own === null ? accepted.address : [own],
           since: draft.now,
         };

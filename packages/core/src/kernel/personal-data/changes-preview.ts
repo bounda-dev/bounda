@@ -133,8 +133,9 @@ export const previewChanges: PreviewChangesFunction = async ({
             (retainedSince !== null && !declared.keeps(changed, "requested"))),
       );
       if (going.length === 0) return null;
-      const inForce = going.some(({ retainedSince }) => retainedSince === null);
-      return { of: [changed], whole: changed === DEFAULT_PERSONAL_CATEGORY && inForce };
+      // What was kept goes on its own, whatever the app's retention does with the rest.
+      const alone = going.every(({ retainedSince }) => retainedSince === null);
+      return { of: [changed], whole: changed === DEFAULT_PERSONAL_CATEGORY && alone };
     }
     if (
       changed === DEFAULT_PERSONAL_CATEGORY &&

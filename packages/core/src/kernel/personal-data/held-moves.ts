@@ -1,7 +1,7 @@
 import type { StorageTransaction } from "../../adapter/adapter.ts";
 import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import { fieldAcceptedAt, waitingMovesOf } from "./accepted-declaration.ts";
+import { acceptedOf, fieldAcceptedAt, waitingMovesOf } from "./accepted-declaration.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { categoryOf, isSealed } from "./crypto.ts";
 import { latestOf } from "./declaration-ledger.ts";
@@ -59,21 +59,23 @@ export interface SealedBeforeInFunction {
   (
     transaction: Accepting,
     owner: () => string | null,
-  ): (sealing: Pick<FieldToSeal, "field" | "from">) => Promise<SealedBefore | undefined>;
+  ): (sealing: FieldToSeal) => Promise<SealedBefore | undefined>;
 }
 
 // What each value to seal again was sealed under, `undefined` for one written in the clear, with
-// when the database accepted its field where the code marks it: by the id the fields of its event,
+// when the database accepted its field where the code marks it, and what of that category: by the id the fields of its event,
 // command or process share, as `eventOwner` gives it.
 export const sealedBeforeIn: SealedBeforeInFunction =
   (transaction, owner) =>
-  async ({ field, from }) => {
+  async ({ field, category, from }) => {
     if (from.length === 0) return undefined;
     const of = owner();
+    const declaration = await declarationOf(transaction);
+    const rule = acceptedOf(declaration, category);
     return {
       from,
-      acceptedAt:
-        of === null ? null : fieldAcceptedAt(await declarationOf(transaction), `${of}:${field}`),
+      acceptedAt: of === null ? null : fieldAcceptedAt(declaration, `${of}:${field}`),
+      ...(rule === undefined ? {} : { rule }),
     };
   };
 

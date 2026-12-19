@@ -1161,6 +1161,68 @@ describe("createResealKeys", () => {
       }
     });
 
+    it("keeps what a category the law keeps would have kept of a forgetting asked before the value was there", async () => {
+      const rule = {
+        retention: null,
+        survivesRequest: true,
+        survivesObjection: false,
+        survivesTenant: true,
+        acceptedAt: EARLIER,
+      };
+      // What the forgetting did, the rule of the category, and what becomes of a value in force,
+      // and of one already kept.
+      for (const [forgetting, ruling, inForce, kept] of [
+        [{}, rule, "kept", "kept"],
+        [{ whole: true }, rule, "kept", "kept"],
+        [{ reason: "retention", whole: true }, rule, "kept", "kept"],
+        [{ reason: "retention" }, rule, "gone", "kept"],
+        [{ reason: "objection" }, rule, "gone", "gone"],
+        [{ reason: "objection" }, { ...rule, survivesObjection: true }, "kept", "kept"],
+        [{}, { ...rule, survivesRequest: false }, "gone", "kept"],
+        // The category kept nothing yet when it was asked for.
+        [{}, { ...rule, acceptedAt: LATER }, "gone", "kept"],
+        [{}, undefined, "gone", "kept"],
+      ] as const) {
+        const { storage, reseal, keep, forget } = await forgettings("mo");
+        const held = await storage.personalKeys.add("mo", "records", await newStoredKey());
+        const left = await keep("invoices");
+        await forget({ reason: "requested", categories: ["books"], ...forgetting });
+        const became = async (fingerprint: string) => {
+          const { key, discarded } = await reseal().event("mo", "books", 1, {
+            from: [fingerprint],
+            acceptedAt: EARLIER,
+            ...(ruling === undefined ? {} : { rule: ruling }),
+          });
+          return discarded ? "gone" : key.retained === true ? "kept" : "in force";
+        };
+        expect([await became(held.fingerprint), await became(left.fingerprint)]).toEqual([
+          inForce,
+          kept,
+        ]);
+      }
+    });
+
+    it("ends with a later objection what an earlier request would have kept", async () => {
+      const { storage, reseal, forget } = await forgettings("mo");
+      const held = await storage.personalKeys.add("mo", "records", await newStoredKey());
+      await forget({ reason: "requested", categories: ["books"] });
+      await forget({ reason: "objection", categories: ["books"] });
+      const rule = {
+        retention: null,
+        survivesRequest: true,
+        survivesObjection: false,
+        survivesTenant: true,
+        acceptedAt: EARLIER,
+      };
+      expect(
+        await reseal().event("mo", "books", 1, {
+          from: [held.fingerprint],
+          acceptedAt: EARLIER,
+          rule,
+        }),
+      ).toMatchObject({ discarded: true });
+    });
+
     it("keeps what is made of several no longer than the first of them to end, and discards a key once none of theirs is left", async () => {
       const { storage, reseal, keep } = await forgettings("mo");
       const inForce = await storage.personalKeys.add("mo", "default", await newStoredKey());
@@ -1691,6 +1753,32 @@ describe("planUpcastReseal", () => {
       expect(rewritten).not.toHaveProperty("mail");
       expect(await unseal({ key, sealed: rewritten.email as never })).toBe(expected);
     }
+  });
+
+  it("follows the value a field copies, not the one that only decides whether it is there", async () => {
+    const mailed = await openedKey(await newStoredKey());
+    const noted = await openedKey(await newStoredKey());
+    const keys = [mailed, noted];
+    const of = { person: "c-1", category: "default" };
+    const mail = await seal({ ...of, key: mailed, value: "ana@example.com" });
+    const note = await seal({ ...of, key: noted, value: "subscribed" });
+    const followed = async (email: Upcast) => {
+      const planned = plan(upcasting(marked, email), {
+        person: "c-1",
+        payload: { customerId: "c-1", mail, note },
+      });
+      if (planned === null || planned === "unsealable" || "bare" in planned) {
+        throw new Error("no plan");
+      }
+      const opened = await planned.opened(async (value) => ({
+        value: value === mail ? "ana@example.com" : "subscribed",
+      }));
+      return opened?.sealing[0]?.from.map((of) => keys.findIndex((key) => key.fingerprint === of));
+    };
+    expect(await followed(({ mail, note }) => ({ email: note === null ? null : mail }))).toEqual([
+      0,
+    ]);
+    expect(await followed(({ mail, note }) => ({ email: `${mail} ${note}` }))).toEqual([0, 1]);
   });
 
   it("names the person the current shape names, or the aggregate when the marks name no field", async () => {

@@ -151,6 +151,8 @@ export interface Restriction {
 
 export interface Accepted {
   readonly rules: Rules;
+  // Since when each category has its rule.
+  readonly ruled: Readonly<Record<Category, number>>;
   // The categories the address may be in, its own last; `null` before any deploy marked it.
   readonly address: readonly Category[] | null;
   // Since when it is there.

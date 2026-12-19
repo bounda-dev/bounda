@@ -2414,6 +2414,14 @@ describe("fedEnvelopes", () => {
     expect(one.givers).toEqual({ note: [ANN, again] });
   });
 
+  it("tells a field is made of the values it copies, and not of those that only decide whether it is there", () => {
+    const told = ({ gift, remark }: Shape) => ({ note: gift === "ring" ? remark : null });
+    const given = { gift: "ring", remark: "twice" };
+    expect(fedWith(told, given, { gift: BOB, remark: ANN }).givers).toEqual({ note: [ANN] });
+    const alike = { gift: "ring", remark: "ring" };
+    expect(fedWith(told, alike, { gift: BOB, remark: ANN }).givers).toEqual({ note: [BOB, ANN] });
+  });
+
   it("gives no personal field the upcasts leave null what gives no personal field", () => {
     const passed = ({ remark, ...payload }: Shape) => ({ ...payload, note: remark ?? null });
     expect(fed(passed, { gift: "flowers" }, { gift: BOB })).toEqual({ gift: BOB });

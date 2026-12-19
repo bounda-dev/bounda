@@ -100,8 +100,9 @@ export interface EnvelopedField {
 
 export type Envelopes = Readonly<Record<string, EnvelopedField>>;
 
-// What a copy an upcast made holds sealed, by the fields of its shape: one envelope each, every
-// envelope whose value gives each, and those alone of the fields the values of several persons give.
+// What a copy an upcast made holds sealed, by the fields of its shape: one envelope each, the
+// envelopes of the values each is made of, as `copiedFrom` tells them, and every envelope that gives
+// each field the values of several persons give.
 export interface FedEnvelopes {
   readonly envelopes: Envelopes;
   readonly givers: Readonly<Record<string, readonly EnvelopedField[]>>;

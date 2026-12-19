@@ -490,6 +490,27 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     expect(await keyOf(adapter, "contact")).toEqual([]);
   });
 
+  it("keeps what the law keeps of a forgetting asked after the deploy, before the value was moved", async () => {
+    for (const [before, after] of [
+      [async () => {}, { categories: ["books"] }],
+      [async () => {}, {}],
+      [forgetting(), { objection: true }],
+    ] as const) {
+      const adapter = adapterOf();
+      const first = await started(adapter, { address: "invoices" }, runningClock());
+      await first.order("c-1");
+      await before(first);
+      await first.app.stop();
+      const { app, address, pass } = await started(adapter, { address: "books" }, first.clock);
+      await app.forget("c-1", after as never);
+      await pass(1);
+      expect(await address()).toBe("books");
+      expect(await keyOf(adapter, "books")).toMatchObject([{ retainedSince: expect.any(String) }]);
+      await pass(6 * 365 + 3);
+      expect(await address()).toBeNull();
+    }
+  });
+
   it("leaves what a forgetting kept to the term of a category that keeps it for less, once accepted", async () => {
     const { app, pass, address, forgotten } = await moved(
       { address: "invoices" },
@@ -521,7 +542,7 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     ): Promise<readonly [persons: number, restricted: number, went: boolean]> => {
       const { app, pass, address } = await moved({ address: "invoices" }, deploy, act);
       await pass(days);
-      const [change] = (await app.previewPersonalDataChanges()).changes;
+      const change = (await app.previewPersonalDataChanges()).changes.find((one) => one.moved);
       await app.acceptPersonalDataChanges();
       await pass(1);
       return [change?.persons ?? -1, change?.restricted ?? -1, (await address()) === null];
@@ -559,6 +580,14 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     ).toEqual([1, 0, true]);
     expect(
       await previewed({ address: undefined }, 1, both(forgetting(), restricting(["books"]))),
+    ).toEqual([1, 0, true]);
+    // What was kept goes apart from what is in force since, past the app's retention too.
+    expect(
+      await previewed(
+        { address: undefined, retention: "90d" },
+        100,
+        both(forgetting(), ({ order }) => order("c-1"), restricting(["books"])),
+      ),
     ).toEqual([1, 0, true]);
   });
 

@@ -91,6 +91,28 @@ describe("planCommandRewrite", () => {
     });
   });
 
+  it("follows the value a field copies, not the one that only decides whether it is there", () => {
+    const guarded = commandOf([
+      ({ mail, note, customerId }: { mail: string; note: unknown; customerId: string }) => ({
+        customerId,
+        email: typeof note === "string" ? mail : null,
+      }),
+    ]);
+    const [mail, note] = [testSealedValue("c-1", "1"), testSealedValue("c-1", "2")];
+    const own = { person: "c-1", category: "contact" };
+    expect(
+      planCommandRewrite({
+        of: guarded,
+        stored,
+        payload: { customerId: "c-1", mail, note },
+        opened: opened(
+          { customerId: "c-1", mail: "ada@example.com", note: "subscribed" },
+          { mail: own, note: own },
+        ),
+      }),
+    ).toMatchObject({ sealing: [{ field: "email", from: [mail.$personal.key] }] });
+  });
+
   it("seals in the default category a value made from a sealed one where no schema declares a field", () => {
     const legacy = commandOf([
       ({ mail, ...rest }: { mail: unknown }) => ({ ...rest, email: mail, contact: `${mail}` }),
