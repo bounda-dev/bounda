@@ -541,9 +541,15 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
   // Databases in files, which a copy is taken of as a backup takes it.
   const files = () => {
     const directory = mkdtempSync(join(tmpdir(), "bounda-unwalked-moves-"));
-    cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+    const databases: { readonly close: () => void }[] = [];
+    // Windows removes no file that is open.
+    cleanups.push(() => {
+      for (const database of databases) database.close();
+      rmSync(directory, { recursive: true, force: true });
+    });
     const open = (name: string) => {
       const { adapter, db } = createNodeSqliteAdapter(join(directory, name));
+      databases.push(db);
       return { adapter, db };
     };
     const live = open("live.db");

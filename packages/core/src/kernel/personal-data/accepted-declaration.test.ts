@@ -20,12 +20,13 @@ import {
   fieldPlace,
   keepingOf,
   leftWaiting,
+  waitingMovesOf,
   walkedAhead,
   walkedFields,
 } from "./accepted-declaration.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 import { readDeclarationLedger } from "./declaration-ledger.ts";
-import { inPlace, movedTo, whereaboutsOf } from "./field-moves.ts";
+import { inPlace, movedOn, movedTo, whereaboutsOf } from "./field-moves.ts";
 
 const START = "2026-03-01T00:00:00.000Z";
 const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
@@ -980,6 +981,18 @@ describe("a field moved to another category", () => {
     });
   });
 
+  it("is told nothing of by a ledger that holds no declaration, nor with none", async () => {
+    const { ledger } = await opened();
+    for (const read of [
+      await readDeclarationLedger({ ledger }),
+      await readDeclarationLedger({ ledger: null }),
+    ]) {
+      expect([...(await read.rules(["orders"]))]).toEqual([]);
+      expect([...(await read.fields([FIELD], ["orders"]))]).toEqual([]);
+    }
+    expect([...waitingMovesOf(null, marking("orders"))]).toEqual([]);
+  });
+
   it("is told by the ledger with how far a walk brought it in each place", async () => {
     const { ledger } = await opened();
     const places = [
@@ -1075,6 +1088,12 @@ describe("a field moved to another category", () => {
     const unanswered = { categories: ["orders"], unanswered: true } as const;
     expect(left(["audits"], ["audits", "orders"], unanswered)).toBe(true);
     expect(left(["audits"])).toBe(false);
+    // A place that names no category, as no code declares, moves nothing.
+    expect(left(["audits"], [], ["audits", "orders"])).toBe(true);
+    expect(left(["orders"], [])).toBe(false);
+    expect([...movedOn(new Map([["audits", "letters"]]), { categories: [] })]).toEqual([
+      ["audits", "letters"],
+    ]);
     expect(
       leftWaiting({
         declaration,
@@ -1085,6 +1104,21 @@ describe("a field moved to another category", () => {
         asked: START,
       }),
     ).toBe(false);
+    // In a category nothing tells the field was ever in, it counts as in that one.
+    expect(
+      leftWaiting({
+        declaration,
+        categories: marking("orders"),
+        field: {
+          categories: ["orders"],
+          acceptedAt: days(1).now,
+          before: [{ categories: ["notes"], acceptedAt: START }],
+        },
+        from: "audits",
+        position: 1,
+        asked: START,
+      }),
+    ).toBe(true);
   });
 
   it("was first where the copy says, past a ledger that held only where it is, as earlier code left it", async () => {

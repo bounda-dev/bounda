@@ -6,7 +6,13 @@ import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { createDisposableKey, seal } from "./crypto.ts";
 import { readDeclarationLedger } from "./declaration-ledger.ts";
-import { addHeld, createHoldingOpen, type HeldMoves, sealedBeforeIn } from "./held-moves.ts";
+import {
+  addHeld,
+  createHoldingOpen,
+  type HeldMoves,
+  rewriteWaitsFor,
+  sealedBeforeIn,
+} from "./held-moves.ts";
 
 const AT = "2026-03-01T00:00:00.000Z";
 
@@ -95,6 +101,35 @@ describe("opening what a reseal moves while its move waits", () => {
     const [one, other] = [left(3), left(2)];
     expect(addHeld(one, other)).toEqual({ ...other, wholes: new Set([2, 3]) });
     expect(addHeld(one, { position: 1, at: 5 })).toEqual({ ...one, position: 1 });
+  });
+});
+
+describe("the move that rewriting a payload in its current shape waits for", () => {
+  it("is that of any value it holds, whatever its name, and none of what holds none", async () => {
+    const sealed = await seal({
+      key: await createDisposableKey(),
+      person: "c-1",
+      category: "invoices",
+      value: "1 Main St",
+    });
+    const waits = (stored: unknown) =>
+      rewriteWaitsFor(
+        {
+          acceptedDeclaration: {
+            get: async () => declared(["invoices", "contact"]),
+            put: async () => {},
+          },
+        },
+        marking,
+        stored,
+        ["contact"],
+      );
+    expect(await waits({ kind: "home", street: sealed })).toEqual({
+      from: "invoices",
+      into: "contact",
+    });
+    expect(await waits({ kind: "home" })).toBeNull();
+    expect(await waits("a payload of no fields")).toBeNull();
   });
 });
 
