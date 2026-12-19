@@ -433,7 +433,6 @@ export const forgetAgain: ForgetAgainFunction = async ({
             asked: forgottenAt,
             fingerprints,
             covers: (key) => coveredBy(scope, [key]).length > 0,
-            now: clock.now(),
           });
         }
         return forgetWithin({

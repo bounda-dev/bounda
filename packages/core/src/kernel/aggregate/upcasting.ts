@@ -2,6 +2,7 @@ import type {
   EventStore,
   LoadArgs,
   ReadAllArgs,
+  ReadByPersonArgs,
   ReadOneArgs,
 } from "../../adapter/storage/event-store.ts";
 import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
@@ -98,13 +99,14 @@ export const unreadOf: UnreadOfFunction = (event) => unreadEvents.get(event);
 const KEEP_UNREAD: unique symbol = Symbol("bounda.keepUnread");
 
 export interface KeepingUnreadFunction {
-  <Args extends LoadArgs | ReadOneArgs>(args: Args): Args;
+  <Args extends LoadArgs | ReadOneArgs | ReadByPersonArgs>(args: Args): Args;
 }
 
 // A load or a `readOne` whose reader fails on its own what an upcast threw on, as `unreadOf` tells,
 // rather than taking the read as refused: only the loader of process instances, whose state fails
 // the instance alone, and the backfill naming a letter's instance. Every other read rejects, so
-// nothing else reads a payload in a shape not its own.
+// nothing else reads a payload in a shape not its own. Of a person's events, those newer code wrote
+// come out so too, for what moves their values and leaves such an event to that code.
 export const keepingUnread: KeepingUnreadFunction = (args) => ({ ...args, [KEEP_UNREAD]: true });
 
 export interface ReadOrThrowFunction {
@@ -345,6 +347,14 @@ const guarded = ({
     }
     throw await errorOf(read.unreadable, read.known);
   };
+  const asReadOrStored = async (event: StoredEvent): Promise<StoredEvent> => {
+    const read = reading(event);
+    if ("event" in read) return read.event;
+    if ("unread" in read) return read.unread;
+    const stored = { ...event };
+    unreadEvents.set(stored, { error: await errorOf(event, read.known) });
+    return stored;
+  };
   const everyReadable = async (
     events: readonly StoredEvent[],
     keepUnread = false,
@@ -365,7 +375,12 @@ const guarded = ({
       return event === null ? null : readable(event, Reflect.get(args, KEEP_UNREAD) === true);
     },
     readAll: async (args) => everyReadable(await eventStore.readAll(args)),
-    readByPerson: async (args) => everyReadable(await eventStore.readByPerson(args)),
+    readByPerson: async (args) => {
+      const events = await eventStore.readByPerson(args);
+      return Reflect.get(args, KEEP_UNREAD) === true
+        ? Promise.all(events.map(asReadOrStored))
+        : everyReadable(events);
+    },
     firstPositions: (persons) => eventStore.firstPositions(persons),
     loadMany: async (args) => {
       const loaded = new Map<string, readonly StoredEvent[]>();

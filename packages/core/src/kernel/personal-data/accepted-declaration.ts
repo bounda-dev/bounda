@@ -116,6 +116,40 @@ export interface MarkedInFunction {
 // this code cannot name.
 export const markedIn: MarkedInFunction = ({ categories }) => categories.at(-1);
 
+export interface CategoryAtArgs {
+  readonly field: AcceptedField;
+  // The category a value of it is sealed in, and when the value was written.
+  readonly from: string;
+  readonly written: string;
+  // As of then, now when left out.
+  readonly asked?: string | undefined;
+}
+
+export interface CategoryAtFunction {
+  (args: CategoryAtArgs): string | undefined;
+}
+
+// Where a value of the field was at `asked`: where the field was marked when it was written, and
+// from there on wherever each move since took it, one that waited having left it where it was.
+// What is still in a category a move that waited then left values in was never moved out of it.
+export const categoryAt: CategoryAtFunction = ({ field, from, written, asked }) => {
+  const place = fieldPlace(field, asked);
+  if (place.categories.slice(0, -1).includes(from)) return from;
+  const places = [...(field.before ?? []), field];
+  const known = places.slice(0, places.indexOf(place) + 1);
+  const first = known.findLastIndex(({ acceptedAt }) => acceptedAt <= written);
+  // Written before anything is known of the field, it was in what a move that waited left, if any.
+  const start =
+    first === -1 ? known[0]?.categories[0] : markedIn(known[first] as AcceptedFieldPlace);
+  return known
+    .slice(Math.max(first, 0) + 1)
+    .reduce(
+      (category, next) =>
+        category !== undefined && next.categories.includes(category) ? category : markedIn(next),
+      start,
+    );
+};
+
 // The categories a field the code marks may still have values in, but the one it marks it in: a
 // move the database has yet to accept leaves them there, kept as long as that one keeps them too,
 // so they go only once both let them. A field the code does not mark, as of a retired type, moves
@@ -268,12 +302,15 @@ export interface AcceptedRuleFunction {
 }
 
 export interface FieldAcceptedAtFunction {
-  (declaration: AcceptedDeclaration | null, id: string): string | null;
+  (declaration: AcceptedDeclaration | null, id: string, category: string): string | null;
 }
 
-// When the database accepted the field where it is now, `null` for one it knows nothing of.
-export const fieldAcceptedAt: FieldAcceptedAtFunction = (declaration, id) =>
-  acceptedFieldOf(declaration, id)?.acceptedAt ?? null;
+// When the database accepted the field where it is now, `null` for one it knows nothing of, or
+// accepts in other categories than this one.
+export const fieldAcceptedAt: FieldAcceptedAtFunction = (declaration, id, category) => {
+  const field = acceptedFieldOf(declaration, id);
+  return field?.categories.includes(category) ? field.acceptedAt : null;
+};
 
 // The field moved to `categories`, after every place it was in.
 const movedTo = (
@@ -285,6 +322,16 @@ const movedTo = (
   acceptedAt: at,
   before: [...before, { categories, acceptedAt }],
 });
+
+// The field as the ledger has it, after the places the copy knows from before any the ledger does,
+// as one recorded before fields kept where they were.
+const withEarlier = (field: AcceptedField, inCopy: AcceptedField | undefined): AcceptedField => {
+  const [first = field] = field.before ?? [];
+  const earlier = (inCopy === undefined ? [] : [...(inCopy.before ?? []), inCopy])
+    .filter(({ acceptedAt }) => acceptedAt < first.acceptedAt)
+    .map(({ categories, acceptedAt }) => ({ categories, acceptedAt }));
+  return earlier.length === 0 ? field : { ...field, before: [...earlier, ...(field.before ?? [])] };
+};
 
 // Whether the field's values are accepted in the category alone.
 const solelyIn = (field: AcceptedField | undefined, category: string): boolean =>
@@ -617,16 +664,18 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           replaced.get(name) ?? acceptedOf(accepted, name);
         for (const [id, { category: own }] of fields) {
           const inCopy = acceptedFieldOf(accepted, id);
-          const inLedger = taking ? sinceFields.get(id) : undefined;
+          const listed = taking ? sinceFields.get(id) : undefined;
+          const inLedger = listed === undefined ? undefined : withEarlier(listed, inCopy);
           const placed = inLedger ?? inCopy ?? inheritedOf(accepted, categories, id);
-          // What the copy holds in the category the code marks the field in alone is in that
-          // category alone, whatever was accepted since.
-          const known = solelyIn(inCopy, own) ? inCopy : placed;
           const category = categories.of(own);
-          const others = (known?.categories ?? []).filter(
+          // A forgetting the copy lacks is applied again where the ledger says its values were, so
+          // they may come to be in a category the copy holds no data of yet: one a move waits for
+          // goes on waiting, whatever is held.
+          const waits = inLedger !== undefined || (inCopy?.categories.length ?? 0) > 1;
+          const others = (placed?.categories ?? []).filter(
             (name) =>
               name !== own &&
-              holds(name) &&
+              (waits || holds(name)) &&
               category !== undefined &&
               changeOf(category, ruleIn(name)) !== null,
           );

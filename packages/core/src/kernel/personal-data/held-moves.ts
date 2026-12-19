@@ -63,8 +63,9 @@ export interface SealedBeforeInFunction {
 }
 
 // What each value to seal again was sealed under, `undefined` for one written in the clear, with
-// when the database accepted its field where the code marks it, and what of that category: by the id the fields of its event,
-// command or process share, as `eventOwner` gives it.
+// when the database accepted its field where the code marks it, `null` while it is accepted
+// elsewhere, as by newer code running beside, and what of that category: by the id the fields of
+// its event, command or process share, as `eventOwner` gives it.
 export const sealedBeforeIn: SealedBeforeInFunction =
   (transaction, owner) =>
   async ({ field, category, from }) => {
@@ -74,7 +75,7 @@ export const sealedBeforeIn: SealedBeforeInFunction =
     const rule = acceptedOf(declaration, category);
     return {
       from,
-      acceptedAt: of === null ? null : fieldAcceptedAt(declaration, `${of}:${field}`),
+      acceptedAt: of === null ? null : fieldAcceptedAt(declaration, `${of}:${field}`, category),
       ...(rule === undefined ? {} : { rule }),
     };
   };

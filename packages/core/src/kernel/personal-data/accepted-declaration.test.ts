@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
+import type {
+  AcceptedDeclaration,
+  AcceptedField,
+} from "../../adapter/storage/accepted-declaration-store.ts";
 import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import { pendingEvent, testPersonalKey } from "../../adapter/testing/fixtures.ts";
@@ -11,11 +15,13 @@ import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import {
   type CreateDeclarationAcceptanceArgs,
+  categoryAt,
   createDeclarationAcceptance,
   fieldPlace,
   keepingOf,
 } from "./accepted-declaration.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
+import { readDeclarationLedger } from "./declaration-ledger.ts";
 
 const START = "2026-03-01T00:00:00.000Z";
 const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
@@ -841,6 +847,72 @@ describe("a field moved to another category", () => {
     expect(fieldPlace(field, START)).toBe(places[0]);
     const { before: _, ...alone } = field;
     expect(fieldPlace(alone, START)).toBe(alone);
+  });
+
+  it("had a value where it was written, then wherever a move that did not wait took it", () => {
+    const field = (...places: readonly (readonly [number, ...string[]])[]): AcceptedField => {
+      const [last, ...before] = places
+        .map(([day, ...held]) => ({ categories: held, acceptedAt: days(day).now }))
+        .reverse();
+      return { ...(last as AcceptedField), before: before.reverse() };
+    };
+    const where = (of: AcceptedField, from: string, written: number, asked?: number) =>
+      categoryAt({
+        field: of,
+        from,
+        written: days(written).now,
+        asked: asked === undefined ? undefined : days(asked).now,
+      });
+    const moved = field([1, "a"], [2, "b"], [3, "b", "c"], [4, "c"]);
+    expect([1, 2, 3, 4].map((asked) => where(moved, "a", 1, asked))).toEqual(["a", "b", "b", "c"]);
+    expect(where(moved, "a", 1)).toBe("c");
+    expect(where(moved, "a", 2, 3)).toBe("b");
+    // Written once the move waited, in the category the code marked it in.
+    expect(where(moved, "c", 3, 3)).toBe("c");
+    expect(where(moved, "b", 3, 3)).toBe("b");
+    // Back where it was, out of a category it waits to leave.
+    expect(where(field([1, "a"], [2, "b"], [3, "b", "a"]), "a", 1, 3)).toBe("b");
+    // Before anything is known of it.
+    expect(where(field([2, "b", "a"], [3, "c"]), "a", 1, 2)).toBe("b");
+    expect(where(field([2, "a"], [3, "c"]), "a", 1, 2)).toBe("a");
+  });
+
+  it("goes on waiting in a restored copy to leave what only the ledger says it was in", async () => {
+    const { storage, ledger } = await opened(["orders"]);
+    await at(marking("orders"), { storage, ledger }).settle();
+    const restore = await copyOf({ storage });
+    await at(marking("audits", "2y"), { storage, ledger }, days(1)).settle();
+    await restore();
+    const back = marking("orders");
+    for (const later of [2, 3]) {
+      await at(back, { storage, ledger }, days(later)).settle();
+      expect(await fieldOf({ storage })).toEqual({
+        categories: ["audits", "orders"],
+        acceptedAt: days(2).now,
+        before: [
+          { categories: ["orders"], acceptedAt: START },
+          { categories: ["audits"], acceptedAt: days(1).now },
+        ],
+      });
+    }
+  });
+
+  it("was first where the copy says, past a ledger that held only where it is, as earlier code left it", async () => {
+    const { storage, ledger } = await opened(["orders", "audits"]);
+    await at(marking("orders", "2y"), { storage, ledger }).settle();
+    const restore = await copyOf({ storage });
+    await at(marking("audits", "2y"), { storage, ledger }, days(1)).settle();
+    const accepted = (await storage.acceptedDeclaration.get()) as AcceptedDeclaration;
+    const { before, ...place } = (await fieldOf({ storage })) as AcceptedField;
+    const earlier = await memory().createForgetLedger({ tenant: "default" });
+    await (await readDeclarationLedger({ ledger: earlier })).record({
+      ...accepted,
+      fields: { [FIELD]: place },
+    });
+    await restore();
+    await at(marking("audits", "2y"), { storage, ledger: earlier }, days(2)).settle();
+    expect(await fieldOf({ storage })).toEqual({ ...place, before });
+    expect(before).toEqual([{ categories: ["orders"], acceptedAt: START }]);
   });
 
   it("is kept by the move that waited when a forgetting was asked for alone", async () => {

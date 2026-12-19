@@ -1629,6 +1629,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         wrapping,
         marks: walked,
         batchSize: config.runtime.dispatcher.batchSize,
+        clock,
         sealedForGood: () => settledScrubs.sealed(),
       });
     }

@@ -34,10 +34,11 @@ const categoriesOf = (retired: boolean) => ({
   books: { basis: "legal-obligation", retention: "6y", ...said },
   receipts: { basis: "legal-obligation", retention: "1y", ...said },
   contact: { basis: "consent", retention: "30d", ...said },
+  news: { basis: "consent", retention: "30d", ...said },
 });
 
 // The category the address is marked in, `undefined` for the default one.
-type Address = "invoices" | "books" | "receipts" | "contact" | undefined;
+type Address = "invoices" | "books" | "receipts" | "contact" | "news" | undefined;
 
 // How the address is named: `address`, `addr`, or `address` as an upcast renames `addr`.
 type Named = "address" | "addr" | "renamed";
@@ -533,6 +534,46 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     expect(await keyOf(adapter, "invoices")).toMatchObject([{ retainedSince: null }]);
     await pass(1);
     expect(await address()).toBe("invoices");
+  });
+
+  it("moves back, once its deploy is undone, what a forgetting moved before the walk", async () => {
+    const { adapter, app, clock, address } = await deployed(
+      { address: "invoices" },
+      { address: "books" },
+    );
+    await app.forget("c-1", { categories: ["contact"] as never });
+    expect(await address()).toBe("books");
+    await app.stop();
+    const undone = await started(adapter, { address: "invoices" }, clock);
+    await undone.pass(1);
+    expect(await undone.address()).toBe("invoices");
+  });
+
+  it("is left in force by the walk of earlier code running beside, its old category forgotten since", async () => {
+    const adapter = adapterOf();
+    const earlier = await started(adapter, { address: "contact" }, runningClock());
+    await earlier.order("c-1");
+    const { app, pass, address } = await started(adapter, { address: "news" }, earlier.clock);
+    await app.forget("c-1", { categories: ["contact"] as never });
+    expect(await address()).toBe("news");
+    await earlier.pass(0.001);
+    await earlier.app.stop();
+    await pass(0.01);
+    expect(await address()).toBe("news");
+  });
+
+  it("forgets a person newer code, deployed beside, wrote an event of", async () => {
+    const { adapter, app, clock, pass, address } = await deployed(
+      { address: "contact", named: "addr" },
+      { address: "receipts", named: "addr" },
+    );
+    await pass(1);
+    const newer = await started(adapter, { address: "receipts", named: "renamed" }, clock);
+    await newer.order("c-1");
+    await newer.app.stop();
+    await app.forget("c-1", { categories: ["contact"] as never });
+    expect(await keyOf(adapter, "contact")).toEqual([]);
+    expect(await address()).toBe("receipts");
   });
 
   it("destroys nothing of what had moved when the app stood stopped past the retention it left", async () => {

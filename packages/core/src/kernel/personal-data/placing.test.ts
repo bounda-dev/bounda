@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
 import type { AcceptedField } from "../../adapter/storage/accepted-declaration-store.ts";
-import { pendingEvent } from "../../adapter/testing/fixtures.ts";
+import { pendingEvent, testMetadata } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { storedTypesOf } from "../aggregate/stored-types.ts";
+import { withReadGuard } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processAggregateType } from "../process/lifecycle.ts";
 import { newStoredKey, openedKey, testWrapping } from "../test-support.ts";
@@ -50,7 +52,7 @@ const aggregates = {
       retired: new Set(),
       retiredProcesses: new Set(),
       lineage: new Map([["Ordered", { type: "Ordered", retired: false, identity: "Ordered" }]]),
-      eventsByType: { Ordered: { personal } },
+      eventsByType: { Ordered: { personal, schemaVersion: 1 } },
     },
   },
   storedMarks: NO_STORED_MARKS,
@@ -72,8 +74,27 @@ interface Enveloped {
   readonly $personal: { readonly key: string; readonly category: string };
 }
 
-const opened = async (field: AcceptedField = MOVED) => {
-  const storage = await memory().createStorage();
+// `guarded` as an app reads, which refuses what newer code wrote.
+const opened = async (field: AcceptedField = MOVED, { guarded = false } = {}) => {
+  const stored = await memory().createStorage();
+  const storage: Storage = {
+    ...stored,
+    transact: (work) =>
+      stored.transact((transaction) =>
+        work(
+          guarded
+            ? {
+                ...transaction,
+                eventStore: withReadGuard({
+                  eventStore: transaction.eventStore,
+                  aggregates,
+                  stored: storedTypesOf([]),
+                }),
+              }
+            : transaction,
+        ),
+      ),
+  };
   await storage.transact((transaction) =>
     transaction.acceptedDeclaration.put({
       categories: {},
@@ -91,6 +112,7 @@ const opened = async (field: AcceptedField = MOVED) => {
     wrapping: testWrapping(createFixedClock()),
     marks: "m1",
     batchSize: 2,
+    clock: createFixedClock(new Date(day(20))),
     sealedForGood: () => told.push("sealed"),
   });
   const sealedIn = async (category: string, key = orders, person = "c-1") => ({
@@ -101,6 +123,7 @@ const opened = async (field: AcceptedField = MOVED) => {
     timestamp: string,
     payload: unknown,
     [aggregateType, type]: readonly [string, string] = ["customer", "Ordered"],
+    schemaVersion = 1,
   ): Promise<void> => {
     const expectedVersion = versions.get(aggregateType) ?? 0;
     versions.set(aggregateType, expectedVersion + 1);
@@ -116,6 +139,7 @@ const opened = async (field: AcceptedField = MOVED) => {
             version: expectedVersion + 1,
             type,
           }),
+          metadata: { ...testMetadata, schemaVersion },
           id: `${aggregateType}-${expectedVersion}`,
           payload,
           timestamp,
@@ -189,6 +213,49 @@ describe("before a forgetting asked for now", () => {
     expect(await events()).toEqual(before);
   });
 
+  it("leaves where it is what another field's move to the same category waits to take, as the walk does", async () => {
+    const { placing, sealedIn, write, placed, storage } = await opened();
+    const letters = await newStoredKey();
+    await storage.personalKeys.add("c-1", "letters", letters);
+    await write(day(1), await sealedIn("letters", letters));
+    await storage.transact((transaction) =>
+      transaction.acceptedDeclaration.put({
+        categories: {
+          letters: {
+            retention: null,
+            survivesRequest: true,
+            survivesObjection: true,
+            survivesTenant: true,
+            acceptedAt: day(0),
+          },
+        },
+        fields: { [EVENT]: MOVED, [STATE]: { ...MOVED, categories: ["letters", "audits"] } },
+      }),
+    );
+    await placing.now("c-1");
+    expect(await placed()).toEqual(["letters"]);
+  });
+
+  it("notes that its marks walk once it put something, so the walk of any others begins again", async () => {
+    const { placing, sealedIn, write, storage } = await opened();
+    const startedOf = (marks: string) =>
+      storage.checkpointStore.get(`${BACKFILL_PREFIX}${marks}:started`);
+    await placing.now("c-1");
+    expect(await startedOf("m1")).toBe(0);
+    await write(day(1), await sealedIn("orders"));
+    await placing.now("c-1");
+    expect(await startedOf("m1")).toBe(Date.parse(day(20)));
+  });
+
+  it("leaves alone what newer code wrote, and puts the rest", async () => {
+    const { placing, sealedIn, write, placed } = await opened(MOVED, { guarded: true });
+    await write(day(1), await sealedIn("orders"));
+    await write(day(2), await sealedIn("orders"), ["customer", "Ordered"], 2);
+    await write(day(3), await sealedIn("orders"));
+    await placing.now("c-1");
+    expect(await placed()).toEqual(["audits", "orders", "audits"]);
+  });
+
   it("drops the snapshot of what it seals anew", async () => {
     const { placing, sealedIn, write, storage } = await opened();
     await write(day(1), await sealedIn("orders"));
@@ -236,7 +303,6 @@ const again = (asked: number, fingerprints?: readonly string[]) => ({
   asked: day(asked),
   fingerprints,
   covers: () => true,
-  now: new Date(day(20)),
 });
 
 describe("a forgetting applied again", () => {

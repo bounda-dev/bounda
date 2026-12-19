@@ -544,7 +544,7 @@ const PINNED: readonly Pinned[] = [
     steps: [by("invoice"), { do: "backUp" }, wait(400), forget(), { do: "restore" }, by("remind")],
   },
   {
-    name: "a forgetting destroys a category the address was in only before a copy was restored",
+    name: "a restored copy goes on waiting for the address to leave a category only the ledger says it was in",
     adapters: ["sqlite"],
     declaration: { ...FIRST, address: "contact" },
     steps: [
@@ -636,7 +636,7 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
-    name: "a forgetting replayed of where the address had left leaves it back where it is now",
+    name: "a forgetting replayed of where the address had left leaves it where it was then",
     adapters: ["sqlite"],
     declaration: { ...FIRST, address: "invoices" },
     steps: [
@@ -649,6 +649,31 @@ const PINNED: readonly Pinned[] = [
       deploy({ address: "invoices" }),
       { do: "restore" },
       forget(["default"]),
+    ],
+  },
+  {
+    name: "a forgetting replayed of where the address waited to go leaves it where the law keeps it",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      deploy({ address: "contact" }),
+      forget(["contact"]),
+      deploy({ address: "invoices" }),
+      { do: "restore" },
+    ],
+  },
+  {
+    name: "a forgetting replayed keeps what had moved by then to where a law keeps it, though its field waits to go back",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, address: "contact" },
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      deploy({ address: "records" }),
+      forget(),
+      deploy({ address: "contact" }),
+      { do: "restore" },
     ],
   },
   {

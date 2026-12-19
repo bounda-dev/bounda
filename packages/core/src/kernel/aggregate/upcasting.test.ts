@@ -312,6 +312,11 @@ describe("withUpcasting", () => {
         stored({ id: "ahead", aggregateId: "o-9", schemaVersion: 4, person: "c-1", payload: {} }),
       ],
     });
+    const [kept] = await store.readByPerson(
+      keepingUnread({ person: "c-1", afterPosition: 0, limit: 10 }),
+    );
+    expect(kept).toMatchObject({ id: "ahead", payload: {} });
+    expect(unreadOf(kept as StoredEvent)).toMatchObject({ error: { code: "SCHEMA_AHEAD" } });
     for (const read of everyRead(store, "o-9")) {
       const error = await read().then(
         () => undefined,

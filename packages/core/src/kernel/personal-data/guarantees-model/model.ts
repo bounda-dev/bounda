@@ -165,17 +165,19 @@ const settle = (draft: Draft): void => {
       ruled === undefined || !holds(name) ? declared[name] : widest(ruled[name], declared[name]),
     ]),
   ) as unknown as Rules;
-  // A copy that holds the address in its own category alone has no value elsewhere.
-  const inCopy = db.accepted?.address ?? null;
-  const settled = inCopy !== null && inCopy.length === 1 && inCopy[0] === own;
-  const known = settled || behind === null ? db.accepted : behind;
-  const address = known?.address ?? null;
+  const address = (behind ?? db.accepted)?.address ?? null;
+  // A category the address waits to leave goes on so whatever is held of it, as does each one the
+  // ledger says it was in and the copy lacks: a forgetting applied again may put a value there.
+  const waiting =
+    (db.accepted?.address?.length ?? 0) > 1 ||
+    (behind !== null && JSON.stringify(behind) !== JSON.stringify(db.accepted));
   const next =
     own === null
       ? address
       : [
           ...(address ?? []).filter(
-            (name) => name !== own && holds(name) && keepsLess(declared[own], rules[name]),
+            (name) =>
+              name !== own && (waiting || holds(name)) && keepsLess(declared[own], rules[name]),
           ),
           own,
         ];
@@ -418,8 +420,23 @@ interface Placed {
   readonly into: Category;
 }
 
-// Each address the person holds sealed, and where it belonged at `at`: where it was accepted to be
-// then, for one written by then, and where it is now for the rest.
+// Where an address written at `written` and sealed in `from` was at `at`: where it was written, and
+// then wherever each move took it, but for one that waited.
+const whereAt = (accepted: Accepted, from: Category, written: number, at: number): Category => {
+  const last = placeAt(accepted, at) as Place;
+  if (last.address.slice(0, -1).includes(from)) return from;
+  const places = [...accepted.before, placeIn(accepted) as Place];
+  const known = places.slice(0, places.findIndex(({ since }) => since === last.since) + 1);
+  const first = known.findLastIndex(({ since }) => since <= written);
+  let category = known[Math.max(first, 0)]?.address.at(first === -1 ? 0 : -1) as Category;
+  for (const { address } of known.slice(Math.max(first, 0) + 1)) {
+    if (!address.includes(category)) category = address.at(-1) as Category;
+  }
+  return category;
+};
+
+// Each address the person holds sealed, and where it belonged at `at`: where it was then, for one
+// written by then, and where it is now for the rest.
 const placesOf = (draft: Draft, person: Person, at?: number): readonly Placed[] => {
   const { accepted, values } = draft.db;
   const own = draft.declared.address;
@@ -428,13 +445,10 @@ const placesOf = (draft: Draft, person: Person, at?: number): readonly Placed[] 
     if (value.person !== person || value.field !== "address" || value.redacted) return [];
     const from = keyOf(draft, value.under);
     if (from === undefined) return [];
-    const then = at !== undefined && value.at <= at ? placeAt(accepted, at) : null;
-    const { address } = then ?? (placeAt(accepted) as Place);
-    const into = address.includes(from.category)
-      ? from.category
-      : then === null
-        ? own
-        : (address.at(-1) as Category);
+    const { category } = from;
+    const stays = accepted.address?.includes(category) === true ? category : own;
+    const into =
+      at !== undefined && value.at <= at ? whereAt(accepted, category, value.at, at) : stays;
     return [{ value, from, into }];
   });
 };

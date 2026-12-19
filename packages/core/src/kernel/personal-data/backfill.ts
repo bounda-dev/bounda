@@ -248,6 +248,38 @@ export const walkedThrough: WalkedThroughFunction = (checkpoints, marks) => {
   return Math.min(at(rows.position), ...left.map((position) => position - 1));
 };
 
+export interface WalkBegunFunction {
+  (
+    checkpoints: Pick<CheckpointStore, "get" | "list" | "compareAndSet" | "remove">,
+    marks: string,
+    at: number,
+  ): Promise<boolean>;
+}
+
+// Notes that values are sealed as `marks` say, at `at` first, so the walk of any others, as of a
+// deploy gone back to, begins again. Once marks walked since these were, what they sealed follows
+// them, as a field moved to another category, so these walk again from the first event: `true`.
+export const walkBegun: WalkBegunFunction = async (checkpoints, marks, at) => {
+  const rows = rowsOf(marks);
+  const started = await checkpoints.get(rows.started);
+  const again =
+    started !== 0 && walkedSince(marks, started, backfillRowsOf(await checkpoints.list()));
+  if (again) {
+    for (const row of [
+      rows.position,
+      rows.stores,
+      rows.rewrite,
+      rows.started,
+      rows.waiting,
+      rows.waitingAt,
+    ]) {
+      await checkpoints.remove(row);
+    }
+  }
+  await checkpoints.compareAndSet(rows.started, 0, at);
+  return again;
+};
+
 export interface WalkAgainFunction {
   (
     checkpoints: Pick<CheckpointStore, "get" | "set" | "remove">,
@@ -508,25 +540,9 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   const othersRunning = (at: number, listed: readonly BackfillRow[]): boolean =>
     listed.some(runsOther(marks, at));
 
-  // When the first pass under these marks ran. Once marks walked since these were, what they
-  // sealed follows them, as a field moved to another category, so these walk again from the first
-  // event, as when a deploy goes back to them.
-  const startedAt = async (at: number, listed: readonly BackfillRow[]): Promise<number> => {
-    const started = await checkpointStore.get(rows.started);
-    if (started !== 0 && walkedSince(marks, started, listed)) {
-      for (const row of [
-        rows.position,
-        rows.stores,
-        rows.rewrite,
-        rows.started,
-        rows.waiting,
-        rows.waitingAt,
-      ]) {
-        await checkpointStore.remove(row);
-      }
-      caughtUp = false;
-    }
-    await checkpointStore.compareAndSet(rows.started, 0, at);
+  // When the first pass under these marks ran, or a forgetting first put values where they say.
+  const startedAt = async (at: number): Promise<number> => {
+    if (await walkBegun(checkpointStore, marks, at)) caughtUp = false;
     return checkpointStore.get(rows.started);
   };
 
@@ -851,7 +867,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     // under alone, which may have changed since the start: marks that no longer settle it hold.
     const fresh = await withFreshMarks({ eventStore: storage.eventStore, aggregates });
     let { listed, heldBack } = await listRows();
-    const started = await startedAt(at, listed);
+    const started = await startedAt(at);
     const others = othersRunning(at, listed);
     if (others) {
       settled = false;

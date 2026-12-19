@@ -112,7 +112,9 @@ Once the database takes the field in its new category, forgetting the old one no
 value, and forgetting the new one does, even before the worker gets to it: a forgetting, the
 retention's included, first moves the person's own values. One the [forget
 ledger](/personal-data/forget-ledger/) applies again after a restore goes by where the field was when it was
-asked for: what it destroyed before the move is destroyed again, and what had moved by then stays.
+asked for: what it destroyed before the move is destroyed again, and what had moved by then stays. A
+move to a category that keeps less, which [waits for you](#changing-a-category), waits in a restored
+copy as it did before, though the copy holds nothing yet in the category the field leaves.
 
 A [remembered answer](/personal-data/forgetting/#remembered-answers) sealed under the earlier
 marks, which may quote it, is erased, and a snapshot of its stream is dropped and folded again. A
