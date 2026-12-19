@@ -356,6 +356,37 @@ describe("a forgetting recorded after the event", () => {
     expect(asked).toEqual(["ana", "ana", "bo", "bo", "cy", "cy"]);
   });
 
+  it.each([true, false])(
+    "fails instead of asking for ever when what it fetched does not name a kept key, fetching on its own: %s",
+    async (fetching) => {
+      const { keys, of } = await replacedTwice("ana", "bo");
+      const ring = createSealingKeyRing({
+        keys: {
+          ...keys,
+          // The answer is held by a fingerprint the key of `ana` no longer goes by.
+          predecessors: async (person, fingerprints) => {
+            if (person === "ana") Object.assign(of("ana").firstNow, { fingerprint: "other" });
+            return keys.predecessors(person, fingerprints);
+          },
+        },
+        fetching,
+      });
+      const write = async (person: string): Promise<PersonalKey> => {
+        for (let turn = 0; turn < 3; turn += 1) {
+          try {
+            return await ring.forWrite(person, "invoices", at(4));
+          } catch (error) {
+            if (!(error instanceof KeysMissingError)) throw error;
+            await ring.fetch(error.persons);
+          }
+        }
+        throw new Error("still asking");
+      };
+      await expect(write("ana")).rejects.toThrow('a person\'s category "invoices" replaced');
+      expect(await write("bo")).toBe(of("bo").firstNow);
+    },
+  );
+
   it("asks nothing of a person with one key kept by one forgetting, which needs no name", async () => {
     const { keys, asked, of } = await replacedTwice("ana", "bo");
     const ring = createSealingKeyRing({

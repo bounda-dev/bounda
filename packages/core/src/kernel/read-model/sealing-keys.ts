@@ -149,6 +149,8 @@ export const createSealingKeyRing: CreateSealingKeyRingFunction = ({ keys, fetch
   const replaced = new Map<string, readonly string[]>();
   // The categories a value was written in that took what a kept key replaced.
   const unnamed = new Set<string>();
+  // The persons and categories `fetchReplaced` has answered for.
+  const answered = new Set<string>();
   let disposable: Promise<PersonalKey> | null = null;
   // One key no store keeps per person the ring writes for without a key of their own.
   const discarded = new Map<string, Promise<PersonalKey>>();
@@ -168,6 +170,9 @@ export const createSealingKeyRing: CreateSealingKeyRingFunction = ({ keys, fetch
   // under the key their event opened under. For every person held at once, so the batch that lacks
   // one person's runs again once, not once for each.
   const fetchReplaced = async (): Promise<void> => {
+    const asked = [...forgotten.keys()].flatMap((person) =>
+      [...unnamed].map((category) => JSON.stringify([person, category])),
+    );
     const missing = [...forgotten].flatMap(([person, forgettings]) => {
       const named = namedBy(forgettings);
       const theirs = (held.get(person) ?? []).filter(isKept).filter(inPlace);
@@ -187,6 +192,7 @@ export const createSealingKeyRing: CreateSealingKeyRingFunction = ({ keys, fetch
         replaced.set(fingerprint, await keys.predecessors(person, [fingerprint]));
       }),
     );
+    for (const id of asked) answered.add(id);
   };
   const fetch = async (persons: Iterable<string>): Promise<void> => {
     const missing = [...new Set(persons)].filter((person) => !held.has(person));
@@ -227,6 +233,12 @@ export const createSealingKeyRing: CreateSealingKeyRingFunction = ({ keys, fetch
       event,
     });
     if (key !== "unnamed") return key ?? discardedOf(person);
+    // Asking again would answer the same, and whoever runs the work again would never end.
+    if (answered.has(JSON.stringify([person, category]))) {
+      throw new Error(
+        `What the keys kept of a person's category "${category}" replaced was fetched, and does not tell which key a value goes under`,
+      );
+    }
     unnamed.add(category);
     if (!fetching) throw new KeysMissingError([person]);
     await fetchReplaced();
