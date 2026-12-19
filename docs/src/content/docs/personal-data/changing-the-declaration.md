@@ -106,8 +106,17 @@ worker walks the stream again, opens each value sealed under a category its fiel
 and seals it under the right one. A value takes what happened to it along: in force, it stays in
 force, whatever was forgotten of the new category before the field was in it; kept by a forgetting,
 it stays kept, read only by a query that [names a basis](/personal-data/read-models/#what-a-forgetting-kept), and its
-retention goes on from when the person was last active. From then on forgetting the old category no longer reaches the value, and
-forgetting the new one does. A [remembered answer](/personal-data/forgetting/#remembered-answers) sealed under the earlier
+retention goes on from when the person was last active.
+
+Once the database takes the field in its new category, forgetting the old one no longer reaches the
+value, and forgetting the new one does, even before the worker gets to it: a forgetting, the
+retention's included, first moves the person's own values. One the [forget
+ledger](/personal-data/forget-ledger/) applies again after a restore goes by where the field was when it was
+asked for: what it destroyed before the move is destroyed again, and what had moved by then stays. What
+one keeps in a category the field left since for one that keeps less waits there for you, as before
+the restore, unless you had accepted that move.
+
+A [remembered answer](/personal-data/forgetting/#remembered-answers) sealed under the earlier
 marks, which may quote it, is erased, and a snapshot of its stream is dropped and folded again. A
 value no key opens any more, its
 person forgotten in its old category, stays as it is: it was forgotten already. Going back to

@@ -122,6 +122,7 @@ import {
 } from "./personal-data/ledger-in-force.ts";
 import { marksPersonalData, marksPersonalFields } from "./personal-data/marks.ts";
 import { createNewKeys } from "./personal-data/new-keys.ts";
+import { createValuePlacing, type ValuePlacing } from "./personal-data/placing.ts";
 import type { ForgetAgainEntry } from "./personal-data/reconciliation.ts";
 import { withoutWithdrawalIds } from "./personal-data/redaction-withdrawal.ts";
 import { walkFingerprint } from "./personal-data/resealing.ts";
@@ -1174,6 +1175,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     let acceptance: DeclarationAcceptance | null = null;
     const declarationCurrent = async (): Promise<void> => acceptance?.current();
     const newKeys = createNewKeys();
+    let placing: ValuePlacing | undefined;
     const intentions = createForgetIntentions({
       ledger: forgetLedger?.store ?? null,
       categories: adapted.personalKeys,
@@ -1183,6 +1185,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       // Read when an intention is written, by then the watch below exists.
       reached: () => restores.reached(),
       declarationCurrent,
+      placing: () => placing,
       ...(formerLedgers === null ? {} : { formers: () => formerLedgers.opened() }),
     });
     const unreadLedgerCategoriesAtStart = unreadCategoriesAtStart({
@@ -1617,6 +1620,19 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       databaseOf: readModelAdapter,
       clock,
     });
+    if (walked !== null) {
+      placing = createValuePlacing({
+        storage: written,
+        categories: personalCategories,
+        aggregates,
+        processes: processDefinitions,
+        wrapping,
+        marks: walked,
+        batchSize: config.runtime.dispatcher.batchSize,
+        clock,
+        sealedForGood: () => settledScrubs.sealed(),
+      });
+    }
     const { recordsActivity, retention, retentionDue } = createRetention({
       aggregates,
       processes: processDefinitions,

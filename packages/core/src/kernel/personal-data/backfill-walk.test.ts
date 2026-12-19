@@ -23,6 +23,7 @@ import {
   createPersonalDataBackfill,
   othersRunningIn,
   type PersonalDataBackfillStatus,
+  walkedThrough,
 } from "./backfill.ts";
 import { seal } from "./crypto.ts";
 import { HOLD_MS } from "./hold.ts";
@@ -2774,5 +2775,35 @@ describe.each([
     await walk.backfill.sweep(walk.clock.now());
 
     expect(await rows(storage)).toMatchObject({ "m1:position": 3, "m1:rewrite": 2 });
+  });
+});
+
+describe("how far a walk left every value where its marks say", () => {
+  const row = (name: string, position: number, marks = "m1") => ({
+    subscriber: `${BACKFILL_PREFIX}${marks}:${name}`,
+    position,
+  });
+  it.each([
+    ["nowhere before it walks", [], 0],
+    ["where it walked to", [row("started", 5), row("position", 40)], 40],
+    [
+      "before the first event it left in an older shape",
+      [row("position", 40), row("rewrite", 7)],
+      6,
+    ],
+    ["before the first value that waits", [row("position", 40), row("waiting", 9)], 8],
+    ["no further than it walked", [row("position", 4), row("waiting", 9)], 4],
+    [
+      "nowhere once other marks walked since",
+      [row("started", 5), row("position", 40), row("started", 6, "m0")],
+      0,
+    ],
+    [
+      "as far, other marks having walked before",
+      [row("started", 5), row("position", 40), row("started", 4, "m2")],
+      40,
+    ],
+  ])("is %s", (_, checkpoints, through) => {
+    expect(walkedThrough(checkpoints, "m1")).toBe(through);
   });
 });

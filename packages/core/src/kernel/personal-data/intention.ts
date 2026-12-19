@@ -30,6 +30,7 @@ import { appliedEntryOf, readCommitted } from "./applied-record.ts";
 import type { ForgetScope } from "./forget.ts";
 import type { BoundedForgetLedger } from "./forget-ledger.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
+import type { ValuePlacing } from "./placing.ts";
 
 // A disclosure as the ledger keeps it, with its transfer as it was first recorded, and whose data.
 export interface PersonLedgerDisclosure extends LedgerDisclosure {
@@ -112,6 +113,11 @@ export interface ForgetIntentions {
    * `ForgetLedgerUnavailableError`, before the port is called.
    */
   disclose(disclosures: readonly PersonLedgerDisclosure[], at: string): Promise<void>;
+  /**
+   * What `intend` puts the person's values in place with, for a forgetting applied again, which
+   * takes no intention; `undefined` for an app that marks nothing.
+   */
+  placing(): ValuePlacing | undefined;
 }
 
 export interface CoveredByFunction {
@@ -254,6 +260,7 @@ export interface CreateForgetIntentionsArgs {
    * database accepted of the declaration may be out of date.
    */
   readonly declarationCurrent?: () => Promise<void>;
+  readonly placing?: () => ValuePlacing | undefined;
   // The former stores as the reconciliation opens them, which `asked` reads after the ledger in
   // force; none when omitted.
   readonly formers?: () => Promise<{
@@ -279,6 +286,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
   logger,
   reached,
   declarationCurrent,
+  placing = () => undefined,
   formers,
 }) => {
   const append = async (entries: () => Promise<readonly ForgetLedgerEntry[]>): Promise<void> => {
@@ -309,6 +317,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
   return {
     intend: async ({ personId, reason, scope, ends, keys, actor }) => {
       await declarationCurrent?.();
+      await placing()?.now(personId);
       const eventId = ids.next();
       const forgottenAt = clock.now().toISOString();
       if (ledger === null) return { eventId, forgottenAt, reason };
@@ -328,6 +337,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
       return { eventId, forgottenAt, reason, fingerprints };
     },
     record,
+    placing,
     asked: async (personId) => {
       const asked = new Map<string, Reading>();
       let newer: ForgetLedgerEntryAheadError | null = null;

@@ -880,6 +880,7 @@ describe("forgetIntended", () => {
         record: async () => undefined,
         asked: async () => [],
         disclose: async () => undefined,
+        placing: () => undefined,
       },
       ids: createSequentialIdGenerator({ prefix: "other" }),
       clock: createFixedClock(),

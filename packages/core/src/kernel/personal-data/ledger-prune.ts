@@ -63,6 +63,7 @@ import {
 } from "./forget-ledger.ts";
 import { keySourcesOf } from "./key-hierarchy.ts";
 import { landedCursorOf } from "./landing.ts";
+import { createReaches } from "./placing.ts";
 import {
   eitherReads,
   landedSince,
@@ -314,6 +315,7 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
     categories: rules.categories,
     retentionDue,
     clock: { now: () => now },
+    reaches: createReaches(rules),
   });
   return (await due(storage)) !== null;
 };
