@@ -210,6 +210,7 @@ const setUp = async (adapter: Adapter, project: Project, deploy: Deploy = {}) =>
   const read = async () => ({ open: await rows(), kept: await rows("erasure-exemption") });
   return {
     app,
+    send,
     order: sent("order"),
     move: sent("move"),
     // Their events are projected in one batch.
@@ -517,6 +518,77 @@ it.each(adapters)(
       { rowId: "address-upper", address: OLD.toUpperCase() },
     ]);
     expect(kept).toHaveLength(5);
+  },
+);
+
+it.each(adapters)(
+  "writes back in force what it read in force, though the event holds a kept value of the category, %s",
+  async (_, adapterOf) => {
+    const adapter = adapterOf();
+    const project: Project = async ({ event: { aggregateId: customerId, payload }, table }) => {
+      const card = await table.findOne({ rowId: "card" });
+      await table.upsert({
+        ...(card ?? { rowId: "card", customerId, address: payload.address }),
+        plain: payload.address,
+      });
+      // Known: what is made of it goes under the kept key, as it may come of the kept contract.
+      if (card !== null) {
+        await table.upsert({ rowId: "made", customerId, address: `Lives at ${card.address}` });
+      }
+    };
+    const first = await setUp(adapter, project, { clear: false });
+    await first.move("r-1", OLD);
+    await first.move("r-2", NEW);
+    const [card, made] = [
+      { rowId: "card", address: OLD, plain: NEW },
+      { rowId: "made", address: `Lives at ${OLD}` },
+    ];
+    await first.forget("contracts");
+    expect(await first.settled()).toEqual({ open: [card, made], kept: [card, made] });
+    await first.app.stop();
+    // Each event holds both in `invoices` from now on, the contract kept.
+    const next = await setUp(adapter, project, { clear: false, contractIn: "invoices" });
+    await next.app.runUntilIdle();
+    await next.app.rebuildReadModel("homes");
+    expect(await next.read()).toEqual({ open: [card], kept: [card, made] });
+  },
+);
+
+describe.each(adapters)(
+  "a value in the clear written back before its forgetting is projected, of a person already back, %s",
+  (_, adapterOf) => {
+    it.each<[string, (payload: Payload) => Fields]>([
+      ["alone in its row", () => ({})],
+      ["beside a sealed one", ({ address }) => ({ address })],
+    ])("stays restricted, %s", async (_how, beside) => {
+      const project: Project = async ({ event: { aggregateId: customerId, payload }, table }) => {
+        const { rowId } = payload;
+        if (rowId !== "r-2") {
+          const given = { plain: payload.address, ...beside(payload) };
+          await table.upsert({ rowId, customerId, ...given } as Row);
+          return;
+        }
+        const row = await rowOf(table);
+        await table.upsert(row);
+        await table.upsert({ ...row, rowId });
+      };
+      const { app, move, send, settled } = await setUp(adapterOf(), project);
+      await move("r-1", OLD);
+      await send("move", "r-2", NEW);
+      await app.forget("ana");
+      await send("move", "r-3", NEW);
+      await app.runUntilIdle();
+      const row = (rowId: string, address: string) => ({
+        rowId,
+        plain: address,
+        ...beside({ address } as Payload),
+      });
+      const back = row("r-3", NEW);
+      expect(await settled()).toEqual({
+        open: [back],
+        kept: [row("r-1", OLD), row("r-2", OLD), back],
+      });
+    });
   },
 );
 

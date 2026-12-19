@@ -275,6 +275,13 @@ A [restriction](/personal-data/restricting/) leaves a person's rows out of what 
     dropped;
   - one through `client.raw`, the driver, leaves the rows out only when it holds it.
 
+It also covers more than it has to in one case. A field [moved to another
+category](/personal-data/changing-the-declaration/#changing-a-category) can leave an event with a value
+in force and one a forgetting kept in the same category. What a projection makes while it handles that
+event of a value it read in force, as `` `Lives at ${row.address}` ``, or copies to that category from
+another, is restricted as the kept one is, since nothing tells which of the two it comes from. Written
+back as it was read, the value stays in force.
+
 ## What it does get
 
 | What | Where it is explained |

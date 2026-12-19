@@ -19,6 +19,8 @@ const keys: WrittenKeyArgs["keys"] = {
     key(of === null ? `${category} in force` : `${category} of event ${of.position}`),
   forCopy: async (_, category, { key: { fingerprint } }) =>
     key(`${category} by what kept ${fingerprint}`),
+  forOpen: async (_, fingerprint) =>
+    [KEPT, OLDER, IN_FORCE].find((held) => held.fingerprint === fingerprint) ?? null,
   inPlaceOf: async (_, reads) =>
     key(`in place of ${reads.map(({ key: { fingerprint } }) => fingerprint).join(" and ")}`),
 };
@@ -113,7 +115,6 @@ describe("fieldsGiving", () => {
 describe("writtenKey", () => {
   it("is the key the event gives when nothing kept of the person was read", async () => {
     expect(await written("T-1", [])).toBe("invoices of event 7");
-    expect(await written("T-1", [read("T-1", IN_FORCE)])).toBe("invoices of event 7");
     expect(await written("T-1", [read("T-1", KEPT, "invoices", "bo")])).toBe("invoices of event 7");
     expect(await written("T-1", [read("T-1", KEPT)], { person: null })).toBe("invoices of event 7");
     expect(await written("T-1", [], { handlings: [] })).toBe("invoices of event 7");
@@ -150,6 +151,23 @@ describe("writtenKey", () => {
     asked.length = 0;
     await written("Tax id T-1", [], { payload, keys: telling });
     expect(asked).toEqual(["Tax id T-1"]);
+  });
+
+  it("is the key in force for a value read in force in the category, nothing kept having been read", async () => {
+    const reads = [read("T-1", IN_FORCE)];
+    expect(await written("T-1", reads)).toBe("invoices in force");
+    expect(await written("T-1", reads, { payload: { taxId: "T-1" } })).toBe("invoices of event 7");
+    expect(await written("T-1", reads, { category: "contact" })).toBe("contact of event 7");
+    expect(await written("Tax id T-1", reads)).toBe("invoices of event 7");
+  });
+
+  it("goes by the person's keys for a value whose row names as in force one a forgetting kept since, or destroyed", async () => {
+    const reads = [read("T-1", key("kept")), read("T-2", key("gone"))];
+    for (const also of [[], [read("T-0", OLDER)]]) {
+      expect(await written("T-1", [...reads, ...also])).toBe("in place of kept");
+      expect(await written("T-2", [...reads, ...also])).toBe("in place of ");
+    }
+    expect(await written("T-1", [...reads, read("T-1", IN_FORCE)])).toBe("invoices in force");
   });
 
   it("is the key a value of the category was read under, the one in force when read under both", async () => {
