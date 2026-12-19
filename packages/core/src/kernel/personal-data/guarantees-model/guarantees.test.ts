@@ -491,6 +491,17 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
+    name: "a rebuild writes back in force what it read so, an event holding both in one category",
+    steps: [
+      by("invoice"),
+      by("invoice"),
+      deploy({ address: "contracts" }),
+      forget(["contracts"]),
+      deploy({ address: "invoices" }),
+      { do: "rebuild", readModel: "accounts" },
+    ],
+  },
+  {
     name: "what a forgetting kept moves back, kept as it was",
     steps: [
       by("invoice"),

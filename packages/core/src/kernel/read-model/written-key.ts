@@ -58,9 +58,9 @@ export interface WrittenKeyFunction {
 }
 
 // The key a personal value is written under. A projection that read a value a forgetting kept may
-// write it back, where the key the event gives would take it out of its restriction. So where the
-// value comes from decides, the first of these that holds, the last three once it read a kept one
-// of the person:
+// write it back, where the key the event gives would take it out of its restriction, and an event
+// that holds both in a category would restrict one read in force. So where the value comes from
+// decides, the first of these that holds, or else the event:
 // 1. the event gives it: the key of the field that does, also when a row read held the same;
 // 2. it was read in the category: the key it was read under, the one in force if under both;
 // 3. it was read in another category: the key the event gives if in force there, or else what the
@@ -87,11 +87,11 @@ export const writtenKey: WrittenKeyFunction = async ({
   }
   const reads = handlings.flatMap((one) => one.reads.filter((read) => read.person === person));
   const kept = reads.filter(({ key }) => key.retained);
-  if (kept.length === 0) return asEvent();
   const text = sameValueText(value);
   const equal = reads.filter((read) => sameValueText(read.value) === text);
   const here = equal.filter((read) => read.category === category);
   if (here.some(({ key }) => !key.retained)) return keys.forWrite(person, category, null);
+  if (kept.length === 0) return asEvent();
   if (here.length > 0) return keys.inPlaceOf(person, here);
   const [elsewhere] = equal;
   if (elsewhere !== undefined) {

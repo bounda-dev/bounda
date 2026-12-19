@@ -113,7 +113,6 @@ describe("fieldsGiving", () => {
 describe("writtenKey", () => {
   it("is the key the event gives when nothing kept of the person was read", async () => {
     expect(await written("T-1", [])).toBe("invoices of event 7");
-    expect(await written("T-1", [read("T-1", IN_FORCE)])).toBe("invoices of event 7");
     expect(await written("T-1", [read("T-1", KEPT, "invoices", "bo")])).toBe("invoices of event 7");
     expect(await written("T-1", [read("T-1", KEPT)], { person: null })).toBe("invoices of event 7");
     expect(await written("T-1", [], { handlings: [] })).toBe("invoices of event 7");
@@ -150,6 +149,14 @@ describe("writtenKey", () => {
     asked.length = 0;
     await written("Tax id T-1", [], { payload, keys: telling });
     expect(asked).toEqual(["Tax id T-1"]);
+  });
+
+  it("is the key in force for a value read in force in the category, nothing kept having been read", async () => {
+    const reads = [read("T-1", IN_FORCE)];
+    expect(await written("T-1", reads)).toBe("invoices in force");
+    expect(await written("T-1", reads, { payload: { taxId: "T-1" } })).toBe("invoices of event 7");
+    expect(await written("T-1", reads, { category: "contact" })).toBe("contact of event 7");
+    expect(await written("Tax id T-1", reads)).toBe("invoices of event 7");
   });
 
   it("is the key a value of the category was read under, the one in force when read under both", async () => {

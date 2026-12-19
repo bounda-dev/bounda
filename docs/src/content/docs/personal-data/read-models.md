@@ -189,8 +189,8 @@ another, is left out whole of a query on no basis, until the retention of the ke
 ### Written back by a projection
 
 A projection that reads a row and writes it back keeps each value under the key it was read under.
-Once it has read a value of the person that a forgetting kept, while it handles one event, each
-personal value it writes of theirs goes by the first of these that holds:
+What it has read of the person while it handles one event decides for each personal value of theirs it
+writes, by the first of these that holds:
 
 | The value written is | It goes |
 | --- | --- |
@@ -198,6 +198,7 @@ personal value it writes of theirs goes by the first of these that holds:
 | Equal to one read in the column's category | Under the key that one was read under, the one in force when it was read under both |
 | Equal to one read in another category | Under the key the event gives, if it was in force there; if it was kept, as the forgetting left the column's category: restricted when it kept that one too, forgotten when it did not |
 | Anything else, a kept value of the column's category having been read | Under that kept key, as it may derive from it; of several, the one whose retention ends first |
+| Anything else | Under the key the event gives; of an event that [holds both](#what-a-forgetting-kept) in the category, the kept one ([a limit](/reference/limitations/#restricted-rows)) |
 
 So composing or transforming what the event gives, as `` `Lives at ${event.payload.address}` `` does, in
 a projection that read a kept value of that category, restricts the result. It does not lift by

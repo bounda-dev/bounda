@@ -520,6 +520,39 @@ it.each(adapters)(
   },
 );
 
+it.each(adapters)(
+  "writes back in force what it read in force, though the event holds a kept value of the category, %s",
+  async (_, adapterOf) => {
+    const adapter = adapterOf();
+    const project: Project = async ({ event: { aggregateId: customerId, payload }, table }) => {
+      const card = await table.findOne({ rowId: "card" });
+      await table.upsert({
+        ...(card ?? { rowId: "card", customerId, address: payload.address }),
+        plain: payload.address,
+      });
+      // Known: what is made of it goes under the kept key, as it may come of the kept contract.
+      if (card !== null) {
+        await table.upsert({ rowId: "made", customerId, address: `Lives at ${card.address}` });
+      }
+    };
+    const first = await setUp(adapter, project, { clear: false });
+    await first.move("r-1", OLD);
+    await first.move("r-2", NEW);
+    const [card, made] = [
+      { rowId: "card", address: OLD, plain: NEW },
+      { rowId: "made", address: `Lives at ${OLD}` },
+    ];
+    await first.forget("contracts");
+    expect(await first.settled()).toEqual({ open: [card, made], kept: [card, made] });
+    await first.app.stop();
+    // Each event holds both in `invoices` from now on, the contract kept.
+    const next = await setUp(adapter, project, { clear: false, contractIn: "invoices" });
+    await next.app.runUntilIdle();
+    await next.app.rebuildReadModel("homes");
+    expect(await next.read()).toEqual({ open: [card], kept: [card, made] });
+  },
+);
+
 describe("a kept row read or written around the table", () => {
   it("keeps restricted what it read with a statement, on SQLite (node:sqlite)", async () => {
     const { order, forget, move, read } = await setUp(
