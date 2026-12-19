@@ -1,15 +1,13 @@
 ---
 title: What is not there yet
 description: What a production app might want from Bounda and does not get today, and why.
-sidebar:
-  order: 5
 ---
 
 Bounda is 0.x, and this is the honest list of what a production app might want and does not
 get today. Each item says why, so nobody discovers it the hard way:
 
 - **Moving an event type to another aggregate.** A type is
-  [renamed](/guides/changing-events/#renaming-an-event-type) within its aggregate, whose streams
+  [renamed](/guides/renaming-events/#renaming-an-event-type) within its aggregate, whose streams
   keep its events. See [Changing an event's shape](/guides/changing-events/#what-is-not-covered-yet).
 - **One trace per request.** Spans carry `bounda.correlation_id` but a policy's span is a separate
   trace from the command's, because it runs in a later pass. See
@@ -23,13 +21,13 @@ get today. Each item says why, so nobody discovers it the hard way:
   refuses a frozen tenant and keeps the fence the database holds. A copy put back with the
   engine's own tools, `pg_restore` or a file copied over SQLite's, brings back the fence the copy
   held, and the app raises it again from the tenant key store's record, which the restore left
-  alone (see [Freezing a tenant](/guides/personal-data/#freezing-a-tenant)): at its next start, the
+  alone (see [Freezing a tenant](/personal-data/freezing-a-tenant/)): at its next start, the
   next pass of an instance that runs a worker, or the next look of one that does not. A write that
   lands before then lands. An app without `runtime.personalData.tenantKeys` and without personal
   data keeps no such record, so a copy taken before a freeze takes writes again until the next
   `freezeTenant`. Restore with `bounda restore`.
 - **A declaration accepted in a copy, without a forget ledger.** A database restored from a backup
-  holds the personal data declaration it had [accepted](/guides/personal-data/#changing-the-declaration)
+  holds the personal data declaration it had [accepted](/personal-data/changing-the-declaration/)
   then, and only a forget ledger tells what was accepted since. Without one, deploy a retention of
   `30d`, change it to `6y`, then back to `30d`, which waits: restored from a copy of the first `30d`,
   the database applies it without asking. One restored from before it accepted any accepts what the
@@ -63,8 +61,8 @@ get today. Each item says why, so nobody discovers it the hard way:
   moves the cursor the two share past what the copy takes meanwhile; `bounda forget-ledger
   stranded` lists it, with the writes the copy lacks. A ledger moved without its entries starts a
   store of its own. See
-  [Keeping the ledger short](/guides/personal-data/#keeping-the-ledger-short) and
-  [Moving the ledger](/guides/personal-data/#moving-the-ledger).
+  [Keeping the ledger short](/personal-data/ledger-upkeep/#keeping-the-ledger-short) and
+  [Moving the ledger](/personal-data/ledger-upkeep/#moving-the-ledger).
 - **Copies of a tenant's key no configuration reaches.** A tenant key store is reached only through
   a configuration that names it, as `tenantKeys` or among `formerTenantKeys`: a record holds the
   key, not where it was kept before. A store no configuration names any more is not read at all,
@@ -72,7 +70,7 @@ get today. Each item says why, so nobody discovers it the hard way:
   hand, and a tenant whose only record is there starts with a key made anew, that record left the
   only key of its data. Name the store a tenant moved from among `formerTenantKeys`, where its start
   finds the record and moves it, until `bounda tenant-key status` finds no copy in it; see
-  [Moving a tenant's key to another store](/guides/personal-data/#moving-a-tenants-key-to-another-store).
+  [Moving a tenant's key to another store](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store).
   KV stores and keepers are read from a Worker alone, through
   [`createWorker`'s `scheduled`](/adapters/cloudflare/#moving-tenant-keys), never from the Node CLI.
 - **A copy holding another lineage of keys.** A copy is removed without `--despite-lost-keys` only
@@ -89,7 +87,7 @@ get today. Each item says why, so nobody discovers it the hard way:
   in another tenant's store are read where they are not.
 - **Several tenants in one database.** A tenant is a database with its own key: tenants that share
   tables, told apart by a column, cannot be forgotten one at a time by destroying a key. Give each
-  its own database, schema or Durable Object. See [Tenants](/guides/personal-data/#tenants).
+  its own database, schema or Durable Object. See [Tenants](/personal-data/keys/#tenants).
 - **A forgotten tenant's clear columns in old copies.** Forgetting a tenant deletes its read models'
   rows. A SQLite file is encrypted under the tenant's key, so no copy of it opens; a copy of a
   PostgreSQL database keeps a column marked `.personal({ clear: true })`, and every field not
@@ -101,12 +99,12 @@ get today. Each item says why, so nobody discovers it the hard way:
   restored under the app is forgotten again before it serves anything. It is what `clear` costs:
   seal the column instead. A field of an event the registry does not mark `personal()` stays
   readable in every copy, as Bounda cannot tell it describes anyone. Mark every field that does.
-  See [In the clear](/guides/personal-data/#in-the-clear).
+  See [In the clear](/personal-data/read-models/#in-the-clear).
 
 ## The access log
 
-The [access log](/guides/personal-data/#who-opened-what) records what Bounda hands out through a
-client. A read model's fields [sealed at rest](/guides/personal-data/#sealed-at-rest) open for
+The [access log](/personal-data/access-log/) records what Bounda hands out through a
+client. A read model's fields [sealed at rest](/personal-data/read-models/#sealed-at-rest) open for
 nothing else, so whatever goes around a client reads them as ciphertext; what the log does not see
 is what is not sealed:
 
@@ -119,20 +117,20 @@ is what is not sealed:
   raw read names someone is.
 - **Calls refused before they are known to read personal data.** A query whose name no read model
   serves, an actor that `as` refuses, a request a host refuses before it reaches the app, and a
-  call of a [forgotten tenant](/guides/personal-data/#forgetting-a-tenant), refused because
+  call of a [forgotten tenant](/personal-data/forgetting-a-tenant/), refused because
   nothing of it is left to read, reach no operation the access log records. The [host
-  log](/guides/personal-data/#refused-requests) records them instead, with the limits
+  log](/personal-data/access-log/#refused-requests) records them instead, with the limits
   [below](#the-host-log).
 - **The global stream.** `app.events.read()` hands out events as stored, personal fields
   encrypted, so it opens nothing and is not recorded; what decrypts them, such as a projection,
   is the runtime's own work.
 - **What a port that does not say it sends personal data sends out.** A port that exports
-  [`sendsPersonalData`](/guides/personal-data/#recipients) has each disclosure recorded, as
+  [`sendsPersonalData`](/personal-data/recipients/) has each disclosure recorded, as
   `disclosure`; one that does not is, to Bounda, a port that sends none out, and so is an
   implementation whose `recipient` is `null`.
 - **A change whose process dies before its record.** A [forgetting, a restriction, a redaction,
   a prune, a purge, keys destroyed, or an entry a ledger of your own will erase on its
-  own](/guides/personal-data/#erasures-restrictions-and-redactions) is recorded once it commits,
+  own](/personal-data/access-log/#erasures-restrictions-and-redactions) is recorded once it commits,
   so one whose process dies in between has none. A person's
   forgetting, restriction and redaction leave their event in the store, naming whoever acted, and
   the forget ledger's entry with it; a record taken first would claim changes that never
@@ -140,7 +138,7 @@ is what is not sealed:
   of keys leave no event, and the store says only that what went is gone. Work of the runtime
   whose record the hook fails to take goes on, the record logged at `error` instead of reaching
   the sink. A tenant's forgetting is the exception: [recorded
-  once](/guides/personal-data/#a-forgetting-recorded-once) by another instance when its call dies,
+  once](/personal-data/access-log/#a-forgetting-recorded-once) by another instance when its call dies,
   and twice, with the same `eventId`, only when a process dies after the hook took the record and
   before the tenant key store dropped it, or the tenant key store does not answer then.
 - **A starting tenant that is no name.** `removeStaleTenantKeys` refuses a `tenant` of `""` before
@@ -148,7 +146,7 @@ is what is not sealed:
 
 ## The host log
 
-The [host log](/guides/personal-data/#refused-requests) records what the hosts Bounda ships, and
+The [host log](/personal-data/access-log/#refused-requests) records what the hosts Bounda ships, and
 the app itself, refuse. What it does not see:
 
 - **Refusals outside them.** A reverse proxy, the platform, React Router's own `404` for a path no
@@ -173,7 +171,7 @@ the app itself, refuse. What it does not see:
 
 ## Restricted rows
 
-A [restriction](/guides/personal-data/#restricting-processing) leaves a person's rows out of what a
+A [restriction](/personal-data/restricting/) leaves a person's rows out of what a
 query reads through its `table` and its `client`, and nothing opens their sealed values without a
 basis named:
 
@@ -189,25 +187,25 @@ basis named:
 ## What it does get
 
 What a production app does get, and where it is explained:
-[rebuilding a read model](/guides/deployment/#rebuilding-a-read-model) without taking it offline,
-[forgetting a person](/guides/personal-data/) without deleting an event, each
-[category](/guides/personal-data/#categories) of their data with its basis and retention, what an
-exemption from erasure keeps kept, [their objections](/guides/personal-data/#after-an-objection) to
+[rebuilding a read model](/guides/rebuilding/) without taking it offline,
+[forgetting a person](/personal-data/) without deleting an event, each
+[category](/personal-data/categories/) of their data with its basis and retention, what an
+exemption from erasure keeps kept, [their objections](/personal-data/forgetting/#after-an-objection) to
 direct marketing and research honoured,
-[exporting their data](/guides/personal-data/#exporting-a-persons-data), read models included,
-their read models' fields [sealed at rest](/guides/personal-data/#sealed-at-rest) with blind indexes
+[exporting their data](/personal-data/exporting/), read models included,
+their read models' fields [sealed at rest](/personal-data/read-models/#sealed-at-rest) with blind indexes
 to look them up,
-[recording who opened it](/guides/personal-data/#who-opened-what) and
-[restricting their processing](/guides/personal-data/#restricting-processing) without losing a
-reaction, [correcting it](/guides/personal-data/#correcting-a-persons-data) so the wrong value is
-read nowhere, [forgetting them](/guides/personal-data/#retention) after a retention or when a purpose
-ends, their keys [wrapped under their tenant's key](/guides/personal-data/#where-the-keys-live)
+[recording who opened it](/personal-data/access-log/) and
+[restricting their processing](/personal-data/restricting/) without losing a
+reaction, [correcting it](/personal-data/correcting/) so the wrong value is
+read nowhere, [forgetting them](/personal-data/retention/) after a retention or when a purpose
+ends, their keys [wrapped under their tenant's key](/personal-data/keys/)
 and a master key, kept out of the database and out of JavaScript memory, a whole tenant
-[handed back](/guides/personal-data/#handing-a-tenant-back) to its controller and
-[forgotten](/guides/personal-data/#forgetting-a-tenant) in every copy by destroying its key, their forgetting [applied again](/guides/personal-data/#backups) when a backup is
-restored, and [found](/guides/personal-data/#restores) whether restored under the running app or while it was stopped,
+[handed back](/personal-data/handing-back-a-tenant/) to its controller and
+[forgotten](/personal-data/forgetting-a-tenant/) in every copy by destroying its key, their forgetting [applied again](/personal-data/forget-ledger/) when a backup is
+restored, and [found](/personal-data/restores/) whether restored under the running app or while it was stopped,
 what was written before a field was marked [sealed in
-place](/guides/personal-data/#marking-a-field-later), [the status of the background
+place](/personal-data/marking-later/), [the status of the background
 work](/reference/cli/#bounda-status) and [migrations run before a deploy](/reference/cli/#bounda-migrate),
 [dead letters with a way out](/guides/dead-letters/), [upcasters](/guides/changing-events/) for
 events whose payload changed, [snapshots](/concepts/long-streams/#snapshots) whose validity the

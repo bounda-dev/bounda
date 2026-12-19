@@ -12,6 +12,7 @@ reports/
 !packages/core/src/node/fixtures/**/.bounda/
 !packages/cli/src/fixtures/**/.bounda/
 examples/**/+types/
+docs/live/**/+types/
 examples/*/data/
 examples/*/ledger/
 examples/*/build/

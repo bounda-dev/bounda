@@ -1,8 +1,6 @@
 ---
 title: Sagas and compensation
 description: A business transaction of several steps, each with a way back, built from a process and plain commands.
-sidebar:
-  order: 4
 ---
 
 A saga is a business transaction made of several steps, each committed on its own, where a step
@@ -40,7 +38,7 @@ the compensation of a failed checkout.
 A step fails in one of two ways, and neither needs a special file.
 
 **The command rejects.** Its module declares the rejections it may answer with, and its handler
-returns `reject(code)` (see [Rejections](/guides/project-layout/#rejections)). The handler that
+returns `reject(code)` (see [Rejections](/guides/commands/#rejections)). The handler that
 dispatched it gets the rejection as a value from the `await`, its code in `rejected`, and
 compensates on the spot. When the payment settles, the process marks the order paid; if the
 order is no longer open, the rejection is the signal to give the money back:

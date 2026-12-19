@@ -1,0 +1,74 @@
+---
+title: Personal data
+description: Events are never deleted, and people still have the right to be forgotten. Mark a field, and Bounda seals it under a key you can destroy.
+---
+
+import Live from "../../../components/live/Live.astro";
+
+Every person has keys of their own. A field marked `personal` is stored encrypted under its person's
+key, and `app.forget(person)` destroys the key: the events stay where they are, in the same order,
+and what was sealed in them reads as `null`. Only a category the law has you keep stays, until its
+[retention](/personal-data/retention/#each-category-for-its-own-time) runs out.
+
+<Live scene="forget">
+
+Press **Forget Ada** and look at position 1. The event is the one that was written; its note has no
+key any more. The read model is a copy, so a projection clears it, and rebuilding it from position 1
+brings nothing back.
+
+</Live>
+
+## What you write
+
+One word on the field, and one on whose it is:
+
+```ts
+// app/domain/order/order-placed.ts
+import type { Event } from "./+types/order-placed";
+
+export const payload = ({ z, person, personal, notPersonal }: Event.PayloadArgs) =>
+  z.object({
+    customerId: person(z.string()),
+    deliveryNote: personal(z.string()).optional(),
+    sku: notPersonal(z.string()),
+    quantity: z.int().positive(),
+  });
+```
+
+A field that can hold text and says neither does not compile, so personal data is never stored
+because nobody looked. [Marking fields](/personal-data/marking/) has the whole rule.
+
+## What you get
+
+| When someone asks | You call | Read |
+| --- | --- | --- |
+| Forget me | `app.forget(person)` | [Forgetting a person](/personal-data/forgetting/) |
+| What do you have about me? | `app.exportPersonalData(person)` | [Exporting a person's data](/personal-data/exporting/) |
+| That is wrong, fix it | a command, then `app.redact(…)` | [Correcting a person's data](/personal-data/correcting/) |
+| Stop using it, but keep it | `app.restrict(person, …)` | [Restricting processing](/personal-data/restricting/) |
+| Who did you give it to? | `app.recipientsOf(person)` | [Recipients](/personal-data/recipients/) |
+| Who has looked at it? | the access log | [Who opened what](/personal-data/access-log/) |
+| What do you process, and why? | `bounda personal-data inventory` | [The record of processing](/personal-data/processing-record/) |
+
+People are also forgotten without asking, once [a retention](/personal-data/retention/) runs out.
+
+## What it asks of you
+
+An app that marks personal data does not start without three things kept apart from its database:
+
+- **A master key**, which wraps every other, so a copy of the database opens nothing.
+- **A tenant key store**, so one tenant can be forgotten by destroying one key.
+- **A forget ledger**, the list of who was forgotten, so restoring last week's backup forgets them
+  again.
+
+`create-bounda` sets up all three; [Where the keys live](/personal-data/keys/) and
+[The forget ledger](/personal-data/forget-ledger/) say how each one works.
+
+## Before you rely on it
+
+- [Forgetting in an immutable log](/concepts/forgetting-in-an-immutable-log/) is the decision
+  behind this: when to seal data in the events, and when to keep it out of them.
+- [The GDPR, article by article](/reference/gdpr/) says what Bounda covers of each right, and what
+  is left to the app and to you.
+- [A test](/personal-data/testing/) can assert that nothing of a forgotten person is left in any
+  table, log or trace.

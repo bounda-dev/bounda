@@ -1,8 +1,6 @@
 ---
 title: Configuration
 description: Every key of bounda.config.ts, what it does and its default.
-sidebar:
-  order: 1
 ---
 
 `bounda.config.ts` exports `defineConfig({...})` from `@bounda-dev/core/config`. `boot()` reads it,
@@ -25,13 +23,13 @@ A project that serves several tenants, each its own database, exports a function
 instead: `defineConfig(({ tenant }) => ({ storage: postgresql({ url, schema: tenant }) }))`.
 `boot()`, the CLI and the React Router host call it with the tenant they serve, `BOUNDA_TENANT` or
 `--tenant` naming it, `default` without either; `configForTenant({ config, tenant })` does the same
-for code of your own. See [tenants](/guides/personal-data/#tenants). Such a project may also
+for code of your own. See [tenants](/personal-data/keys/#tenants). Such a project may also
 export `tenants`, a list of the tenants it serves or a function that resolves to one, which
 commands that go through every tenant reach beside those its stores list, as
-[`bounda forget-ledger prune --all-tenants`](/guides/personal-data/#keeping-the-ledger-short),
+[`bounda forget-ledger prune --all-tenants`](/personal-data/ledger-upkeep/#keeping-the-ledger-short),
 [`bounda personal-data changes --all-tenants`](/reference/cli/#bounda-personal-data-changes),
-[`bounda tenant-key rewrap-master`](/guides/personal-data/#rotating-the-master-key),
-[`status` and `remove-stale`](/guides/personal-data/#moving-a-tenants-key-to-another-store) do, and
+[`bounda tenant-key rewrap-master`](/personal-data/rotating-keys/#rotating-the-master-key),
+[`status` and `remove-stale`](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store) do, and
 so does `forgetTenant` in an app `boot()` creates, which removes the copies of the tenant's key
 those stores hold; `loadProject` hands it as `tenants()`, and `boot({ config, tenants })` takes it
 with a configuration given directly.
@@ -51,7 +49,7 @@ types refuse; wrap it with `asDuration(process.env.X ?? "1m")`, which checks it.
   another with the [safeguard](#stores-in-another-jurisdiction) that one takes.
 - **`ports`**, default `{}`. The implementation each port uses, by module and port: `{ order: {
   notifier: "smtp" } }`. A port with one implementation may be left out; one with several must be
-  named. The names are typed from the project. See [ports](/guides/project-layout/#ports-portts).
+  named. The names are typed from the project. See [ports](/guides/ports/).
 - **`runtime`**. How the app runs.
 
 ## Data location
@@ -115,7 +113,7 @@ export default defineConfig({
 ### Stores in another jurisdiction
 
 A store may be kept under another legal regime than `storage`'s when chapter V of the GDPR allows
-the transfer. Its `location` says what it takes, as a [recipient's](/guides/personal-data/#recipients)
+the transfer. Its `location` says what it takes, as a [recipient's](/personal-data/recipients/)
 `country` does:
 
 | Where the store is kept | `safeguard` |
@@ -170,7 +168,7 @@ export default defineConfig({
   every week, and a new decision or a revocation reaches them in the next release. With a decision
   that covers a whole country, the safeguard an app declares there is one the transfer no longer
   needs: the app no longer type-checks nor starts until you remove it. With one revoked, the app no
-  longer type-checks where the country is a [recipient](/guides/personal-data/#recipients)'s, nor
+  longer type-checks where the country is a [recipient](/personal-data/recipients/)'s, nor
   starts, until it declares the safeguard the transfer rests on from then on.
 - Bounda also checks every week, on EUR-Lex, that each decision of the lists is still in force:
   a decision repealed, annulled or expired, even before the Commission's page says so, and an act
@@ -178,7 +176,7 @@ export default defineConfig({
   the check, and a decision whose validity ends within six months warns of it.
 - The record of processing names each transfer, the legal regime it goes to, what it rests on and
   its article, next to everything kept there, as article 30(1)(e) asks, and each person's
-  [export](/guides/personal-data/#exporting-a-persons-data) lists it in `stores`, as article
+  [export](/personal-data/exporting/) lists it in `stores`, as article
   15(2) asks, each with its `location` and, in `laws.gdpr.transfer`, its `safeguard`, `article`,
   `regime` and `partialAdequacy`, the regime `regimeOf` names: a store in `"fedramp"` is under `"US"`. A store in a country an adequacy
   decision covers whole is listed too, though it declares nothing: it is a transfer, which the
@@ -200,7 +198,7 @@ each as data: the `safeguard` that names it, the `decision`, its `celex` number 
 | Republic of Korea (`"kr"`) | `"pipa"` | Commission Implementing Decision (EU) 2022/254 | entities subject to the Personal Information Protection Act, PIPA (article 1(1)) | religious organisations for missionary activities, political parties for the nomination of candidates, and, for personal credit information, the entities the Financial Services Commission oversees (article 1(2)) |
 | United States (`"us"`, `"fedramp"`, `"fedramp-high"`) | `"data-privacy-framework"` | Commission Implementing Decision (EU) 2023/1795 | organisations on the Data Privacy Framework List (article 1) | every organisation off the list; human resources data, unless the organisation's certification covers it (annex I); and journalistic material, always (recital 10) |
 
-A store kept there, or a [recipient](/guides/personal-data/#recipients) there, rests on the decision
+A store kept there, or a [recipient](/personal-data/recipients/) there, rests on the decision
 when its `safeguard` names it, which says you verified the condition:
 
 ```ts
@@ -306,7 +304,7 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
 - **`dispatcher.backoff.baseDelay`, `.maxDelay`**, default `"1s"`, `"30s"`. How long background
   passes leave a subscriber alone after a failed batch: `baseDelay` after the first failure,
   doubling up to `maxDelay`. A batch that goes through resets it. See
-  [a projection that keeps failing](/guides/deployment/#a-projection-that-keeps-failing).
+  [a projection that keeps failing](/guides/rebuilding/#a-projection-that-keeps-failing).
 - **`dispatcher.catchUp.timeout`, `.pollInterval`**, default `"2s"`, `"15ms"`. How long
   `catchUpReadModels({ through })`, and read-your-writes with it, waits for the read models a
   command changed, and how often it looks while another process holds them. Past `timeout` it logs a
@@ -317,16 +315,16 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
 - **`personalData.retention`**, none by default. How long, a duration or whole calendar months or
   years such as `"6y"`, a person may go without an event of the
   app's aggregates naming them before the runtime forgets them, as `forget` does, with `reason:
-  "retention"`, every category but those an [erasure exemption](/guides/personal-data/#categories) keeps: the retention of the default
+  "retention"`, every category but those an [erasure exemption](/personal-data/categories/) keeps: the retention of the default
   category. Each category `bounda.personal-data.ts` declares has its own retention besides, see
-  [categories](/guides/personal-data/#categories). Without either, nobody is forgotten for
+  [categories](/personal-data/categories/). Without either, nobody is forgotten for
   inactivity and nothing is recorded for it. A
   person with any restriction is left alone until it is lifted; one active again after
   being forgotten starts a new clock. Turning it on over a history, or shortening it, destroys
-  nothing until you [accept it](/guides/personal-data/#changing-the-declaration): whoever was already
+  nothing until you [accept it](/personal-data/changing-the-declaration/): whoever was already
   inactive for that long is forgotten in the first passes after that. It is app-wide and has no override per aggregate: a person's
   events span aggregates, so their inactivity is one clock, not one per aggregate. See
-  [retention](/guides/personal-data/#retention).
+  [retention](/personal-data/retention/).
 - **`personalData.keyWrapper`**, required when the registry marks a field `personal`, except over
   `memory()`. Wraps the tenant's key, which wraps every person's key and the database's in turn, so
   no copy opens a personal field without the master key: `masterKey({ from: "BOUNDA_MASTER_KEY",
@@ -338,7 +336,7 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   that declares one requires to be the same. Versions of the
   tenant's key wrapped under a previous master key are rewrapped by the worker in the background.
   `memory()` brings a master key of its own, gone with the process. See
-  [where the keys live](/guides/personal-data/#where-the-keys-live).
+  [where the keys live](/personal-data/keys/).
 - **`personalData.tenantKeys`**, required with `keyWrapper`, except over `memory()`. Where the
   tenant's key lives, apart from the storage's database: an adapter pointed at another database,
   such as `sqlite({ path: "./keys/tenant-keys.db" })` or `postgresql({ url: TENANT_KEYS_URL })`, a
@@ -349,8 +347,8 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   [safeguard](#stores-in-another-jurisdiction): `defineTenantKeyStore(create, { location,
   safeguard })` declares one's. `forgetTenant` destroys the key
   there, and the copies a move left in stores the configuration no longer names (see
-  [moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store)). See
-  [the tenant key store](/guides/personal-data/#the-tenant-key-store).
+  [moving a tenant's key](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store)). See
+  [the tenant key store](/personal-data/keys/#the-tenant-key-store).
 - **`personalData.formerTenantKeys`**, none by default. The tenant key stores a tenant's key was
   kept in before `tenantKeys`, which hold a copy of its record until it is removed. An app opens
   them when it starts only while `tenantKeys` holds no record of its tenant, and moves its record
@@ -359,7 +357,7 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   `rewrap-master` read each, and on Cloudflare `createWorker`'s `scheduled`. No
   location is checked, since a store named to be emptied must open wherever it is; the record of
   processing lists each. See
-  [moving a tenant's key](/guides/personal-data/#moving-a-tenants-key-to-another-store).
+  [moving a tenant's key](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store).
 - **`personalData.forgetLedger`**, required when the app declares personal data, except over
   `memory()`: when the registry marks a field `personal()` or `person()`, in an event's or a
   command's payload, a process's state or a read model, a read model projects bounda's
@@ -379,17 +377,17 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   long it takes, and a ledger it cannot read fails it with
   [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#codes). Commands that touch no personal data
   never call it, and `bounda forgotten`, which reads the event store without starting the app,
-  does not need it. See [backups](/guides/personal-data/#backups). It holds:
+  does not need it. See [backups](/personal-data/forget-ledger/). It holds:
   - **`store`**, required. The ledger: an adapter pointed at another database than `storage`, such
     as `sqlite({ path: "./ledger/forget-ledger.db" })` or `postgresql({ url })`, which creates its
     `bounda_forget_ledger` table there on first use, with `bounda_forget_ledger_marks` for the mark
-    that tells a [restore](/guides/personal-data/#restores) made while the app was stopped,
-    `bounda_forget_ledger_fence` for each tenant's [fence](/guides/personal-data/#freezing-a-tenant)
+    that tells a [restore](/personal-data/restores/) made while the app was stopped,
+    `bounda_forget_ledger_fence` for each tenant's [fence](/personal-data/freezing-a-tenant/)
     and `bounda_forget_ledger_landing` for where it took each tenant's last write;
     `durableObjectForgetLedger({ storage })` from `@bounda-dev/cloudflare` on Cloudflare; or a
     ledger of your own through `defineForgetLedger`, in a store that shows every write it took to
     the next read, with `readLanded` (one that still sets `visibilityDelayMs`, or lacks
-    `readLanded`, fails the start, see [bringing your own](/guides/personal-data/#the-forget-ledger)),
+    `readLanded`, fails the start, see [bringing your own](/personal-data/forget-ledger/)),
     whose `location` option declares where it keeps its entries, as the record of processing states
     it and a `storage` that declares a [location](#data-location) requires.
     The runtime also copies every `PersonalDataForgotten` to it again from the stream in the
@@ -406,7 +404,7 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
     than the oldest backup you can restore. The instance that runs a periodic round prunes the
     older entries after it, so a SQL ledger is pruned only while an app of the tenant runs; the
     keeper prunes its own on its alarm. Without it entries are kept until their
-    tenant is [forgotten](/guides/personal-data/#forgetting-a-tenant) and every recipient of its
+    tenant is [forgotten](/personal-data/forgetting-a-tenant/) and every recipient of its
     data told, which clears a tenant's entries whatever `keepFor` says.
   - **`timeout`**, `10s` by default (`DEFAULT_FORGET_LEDGER_TIMEOUT_MS` in
     `@bounda-dev/core/config`). How long each call to the ledger may take before it is given up
@@ -436,7 +434,7 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   adapter of the same kind and options, or an adapter pointed at the storage's own database, fails
   the configuration with `ConfigurationError`; two definitions of one store that tell it apart only
   by `storeId`, as two `durableObjectForgetLedger({ storage })` with one binding do, are read once when a walk
-  opens them. See [moving the ledger](/guides/personal-data/#moving-the-ledger).
+  opens them. See [moving the ledger](/personal-data/ledger-upkeep/#moving-the-ledger).
 
 ### Dead letters
 
@@ -444,7 +442,7 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   `@bounda-dev/core/config`). How long a dead letter is kept once it was retried or discarded.
   Past it, the scheduled-command worker removes it, its error text and payload with it; a `failed`
   letter is never removed. A letter that names a person whose processing is
-  [restricted](/guides/personal-data/#restricting-processing) stays until the restriction is
+  [restricted](/personal-data/restricting/) stays until the restriction is
   lifted, unless what it holds of them no longer opens, their key gone, since nothing of theirs is
   left in it to keep. A process instance whose letter was discarded stays given up after the letter
   is gone. It is app-wide. See
@@ -457,7 +455,7 @@ a stopped one left: see [delivery guarantees](/concepts/delivery-guarantees/#the
   subscriber got past it, or, for a subscriber the app no longer runs, once it last failed on it.
   Past it, the scheduled-command worker removes it, its error text with it; a failure a subscriber
   is still stuck on stays. A failure whose text is sealed under a person whose processing is
-  [restricted](/guides/personal-data/#restricting-processing) stays until the restriction is
+  [restricted](/personal-data/restricting/) stays until the restriction is
   lifted, unless the text no longer opens, its person forgotten, since nothing of theirs is left
   in it to keep. It is app-wide. See [error text](/reference/observability/#error-text).
 

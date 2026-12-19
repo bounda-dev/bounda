@@ -1,10 +1,236 @@
-// The sidebar's groups, one per directory of `src/content/docs`. The social cards name a page's
-// group from here, and `@bounda-dev/core`'s docs pack keeps its own list equal to this one.
-export const SIDEBAR = [
-  { label: "Getting started", items: [{ autogenerate: { directory: "getting-started" } }] },
-  { label: "Guides", items: [{ autogenerate: { directory: "guides" } }] },
-  { label: "Examples", items: [{ autogenerate: { directory: "examples" } }] },
-  { label: "Concepts", items: [{ autogenerate: { directory: "concepts" } }] },
-  { label: "Adapters", items: [{ autogenerate: { directory: "adapters" } }] },
-  { label: "Reference", items: [{ autogenerate: { directory: "reference" } }] },
+export interface DocsPage {
+  readonly slug: string;
+  // What the sidebar calls the page, when its title is too long or only reads well on the page.
+  readonly label?: string;
+}
+
+export interface DocsGroup {
+  readonly label: string;
+  readonly pages: readonly DocsPage[];
+}
+
+export interface DocsSection {
+  readonly label: string;
+  // What a reader comes to the section for, on the docs' front page.
+  readonly summary: string;
+  readonly groups: readonly DocsGroup[];
+}
+
+// The map of the docs: the sections of the header, the groups of each one's sidebar and their pages,
+// in order. The social cards, the front page and the docs pack of `@bounda-dev/core` read it too, and
+// the pack fails on a page that is not here, so none ships without a place.
+export const SECTIONS: readonly DocsSection[] = [
+  {
+    label: "Start",
+    summary: "A project running in a minute, and the words the rest uses.",
+    groups: [
+      {
+        label: "First steps",
+        pages: [
+          { slug: "getting-started" },
+          { slug: "getting-started/core-concepts" },
+          { slug: "guides/project-layout" },
+        ],
+      },
+      {
+        label: "Examples",
+        pages: [
+          { slug: "examples/storefront", label: "Storefront" },
+          { slug: "examples/onboarding", label: "Onboarding" },
+        ],
+      },
+    ],
+  },
+  {
+    label: "Build",
+    summary: "One page per kind of module, then how they change over the years.",
+    groups: [
+      {
+        label: "Deciding",
+        pages: [
+          { slug: "guides/events" },
+          { slug: "guides/commands" },
+          { slug: "guides/ports" },
+          { slug: "guides/calling-the-outside-world" },
+          { slug: "guides/idempotent-commands" },
+        ],
+      },
+      {
+        label: "Reading",
+        pages: [{ slug: "guides/read-models" }, { slug: "guides/reading-the-stream" }],
+      },
+      {
+        label: "Reacting",
+        pages: [
+          { slug: "guides/reacting-to-events" },
+          { slug: "guides/policies" },
+          { slug: "guides/processes" },
+          { slug: "guides/sagas" },
+        ],
+      },
+      {
+        label: "The app",
+        pages: [{ slug: "guides/testing" }, { slug: "guides/react-router", label: "React Router" }],
+      },
+      {
+        label: "Changing what is stored",
+        pages: [
+          { slug: "guides/changing-events" },
+          { slug: "guides/renaming-events", label: "Renaming, merging, retiring" },
+          { slug: "guides/stored-state", label: "Process states and commands" },
+          { slug: "guides/renaming-aggregates", label: "Aggregates and processes" },
+          { slug: "guides/guarding-the-store" },
+        ],
+      },
+    ],
+  },
+  {
+    label: "Personal data",
+    summary: "Seal it, forget it, export it, and prove it to whoever asks.",
+    groups: [
+      {
+        label: "Declaring it",
+        pages: [
+          { slug: "personal-data", label: "Overview" },
+          { slug: "personal-data/marking" },
+          { slug: "personal-data/categories" },
+          { slug: "personal-data/read-models", label: "In read models" },
+          { slug: "personal-data/marking-later" },
+          { slug: "personal-data/changing-the-declaration" },
+        ],
+      },
+      {
+        label: "What a person can ask",
+        pages: [
+          { slug: "personal-data/forgetting", label: "Forget me" },
+          { slug: "personal-data/exporting", label: "Show me my data" },
+          { slug: "personal-data/correcting", label: "Correct it" },
+          { slug: "personal-data/restricting", label: "Stop using it" },
+          { slug: "personal-data/retention" },
+          { slug: "personal-data/testing" },
+        ],
+      },
+      {
+        label: "Accounting for it",
+        pages: [
+          { slug: "personal-data/access-log" },
+          { slug: "personal-data/recipients" },
+          { slug: "personal-data/processing-record" },
+          { slug: "reference/gdpr", label: "The GDPR, article by article" },
+        ],
+      },
+      {
+        label: "Keys",
+        pages: [{ slug: "personal-data/keys" }, { slug: "personal-data/rotating-keys" }],
+      },
+      {
+        label: "Tenants",
+        pages: [
+          { slug: "personal-data/freezing-a-tenant", label: "Freezing one" },
+          { slug: "personal-data/handing-back-a-tenant", label: "Handing one back" },
+          { slug: "personal-data/forgetting-a-tenant", label: "Forgetting one" },
+        ],
+      },
+      {
+        label: "Backups",
+        pages: [
+          { slug: "personal-data/forget-ledger" },
+          { slug: "personal-data/ledger-upkeep" },
+          { slug: "personal-data/restores" },
+        ],
+      },
+    ],
+  },
+  {
+    label: "Run",
+    summary: "Pick a database, ship a change, rebuild, and know what broke.",
+    groups: [
+      {
+        label: "Databases",
+        pages: [
+          { slug: "adapters", label: "Choosing one" },
+          { slug: "adapters/sqlite" },
+          { slug: "adapters/postgresql" },
+          { slug: "adapters/cloudflare" },
+        ],
+      },
+      {
+        label: "In production",
+        pages: [
+          { slug: "guides/deployment" },
+          { slug: "guides/releasing" },
+          { slug: "guides/rebuilding" },
+          { slug: "guides/backups" },
+        ],
+      },
+      {
+        label: "When something fails",
+        pages: [
+          { slug: "guides/dead-letters", label: "Dead letters" },
+          { slug: "reference/observability" },
+        ],
+      },
+    ],
+  },
+  {
+    label: "Design",
+    summary: "Why it works this way, what that costs, and what we turned down.",
+    groups: [
+      {
+        label: "The runtime",
+        pages: [
+          { slug: "concepts/how-it-runs", label: "How it runs and scales" },
+          { slug: "concepts/delivery-guarantees", label: "Delivery guarantees" },
+          { slug: "concepts/event-store-as-outbox", label: "The store is the outbox" },
+          { slug: "concepts/where-a-broker-goes", label: "Where a broker goes" },
+          { slug: "concepts/read-your-writes", label: "Reading your own writes" },
+        ],
+      },
+      {
+        label: "Modelling",
+        pages: [
+          { slug: "concepts/sagas-policies-and-processes" },
+          { slug: "concepts/rejection-or-event", label: "Rejection or event" },
+          { slug: "concepts/deadlines-are-state" },
+          { slug: "concepts/when-a-process-fails" },
+          { slug: "concepts/projections-call-no-one", label: "Projections call no one" },
+          { slug: "concepts/every-module-is-a-hexagon" },
+        ],
+      },
+      {
+        label: "A history that lasts",
+        pages: [
+          { slug: "concepts/ids-causation-and-correlation", label: "Ids and causation" },
+          { slug: "concepts/long-streams", label: "Long streams" },
+          { slug: "concepts/forgetting-in-an-immutable-log", label: "Forgetting in a log" },
+        ],
+      },
+    ],
+  },
+  {
+    label: "Reference",
+    summary: "Every command, key, file name and error.",
+    groups: [
+      {
+        label: "Look it up",
+        pages: [
+          { slug: "reference/cli" },
+          { slug: "reference/configuration" },
+          { slug: "reference/conventions", label: "Conventions" },
+          { slug: "reference/errors" },
+          { slug: "reference/limitations" },
+        ],
+      },
+    ],
+  },
 ];
+
+export const SIDEBAR = SECTIONS.map(({ label, groups }) => ({
+  label,
+  items: groups.map((group) => ({
+    label: group.label,
+    items: group.pages.map(({ slug, label: name }) =>
+      name === undefined ? { slug } : { slug, label: name },
+    ),
+  })),
+}));

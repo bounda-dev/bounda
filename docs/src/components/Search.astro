@@ -5,9 +5,9 @@ import { positionsOf } from "../positions.ts";
 // Search over Pagefind's index, Starlight's own, with results set like the sidebar: each page at
 // its position, its title, the passage that matched, and the sections that matched under it.
 const positions = Object.fromEntries(
-  positionsOf(Astro.locals.starlightRoute.sidebar).map(({ link, group, number }) => [
+  positionsOf(Astro.locals.starlightRoute.sidebar).map(({ link, section, number }) => [
     link.href,
-    { group, number },
+    { group: section, number },
   ]),
 );
 const label = Astro.locals.t("search.label");
@@ -67,7 +67,10 @@ const label = Astro.locals.t("search.label");
   }
 
   interface Pagefind {
-    options(options: { readonly baseUrl: string }): Promise<void>;
+    options(options: {
+      readonly baseUrl: string;
+      readonly ranking: { readonly metaWeights: Readonly<Record<string, number>> };
+    }): Promise<void>;
     debouncedSearch(
       query: string,
       options?: object,
@@ -77,12 +80,17 @@ const label = Astro.locals.t("search.label");
 
   const LIMIT = 8;
   const SECTIONS = 3;
+  // Enough for the page about a word to come before the pages that only use it a lot.
+  const TITLE_WEIGHT = 20;
 
   let pagefind: Promise<Pagefind> | undefined;
   const loadPagefind = (): Promise<Pagefind> => {
     pagefind ??= import(/* @vite-ignore */ `${import.meta.env.BASE_URL}pagefind/pagefind.js`).then(
       async (module: Pagefind) => {
-        await module.options({ baseUrl: import.meta.env.BASE_URL });
+        await module.options({
+          baseUrl: import.meta.env.BASE_URL,
+          ranking: { metaWeights: { title: TITLE_WEIGHT } },
+        });
         return module;
       },
     );
@@ -324,6 +332,11 @@ const label = Astro.locals.t("search.label");
     background: transparent;
     color: var(--sl-color-white);
     font-size: var(--sl-text-base);
+    outline: none;
+  }
+
+  /* The only field of the dialog, focused as it opens. */
+  input:focus-visible {
     outline: none;
   }
 

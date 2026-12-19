@@ -21,19 +21,17 @@ const page = (body: string, path = "guides/sagas.md") => ({
   path,
   title: "Sagas",
   description: "Steps that undo.",
-  order: 2,
   body,
 });
 
 describe("parsePage", () => {
-  it("reads the title, the description and the sidebar order, and keeps the body", () => {
+  it("reads the title and the description, whatever else the frontmatter says, and keeps the body", () => {
     const source =
-      "---\ntitle: Testing\ndescription: An app in memory.\nsidebar:\n  order: 3\n---\n\nBody.\n";
+      "---\ntitle: Testing\ndescription: An app in memory.\ndraft: true\n---\n\nBody.\n";
     expect(parsePage({ path: "guides/testing.md", source })).toEqual({
       path: "guides/testing.md",
       title: "Testing",
       description: "An app in memory.",
-      order: 3,
       body: "\nBody.\n",
     });
   });
@@ -63,15 +61,6 @@ describe("parsePage", () => {
     });
   });
 
-  it("reads the order only from sidebar's own line, as a whole number", () => {
-    const nested = "---\ntitle: A\ndescription: B\nsidebar:\n  badge:\n    order: 9\n---\n";
-    expect(parsePage({ path: "a.md", source: nested }).order).toBe(Number.POSITIVE_INFINITY);
-    const odd = "---\ntitle: A\ndescription: B\nsidebar:\n  order: 1st\n---\n";
-    expect(parsePage({ path: "a.md", source: odd }).order).toBe(Number.POSITIVE_INFINITY);
-    const big = "---\ntitle: A\ndescription: B\nsidebar:\n  order: 12\n---\n";
-    expect(parsePage({ path: "a.md", source: big }).order).toBe(12);
-  });
-
   it("reads a value that only starts or ends with > or | as it is", () => {
     const source = "---\ntitle: Pipes |\ndescription: >= one line\n---\n";
     expect(parsePage({ path: "a.md", source })).toMatchObject({
@@ -88,11 +77,6 @@ describe("parsePage", () => {
     expect(() =>
       parsePage({ path: "a.md", source: "---\ntitle: |\n  A\ndescription: B\n---\n" }),
     ).toThrow("a.md: title is a multi-line value; write it on one line");
-  });
-
-  it("sorts a page without an order last", () => {
-    const source = "---\ntitle: CLI\ndescription: Commands.\n---\nBody";
-    expect(parsePage({ path: "reference/cli.md", source }).order).toBe(Number.POSITIVE_INFINITY);
   });
 
   it("refuses a page without frontmatter, a title or a description", () => {
@@ -719,6 +703,27 @@ describe("renderComponents", () => {
     expect(render(["Write `<Tabs>` around them."])).toBe("Write `<Tabs>` around them.");
   });
 
+  it("drops what only runs on the site, with its import and the caption it wraps", () => {
+    expect(
+      render([
+        'import Live from "../../../components/live/Live.astro";',
+        "Before.",
+        "",
+        '<Live scene="shop" />',
+        "",
+        "Between.",
+        "",
+        '<Live scene="forget">',
+        "Press **Forget Ada**.",
+        "",
+        "<Steps>",
+        "</Live>",
+        "",
+        "After.",
+      ]),
+    ).toBe("Before.\n\nBetween.\n\nAfter.");
+  });
+
   it("refuses any other component and any other import", () => {
     expect(() => render(['<Card title="A">', "</Card>"])).toThrow(
       "guides/testing.mdx: <Card> has no Markdown form; use Tabs, Steps or FileTree",
@@ -726,6 +731,12 @@ describe("renderComponents", () => {
     expect(() => render(["<Aside />"])).toThrow("<Aside> has no Markdown form");
     expect(() => render(['import { Card } from "./card";'])).toThrow(
       'guides/testing.mdx: cannot pack the import import { Card } from "./card";',
+    );
+    expect(() => render(['import Chart from "../../../components/Chart.astro";'])).toThrow(
+      "cannot pack the import import Chart",
+    );
+    expect(() => render(['import Live from "./Live.astro";'])).toThrow(
+      "cannot pack the import import Live",
     );
   });
 });

@@ -1,8 +1,6 @@
 ---
 title: CLI
-description: "The bounda command: generate the registry and the types, rebuild a read model, deal with dead letters, read the runtime's status, print the record of processing activities, list the recipients of personal data, forget a tenant and rotate its key, prune a forget ledger, capture samples of the store, migrate its tables and declare a restore."
-sidebar:
-  order: 0
+description: "Every command of `bounda`: what it does, its flags and its exit codes."
 ---
 
 `@bounda-dev/cli` installs the `bounda` command.
@@ -18,7 +16,7 @@ aggregates without `initialState`.
 
 Every command prints its result on standard output and everything else on standard error: the
 app's log lines, through Bounda's logger or straight to the console, the
-[access log](/guides/personal-data/#who-opened-what) records, warnings, progress and errors.
+[access log](/personal-data/access-log/) records, warnings, progress and errors.
 Standard output carries nothing but the result, so `bounda dead-letters list --json` and
 `bounda forgotten` pipe into another program as they are:
 
@@ -72,7 +70,7 @@ stream holds in the clear and records nothing, and `bounda generate` loads no ap
 
 ## Which tenant
 
-`--tenant <name>`, on every command that loads the project, names the [tenant](/guides/personal-data/#tenants)
+`--tenant <name>`, on every command that loads the project, names the [tenant](/personal-data/keys/#tenants)
 the app serves: a configuration that is a function of the tenant is called with it, and the app
 opens that tenant's key. `BOUNDA_TENANT`, in the environment or in `.env`, does the same without it;
 without either, the app serves `default`. Naming `default` is naming that same tenant: `bounda
@@ -82,7 +80,7 @@ names no tenant wrote, its forget ledger included. An empty `--tenant` is refuse
 ## The forget ledger
 
 Every command that boots the app starts it as any start does: in an app that declares personal
-data, it reconciles the [forget ledger](/guides/personal-data/#what-the-runtime-does-with-it)
+data, it reconciles the [forget ledger](/personal-data/forget-ledger/#what-the-runtime-does-with-it)
 first, so the ledger must be reachable, and one that cannot be read fails the command with
 [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#codes) before it does anything. `bounda
 forgotten` reads the event store without starting the app, so it needs no ledger and runs while
@@ -119,9 +117,9 @@ it, which its [snapshots](/concepts/long-streams/#what-a-snapshot-is-valid-for) 
 Files whose content did not change are left alone; `+types` files whose module is gone are removed, and so are the folders
 their removal empties; a folder holding nothing but `+types` (and Finder's `.DS_Store`) is not
 taken for a module. It runs no module: besides what each exports, it reads three values written
-as literals, the [`formerly`](/guides/changing-events/#renaming-an-event-type) and
-[`merged`](/guides/changing-events/#merging-event-types) of an event's upcast module and the
-[`formerly`](/guides/changing-events/#scheduled-commands) of a command's, held to the rules the
+as literals, the [`formerly`](/guides/renaming-events/#renaming-an-event-type) and
+[`merged`](/guides/renaming-events/#merging-event-types) of an event's upcast module and the
+[`formerly`](/guides/stored-state/#scheduled-commands) of a command's, held to the rules the
 start holds them to, and the `on` of a policy or a projection, which types its handler and must
 name events as they are named now
 ([what the generator refuses](/reference/conventions/#what-the-generator-refuses)), each declared
@@ -251,7 +249,7 @@ bounda rebuild orderSummary --root ./apps/shop --config bounda.config.ts --regis
 
 The projections run into a fresh table that takes the live table's place once it has caught up;
 an interrupted rebuild resumes where it stopped, and a second one started meanwhile takes over.
-[Rebuilding a read model](/guides/deployment/#rebuilding-a-read-model) says how it works and when
+[Rebuilding a read model](/guides/rebuilding/) says how it works and when
 to run it in a deploy.
 
 ```
@@ -261,8 +259,8 @@ rebuilt read model "orderSummary": 48213 events, checkpoint at position 48213
 Use it after fixing a projection, and when a view loses a field or changes a field's type, which the
 app refuses to do on start. It refuses, as a start does, a store holding events this code does not
 account for, a type no module names or a retired type it cannot seal among them (see [what a start
-refuses](/guides/changing-events/#what-a-start-refuses)), or that recorded a personal-data category
-this code neither declares nor [retires](/guides/personal-data/#retiring-a-category). Exit codes: `0` rebuilt, `1` bad
+refuses](/guides/renaming-events/#what-a-start-refuses)), or that recorded a personal-data category
+this code neither declares nor [retires](/personal-data/changing-the-declaration/#retiring-a-category). Exit codes: `0` rebuilt, `1` bad
 arguments, `2` the project could not be loaded, the read model is not in the registry, the store
 was refused, or a projection failed.
 
@@ -284,7 +282,7 @@ bounda dead-letters discard <id>
 | --- | --- | --- |
 | `--kind <kind>` | `list` | `policy`, `process`, `scheduled` or `recipient` |
 | `--status <status>` | `list` | `failed` (default), `retried` or `discarded` |
-| `--handler <name>` | `list` | The policy or process name as the letter records it, e.g. `order.notifyOnOrderPlaced`, the scheduled command's type, e.g. `PlaceOrder`, which takes too the letters filed under any [former name](/guides/changing-events/#scheduled-commands) of the command, or the port and implementation of a [recipient](/guides/personal-data/#recipients), e.g. `customer.mailer.mailchimp` |
+| `--handler <name>` | `list` | The policy or process name as the letter records it, e.g. `order.notifyOnOrderPlaced`, the scheduled command's type, e.g. `PlaceOrder`, which takes too the letters filed under any [former name](/guides/stored-state/#scheduled-commands) of the command, or the port and implementation of a [recipient](/personal-data/recipients/), e.g. `customer.mailer.mailchimp` |
 | `--limit <n>` | `list` | At most this many letters: a whole number, 0 or more |
 | `--json` | `list` | Print the letters as JSON |
 | `--root`, `--config`, `--registry`, `--error-text` | all | As for `bounda rebuild` |
@@ -305,7 +303,7 @@ A letter retried or discarded shows when after its status (`retried 2026-09-23T0
 The third line of each letter is the error's class, its code when it is one of
 [Bounda's](/reference/errors/), and its message. The message is kept encrypted with the key of
 the person the work names, so it is left out once that person was
-[forgotten](/guides/personal-data/); see [what a letter holds](/guides/dead-letters/#what-a-letter-holds).
+[forgotten](/personal-data/); see [what a letter holds](/guides/dead-letters/#what-a-letter-holds).
 
 When `retry` fails, because the handler fails again or the letter cannot be retried or was settled
 first, the error is printed, as [error text](#error-text) says, and the exit code is `2`. For a
@@ -355,35 +353,35 @@ recipients
   the database holds of the one this release migrates it to; one behind says
   `(migrations pending: bounda migrate)`. A store without tables, as `memory()`, has none.
 - `restores found while running`: how many times a running instance found the database gone back
-  to an earlier copy ([restores](/guides/personal-data/#restores)), or declared by `bounda restored`;
+  to an earlier copy ([restores](/personal-data/restores/)), or declared by `bounda restored`;
   with a forget ledger, every one found, those on a copy a later restore took back included.
 - each subscriber's checkpoint and lag, and its last failure, by any instance: `failing` while it is
   still stuck on it, `last failed, resolved …` once it got past. Its class and code, the event, how
   many deliveries in a row failed and since when; never its text. A subscriber the app no longer
   runs follows, `no longer run`, while the store keeps its failure, until the
   [failure retention](/reference/configuration/#subscriber-failures) removes it.
-- the [tenant](/guides/personal-data/#tenants): the version of its key in force, the older ones
+- the [tenant](/personal-data/keys/#tenants): the version of its key in force, the older ones
   its record still holds, and the master key they are wrapped under, or how many versions are left
-  to [rewrap](/guides/personal-data/#rotating-the-master-key) under it; `forgotten at …` once it
-  is [forgotten](/guides/personal-data/#forgetting-a-tenant), followed by a `forgotten tenant` line:
+  to [rewrap](/personal-data/rotating-keys/#rotating-the-master-key) under it; `forgotten at …` once it
+  is [forgotten](/personal-data/forgetting-a-tenant/), followed by a `forgotten tenant` line:
   whether every recipient was told, whether the forget ledger holds nothing of the tenant any more,
-  whether the keys of its [encrypted files](/guides/personal-data/#encrypted-database-files) are
+  whether the keys of its [encrypted files](/personal-data/keys/#encrypted-database-files) are
   destroyed, and `the database may be deleted` once all are (with no ledger, the other two),
-  `keep the database` until then; while it is [frozen](/guides/personal-data/#freezing-a-tenant),
+  `keep the database` until then; while it is [frozen](/personal-data/freezing-a-tenant/),
   a `frozen tenant` line: since when, and whether every store is, or `run bounda freeze-tenant
   again` for a freeze cut short.
-- each database file [encrypted under the tenant's key](/guides/personal-data/#encrypted-database-files),
+- each database file [encrypted under the tenant's key](/personal-data/keys/#encrypted-database-files),
   and where it stands: `still in the clear` or `still under an earlier key` while another connection
   kept it from being encrypted, which [`bounda rekey`](#bounda-rekey) does once it can.
-- the [backfill](/guides/personal-data/#marking-a-field-later) of personal data, the forget
-  ledger's [reconciliation](/guides/personal-data/#what-the-runtime-does-with-it), with how many
+- the [backfill](/personal-data/marking-later/) of personal data, the forget
+  ledger's [reconciliation](/personal-data/forget-ledger/#what-the-runtime-does-with-it), with how many
   entries its last round left waiting for other code and how many redactions this code can
-  [never apply whole](/guides/personal-data/#correcting-a-persons-data), the
-  [rotation](/guides/personal-data/#rotating-the-tenants-key) of the tenant's key, followed, once
-  the tenant's data was [resealed](/guides/personal-data/#recovering-from-a-full-compromise), by a
+  [never apply whole](/personal-data/correcting/), the
+  [rotation](/personal-data/rotating-keys/#rotating-the-tenants-key) of the tenant's key, followed, once
+  the tenant's data was [resealed](/personal-data/rotating-keys/#recovering-from-a-full-compromise), by a
   `reseal` line with the step under way, since when and how many old keys it still keeps, or
   `complete` and when; the
-  [retention](/guides/personal-data/#inactivity), `not configured` when it is off, and the
+  [retention](/personal-data/retention/#inactivity), `not configured` when it is off, and the
   purges of [resolved dead letters](/guides/dead-letters/#keeping-resolved-letters) and of
   [subscriber failures](/reference/configuration/#subscriber-failures), each with how many past it
   are kept while a person whose data they hold is restricted, the first with the failed letters of
@@ -391,12 +389,12 @@ recipients
   when its store could not be read, the reason in the logs.
   The retention has a line for the app's, which forgets persons as a whole, under `default`, and
   one for each category of `bounda.personal-data.ts`, which [forgets its
-  keys](/guides/personal-data/#each-category-for-its-own-time), with how many are past it now and
+  keys](/personal-data/retention/#each-category-for-its-own-time), with how many are past it now and
   when the next comes due, and the keys a forgetting kept that no erasure exemption keeps any more.
 - `personal data changes`, only while the code declares that it keeps personal data for less than the
-  database [accepted](/guides/personal-data/#changing-the-declaration): what waits, as
+  database [accepted](/personal-data/changing-the-declaration/): what waits, as
   [`bounda personal-data changes`](#bounda-personal-data-changes) prints it.
-- every port that sends personal data and its [recipient](/guides/personal-data/#recipients), as [`bounda recipients`](#bounda-recipients)
+- every port that sends personal data and its [recipient](/personal-data/recipients/), as [`bounda recipients`](#bounda-recipients)
   prints them.
 
 A part whose store cannot be read does not stop the others: it is logged, its line says
@@ -417,7 +415,7 @@ error: could not read lag (projection:customerDirectory), subscriberFailures; se
 Under the rule of [error text](#error-text) set to `"include"`, by `--error-text`,
 `BOUNDA_ERROR_TEXT=include` or the configuration, it also prints, under each failure, the text it
 keeps, encrypted under the person the event names: it is read through `app.subscriberFailures.list()`, which records it in the
-[access log](/guides/personal-data/#who-opened-what) with the persons and `--actor`. A failure whose
+[access log](/personal-data/access-log/) with the persons and `--actor`. A failure whose
 person was forgotten says its text went with them.
 
 | Option | Meaning |
@@ -460,7 +458,7 @@ refused or the project could not be loaded.
 ## `bounda restored`
 
 Says the database was restored from a copy while the app was stopped, for an app without a
-[forget ledger](/guides/personal-data/#backups), whose mark tells it on its own, as an app that
+[forget ledger](/personal-data/forget-ledger/), whose mark tells it on its own, as an app that
 declares no personal data is. It boots the project as `bounda dead-letters` does.
 
 ```bash
@@ -486,7 +484,7 @@ nothing counted: the database stands exactly where handling the last restore lef
 
 A copy taken at that very moment is the same database, and the ledger cannot tell it either until
 the instances move their counter: if that is the copy you restored, `--again` counts it (see
-[restores](/guides/personal-data/#restores)). Options: `--again`, and `--root`, `--config`,
+[restores](/personal-data/restores/)). Options: `--again`, and `--root`, `--config`,
 `--registry`, `--error-text`, as for `bounda rebuild`. Exit codes: `0` recorded, or nothing to
 count, even when how many restores were found could not be read back, which it says in place of
 the count; `2` the project could not be loaded.
@@ -494,7 +492,7 @@ the count; `2` the project could not be loaded.
 ## `bounda rekey`
 
 Encrypts under the tenant's key in force every [encrypted database
-file](/guides/personal-data/#encrypted-database-files) still in the clear or under an earlier key,
+file](/personal-data/keys/#encrypted-database-files) still in the clear or under an earlier key,
 which a start leaves so while another connection holds the file, and prints where each stands:
 
 ```bash
@@ -533,10 +531,10 @@ migrated
 
 It reads only the configuration, never the registry, and starts no app: run it as a step of the
 deploy, after stopping the previous version and before starting the new one (see
-[Schema](/guides/deployment/#schema)). Each database migrates under its own lock, as a start does,
+[Schema](/guides/releasing/#schema)). Each database migrates under its own lock, as a start does,
 so running it twice, or while an instance starts, migrates once. Tables a newer release migrated
 are refused untouched with [`STORAGE_SCHEMA_TOO_NEW`](/reference/errors/#codes). A SQLite file
-[encrypted under the tenant's key](/guides/personal-data/#encrypted-database-files) opens under the
+[encrypted under the tenant's key](/personal-data/keys/#encrypted-database-files) opens under the
 keys of the tenant `--tenant` names, with the master key read from the environment, and one in the
 clear is encrypted first, as a start would; `bounda forgotten` and `bounda rebuild` open it the same
 way.
@@ -567,7 +565,7 @@ bounda forget c-42 --actor ops-ana
 record that names the person, with each field's category, every category's basis, special categories
 of data and criminal data, purposes, sources, retention and exemptions from erasure, and the
 person's rights (see [Exporting
-a person's data](/guides/personal-data/#exporting-a-persons-data)). It streams it, reading and
+a person's data](/personal-data/exporting/)). It streams it, reading and
 writing a page of records at a time, however long the person's history, and reads no faster than its
 output takes it. It prints to standard output; with `--output <file>` it writes the file instead,
 readable by its owner alone, beside it as `<file>.partial` until the export is whole, then moved
@@ -575,17 +573,17 @@ into place, so a failed export leaves no file. An export that fails once it star
 when the person is forgotten, restricted or redacted meanwhile (`CONCURRENCY_CONFLICT`), has printed
 a document cut short, which is not valid JSON, and exits `2`: run it again. It is recorded in the
 access log like any export. Text that may quote someone else's data is [held
-back](/guides/personal-data/#someone-elses-data) as article 15(4) asks; `--include-withheld` opens
+back](/personal-data/exporting/#someone-elses-data) as article 15(4) asks; `--include-withheld` opens
 it, still marked, for the controller to weigh before handing the export over, recorded so in the
 access log.
 
 `bounda forget <person>` forgets the person as a whole, as `app.forget` does, and prints
 `forgot c-42`; with `--category`, repeated for several, only those categories, as when a consent is
 withdrawn, and prints `forgot marketing of c-42`. A category an [exemption of article
-17(3)](/guides/personal-data/#categories) keeps is kept, restricted, until its retention ends,
+17(3)](/personal-data/categories/) keeps is kept, restricted, until its retention ends,
 either way. With `--objection`, after an objection the app upheld, it forgets as `forget` with
 `objection` does, keeping of what the objection reaches only what a legal obligation or legal claims
-keep (see [After an objection](/guides/personal-data/#after-an-objection)), and adds `after their
+keep (see [After an objection](/personal-data/forgetting/#after-an-objection)), and adds `after their
 objection` to what it prints. A category the app does not have fails with
 `VALIDATION_FAILED` and nothing is forgotten. The export lists the person's restrictions, and marks
 on each record the fields a restriction covers.
@@ -593,11 +591,11 @@ on each record the fields a restriction covers.
 ## `bounda personal-data changes`
 
 Prints what the project declares that keeps personal data for less than the tenant's database
-[accepted](/guides/personal-data/#changing-the-declaration): a shorter retention, an erasure
+[accepted](/personal-data/changing-the-declaration/): a shorter retention, an erasure
 exemption dropped, a `legal-obligation` basis left, or a field [moved to a
-category](/guides/personal-data/#changing-a-category) that keeps less; and, under each, what accepting it destroys:
+category](/personal-data/changing-the-declaration/#changing-a-category) that keeps less; and, under each, what accepting it destroys:
 how many persons' data now, how many of them each recipient is told of, and how many more are
-[restricted](/guides/personal-data/#restricting-processing), whose data goes once the restriction is
+[restricted](/personal-data/restricting/), whose data goes once the restriction is
 lifted. Nothing is destroyed for it until `--apply` accepts it, and this destroys nothing
 itself. It boots the project as `bounda dead-letters` does, so it accepts what any start accepts by
 itself.
@@ -619,15 +617,15 @@ person was last active, a last line says by how many events it is behind.
 
 With `--apply` it accepts them, prints them after `accepted; the worker destroys what is no longer
 kept from now on, for good`, and records it in the [access
-log](/guides/personal-data/#erasures-restrictions-and-redactions) as `acceptPersonalDataChanges`.
+log](/personal-data/access-log/#erasures-restrictions-and-redactions) as `acceptPersonalDataChanges`.
 Run it once the new declaration runs on every instance. With nothing waiting it prints `nothing
 waits: the database accepted the personal data declared`.
 
 With `--all-tenants` each line starts with the tenant, and one that fails is named on standard error
 while the rest go on. The tenants are those whose key the [tenant key
-store](/guides/personal-data/#the-tenant-key-store) of their own configuration holds, so one that has
+store](/personal-data/keys/#the-tenant-key-store) of their own configuration holds, so one that has
 not started since its key [moved to another
-store](/guides/personal-data/#moving-a-tenants-key-to-another-store) is left out, as a forgotten one
+store](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store) is left out, as a forgotten one
 is.
 
 | Option | Meaning |
@@ -645,12 +643,12 @@ Prints the record of processing activities of article 30 of the GDPR, as far as 
 configuration say it: the categories of personal data with their basis, the special categories of
 data and the criminal data they hold, with their condition or authority, their purposes, those the
 GDPR has rules for, their sources, the ports whose calls return their data, their retention and the
-exemptions of article 17(3) that keep them past erasure, a [retired](/guides/personal-data/#retiring-a-category) one printed as `name (retired)`, the automated decisions, with the special data they decide on and their measures, every
+exemptions of article 17(3) that keep them past erasure, a [retired](/personal-data/changing-the-declaration/#retiring-a-category) one printed as `name (retired)`, the automated decisions, with the special data they decide on and their measures, every
 event, command, process state and read model that holds personal data, whose and where, the
 recipient each implementation of a port declares, those of implementations the configuration does not
 choose apart, what the runtime keeps about persons and for how long, with what a person's export holds
 back of it, the fields marked `notPersonal` and every field left unmarked. `--law gdpr` prints it for
-one of the [laws the app is under](/guides/personal-data/#the-laws-the-app-is-under); without it, it
+one of the [laws the app is under](/personal-data/categories/#the-laws-the-app-is-under); without it, it
 says what each of them asks. It loads the project as `bounda rebuild` does and opens no database; in a Cloudflare
 project it reads modules that import the Workers runtime, without running them. Where each holder
 and record is kept names the database's adapter, and the jurisdiction it keeps the data in when it
@@ -662,7 +660,7 @@ Economic Area says the same, `customer.mailer.mailchimp  Mailchimp, processor in
 standard-contractual-clauses (article 46(2)(c))`: see [data
 location](/reference/configuration/#data-location) and [stores in another
 jurisdiction](/reference/configuration/#stores-in-another-jurisdiction). See [The record of processing
-activities](/guides/personal-data/#the-record-of-processing-activities).
+activities](/personal-data/processing-record/).
 
 ```bash
 bounda personal-data inventory
@@ -764,7 +762,7 @@ once however many transfers; under it, whether the worker is still telling
 it, presumed, what was recorded before it was declared, and how many of its notices wait as failed
 [dead letters](#bounda-dead-letters). One the app no longer has says so: its notices wait as
 dead letters until its file is added again, it is named in the
-[`formerly`](/guides/personal-data/#recipients-declared-late-renamed-or-removed) of what took it over
+[`formerly`](/personal-data/recipients/#recipients-declared-late-renamed-or-removed) of what took it over
 or an operator tells its recipient and discards them. With
 no such port it prints `recipients: no port sends personal data`. Exit codes: `0` listed, `1` bad arguments, `2`
 the project could not be loaded, or the recipients could not be read, which it says on stderr and
@@ -779,7 +777,7 @@ logs.
 ## `bounda restrict` and `bounda unrestrict`
 
 Restrict a person's processing, and lift it, from the command line, as `app.restrict` and
-`app.unrestrict` do (see [Restricting processing](/guides/personal-data/#restricting-processing)).
+`app.unrestrict` do (see [Restricting processing](/personal-data/restricting/)).
 Both boot the project as `bounda dead-letters` does, and act as `--actor`.
 
 ```bash
@@ -797,7 +795,7 @@ nothing prints `c-42 was restricted on accuracy-contested already`. Without `--g
 one the article does not name, it fails before booting; a category the app does not have fails
 with `VALIDATION_FAILED`, and so does `objection-pending` of a category no objection under article
 21(1) is weighed for, or of the person as a whole while the app has one (see [Restricting
-processing](/guides/personal-data/#restricting-processing)).
+processing](/personal-data/restricting/)).
 
 `bounda unrestrict <person> --notice <duration|given>` lifts the person's restrictions: with a
 duration, it announces the lift, for the app to tell the person, and lifts it that long after,
@@ -811,7 +809,7 @@ before booting.
 ## `bounda redact`
 
 Correct a person's data from the command line, as `app.redact` does (see [Correcting a person's
-data](/guides/personal-data/#correcting-a-persons-data)): it boots the project as `bounda
+data](/personal-data/correcting/)): it boots the project as `bounda
 dead-letters` does, and acts as `--actor`.
 
 ```bash
@@ -829,13 +827,13 @@ null already`. A line that is not such an object fails before booting, naming th
 what it holds; an event the store does not hold, that does not name the person, or a field it
 holds in the clear unmarked, sealed for another person or not at all fails with `VALIDATION_FAILED`
 and nothing is redacted (see [correcting a person's
-data](/guides/personal-data/#correcting-a-persons-data)). Append the
+data](/personal-data/correcting/)). Append the
 corrected value with the app's own command.
 
 ## `bounda forgotten` and `bounda forget --from`
 
 Apply again, by hand, the forgettings a restored backup undid that the
-[forget ledger](/guides/personal-data/#forgetting-again-by-hand) no longer holds, as for a backup
+[forget ledger](/personal-data/ledger-upkeep/#forgetting-again-by-hand) no longer holds, as for a backup
 older than its `keepFor`. `bounda forget` boots the project as `bounda dead-letters` does;
 `bounda forgotten` only opens the project's storage and reads its event store, without starting
 the app, so a forget ledger that is down does not stop it.
@@ -890,7 +888,7 @@ that is neither a person's id nor an entry, in which case nobody is forgotten.
 
 ## `bounda freeze-tenant` and `bounda unfreeze-tenant`
 
-[Freezes a tenant](/guides/personal-data/#freezing-a-tenant): from then on no write of it lands,
+[Freezes a tenant](/personal-data/freezing-a-tenant/): from then on no write of it lands,
 from this or any running instance, however long ago it last read the tenant, until
 `bounda unfreeze-tenant` lifts it; reads go on. What `bounda export-tenant` needs. Each boots the
 project for that tenant, unless `--tenant` names another, which it refuses.
@@ -916,7 +914,7 @@ call was refused or failed.
 
 ## `bounda export-tenant`
 
-[Hands a tenant back](/guides/personal-data/#handing-a-tenant-back) to its controller, as
+[Hands a tenant back](/personal-data/handing-back-a-tenant/) to its controller, as
 article 28(3)(g) asks of a processor at the end of its service: every person, recipient of their
 data with its country and the transfer, its legal regime, safeguard and article, event, scheduled
 command, dead letter, subscriber failure, remembered answer, read-model row and forget ledger
@@ -967,7 +965,7 @@ out of place on standard error.
 
 ## `bounda forget-tenant`
 
-[Forgets a tenant](/guides/personal-data/#forgetting-a-tenant) as a whole: destroys its key, so
+[Forgets a tenant](/personal-data/forgetting-a-tenant/) as a whole: destroys its key, so
 nothing personal of it opens again, in the database, its backups or a Durable Object's copies, and
 the app serves nothing more but the notices to its recipients. It boots the project for that
 tenant, unless `--tenant` names another, which it refuses.
@@ -985,7 +983,7 @@ it prints the forgetting it finds. Its recipients are told by the app's worker, 
 of an instance that runs it.
 
 It also removes every copy of the tenant's key left in a tenant key store its configuration no
-longer names, as a [move](/guides/personal-data/#moving-a-tenants-key-to-another-store) leaves one,
+longer names, as a [move](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store) leaves one,
 reaching the stores as `tenant-key rewrap-master` does, `formerTenantKeys` included, and names
 each:
 
@@ -1007,7 +1005,7 @@ the forgetting was refused, or a copy of the tenant's key may be left.
 
 ## `bounda tenant-key`
 
-[Rotate the tenant's key](/guides/personal-data/#rotating-the-tenants-key): `rotate` puts a new
+[Rotate the tenant's key](/personal-data/rotating-keys/#rotating-the-tenants-key): `rotate` puts a new
 version in force, under which the worker rewraps every key in the background; `retire` removes the
 older versions once nothing is wrapped under them, so a backup that needs them opens nothing
 personal any more.
@@ -1024,10 +1022,10 @@ retired Wn3eT1aaK8sL0dXy: a backup with keys wrapped under them opens nothing pe
 
 `retire` refuses while a key is still wrapped under an older version, and until twice the key
 cache's time after the version in force was created. Each call is recorded in the [access
-log](/guides/personal-data/#erasures-restrictions-and-redactions) as `retireTenantKeys`, as
+log](/personal-data/access-log/#erasures-restrictions-and-redactions) as `retireTenantKeys`, as
 `--actor`, with how many versions and file keys it destroyed.
 
-`rotate --reseal` [recovers from a full compromise](/guides/personal-data/#recovering-from-a-full-compromise)
+`rotate --reseal` [recovers from a full compromise](/personal-data/rotating-keys/#recovering-from-a-full-compromise)
 of the database, the tenant key store and the master key: besides the new version, the worker
 replaces every key that seals personal data and the database's key, seals everything again under
 the new ones and destroys the old, each destruction recorded in the access log as `reseal`.
@@ -1043,7 +1041,7 @@ bounda tenant-key rotate --tenant acme --reseal
 tenant key 4Hq8Vd0eN1xZ7cRm in force; the worker replaces every key that seals personal data and seals it all again under the new ones, which bounda status follows, then retire 7Kx0Qw9zR2bV1mPq with bounda tenant-key retire
 ```
 
-`rewrap-master` serves a [rotation of the master key](/guides/personal-data/#rotating-the-master-key):
+`rewrap-master` serves a [rotation of the master key](/personal-data/rotating-keys/#rotating-the-master-key):
 it rewraps under the master key in force the key of every tenant every tenant key store the
 configuration names holds, whether their apps run or not, and names each one it rewrapped. A
 configuration that is a function of the tenant may give tenants stores of their own, so it reaches
@@ -1081,7 +1079,7 @@ could not be listed or its record read, naming each, since what they hold is unk
 forgotten tenant's key has a copy left, while a tenant's only record is in such a store, which
 `remove-stale`, or the tenant's app when it starts, moves, and while a copy holds the forgetting of a
 tenant the store its configuration names holds a live record of, a tenant
-[forgotten and made anew](/guides/personal-data/#moving-a-tenants-key-to-another-store). `--json` prints what it read as one
+[forgotten and made anew](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store). `--json` prints what it read as one
 object, `{ stores, underPreviousMaster, stale, failed, unreached }`, each tenant not read with its
 `errorName`, `errorCode` and `errorMessage` as the logs carry them, and exits as the text does:
 
@@ -1095,7 +1093,7 @@ bounda tenant-key status
 acme: a copy of its key in the tenant key store default's configuration names; the store its own configuration names holds the same key: remove it with bounda tenant-key remove-stale acme
 ```
 
-`remove-stale` removes [those copies](/guides/personal-data/#moving-a-tenants-key-to-another-store),
+`remove-stale` removes [those copies](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store),
 every tenant's or those it names, once the store each tenant's configuration names holds every
 version and file key the copy holds, or retired it, or holds the tenant's forgetting. A tenant's
 only record is never removed: it moves first into the store its configuration names, its
@@ -1114,7 +1112,7 @@ acme: a copy of its key in the tenant key store default's configuration names am
 ```
 
 Each copy it judges is [recorded in the access
-log](/guides/personal-data/#erasures-restrictions-and-redactions) of the project's `bounda.audit.ts`,
+log](/personal-data/access-log/#erasures-restrictions-and-redactions) of the project's `bounda.audit.ts`,
 which it loads from the registry, as `--actor` names who removed it. It exits with `2` while a copy
 is left or a store could not be listed, naming each:
 
@@ -1147,7 +1145,7 @@ the call was refused, or something was left as said above.
 
 ## `bounda forget-ledger prune`
 
-Prunes a SQL [forget ledger](/guides/personal-data/#keeping-the-ledger-short) past `keepFor` with no
+Prunes a SQL [forget ledger](/personal-data/ledger-upkeep/#keeping-the-ledger-short) past `keepFor` with no
 app of the tenant running, as the periodic reconciliation of one that runs does. Run it on a
 schedule, from the project's root, for the tenants whose apps do not run:
 
@@ -1171,14 +1169,14 @@ run it again after. A forgotten tenant's ledger is pruned past `keepFor` alone, 
 opens the tenant's database as an app of the tenant does, through the tenant's keys, only when an
 entry older than `keepFor` is there, and creates no table in a database without them. It refuses a
 tenant's database, as the tenant's app refuses it at start, while it holds events this code does not
-[account for](/guides/changing-events/#what-a-start-refuses), or records a personal-data category
-the code neither declares nor [retires](/guides/personal-data/#retiring-a-category): it judges what
+[account for](/guides/renaming-events/#what-a-start-refuses), or records a personal-data category
+the code neither declares nor [retires](/personal-data/changing-the-declaration/#retiring-a-category): it judges what
 to prune by the categories and the marks that database recorded. Running instances of the tenant
 may run beside it.
 
 With `--all-tenants` it also prunes a tenant's entries in a store its configuration no longer
 names as its ledger, as one it named before its ledger moved, among
-[`formerForgetLedgers`](/guides/personal-data/#moving-the-ledger) or not: there an entry
+[`formerForgetLedgers`](/personal-data/ledger-upkeep/#moving-the-ledger) or not: there an entry
 goes only once the database holds what it records or nothing can apply it, whatever its
 reconciliation read of that store or of its own ledger. It visits each store once and prunes there every tenant it
 holds: two adapters of one kind with the same options are one store, and so are ledgers that give
@@ -1187,7 +1185,7 @@ over one database is visited once, not once per tenant. A tenant's entries in a 
 definition does not open for it, as one that picks a store by tenant holds after the tenant moved,
 are reached through the ledger of the tenant whose configuration opened that store, by its
 `forTenant`, and pruned there, never another tenant's. Each prune of a tenant in a store is
-recorded in the [access log](/guides/personal-data/#erasures-restrictions-and-redactions) as
+recorded in the [access log](/personal-data/access-log/#erasures-restrictions-and-redactions) as
 `pruneForgetLedger`, with how many entries it removed, as `--actor`, refused or failed ones
 included. It prints one line per tenant and store:
 
@@ -1235,7 +1233,7 @@ bounda forget-ledger apply --tenant acme --from stranded.jsonl --actor ops-ana
 it with the tenant whose it is, `{"tenant":"acme","personId":…,"eventId":…,…}`, an `appliedAgain`
 with its `committed` when the ledger read the entry it names committed, its events named by
 the types they have now, one recorded before a type was
-[renamed](/guides/changing-events/#renaming-an-event-type) included, every entry of the
+[renamed](/guides/renaming-events/#renaming-an-event-type) included, every entry of the
 tenant its database lacks, that something would still apply, decided as the reconciliation decides
 it with the registry, and that no reconciliation reads: in a store reached as `--all-tenants`
 reaches them, from the tenant, the default tenant and those the `tenants` export names, that its
@@ -1269,7 +1267,7 @@ line that holds a field this version of Bounda does not know, or a change of res
 it does not know, naming the line and the field, never reading it as another kind: only the newer
 code that wrote it applies it. A line
 that lacks those lists, as one written before changes named them does, is applied as the
-reconciliation applies such an entry ([restrictions and restores](/guides/personal-data/#restrictions-and-restores)).
+reconciliation applies such an entry ([restrictions and restores](/personal-data/restricting/#restrictions-and-restores)).
 It prints a line per entry and a count:
 
 ```
@@ -1321,7 +1319,7 @@ up to a few of each distinct shape per type and schema version, with what today'
 personal as `null`, sealed or not yet sealed by the backfill, and the ids of the persons a record
 names replaced by stand-ins. Commit the file and check it with
 `checkStoredSamples` from `@bounda-dev/core/testing`, as
-[guarding what the store holds](/guides/changing-events/#guarding-what-the-store-holds) says:
+[guarding what the store holds](/guides/guarding-the-store/) says:
 
 ```bash
 bounda samples capture --per-version 3
@@ -1340,7 +1338,7 @@ captured 14 samples of 6 types into /app/stored-samples.json
 It captures one tenant's store, as [which tenant](#which-tenant) says. It cannot open a Durable
 Object's store and exits with `2` there, saying so: the object captures its own, through
 `captureStoredSamples` from a Worker, as [on
-Cloudflare](/guides/changing-events/#on-cloudflare) says. Exit codes: `0` done, `1` bad
+Cloudflare](/guides/guarding-the-store/#on-cloudflare) says. Exit codes: `0` done, `1` bad
 arguments, `2` the project could not be loaded, the app refused to start, the store could not be
 read or the file written.
 
