@@ -299,6 +299,7 @@ Some rules need the modules themselves, so the app checks them when it is create
   `substantial-public-interest`, or that gives no `measures`; a `retired` that is not `true`; a
   field marked personal, a decision, or a port's `sendsPersonalData` or `returnsPersonalData` in a category the
   file does not declare, or in one it retired;
+- a field marked personal whose `isNot` is not a list of kinds of data Bounda knows;
 - a `payload`, `repository`, process `state` or `correlate` export that is not a function;
 - a configuration that names a port, an implementation, an aggregate or a read model that does
   not exist, or leaves out a port that has several implementations.

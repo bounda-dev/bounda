@@ -3273,7 +3273,8 @@ export const payload = ({ z, person, personal }: Event.PayloadArgs) =>
 A read model's field takes it too, `.personal({ category: "profile", isNot: ["government-ids"] })`.
 The record lists it beside the field, for whoever reviews it. It answers for the kinds it names and
 no other: a field whose name says two is reported until both are answered. It changes nothing
-else: the field is sealed, exported and forgotten as any other of its category.
+else: the field is sealed, exported and forgotten as any other of its category. A kind Bounda does
+not know does not compile, and the app refuses to start on it, as in `holds`.
 
 ## Where the keys live
 

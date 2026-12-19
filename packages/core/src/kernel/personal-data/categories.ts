@@ -26,7 +26,6 @@ import {
 } from "../../modules/personal-data.ts";
 import {
   CRIMINAL_DATA_KINDS,
-  PERSONAL_DATA_KINDS,
   type PersonalDataKind,
   SPECIAL_CATEGORY_KINDS,
 } from "../../modules/personal-data-kind.ts";
@@ -36,6 +35,7 @@ import { researched } from "../laws/gdpr-rights.ts";
 import type { Law } from "../laws/law.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import type { DeclaredField } from "./field-categories.ts";
+import { holdsOf } from "./kinds.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
 
 /**
@@ -163,24 +163,6 @@ const isSource = (source: unknown): source is PersonalDataSource =>
 
 const listOf = <Item>(value: unknown, is: (item: unknown) => item is Item): Item[] | null =>
   Array.isArray(value) && value.length > 0 && value.every(is) ? [...value] : null;
-
-const holdsOf = (holds: unknown, at: string): readonly PersonalDataKind[] => {
-  const known = describeNames(PERSONAL_DATA_KINDS);
-  if (!Array.isArray(holds)) {
-    throw new ConfigurationError(
-      `${at} must say in holds which kinds of personal data it contains, [] for none of ${known}`,
-    );
-  }
-  const kinds = holds.map((kind: unknown) => {
-    if (!PERSONAL_DATA_KINDS.includes(kind as PersonalDataKind)) {
-      throw new ConfigurationError(
-        `${at} names ${JSON.stringify(kind)} in holds, a kind of data Bounda does not know; it knows ${known}`,
-      );
-    }
-    return kind as PersonalDataKind;
-  });
-  return [...new Set(kinds)];
-};
 
 interface GroundArgs {
   // What the category gives as its `special` or its `criminal`.
@@ -360,7 +342,7 @@ const declaredIn = (module: PersonalDataModule | undefined): PersonalCategory[] 
         `${at} must name its sources, at least one: "data-subject", "derived", or { kind: "third-party" or "public", name }`,
       );
     }
-    const holds = holdsOf(category.holds, at);
+    const holds = holdsOf({ named: category.holds, at });
     const special = specialOf({ given: category.special, holds, at });
     const criminal = criminalOf({ given: category.criminal, holds, at });
     const processedFor = processedForOf(category.processedFor, at);

@@ -37,6 +37,7 @@ import {
 } from "./classification.ts";
 import type { ExportedWithheld } from "./export.ts";
 import { ANSWER_FIELDS, TEXT_FIELDS, WITHHELD_FOR_OTHERS } from "./export-stream.ts";
+import { checkIsNot } from "./kinds.ts";
 import { kindsNamedBy, looksPersonal, type NamedKinds } from "./looks-personal.ts";
 import { fieldCategory, personalMarksOf } from "./marks.ts";
 
@@ -443,7 +444,8 @@ const reviewSchema = (
       message: `${holder}: can hold text no mark reaches; make it an object that keeps only the keys it declares, and mark its fields`,
     });
   }
-  // What the runtime seals, read as it reads it: two persons are refused here as at boot.
+  // What the runtime seals, read as it reads it: two persons, or an `isNot` of a kind
+  // Bounda does not know, are refused here as at boot.
   const marks = personalMarksOf({ schema, path: holder });
   if (marks === null) return;
   const ruledOut = new Map(
@@ -528,6 +530,9 @@ const collect = (registry: Registry, config: ResolvedConfig, laws: readonly Law[
     const person = Object.entries(fields).find(([, field]) => field.mark === "person")?.[0];
     const personal = Object.entries(fields).filter(([, field]) => field.mark === "personal");
     if (person === undefined && personal.length === 0) continue;
+    for (const [field, { isNot }] of personal) {
+      checkIsNot({ named: isNot, at: `Read model "${name}", field "${field}"` });
+    }
     collected.holders.push({
       kind: "read-model",
       name,
