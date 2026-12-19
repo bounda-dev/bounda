@@ -200,8 +200,8 @@ const stoppingPast = (adapter: Adapter, position: number): Adapter => ({
   },
 });
 
-// A database on which something happens once the walk, which left a value whose move waits, has
-// read every event, and whose walk seals nothing from then on.
+// A database on which something happens once the walk has read every event, and whose walk seals
+// nothing from then on.
 const onceAllRead = (adapter: Adapter, happens: () => Promise<unknown>): Adapter => {
   let happened = false;
   const stopping = stoppingPast(adapter, 0);
@@ -220,13 +220,8 @@ const onceAllRead = (adapter: Adapter, happens: () => Promise<unknown>): Adapter
           // What it reads next, before it goes through the commands and the dead letters.
           get: async (subscriber) => {
             if (subscriber.endsWith(":stores") && !happened) {
-              const left = (await opened.checkpointStore.list()).some(
-                (row) => row.subscriber.endsWith(":waiting") && row.position > 0,
-              );
-              if (left) {
-                happened = true;
-                await happens();
-              }
+              happened = true;
+              await happens();
             }
             return opened.checkpointStore.get(subscriber);
           },
@@ -339,6 +334,24 @@ describe.each(adapters)("a field moved before its values followed, on %s", (_nam
     expect(await last.asked()).toEqual(["books->contact"]);
   });
 
+  it("asks from where the walk left an event whole, for another field's move that waits", async () => {
+    const adapter = adapterOf();
+    const deploy = deployment();
+    const upcast = ({ mail, ...rest }: Held) => ({ email: mail, ...rest });
+    const first = await deploy(adapter, { fields: { mail: "invoices", address: "invoices" } });
+    await first.order();
+    await first.app.stop();
+    const second = await deploy(adapter, {
+      fields: { email: "books", address: "contact" },
+      upcast,
+    });
+    await second.pass();
+    expect(await second.held()).toEqual({ mail: "invoices", address: "invoices" });
+    await second.app.stop();
+    const last = await deploy(adapter, { fields: { email: "offers", address: "contact" }, upcast });
+    expect(await last.asked()).toEqual(["invoices->contact", "invoices->offers"]);
+  });
+
   it("asks nothing to come back to where they never left", async () => {
     const adapter = adapterOf();
     const deploy = deployment();
@@ -389,6 +402,32 @@ describe.each(adapters)("a field moved before its values followed, on %s", (_nam
     await operator.app.stop();
     const last = await deploy(adapter, address("offers"));
     expect(await last.asked()).toEqual(["invoices->offers"]);
+  });
+
+  it("asks from where a forgetting applied again put a value while the walk reached the end", async () => {
+    const adapter = adapterOf();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("invoices"));
+    await first.order();
+    const { timestamp: forgottenAt } = await first.ordered();
+    await first.app.stop();
+    const operator = await deploy(adapter, address("books"));
+    const entry = {
+      personId: "c-1",
+      eventId: "forgotten-1",
+      forgottenAt,
+      reason: "requested",
+    } as const;
+    const second = await deploy(
+      onceAllRead(adapter, () => operator.app.forgetAgain([entry])),
+      address("books"),
+    );
+    await second.pass();
+    expect(await second.held()).toEqual({ address: "invoices" });
+    await second.app.stop();
+    await operator.app.stop();
+    const last = await deploy(adapter, address("contact"));
+    expect(await last.asked()).toEqual(["books->contact", "invoices->contact"]);
   });
 });
 

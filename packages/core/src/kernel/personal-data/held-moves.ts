@@ -9,20 +9,27 @@ import type { FieldToSeal, OpenSealedFunction, SealedBefore } from "./resealing.
 
 // Values a reseal left where they are, as their move waits: `position`, the first event that holds
 // one, `Infinity` when only a stored command or a dead letter does; `at`, when the declaration that
-// kept them there was accepted last, in milliseconds.
+// kept them there was accepted last, in milliseconds. `whole`, the first left whole, in an older
+// shape, with values in it whose own moves wait for nothing.
 export interface HeldMoves {
   readonly position: number;
   readonly at: number;
+  readonly whole?: number | undefined;
 }
 
 export interface AddHeldFunction {
   (one: HeldMoves | null, other: HeldMoves | null): HeldMoves | null;
 }
 
-export const addHeld: AddHeldFunction = (one, other) =>
-  one === null || other === null
-    ? (one ?? other)
-    : { position: Math.min(one.position, other.position), at: Math.min(one.at, other.at) };
+export const addHeld: AddHeldFunction = (one, other) => {
+  if (one === null || other === null) return one ?? other;
+  const whole = [one.whole, other.whole].filter((position) => position !== undefined);
+  return {
+    position: Math.min(one.position, other.position),
+    at: Math.min(one.at, other.at),
+    ...(whole.length === 0 ? {} : { whole: Math.min(...whole) }),
+  };
+};
 
 // Opens what a reseal moves to another category, but for a value whose move the database has yet
 // to accept: it stays sealed where it is, and `held` tells.

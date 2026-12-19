@@ -497,16 +497,18 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           categories,
           open: keys.open,
         });
-        const hold = async (): Promise<void> => {
-          held = addHeld(held, { position: event.position, at: await heldAt(transaction) });
+        const hold = async (whole: boolean): Promise<void> => {
+          const { position } = event;
+          const at = await heldAt(transaction);
+          held = addHeld(held, { position, at, ...(whole ? { whole: position } : {}) });
         };
         // Rewritten in its current shape, an event is sealed anew whole.
         if (plan.schemaVersion !== undefined && (await holdsMoveIn(event, holding, transaction))) {
-          await hold();
+          await hold(true);
           continue;
         }
         const opened = await openedOrUnread(plan, holding.open);
-        if (holding.held()) await hold();
+        if (holding.held()) await hold(false);
         if (opened !== null && "unread" in opened) {
           unreadOfPerson.push({ event, error: opened.unread });
           continue;
@@ -700,7 +702,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
             plan.sealing.map(({ category }) => category),
           )) !== null
         ) {
-          held = addHeld(held, { position: STORES_ONLY, at: await heldAt(transaction) });
+          const at = await heldAt(transaction);
+          held = addHeld(held, { position: STORES_ONLY, at, whole: STORES_ONLY });
           continue;
         }
         resealed += 1;
@@ -898,7 +901,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         letter.payload,
         rewrite.sealing.map(({ category }) => category),
       )) === null;
-    if (payloadAsRead && rewrite !== null && !rewriting) held = true;
+    const whole = payloadAsRead && rewrite !== null && !rewriting;
+    if (whole) held = true;
     if (rewriting) {
       changed = true;
       const written = await rewriteCommand(rewrite, async (value) =>
@@ -927,7 +931,10 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         persons = personsAfter(persons, payload.person, sealed, opened.sealing);
       }
     }
-    if (held) onHeld({ position: STORES_ONLY, at: await heldAt(transaction) });
+    if (held) {
+      const at = await heldAt(transaction);
+      onHeld({ position: STORES_ONLY, at, ...(whole ? { whole: STORES_ONLY } : {}) });
+    }
     if (textAsRead && text) {
       changed = true;
       const { keys: under, discarded: thrownAway } = await keys.errorText(
