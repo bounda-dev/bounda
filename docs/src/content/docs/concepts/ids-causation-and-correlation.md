@@ -82,9 +82,8 @@ that actor may see, and the [access log](/personal-data/access-log/) names it. W
 
 So the event store is an audit trail of who changed what, with no table beside it to keep in step:
 a read model can project it, a policy can react to it, and a query on the stream finds every
-change one user made. The [React Router guide](/guides/react-router/#who-makes-a-request) and the
-[Cloudflare adapter](/adapters/cloudflare/#who-makes-a-request) bind it from the request, and the
-CLI from [`--actor`](/reference/cli/#who-runs-a-command).
+change one user made. The [host](/guides/serving-requests/) binds it from the request, and the CLI from
+[`--actor`](/reference/cli/#who-runs-a-command).
 
 **The actor is an id, never a name or an email.** It is stored in the clear in events that are
 never deleted, and [forgetting a person](/personal-data/) cannot reach it, as it cannot
@@ -201,8 +200,8 @@ application layer: thin, coordinating domain objects
 
 Bounda takes the CQRS word. A command is the root of a correlation and writes its events, and
 its module is also what the other schools split in two: the runtime loads the state, the handler
-calls its ports and decides, and there is no application service around it. An action, in the React
-Router sense, is the host's: the place where a request dispatches a command.
+calls its ports and decides, and there is no application service around it. What a web framework
+calls an action, a route or a controller is the host's: the place where a request dispatches a command.
 
 ## What stays outside
 

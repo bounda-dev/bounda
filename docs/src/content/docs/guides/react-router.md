@@ -3,10 +3,10 @@ title: Bounda with React Router
 description: Boot the app once from a middleware, dispatch commands from actions and read queries from loaders.
 ---
 
-`@bounda-dev/react-router` puts a running Bounda app in the router context of every request. It
-works with React Router 8 in framework mode, on Node or [on Cloudflare](#on-cloudflare); the
-middleware boots the app on the first request and loaders and actions read it with
-`context.get(bounda)`.
+`@bounda-dev/react-router` is Bounda's integration for React Router 8 in framework mode, on Node or
+[on Cloudflare](#on-cloudflare). It does for you what [any host does](/guides/serving-requests/): its
+middleware boots the app on the first request and puts it in the router context of every one, where
+loaders and actions read it with `context.get(bounda)`.
 
 The quickest start is a new project:
 
@@ -228,28 +228,71 @@ cannot carry it into the Durable Object, where the command runs to the end.
 
 ## Retrying a request safely
 
-A request that times out on the way back, or a form submitted twice, dispatches its command
-twice. When the request carries a key, the middleware gives every command it dispatches an
-`idempotencyKey` derived from that key and the command's name, and the second arrival answers what
-the first did, its rejection included, without running the command again. The key comes from the
-`Idempotency-Key` header or, since a browser form sends no headers, from a hidden `idempotencyKey`
-field, which `@bounda-dev/react-router/form` renders from a key the loader makes:
+A request that times out on the way back, or a form submitted twice, dispatches its command twice.
+An [idempotency key](/guides/idempotent-commands/) makes the second arrival answer what the first did,
+its rejection included, without running the command again.
+
+`boundaMiddleware` takes the key from the request's `Idempotency-Key` header or, when there is none,
+from the `idempotencyKey` field of the form it posts, urlencoded or multipart. It gives every command
+the request dispatches an `idempotencyKey` of its own, `idempotencyKeyFor(key, commandName)`, on Node
+and on Cloudflare alike, so an action has nothing to add, even one that dispatches two commands. The
+middleware never makes a key up: a request with neither dispatches as before, and an empty key is
+refused like any other.
+
+`@bounda-dev/react-router/form` has both halves of the form's field: `createIdempotencyKey()` makes a
+key in the loader, so the page hydrates with the one it was rendered with, and `<IdempotencyKeyField>`
+renders it:
 
 ```tsx
+// app/routes/activate.tsx
+import { bounda, failure } from "@bounda-dev/react-router/app";
 import { createIdempotencyKey, IdempotencyKeyField } from "@bounda-dev/react-router/form";
+import { Form, redirect } from "react-router";
+import type { Route } from "./+types/activate";
 
 export const loader = () => ({ idempotencyKey: createIdempotencyKey() });
 
-// in the component
-<Form method="post">
-  <IdempotencyKeyField value={loaderData.idempotencyKey} />
-  {/* the form's fields */}
-</Form>
+export const action = async ({ request, context }: Route.ActionArgs) => {
+  const form = await request.formData();
+  const userId = String(form.get("userId"));
+  try {
+    // Keyed with the form's idempotencyKey field.
+    await context.get(bounda).commands.activateUser({ userId });
+  } catch (error) {
+    return failure(error);
+  }
+  return redirect(`/users/${userId}`);
+};
+
+export default function Activate({ loaderData }: Route.ComponentProps) {
+  return (
+    <Form method="post">
+      <IdempotencyKeyField value={loaderData.idempotencyKey} />
+      <input name="userId" required />
+      <button type="submit">Activate</button>
+    </Form>
+  );
+}
 ```
 
-The host never makes a key up: a request with neither dispatches as before. What the key means,
-its lifetime, how the field renews itself, and an action that dispatches two commands under one
-key are in [idempotent commands](/guides/idempotent-commands/#keys-in-react-router).
+Once the user edits the form, the field takes a fresh key, so a form corrected after a rejection is a
+new request rather than a conflict: React Router does not run the loader again after an action that
+answers 4xx, which would otherwise leave the old key in place. A new key from the loader, after a
+successful submit, replaces it too. A payload that comes from the page rather than the user, such as
+the id of what the form creates, belongs in the loader as well, so that a retry sends the same one:
+
+```ts
+export const loader = () => ({ userId: crypto.randomUUID(), idempotencyKey: createIdempotencyKey() });
+```
+
+- **Uploads key their requests with the header.** The form is read from a copy of the request, so the
+  action still reads it with `request.formData()`, and a multipart one is parsed twice, files
+  included: a form that declares a length over a mebibyte is not read for its key.
+- **The header wins** over the field when a request has both.
+- **An action that dispatches the same command twice** shares one key between the two. Pass
+  `idempotencyKey` yourself, which wins over the request's
+  ([two dispatches of one command](/guides/idempotent-commands/#two-dispatches-of-one-command)).
+- **`failure()` answers a conflict with a 422** ([errors from the domain](#errors-from-the-domain)).
 
 ## Who makes a request
 

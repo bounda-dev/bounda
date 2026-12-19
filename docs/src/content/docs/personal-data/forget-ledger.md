@@ -58,7 +58,7 @@ the keeper below.
 An app that declares personal data, a field marked `personal()` or `person()` anywhere in the
 registry, a read model that projects bounda's `PersonalDataForgotten`, or a category in
 `bounda.personal-data.ts`, does not start without a ledger: `createApp`,
-and so `boot`, the CLI, the [React Router host](/guides/react-router/) and a Durable Object, fails
+and so `boot`, the CLI, every host and a Durable Object, fails
 with a `ConfigurationError` that names what declares it and what to set, and with the generated
 `.bounda/register.d.ts`, `defineConfig` makes it a type error. `memory()`, and SQLite in memory
 (`sqlite({ memory: true })`), bring a ledger of their own in memory, as they bring their keys,

@@ -29,16 +29,6 @@ npm create bounda@latest my-shop -- --runtime node --framework none --database s
 ```
 
 </TabItem>
-<TabItem label="React Router">
-
-A [React Router](/guides/react-router/) app with a page that dispatches from an action and
-reads from a loader, on SQLite or PostgreSQL.
-
-```bash
-npm create bounda@latest my-shop -- --runtime node --framework react-router --database sqlite
-```
-
-</TabItem>
 <TabItem label="Cloudflare">
 
 A [Cloudflare](/adapters/cloudflare/) Worker with a JSON API and a Durable Object per tenant,
@@ -49,17 +39,11 @@ npm create bounda@latest my-shop -- --runtime cloudflare --framework none
 ```
 
 </TabItem>
-<TabItem label="Both">
-
-The same React Router app, [on Cloudflare](/guides/react-router/#on-cloudflare): React Router
-in the Worker, and the store in a Durable Object per tenant.
-
-```bash
-npm create bounda@latest my-shop -- --runtime cloudflare --framework react-router
-```
-
-</TabItem>
 </Tabs>
+
+That is an app with no web framework, which [any server can call](/guides/serving-requests/). To start
+with pages instead, `--framework react-router` adds them to either, with
+[React Router](/guides/react-router/).
 
 Keep the `@latest`: npx reuses a `create-bounda` it cached earlier, and a stale one pins the Bounda
 packages to whatever version it shipped with.

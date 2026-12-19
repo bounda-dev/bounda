@@ -108,5 +108,8 @@
     "upgrading-to-060": "/guides/releasing/#upgrading-to-060",
     "rebuilding-a-read-model": "/guides/rebuilding/",
     "a-projection-that-keeps-failing": "/guides/rebuilding/#a-projection-that-keeps-failing"
+  },
+  "/guides/idempotent-commands/": {
+    "keys-in-react-router": "/guides/react-router/#retrying-a-request-safely"
   }
 }

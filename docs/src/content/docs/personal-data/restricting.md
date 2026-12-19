@@ -26,8 +26,8 @@ per ground, each with the categories it covers; restricting as a whole on a grou
 of the categories restricted on it. In one transaction `restrict` records the restriction and
 appends `ProcessingRestricted` to the stream `bounda:<personId>`, with the ground, the categories,
 the [announced lifts](#lifting-a-restriction) it calls off and every restriction the person has
-after it, ids and names alone, and it resolves like a command, so `catchUpReadModels({ through })` waits for the read models, and the Durable Object and
-React Router wait for them themselves unless `consistency` is `"eventual"`. A restriction that adds
+after it, ids and names alone, and it resolves like a command, so `catchUpReadModels({ through })` waits for the read models, and a host
+that reads its own writes waits for them itself. A restriction that adds
 nothing appends nothing and resolves without events. An empty id, a ground the article does not
 name, or categories that are empty or that the app does not have are refused with
 `ValidationError`, and so is `objection-pending` of a category an objection under 21(1) is not

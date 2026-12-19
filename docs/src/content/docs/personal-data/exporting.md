@@ -9,8 +9,7 @@ A person may ask for a copy of everything you hold about them. One call answers 
 const exported = await app.exportPersonalData("c-42");
 ```
 
-`exportPersonalData` is on every `BoundaClient` too: the app, the Durable Object through
-`connect`, the `bounda` context of React Router. It answers what the store holds that names the
+`exportPersonalData` is on every `BoundaClient` too, as `forget` is. It answers what the store holds that names the
 person, for them to take away, as the right of access and the right to portability ask. It holds
 the whole export in memory: for a person with a long history, [stream it](#a-long-history).
 
@@ -397,9 +396,9 @@ when the client goes away. An export whose reader neither reads to the end nor s
 await` left hanging or an iterator dropped, or whose process dies on the way, still has its
 `started` record: alone, it says the export may have handed out anything up to the whole.
 
-Every host streams it: the Durable Object through `connect`, as a stream of the parts over RPC;
-React Router with [`personalDataExportResponse`](/guides/react-router/#exporting-a-persons-data),
-a response a loader returns; and the command line with
+Every host streams it: your own server with the body above; the Durable Object through `connect`, as a
+stream of the parts over RPC; React Router with
+[`personalDataExportResponse`](/guides/react-router/#exporting-a-persons-data); and the command line with
 [`bounda personal-data export`](/reference/cli/#bounda-personal-data-export-and-bounda-forget-person).
 
 Each store keeps the person an event names in a `person` column, indexed with the position, and
