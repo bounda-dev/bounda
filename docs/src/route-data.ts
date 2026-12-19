@@ -1,11 +1,12 @@
 import { defineRouteMiddleware } from "@astrojs/starlight/route-data";
-import { SITE, START } from "./site.ts";
+import { SITE } from "./site.ts";
 
 const CARD_TAGS = new Set(["og:image", "twitter:image"]);
 
 export const onRequest = defineRouteMiddleware((context) => {
   const route = context.locals.starlightRoute;
-  route.siteTitleHref = START;
+  // The front page keeps the card of bounda.dev, which says what Bounda is.
+  if (context.url.pathname === "/") return;
   // Each page shares its own card, drawn by src/pages/og/[...slug].png.ts.
   const card = `${SITE}/og/${route.id}.png`;
   for (const tag of route.head) {

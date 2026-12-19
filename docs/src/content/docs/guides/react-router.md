@@ -1,8 +1,6 @@
 ---
 title: Bounda with React Router
 description: Boot the app once from a middleware, dispatch commands from actions and read queries from loaders.
-sidebar:
-  order: 8
 ---
 
 `@bounda-dev/react-router` puts a running Bounda app in the router context of every request. It
@@ -113,10 +111,10 @@ when its handler rejects it, with the code in `rejected`. Return `failure(error)
 |---|---|---|
 | `ValidationError` | 400 | `{ error, issues }`, each issue with the `path` of the field and its `message` |
 | `DomainError` | 409 | `{ error, issues: [], rejected }`, the code the command declares |
-| `ProcessingRestrictedError` | 409 | `{ error, issues: [] }`, the command touches data a [restriction](/guides/personal-data/#restricting-processing) covers |
+| `ProcessingRestrictedError` | 409 | `{ error, issues: [] }`, the command touches data a [restriction](/personal-data/restricting/) covers |
 | `IdempotencyKeyConflictError` | 422 | `{ error, issues: [] }`, the request's `Idempotency-Key` came back with another payload |
-| `IdempotentAnswerErasedError` | 410 | `{ error, issues: [] }`, the request's `Idempotency-Key` names a command whose answer was [erased with a person's data](/guides/personal-data/#remembered-answers) |
-| `TenantForgottenError` | 410 | `{ error, issues: [] }`, the request's tenant was [forgotten](/guides/personal-data/#forgetting-a-tenant) |
+| `IdempotentAnswerErasedError` | 410 | `{ error, issues: [] }`, the request's `Idempotency-Key` names a command whose answer was [erased with a person's data](/personal-data/forgetting/#remembered-answers) |
+| `TenantForgottenError` | 410 | `{ error, issues: [] }`, the request's tenant was [forgotten](/personal-data/forgetting-a-tenant/) |
 
 `failure` goes by the error's `code`, `VALIDATION_FAILED`, `DOMAIN_ERROR`, `PROCESSING_RESTRICTED`,
 `IDEMPOTENCY_KEY_CONFLICT`, `IDEMPOTENT_ANSWER_ERASED` or `TENANT_FORGOTTEN`, so it answers the same for the refusals a Durable Object sends back on
@@ -162,7 +160,7 @@ when the dev server or the build starts.
 
 ## Exporting a person's data
 
-A loader answers a person's [export](/guides/personal-data/#exporting-a-persons-data) as a file
+A loader answers a person's [export](/personal-data/exporting/) as a file
 to save with `personalDataExportResponse`, which streams it as it is read, however long their
 history, on Node and on Cloudflare alike:
 
@@ -179,7 +177,7 @@ The response is the JSON document of `personalDataExportJson`, with `content-dis
 `attachment; filename="personal-data.json"`, which names no person, and `cache-control: no-store`,
 so no cache between keeps a copy; a third argument adds to it, as a `ResponseInit`, its headers
 over these. Its `includeWithheld` opens what [article
-15(4)](/guides/personal-data/#someone-elses-data) holds back, for a route the controller reviews an
+15(4)](/personal-data/exporting/#someone-elses-data) holds back, for a route the controller reviews an
 export on, never for the person's own download. A refusal, such as an empty id or a forgotten tenant, rejects before the response is
 made, for `failure` or the route's `ErrorBoundary`. A later one, a `ConcurrencyError` when the
 person was forgotten, restricted or redacted while it was read, cuts the body short: what the
@@ -189,7 +187,7 @@ the access log as `cancelled`.
 
 ## Handing a tenant back
 
-A loader answers the whole [tenant's export](/guides/personal-data/#handing-a-tenant-back), for
+A loader answers the whole [tenant's export](/personal-data/handing-back-a-tenant/), for
 its controller to take its data back at the end of the service, with `tenantExportResponse`, which
 streams the JSON Lines of `tenantExportJsonLines` as they are read, on Node and on Cloudflare
 alike:
@@ -294,7 +292,7 @@ middleware is made, saying so, and a request fails when it names an actor that i
 1 to 255 characters.
 An `actor` that throws refuses the request, as one does that throws `redirect("/sign-in")` for a
 visitor it will not serve. Both refusals are recorded in the [host
-log](/guides/personal-data/#refused-requests), `actor-invalid` and `actor-unresolved`, under the
+log](/personal-data/access-log/#refused-requests), `actor-invalid` and `actor-unresolved`, under the
 route's pattern and the request's tenant, without the actor.
 On Cloudflare the actor goes over RPC with every call, and the Durable Object acts as it.
 
@@ -358,7 +356,7 @@ right after.
 
 On Node one app serves every request, for the tenant `BOUNDA_TENANT` names, `default` without it.
 A project that serves several tenants, each with its own database and its own
-[key](/guides/personal-data/#tenants), names the tenant of each request with the middleware's
+[key](/personal-data/keys/#tenants), names the tenant of each request with the middleware's
 `tenant` option, as on Cloudflare below, and exports its configuration as a function of the
 tenant:
 
@@ -397,10 +395,10 @@ some, or moves to Cloudflare, where each tenant is its own Durable Object.
 bounda({ tenantApps: { max: 20, idleMs: 5 * 60_000 } });
 ```
 
-A tenant that was [forgotten](/guides/personal-data/#forgetting-a-tenant)
+A tenant that was [forgotten](/personal-data/forgetting-a-tenant/)
 answers every call with `TenantForgottenError`, which `failure()` turns into a 410. A `tenant`
 that throws, or names no store, refuses the request, and every refusal is recorded in the [host
-log](/guides/personal-data/#refused-requests): `tenant-unresolved`, or `tenant-forgotten` for each
+log](/personal-data/access-log/#refused-requests): `tenant-unresolved`, or `tenant-forgotten` for each
 call the forgotten tenant refuses.
 
 ## On Cloudflare
@@ -532,7 +530,7 @@ then stops the app booted before, and the next request boots a new one once that
 finished, so the two never hold the storage at the same time. Its options are `boot` (how to
 create the app, `boot()` by default; with a `tenant`, one app per tenant, `boot` called with
 `{ tenant }`), `consistency`, `tenantApps` (as the plugin's), `key` (where the running app is kept on `globalThis`, one app per key), `registry` (whose
-`bounda.audit.ts` receives the [host log](/guides/personal-data/#refused-requests); the plugin passes
+`bounda.audit.ts` receives the [host log](/personal-data/access-log/#refused-requests); the plugin passes
 the project's), and for `handleError` and the host log without `bounda.audit.ts` a `logger`
 (`createConsoleLogger()` by default), and the `errorText` `handleError` follows before an app has
 booted (`"omit"` by default). The `boundaMiddleware` it returns takes `actor` and `tenant`, as the

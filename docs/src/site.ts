@@ -21,8 +21,7 @@ export const DESCRIPTION = "Event sourcing and CQRS for TypeScript without the c
 // What a page hands to a chat; `{url}` becomes the page's address.
 export const PROMPT = "Read {url}, a page of the Bounda docs, so I can ask about it.";
 
-// Where the docs start. `/` has no page of its own (bounda.dev says what Bounda is), so it
-// forwards here and the wordmark links here.
+// The first page to read, from the front page and the 404.
 export const START = "/getting-started/";
 
 const socialImageAlt =

@@ -39,7 +39,7 @@ Useful commands:
 pnpm --filter @bounda-dev/core test          # one package
 pnpm test:types                              # the type-level tests
 pnpm --filter @bounda-dev/core test:mutation  # mutation testing with Stryker
-pnpm docs:dev                                # the docs site on localhost
+pnpm docs:dev                                # the docs site on localhost, after pnpm build
 ```
 
 ## What a pull request needs

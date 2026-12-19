@@ -1,8 +1,6 @@
 ---
 title: Deadlines are state
-description: Why a process in Bounda keeps every moment it acts at as a field of its state, with no timer to schedule or cancel, and how that compares with timer APIs and scheduled commands.
-sidebar:
-  order: 30
+description: Why a process keeps every moment it acts at as a field of its state, with no timer to schedule or cancel.
 ---
 
 A process waits. It expects a payment within 72 hours, a reminder every day until then, an answer
@@ -62,7 +60,7 @@ A timeout is also how the domain ends a purpose. "Forget the customer 30 days af
 closed, unless it reopens" is a process started by `AccountClosed`, completed by
 `AccountReopened`, with a `timeout` of `"30d"` and an `at-timeout.ts` that calls `forget`: a
 reopening ends the process before its timeout, and no erasure has to be cancelled
-([retention](/guides/personal-data/#retention)).
+([retention](/personal-data/retention/)).
 
 ## What it buys
 
@@ -123,7 +121,7 @@ name it had to the one it has, `{ nextReminder: "followUp" }`, for what the life
 recorded under the old one, the deadlines reached and the one a step failed on. The scheduler entry
 needs nothing, since the runtime works out from the state what is due. A deadline reached under
 its old name is not reached again under the new one, and one that failed is retried through its
-new handler ([renaming a deadline](/guides/changing-events/#renaming-a-deadline)).
+new handler ([renaming a deadline](/guides/stored-state/#renaming-a-deadline)).
 
 ## What stays outside
 
@@ -139,7 +137,7 @@ new handler ([renaming a deadline](/guides/changing-events/#renaming-a-deadline)
 ## Where to read more
 
 - [Deadlines](/guides/reacting-to-events/#deadlines), the rules in the terms of the handler's code,
-  and [Processes](/guides/project-layout/#processes-processesname) for the file contract.
+  and [Processes](/guides/processes/) for the file contract.
 - [A step that never answers](/guides/sagas/#a-step-that-never-answers), the storefront's payment
   window and timeout as a saga.
 - [Your event store is your outbox](/concepts/event-store-as-outbox/), for why a deadline's entry

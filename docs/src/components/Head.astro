@@ -1,9 +1,20 @@
 ---
 import { Font } from "astro:assets";
 import Default from "@astrojs/starlight/components/Head.astro";
+import { movedFrom } from "../moved.ts";
+
+const moved = movedFrom(Astro.url.pathname);
 ---
 
 <Default />
 <Font cssVariable="--font-science-gothic" preload />
 <Font cssVariable="--font-ibm-plex-sans" preload />
 <Font cssVariable="--font-red-hat-mono" />
+{
+  moved && (
+    <script is:inline define:vars={{ moved }}>
+      const anchor = location.hash.slice(1);
+      if (Object.hasOwn(moved, anchor)) location.replace(moved[anchor]);
+    </script>
+  )
+}

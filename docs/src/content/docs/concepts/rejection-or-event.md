@@ -1,8 +1,6 @@
 ---
 title: Not every no is a fact
 description: How a command in Bounda says no, why some refusals are events and most are rejections that are neither stored nor published, and where the line falls.
-sidebar:
-  order: 21
 ---
 
 A command is a request, and a request can be refused. Greg Young's
@@ -115,7 +113,7 @@ dead-letters, and never turns into an answer the handler might ignore.
 
 ## Where to read more
 
-- [Rejections](/guides/project-layout/#rejections), the file contract, and
+- [Rejections](/guides/commands/#rejections), the file contract, and
   [testing rejections](/guides/testing/#rejections-inside-reactions).
 - [Two ways to fail, no hook for either](/guides/sagas/#two-ways-to-fail-no-hook-for-either) in the
   saga guide, and [Sagas, policies and processes](/concepts/sagas-policies-and-processes/) for why

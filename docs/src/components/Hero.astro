@@ -1,0 +1,113 @@
+---
+import { START } from "../site.ts";
+
+// The opening of the front page, the only page with a hero.
+const INSTALL = "npm create bounda@latest";
+---
+
+<div class="opening">
+  <h1 id="_top">Learn it by running it</h1>
+  <p class="lead">
+    Event sourcing and CQRS for TypeScript, on one database. The shop below is a Bounda app running
+    in this page: place an order, let time pass, forget a customer, and watch what is stored.
+  </p>
+  <div class="ways">
+    <bounda-command>
+      <code>{INSTALL}</code>
+      <button type="button" aria-label="Copy the command">Copy</button>
+    </bounda-command>
+    <a href={START}>Quickstart</a>
+    <a href="/getting-started/core-concepts/">Core concepts</a>
+  </div>
+</div>
+
+<script>
+  class BoundaCommand extends HTMLElement {
+    connectedCallback() {
+      const button = this.querySelector("button");
+      button?.addEventListener("click", async () => {
+        await navigator.clipboard.writeText(this.querySelector("code")?.textContent ?? "");
+        button.textContent = "Copied";
+        setTimeout(() => {
+          button.textContent = "Copy";
+        }, 1600);
+      });
+    }
+  }
+  customElements.define("bounda-command", BoundaCommand);
+</script>
+
+<style>
+  .opening {
+    padding-block: clamp(1.5rem, 5vw, 4rem) 0.5rem;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(2.25rem, 1.4rem + 3.6vw, 4rem);
+    line-height: 1.05;
+    color: var(--sl-color-white);
+    text-wrap: balance;
+  }
+
+  .lead {
+    max-width: 44rem;
+    margin: 1.25rem 0 0;
+    font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.25rem);
+    line-height: 1.55;
+    color: var(--sl-color-gray-2);
+    text-wrap: pretty;
+  }
+
+  .ways {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem 1.75rem;
+    margin-top: 2rem;
+  }
+
+  bounda-command {
+    display: flex;
+    align-items: stretch;
+    border: 1px solid var(--bounda-rule-strong);
+    border-radius: 2px;
+    background: var(--bounda-surface);
+  }
+
+  code {
+    padding: 0.6875rem 1rem;
+    font-family: var(--sl-font-mono);
+    font-size: 0.875rem;
+    color: var(--sl-color-white);
+    white-space: nowrap;
+  }
+
+  button {
+    min-width: 4.5rem;
+    padding: 0 0.875rem;
+    border: 0;
+    border-inline-start: 1px solid var(--sl-color-hairline);
+    background: none;
+    color: var(--sl-color-gray-3);
+    font: inherit;
+    font-size: var(--sl-text-sm);
+    cursor: pointer;
+  }
+
+  button:hover {
+    color: var(--sl-color-white);
+  }
+
+  a {
+    color: var(--sl-color-white);
+    font-weight: 500;
+    text-decoration-color: var(--bounda-accent);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.3em;
+  }
+
+  a:hover {
+    text-decoration-thickness: 2px;
+  }
+</style>
