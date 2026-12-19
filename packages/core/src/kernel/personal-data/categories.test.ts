@@ -212,7 +212,7 @@ describe("buildPersonalCategories", () => {
     }
   });
 
-  it("keeps what each category holds, in its order, and refuses what it cannot read", () => {
+  it("keeps what each category holds, each kind once, in its order, and refuses what it cannot read", () => {
     const said = {
       basis: "contract",
       retention: "1d",
@@ -221,7 +221,7 @@ describe("buildPersonalCategories", () => {
     };
     const built = buildPersonalCategories({
       module: module({
-        contact: { ...said, holds: ["location", "identifiers"] },
+        contact: { ...said, holds: ["location", "identifiers", "location"] },
         plain: { ...said, holds: [] },
         gone: { ...said, holds: ["purchases"], retired: true },
         all: {
@@ -256,9 +256,6 @@ describe("buildPersonalCategories", () => {
         `${at} names ${named} in holds, a kind of data Bounda does not know; it knows ${known}`,
       );
     }
-    expect(
-      refusal({ contact: { ...said, holds: ["identifiers", "purchases", "identifiers"] } }),
-    ).toBe(`${at} names "identifiers" twice in holds`);
   });
 
   it("keeps the condition and the authority of a category that holds special categories of data or criminal data, and refuses one without them, or with them and no such data", () => {

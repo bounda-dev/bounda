@@ -286,7 +286,7 @@ Some rules need the modules themselves, so the app checks them when it is create
   category with anything but letters, digits, `-` and `_` after a first letter, or gives one a
   basis article 6 does not name, a retention that is not a duration longer than none, no purpose
   in words or a source Bounda does not know, a `holds` that is not a list of kinds of data Bounda
-  knows, each once, kinds of article 9(1) without a condition of article 9(2) in `special`,
+  knows, kinds of article 9(1) without a condition of article 9(2) in `special`,
   `criminal-records` without an authority of article 10 in `criminal`, either given without such
   data, a `processedFor`
   without purposes Bounda knows, special data on `archiving-research-or-statistics` without a

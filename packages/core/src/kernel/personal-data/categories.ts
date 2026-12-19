@@ -171,17 +171,15 @@ const holdsOf = (holds: unknown, at: string): readonly PersonalDataKind[] => {
       `${at} must say in holds which kinds of personal data it contains, [] for none of ${known}`,
     );
   }
-  return holds.map((kind: unknown, index) => {
+  const kinds = holds.map((kind: unknown) => {
     if (!PERSONAL_DATA_KINDS.includes(kind as PersonalDataKind)) {
       throw new ConfigurationError(
         `${at} names ${JSON.stringify(kind)} in holds, a kind of data Bounda does not know; it knows ${known}`,
       );
     }
-    if (holds.indexOf(kind) !== index) {
-      throw new ConfigurationError(`${at} names "${kind}" twice in holds`);
-    }
     return kind as PersonalDataKind;
   });
+  return [...new Set(kinds)];
 };
 
 interface GroundArgs {
