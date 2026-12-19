@@ -367,6 +367,29 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
+    name: "keeps a category the address may be on its way to as it was until what keeps less is accepted",
+    steps: [
+      deploy({ records: { exempt: true, retention: "6y" } }, "contact"),
+      by("remind", "bo"),
+      deploy({ records: { exempt: false, retention: "30d" } }, "records"),
+      by("invoice"),
+      wait(31),
+      { do: "accept" },
+      wait(31),
+    ],
+  },
+  {
+    name: "keeps what is on its way to a category as it was accepted, however often a deploy starts",
+    steps: [
+      deploy({ address: "contact" }, "contact"),
+      by("invoice"),
+      deploy({ records: { exempt: false, retention: "30d" } }, "records"),
+      deploy({ records: { exempt: false, retention: "30d" } }),
+      forget(["contact"]),
+      { do: "accept" },
+    ],
+  },
+  {
     name: "leaves a value moved to a category that keeps less where it was until it is accepted",
     steps: [by("invoice"), deploy({ address: "contact" }), forget(), { do: "accept" }],
   },

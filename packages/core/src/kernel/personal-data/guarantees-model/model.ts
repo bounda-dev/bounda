@@ -188,8 +188,14 @@ const settle = (draft: Draft, held = heldBy(draft.db.accepted, draft.ledgerAccep
   const own = draft.declared.address;
   const behind = db.accepted === null ? null : ledgerAccepted;
   const ruled = behind?.rules ?? db.accepted?.rules;
-  const holds = (name: Category): boolean =>
+  const sealed = (name: Category): boolean =>
     name === "default" ? db.order > 0 : db.keys.some((key) => key.category === name);
+  // What the address may have in each, and what it may have on its way there, accepted or waiting.
+  const marked = (placeIn(behind) ?? placeIn(db.accepted))?.address.at(-1);
+  const bound = new Set(
+    [...held].flatMap(([name, as]) => (sealed(name) ? [as, ...(marked === own ? [own] : [])] : [])),
+  );
+  const holds = (name: Category): boolean => sealed(name) || bound.has(name);
   const rules = Object.fromEntries(
     CATEGORIES.map((name) => [
       name,
@@ -202,7 +208,7 @@ const settle = (draft: Draft, held = heldBy(draft.db.accepted, draft.ledgerAccep
       ? (behind?.address ?? null)
       : [
           ...[...held].flatMap(([name, as]) =>
-            name !== own && holds(name) && asks(name) && asks(as) ? [name] : [],
+            name !== own && sealed(name) && asks(name) && asks(as) ? [name] : [],
           ),
           own,
         ];

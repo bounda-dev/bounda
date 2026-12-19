@@ -443,6 +443,61 @@ describe.each(adapters)("a field moved before its values followed, on %s", (_nam
     },
   );
 
+  it("hold the category they are on their way to as it was accepted, however often it starts", async () => {
+    const adapter = adapterOf();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("contact"));
+    await first.order();
+    await first.app.stop();
+    await (await deploy(adapter, address("books"))).app.stop();
+    const shorter = { ...address("books"), as: { books: "offers" } } as const;
+    for (const _ of [1, 2, 3]) {
+      const next = await deploy(adapter, shorter);
+      const changes = await next.app.personalDataChanges();
+      expect(
+        changes.map(({ category, retention, moved }) => [category, retention, moved?.from]),
+      ).toEqual([
+        ["books", { accepted: "6y", declared: "7d" }, undefined],
+        ["books", { accepted: "30d", declared: "7d" }, "contact"],
+      ]);
+      await next.pass(1);
+      await next.app.stop();
+    }
+    const last = await deploy(adapter, shorter);
+    await last.forget("c-1", "contact");
+    expect(await last.held()).toEqual({ address: "contact" });
+
+    await last.app.acceptPersonalDataChanges();
+    await last.pass();
+    expect(await last.asked()).toEqual([]);
+    expect(await last.held()).toEqual({ address: null });
+  });
+
+  // Which field a key's values are of, the start cannot tell.
+  it("hold the category they may be on their way to, though only another field's are where they left", async () => {
+    const adapter = adapterOf();
+    const deploy = deployment();
+    const both = (category: Category): Shape => ({
+      fields: { email: "contact", address: category },
+    });
+    const first = await deploy(adapter, { fields: { email: "contact" } });
+    await first.order();
+    await first.app.stop();
+    for (const category of ["contact", "books"] as const) {
+      await (await deploy(adapter, both(category))).app.stop();
+    }
+    const last = await deploy(adapter, { ...both("books"), as: { books: "offers" } });
+    expect(await last.asked()).toEqual(["undefined->books", "contact->books"]);
+    await last.order("c-2");
+    await last.pass(8);
+    expect(await last.held("c-2")).toEqual({ email: "contact", address: "books" });
+
+    await last.app.acceptPersonalDataChanges();
+    await last.pass();
+    expect(await last.asked()).toEqual([]);
+    expect(await last.held("c-2")).toEqual({ email: "contact", address: null });
+  });
+
   it("are left where they are by the walk of the code before, still running beside", async () => {
     const adapter = adapterOf();
     const deploy = deployment();
@@ -600,6 +655,26 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
       expect(await again.held()).toEqual({ address: "invoices" });
       await again.app.stop();
     }
+  });
+
+  it("asks again what nobody accepted, past a restore of a copy with nothing to ask of", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("invoices"));
+    const empty = copy("empty");
+    await first.order();
+    const before = copy("before");
+    await first.app.stop();
+    const second = await deploy(adapter, address("contact"));
+    await second.pass();
+    await second.app.stop();
+    const nothing = await deploy(empty, address("contact"));
+    expect(await nothing.asked()).toEqual([]);
+    await nothing.app.stop();
+    const restored = await deploy(before, address("contact"));
+    expect(await restored.asked()).toEqual(["invoices->contact"]);
+    await restored.pass(31);
+    expect(await restored.held()).toEqual({ address: "invoices" });
   });
 
   it("asks nothing again of a move accepted, two moves later", async () => {

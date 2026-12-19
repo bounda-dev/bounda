@@ -879,10 +879,13 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
               : whereaboutsIn(former, inLedger);
           return { id, own, inCopy, inLedger, placed, values };
         });
-        // A category holds what a move that no walk followed yet took there too.
+        // A category holds what is on its way there too: what a move that no walk followed yet took,
+        // and what waits to go where the code still marks it.
         const counted = new Set(
-          placedOf.flatMap(({ values }) =>
-            [...values].flatMap(([name, as]) => (sealed(name) ? [as] : [])),
+          placedOf.flatMap(({ own, placed, values }) =>
+            [...values].flatMap(([name, as]) =>
+              sealed(name) ? [as, ...(placed && markedIn(placed) === own ? [own] : [])] : [],
+            ),
           ),
         );
         const holds = (name: string): boolean => sealed(name) || counted.has(name);

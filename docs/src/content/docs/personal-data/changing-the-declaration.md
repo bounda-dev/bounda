@@ -147,9 +147,12 @@ declared to keep less than the database accepted; nothing is destroyed for it un
   has walked the first to its end, and some values have yet to leave the first category: from
   `invoices` to `books`, and then to `contact`, it waits for what is still in `invoices` too, and
   lists one change for each. A category stops counting once a walk begun after the field left it
-  reaches the end, with no event left in an older shape for another move that waits. A shorter
-  retention for `books` itself waits too while values are on their way there. A copy restored from
-  before both moves asks the same, unless you had accepted them.
+  reaches the end, with no event left in an older shape for another move that waits. A copy restored
+  from before both moves asks the same, unless you had accepted them.
+- **A category is held to what it declared before while values are on their way there.** Declare a shorter
+  retention for `books` before the worker has brought it the values of `invoices`, or while their
+  move waits, and it waits as a change of its own, for what `books` holds already too. The database
+  knows which categories hold data, not of which field, so any data in `invoices` counts.
 - **A redaction may have to wait for it.** An event stored in an older shape is written in its
   current one only once every value it holds may move. Until then
   [`redact`](/personal-data/correcting/) seals in the stored shape the fields that shape can give up
