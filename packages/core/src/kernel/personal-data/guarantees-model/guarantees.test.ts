@@ -390,6 +390,22 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
+    name: "goes on waiting, past a deploy, for a move that waits in the copy restored alone",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      deploy({ records: { exempt: false, retention: "30d" } }),
+      wait(400),
+      { do: "accept" },
+      deploy({ address: "contact" }),
+      deploy({ records: { exempt: true, retention: "30d" } }),
+      { do: "restore" },
+      by("file"),
+      deploy({ records: { exempt: false, retention: "30d" } }),
+    ],
+  },
+  {
     name: "leaves a value moved to a category that keeps less where it was until it is accepted",
     steps: [by("invoice"), deploy({ address: "contact" }), forget(), { do: "accept" }],
   },
