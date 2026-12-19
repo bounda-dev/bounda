@@ -35,18 +35,18 @@ tests/store.test.ts         the store, in its Durable Object in workerd
 
 Every request reaches the store the `tenant` of `boundaMiddleware` in `app/root.tsx` names:
 `default`, for all of them. One store for everyone is a choice; to keep each customer's data apart,
-name theirs there, from the URL or the signed-in user. The [React Router guide](https://docs.bounda.dev/guides/react-router/#on-cloudflare)
+name theirs there, from the URL or the signed-in user. The [React Router guide](https://docs.bounda.dev/guides/react-router-hosting/#on-cloudflare)
 has the details.
 
 Every object is created in the EU and never leaves it, as `jurisdiction: "eu"` in
 `bounda.config.ts` says, the keeper that holds each tenant's key and forget ledger included. An
 object never moves: to place each one near its first request instead, take that line out before
 the first deploy. `vite dev` and the tests run in workerd, which keeps every object on your machine.
-See [data location](https://docs.bounda.dev/adapters/cloudflare/#data-location).
+See [data location](https://docs.bounda.dev/adapters/cloudflare/data-location/).
 
 `app/entry.server.tsx` exports Bounda's `handleError`, so what a loader or an action throws is
 logged without its message, which may quote personal data, unless `BOUNDA_ERROR_TEXT=include`
 says otherwise, as `.dev.vars` does in development for the Worker and the Durable Object alike.
-See [logging errors](https://docs.bounda.dev/guides/react-router/#logging-errors).
+See [logging errors](https://docs.bounda.dev/guides/react-router-hosting/#logging-errors).
 
 `.bounda/`, `+types/` and `.react-router/` are generated; they stay out of git.

@@ -90,7 +90,7 @@ from `@bounda-dev/core` is what writes the file.
 The CLI cannot open a Durable Object's store, so the object captures its own samples:
 `captureStoredSamples(stub, { perVersion })` from `@bounda-dev/cloudflare` resolves to the text of
 the same file, redacted the same way. Answer it from a route of your own Worker, behind your own
-authentication, as you would [`status()`](/adapters/cloudflare/#the-http-api); `createWorker`
+authentication, as you would [`status()`](/adapters/cloudflare/http-api/); `createWorker`
 serves no operator route:
 
 ```ts

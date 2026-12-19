@@ -128,7 +128,7 @@ export const onHostRejection: Audit.OnHostRejection = ({ rejection, logger }) =>
 | Export | | What it receives |
 | --- | --- | --- |
 | `onPersonalDataAccess` | required | Each record of the [access log](/personal-data/access-log/) |
-| `onHostRejection` | required | Each record of the [host log](/personal-data/access-log/#refused-requests) |
+| `onHostRejection` | required | Each record of the [host log](/personal-data/host-log/) |
 
 One that is missing or has another type does not compile, in `.bounda/registry.ts`. The start refuses
 one that is not a function.

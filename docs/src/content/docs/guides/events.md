@@ -49,7 +49,7 @@ old ones up to date as they are read: see [Changing an event's shape](/guides/ch
 The same module lists, in `formerly`, the names a renamed type was stored under, so its old events
 are read under the name it has now ([renaming an event type](/guides/renaming-events/#renaming-an-event-type)),
 and, in `merged`, the types merged into it, whose events are read as its own
-([merging event types](/guides/renaming-events/#merging-event-types)).
+([merging event types](/guides/merging-events/#merging-event-types)).
 
 ## State
 
@@ -90,7 +90,7 @@ export const aggregateId = "orderId";
 A module at the root of the aggregate is an event when it exports `payload`, `begin` or `evolve`,
 and nothing else at run time: those names are an event's alone. One that exports only
 `retired = true` is an event type the domain no longer records, whose stored events stay
-([retiring an event type](/guides/renaming-events/#retiring-an-event-type)). A module there is a
+([retiring an event type](/guides/retiring-events/#retiring-an-event-type)). A module there is a
 port when
 `infrastructure/` holds a directory named after it. Anything else there, files and directories
 alike, is yours: a value object, a domain service, a helper the handlers import, which the

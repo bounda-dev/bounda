@@ -105,7 +105,7 @@ A read model is `view.ts` (its table), `projections/<aggregate>/<event>.ts` (wha
 `bounda.personal-data.ts` declares the [categories of personal data](/personal-data/categories/)
 the app keeps and the automated decisions it makes about a person; `bounda.audit.ts` says where the
 [access log](/personal-data/access-log/) and the
-[host log](/personal-data/access-log/#refused-requests) go. Both are optional, and the generator reads
+[host log](/personal-data/host-log/) go. Both are optional, and the generator reads
 neither anywhere else. They have no `+types` folder: each imports its contract from
 `.bounda/types.ts`.
 

@@ -88,7 +88,7 @@ shares, `userOf` to where the framework knows the session, and the `catch` to it
 | Says who asks | [`as(id)`](/concepts/ids-causation-and-correlation/#who-acts) | the events do not name who caused them |
 | Waits for its own writes | [`readYourWrites`](/guides/deployment/#reading-your-own-writes) | the page after a form may not show what the form did |
 | Passes the request's key | [`idempotencyKey`](/guides/idempotent-commands/) | a retry runs the command twice |
-| Answers a refusal with its status | the error's [`code`](/reference/errors/#over-http) | a rejection looks like a crash |
+| Answers a refusal with its status | the error's `code`, and [the status of each](/reference/errors/#over-http) | a rejection looks like a crash |
 | Logs what it did not expect | `errorFields` | an error's message, which may quote [personal data](/personal-data/), stays in the log |
 | Stops in order | `app.stop()` once the server has closed | a request in flight finds the app stopped |
 

@@ -10,7 +10,7 @@ care while the previous version still runs.
 ## Schema
 
 There are no migration files to write or run. Bounda versions its own tables
-([what an adapter creates](/adapters/#what-an-adapter-creates)) and brings them forward when the
+([what an adapter creates](/adapters/tables/#what-an-adapter-creates)) and brings them forward when the
 app starts, before it serves anything, or before the deploy with
 [`bounda migrate`](/reference/cli/database/#bounda-migrate):
 
@@ -83,8 +83,9 @@ event types tells each instance which events it can read
   of a type newer code wrote, `SCHEMA_AHEAD`, since it cannot know the type was renamed. Its
   restart is refused once an instance of the new code has started, which records the rename,
   whether or not it wrote anything, and so after a deploy that retires or merges a type
-  ([what a start refuses](/guides/renaming-events/#what-a-start-refuses)); one that only adds an
-  event, reorders a `formerly` or renames an event back leaves it be. The new code reads what
+  ([what a start refuses](/guides/what-a-start-refuses/)); one that reorders a
+  `formerly` or renames an event back leaves it be, and so does one that only adds an event, until
+  the store holds one of it. The new code reads what
   instances of the previous code still write under the old name, and a backup from before the
   rename restores as it is.
 - A deploy that renames a command or adds an upcaster to one rolls the same way
@@ -105,7 +106,7 @@ event types tells each instance which events it can read
 - A deploy whose declaration keeps personal data for less destroys nothing more than the one before
   it. Once it runs on every instance, [accept it](/personal-data/changing-the-declaration/)
   with `bounda personal-data changes --apply`.
-- A deploy that [retires an event type](/guides/renaming-events/#retiring-an-event-type) comes
+- A deploy that [retires an event type](/guides/retiring-events/#retiring-an-event-type) comes
   after one that ran with its module: every start records what each type marks personal, and a
   retired type's values are sealed by those marks, so a start that finds none recorded is refused.
   Deploy the code that still has the module, start it once on every tenant that holds the type,
@@ -168,5 +169,5 @@ Then, before the first deploy that retires anything:
   no event, one twice, or one its aggregate does not have or retired, as the start does. The
   start refuses a module whose `on`, `formerly` or `merged` is not what the generator read, so
   run `bounda generate` before it.
-- **An adapter of your own** implements what [0.6.0 adds](/adapters/#an-adapter-of-your-own) to
+- **An adapter of your own** implements what [0.6.0 adds](/adapters/your-own/) to
   the stores, `StorageTransaction.checkpointStore` among them.

@@ -61,7 +61,7 @@ A reaction is named after the event, and the name goes on working when the event
 | The name in the file is | What happens |
 | --- | --- |
 | One the event had before, in its `formerly` | It reacts to the event it became, under its own name ([renaming](/guides/renaming-events/#renaming-an-event-type)) |
-| One of a type merged into another, in its `merged` | Refused unless a policy or a projection exports `on`: it would react to every event of the type it was merged into ([merging](/guides/renaming-events/#merging-event-types)) |
+| One of a type merged into another, in its `merged` | Refused unless a policy or a projection exports `on`: it would react to every event of the type it was merged into ([merging](/guides/merging-events/#merging-event-types)) |
 
 For a merged name, fold the file into the reaction to the type it went to. Or tell the events apart
 by their payload and name that type: in `on`, or, for a process handler, in the file's name.

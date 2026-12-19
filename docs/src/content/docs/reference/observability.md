@@ -127,7 +127,7 @@ logger.error("request failed", { path, ...errorFields({ error }) });
 
 Check what your framework logs by itself when a request fails: many log every message and stack, in
 production too. `@bounda-dev/react-router` brings a `handleError` that logs by the same rule
-([logging errors](/guides/react-router/#logging-errors)).
+([logging errors](/guides/react-router-hosting/#logging-errors)).
 
 [`runtime.telemetry.errorText: "include"`](/reference/configuration/runtime/#telemetryerrortext) adds the message
 and the stack everywhere: `errorMessage` and `errorStack` in log lines, `exception.message` and

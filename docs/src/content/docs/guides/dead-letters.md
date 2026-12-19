@@ -34,7 +34,7 @@ What a retry runs, and when it marks the letter, depends on the kind:
 | Process | The handler again for the stored event, with the instance's current state, or for a deadline's letter (`deadline:<field>`) the handler of that deadline, with a new `idempotencyKey`; an event that completes the process completes it. Then the events parked behind the failure, in order, and the process is `started` again, its deadlines scheduled at their moments (one already past runs at once); see [a failed process](#a-failed-process). | Once the instance has drained what was parked; a retry cut short is taken up by retrying the same letter |
 | Follow-up of a timed-out process | Its handler and nothing else: the process stays timed out, and a handler a deploy removed lets the event through. | In the same transaction as what the run writes |
 | Scheduled command | The dropped command again, with the payload the letter recorded, its [personal fields](/personal-data/marking/#in-a-commands-payload) opened, as the command it is now: one filed under a former name or in an older shape goes through the command's [upcasters](/guides/stored-state/#scheduled-commands) first, and one newer code filed is refused with `CommandAheadError`, the letter left `failed`. A rejection settles the letter too: it is the aggregate's answer, logged as `command rejected`. | In the same transaction as what the run writes |
-| Recipient | The [recipient's](/personal-data/recipients/) handler again, `handler` naming its port and implementation, `customer.mailer.mailchimp`, for the stored event, with a new `idempotencyKey`; a notice a later forgetting of the person as a whole superseded is settled without running it. A port or an implementation the app no longer has is refused with the error that filed it, until it is added again or named in the [`formerly`](/personal-data/recipients/#recipients-declared-late-renamed-or-removed) of what took it over. | Once the handler resolves |
+| Recipient | The [recipient's](/personal-data/recipients/) handler again, `handler` naming its port and implementation, `customer.mailer.mailchimp`, for the stored event, with a new `idempotencyKey`; a notice a later forgetting of the person as a whole superseded is settled without running it. A port or an implementation the app no longer has is refused with the error that filed it, until it is added again or named in the [`formerly`](/personal-data/recipients-over-time/#a-port-declared-late) of what took it over. | Once the handler resolves |
 
 Two retries of one letter, or a retry and a discard, never both settle it, even when they run at
 once: whichever gets there second is refused with `DeadLetterSettledError`
@@ -198,7 +198,7 @@ parking until its failure is retried.
 
 A process's letter names the instance it failed in, `instanceId`, so a retry or a discard reaches
 that instance without routing the event to one again. A process that failed on an event of a type
-its aggregate [retired](/guides/renaming-events/#retiring-an-event-type) since, which no longer
+its aggregate [retired](/guides/retiring-events/#retiring-an-event-type) since, which no longer
 routes anywhere, is retried as any other: the event it failed on is let through, since no handler
 of the process takes it any more, and what is parked behind it runs; or discarded, and abandoned.
 A letter of a process [retired](/guides/renaming-aggregates/#retiring-an-aggregate-or-a-process) since,

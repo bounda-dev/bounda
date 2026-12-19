@@ -33,7 +33,7 @@ const ROOT_FILES = ["bounda.personal-data.ts", "bounda.audit.ts"];
 const ENTRY_SERVER = /^entry\.server\.[cm]?[jt]sx?$/;
 const EXPORTS_HANDLE_ERROR =
   /export\s+(?:async\s+)?(?:function\*?|const|let|var)\s+handleError\b|export\s*\{[^}]*\bhandleError\b[^}]*\}/;
-const LOGGING_ERRORS = "https://docs.bounda.dev/guides/react-router/#logging-errors";
+const LOGGING_ERRORS = "https://docs.bounda.dev/guides/react-router-hosting/#logging-errors";
 const EVENTS = ["add", "change", "unlink", "addDir", "unlinkDir"] as const;
 // What Vite reads as a module's text, which it may take from the plugin.
 const MODULE_FILE = /\.(?:[cm]?[jt]sx?|json)$/;

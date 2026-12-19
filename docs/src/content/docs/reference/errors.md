@@ -252,7 +252,7 @@ message says what to change, and no retry fixes it.
 | The configuration | An unknown key, a value it cannot read, a port with no implementation chosen: [configuration](/reference/configuration/) |
 | The modules and the registry | A module missing an export, a registry [from an older version](/reference/conventions/checks/#a-registry-from-an-older-version), and the rest of what [the start refuses](/reference/conventions/checks/#at-the-start) |
 | The store | Tables that a version before 0.2.0 created |
-| | Events this code does not account for, such as a type no module names or a retired type it cannot seal: [what a start refuses](/guides/renaming-events/#what-a-start-refuses) |
+| | Events this code does not account for, such as a type no module names or a retired type it cannot seal: [what a start refuses](/guides/what-a-start-refuses/) |
 | | A category of personal data it recorded that the app neither declares nor [retires](/personal-data/changing-the-declaration/#retiring-a-category) |
 | The forget ledger | [Below](#a-missing-or-old-forget-ledger) |
 | While it runs | A read model whose fields changed so that it needs a rebuild, a query that sorts or filters by a field sealed at rest, a delayed run of a policy that is gone |
@@ -311,7 +311,7 @@ needs first. **What the call asked for was not done, and trying again is safe**,
 | Thrown by | Because the ledger |
 | --- | --- |
 | `forget`, a policy's or process's `forget`, `bounda forget`, `restrict`, `redact`, and a port call that discloses data to a [recipient](/personal-data/recipients/) | Did not take the intention |
-| `unrestrict` | Could not be read, it or a [former store](/personal-data/ledger-upkeep/#moving-the-ledger), for what a lift [commits first](/personal-data/restricting/#restrictions-and-restores) |
+| `unrestrict` | Could not be read, it or a [former store](/personal-data/moving-the-ledger/), for what a lift [commits first](/personal-data/restrictions-and-restores/) |
 | `forget` and `forgetTenant` | Could not be read for the [declaration accepted](/personal-data/changing-the-declaration/) since a restore |
 | `applyAgain` and `forgetAgain` (`bounda forget-ledger apply`, `bounda forget --from`) | Could not be reconciled first, or did not take the record of an entry applied by hand. What was applied before is held, so apply the same list again |
 | `acceptPersonalDataChanges` (`bounda personal-data changes --apply`) | Did not take what it [accepts](/personal-data/changing-the-declaration/). A write that reached the ledger after the wait ended is accepted by the next start of the same code |
@@ -350,7 +350,7 @@ Both are transient: nothing read is handed out, and the same read succeeds later
 
 `RestoreUnreconciledError`. In an app with a forget ledger, a query, an export, or a read of the dead
 letters or of the subscribers' failures found the database [restored from an earlier
-copy](/guides/backups/#reads-after-a-restore), or ran before the ledger was reconciled with one.
+copy](/guides/after-a-restore/#reads-after-a-restore), or ran before the ledger was reconciled with one.
 
 The read succeeds once the ledger is reconciled and the read models projected what it committed again.
 `cause` is the ledger's error, when it could not be read.
@@ -362,7 +362,7 @@ succeeds once the read model caught up or was rebuilt.
 
 | The read model | Why it waits |
 | --- | --- |
-| Has a [database of its own](/guides/backups/#read-models-in-another-database), restored from another moment than the stream | It stands behind where it was, or is projected again from the start |
+| Has a [database of its own](/guides/after-a-restore/#read-models-in-another-database), restored from another moment than the stream | It stands behind where it was, or is projected again from the start |
 | Is rebuilt for a [redaction](/personal-data/correcting/) | The redaction's scrub settled while this code was not serving it |
 | Is rebuilt for a [field marked later](/personal-data/marking-later/) | The backfill sealed for good what it held of persons forgotten before, and one slice of the rebuild did not finish it, or its table went back to a copy filled before that, found once the read was done |
 | Changed while it was read, in an app with a forget ledger | The instance found its own database behind or emptied; or any instance projected it on from behind; or another table took the place of its own, a rebuild's or one emptied to be projected again. The read may have read one gone |
@@ -379,7 +379,7 @@ forward, never back.** Four classes say what it was:
 | Class | What this code met | Carries |
 | --- | --- | --- |
 | `SchemaAheadError` | An event in a later schema version than it reads, or of a type it has no module for, written after the app started ([what the runtime checks](/guides/changing-events/#what-the-runtime-checks)). Or a process's state past the version its [`state.upcast.ts`](/guides/stored-state/#a-processs-state) reaches | `eventId`, `aggregateType`, `aggregateId`, `type`, `position`, `schemaVersion`; `known`, the version it reads, `null` with no module for the type; `redaction`, `null` except when [a tenant is frozen](#when-a-tenant-is-frozen) |
-| `CategoryAheadError` | A category of personal data it does not declare: a forget would take keys newer code gave in it ([changing a category](/personal-data/changing-the-declaration/#changing-a-category)), or a lift would first commit a change of restrictions that names it ([restrictions and restores](/personal-data/restricting/#restrictions-and-restores)) | `category` |
+| `CategoryAheadError` | A category of personal data it does not declare: a forget would take keys newer code gave in it ([changing a category](/personal-data/changing-the-declaration/#changing-a-category)), or a lift would first commit a change of restrictions that names it ([restrictions and restores](/personal-data/restrictions-and-restores/)) | `category` |
 | `CommandAheadError` | A scheduled command, or its dead letter, in a later schema version, or under a name it does not declare that the store records for one of its commands, or recorded after the app started | `command`, `schemaVersion`; `known`, `null` with no command of that name |
 | `ForgetLedgerEntryAheadError` | An entry of the forget ledger with a field it does not know, such as a kind of entry a later version adds, or a change of restrictions of a type it does not know | `eventId`, `null` for one given to `forgetAgain` without it; `field`, `restriction.type` for such a change; `type`, that change's, `null` otherwise |
 
@@ -404,7 +404,7 @@ such an entry of them.
 
 `freezeTenant` also rejects with a `SchemaAheadError` while the forget ledger holds a redaction that
 names an event's fields in a later schema version ([across
-releases](/personal-data/correcting/#redactions-across-releases)). `redaction` is then its id. This
+releases](/personal-data/how-a-correction-works/#redactions-across-releases)). `redaction` is then its id. This
 code leaves the redaction for the newer code to apply.
 
 ## Operating

@@ -63,7 +63,7 @@ export const begin = ({ event }: Event.BeginArgs) => ({
 | `payload` | optional | The schema of its payload |
 | `begin` | one of the two, or both | The state when it opens the aggregate |
 | `evolve` | one of the two, or both | The state when it goes on an aggregate that exists |
-| `retired` | alone | `true` for a type the domain no longer records: its stored events are read as stored and skipped by every fold ([retiring](/guides/renaming-events/#retiring-an-event-type)) |
+| `retired` | alone | `true` for a type the domain no longer records: its stored events are read as stored and skipped by every fold ([retiring](/guides/retiring-events/#retiring-an-event-type)) |
 
 An event exports nothing else at run time. That is how the generator tells it from your own modules.
 
@@ -109,7 +109,7 @@ shape](/guides/changing-events/).
 | --- | --- | --- |
 | `upcasts` | any of the three | A tuple of upcasters, oldest version first, declared with `satisfies Event.Upcasts` or `as const` and no annotation. Each takes the payload and, optionally, [the event's context](/guides/changing-events/#what-an-upcaster-knows-about-the-event) ([what the types check](/guides/changing-events/#what-the-types-check)) |
 | `formerly` | any of the three | The names the type itself was stored under before, oldest first ([renaming](/guides/renaming-events/#renaming-an-event-type)) |
-| `merged` | any of the three | Every name the types merged into it were stored under, in any order ([merging](/guides/renaming-events/#merging-event-types)) |
+| `merged` | any of the three | Every name the types merged into it were stored under, in any order ([merging](/guides/merging-events/#merging-event-types)) |
 
 `formerly` and `merged` are [literals](/reference/conventions/#values-written-as-literals). Next to a
 retired event, they are all it may export.

@@ -31,7 +31,7 @@ and declares its `country` instead.
 | What | Where `location` goes |
 |---|---|
 | Every adapter | With its other options |
-| `cloudflare()`, `durableObjectTenantKeys` and `durableObjectForgetLedger` | Their [`jurisdiction`](/adapters/cloudflare/#data-location) takes its place |
+| `cloudflare()`, `durableObjectTenantKeys` and `durableObjectForgetLedger` | Their [`jurisdiction`](/adapters/cloudflare/data-location/) takes its place |
 | `masterKey` | Beside `from` |
 | `defineKeyWrapper`, `defineTenantKeyStore`, `defineForgetLedger` | In the second argument |
 
@@ -116,7 +116,7 @@ export default defineConfig({
 ```
 
 On Cloudflare, a keeper takes a `jurisdiction` and a `safeguard` of its own: see [keepers in another
-jurisdiction](/adapters/cloudflare/#keepers-in-another-jurisdiction).
+jurisdiction](/adapters/cloudflare/data-location/#keepers-in-another-jurisdiction).
 
 ## What is refused
 
@@ -229,7 +229,7 @@ and not Japan nor the Republic of Korea.
 - A store in a country a decision covers whole is listed too, though it declares no safeguard: it is
   a transfer, which the decision allows.
 
-See [transfers out of the EEA](/reference/gdpr/#transfers-out-of-the-eea-articles-44-to-49).
+See [transfers out of the EEA](/reference/gdpr/transfers/#transfers-out-of-the-eea-articles-44-to-49).
 
 ## What Bounda cannot see
 

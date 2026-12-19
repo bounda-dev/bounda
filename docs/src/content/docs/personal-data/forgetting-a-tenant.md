@@ -44,7 +44,7 @@ It runs in this order, every step safe to run again:
    `bounda:<tenant>`, with the categories the tenant's persons held keys of and the
    [recipients](/personal-data/recipients/) to tell. With a [forget ledger](/personal-data/forget-ledger/), the disclosures
    it holds past what the database applied are recorded again first, as a reconciliation would, and
-   those every store a [move of the ledger](/personal-data/ledger-upkeep/#moving-the-ledger) left behind holds, read whole, so
+   those every store a [move of the ledger](/personal-data/moving-the-ledger/) left behind holds, read whole, so
    a recipient the database lost is told too; a store left behind that cannot be read is logged,
    and every recipient the app ever sent through is told, `presumed`. The recipients a start on the tenant
    [frozen](/personal-data/freezing-a-tenant/) declared, which the tenant key store's record holds until the thaw,
@@ -62,11 +62,11 @@ which the record kept under the master key so the notices could still read the f
 destroyed, and the file and its copies open no more, the app running on an empty database in
 memory; the [forget ledger](/personal-data/forget-ledger/)'s entries of the tenant and its marks are removed,
 the ids of the persons forgotten, restricted, redacted and disclosed to, from the ledger in force
-and from every store a [move of the ledger](/personal-data/ledger-upkeep/#moving-the-ledger) left them in, its marks with
+and from every store a [move of the ledger](/personal-data/moving-the-ledger/) left them in, its marks with
 them in each that holds its entries or cannot list its tenants: each of
 `formerForgetLedgers`, and, in an app that knows the whole project, each store another tenant's
 configuration names, reached as `removeKeyCopies()` reaches tenant key stores, each behind the
-tenant's fence; each clear is recorded in the [access log](/personal-data/access-log/#erasures-restrictions-and-redactions) as
+tenant's fence; each clear is recorded in the [access log](/personal-data/access-log-changes/) as
 `clearForgetLedger`; and a Durable Object empties its storage. A PostgreSQL database stays, every
 read model's rows deleted. The ledger's
 entries are kept until then because a copy of the database restored before every recipient was
@@ -86,7 +86,7 @@ left behind, or one a tenant's configuration names that could not be listed, whi
 storage until every store is cleared.
 
 From then on the app serves nothing: every command, query, export and other call rejects with
-`TenantForgottenError` (`TENANT_FORGOTTEN`), recorded in the [host log](/personal-data/access-log/#refused-requests) as
+`TenantForgottenError` (`TENANT_FORGOTTEN`), recorded in the [host log](/personal-data/host-log/) as
 `tenant-forgotten`, and a Worker from `createWorker` answers `410`. Another
 instance sees it within `TENANT_CHECK_INTERVAL_MS` or at its first key it can no longer read, and
 does the same; until then its reads may still open what its cached keys open, but every write it
@@ -120,7 +120,7 @@ its SQLite file, once its recipients are told, its ledger cleared and its files'
 nothing else does that for a tenant whose app never starts again, and a file deleted while the
 record still keeps its keys leaves every copy of it open to the master key. Nor does the runtime
 reach `bounda.audit.ts`: the [access log](/personal-data/access-log/)'s records of the tenant, which its
-`onPersonalDataAccess` received with the tenant's name, and the [host log](/personal-data/access-log/#refused-requests)'s,
+`onPersonalDataAccess` received with the tenant's name, and the [host log](/personal-data/host-log/)'s,
 which name it in `tenant`, are kept or deleted there, as the sink's retention says.
 `app.status().forgottenTenant` says it, as `{ recipientsTold, forgetLedgerCleared,
 fileKeysDestroyed }`, `forgetLedgerCleared` `null` for a configuration that names no ledger, in
@@ -142,8 +142,14 @@ hold data no disclosure recorded, sent by a version of the port from before its 
 whatever it holds of the tenant, not only the persons listed.
 
 ```ts
-export const onTenantForgotten = async ({ persons, mailer }: Port.OnTenantForgottenArgs) => {
-  for await (const personId of persons()) await mailer.erase(personId);
+export const onTenantForgotten = async ({
+  persons,
+  mailer,
+  idempotencyKey,
+}: Port.OnTenantForgottenArgs) => {
+  for await (const personId of persons()) {
+    await mailer.erase({ personId, idempotencyKey: `${idempotencyKey}:${personId}` });
+  }
 };
 ```
 

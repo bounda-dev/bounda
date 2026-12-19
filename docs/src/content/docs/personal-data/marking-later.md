@@ -45,7 +45,7 @@ model's table keeps the marks of the seals it was filled after, so the seals mad
 stream went back to a copy, which draw other marks, leave none behind either, however many there
 are and whichever code makes them. The same marks find a table that went back to a copy filled
 before a seal, which no event tells, since neither sealing nor the rebuild after it appends one: a
-read model's [database of its own](/guides/backups/#read-models-in-another-database) restored
+read model's [database of its own](/guides/after-a-restore/#read-models-in-another-database) restored
 alone, or the database restored under the running app to a copy taken while the rebuild ran. Every
 pass of the worker, and every query or export once it read, compares each table with the one found
 past every seal; a query or export that read one gone back is refused, though it was rebuilt again
@@ -110,7 +110,7 @@ An answer remembered under an [`idempotencyKey`](/guides/idempotent-commands/) i
 marks of its day, which said whom it quotes and in which categories: one sealed under other marks
 is [erased](/personal-data/forgetting/#remembered-answers) by the walk, its key kept taken until it expires.
 
-An event of a [retired type](/guides/renaming-events/#retiring-an-event-type), or of a
+An event of a [retired type](/guides/retiring-events/#retiring-an-event-type), or of a
 [retired aggregate](/guides/renaming-aggregates/#retiring-an-aggregate-or-a-process), and the state a
 lifecycle event of a retired process carries, have no schema left to say what they mark, so the
 walk seals what they hold in the clear by the marks the store recorded: every start records, once
@@ -120,7 +120,7 @@ gone. A field takes the category
 every recorded set that marks it gives it; where sets disagree, the one of the set under which a
 walk last sealed the whole store with no instance on other marks running, which the store keeps as
 that set's `sealed_through`; where none settles it and a deploy may have left the field in the
-clear, the app refuses to start, as [a retired type](/guides/renaming-events/#what-a-start-refuses)
+clear, the app refuses to start, as [a retired type](/guides/what-a-start-refuses/)
 says. The value is sealed for the person the
 event names, or else the one that set's person field names, or else the one the newest set that
 names somebody does; what is sealed already keeps its envelope. An app whose schemas mark nothing
@@ -144,11 +144,11 @@ them in their time.
 ## Renamed event types
 
 An event type [renamed](/guides/renaming-events/#renaming-an-event-type), or one that
-[took others in](/guides/renaming-events/#merging-event-types), is one type for its personal data,
+[took others in](/guides/merging-events/#merging-event-types), is one type for its personal data,
 under every name in its `formerly` and its `merged`. Its events stored under any of them are read,
 sealed by the backfill, forgotten, exported, restricted and redacted as its events of today. The
 sets of marks a start recorded under any of its names are its own: the walk seals what a
-[retired](/guides/renaming-events/#retiring-a-renamed-type) renamed type holds in the clear by
+[retired](/guides/retiring-events/#retiring-a-renamed-type) renamed type holds in the clear by
 every set of its names, and a renamed type keeps its upcast module, with only `formerly` and
 `merged`, when it is retired, or the sets recorded under its other names would belong to no type.
 
@@ -158,7 +158,7 @@ keeps it, so no rename changes what is sealed under them, not the first or a lat
 reordering `formerly`, not renaming the event back to a name it had: an answer
 [remembered](/personal-data/forgetting/#remembered-answers) before the rename replays after it, even from an instance of the
 code before it, and the rename does not walk the store again, since that instance takes the same
-walk. A [merge](/guides/renaming-events/#merging-event-types) walks the store once more, and while
+walk. A [merge](/guides/merging-events/#merging-event-types) walks the store once more, and while
 code from before it runs, neither the walk nor a redaction writes an event in its current shape:
 that code reads the events stored under each merged name as a type of its own, in its own
 versions. A merged name never names the marks. Merging into it a type that marked personal data

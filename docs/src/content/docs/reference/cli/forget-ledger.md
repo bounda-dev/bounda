@@ -122,7 +122,7 @@ initech: removed 1 entry before 2026-10-26T03:00:00.000Z from a store its config
 
 Takes the [project flags](/reference/cli/shared/#project-flags), where `--tenant` names the tenant to
 prune, and `--actor`. The access log records each prune of a tenant in a store as
-[`pruneForgetLedger`](/personal-data/access-log/#erasures-restrictions-and-redactions), with how many
+[`pruneForgetLedger`](/personal-data/access-log-changes/), with how many
 entries it removed, refused or failed ones included.
 
 | Exit code | When |
@@ -173,7 +173,7 @@ tenant key store list, until none is new.
   kind with the same options are one store, and so are ledgers that give one `storeId`, as an adapter's
   do. A configuration that defines its ledger anew for each tenant over one database is visited once.
 - **A store the configuration no longer names as its ledger** is pruned too, whether it is among
-  [`formerForgetLedgers`](/personal-data/ledger-upkeep/#moving-the-ledger) or not. There an entry goes
+  [`formerForgetLedgers`](/personal-data/moving-the-ledger/) or not. There an entry goes
   only once the database holds what it records or nothing can apply it, whatever its reconciliation
   read of that store or of its own ledger.
 - **A store a tenant's own definition does not open for it**, as one that picks a store by tenant holds
@@ -198,7 +198,7 @@ true:
 - a storage only its host opens, as a Durable Object's;
 - a tenant's database that the tenant's app would refuse at start, since it judges what to prune by the
   categories and marks that database recorded: one holding events this code does not
-  [account for](/guides/renaming-events/#what-a-start-refuses), or a personal-data category the code
+  [account for](/guides/what-a-start-refuses/), or a personal-data category the code
   neither declares nor [retires](/personal-data/changing-the-declaration/#retiring-a-category);
 - with `--all-tenants`, a ledger of your own without `tenants`, and a `tenants` export that is not a
   list of tenant names.
@@ -291,7 +291,7 @@ appended names, unless the entry names who asked for it, and the access log alwa
 | `2` | The project could not be loaded or was refused, the apply failed, or the file could not be read or was refused, when nothing is applied |
 
 **On Cloudflare** it exits with `2`, and no call from a Worker does this: name every store a ledger moved
-from among [`formerForgetLedgers`](/personal-data/ledger-upkeep/#moving-the-ledger), whose entries the
+from among [`formerForgetLedgers`](/personal-data/moving-the-ledger/), whose entries the
 object's reconciliation applies.
 
 ### How it applies them
@@ -339,7 +339,7 @@ A whole file, applying nothing:
 - one whose change of restrictions names what it calls off, lifts or replaces other than as a ledger
   keeps it. A line that lacks those lists, as one written before changes named them, is applied as the
   reconciliation applies such an entry
-  ([restrictions and restores](/personal-data/restricting/#restrictions-and-restores));
+  ([restrictions and restores](/personal-data/restrictions-and-restores/));
 - one with a line that holds a field, or a change of restrictions of a type, this version of Bounda does
   not know. It names the line and the field, and never reads it as another kind: only the newer code
   that wrote it applies it.

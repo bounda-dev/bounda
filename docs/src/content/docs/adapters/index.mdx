@@ -5,9 +5,9 @@ description: One database holds events, checkpoints, scheduled commands, dead le
 
 import { TabItem, Tabs } from "@astrojs/starlight/components";
 
-Bounda runs on a single database. Events, the checkpoints of every subscriber, scheduled
-commands, dead letters and the tables of your read models all live there, so there is no broker
-or queue to operate. An adapter is the piece that knows how to talk to one engine.
+Bounda runs on a single database. Events, the checkpoints of every subscriber, scheduled commands, dead
+letters and the tables of your read models all live there, so there is no broker or queue to operate. An
+adapter is the piece that knows how to talk to one engine.
 
 <Tabs syncKey="database">
 <TabItem label="SQLite">
@@ -51,17 +51,20 @@ export default defineConfig({
 </TabItem>
 </Tabs>
 
-`storage` is where the write side lives. Read models use the same adapter unless you point one
-of them elsewhere:
+## Which one to deploy
 
-```ts
-export default defineConfig({
-  storage: postgresql({ url: process.env.DATABASE_URL! }),
-  readModels: {
-    orderSummary: sqlite({ path: "./data/reporting.db" }),
-  },
-});
-```
+Start on SQLite and move to PostgreSQL when the background work needs more than one process. The domain code
+does not change.
+
+| | SQLite and libSQL | PostgreSQL | Cloudflare |
+| --- | --- | --- | --- |
+| Fits | one process, a local app | several instances, `web` and `worker` roles | a store per tenant on Workers |
+| Writes | SQLite's single writer | one append at a time per store, under an advisory lock | the store's Durable Object |
+| Background work runs in | one process | any number of instances, each run claimed by one | the object's alarm |
+| It wakes up | every `pollInterval` | on `NOTIFY` at each append, and every `idleInterval` | when the alarm the object armed comes due |
+
+[Deployment](/guides/deployment/) covers the roles and what the instances share, and
+[How Bounda runs](/concepts/how-it-runs/) the ceiling of one store.
 
 ## Available adapters
 
@@ -72,81 +75,55 @@ export default defineConfig({
 | [Cloudflare](/adapters/cloudflare/) | `@bounda-dev/cloudflare` | A Durable Object's own SQLite, one object per tenant |
 | In-memory | `@bounda-dev/core/memory` | Nothing; for tests and for trying Bounda without a database |
 
-Every adapter passes the same contract test suites, so an app behaves the same way on each of
-them; [which one to deploy](#which-one-to-deploy) compares them. The [forget
-ledger](/personal-data/forget-ledger/) each keeps in a database of its own, and the
-Cloudflare keeper's, shows every write it took to the next read, as every forget ledger must: none
-lags its writes.
+Every adapter passes the same contract test suites, so an app behaves the same way on each of them.
 
-## What an adapter creates
+- **The in-memory one** runs in one process, which it notifies on each append. Its tables and stores behave
+  as SQLite's: the same refusals, the same `null` and date semantics, payloads read back as JSON, and the
+  same order. A test that passes on it passes on SQLite.
+- **PostgreSQL orders read models like SQLite**: strings by code point whatever the database's collation, and
+  rows without a value where SQLite puts them.
+- **As a [forget ledger](/personal-data/forget-ledger/)**, in a database of its own or in the Cloudflare
+  keeper, each shows every write it took to the next read, as every forget ledger must. None lags its writes.
+- **Another engine** takes [an adapter of your own](/adapters/your-own/).
 
-On first use the adapter creates its tables, prefixed with `bounda_` by default, and on every start
-it brings them up to the version the installed Bounda expects
-([schema](/guides/releasing/#schema)):
+The adapter creates its tables on first use and keeps them up to date:
+[the tables an adapter creates](/adapters/tables/) says what each one holds.
 
-| Table | Holds |
-| --- | --- |
-| `bounda_events` | Every event, with its stream version, a global position and the person it names, if any, which [`exportPersonalData`](/personal-data/exporting/) reads by |
-| `bounda_event_types` | Each kind of event the store holds, by aggregate type, type and schema version, and whether an event of it opened a stream, which every append records in its own transaction and a start [checks against the code](/guides/changing-events/#what-the-runtime-checks) |
-| `bounda_event_marks` | Each set of [personal marks](/personal-data/) an event type had, by aggregate type, type and a fingerprint of the marks, in the order first recorded and with when, and the top-level fields of the schemas each was seen with (`holds`), which a start on a schema holding more widens: written once and never removed, so a type's marks outlive its module. `sealed_through` is the position through which the backfill last sealed every value under the set while no instance on other marks ran, kept only on the set of the type that did so last |
-| `bounda_lineage_names` | Each name of every lineage, by kind (`event` for an event type, scoped by its aggregate's identity; `aggregate`, unscoped; `process`, scoped by its aggregate's identity; `command`, unscoped, since a command's name is unique across the app) and name, with the identity of its lineage and its role in it: `current`, `former` (listed in `formerly`), `merged` (listed in `merged`) or `retired`. A start records what changed once its checks passed and [refuses](/guides/renaming-events/#what-a-start-refuses) code that gives a recorded name to another lineage, so an event, a command, an aggregate and a process keep their identity across renames; a name is never removed. Every other table keeps a stream, its snapshot, its kinds of event and their marks under the identity of its aggregate's or process's lineage, [the name its streams were first stored under](/guides/renaming-aggregates/#renaming-an-aggregate-or-a-process) |
-| `bounda_checkpoints` | How far each projection, the policy runner, the process runner, the retention and the [forget ledger](/personal-data/forget-ledger/)'s copy have read, where a paused rebuild stands and where the stream stood when each read model's table started to fill, the [redactions](/personal-data/correcting/) whose old values were removed, by event type, the time of the last ledger entry the database applied, when the last reconciliation ran and the wait of one that failed, when the [key rotation](/personal-data/rotating-keys/#rotating-the-tenants-key) was last found complete, the leases of the [background jobs](/guides/deployment/#more-than-one-instance), the counters that tell a [restore](/personal-data/restores/), and, for a read model in a database of its own, the event each of its checkpoints stands at, there, and how far it reached, in the storage's |
-| `bounda_inbox` | Which handler already completed for which event, so a retry does not run it again |
-| `bounda_scheduled_commands` | Scheduled commands, process deadlines and timeouts, and delayed policy runs, each with when it was scheduled and the schema version of its payload |
-| `bounda_dead_letters` | Handler runs that gave up, with the error, the attempt count, the persons the work names, for a process, the instance it failed in, and, for a scheduled command, the schema version of its payload and when it was scheduled, removed once retried or discarded longer ago than [`runtime.deadLetters.retention`](/reference/configuration/runtime/#deadlettersretention) |
-| `bounda_idempotency_keys` | What a command dispatched with an `idempotencyKey` answered, the key with it, sealed under the keys of the persons it names, or under the database's key when it names nobody, and filed under an HMAC of the key until it expires; an answer erased with a person's data leaves that HMAC alone |
-| `bounda_personal_keys` | One key per person, which their [personal fields](/personal-data/) are encrypted with, wrapped under the [tenant's key](/personal-data/keys/) whose version it names, and the key's fingerprint, and the wait of a rewrap that failed; `forget` deletes it |
-| `bounda_index_keys` | The database's key, which derives the [blind indexes](/personal-data/read-models/#sealed-at-rest) of the database's read models and seals snapshots and the remembered answers that name nobody, wrapped as a person's key is, and its fingerprint |
-| `bounda_superseded_keys` | Each person's key a [reseal](/personal-data/rotating-keys/#recovering-from-a-full-compromise) replaced, with the fingerprint of the key that took its place, which a read opens values sealed under it with until the reseal destroys it, keeping only its fingerprint, so a [restored copy](/guides/backups/#what-is-guaranteed) still forgets whoever a forgetting since named |
-| `bounda_personal_categories` | Each [category](/personal-data/categories/) a key was ever given, which every new key records in its own transaction and a start reads to tell a category the app stopped declaring from one only [newer code](/guides/releasing/#deploying-a-change-to-events) declares |
-| `bounda_accepted_declaration` | What the database [accepted](/personal-data/changing-the-declaration/) of the personal data declaration: how long each category is kept, which forgettings it outlives and since when, so a declaration that keeps less destroys nothing until an operator accepts it |
-| `bounda_tenancy` | The [tenant](/personal-data/keys/#tenants) the database belongs to, the random id its tenant's key names it by, when it was bound and when the tenant was [forgotten](/personal-data/forgetting-a-tenant/) |
-| `bounda_tenant_fence` | The database's [fence](/personal-data/freezing-a-tenant/), no row while it is open and no freeze or unfreeze set it: whether its tenant is frozen or forgotten, and since when, which every write checks in its own transaction, and the token of the set that wrote it, which a freeze or an unfreeze compares |
-| `bounda_persons` | One row per person the runtime knows something about: since when their oldest [restriction](/personal-data/restricting/) holds, `NULL` while none does, and, with a [retention](/personal-data/retention/), when they were last active and last forgotten, the position of the last event recorded for them, and the wait of a forget the retention could not do |
-| `bounda_restrictions` | Each restriction a person asked for: the person, its ground, the category it covers, empty for the person as a whole, since when, and the id of the event of the change that made it, so two changes that restrict a category keep a row each; what every command, append and retention sweep reads |
-| `bounda_restricted_persons` | In every database that holds a read model with a field marked `.person()`: the read side's copy of who is restricted, on which ground and in which category, which the runtime writes from the stream and every query filters by |
-| `bounda_restricted_positions` | Beside it: the position of the last event of each person written into the copy, so that reading the stream again never takes a later change back |
-| `bounda_disclosures` | Which [recipient](/personal-data/recipients/) each person's data of each category went to, once under each implementation it went through, each identity the recipient had and what each law said of it then, the [transfer it rested on](/personal-data/recipients/#what-a-disclosure-keeps) included, with when each was first and last recorded; a forgetting removes those of what it erases |
-| `bounda_recipients` | Each port the app declared sends personal data, once under each implementation the configuration chose, with its categories, up to which position of the stream its recipient is presumed to hold data recorded before, and how far it was told of that |
-| `bounda_forgotten_recipients` | How many persons forgettings took off each recipient, by the implementation, the identity and what each law said of it, whether the data was disclosed or presumed and category, with no person and no time: what a [tenant's export](/personal-data/handing-back-a-tenant/) hands back of forgotten persons' recipients |
-| `bounda_snapshots` | The last snapshot of every stream of an aggregate that takes them, its state sealed under the database's key, with the fingerprint it is valid for |
-| `bounda_person_rows` | On SQLite, libSQL and a Durable Object: which rows of the snapshots, the remembered answers, the scheduled commands and the dead letters name which person, and of which persons a dead letter's error text was read, which the database keeps as those rows change, so a forgetting and an export find them by index rather than reading every row; PostgreSQL indexes each row's persons where it is instead |
-| `bounda_subscriber_failures` | The last failure of each subscriber, with its text encrypted under the person the event names, and whether the subscriber got past it, removed once [`runtime.subscriberFailures.retention`](/reference/configuration/runtime/#subscriberfailuresretention) has passed since ([observability](/reference/observability/#error-text)) |
-| `bounda_migrations` | The version of each set of tables Bounda versions, `storage`, `checkpoints`, `forget-ledger` and `tenant-keys`, one row per migration with when it ran, or when the tables were created at that version; a forget ledger, a tenant key store or read models in a database of their own keep theirs there |
-| `bounda_forget_ledger` | In a database the adapter keeps a [forget ledger](/personal-data/forget-ledger/) in: every tenant's entries, each a forgetting, a change of a person's restrictions, a redaction or a disclosure, with its time, its reason, whether its commit was copied yet, where the database stood when it was written, and where the ledger took it, which the reconciliation reads it by |
-| `bounda_forget_ledger_marks` | Beside it: each mark the runtime raises in the ledger, by tenant, every value with each time it was raised, which tells a [restore](/personal-data/forget-ledger/#what-the-runtime-does-with-it) of the database the app did not see, and two restores counted with one number apart, and what tells a copy which [personal data declaration](/personal-data/changing-the-declaration/) was accepted since |
-| `bounda_forget_ledger_fence` | Beside it: each tenant's [fence](/personal-data/freezing-a-tenant/), as `bounda_tenant_fence` holds the database's |
-| `bounda_forget_ledger_landing` | Beside it: where the ledger took each tenant's last write, which the next lands past |
-| `bounda_tenant_keys` | In a database the adapter keeps a [tenant key store](/personal-data/keys/#the-tenant-key-store) in: each tenant's record, every version of its key wrapped under the master key, with what tells the database it belongs to |
+## A read model in another database
 
-Read models get one table each, named after the read model in snake_case behind `rm_`, so no
-read model can take one of the names above: `orderSummary` becomes `bounda_rm_order_summary`.
-Its columns come from the `fields` of the view, also in snake_case: a field marked `.personal()`
-is a text column holding its [sealed](/personal-data/read-models/#sealed-at-rest) value, with
-`<column>__key` beside every personal column and `<column>__index` beside a sealed one with a
-blind index. While a read model is being
-rebuilt there is also `bounda_rm_order_summary__rebuild`, and for an instant during the swap
-`bounda_rm_order_summary__retired`.
+`storage` is where the write side lives. Read models use the same adapter, unless you point one of them
+elsewhere:
 
-Every adapter reads all of them back with `inspect()`, each row as stored, for
-[`expectForgotten`](/personal-data/testing/) to search; an adapter of your own proves it
-with `inspectionContract` from `@bounda-dev/core/adapter/testing`.
+```ts
+export default defineConfig({
+  storage: postgresql({ url: process.env.DATABASE_URL! }),
+  readModels: {
+    orderSummary: sqlite({ path: "./data/reporting.db" }),
+  },
+});
+```
 
 ## Evolving a read model
 
-Adding a field to a view adds a nullable column the next time the app starts; existing rows keep
-working. Marking a field `unique()` or `index()` adds its index, and a `unique()` refuses to start
-while two rows share the value. A string column made under the database's collation on PostgreSQL
-takes the `"C"` collation in place, keeping its rows. Removing a field, changing its type, moving
-the primary key or dropping `unique()` is refused with an error that names the read model and the command that
-rebuilds it, `bounda rebuild <read-model>`, which does so without taking the read model offline
+A read model's table follows its view the next time the app starts. Some changes are made in place, and the
+others take a rebuild:
+
+| Change to the view | What the start does |
+| --- | --- |
+| A new field | Adds a nullable column. Existing rows keep working |
+| A field marked `index()` | Adds its index |
+| A field marked `unique()` | Adds its index, and refuses to start while two rows share the value |
+| A field removed, its type changed, the primary key moved, or `unique()` dropped | Refuses, with an error that names the read model and the command that rebuilds it |
+
+`bounda rebuild <read-model>` is that command. It does so without taking the read model offline
 ([rebuilding a read model](/guides/rebuilding/)).
+
+On PostgreSQL, a string column made under the database's collation takes the `"C"` collation in place, and
+keeps its rows.
 
 ## Hand-written SQL
 
-A query's `repository` receives `client` for SQL you write yourself. Rows come back with the
-column names in camelCase and the values decoded from the view's field types; `client.raw` is
-the driver, for anything the adapter does not cover.
+A query's `repository` receives `client`, for SQL you write yourself:
 
 ```ts
 export const repository: Query.RepositoryFunction = ({ customerId, client }) =>
@@ -156,97 +133,34 @@ export const repository: Query.RepositoryFunction = ({ customerId, client }) =>
   );
 ```
 
-Placeholders are the driver's: `?` on SQLite, `$1`, `$2` on PostgreSQL. A query written in SQL
-is tied to one of them; `table` (`findMany`, `count`, ...) works on both. `client.unrestricted()`
-binds no parameter, so it fits either: it leaves out the rows of persons whose processing is
-restricted, and a read model with a field marked `.person()` requires it in every statement
-([restricted rows](/guides/read-models/#restricted-rows)). A sealed column comes back
-opened through `client.get` and `client.all`, as text through `client.raw`, and matches only through
-its blind index column, compared to `await client.blindIndex(field, value)`.
+- **Rows** come back with the column names in camelCase and the values decoded from the view's field types.
+- **Placeholders are the driver's**: `?` on SQLite, `$1`, `$2` on PostgreSQL. A query written in SQL is tied
+  to one of them, while `table` (`findMany`, `count`, ...) works on both.
+- **`client.raw`** is the driver, for anything the adapter does not cover.
 
-Projections receive `client` too. There it belongs to the batch's transaction, and so does
-`client.raw`: the Postgres.js `TransactionSql`, the libSQL `Transaction`, or the Durable Object's
-`sql`. SQL written through it commits and rolls back with the rest of the batch, and a value it
-writes into a personal column is sealed before the batch commits. A connection the
-projection opens by other means does not, and can even wait forever on a row the batch has locked.
+### Personal data in SQL
+
+- **`client.unrestricted()`** leaves out the rows of persons whose processing is restricted. A read model with
+  a field marked `.person()` requires it in every statement
+  ([restricted rows](/guides/read-models/#restricted-rows)). It binds no parameter, so it fits either
+  engine's placeholders.
+- **A sealed column** comes back opened through `client.get` and `client.all`, and as text through
+  `client.raw`.
+- **To match a sealed column**, compare its blind index column to `await client.blindIndex(field, value)`.
+  Nothing else matches.
+
+### In a projection
+
+Projections receive `client` too. There it belongs to the batch's transaction, and so does `client.raw`: the
+Postgres.js `TransactionSql`, the libSQL `Transaction`, or the Durable Object's `sql`.
+
+- SQL written through it commits and rolls back with the rest of the batch.
+- A value it writes into a personal column is sealed before the batch commits.
+- A connection the projection opens by other means is outside the transaction. It can even wait forever on a
+  row the batch has locked.
 
 :::caution
 SQL that names the read model's table by hand keeps writing to the live table during a
-[rebuild](/guides/rebuilding/), not to the fresh one. Write projections
-through `table`, and keep `client` for what `table` cannot say.
+[rebuild](/guides/rebuilding/), not to the fresh one. Write projections through `table`, and keep `client`
+for what `table` cannot say.
 :::
-
-## An adapter of your own
-
-An adapter implements the stores `@bounda-dev/core/adapter` declares and proves them with the
-contracts of `@bounda-dev/core/adapter/testing`, `eventStoreContract`, `storageTransactionContract`,
-`deadLetterStoreContract`, `storageSchemaContract` and the rest, which every adapter here passes. One
-over a SQLite engine gets them all from [`createSqliteAdapter`](/adapters/sqlite/). Since 0.6.0, one
-of its own also implements:
-
-- **The marks of each event type.** `EventStore.recordMarks` records each set of marks an event type
-  had, by aggregate type, type and fingerprint, once and never removed, widening the `holds` of a
-  set recorded with them by the fields of the same set given again with more, in code-point order,
-  and leaving a set recorded without them without; `marksOf` reads them back in
-  the order they were first recorded, for one type or for every type; `recordSealed` raises a set's
-  `sealedThrough` to the position given, never lowers it, and clears it on the type's other sets
-  sealed no further, so the set sealed last holds the highest. Each is a write refused behind the
-  tenant's fence, as `append` is, and a transaction's event store stages them with the rest.
-- **Which kinds opened a stream.** `StoredEventType.opened`, set once an event of the kind is
-  appended at version 1 of its stream, or as its first event the runtime did not write
-  (`metadata.system` not true) after only its own, or a `reseal` writes one there, and never taken
-  back. `streamHeadStatement` and `openedEventStatement` in `@bounda-dev/core/adapter/sql` read
-  what an append and a reseal need for it.
-- **Which types begin a state.** `EventTypeMarks.begins`, recorded with a set and raised on one
-  already recorded by a set given with it, never lowered; `marksOf` reads it back on every set.
-- **The names of every lineage.** `EventStore.lineageNames` reads every name recorded, each once,
-  in any order, from the store on every call; `recordLineage` records the names given in one
-  transaction, by kind, scope and name together: a name not recorded is added, one recorded takes
-  the identity and role given, the last of a name given twice counts, and none is ever removed.
-  It writes them in the code-point order of kind, scope and name, so two starts recording at once
-  never wait on each other in a loop, and is a write refused behind the tenant's fence, as
-  `append` is. The store checks nothing between names: what a start records, and refuses, is the
-  runtime's. `lineageNamesTableStatement`, `recordLineageStatements`,
-  `selectLineageNamesStatement` and `lineageNameOfRow` in `@bounda-dev/core/adapter/sql` cover one
-  over SQL.
-- **The personal data declaration accepted.** `Storage.acceptedDeclaration`, and a transaction's,
-  which `get` reads whole and `put` replaces whole, what newer code wrote in it included: it is the
-  runtime's, so the store reads nothing in it. `put` is a write refused behind the tenant's fence.
-  `createSqlAcceptedDeclarationStore` and `acceptedDeclarationTableStatement` in
-  `@bounda-dev/core/adapter/sql` cover one over SQL.
-- **The instance of a process letter.** `StoredDeadLetter.instanceId`, kept and read back as given.
-- **Categories a write names.** `PersonalKeyStore.recordCategories` records categories in the
-  catalogue `recordedCategories` reads, as `add` records a key's, in the transaction when called
-  inside one, and refused behind the tenant's fence as any write is; recording one again changes
-  nothing. A migration over SQL records those the writes a store already holds name with
-  `fillNamedCategoriesStatements`, from `@bounda-dev/core/adapter/sql`.
-- **Checkpoints in a transaction.** `StorageTransaction.checkpointStore` writes checkpoints with
-  the transaction's other writes, or not at all. Transactions run one at a time, so a checkpoint the
-  work reads is written by no other transaction until it ends: the runtime takes the backfill's
-  lease in one, and records a walk's sets sealed only in one that finds no lease of other marks taken
-  since the walk read them.
-- **Subscriber failures in a transaction.** `StorageTransaction.subscriberFailures` records,
-  resolves, reseals, removes and clears a subscriber's last failure with the transaction's other
-  writes, or not at all: the dispatcher files a failure in the transaction that reads whom its event
-  names, so a walk that seals a retired type's marks meanwhile cannot leave it sealed for someone
-  else.
-
-An adapter written for an earlier Bounda does not type-check against 0.6.0 until it has the methods
-and fields above, and does not pass the contracts until it keeps what they hold.
-
-## Which one to deploy
-
-| | SQLite and libSQL | PostgreSQL | Cloudflare |
-| --- | --- | --- | --- |
-| Writes | SQLite's single writer | one append at a time per store, under an advisory lock | the store's Durable Object |
-| Background work runs in | one process | any number of instances, each run claimed by one | the object's alarm |
-| It wakes up | every `pollInterval` | on `NOTIFY` at each append, and every `idleInterval` | when the alarm the object armed comes due |
-| Fits | one process, a local app | several instances, `web` and `worker` roles | a store per tenant on Workers |
-
-The in-memory adapter is for tests and for trying Bounda: one process, which it notifies on each
-append. Its tables and stores behave as SQLite's: the same refusals, the same `null` and date
-semantics, payloads read back as JSON, and the same order, so a test that passes on it passes on
-SQLite. PostgreSQL orders read models alike: strings by code point whatever the database's
-collation, rows without a value where SQLite puts them. Start on SQLite and move to PostgreSQL when the
-background work needs more than one process; the domain code does not change. [Deployment](/guides/deployment/) covers the roles and what the
-instances share, and [How Bounda runs](/concepts/how-it-runs/) the ceiling of one store.

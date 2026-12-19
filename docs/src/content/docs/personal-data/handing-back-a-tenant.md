@@ -59,7 +59,7 @@ Where the tenant's data went, and on what each transfer rests, is in two places.
 jurisdiction](/personal-data/transfers/#in-another-jurisdiction)). The `recipient` parts are every recipient the
 data went to, may hold it or may receive it, each with its `country` and, in `laws.gdpr`, its
 `kind` and, out of the European Economic Area, the `transfer`: its `safeguard`, `article`, `regime`
-and `partialAdequacy`, for a disclosure as [kept with it](/personal-data/recipients/#what-a-disclosure-keeps). A recipient that moved, changed its
+and `partialAdequacy`, for a disclosure as [kept with it](/personal-data/recipients-over-time/#what-a-disclosure-keeps). A recipient that moved, changed its
 safeguard, or whose country's regime or decision changed between disclosures, comes once under each
 identity and transfer its disclosures were recorded with, so each transfer is told under what
 allowed it then; version 7 derived the transfer as the export was written. Each person's part says which of them hold their data. A
@@ -72,7 +72,7 @@ the persons are gone. A person forgotten in part counts under the categories for
 nothing left counts no more. A port or an implementation the app no longer has counts what was
 recorded as disclosed to it, not what it was only presumed to hold, which has no identity left. The counts hold no person and no
 time: the earliest or latest disclosure of a forgotten person is that person's own, which the
-forgetting erased (see [the GDPR reference](/reference/gdpr/#erasure-article-17)). With a [forget
+forgetting erased (see [the GDPR reference](/reference/gdpr/erasure/)). With a [forget
 ledger](/personal-data/forget-ledger/), the first disclosure of each category of a person to a recipient under
 each identity and transfer is also among the `forgetLedgerEntry` parts, for as long as the ledger keeps it, with the recipient's
 identity and country then and, in `laws`, the `transfer` it rested on as the ledger kept it when it was
@@ -82,7 +82,7 @@ never derived again from what the country is now.
 What it leaves out is not data of the tenant's: snapshots, the state of aggregates the events it
 holds rebuild; the subscribers' checkpoints, the inbox and the tables' versions, which say how far
 the runtime got; and the keys, its own and the tenant key store's. The [access log](/personal-data/access-log/)
-and the [host log](/personal-data/access-log/#refused-requests) are not the runtime's to hand back: they went to
+and the [host log](/personal-data/host-log/) are not the runtime's to hand back: they went to
 `bounda.audit.ts`, which is already the controller's, and the access log records the export itself,
 `started` before its header is handed out and again when it ends.
 

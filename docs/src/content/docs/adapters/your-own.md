@@ -1,0 +1,153 @@
+---
+title: An adapter of your own
+description: Run Bounda on another database. The stores to implement, the contracts that prove them, and what each one must keep.
+---
+
+An adapter of your own runs Bounda on a database none of the [adapters here](/adapters/) knows. It
+implements the stores `@bounda-dev/core/adapter` declares, and proves them with the contracts of
+`@bounda-dev/core/adapter/testing`.
+
+**Over a SQLite engine**, you write none of the stores: `createSqliteAdapter`, from
+`@bounda-dev/core/adapter/sqlite`, builds a complete adapter from any SQLite connection
+([SQLite](/adapters/sqlite/)).
+
+**Over another SQL engine**, `@bounda-dev/core/adapter/sql` has statements and stores to build on. The
+sections below name the ones that cover each part.
+
+## Proving it
+
+Each contract is a suite that Vitest runs against a store, or an adapter, you open. Every adapter here
+passes them:
+
+```ts
+import { deadLetterStoreContract, eventStoreContract } from "@bounda-dev/core/adapter/testing";
+
+// A new, empty database each time.
+const openStorage = () => myAdapter({ database: emptyDatabase() }).createStorage();
+
+eventStoreContract({ create: openStorage });
+deadLetterStoreContract({ create: openStorage });
+// and the rest, below
+```
+
+| It proves | Contracts |
+| --- | --- |
+| Each store | `eventStoreContract`, `snapshotStoreContract`, `checkpointStoreContract`, `inboxLedgerContract`, `schedulerContract`, `idempotencyStoreContract`, `deadLetterStoreContract`, `subscriberFailureStoreContract`, `personStoreContract`, `personalKeyStoreContract`, `recipientStoreContract`, `acceptedDeclarationStoreContract` |
+| Transactions across them, and the tenant's fence | `storageTransactionContract`, `tenancyContract`, `tenantFenceContract` |
+| The tables, and their upgrades | `storageSchemaContract`, `latestSchemaContract` |
+| Read models | `tableContract`, `viewContract`, `readModelTransactionContract`, `readModelRebuildContract`, `restrictedReadsContract`, `restrictedSqlContract` |
+| What uses the whole adapter: exports, the access log, retention and inspection | `personalDataExportContract`, `tenantExportContract`, `accessLogContract`, `deadLetterRetentionContract`, `subscriberFailureRetentionContract`, `inspectionContract` |
+| A tenant key store and a forget ledger, if it has them | `tenantKeyStoreContract`, `forgetLedgerContract` |
+| A restored backup | `restoreContract` ([how to run it](/guides/after-a-restore/#for-adapter-authors)) |
+
+## What every write respects
+
+Every write of every store is refused behind the [tenant's fence](/personal-data/freezing-a-tenant/), as
+`append` is. Below, "a fenced write" is one of these.
+
+A transaction's stores stage their writes with the rest of the transaction: all of them land, or none.
+
+## Event types
+
+A start reads what the store keeps of each event type to check it against the code.
+
+### The marks of a type
+
+The [personal marks](/personal-data/marking/) each event type had, as sets told apart by aggregate type, type
+and fingerprint:
+
+| Method of `EventStore` | What it does |
+| --- | --- |
+| `recordMarks` | Records each set once. A set is never removed |
+| `marksOf` | Reads them back in the order they were first recorded, for one type or for every type |
+| `recordSealed` | Raises a set's `sealedThrough` to the position given |
+
+- **`holds`.** When a set recorded with `holds` is given again with more fields, `recordMarks` widens it by
+  them, in code-point order. A set recorded without `holds` stays without.
+- **`sealedThrough`.** `recordSealed` never lowers it, and clears it on the type's other sets sealed no
+  further. So the set sealed last holds the highest.
+- `recordMarks` and `recordSealed` are fenced writes, and a transaction's event store stages them with the
+  rest.
+
+### Which types begin a state
+
+`EventTypeMarks.begins` is recorded with a set. A set given with it raises it on one already recorded, and
+nothing lowers it. `marksOf` reads it back on every set.
+
+### Which kinds opened a stream
+
+`StoredEventType.opened` is set, and never taken back, once one of these happens to an event of the kind:
+
+- it is appended at version 1 of its stream;
+- it is appended as the first event the runtime did not write (`metadata.system` not true), after only the
+  runtime's own;
+- a `reseal` writes one there.
+
+`streamHeadStatement` and `openedEventStatement`, in `@bounda-dev/core/adapter/sql`, read what an append and a
+reseal need for it.
+
+## The names of every lineage
+
+The names each event, command, aggregate and process has had:
+
+- **`EventStore.lineageNames`** reads every name recorded, each once, in any order, from the store on every
+  call.
+- **`EventStore.recordLineage`** records the names given in one transaction, by kind, scope and name together.
+  It is a fenced write:
+  - a name not recorded is added, and one recorded takes the identity and role given;
+  - the last of a name given twice counts;
+  - none is ever removed.
+
+It writes them in the code-point order of kind, scope and name, so two starts recording at once never wait on
+each other in a loop. The store checks nothing between names: what a start records, and refuses, is the
+runtime's.
+
+Over SQL, `lineageNamesTableStatement`, `recordLineageStatements`, `selectLineageNamesStatement` and
+`lineageNameOfRow` in `@bounda-dev/core/adapter/sql` cover it.
+
+## Personal data
+
+### The declaration accepted
+
+`Storage.acceptedDeclaration`, and a transaction's, keeps the
+[declaration the database accepted](/personal-data/changing-the-declaration/). `get` reads it whole, and `put`,
+a fenced write, replaces it whole, what newer code wrote in it included. It is the runtime's, so the store
+reads nothing in it.
+
+Over SQL, `createSqlAcceptedDeclarationStore` and `acceptedDeclarationTableStatement` in
+`@bounda-dev/core/adapter/sql` cover it.
+
+### The categories a write names
+
+`PersonalKeyStore.recordCategories` records [categories](/personal-data/categories/) in the catalogue
+`recordedCategories` reads, as `add` records a key's. It is a fenced write, in the transaction when called
+inside one. Recording one again changes nothing.
+
+A migration over SQL records the categories that the writes already in a store name, with
+`fillNamedCategoriesStatements` from `@bounda-dev/core/adapter/sql`.
+
+## Dead letters
+
+`StoredDeadLetter.instanceId` is the instance a process's letter failed in. The store keeps it and reads it back
+as given.
+
+## Stores inside a transaction
+
+Two stores of `StorageTransaction` write with the transaction's other writes, or not at all.
+
+**`checkpointStore`** writes checkpoints. Transactions run one at a time, so no other transaction writes a
+checkpoint the work reads until it ends. The runtime relies on that twice:
+
+- it takes the backfill's lease in one transaction;
+- it records a walk's sets sealed only in a transaction that finds no lease of other marks taken since the walk
+  read them.
+
+**`subscriberFailures`** records, resolves, reseals, removes and clears a subscriber's last failure. The
+dispatcher files a failure in the transaction that reads whom its event names. So a walk that seals a retired
+type's marks meanwhile cannot leave the failure sealed for someone else.
+
+## Coming from an adapter before 0.6.0
+
+Everything from [event types](#event-types) down is new in 0.6.0. An adapter written for an earlier Bounda
+does not type-check against it until it has these methods and fields, and does not pass the contracts until it
+keeps what they hold.

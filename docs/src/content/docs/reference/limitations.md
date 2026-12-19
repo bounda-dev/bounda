@@ -101,7 +101,7 @@ field that does. See [in the clear](/personal-data/read-models/#in-the-clear).
 A ledger moved without its entries starts a store of its own and leaves them in the store it left.
 **Name that store among `formerForgetLedgers` until it holds nothing**, and the app's reconciliation
 reads it, from the cursor the database keeps of it. See [moving the
-ledger](/personal-data/ledger-upkeep/#moving-the-ledger) and [keeping it
+ledger](/personal-data/moving-the-ledger/) and [keeping it
 short](/personal-data/ledger-upkeep/#keeping-the-ledger-short).
 
 What no app reads, and what to do:
@@ -162,7 +162,7 @@ moves it, until `bounda tenant-key status` finds no copy in it. See [moving a te
 store](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store).
 
 KV stores and keepers are read from a Worker alone, through [`createWorker`'s
-`scheduled`](/adapters/cloudflare/#moving-tenant-keys), never from the Node CLI.
+`scheduled`](/adapters/cloudflare/keys/#moving-tenant-keys), never from the Node CLI.
 
 ### A key copy of another lineage
 
@@ -203,7 +203,7 @@ whatever goes around a client reads them as ciphertext. The log does not see:
 - **Calls refused before they are known to read personal data.** A query whose name no read model
   serves, an actor that `as` refuses, a request a host refuses before it reaches the app, and a call of a
   [forgotten tenant](/personal-data/forgetting-a-tenant/), refused because nothing of it is left to read.
-  The [host log](/personal-data/access-log/#refused-requests) records them instead, with [limits of its
+  The [host log](/personal-data/host-log/) records them instead, with [limits of its
   own](#the-host-log).
 - **The global stream.** `app.events.read()` hands out events as stored, with personal fields encrypted,
   so it opens nothing. What decrypts them, such as a projection, is the runtime's own work.
@@ -217,7 +217,7 @@ whatever goes around a client reads them as ciphertext. The log does not see:
 ### A change whose process dies before its record
 
 A [forgetting, a restriction, a redaction, a prune, a purge, keys destroyed, or an entry a ledger of
-your own will erase on its own](/personal-data/access-log/#erasures-restrictions-and-redactions) is
+your own will erase on its own](/personal-data/access-log-changes/) is
 recorded once it commits, since a record taken first would claim changes that never committed. So one
 whose process dies in between has none. What is left of it:
 
@@ -227,7 +227,7 @@ whose process dies in between has none. What is left of it:
 | A prune, a purge, a retirement of the tenant's older keys, a reseal's destruction of keys | No event. The store says only that what went is gone |
 
 A tenant's forgetting is the exception: when its call dies, another instance records it
-([once](/personal-data/access-log/#a-forgetting-recorded-once)).
+([once](/personal-data/access-log-changes/#a-forgetting-recorded-once)).
 Each later call of `forgetTenant` leaves a record of its own, with the same `eventId`. Apart from those,
 it is recorded twice only when a process dies after the hook took the record and before the tenant key
 store dropped it, or when the tenant key store does not answer then.
@@ -237,7 +237,7 @@ of reaching the sink.
 
 ## The host log
 
-The [host log](/personal-data/access-log/#refused-requests) records what the hosts Bounda ships, and the
+The [host log](/personal-data/host-log/) records what the hosts Bounda ships, and the
 app itself, refuse. It does not see:
 
 - **Refusals outside them.** A reverse proxy, the platform, a framework's own `404` for a path no route

@@ -35,7 +35,7 @@ Object that sleeps or a tenant no process serves, is reached from the tenant key
   in the one store a tenant's configuration names.
 - On Cloudflare each tenant's record is written by its own object alone, which KV needs: the
   `scheduled` of `createWorker` wakes every object still under a previous master key, which
-  rewraps its own (see [Cloudflare](/adapters/cloudflare/#rotating-the-master-key)).
+  rewraps its own (see [Cloudflare](/adapters/cloudflare/keys/#rotating-the-master-key)).
 
 `bounda tenant-key status` follows a rotation in Node across the same stores, writing nothing: it
 names the tenants whose key, in any store, is still under a previous master key of their own
@@ -173,7 +173,7 @@ on the same terms, from any store, KV included: given the project, as `boot()` c
 reaches every store the project's configurations name; without it, the stores its own
 configuration names, `formerTenantKeys` included, as a Durable Object's does, which `createWorker`'s
 `scheduled` calls for every tenant a former store holds (see
-[Cloudflare](/adapters/cloudflare/#moving-tenant-keys)). `remove-stale` exits with `2` while a copy
+[Cloudflare](/adapters/cloudflare/keys/#moving-tenant-keys)). `remove-stale` exits with `2` while a copy
 is left or a store could not be listed, naming each. `inspectTenantKeys` and
 `removeStaleTenantKeys` from `@bounda-dev/core` do the same in code, with `projectConfig` and
 `tenants` from `loadProject`, as `rewrapTenantKeys` takes them.
@@ -206,7 +206,7 @@ values sealed and its blind indexes computed under the new keys: a rebuild that 
 counts for nothing, even one that ended with no event since, and one paused then starts over. Last,
 in one transaction, it reads again every scheduled command and dead letter, the stores the runtime
 copies sealed values into, and destroys the old keys, keeping only their fingerprints, so a [restored
-copy](/guides/backups/#what-is-guaranteed) still forgets whoever a forgetting since named. The
+copy](/guides/after-a-restore/#what-is-guaranteed) still forgets whoever a forgetting since named. The
 database's previous key goes once the last answer filed under it expires,
 `idempotencyKeyLifetimeMs` at most, so a command sent again with its key still finds its answer.
 

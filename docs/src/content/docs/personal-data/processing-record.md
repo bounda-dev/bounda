@@ -47,7 +47,7 @@ being complete. The record lists:
   scheduled commands and dead letters for a command, the read model's table, each in the database
   its adapter names, and the jurisdiction that database keeps it in, as its
   [`location`](/personal-data/transfers/) declares it, or
-  [a Durable Object jurisdiction](/adapters/cloudflare/#data-location), with the transfer when it
+  [a Durable Object jurisdiction](/adapters/cloudflare/data-location/), with the transfer when it
   is kept out of `storage`'s: the legal regime it goes to, its safeguard and the article it rests
   on, and on a [partial adequacy decision](/personal-data/transfers/#partial-adequacy-decisions),
   the decision, whom it covers and what to verify of the provider;
@@ -70,9 +70,9 @@ being complete. The record lists:
   [master key](/personal-data/keys/#a-master-key), the [tenant key store](/personal-data/keys/#the-tenant-key-store) and each
   [former one](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store), the [forget ledger](/personal-data/forget-ledger/) for its
   `keepFor` and no longer than until its tenant is [forgotten](/personal-data/forgetting-a-tenant/) and every
-  recipient told, and each [former one](/personal-data/ledger-upkeep/#moving-the-ledger), as `former-forget-ledgers`, the same,
+  recipient told, and each [former one](/personal-data/moving-the-ledger/), as `former-forget-ledgers`, the same,
   and the [access log](/personal-data/access-log/) and the [host
-  log](/personal-data/access-log/#refused-requests) when `bounda.audit.ts` exists, each with where it is kept and, out of
+  log](/personal-data/host-log/) when `bounda.audit.ts` exists, each with where it is kept and, out of
   `storage`'s jurisdiction, the transfer, its regime, safeguard and article;
 - whether a [master key](/personal-data/keys/#a-master-key), a [tenant key store](/personal-data/keys/#the-tenant-key-store) and a forget
   ledger are configured;

@@ -65,7 +65,7 @@ Takes the [project flags](/reference/cli/shared/#project-flags) and
 
 - It refuses while a key is still wrapped under an older version, and until twice the key cache's time
   after the version in force was created.
-- The [access log](/personal-data/access-log/#erasures-restrictions-and-redactions) records it as
+- The [access log](/personal-data/access-log-changes/) records it as
   `retireTenantKeys`, with how many versions and file keys it destroyed.
 - With none to retire, it prints `no older version of the tenant key to retire`.
 
@@ -111,7 +111,7 @@ Takes the [project flags](/reference/cli/shared/#project-flags). `--tenant` name
 
 **On Cloudflare** it exits with `2`. The tenant key store, in keeper Durable Objects or in KV, is
 reached only from a Worker: each tenant's object rewraps its own key when
-[`createWorker`'s `scheduled`](/adapters/cloudflare/#rotating-the-master-key) wakes it.
+[`createWorker`'s `scheduled`](/adapters/cloudflare/keys/#rotating-the-master-key) wakes it.
 
 ### Which stores they read
 
@@ -178,7 +178,7 @@ It exits with `2` while:
   [forgotten and made anew](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store).
 
 **On Cloudflare** it exits with `2`: the tenant key store is reached
-[only from a Worker](/adapters/cloudflare/#moving-tenant-keys).
+[only from a Worker](/adapters/cloudflare/keys/#moving-tenant-keys).
 
 ## `bounda tenant-key remove-stale`
 
@@ -215,7 +215,7 @@ Name the tenants whose copies to remove, or none for every tenant's.
 Takes the [project flags](/reference/cli/shared/#project-flags), where `--tenant` names the tenant to
 start from, and [`--actor`](/reference/cli/shared/#who-runs-a-command). It loads the registry for the
 project's `bounda.audit.ts`, where each copy it judges is
-[recorded](/personal-data/access-log/#erasures-restrictions-and-redactions).
+[recorded](/personal-data/access-log-changes/).
 
 | Exit code | When |
 | --- | --- |
@@ -224,7 +224,7 @@ project's `bounda.audit.ts`, where each copy it judges is
 | `2` | A copy is left or a store could not be listed, naming each. Or the project could not be loaded |
 
 **On Cloudflare** it exits with `2`: the tenant key store is reached
-[only from a Worker](/adapters/cloudflare/#moving-tenant-keys).
+[only from a Worker](/adapters/cloudflare/keys/#moving-tenant-keys).
 
 ### A tenant's only record
 

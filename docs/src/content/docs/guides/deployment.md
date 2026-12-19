@@ -34,7 +34,7 @@ store](/personal-data/keys/#the-tenant-key-store), apart from its database. `boo
 or `BOUNDA_TENANT` names it, `default` without either. To serve several tenants from one
 deployment, each with its own database, export the configuration as a function of the tenant and
 boot an app for each: one process per tenant, or several apps in one, each with its own
-`boot({ tenant })`, which the [React Router](/guides/react-router/#tenants) integration does for you.
+`boot({ tenant })`, which the [React Router](/guides/react-router-hosting/#tenants) integration does for you.
 On Cloudflare every tenant is its own Durable Object. Give every database its own tenant name: a second database that claims a tenant whose key
 belongs to another is refused at the start. Run `bounda migrate --tenant <name>` once per tenant's
 database. When a tenant's service ends, [freeze it](/personal-data/freezing-a-tenant/) with
@@ -249,7 +249,7 @@ down, with what they could read and each part they could not
 
 A Cloudflare app has no process to run and no role to pick: a Worker answers requests and a
 Durable Object per tenant holds the store, with a keeper object per tenant holding its key and
-forget ledger in the same [jurisdiction](/adapters/cloudflare/#data-location); deploy both classes. Commands update the read models before they answer,
+forget ledger in the same [jurisdiction](/adapters/cloudflare/data-location/); deploy both classes. Commands update the read models before they answer,
 unless the Worker asks for `"eventual"`; policies, processes and scheduled commands run in the
 object's alarm. [The Cloudflare adapter](/adapters/cloudflare/) covers it, limits and cost
 included.

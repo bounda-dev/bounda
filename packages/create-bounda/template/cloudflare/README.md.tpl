@@ -50,6 +50,6 @@ Every object is created in the EU and never leaves it, as `jurisdiction: "eu"` i
 `bounda.config.ts` says, the keeper that holds each tenant's key and forget ledger included. An
 object never moves: to place each one near its first request instead, take that line out before
 the first deploy. `wrangler dev` and the tests run in workerd, which keeps every object on your machine.
-See [data location](https://docs.bounda.dev/adapters/cloudflare/#data-location).
+See [data location](https://docs.bounda.dev/adapters/cloudflare/data-location/).
 
 `.bounda/` and `+types/` are generated; they stay out of git.
