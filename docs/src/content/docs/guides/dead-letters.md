@@ -19,7 +19,7 @@ bounda dead-letters retry 019a0c4e-…
 bounda dead-letters discard 019a0c4e-…
 ```
 
-`list` prints the failed letters, and its [options](/reference/cli/#bounda-dead-letters) narrow
+`list` prints the failed letters, and its [options](/reference/cli/operations/#bounda-dead-letters-list) narrow
 it or print JSON for a script. `retry` runs the failed handler once more and marks
 the letter `retried` if it succeeds; when it fails again the error is printed and the letter stays
 `failed`. `discard` marks it `discarded` without running anything. Letters are never deleted by
@@ -63,7 +63,7 @@ logged and left as it is.
 
 A letter that was retried or discarded records when, as `resolvedAt`. The scheduled-command
 worker removes each one once it was resolved longer ago than
-[`runtime.deadLetters.retention`](/reference/configuration/#dead-letters), 30 days unless you set
+[`runtime.deadLetters.retention`](/reference/configuration/runtime/#deadlettersretention), 30 days unless you set
 another, a batch on each pass, together with its error text and payload. A `failed` letter stays
 until someone settles it, even one whose handler the app no longer has: only an operator knows
 whether the work it dropped is still owed, and discarding it settles it. So that none sits unseen,

@@ -56,7 +56,7 @@ the data, not the means to open it.
 Where the tenant's data went, and on what each transfer rests, is in two places. The header's
 `stores` are those the app keeps out of the jurisdiction `storage` declares, each with its
 `location` and, in `laws.gdpr`, the `transfer` keeping it there is (see [stores in another
-jurisdiction](/personal-data/keys/#stores-in-another-jurisdiction)). The `recipient` parts are every recipient the
+jurisdiction](/personal-data/transfers/#in-another-jurisdiction)). The `recipient` parts are every recipient the
 data went to, may hold it or may receive it, each with its `country` and, in `laws.gdpr`, its
 `kind` and, out of the European Economic Area, the `transfer`: its `safeguard`, `article`, `regime`
 and `partialAdequacy`, for a disclosure as [kept with it](/personal-data/recipients/#what-a-disclosure-keeps). A recipient that moved, changed its

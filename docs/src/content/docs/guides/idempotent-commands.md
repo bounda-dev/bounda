@@ -40,7 +40,7 @@ A key is a string of 1 to 255 characters that the caller chooses, one per operat
 means to do once, such as a UUID made when the form is submitted and sent again on every retry of
 it. It is remembered for `runtime.commands.idempotencyKeyLifetime`, 24 hours by default; past it
 the key is free for another command, and the scheduled-command worker purges the record from
-`bounda_idempotency_keys` ([configuration](/reference/configuration/#commands)).
+`bounda_idempotency_keys` ([configuration](/reference/configuration/runtime/#commands)).
 What a command answered is the [personal data](/personal-data/forgetting/#remembered-answers) of the
 person it touches, so it is kept encrypted under their keys, and erased when they are forgotten or
 their data redacted: the same key then rejects with `IdempotentAnswerErasedError`

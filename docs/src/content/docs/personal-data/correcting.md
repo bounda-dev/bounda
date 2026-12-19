@@ -179,7 +179,7 @@ on its own lets go before the intention, and which the [tenant export](/personal
 shows among the ledger's entries. No id the app gives ends that way: one an `ids` given to
 `createApp` ends so with is refused with `ConfigurationError`. When the ledger does not take the
 withdrawal, offered a few times a short and growing wait apart, `redact` fails with
-[`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) instead, with `refusal` set to why it was
+[`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#forget_ledger_unavailable) instead, with `refusal` set to why it was
 refused: the redaction stays refused while the database stands, but a reconciliation after a
 restore from a backup taken before the refusal may apply it, and calling `redact` again does not
 withdraw it, since each call is a redaction of its own, under an id of its own.
@@ -262,7 +262,7 @@ of such a release, started again as after a rollback or serving only requests, o
 nothing for that long, rebuilds each of its read models that may hold what a redaction settled
 meanwhile took away before it serves it: a read that needs one runs a slice of its rebuild, as many
 events as the worker's, and until the rebuild is done is refused with
-[`READ_MODEL_RESTORING`](/reference/errors/#codes), serving nothing, or fails with the rebuild's
+[`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring), serving nothing, or fails with the rebuild's
 error, and with `TENANT_FROZEN` on a frozen tenant, which takes no writes; the worker rebuilds them
 a few batches a pass, and a read of the other read models is served meanwhile. The entry is part of
 the database, so a crash or a restart only pauses it. A rebuild under way that has not projected the
@@ -290,7 +290,7 @@ read model may project the event from `projections/bounda/personal-data-redacted
 `PersonalDataRedactedEvent`.
 
 From the command line, `bounda redact <person> --from <file>` reads the events, one a line as JSON
-(see [the CLI reference](/reference/cli/#bounda-redact)).
+(see [the CLI reference](/reference/cli/person/#bounda-redact)).
 
 ## Redactions across releases
 
@@ -302,7 +302,7 @@ that reads the type only up to an earlier version, as the previous release while
 out, or after a restore and a rollback, cannot tell what those names are in its own shape, so it
 applies none of the redaction: its reconciliation leaves the entry where it stands and counts it in
 `waiting`, reads no entry past it, its prune keeps it, and `freezeTenant` on it rejects with
-[`SchemaAheadError`](/reference/errors/#codes), whose `redaction` is the entry's id. Code that reads
+[`SchemaAheadError`](/reference/errors/#schema_ahead), whose `redaction` is the entry's id. Code that reads
 the type up to that version or further reads each field in the shape that version names, through the
 upcasters from there, so a field renamed since, or a name given to another field since, is the one
 the redaction meant: it seals the stored fields that field comes from, or, written in the current
@@ -325,5 +325,5 @@ the type marks that they make of them otherwise, as `fullName` of `` `${firstNam
 reading nothing else of the event but the type it was stored under, or else in the newest shape the
 redaction named them in that it reads; `current` is left out then. The store and the ledger keep
 them as recorded, so code from before reads them in its own shape, and
-[`bounda forget-ledger stranded`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply)
+[`bounda forget-ledger stranded`](/reference/cli/forget-ledger/#bounda-forget-ledger-stranded)
 prints each entry as the ledger keeps it, only its types under their current names.

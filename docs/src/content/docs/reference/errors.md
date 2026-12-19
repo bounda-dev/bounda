@@ -1,11 +1,11 @@
 ---
 title: Errors
-description: Every error Bounda throws, its stable code, who sees it and whether a reaction retries it.
+description: Every error Bounda throws by its code, with what it means, what it carries and whether a reaction retries it.
 ---
 
-Every error Bounda throws extends `BoundaError`, exported from `@bounda-dev/core`, and carries a
-`code` that stays the same across versions. Branch on `code`, or on the class where it is
-exported; the `message` is for people and can change.
+Every error Bounda throws extends `BoundaError`, from `@bounda-dev/core`, and carries a `code` that
+stays the same across versions. Branch on `code`, or on the class where it is exported. The `message`
+is for people and can change.
 
 ```ts
 import { BoundaError } from "@bounda-dev/core";
@@ -22,244 +22,441 @@ try {
 
 ## Codes
 
-**Terminal** means a policy, process or scheduled command that fails with it becomes a dead letter
-at once, with `errorType: "terminal"`, since it would fail the same way again. Anything else is
-retried by the [retry settings](/reference/configuration/#retry) and, when they run out, becomes a
-dead letter with `errorType: "retriable_exhausted"`.
+**In a reaction** says what happens to a policy, a process or a scheduled command that fails with it:
 
-- **`DOMAIN_ERROR`** (`DomainError`; terminal). A command handler rejected with `reject(code)`.
-  `rejected` holds the code. `app.commands` throws it; a reaction gets it as a value instead.
-- **`FOREIGN_REJECTION`** (no exported class; terminal). A command handler let through a
-  `DomainError` it did not make with its own `reject`, such as one rethrown from another app's
-  command. The command fails rather than rejects, so `app.commands` and a reaction both get this
-  error, never the other command's code. `cause` is that `DomainError`.
-- **`VALIDATION_FAILED`** (`ValidationError`; terminal). A payload, a duration, a process state
-  a handler returned or a step loaded to hand to one, the `after` and `limit` of a
-  [read of the global stream](/guides/reading-the-stream/), the actor given to
-  [`as`](/concepts/ids-causation-and-correlation/#who-acts), or what
-  [`redact`](/personal-data/correcting/) was given, an event the store does
-  not hold, that does not name the person, or a field its type does not mark `personal`, did not
-  validate. `issues` lists each problem with its `path`.
-- **`CONCURRENCY_CONFLICT`** (`ConcurrencyError`; retried). An append found the stream at another
-  version, or, with both versions equal, a person whose [personal data](/personal-data/)
-  the command loaded, or whose fields its events seal, was forgotten before the append committed,
-  whether or not they hold a new key by then; after `runtime.commands.concurrencyRetries` runs of
-  the command. Also a call to a port that tells a [recipient](/personal-data/recipients/)
-  of data whose person was forgotten, restricted, lifted or redacted since it was read, before the
-  port is reached, its `streamId` the person's stream `bounda:<personId>`; and an
-  [export](/personal-data/exporting/) of a person forgotten, restricted,
-  lifted or redacted while it read, once it has read everything, which an export started again
-  reads as they are then. `streamId`, `expectedVersion`, `actualVersion`.
-- **`TENANT_FORGOTTEN`** (`TenantForgottenError`). The app's tenant was
-  [forgotten](/personal-data/forgetting-a-tenant/): every command, query, export and other
-  call of its app rejects with it, here or on any instance once it has seen the forgetting, and the
-  app runs no reaction any more, but the notices to the tenant's recipients. `tenant`,
-  `forgottenAt`.
-- **`TENANT_FROZEN`** (`TenantFrozenError`). The app's tenant is
-  [frozen](/personal-data/freezing-a-tenant/): every write of it, on any instance, however
-  long ago it last read the tenant, is refused and keeps nothing of it, until `unfreezeTenant`;
-  reads go on. The same write goes through once the freeze is lifted; the background work waits
-  meanwhile rather than failing, and delivers its own then. `tenant`, `frozenAt`.
-- **`HANDLER_TIMEOUT`** (no exported class; retried). A command, policy or process handler ran out
-  of time (`runtime.commands.timeout`, `runtime.policies.timeout`,
-  `runtime.processes.handlerTimeout`).
-- **`REACTION_ABANDONED`** (no exported class; the run already failed). A command a reaction
-  dispatched after its run was abandoned, or that was still running then. `cause` is why the run was
-  abandoned.
-- **`REACTION_FINISHED`** (no exported class; the run already ended). A command a reaction
-  dispatched, or a `forget` it called, after its run had finished, from a timer or a promise it
-  left behind. Dispatch and forget while the handler runs.
-- **`CHAIN_DEPTH_EXCEEDED`** (`ChainDepthExceededError`; terminal). A chain of reactions went deeper
-  than `runtime.policies.maxChainDepth`, by a command or by a `forget` a policy or process called.
-  `depth`, `maxDepth`.
-- **`IDEMPOTENCY_KEY_CONFLICT`** (`IdempotencyKeyConflictError`; terminal). A dispatch's
-  `idempotencyKey` was already used, within `runtime.commands.idempotencyKeyLifetime`, for
-  another command or for the same command with another payload or `delay`. Nothing runs.
-  `idempotencyKey`.
-  See [idempotent commands](/guides/idempotent-commands/).
-- **`IDEMPOTENT_ANSWER_ERASED`** (`IdempotentAnswerErasedError`; terminal). A dispatch's
-  `idempotencyKey` names a command that ran, but whose answer was erased with the personal data of
-  someone it named, forgotten or redacted since. Nothing runs, whatever the payload, until the key
-  expires. `idempotencyKey`. See
-  [remembered answers](/personal-data/forgetting/#remembered-answers).
-- **`PROCESSING_RESTRICTED`** (`ProcessingRestrictedError`; terminal). Work would process data a
-  [restriction](/personal-data/restricting/) covers, on no basis that opens it:
-  a command that touches a person restricted as a whole, the one its payload names with `person`
-  or whose aggregate is the person, or whose aggregate's events hold data a restriction covers,
-  refused before its handler runs; one restricted while it ran, or whose events seal a field of a
-  restricted category, refused as its events are appended; a dispatch whose `idempotencyKey` would
-  replay an answer that names such a person; a policy, process step or scheduled command on such
-  data, before its handler runs. Nothing is stored and nothing is recorded.
-  `personId`. A reaction's letter with this code is retried by the runtime once `unrestrict` lifts
-  the restriction; `processRestricted`, or `restricted` in a policy or process, names the basis that
-  lets the work through.
-- **`CREATION_ORDER`** (`CreationOrderError`; terminal). A command returned events that do not fit
-  whether its aggregate exists: the first event is not one that exports `begin`, or an event that
-  only exports `begin` goes on an aggregate that exists. Nothing is stored.
-- **`NOT_FOUND`** (`NotFoundError`; terminal). An unknown command or query, or a requested row or
-  registry entry that does not exist.
-- **`INVALID_CONFIGURATION`** (`ConfigurationError`; terminal). `bounda.config.ts` or the registry
-  is malformed: an unknown key, a port with no implementation chosen, a module missing an export.
-  Thrown at boot, or when a handler reads a port a test left out. Also thrown at start by a
-  database whose Bounda tables a version before 0.2.0 created; by a store holding events this code
-  does not account for, a type no module names or a retired type it cannot seal among them ([what a
-  start refuses](/guides/renaming-events/#what-a-start-refuses)), or that recorded a personal-data
-  category the app neither declares nor [retires](/personal-data/changing-the-declaration/#retiring-a-category); by
-  an app that declares personal data, a field marked `personal()` or `person()`, a read model that
-  projects `PersonalDataForgotten` or a category in `bounda.personal-data.ts`, or whose store holds
-  events of types an earlier deploy marked so, without
-  [`runtime.personalData.forgetLedger`](/reference/configuration/#personal-data), over any storage
-  but `memory()`, or with `formerForgetLedgers` alone; by a configuration that still sets
-  `forgetLedger.strict`, which is gone: the ledger is always strict; and by a forget ledger, in
-  force or among `formerForgetLedgers`, that still declares `visibilityDelayMs`, which is gone too:
-  every forget ledger shows each write it took to the next read; and by one without `readLanded`,
-  which every forget ledger now gives, so none is read by time.
-- **`FORGET_LEDGER_UNAVAILABLE`** (`ForgetLedgerUnavailableError`, with `refusal`; a call's
-  answer). Thrown by `forget`, `restrict`, `redact`, a port call that discloses data
-  to a [recipient](/personal-data/recipients/), `bounda forget` and a policy's or process's
-  `forget` when the [forget ledger](/personal-data/forget-ledger/#what-the-runtime-does-with-it) did not
-  take its intention: nothing was changed, so trying again is safe, and `refusal` is `null`. Thrown
-  too by `unrestrict` when the ledger, or a [former store](/personal-data/ledger-upkeep/#moving-the-ledger),
-  could not be read for what it [commits first](/personal-data/restricting/#restrictions-and-restores):
-  nothing was changed, and `refusal` is `null`. The worker's lift of an announcement come due meets
-  it the same way and waits, spending none of its attempts, until every store answers.
-  Thrown too by `forget` and `forgetTenant` while the ledger could not be read for the [personal data
-  declaration accepted](/personal-data/changing-the-declaration/) since a restore: nothing was
-  forgotten, and trying again is safe.
-  Thrown too by `applyAgain` and `forgetAgain` (`bounda forget-ledger apply`, `bounda forget
-  --from`) when the ledger could not be reconciled first or did not take the record of an entry
-  applied again by hand, with a message that says so: what was applied before is held, so applying
-  the same list again is safe. Thrown too by `acceptPersonalDataChanges` (`bounda personal-data
-  changes --apply`) when the ledger did not take what it [accepts](/personal-data/changing-the-declaration/):
-  nothing was accepted, and trying again is safe. A write that reached the ledger after the wait for
-  it ended is accepted by the next start of the same code. Thrown too by `redact`, with `refusal` set to why the redaction was
-  refused, when its transaction refused it after the ledger took its intention and the ledger, offered
-  it a few times, did not take its withdrawal: nothing was redacted, and the redaction stays refused
-  while the database stands, but a reconciliation after a restore from a backup taken before the
-  refusal may apply it, and calling `redact` again does not withdraw it. A Durable Object's refusal
-  carries `refusal` back to its caller, React Router's `bounda` context included. `cause` is the
-  ledger's error, a `ForgetLedgerTimeoutError` when it did not answer in time.
-- **`FORGET_LEDGER_TIMEOUT`** (`ForgetLedgerTimeoutError`, with `operation` and `timeoutMs`). A call
-  to the forget ledger did not settle within `runtime.personalData.forgetLedger.timeout`: the
-  `cause` of `FORGET_LEDGER_UNAVAILABLE` and `FORGET_LEDGER_UNRECONCILED`. The call may still land
-  after it.
-- **`FORGET_LEDGER_UNRECONCILED`** (`ForgetLedgerUnreconciledError`; a start's answer). Thrown
-  by `createApp`, and so by `boot` and the CLI, when the
-  [forget ledger](/personal-data/forget-ledger/) could not be read through: the app does
-  not start, since a person a restored backup brought back could be read. `cause` is the ledger's
-  error. Starting again tries again. A ledger, in force or among `formerForgetLedgers`, the
-  configuration cannot open or reach as it stands fails the start with `INVALID_CONFIGURATION`
-  instead, which no retry changes.
-- **`RESTORE_UNRECONCILED`** (`RestoreUnreconciledError`; a read's answer). Thrown, in an app with a
-  forget ledger, by a query, an export or a read of the dead letters or the subscribers' failures
-  that found the database
-  [restored from an earlier copy](/guides/backups/#reads-after-a-restore), or that ran before the
-  forget ledger was reconciled with one: nothing it read is handed out. `cause` is the ledger's
-  error when it could not be read. Transient: the same read succeeds once the ledger is reconciled
-  and the read models projected what it committed again.
-- **`READ_MODEL_RESTORING`** (`ReadModelRestoringError`, with `readModel`; a read's answer). Thrown
-  by a query or export of a read model whose
-  [database of its own](/guides/backups/#read-models-in-another-database) was restored from
-  another moment than the stream: it stands behind where it was, or is projected again from the
-  start. Or of one rebuilt for a [redaction](/personal-data/correcting/)
-  whose scrub settled while its code was not serving it, or for what the backfill sealed for good
-  of persons forgotten before a [field was marked](/personal-data/marking-later/),
-  which one slice of the rebuild did not finish, or whose table went back to a copy filled before
-  such a seal, found once the read was done. Or, in an app with a forget ledger, of one whose
-  database of its own the instance found behind or emptied while it was read, or that any instance
-  projected on from behind meanwhile, or whose table another took the place of meanwhile, a
-  rebuild's or one emptied to be projected again, since the read may have read one gone. Nothing
-  read from it is handed out. Transient: the same read succeeds once it caught up or was rebuilt.
-- **`STORAGE_SCHEMA_TOO_NEW`** (`StorageSchemaTooNewError`; a start's answer). Thrown by
-  `createApp`, and so by `boot` and the CLI, and by `migrateTables` and `bounda migrate`, when a newer version of Bounda has
-  [migrated the database's Bounda tables](/guides/releasing/#schema) past what this version
-  knows: `scope` (`storage`, `checkpoints` or `forget-ledger`), its `version`, and `supported`,
-  the newest this version knows. The app does not start and nothing is written: Bounda never takes
-  a schema back. Run that version or a later one, or restore a backup taken before it migrated.
-- **`SCHEMA_AHEAD`** (`SchemaAheadError`, `CategoryAheadError`, `CommandAheadError`,
-  `ForgetLedgerEntryAheadError`; waited out, never given up). A read met an event newer code wrote after the app started, in a schema version
-  past the one this code reads or of a type it has no module for
-  ([what the runtime checks](/guides/changing-events/#what-the-runtime-checks)), or a process's
-  lifecycle event whose state is in a version past the one its
-  [`state.upcast.ts`](/guides/stored-state/#a-processs-state) reaches: `SchemaAheadError`,
-  with `eventId`, `aggregateType`, `aggregateId`, `type`, `position`, `schemaVersion`, and `known`,
-  the version this code reads, `null` when it has no module for the type; `freezeTenant` rejects
-  with it too while the forget ledger holds a redaction that names an event's fields in such a
-  version ([across releases](/personal-data/correcting/#redactions-across-releases)), `redaction` its
-  id, `null` otherwise, which this code leaves for newer code to apply. Or a forget would take keys
-  newer code gave in a personal-data category this code does not declare
-  ([changing a category](/personal-data/changing-the-declaration/#changing-a-category)), or a lift would first commit
-  a change of restrictions the forget ledger holds that names such a category
-  ([restrictions and restores](/personal-data/restricting/#restrictions-and-restores)):
-  `CategoryAheadError`, with `category`. Or a scheduled command, or its dead letter, is one newer code scheduled, in a schema
-  version past the one this code reads, or under a name this code does not declare that the store
-  records for one of its commands, or recorded after the app started: `CommandAheadError`, with
-  `command`, `schemaVersion` and `known`, `null` when this code has no command of that name;
-  `deadLetters.retry` rejects with it and leaves the letter `failed`. Or a forget ledger's entry
-  holds a field this code does not know, as a kind of entry a later version adds, or a change of
-  restrictions of a type it does not know: `ForgetLedgerEntryAheadError`, with `eventId`, the
-  entry's, `null` for one given to `forgetAgain` without it, `field`, `restriction.type` for such a
-  change, and `type`, that change's type, `null` otherwise; the reconciliation leaves the entry for
-  newer code, applies the rest and counts it in `waiting`, and `freezeTenant` rejects with it while
-  it waits, as `applyAgain` and `forgetAgain` do before applying any entry, and a lift of the
-  person's restrictions, asked or announced, while the ledger holds such an entry of them. A
-  command, a forget of a person as a whole or a tenant's forget fails with it; a policy, process, scheduled command,
-  deadline or delayed policy tries again every `dispatcher.backoff.baseDelay`, spending none of its
-  attempts, and never becomes a dead letter for it; the retention and the forget ledger's
-  reconciliation hold and try again later, spending none either; a projection or other subscriber
-  stops before the event; a rebuild or an export stops whole. Deploy the newer code on every
-  instance: roll forward, never back.
-- **`CLAIM_LOST`** (`ClaimLostError`; handled by the runtime). A reaction's inbox claim expired and
-  another instance took it over. The attempt writes nothing; the other instance's run is the one
-  that counts.
-- **`SCHEDULED_CLAIM_LOST`** (`ScheduledClaimLostError`; handled by the runtime). The same for a
-  scheduled command, a delayed policy run or a deadline, or the command was cancelled.
-- **`IDEMPOTENCY_KEY_TAKEN`** (`IdempotencyKeyTakenError`; handled by the runtime). Of two
-  dispatches racing for one `idempotencyKey`, the one that lost: what it stored rolls back, and it
-  answers what the key holds.
-- **`DEAD_LETTER_SETTLED`** (`DeadLetterSettledError`; an operator's answer). A dead letter was
-  retried or discarded after another retry or discard had settled it.
-- **`DEAD_LETTER_NOT_RETRIABLE`** (`DeadLetterNotRetriableError`; an operator's answer). A dead
-  letter cannot be retried in the app as it is now: its handler is gone or no longer handles the
-  event, its process failed on another step first, or the person whose data its scheduled command
-  holds was forgotten since. The letter stays `failed`.
-- **`REBUILD_SUPERSEDED`** (`RebuildSupersededError`; an operator's answer). Another rebuild of the
-  same read model took over; this one stopped without writing. `readModel`.
-- **`SNAPSHOT_FAILED`** (`SnapshotError`; only in an app from `createTestApp`). A
-  [snapshot](/concepts/long-streams/#snapshots) did not stand for its stream: the state folded from
-  it differs from the one folded from the first event, or the state cannot be serialized. Thrown by
-  the command that loaded it or by `runUntilIdle()`. Any other app logs it, drops the snapshot and
-  folds the stream from the start.
+- **terminal**: it becomes a [dead letter](/guides/dead-letters/) at once, with
+  `errorType: "terminal"`, since it would fail the same way again;
+- **retried**: it runs again by the [retry settings](/reference/configuration/runtime/#retry). When
+  they run out, it becomes a dead letter with `errorType: "retriable_exhausted"`.
 
-The last three are answers to an operator, from `app.deadLetters`, `bounda dead-letters` and
-`bounda rebuild`, not failures of a handler.
+| Code | What happened | In a reaction |
+| --- | --- | --- |
+| [`CHAIN_DEPTH_EXCEEDED`](#chain_depth_exceeded) | A chain of reactions went too deep | terminal |
+| [`CLAIM_LOST`](#claim_lost) | Another instance took the run over | handled by the runtime |
+| [`CONCURRENCY_CONFLICT`](#concurrency_conflict) | Something changed under the write | retried |
+| [`CREATION_ORDER`](#creation_order) | An event does not fit whether the aggregate exists | terminal |
+| [`DEAD_LETTER_NOT_RETRIABLE`](#dead_letter_not_retriable) | The letter cannot be retried in the app as it is | an operator's answer |
+| [`DEAD_LETTER_SETTLED`](#dead_letter_settled) | The letter was already retried or discarded | an operator's answer |
+| [`DOMAIN_ERROR`](#domain_error) | The command was rejected | terminal |
+| [`FOREIGN_REJECTION`](#foreign_rejection) | A handler let through a rejection that is not its own | terminal |
+| [`FORGET_LEDGER_TIMEOUT`](#forget_ledger_timeout) | The forget ledger did not answer in time | the `cause` of others |
+| [`FORGET_LEDGER_UNAVAILABLE`](#forget_ledger_unavailable) | The forget ledger did not take or give what a call needs | retried |
+| [`FORGET_LEDGER_UNRECONCILED`](#forget_ledger_unreconciled) | The app does not start: the ledger could not be read | at the start |
+| [`HANDLER_TIMEOUT`](#handler_timeout) | A handler ran out of time | retried |
+| [`IDEMPOTENCY_KEY_CONFLICT`](#idempotency_key_conflict) | The key was used for something else | terminal |
+| [`IDEMPOTENCY_KEY_TAKEN`](#idempotency_key_taken) | Two dispatches raced for one key | handled by the runtime |
+| [`IDEMPOTENT_ANSWER_ERASED`](#idempotent_answer_erased) | The key's answer was erased with someone's data | terminal |
+| [`INVALID_CONFIGURATION`](#invalid_configuration) | The app and its configuration, or its data, do not fit | terminal |
+| [`NOT_FOUND`](#not_found) | No such command, query or row | terminal |
+| [`PROCESSING_RESTRICTED`](#processing_restricted) | The person's data may not be used | terminal, until the restriction is lifted |
+| [`REACTION_ABANDONED`](#reaction_abandoned) | The run was abandoned before this call | the run already failed |
+| [`REACTION_FINISHED`](#reaction_finished) | The run was over before this call | the run already ended |
+| [`READ_MODEL_RESTORING`](#read_model_restoring) | The read model is being brought up to date | a read's answer |
+| [`REBUILD_SUPERSEDED`](#rebuild_superseded) | Another rebuild took over | an operator's answer |
+| [`RESTORE_UNRECONCILED`](#restore_unreconciled) | The database was restored and is not settled yet | a read's answer |
+| [`SCHEDULED_CLAIM_LOST`](#scheduled_claim_lost) | Another instance took the scheduled run over | handled by the runtime |
+| [`SCHEMA_AHEAD`](#schema_ahead) | Newer code wrote what this code cannot read | waited out, never given up |
+| [`SNAPSHOT_FAILED`](#snapshot_failed) | A snapshot does not match its stream | only under `createTestApp` |
+| [`STORAGE_SCHEMA_TOO_NEW`](#storage_schema_too_new) | The app does not start: a newer Bounda migrated the tables | at the start |
+| [`TENANT_FORGOTTEN`](#tenant_forgotten) | The tenant was forgotten | the app runs none any more |
+| [`TENANT_FROZEN`](#tenant_frozen) | The tenant takes no writes | waits for the freeze to be lifted |
+| [`VALIDATION_FAILED`](#validation_failed) | What was given does not validate | terminal |
 
 ## Over HTTP
 
-The hosts map the codes a client can cause to a status:
+The status a [host](/guides/serving-requests/) answers each code with. Go by the `code`, never by the
+class: an error that comes back from a [Durable Object](/adapters/cloudflare/) is a plain `Error` with
+the same `code`.
 
-| Code | `createWorker` (Cloudflare) | `failure()` (React Router) |
+| Code | Status | What the caller can do |
 | --- | --- | --- |
-| `VALIDATION_FAILED` | 400, with `issues` | 400, with `issues` |
-| `DOMAIN_ERROR` | 409, with `rejected` | 409, with `rejected` |
-| `PROCESSING_RESTRICTED` | 409 | 409 |
-| `TENANT_FORGOTTEN` | 410 | 410 |
-| `TENANT_FROZEN` | 423 | 423 |
-| `READ_MODEL_RESTORING` | 503 | rethrown |
-| `RESTORE_UNRECONCILED` | 503 | rethrown |
-| `SCHEMA_AHEAD` | 503 | 503 |
-| `IDEMPOTENCY_KEY_CONFLICT` | 500, code `INTERNAL`, logged | 422 |
-| `IDEMPOTENT_ANSWER_ERASED` | 500, code `INTERNAL`, logged | 410 |
-| `CONCURRENCY_CONFLICT` | 409 | rethrown |
-| `CHAIN_DEPTH_EXCEEDED` | 409 | rethrown |
-| `FOREIGN_REJECTION` | 500, code `INTERNAL`, logged | rethrown |
-| `NOT_FOUND` | 404 | rethrown |
-| `PAYLOAD_TOO_LARGE` | 413, a body over `maxPayloadBytes` | — |
-| `HANDLER_TIMEOUT` | 504 | rethrown |
-| anything else | 500, code `INTERNAL`, logged | rethrown, for the route's `ErrorBoundary` |
+| `VALIDATION_FAILED` | 400, with its `issues` | Correct what it sent |
+| `NOT_FOUND` | 404 | Nothing: no such command, query or row |
+| `DOMAIN_ERROR` | 409, with its `rejected` | What the rejection says |
+| `CONCURRENCY_CONFLICT` | 409 | Send it again |
+| `PROCESSING_RESTRICTED` | 409 | Nothing, until the restriction is lifted |
+| `CHAIN_DEPTH_EXCEEDED` | 409 | Nothing: a chain of reactions in the app is too long |
+| `TENANT_FORGOTTEN` | 410 | Nothing, for good |
+| `IDEMPOTENT_ANSWER_ERASED` | 410 | Nothing: the command already ran |
+| `IDEMPOTENCY_KEY_CONFLICT` | 422 | Use a key of its own |
+| `TENANT_FROZEN` | 423 | Send it again once the freeze is lifted |
+| `SCHEMA_AHEAD` | 503 | Send it again: an instance with the newer code takes it |
+| `READ_MODEL_RESTORING`, `RESTORE_UNRECONCILED` | 503 | Send it again in a while |
+| `HANDLER_TIMEOUT` | 504 | Send it again |
+| Anything else, `FOREIGN_REJECTION` included | 500, its message to the log alone | Nothing |
 
-`createWorker` answers with `{ error: { code, message } }`, and 400 with `INVALID_JSON` for a
-body it cannot parse. `failure()` goes by the code too, so it answers the same whether the app runs
-in the process or in a Durable Object, whose refusals arrive as plain errors. See
-[errors from the domain](/guides/react-router/#errors-from-the-domain) and
-[the Cloudflare adapter](/adapters/cloudflare/).
+### In the hosts Bounda brings
+
+`createWorker`, on Cloudflare, and `failure()`, of `@bounda-dev/react-router`, answer with those
+statuses but for these:
+
+| Code | `createWorker` | `failure()` |
+| --- | --- | --- |
+| `IDEMPOTENCY_KEY_CONFLICT`, `IDEMPOTENT_ANSWER_ERASED` | 500, code `INTERNAL`, logged | 422 and 410, as above |
+| `NOT_FOUND`, `CONCURRENCY_CONFLICT`, `CHAIN_DEPTH_EXCEEDED`, `READ_MODEL_RESTORING`, `RESTORE_UNRECONCILED`, `HANDLER_TIMEOUT` | As above | Rethrown |
+| Anything else | 500, code `INTERNAL`, logged | Rethrown |
+| `INVALID_JSON`, a body it cannot parse | 400 | — |
+| `PAYLOAD_TOO_LARGE`, a body over `maxPayloadBytes` | 413 | — |
+
+- **`createWorker`** answers with `{ error: { code, message } }`, so a client tells two errors of one
+  status apart by `error.code`. For a `DOMAIN_ERROR`, `error.rejected` is the code the handler rejected
+  with. See [the Cloudflare adapter](/adapters/cloudflare/).
+- **`failure()`** leaves what it rethrows to the route's `ErrorBoundary`. See [errors from the
+  domain](/guides/react-router/#errors-from-the-domain).
+
+## Running a command
+
+### `DOMAIN_ERROR`
+
+`DomainError`. A command handler rejected with `reject(code)`. `app.commands` throws it; a reaction
+gets it as a value instead.
+
+Carries `rejected`, the code. See [rejections](/guides/commands/).
+
+### `FOREIGN_REJECTION`
+
+No exported class. A command handler let through a `DomainError` it did not make with its own `reject`,
+such as one rethrown from another app's command.
+
+The command fails rather than rejects, so `app.commands` and a reaction both get this error, never the
+other command's code. `cause` is that `DomainError`.
+
+### `VALIDATION_FAILED`
+
+`ValidationError`. One of these did not validate:
+
+- a payload;
+- a duration;
+- a process's state, one a handler returned or a step loaded to hand to one;
+- the `after` and `limit` of a [read of the global stream](/guides/reading-the-stream/);
+- the actor given to [`as`](/concepts/ids-causation-and-correlation/#who-acts);
+- what [`redact`](/personal-data/correcting/) was given: an event the store does not hold or that does
+  not name the person, or a field its type does not mark `personal`.
+
+Carries `issues`, each problem with its `path`.
+
+### `CREATION_ORDER`
+
+`CreationOrderError`. A command returned events that do not fit whether its aggregate exists. Nothing
+is stored.
+
+- The aggregate does not exist, and the first event is not one that exports `begin`.
+- It exists, and one of the events only exports `begin`.
+
+### `NOT_FOUND`
+
+`NotFoundError`. An unknown command or query, or a row or a registry entry asked for that does not
+exist.
+
+### `CONCURRENCY_CONFLICT`
+
+`ConcurrencyError`. Something changed between reading and writing:
+
+| Where | What changed |
+| --- | --- |
+| A command, after `runtime.commands.concurrencyRetries` runs | Another append moved the stream to another version |
+| The same, with both versions equal | A person was forgotten before the append committed, whose [personal data](/personal-data/) the command loaded or its events seal. It holds whether or not they have a new key by then |
+| A port call that tells a [recipient](/personal-data/recipients/) of data, before the port is reached | The person was forgotten, restricted, lifted or redacted since it was read. `streamId` is the person's, `bounda:<personId>` |
+| An [export](/personal-data/exporting/), once it has read everything | The same, while it read. Start it again and it reads them as they are then |
+
+Carries `streamId`, `expectedVersion` and `actualVersion`.
+
+### `IDEMPOTENCY_KEY_CONFLICT`
+
+`IdempotencyKeyConflictError`. The dispatch's `idempotencyKey` was already used, within
+`runtime.commands.idempotencyKeyLifetime`, for another command, or for the same one with another
+payload or `delay`. Nothing runs.
+
+Carries `idempotencyKey`. See [idempotent commands](/guides/idempotent-commands/).
+
+### `IDEMPOTENT_ANSWER_ERASED`
+
+`IdempotentAnswerErasedError`. The dispatch's `idempotencyKey` names a command that ran, but whose
+answer was erased with the personal data of someone it named, forgotten or redacted since. Nothing runs,
+whatever the payload, until the key expires.
+
+Carries `idempotencyKey`. See [remembered answers](/personal-data/forgetting/#remembered-answers).
+
+### `PROCESSING_RESTRICTED`
+
+`ProcessingRestrictedError`. Work would process data that a [restriction](/personal-data/restricting/)
+covers, on no basis that opens it. Nothing is stored and nothing is recorded.
+
+| Refused | When |
+| --- | --- |
+| Before the handler runs | A command that touches a person restricted as a whole: the one its payload names with `person`, or whose aggregate is the person |
+| | A command whose aggregate's events hold data a restriction covers |
+| | A policy, a process step or a scheduled command on such data |
+| As its events are appended | A person restricted while the command ran |
+| | Events that seal a field of a restricted category |
+| Instead of the answer | A dispatch whose `idempotencyKey` would replay an answer that names such a person |
+
+**To let the work through**, name its basis: `processRestricted` on a command, `restricted` in a policy
+or a process. Otherwise the runtime retries a reaction's letter with this code itself, once
+`unrestrict` lifts the restriction.
+
+Carries `personId`.
+
+### `TENANT_FORGOTTEN`
+
+`TenantForgottenError`. The app's tenant was [forgotten](/personal-data/forgetting-a-tenant/). Every
+command, query, export and other call rejects with it, here or on any instance once it has seen the
+forgetting. The app runs no reaction any more, but for the notices to the tenant's recipients.
+
+Carries `tenant` and `forgottenAt`.
+
+### `TENANT_FROZEN`
+
+`TenantFrozenError`. The app's tenant is [frozen](/personal-data/freezing-a-tenant/). Every write of
+it, on any instance, however long ago it last read the tenant, is refused and keeps nothing of it. Reads
+go on.
+
+The same write goes through once `unfreezeTenant` lifts the freeze. The background work waits meanwhile
+rather than failing, and delivers its own then.
+
+Carries `tenant` and `frozenAt`.
+
+## Running a reaction
+
+### `HANDLER_TIMEOUT`
+
+No exported class. A handler ran out of time: a command's (`runtime.commands.timeout`), a policy's
+(`runtime.policies.timeout`) or a process's (`runtime.processes.handlerTimeout`).
+
+### `REACTION_ABANDONED`
+
+No exported class. A command that a reaction dispatched after its run was abandoned, or that was still
+running then. `cause` is why the run was abandoned.
+
+### `REACTION_FINISHED`
+
+No exported class. A command that a reaction dispatched, or a `forget` it called, after its run had
+finished, from a timer or a promise it left behind. Dispatch and forget while the handler runs.
+
+### `CHAIN_DEPTH_EXCEEDED`
+
+`ChainDepthExceededError`. A chain of reactions went deeper than `runtime.policies.maxChainDepth`, by
+a command or by a `forget` that a policy or a process called.
+
+Carries `depth` and `maxDepth`.
+
+## Starting the app
+
+### `INVALID_CONFIGURATION`
+
+`ConfigurationError`. The app and its configuration, its modules or its stored data do not fit. The
+message says what to change, and no retry fixes it.
+
+| Where | What it refuses |
+| --- | --- |
+| The configuration | An unknown key, a value it cannot read, a port with no implementation chosen: [configuration](/reference/configuration/) |
+| The modules and the registry | A module missing an export, a registry [from an older version](/reference/conventions/checks/#a-registry-from-an-older-version), and the rest of what [the start refuses](/reference/conventions/checks/#at-the-start) |
+| The store | Tables that a version before 0.2.0 created |
+| | Events this code does not account for, such as a type no module names or a retired type it cannot seal: [what a start refuses](/guides/renaming-events/#what-a-start-refuses) |
+| | A category of personal data it recorded that the app neither declares nor [retires](/personal-data/changing-the-declaration/#retiring-a-category) |
+| The forget ledger | [Below](#a-missing-or-old-forget-ledger) |
+| While it runs | A read model whose fields changed so that it needs a rebuild, a query that sorts or filters by a field sealed at rest, a delayed run of a policy that is gone |
+| A test | A handler that reads a port the test left out |
+
+#### A missing or old forget ledger
+
+An app that declares personal data needs a
+[`runtime.personalData.forgetLedger`](/reference/configuration/personal-data/), over any storage but
+`memory()`. `formerForgetLedgers` alone does not do. An app declares personal data when it has any of:
+
+- a field marked `personal()` or `person()`;
+- a read model that projects `PersonalDataForgotten`;
+- a category in `bounda.personal-data.ts`;
+- stored events of a type an earlier deploy marked so.
+
+The start also refuses what Bounda no longer takes:
+
+- a configuration that sets `forgetLedger.strict`: the ledger is always strict;
+- a ledger, in force or among `formerForgetLedgers`, that declares `visibilityDelayMs`: every ledger
+  shows each write it took to the next read;
+- a ledger, of either, without `readLanded`, which every ledger now gives, so none is read by time.
+
+### `STORAGE_SCHEMA_TOO_NEW`
+
+`StorageSchemaTooNewError`. A newer version of Bounda has [migrated the database's Bounda
+tables](/guides/releasing/#schema) past what this version knows. Thrown by `createApp`, and so by
+`boot` and the CLI, and by `migrateTables` and `bounda migrate`. Nothing is written: Bounda never takes
+a schema back.
+
+Run that version or a later one, or restore a backup taken before it migrated.
+
+Carries `scope` (`storage`, `checkpoints` or `forget-ledger`), its `version`, and `supported`, the
+newest this version knows.
+
+### `FORGET_LEDGER_UNRECONCILED`
+
+`ForgetLedgerUnreconciledError`. The [forget ledger](/personal-data/forget-ledger/) could not be read
+through. Thrown by `createApp`, and so by `boot` and the CLI: the app does not start, since a person a
+restored backup brought back could be read. Starting again tries again.
+
+`cause` is the ledger's error.
+
+A ledger, in force or among `formerForgetLedgers`, that the configuration cannot open or reach as it
+stands fails the start with `INVALID_CONFIGURATION` instead, which no retry changes.
+
+## Forgetting and correcting
+
+### `FORGET_LEDGER_UNAVAILABLE`
+
+`ForgetLedgerUnavailableError`. The [forget
+ledger](/personal-data/forget-ledger/#what-the-runtime-does-with-it) did not take or give what the call
+needs first. **What the call asked for was not done, and trying again is safe**, but for one case of
+`redact`, [below](#a-redaction-refused).
+
+| Thrown by | Because the ledger |
+| --- | --- |
+| `forget`, a policy's or process's `forget`, `bounda forget`, `restrict`, `redact`, and a port call that discloses data to a [recipient](/personal-data/recipients/) | Did not take the intention |
+| `unrestrict` | Could not be read, it or a [former store](/personal-data/ledger-upkeep/#moving-the-ledger), for what a lift [commits first](/personal-data/restricting/#restrictions-and-restores) |
+| `forget` and `forgetTenant` | Could not be read for the [declaration accepted](/personal-data/changing-the-declaration/) since a restore |
+| `applyAgain` and `forgetAgain` (`bounda forget-ledger apply`, `bounda forget --from`) | Could not be reconciled first, or did not take the record of an entry applied by hand. What was applied before is held, so apply the same list again |
+| `acceptPersonalDataChanges` (`bounda personal-data changes --apply`) | Did not take what it [accepts](/personal-data/changing-the-declaration/). A write that reached the ledger after the wait ended is accepted by the next start of the same code |
+
+The worker's lift of an announcement come due meets it as `unrestrict` does. It waits until every
+store answers, spending none of its attempts.
+
+Carries `refusal`, `null` in all of these. `cause` is the ledger's error, a `ForgetLedgerTimeoutError`
+when it did not answer in time.
+
+#### A redaction refused
+
+`redact` throws it with `refusal` set, to why the redaction was refused, when its transaction refused
+it after the ledger took its intention, and the ledger, offered the withdrawal a few times, did not take
+it:
+
+- nothing was redacted, and the redaction stays refused while the database stands;
+- a reconciliation after a restore, from a backup taken before the refusal, may apply it;
+- calling `redact` again does not withdraw it.
+
+A Durable Object's refusal carries `refusal` back to its caller, whatever host that is.
+
+### `FORGET_LEDGER_TIMEOUT`
+
+`ForgetLedgerTimeoutError`. A call to the forget ledger did not settle within
+`runtime.personalData.forgetLedger.timeout`. It is the `cause` of `FORGET_LEDGER_UNAVAILABLE` and
+`FORGET_LEDGER_UNRECONCILED`. The call may still land after it.
+
+Carries `operation` and `timeoutMs`.
+
+## Reading
+
+Both are transient: nothing read is handed out, and the same read succeeds later.
+
+### `RESTORE_UNRECONCILED`
+
+`RestoreUnreconciledError`. In an app with a forget ledger, a query, an export, or a read of the dead
+letters or of the subscribers' failures found the database [restored from an earlier
+copy](/guides/backups/#reads-after-a-restore), or ran before the ledger was reconciled with one.
+
+The read succeeds once the ledger is reconciled and the read models projected what it committed again.
+`cause` is the ledger's error, when it could not be read.
+
+### `READ_MODEL_RESTORING`
+
+`ReadModelRestoringError`. A query or an export of a read model that is not up to date yet. It
+succeeds once the read model caught up or was rebuilt.
+
+| The read model | Why it waits |
+| --- | --- |
+| Has a [database of its own](/guides/backups/#read-models-in-another-database), restored from another moment than the stream | It stands behind where it was, or is projected again from the start |
+| Is rebuilt for a [redaction](/personal-data/correcting/) | The redaction's scrub settled while this code was not serving it |
+| Is rebuilt for a [field marked later](/personal-data/marking-later/) | The backfill sealed for good what it held of persons forgotten before, and one slice of the rebuild did not finish it, or its table went back to a copy filled before that, found once the read was done |
+| Changed while it was read, in an app with a forget ledger | The instance found its own database behind or emptied; or any instance projected it on from behind; or another table took the place of its own, a rebuild's or one emptied to be projected again. The read may have read one gone |
+
+Carries `readModel`.
+
+## Releasing
+
+### `SCHEMA_AHEAD`
+
+Newer code wrote something this code cannot read. **Deploy the newer code on every instance: roll
+forward, never back.** Four classes say what it was:
+
+| Class | What this code met | Carries |
+| --- | --- | --- |
+| `SchemaAheadError` | An event in a later schema version than it reads, or of a type it has no module for, written after the app started ([what the runtime checks](/guides/changing-events/#what-the-runtime-checks)). Or a process's state past the version its [`state.upcast.ts`](/guides/stored-state/#a-processs-state) reaches | `eventId`, `aggregateType`, `aggregateId`, `type`, `position`, `schemaVersion`; `known`, the version it reads, `null` with no module for the type; `redaction`, `null` except when [a tenant is frozen](#when-a-tenant-is-frozen) |
+| `CategoryAheadError` | A category of personal data it does not declare: a forget would take keys newer code gave in it ([changing a category](/personal-data/changing-the-declaration/#changing-a-category)), or a lift would first commit a change of restrictions that names it ([restrictions and restores](/personal-data/restricting/#restrictions-and-restores)) | `category` |
+| `CommandAheadError` | A scheduled command, or its dead letter, in a later schema version, or under a name it does not declare that the store records for one of its commands, or recorded after the app started | `command`, `schemaVersion`; `known`, `null` with no command of that name |
+| `ForgetLedgerEntryAheadError` | An entry of the forget ledger with a field it does not know, such as a kind of entry a later version adds, or a change of restrictions of a type it does not know | `eventId`, `null` for one given to `forgetAgain` without it; `field`, `restriction.type` for such a change; `type`, that change's, `null` otherwise |
+
+**What each piece of work does when it meets one**:
+
+| Work | What it does |
+| --- | --- |
+| A command, a forget of a person as a whole, a tenant's forget | Fails with it |
+| A policy, a process, a scheduled command, a deadline, a delayed policy | Tries again every `dispatcher.backoff.baseDelay`, spending none of its attempts. It never becomes a dead letter for it |
+| The retention, the ledger's reconciliation | Hold and try again later, spending none either |
+| A projection or another subscriber | Stops before the event |
+| A rebuild | Stops. The next call resumes it, once the newer code runs |
+| An export | Stops whole |
+| `deadLetters.retry` | Rejects and leaves the letter `failed`: with a `CommandAheadError` for a scheduled command, with a `SchemaAheadError` when a step its process drains meets the event, keeping the steps drained before it |
+
+**For an entry of the ledger** the reconciliation leaves it for newer code, applies the rest and counts
+it in `waiting`. Until then these reject: `freezeTenant`; `applyAgain` and `forgetAgain`, before
+applying any entry; and a lift of the person's restrictions, asked or announced, while the ledger holds
+such an entry of them.
+
+#### When a tenant is frozen
+
+`freezeTenant` also rejects with a `SchemaAheadError` while the forget ledger holds a redaction that
+names an event's fields in a later schema version ([across
+releases](/personal-data/correcting/#redactions-across-releases)). `redaction` is then its id. This
+code leaves the redaction for the newer code to apply.
+
+## Operating
+
+Answers to an operator, from `app.deadLetters`, `bounda dead-letters` and `bounda rebuild`, not failures
+of a handler.
+
+### `DEAD_LETTER_SETTLED`
+
+`DeadLetterSettledError`. The dead letter was retried or discarded after another retry or discard had
+settled it.
+
+### `DEAD_LETTER_NOT_RETRIABLE`
+
+`DeadLetterNotRetriableError`. The dead letter cannot be retried in the app as it is now. It stays
+`failed`. One of:
+
+- its handler is gone, or no longer handles the event;
+- its process failed on another step first;
+- the person whose data its scheduled command holds was forgotten since.
+
+### `REBUILD_SUPERSEDED`
+
+`RebuildSupersededError`. Another rebuild of the same read model took over. This one stopped without
+writing.
+
+Carries `readModel`.
+
+## Handled by the runtime
+
+You meet these in a log, if at all.
+
+### `CLAIM_LOST`
+
+`ClaimLostError`. A reaction's inbox claim expired and another instance took it over. The attempt
+writes nothing: the other instance's run is the one that counts.
+
+### `SCHEDULED_CLAIM_LOST`
+
+`ScheduledClaimLostError`. The same for a scheduled command, a delayed policy run or a deadline. Or the
+command was cancelled.
+
+### `IDEMPOTENCY_KEY_TAKEN`
+
+`IdempotencyKeyTakenError`. Of two dispatches racing for one `idempotencyKey`, the one that lost. What
+it stored rolls back, and it answers what the key holds.
+
+### `SNAPSHOT_FAILED`
+
+`SnapshotError`, thrown only in an app from `createTestApp`, by the command that loaded the
+[snapshot](/concepts/long-streams/#snapshots) or by `runUntilIdle()`. The snapshot does not stand for
+its stream: the state folded from it differs from the one folded from the first event, or the state
+cannot be serialized.
+
+Any other app logs it, drops the snapshot and folds the stream from the start.

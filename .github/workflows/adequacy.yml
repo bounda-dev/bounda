@@ -8,7 +8,7 @@ name: Adequacy decisions
 # force an act that reads as an adequacy decision and is neither in DECISIONS nor in OTHER_ACTS
 # (.github/scripts/adequacy). A decision whose validity ends within ENDING_WITHIN_DAYS warns. On a
 # drift, update ADEQUATE_COUNTRIES, PARTIAL_ADEQUACY and their JSDoc, the list in
-# docs/src/content/docs/reference/configuration.md, and ORGANISATIONS, SCOPES, ALIASES, DECISIONS
+# docs/src/content/docs/personal-data/transfers.md, and ORGANISATIONS, SCOPES, ALIASES, DECISIONS
 # or OTHER_ACTS in .github/scripts/adequacy/expected.ts, with a changeset for core. A source it
 # cannot read fails too, with its own message: fix the reader in .github/scripts/adequacy/page.ts
 # or eurlex.ts.

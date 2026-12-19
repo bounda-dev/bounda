@@ -212,7 +212,7 @@ Run `bounda generate` after the change, as for any module. From then on:
 - **Nothing reacts to it.** `bounda generate` refuses a process handler named after it or one of
   its former names, a policy or a projection so named that exports no `on`, and an `on` that names
   it, and boot refuses the same, and a process `config` or `correlate` that names it
-  (see [conventions](/reference/conventions/#what-the-generator-refuses)). A
+  (see [conventions](/reference/conventions/reactions/#what-is-refused)). A
   [rebuild](/guides/rebuilding/) replays the stream without it. A run of a
   delayed policy whose policy no longer handles its event's type, retired or not, is dropped and
   settled, and the worker logs `delayed policy run dropped: the policy no longer handles its event`.

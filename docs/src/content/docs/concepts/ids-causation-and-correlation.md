@@ -83,7 +83,7 @@ that actor may see, and the [access log](/personal-data/access-log/) names it. W
 So the event store is an audit trail of who changed what, with no table beside it to keep in step:
 a read model can project it, a policy can react to it, and a query on the stream finds every
 change one user made. The [host](/guides/serving-requests/) binds it from the request, and the CLI from
-[`--actor`](/reference/cli/#who-runs-a-command).
+[`--actor`](/reference/cli/shared/#who-runs-a-command).
 
 **The actor is an id, never a name or an email.** It is stored in the clear in events that are
 never deleted, and [forgetting a person](/personal-data/) cannot reach it, as it cannot

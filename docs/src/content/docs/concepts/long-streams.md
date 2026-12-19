@@ -226,7 +226,7 @@ transaction is never written after it, even once the person has a new key.
 
 ## Where to read more
 
-- [`snapshot`](/reference/configuration/#per-aggregate) in the configuration reference, and
+- [`snapshot`](/reference/configuration/runtime/#per-aggregate) in the configuration reference, and
   [Changing an event's shape](/guides/changing-events/) for the upcasters every fold runs.
 - [State](/guides/events/#state) and [policies](/guides/policies/),
   for the modules used above.

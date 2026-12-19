@@ -98,7 +98,7 @@ The value has to be one of the names, so a choice made from the environment says
 as above; a plain `process.env.INVENTORY ?? "http"` is a `string` and does not compile.
 
 A port cannot be named after an event of the aggregate, nor after an argument a handler already
-receives ([reserved names](/reference/conventions/#what-the-generator-refuses)); the generator says
+receives ([reserved names](/reference/conventions/aggregate/#port)); the generator says
 which. Domain logic the handlers share but
 that has no implementations to choose from is not a port: it is a module of the aggregate like any
 other, which the handlers import. A provider two aggregates use is two ports, one in each, with the

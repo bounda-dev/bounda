@@ -66,7 +66,7 @@ A projection `projections/<aggregate>/<event>.ts` reacts to that aggregate's eve
 `export const on = ["OrderPaid", "OrderCancelled"]`, which `bounda generate` reads, so `event` is
 typed as each of them, told apart by its `type`. The declaration stands alone: one declarator in
 its `const` statement, its value the literal itself (see
-[Conventions](/reference/conventions/)). The generator refuses an `on` it cannot read or that
+[Conventions](/reference/conventions/#values-written-as-literals)). The generator refuses an `on` it cannot read or that
 names an event the aggregate does not have, has retired, renamed or merged into another; the start
 refuses a projection whose `on` is no longer what the generator read. A
 projection named after a name in its event's
@@ -274,7 +274,7 @@ the read models themselves.
 The root of a read model is read like an aggregate's, without events: `view.ts`, the ports, and
 any other module or directory the projections and queries share, which the generator leaves
 alone. A projection or a query put in the wrong place gets a
-[warning](/reference/conventions/#what-the-generator-warns-about).
+[warning](/reference/conventions/checks/#what-the-generator-warns-about).
 
 ## Ports
 
@@ -299,7 +299,7 @@ export const handler = async ({ repositoryData, rates }: Query.HandlerArgs) =>
 A query only reads, so it needs no `idempotencyKey`, and a port that fails fails the query. The
 config chooses its implementation in the same `ports` section, `ports: { orderSummary: { rates:
 "ecb" } }`, and a read model's port cannot take one of the
-[reserved names](/reference/conventions/#what-the-generator-refuses).
+[reserved names](/reference/conventions/read-model/#ports).
 
 `repository` reads the storage and gets no ports, and neither do the projections: a projection
 commits exactly once per batch with its checkpoint, replays its whole history on a rebuild and

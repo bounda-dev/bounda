@@ -93,7 +93,7 @@ Object has no loop running between requests:
 `createBoundaObject` accepts `passesPerAlarm` (50 by default): how many rounds of work one alarm
 does before it yields and wakes itself again. Its `registry` is `.bounda/registry.ts`: an object
 on one an older `bounda generate` wrote fails to start, with a `ConfigurationError` that says to
-run `bounda generate` ([what boot refuses](/reference/conventions/#what-boot-refuses)).
+run `bounda generate` ([what boot refuses](/reference/conventions/checks/#a-registry-from-an-older-version)).
 
 The object and the Worker log one JSON line per entry, which Workers Logs parses into fields;
 `workersLogger` is that logger, and a `logger` option takes another. A failure is logged by its
@@ -409,7 +409,7 @@ configuration names none, refuses to start with a `ConfigurationError`.
 - A read model that `readModels` puts on `cloudflare()` lives in the tenant's object, so its
   `cloudflare()` names the same jurisdiction as `storage`, or none when `storage` names none. The
   app refuses to start on one that names another, and so does `bounda personal-data inventory`.
-- The jurisdiction is the app's [location](/reference/configuration/#data-location), compared with
+- The jurisdiction is the app's [location](/personal-data/transfers/), compared with
   every other by the legal regime it is under: `"eu"` the European Economic Area, `"us"`,
   `"fedramp"` and `"fedramp-high"` the United States. A read model on another adapter, such as a
   PostgreSQL server or a Turso database, declares the same with `location: "eu"`, or another under
@@ -433,7 +433,7 @@ configuration names none, refuses to start with a `ConfigurationError`.
   outside it, so `kvTenantKeys` declares no location and is refused. A store
   of your own declares its place through `defineTenantKeyStore(create, { location: "eu" })` or
   `defineForgetLedger(create, { location })`, which you then answer for.
-- [`bounda personal-data inventory`](/reference/cli/#bounda-personal-data-inventory) says where
+- [`bounda personal-data inventory`](/reference/cli/declaration/#bounda-personal-data-inventory) says where
   each holder and store is kept: `cloudflare, in eu`. Without a jurisdiction it lists the storage,
   and every store that declares no location, as findings.
 
@@ -441,12 +441,12 @@ configuration names none, refuses to start with a `ConfigurationError`.
 
 `durableObjectTenantKeys` and `durableObjectForgetLedger` take a **`jurisdiction`** of their own,
 with the **`safeguard`** it takes, as for any [store in another
-jurisdiction](/reference/configuration/#stores-in-another-jurisdiction): none in `"eu"`, and in
+jurisdiction](/personal-data/transfers/#in-another-jurisdiction): none in `"eu"`, and in
 `"us"`, `"fedramp"` and `"fedramp-high"`, `"data-privacy-framework"` or one of articles 46 and 47.
 Here the objects are in the EU and the tenants' keys in the US, under the EU-US Data Privacy
 Framework's adequacy decision, which covers organisations on its list alone: the safeguard that
 names it says you verified Cloudflare is one (see [partial adequacy
-decisions](/reference/configuration/#partial-adequacy-decisions)):
+decisions](/personal-data/transfers/#partial-adequacy-decisions)):
 
 ```ts
 const storage = cloudflare({ jurisdiction: "eu" });

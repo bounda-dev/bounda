@@ -209,7 +209,7 @@ categories concerned and their basis, its country and, in `laws.gdpr`, its `kind
 `transfer` sending it data is, `null` inside the European Economic Area: its safeguard, or
 `adequacy` for a country an adequacy decision covers whole, the article it rests on, the legal
 regime the data goes to and, when the safeguard names a [partial adequacy
-decision](/reference/configuration/#partial-adequacy-decisions), that decision as
+decision](/personal-data/transfers/#partial-adequacy-decisions), that decision as
 `partialAdequacy`, as article 15(1)(c) asks.
 
 `stores` are the stores the app keeps out of the jurisdiction `storage` declares and of the
@@ -218,9 +218,9 @@ European Economic Area, as article 15(2) asks: a read model that holds personal 
 `location` and, in `laws.gdpr`, the `transfer` keeping it there is: the `safeguard` that allows it,
 or `adequacy` for a country an adequacy decision covers whole, the `article` it rests on, the
 `regime`, the legal regime the store is under as
-[`regimeOf`](/reference/configuration/#data-location) names its location: a store in `"fedramp"` is
+[`regimeOf`](/personal-data/transfers/) names its location: a store in `"fedramp"` is
 under `"US"`, and `partialAdequacy`, the partial adequacy decision it rests on or `null`. It is
-empty while every store is kept where `storage` is. See [stores in another jurisdiction](/personal-data/keys/#stores-in-another-jurisdiction).
+empty while every store is kept where `storage` is. See [stores in another jurisdiction](/personal-data/transfers/#in-another-jurisdiction).
 
 `redactions` are the [redactions](/personal-data/correcting/) of their data, in the order they
 were made, each with the id of its `PersonalDataRedacted`, when, and the events and fields it
@@ -321,7 +321,7 @@ const review = await app.as("dpo").exportPersonalData("c-42", { includeWithheld:
 
 `streamPersonalData` takes the same option, as do
 [`personalDataExportResponse`](/guides/react-router/#exporting-a-persons-data) and
-[`bounda personal-data export --include-withheld`](/reference/cli/#bounda-personal-data-export-and-bounda-forget-person).
+[`bounda personal-data export --include-withheld`](/reference/cli/person/#bounda-personal-data-export).
 The [access log](/personal-data/access-log/) records `includeWithheld`, and names, after the person,
 everyone else whose data the values it opened may quote; a value opened of someone whose processing
 is [restricted](/personal-data/restricting/) is named in its record's `restricted` too. Never hand such an export to the person as
@@ -401,7 +401,7 @@ await` left hanging or an iterator dropped, or whose process dies on the way, st
 Every host streams it: your own server with the body above; the Durable Object through `connect`, as a
 stream of the parts over RPC; React Router with
 [`personalDataExportResponse`](/guides/react-router/#exporting-a-persons-data); and the command line with
-[`bounda personal-data export`](/reference/cli/#bounda-personal-data-export-and-bounda-forget-person).
+[`bounda personal-data export`](/reference/cli/person/#bounda-personal-data-export).
 
 Each store keeps the person an event names in a `person` column, indexed with the position, and
 the adapters read by it with `readByPerson`; a scheduled command is found by the `persons` it

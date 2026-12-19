@@ -98,8 +98,8 @@ naming the table by hand keeps writing to the live table, not to the fresh one â
 through `table`. And a read model with millions of events takes as long as projecting them takes;
 watch the `read model rebuild progressed` log line.
 
-Programmatically, `app.rebuildReadModel(name)` on an app, or `rebuildReadModel({ registry,
-config, name })` from `@bounda-dev/core` on a project loaded with `loadProject()` from
+Programmatically, `app.rebuildReadModel(name)` on an app, or `rebuildReadModel({ registry, config,
+env: process.env, name })` from `@bounda-dev/core` on a project loaded with `loadProject()` from
 `@bounda-dev/core/node`; `app.as(actor).rebuildReadModel(name)` or an `actor` argument names who
 runs it in its log lines. `app.rebuildReadModel` and `rebuildReadModel` take `maxEvents` to run one
 slice and pause: the result says
@@ -142,7 +142,7 @@ why. The last failure of each subscriber, by any instance, is also kept in the d
 text encrypted under the person the event names: `bounda status` shows it without the text, and
 `app.subscriberFailures.get("projection:orderSummary")` opens it, a read the
 [access log](/personal-data/access-log/) records, until
-[`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures) after the
+[`runtime.subscriberFailures.retention`](/reference/configuration/runtime/#subscriberfailuresretention) after the
 subscriber got past it. The event itself, payload included,
 is one read of the global stream away:
 `app.events.read({ after: 41, limit: 1 })` ([Reading the global stream](/guides/reading-the-stream/)).

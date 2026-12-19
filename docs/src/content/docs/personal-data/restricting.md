@@ -48,7 +48,7 @@ Restricted data is kept and nothing else, as article 18(2) asks. From the moment
 commits:
 
 - **Commands.** A command that touches a person restricted as a whole is refused with
-  [`ProcessingRestrictedError`](/reference/errors/) (`PROCESSING_RESTRICTED`, with the id in
+  [`ProcessingRestrictedError`](/reference/errors/#processing_restricted) (`PROCESSING_RESTRICTED`, with the id in
   `personId`) before it runs, and before it is scheduled when it has a `delay`: one whose payload
   names them with `person`, or whose aggregate is the person. So is one whose aggregate's events
   hold data the restriction covers, a field of a restricted category or anything of a person
@@ -101,7 +101,7 @@ commits:
   restricted person sealed, its error text and fields reading as `null`, and say `restricted: true`;
   so do `subscriberFailures.list` and `get`. A subscriber's last failure whose text is sealed under
   a restricted person is kept past
-  [`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures) until
+  [`runtime.subscriberFailures.retention`](/reference/configuration/runtime/#subscriberfailuresretention) until
   the restriction is lifted, since keeping the data is what the person asked for, and so is a
   resolved letter that names them past
   [`runtime.deadLetters.retention`](/guides/dead-letters/#keeping-resolved-letters); `bounda status`
@@ -182,7 +182,7 @@ each restriction it lifted and every restriction the person still has, and sched
 run, the processes resume and the scheduled commands are dispatched, without an operator. A letter
 that fails again for good stays `failed`, as that failure's letter, for the operator; one that
 fails in a way worth retrying, a timeout or a store that does not answer, stays as it was and the
-run is retried with the [retry settings](/reference/configuration/#retry) of policies; one refused
+run is retried with the [retry settings](/reference/configuration/runtime/#retry) of policies; one refused
 because the person is still restricted waits for the next lift. Nothing to lift appends nothing
 and resolves without events.
 
@@ -289,4 +289,4 @@ bounda restrict c-42 --ground accuracy-contested --category contact
 bounda unrestrict c-42 --notice 7d --ground accuracy-contested
 ```
 
-See [the CLI reference](/reference/cli/#bounda-restrict-and-bounda-unrestrict).
+See [the CLI reference](/reference/cli/person/#bounda-restrict).

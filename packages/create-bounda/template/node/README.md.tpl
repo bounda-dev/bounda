@@ -37,4 +37,4 @@ brings back. Back each up apart, as [backups and restores](https://docs.bounda.d
 says.
 
 `bounda.config.ts` keeps the data in `"eu"`: change `location` to the jurisdiction your databases
-run in before you deploy. See [data location](https://docs.bounda.dev/reference/configuration/#data-location).
+run in before you deploy. See [data location](https://docs.bounda.dev/personal-data/transfers/).

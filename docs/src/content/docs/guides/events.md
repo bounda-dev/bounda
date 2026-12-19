@@ -98,4 +98,4 @@ generator leaves alone. `state.ts` and `<event>.upcast.ts` are the only other na
 
 A mistake that leaves the layout valid, such as an event that lost its `evolve` export or a
 directory named `policy` instead of `policies`, gets a warning instead of a failure; the full list
-is in [Conventions](/reference/conventions/#what-the-generator-warns-about).
+is in [Conventions](/reference/conventions/checks/#what-the-generator-warns-about).

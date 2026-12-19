@@ -155,7 +155,7 @@ A database written before the catalogue has it filled from its events when it mi
   measured against the event it became: its schema versions against that event's upcasters.
 - **While it runs.** An event newer code wrote after the start, in a schema version past this
   code's or of a type it has no module for, is never read in a shape it does not know: every read
-  that meets it rejects with a [`SchemaAheadError`](/reference/errors/#codes), `SCHEMA_AHEAD`.
+  that meets it rejects with a [`SchemaAheadError`](/reference/errors/#schema_ahead), `SCHEMA_AHEAD`.
   - A command fails, and the hosts answer 503: the same request passes on an instance that runs
     the newer code.
   - A policy, a process, a notice to a recipient, a scheduled command, a deadline and a delayed
@@ -209,7 +209,7 @@ An upcaster must read null in every field marked personal, as forgetting a perso
 
 Read `null` there, as `email?.toLowerCase() ?? null` does. A field counts as personal where the
 event marks it today or code that ran on the store marked it, so one personal in one version and
-not in another is tried in both. [What boot refuses](/reference/conventions/#what-boot-refuses)
+not in another is tried in both. [What boot refuses](/reference/conventions/checks/#an-upcaster-that-cannot-read-null)
 says which upcasters the start cannot judge.
 
 ## When to write one, and when not to

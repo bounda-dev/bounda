@@ -57,7 +57,7 @@ else, in a port's own store, a log, a file, another service, is the app's to ans
   promptly: until then data is kept for the longer one. What the runtime keeps of
   its own work goes too: remembered answers after `runtime.commands.idempotencyKeyLifetime`, a
   subscriber's last failure once it is resolved, or its subscriber gone, for
-  [`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures), 30 days
+  [`runtime.subscriberFailures.retention`](/reference/configuration/runtime/#subscriberfailuresretention), 30 days
   by default, kept longer only while a person its text is sealed under is restricted, and resolved
   dead letters after [`runtime.deadLetters.retention`](/guides/dead-letters/#keeping-resolved-letters),
   30 days by default, kept longer only while a person whose data they hold is restricted; a
@@ -213,7 +213,7 @@ holding a page of records at most however much of it was redacted, and `personal
 writes the parts as the same document, as a stream of bytes. React Router answers it from a loader
 with [`personalDataExportResponse`](/guides/react-router/#exporting-a-persons-data), uncached, and the
 CLI with [`bounda personal-data
-export`](/reference/cli/#bounda-personal-data-export-and-bounda-forget-person), to a file readable
+export`](/reference/cli/person/#bounda-personal-data-export), to a file readable
 by its owner alone. Charging for further copies is the app's.
 
 **15(4), the rights of others.** The export hands each person what is theirs alone. A field marked
@@ -601,7 +601,7 @@ store the actor of every change.
 
 ## The record of processing activities (article 30)
 
-[`bounda personal-data inventory`](/reference/cli/#bounda-personal-data-inventory) prints the record
+[`bounda personal-data inventory`](/reference/cli/declaration/#bounda-personal-data-inventory) prints the record
 from the app's modules and configuration, opening no database: the categories with the kinds of data
 they hold, their basis, the special categories of data and the criminal data among those kinds, with their condition or authority, their
 purposes and those the GDPR has rules for, their sources and retention, and the exemptions of 17(3)
@@ -708,7 +708,7 @@ its scope: Canada's, Japan's, the Republic of Korea's and the United States' (`P
 A recipient there declares the safeguard that names the decision, `pipeda`, `appi`, `pipa` or
 `data-privacy-framework`, stating that it is in scope, or one of articles 46 to 49, and the types,
 the app and the record of processing refuse the transfer without it: see [whom each covers and
-leaves out](/reference/configuration/#partial-adequacy-decisions). The
+leaves out](/personal-data/transfers/#partial-adequacy-decisions). The
 export and `recipientsOf` tell the person where their data went, by the legal regime it went to,
 and on what it rests, with the article and any partial decision, 15(2), and the record of
 processing lists every transfer the same way, naming what the controller verifies of the recipient
@@ -756,8 +756,8 @@ transfer, the regime it goes to, its safeguard and its article, 30(1)(e), and li
 location as a finding; each person's export lists those stores in `stores`, each with its location
 and the transfer it is, 15(2), and so does the header of a tenant's export, 28(3)(g).
 `create-bounda` writes `"eu"` in every project. See [Data
-location](/reference/configuration/#data-location) and [partial adequacy
-decisions](/reference/configuration/#partial-adequacy-decisions).
+location](/personal-data/transfers/) and [partial adequacy
+decisions](/personal-data/transfers/#partial-adequacy-decisions).
 
 Bounda holds `ADEQUATE_COUNTRIES` and `PARTIAL_ADEQUACY` to the Commission's list of adequacy decisions every week, and
 each decision to EUR-Lex's record of it, read from the Publications Office's CELLAR: a decision
@@ -785,7 +785,7 @@ adequacy decision, which the safeguard that names it states and Bounda cannot ve
 record of processing names the condition beside each such transfer for the controller to review,
 and a Data Privacy Framework certification lapses unless it is renewed every year. And so is what
 [a decision for a whole country leaves
-out](/reference/configuration/#what-a-decision-for-a-whole-country-leaves-out), in the Faroe Islands,
+out](/personal-data/transfers/#what-a-decision-for-a-whole-country-leaves-out), in the Faroe Islands,
 Brazil and Israel. On Cloudflare, the
 jurisdiction holds the objects, not the Worker that serves each request near it.
 

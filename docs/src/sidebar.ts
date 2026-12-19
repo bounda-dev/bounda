@@ -119,6 +119,7 @@ export const SECTIONS: readonly DocsSection[] = [
         pages: [
           { slug: "personal-data/access-log" },
           { slug: "personal-data/recipients" },
+          { slug: "personal-data/transfers" },
           { slug: "personal-data/processing-record" },
           { slug: "reference/gdpr", label: "The GDPR, article by article" },
         ],
@@ -216,14 +217,44 @@ export const SECTIONS: readonly DocsSection[] = [
     summary: "Every command, key, file name and error.",
     groups: [
       {
-        label: "Look it up",
+        label: "Commands",
         pages: [
           { slug: "reference/cli" },
-          { slug: "reference/configuration" },
-          { slug: "reference/conventions", label: "Conventions" },
-          { slug: "reference/errors" },
-          { slug: "reference/limitations" },
+          { slug: "reference/cli/generate" },
+          { slug: "reference/cli/operations" },
+          { slug: "reference/cli/database" },
+          { slug: "reference/cli/person" },
+          { slug: "reference/cli/declaration" },
+          { slug: "reference/cli/tenant" },
+          { slug: "reference/cli/tenant-key" },
+          { slug: "reference/cli/forget-ledger" },
+          { slug: "reference/cli/shared" },
+          { slug: "reference/cli/in-code" },
         ],
+      },
+      {
+        label: "Configuration",
+        pages: [
+          { slug: "reference/configuration", label: "Every key" },
+          { slug: "reference/configuration/runtime" },
+          { slug: "reference/configuration/personal-data" },
+        ],
+      },
+      {
+        label: "Files",
+        pages: [
+          { slug: "reference/conventions", label: "Every file" },
+          { slug: "reference/conventions/aggregate" },
+          { slug: "reference/conventions/reactions" },
+          { slug: "reference/conventions/read-model" },
+          { slug: "reference/conventions/root" },
+          { slug: "reference/conventions/generated" },
+          { slug: "reference/conventions/checks" },
+        ],
+      },
+      {
+        label: "Errors and limits",
+        pages: [{ slug: "reference/errors" }, { slug: "reference/limitations" }],
       },
     ],
   },

@@ -63,7 +63,7 @@ when `forget` commits stores nothing it decided on their data, nor anything seal
 events name the key they seal each person's fields under, and the store appends them only while
 every one of those people still holds that key, checked in the append's own transaction. A
 `forget` that commits first makes the append fail with
-[`ConcurrencyError`](/reference/errors/), as on a stream that moved, even when another command
+[`ConcurrencyError`](/reference/errors/#concurrency_conflict), as on a stream that moved, even when another command
 gave the person a fresh key meanwhile; the retry decides on the state without their data, and
 seals what it writes of them under their fresh key, as for someone registered again.
 
@@ -109,7 +109,7 @@ until it was resolved longer ago than
 [`runtime.deadLetters.retention`](/guides/dead-letters/#keeping-resolved-letters), 30 days by
 default. A subscriber's last failure, kept in the clear when its
 event names nobody, goes once the subscriber got past it, or the app stopped running it, longer ago
-than [`runtime.subscriberFailures.retention`](/reference/configuration/#subscriber-failures), 30
+than [`runtime.subscriberFailures.retention`](/reference/configuration/runtime/#subscriberfailuresretention), 30
 days by default.
 
 Nor does it reach the `actor` in the metadata of events, who acted on them (see

@@ -160,9 +160,9 @@ export const recipient = {
 
 Writing it says you verified that Mailchimp is on the list, with a certification that covers the
 data sent: Bounda cannot. What each of the four decisions leaves out, article by article, is in
-[partial adequacy decisions](/reference/configuration/#partial-adequacy-decisions), and what those
+[partial adequacy decisions](/personal-data/transfers/#partial-adequacy-decisions), and what those
 for the Faroe Islands, Brazil and Israel do, in [what a decision for a whole country leaves
-out](/reference/configuration/#what-a-decision-for-a-whole-country-leaves-out).
+out](/personal-data/transfers/#what-a-decision-for-a-whole-country-leaves-out).
 
 The types refuse any other combination, and so do the app when it starts and the record of
 processing, saying what to write. The [record of
@@ -188,7 +188,7 @@ after a race. A query's data is the read model's, so its read is fenced by where
 stands: its checkpoint, or past the events after it that it does not project. One that lags behind
 a forgetting or a redaction refuses the call until it projects it; a change it does not project,
 such as a restriction, holds nothing up. The
-transaction also refuses, with [`ProcessingRestrictedError`](/reference/errors/), data a
+transaction also refuses, with [`ProcessingRestrictedError`](/reference/errors/#processing_restricted), data a
 restriction covers that the run names no [basis](/personal-data/restricting/#processing-restricted-data-anyway) for. So a
 disclosure is either recorded before the event that tells its recipient commits, and the event
 names it, or refused, never handed over unseen.
@@ -201,7 +201,7 @@ event touches went through, with those categories, `retained` and `presumed`. Th
 outbox. A subscriber of its own, `recipients`, hands each one to the port's handler, with the
 implementation the data went through, once at least and in the order of the
 person's events, with the timeout, retries and back-off of the policies of the port's aggregate,
-[`policies.timeout` and `policies.retry`](/reference/configuration/#policies); a handler that keeps failing is filed as a
+[`policies.timeout` and `policies.retry`](/reference/configuration/runtime/#policies); a handler that keeps failing is filed as a
 [dead letter](/guides/dead-letters/) of kind `recipient`, its handler the port and the
 implementation, `customer.mailer.mailchimp`, which
 `app.deadLetters.retry` tells again and `discard` closes once the recipient was told by hand. A
@@ -238,7 +238,7 @@ store recorded before it was declared, a batch of events per pass, while its lat
 `bounda status` says so for as long as it lasts. What a presumed recipient holds is read from the
 person's stream: while that stream holds an event a newer Bounda wrote, a forgetting, restriction,
 lift or redaction of the person that would tell one fails with
-[`SCHEMA_AHEAD`](/reference/errors/#codes), writing nothing, and what the worker would tell it
+[`SCHEMA_AHEAD`](/reference/errors/#schema_ahead), writing nothing, and what the worker would tell it
 waits, giving up nothing, until that code runs. An implementation chosen later is presumed to hold
 nothing, since all it is sent is recorded, and the first one stays presumed, but for [a restore
 that loses its declaration](#disclosures-and-restores). When the first one's
@@ -327,7 +327,7 @@ and transfer goes to the [forget ledger](/personal-data/forget-ledger/) before t
 are then, so a restore that loses it records it again at the next
 reconciliation, with the transfer the ledger kept, unless a forgetting of that category came after
 it. One the ledger does not take fails the call to the port with
-[`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) before the port is reached.
+[`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#forget_ledger_unavailable) before the port is reached.
 
 The ledger does not keep which implementation a port was first declared with. So a copy taken before
 that declaration loses who is [presumed](#recipients-declared-late-renamed-or-removed) to hold what
@@ -360,4 +360,4 @@ bounda recipients
 The first prints the person's as JSON; the second, every implementation of the ports that send
 personal data, who receives what goes through it, how many persons were disclosed through it, whether
 its recipient is still being told what came before it, and its failed notices (see
-[the CLI reference](/reference/cli/#bounda-recipients)).
+[the CLI reference](/reference/cli/declaration/#bounda-recipients)).

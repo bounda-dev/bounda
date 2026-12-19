@@ -62,7 +62,7 @@ The app finds the restore before it serves anything, by the forget ledger's mark
 ledger, and every store it was kept in before that the configuration names among
 [`formerForgetLedgers`](/personal-data/ledger-upkeep/#moving-the-ledger), forgets again whoever the copy
 brought back, and the read models hear of it before the start resolves. The start waits for the reconciliation however long it takes, and a ledger it
-cannot read fails it with [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#codes): start again
+cannot read fails it with [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#forget_ledger_unreconciled): start again
 once the ledger is back. An app that declares no personal data has no ledger, and nothing outside
 the database says it went back: run `bounda restored` after restoring, so its background jobs
 start over from the copy.
@@ -137,7 +137,7 @@ stream, and can come back from another moment than it:
 The first two are found at start, before the app serves anything, which waits for those read models to be
 projected back; and while it runs, on every pass, and within five seconds in the `web` role. Until
 then a query of such a read model, or an export, is refused with
-[`READ_MODEL_RESTORING`](/reference/errors/#codes): try again once it caught up. A refused export,
+[`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring): try again once it caught up. A refused export,
 or query of a read model with personal fields, is in the
 [access log](/personal-data/access-log/) as `refused`, having read nothing. A copy taken in the
 five seconds before a checkpoint was recorded differs from it as a projection that lags does, and
@@ -150,7 +150,7 @@ query, export, and read of the dead letters and of the subscribers' failures che
 that the database did not go back meanwhile, by the same counters and newest event the passes check, and
 that the read model's database of its own stands where it did, and that the read model's table was
 filled after every seal for good the stream holds, which a read refuses with
-[`READ_MODEL_RESTORING`](/reference/errors/#codes) until it is rebuilt. Each read is held to what
+[`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring) until it is rebuilt. Each read is held to what
 the instance knew as it started, since all of it may be back by the time of the check: a database
 of its own the instance found behind or emptied while the read ran, or another table that took the
 read model's place meanwhile, as the rebuild of a copy from before a seal does, refuses it with
@@ -161,7 +161,7 @@ that moves on from behind it draws a fresh mark beside its checkpoint, which no 
 that starts after another instance projected the database on so, before this one compared it
 again, is refused once; so is one under way when a rebuild run by hand puts its table in place. A restore found then, one the instance learnt of while the read ran, or one
 the ledger is not yet reconciled with, refuses the read with
-[`RESTORE_UNRECONCILED`](/reference/errors/#codes), the ledger's error as its `cause` when it could
+[`RESTORE_UNRECONCILED`](/reference/errors/#restore_unreconciled), the ledger's error as its `cause` when it could
 not be read: the reconciliation runs at once, and the read models project what it committed again
 before anything is served. A read under way when the ledger gets reconciled is still refused
 once, since it read before; the read after succeeds, and a refused read is in the [access

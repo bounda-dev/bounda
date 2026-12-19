@@ -25,7 +25,7 @@ by category:
 
 Months against days are compared by their shortest and longest, so `1mo` to `30d` waits too. A start
 that leaves something waiting logs a warning that names the categories, and
-[`bounda status`](/reference/cli/#bounda-status) lists them. See what waits and whose data it would
+[`bounda status`](/reference/cli/operations/#bounda-status) lists them. See what waits and whose data it would
 destroy, writing nothing, and accept it:
 
 ```bash
@@ -76,7 +76,7 @@ await app.as("ops-ana").acceptPersonalDataChanges();
   read of the ledger, or the database cannot take it, nothing is destroyed: an app does not start,
   and one that runs rejects a `forget` and leaves the retention for later. What you accept is
   recorded there first: when the ledger does not take it, the call rejects with
-  [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#codes) and nothing is accepted. Without a ledger,
+  [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#forget_ledger_unavailable) and nothing is accepted. Without a ledger,
   [what the copy accepted](/reference/limitations/) is in force.
 - **Make an objection again once accepted.** One [upheld](/personal-data/forgetting/#after-an-objection) while the change waits
   keeps what the accepted declaration exempts, until its retention ends. After accepting, call
@@ -150,7 +150,7 @@ declaration, one that waits in the tenant key store's record while the tenant is
 record when it starts: a category recorded then that the app neither declares nor retires refuses the start, as
 [below](#retiring-a-category), and one recorded after the start is the new code's. Its keys are never taken by the previous code: a forget of a
 person as a whole, and a tenant's forget whatever `despiteLegalObligations` says, fails with
-[`SCHEMA_AHEAD`](/reference/errors/#codes) (`CategoryAheadError`, naming the category), forgetting
+[`SCHEMA_AHEAD`](/reference/errors/#schema_ahead) (`CategoryAheadError`, naming the category), forgetting
 nothing; a reaction's `forget` tries again every `dispatcher.backoff.baseDelay`; the
 [retention](/personal-data/retention/) holds the person to try again later and keeps what a forgetting kept in
 that category; the forget ledger's reconciliation waits for the new code to forget again what
