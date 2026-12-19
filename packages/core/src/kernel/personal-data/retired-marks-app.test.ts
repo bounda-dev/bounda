@@ -63,6 +63,7 @@ const personalData = {
       basis: "legal-obligation",
       retention: "6y",
       purposes: ["Bill the person"],
+      holds: ["identifiers"],
       sources: ["data-subject"],
     },
   },

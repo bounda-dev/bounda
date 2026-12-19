@@ -34,6 +34,6 @@ export const registry = {
   personalData: {
     laws: ["gdpr"],
     automatedDecisions: {},
-    categories: { invoices: { basis: "legal-obligation", retention: "6y", purposes: ["Serve the person"], sources: ["data-subject"] } },
+    categories: { invoices: { basis: "legal-obligation", retention: "6y", purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] } },
   },
 } as unknown as Registry;

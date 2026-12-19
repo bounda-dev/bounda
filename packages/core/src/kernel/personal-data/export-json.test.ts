@@ -25,6 +25,7 @@ const header = (readModels: readonly string[]): PersonalDataExportPart => ({
         laws: { gdpr: { basis: null, special: null, criminal: null, erasureExemptions: [] } },
         purposes: [],
         processedFor: [],
+        holds: null,
         sources: [],
         retention: null,
         held: false,

@@ -39,6 +39,7 @@ const registry = {
         basis: "consent",
         retention: "730d",
         purposes: ["Serve the person"],
+        holds: ["identifiers"],
         sources: ["data-subject"],
         processedFor: ["direct-marketing"],
       },
@@ -46,6 +47,7 @@ const registry = {
         basis: "legal-obligation",
         retention: "6y",
         purposes: ["Serve the person"],
+        holds: ["identifiers"],
         sources: ["data-subject"],
       },
     },
@@ -230,6 +232,7 @@ describe("personalDataInventory", () => {
     const inventory = personalDataInventory({ registry, config });
     const said = {
       purposes: ["Serve the person"],
+      holds: ["identifiers"],
       sources: ["data-subject"],
     };
     expect(inventory.categories).toEqual([
@@ -239,6 +242,7 @@ describe("personalDataInventory", () => {
         purposes: [],
         processedFor: [],
         retired: false,
+        holds: null,
         sources: [],
         ports: [],
         retention: "2y",
@@ -289,6 +293,7 @@ describe("personalDataInventory", () => {
               basis: "consent",
               retention: "90d",
               purposes: ["Reach people who asked to be called"],
+              holds: ["identifiers"],
               sources: [{ kind: "third-party", name: "A broker" }],
               retired: true,
             },
@@ -303,6 +308,7 @@ describe("personalDataInventory", () => {
       purposes: ["Reach people who asked to be called"],
       processedFor: [],
       retired: true,
+      holds: ["identifiers"],
       sources: [{ kind: "third-party", name: "A broker" }],
       ports: [],
       retention: "90d",
@@ -340,7 +346,7 @@ describe("personalDataInventory", () => {
         laws: { gdpr: { transfer: null } },
         name: "customer.CustomerRegistered",
         person: null,
-        fields: [{ name: "email", category: "contact", sealing: "sealed" }],
+        fields: [{ name: "email", category: "contact", isNot: [], sealing: "sealed" }],
         stores: ["event-store", "snapshots"],
         database: "memory",
         location: null,
@@ -350,7 +356,7 @@ describe("personalDataInventory", () => {
         laws: { gdpr: { transfer: null } },
         name: "customer.remindCustomer",
         person: "customerId",
-        fields: [{ name: "email", category: "default", sealing: "sealed" }],
+        fields: [{ name: "email", category: "default", isNot: [], sealing: "sealed" }],
         stores: ["scheduled-commands", "dead-letters"],
         database: "memory",
         location: null,
@@ -360,7 +366,7 @@ describe("personalDataInventory", () => {
         laws: { gdpr: { transfer: null } },
         name: "customer.onboarding",
         person: "customerId",
-        fields: [{ name: "billingAddress", category: "invoices", sealing: "sealed" }],
+        fields: [{ name: "billingAddress", category: "invoices", isNot: [], sealing: "sealed" }],
         stores: ["event-store"],
         database: "memory",
         location: null,
@@ -371,8 +377,8 @@ describe("personalDataInventory", () => {
         name: "customers",
         person: "customerId",
         fields: [
-          { name: "email", category: "contact", sealing: "sealed-indexed" },
-          { name: "name", category: "default", sealing: "clear" },
+          { name: "email", category: "contact", isNot: [], sealing: "sealed-indexed" },
+          { name: "name", category: "default", isNot: [], sealing: "clear" },
         ],
         stores: ["read-model"],
         database: "memory",
@@ -766,10 +772,55 @@ describe("personalDataInventory", () => {
     );
   });
 
-  it("lists the special categories of data and the criminal data of each category, and reports a personal field named like them in a category that does not declare them", () => {
-    const said = { retention: "1y", purposes: ["Treat them"], sources: ["data-subject"] };
-    const special = { kinds: ["health"], condition: "explicit-consent" } as const;
-    const measures = "A nurse reviews it";
+  const said = { retention: "1y", purposes: ["Treat them"], sources: ["data-subject"] };
+  const care = {
+    basis: "contract",
+    ...said,
+    holds: ["health"],
+    special: { condition: "explicit-consent" },
+  };
+  const record = {
+    basis: "legal-obligation",
+    ...said,
+    holds: ["criminal-records"],
+    criminal: { authority: "law" },
+  };
+  const contact = { basis: "contract", ...said, holds: ["identifiers"] };
+
+  interface PatientArgs {
+    readonly payload: (args: EventPayloadArgs) => unknown;
+    readonly fields?: (args: FieldsArgs) => unknown;
+    readonly automatedDecisions?: object;
+  }
+
+  const ofPatient = ({ payload, fields, automatedDecisions = {} }: PatientArgs) =>
+    personalDataInventory({
+      registry: {
+        personalData: {
+          laws: ["gdpr"],
+          automatedDecisions,
+          categories: { care, record, contact },
+        },
+        aggregates: {
+          patient: {
+            events: { patientAdmitted: { payload, begin: () => ({}) } },
+            commands: {},
+            policies: {},
+            processes: {},
+          },
+        },
+        readModels:
+          fields === undefined
+            ? {}
+            : { patients: { view: { fields }, projections: {}, queries: {} } },
+      } as unknown as Registry,
+      config: { storage: memory(), runtime: { telemetry: { errorText: "omit" } } },
+    });
+
+  const undeclaredOf = (inventory: ReturnType<typeof ofPatient>) =>
+    inventory.findings.filter(({ kind }) => kind === "looks-undeclared");
+
+  it("lists what each category holds, with the special categories of data and the criminal data the GDPR sees in it", () => {
     const triage = {
       categories: ["care"],
       logic: "A score of their symptoms",
@@ -777,127 +828,121 @@ describe("personalDataInventory", () => {
       consequences: "A later appointment",
       profiling: true,
       ground: "explicit-consent",
-      measures,
-    } as const;
-    const inventory = personalDataInventory({
-      registry: {
-        personalData: {
-          laws: ["gdpr"],
-          automatedDecisions: { triage },
-          categories: {
-            care: { basis: "contract", ...said, special },
-            record: { basis: "legal-obligation", ...said, criminal: { authority: "law" } },
-            contact: { basis: "contract", ...said },
-          },
-        },
-        aggregates: {
-          patient: {
-            events: {
-              patientAdmitted: {
-                payload: ({ z, personal }: EventPayloadArgs) =>
-                  z.object({
-                    healthNote: personal(z.string(), { category: "care" }),
-                    allergies: personal(z.string(), { category: "contact" }),
-                    criminalRecord: personal(z.string(), { category: "record" }),
-                    priorConviction: personal(z.string(), { category: "care" }),
-                    offenceDate: personal(z.string(), { category: "care" }),
-                    religiousConviction: personal(z.string(), { category: "record" }),
-                    healthOffence: personal(z.string(), { category: "care" }),
-                    sexLife: personal(z.string()),
-                    email: personal(z.string(), { category: "contact" }),
-                  }),
-                begin: () => ({}),
-              },
-            },
-            commands: {},
-            policies: {},
-            processes: {},
-          },
-        },
-        readModels: {
-          patients: {
-            view: {
-              fields: ({ f }: FieldsArgs) => ({
-                id: f.string().primaryKey().person(),
-                medicalNotes: f.string().personal({ clear: true }),
-              }),
-            },
-            projections: {},
-            queries: {},
-          },
-        },
-      } as unknown as Registry,
-      config: { storage: memory(), runtime: { telemetry: { errorText: "omit" } } },
+      measures: "A nurse reviews it",
+    };
+    const inventory = ofPatient({
+      payload: ({ z }) => z.object({}),
+      automatedDecisions: { triage },
     });
     expect(
-      inventory.categories.map(({ name, laws: { gdpr } }) => [name, gdpr.special, gdpr.criminal]),
+      inventory.categories.map(({ name, holds, laws: { gdpr } }) => [
+        name,
+        holds,
+        gdpr.special,
+        gdpr.criminal,
+      ]),
     ).toEqual([
-      ["default", null, null],
-      ["care", special, null],
-      ["record", null, { authority: "law" }],
-      ["contact", null, null],
+      ["default", null, null, null],
+      ["care", ["health"], { kinds: ["health"], condition: "explicit-consent" }, null],
+      ["record", ["criminal-records"], null, { authority: "law" }],
+      ["contact", ["identifiers"], null, null],
     ]);
-    const { ground: _, ...decided } = triage;
+    const { ground, ...decided } = triage;
     expect(inventory.automatedDecisions).toEqual([
-      { name: "triage", ...decided, laws: { gdpr: { ground: triage.ground } } },
+      { name: "triage", ...decided, laws: { gdpr: { ground } } },
     ]);
-    const looksSpecial = inventory.findings.filter(({ kind }) => kind === "looks-special");
-    expect(looksSpecial.map(({ holder, field }) => `${holder}: ${field}`)).toEqual([
-      "patient.PatientAdmitted: allergies",
-      "patient.PatientAdmitted: offenceDate",
-      "patient.PatientAdmitted: religiousConviction",
-      "patient.PatientAdmitted: healthOffence",
-      "patient.PatientAdmitted: sexLife",
-      "patients: medicalNotes",
-    ]);
-    expect(looksSpecial.map(({ message }) => message)).toEqual([
-      'patient.PatientAdmitted: field "allergies" is named like special categories of data (article 9) ("allergies") and is in the category "contact", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
-      'patient.PatientAdmitted: field "offenceDate" is named like criminal data (article 10) ("offence") and is in the category "care", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
-      'patient.PatientAdmitted: field "religiousConviction" is named like special categories of data (article 9) ("religious") and is in the category "record", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
-      'patient.PatientAdmitted: field "healthOffence" is named like criminal data (article 10) ("offence") and is in the category "care", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
-      'patient.PatientAdmitted: field "sexLife" is named like special categories of data (article 9) ("sexlife") and is in the category "default", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
-      'patients: field "medicalNotes" is named like special categories of data (article 9) ("medical") and is in the category "default", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
-    ]);
-    const either = personalDataInventory({
-      registry: {
-        personalData: {
-          laws: ["gdpr"],
-          automatedDecisions: {},
-          categories: { record: { basis: "public-task", ...said, criminal: { authority: "law" } } },
-        },
-        aggregates: {
-          person: {
-            events: {
-              noted: {
-                payload: ({ z, personal }: EventPayloadArgs) =>
-                  z.object({
-                    conviction: personal(z.string()),
-                    // A category the file does not declare, as only a project that skipped the
-                    // type check can have.
-                    diagnosis: personal(z.string(), { category: "undeclared" as "record" }),
-                    criminalRecord: personal(z.string(), { category: "undeclared" as "record" }),
-                  }),
-                begin: () => ({}),
-              },
-            },
-            commands: {},
-            policies: {},
-            processes: {},
-          },
-        },
-        readModels: {},
-      } as unknown as Registry,
-      config: { storage: memory(), runtime: { telemetry: { errorText: "omit" } } },
+  });
+
+  it("reports a personal field named like a kind of data its category does not say it holds", () => {
+    const inventory = ofPatient({
+      payload: ({ z, personal }) =>
+        z.object({
+          healthNote: personal(z.string(), { category: "care" }),
+          medicalRecordId: personal(z.string(), { category: "care" }),
+          allergies: personal(z.string(), { category: "contact" }),
+          religion: personal(z.string(), { category: "care" }),
+          criminalRecord: personal(z.string(), { category: "record" }),
+          priorConviction: personal(z.string(), { category: "record" }),
+          conviction: personal(z.string(), { category: "care" }),
+          healthOffence: personal(z.string(), { category: "care" }),
+          passportNumber: personal(z.string(), { category: "contact" }),
+          sexLife: personal(z.string()),
+          email: personal(z.string(), { category: "contact" }),
+          // A category the file does not declare, as only a project that skipped the type check
+          // can have.
+          diagnosis: personal(z.string(), { category: "undeclared" as "record" }),
+        }),
+      fields: ({ f }) => ({
+        id: f.string().primaryKey().person(),
+        medicalNotes: f.string().personal({ clear: true }),
+      }),
     });
-    const flagged = either.findings.filter(({ kind }) => kind === "looks-special");
-    expect(flagged.map(({ field }) => field)).toEqual([
-      "conviction",
-      "diagnosis",
-      "criminalRecord",
+    const naming = (kinds: string, isNot: string, word: string, category: string) =>
+      `is named like ${kinds} ("${word}"), which its category, "${category}", does not say it holds; name it in the holds of a category in bounda.personal-data.ts and give the field that category, or mark the field with isNot: [${isNot}] when it holds nothing of the kind`;
+    const health = ["health or health-ids", '"health", "health-ids"'] as const;
+    expect(undeclaredOf(inventory).map(({ message }) => message)).toEqual([
+      `patient.PatientAdmitted: field "allergies" ${naming(...health, "allergies", "contact")}`,
+      `patient.PatientAdmitted: field "religion" ${naming("beliefs", '"beliefs"', "religion", "care")}`,
+      `patient.PatientAdmitted: field "conviction" ${naming("beliefs or criminal-records", '"beliefs", "criminal-records"', "conviction", "care")}`,
+      `patient.PatientAdmitted: field "healthOffence" ${naming("criminal-records", '"criminal-records"', "offence", "care")}`,
+      `patient.PatientAdmitted: field "passportNumber" ${naming("government-ids", '"government-ids"', "passport", "contact")}`,
+      `patient.PatientAdmitted: field "sexLife" ${naming("sexuality", '"sexuality"', "sexlife", "default")}`,
+      `patient.PatientAdmitted: field "diagnosis" ${naming(...health, "diagnosis", "undeclared")}`,
+      `patients: field "medicalNotes" ${naming(...health, "medical", "default")}`,
     ]);
-    expect(flagged[0]?.message).toBe(
-      'person.Noted: field "conviction" is named like special categories of data (article 9) or criminal data (article 10) ("conviction") and is in the category "default", which does not declare them; declare them in a category of bounda.personal-data.ts and give the field that category',
-    );
+    expect(undeclaredOf(inventory)[0]).toMatchObject({
+      holder: "patient.PatientAdmitted",
+      field: "allergies",
+      askedBy: ["gdpr"],
+    });
+  });
+
+  it("takes a field's isNot as the answer to what its name suggests, kind by kind, and lists it", () => {
+    const inventory = ofPatient({
+      payload: ({ z, personal }) =>
+        z.object({
+          passportColor: personal(z.string(), { category: "contact", isNot: ["government-ids"] }),
+          healthClub: personal(z.string(), {
+            category: "contact",
+            isNot: ["health", "health-ids"],
+          }),
+          conviction: personal(z.string(), { category: "contact", isNot: ["criminal-records"] }),
+          healthOffence: personal(z.string(), {
+            category: "contact",
+            isNot: ["health", "health-ids"],
+          }),
+          allergies: personal(z.string(), { category: "contact", isNot: ["genetic"] }),
+        }),
+      fields: ({ f }) => ({
+        id: f.string().primaryKey().person(),
+        gpsModel: f
+          .string()
+          .personal({ category: "contact", isNot: ["location", "approximate-location"] }),
+        nationality: f.string().personal({ category: "contact" }),
+      }),
+    });
+    expect(
+      undeclaredOf(inventory).map(({ field, message }) => [
+        field,
+        message.slice(message.indexOf("is named"), message.indexOf(", which")),
+      ]),
+    ).toEqual([
+      ["conviction", 'is named like beliefs ("conviction")'],
+      ["healthOffence", 'is named like criminal-records ("offence")'],
+      ["allergies", 'is named like health or health-ids ("allergies")'],
+      ["nationality", 'is named like citizenship-or-immigration ("nationality")'],
+    ]);
+    expect(
+      inventory.holders.flatMap(({ fields }) => fields.map(({ name, isNot }) => [name, isNot])),
+    ).toEqual([
+      ["passportColor", ["government-ids"]],
+      ["healthClub", ["health", "health-ids"]],
+      ["conviction", ["criminal-records"]],
+      ["healthOffence", ["health", "health-ids"]],
+      ["allergies", ["genetic"]],
+      ["gpsModel", ["location", "approximate-location"]],
+      ["nationality", []],
+    ]);
   });
 
   it("finds nothing to report in an app that classifies every field", () => {
@@ -1021,7 +1066,7 @@ describe("personalDataInventory", () => {
         laws: { gdpr: { transfer: null } },
         name: "member.Joined",
         person: null,
-        fields: [{ name: "name", category: "default", sealing: "sealed" }],
+        fields: [{ name: "name", category: "default", isNot: [], sealing: "sealed" }],
         stores: ["event-store"],
         database: "memory",
         location: null,
@@ -1041,7 +1086,7 @@ describe("personalDataInventory", () => {
         laws: { gdpr: { transfer: null } },
         name: "members",
         person: "memberId",
-        fields: [{ name: "name", category: "default", sealing: "sealed" }],
+        fields: [{ name: "name", category: "default", isNot: [], sealing: "sealed" }],
         stores: ["read-model"],
         database: "memory",
         location: null,
@@ -1061,7 +1106,7 @@ describe("personalDataInventory", () => {
         laws: { gdpr: { transfer: null } },
         name: "notes",
         person: null,
-        fields: [{ name: "text", category: "default", sealing: "sealed" }],
+        fields: [{ name: "text", category: "default", isNot: [], sealing: "sealed" }],
         stores: ["read-model"],
         database: "memory",
         location: null,

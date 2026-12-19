@@ -7,6 +7,7 @@ export const categories = {
     basis: "contract",
     retention: "1y",
     purposes: ["Deliver what the customer orders"],
+    holds: ["identifiers"],
     sources: ["data-subject"],
   },
 } satisfies PersonalData.Categories;

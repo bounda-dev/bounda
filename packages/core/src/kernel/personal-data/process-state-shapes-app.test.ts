@@ -105,6 +105,7 @@ const registryOf = ({
           basis: "contract",
           retention: "2y",
           purposes: ["Reach the buyer"],
+          holds: ["identifiers"],
           sources: ["data-subject"],
         },
       },

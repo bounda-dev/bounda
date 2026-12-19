@@ -51,6 +51,7 @@ const PROFILE = buildPersonalCategories({
         basis: "consent",
         retention: "30d",
         purposes: ["Serve the person"],
+        holds: ["identifiers"],
         sources: ["data-subject"],
       },
     },

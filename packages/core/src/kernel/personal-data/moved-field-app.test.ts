@@ -21,7 +21,7 @@ interface Sealed {
   readonly $personal: { readonly person: string; readonly category: string; readonly key: string };
 }
 
-const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
+const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
 
 // Kept by law for years, and kept for a month on consent.
 const categoriesOf = (retired: boolean) => ({

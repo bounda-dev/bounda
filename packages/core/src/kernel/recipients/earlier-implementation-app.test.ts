@@ -109,6 +109,7 @@ const registryWith = (world: Outside, implementations: readonly string[] | null)
           basis: "consent",
           retention: "730d",
           purposes: ["Serve the person"],
+          holds: ["identifiers"],
           sources: ["data-subject"],
         },
       },

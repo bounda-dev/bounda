@@ -461,6 +461,7 @@ const phonesDeclared = {
       basis: "contract",
       retention: "2y",
       purposes: ["Call the customer"],
+      holds: ["identifiers"],
       sources: ["data-subject"],
     },
   },

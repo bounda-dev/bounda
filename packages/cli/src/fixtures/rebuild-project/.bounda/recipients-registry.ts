@@ -78,6 +78,6 @@ export const registry = {
   personalData: {
     laws: ["gdpr"],
     automatedDecisions: {},
-    categories: { contact: { basis: "consent", retention: "730d", purposes: ["Welcome the person"], sources: ["data-subject"] } },
+    categories: { contact: { basis: "consent", retention: "730d", purposes: ["Welcome the person"], holds: ["identifiers"], sources: ["data-subject"] } },
   },
 } as unknown as Registry;

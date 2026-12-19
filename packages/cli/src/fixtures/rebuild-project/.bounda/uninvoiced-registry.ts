@@ -8,7 +8,7 @@ export const registry = {
     laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
-      invoices: { basis: "contract", retention: "30d", purposes: ["Serve the person"], sources: ["data-subject"] },
+      invoices: { basis: "contract", retention: "30d", purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] },
     },
   },
 } as unknown as Registry;

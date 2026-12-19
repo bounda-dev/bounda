@@ -6,6 +6,11 @@ import type {
   AppRetiredPersonalCategory,
 } from "../register/index.ts";
 import type { PersonalDataLaws } from "./law.ts";
+import type {
+  CriminalDataKind,
+  PersonalDataKind,
+  SpecialCategoryKind,
+} from "./personal-data-kind.ts";
 
 /**
  * The lawful basis of processing a category of personal data, as article 6(1) of the GDPR names
@@ -43,37 +48,6 @@ export type PersonalDataSource =
   | "data-subject"
   | "derived"
   | { readonly kind: "third-party" | "public"; readonly name: string };
-
-/**
- * A special category of personal data, as article 9(1) of the GDPR lists them: data revealing
- * `racial-or-ethnic-origin`, `political-opinions`, `religious-or-philosophical-beliefs` or
- * `trade-union-membership`; `genetic` data; `biometric` data processed to identify a person
- * uniquely; data concerning `health`; and data concerning a person's
- * `sex-life-or-sexual-orientation`.
- */
-export type SpecialCategoryKind =
-  | "racial-or-ethnic-origin"
-  | "political-opinions"
-  | "religious-or-philosophical-beliefs"
-  | "trade-union-membership"
-  | "genetic"
-  | "biometric"
-  | "health"
-  | "sex-life-or-sexual-orientation";
-
-/**
- * Every special category, in the order of article 9(1).
- */
-export const SPECIAL_CATEGORY_KINDS: readonly SpecialCategoryKind[] = [
-  "racial-or-ethnic-origin",
-  "political-opinions",
-  "religious-or-philosophical-beliefs",
-  "trade-union-membership",
-  "genetic",
-  "biometric",
-  "health",
-  "sex-life-or-sexual-orientation",
-];
 
 /**
  * The condition of article 9(2) that lifts the prohibition on processing special categories, by
@@ -115,11 +89,10 @@ export const SPECIAL_CATEGORY_CONDITIONS: readonly SpecialCategoryCondition[] = 
 ];
 
 /**
- * What a category declares when it holds special categories of data (article 9): which ones, at
- * least one, and the condition of article 9(2) it is processed on, besides its basis of article 6.
+ * What a category declares when its `holds` names a kind article 9(1) calls special: the condition
+ * of article 9(2) it is processed on, besides its basis of article 6.
  */
 export interface SpecialCategoryData {
-  readonly kinds: readonly [SpecialCategoryKind, ...SpecialCategoryKind[]];
   readonly condition: SpecialCategoryCondition;
 }
 
@@ -139,9 +112,9 @@ export const CRIMINAL_DATA_AUTHORITIES: readonly CriminalDataAuthority[] = [
 ];
 
 /**
- * What a category declares when it holds data relating to criminal convictions and offences or
- * related security measures (article 10): the authority it is processed under, besides its basis
- * of article 6.
+ * What a category declares when its `holds` names `criminal-records`, data relating to criminal
+ * convictions and offences or related security measures (article 10): the authority it is
+ * processed under, besides its basis of article 6.
  */
 export interface CriminalOffenceData {
   readonly authority: CriminalDataAuthority;
@@ -207,19 +180,8 @@ export const ERASURE_EXEMPTIONS: readonly ErasureExemption[] = [
  */
 export type DeclaredErasureExemption = "public-health" | "archiving-research-or-statistics";
 
-/**
- * A category of personal data as `bounda.personal-data.ts` declares it: on which basis it is
- * processed, and for how long after the person's last activity it is kept, after which the
- * runtime forgets it, as `forget(person, { categories })` does, with `reason: "retention"`: a
- * duration string or milliseconds, as the configuration's durations, or whole calendar months or
- * years, `"6y"`, which end on the same day of the month, or at the end of the month's last day
- * when it has no such day. `purposes` and `sources` are what the person's export tells them of it.
- * `special` and `criminal` say it holds data of article 9 or of article 10, and on which condition
- * or authority, which the export and the record of processing state too. A category an exemption
- * of article 17(3) keeps past a forgetting cannot rest its special data on `explicit-consent`,
- * which a withdrawal ends, nor be processed for `direct-marketing`, which an objection ends.
- */
-export interface PersonalDataCategory {
+// What a category declares whatever it holds.
+interface DeclaredCategory {
   readonly basis: LegalBasis;
   readonly retention: RetentionInput;
   /**
@@ -254,6 +216,71 @@ export interface PersonalDataCategory {
    */
   readonly retired?: true;
 }
+
+interface WithSpecial {
+  readonly special: SpecialCategoryData;
+}
+
+interface WithCriminal {
+  readonly criminal: CriminalOffenceData;
+}
+
+interface WithSpecialAndCriminal extends WithSpecial, WithCriminal {}
+
+type KindNeitherSpecialNorCriminal = Exclude<
+  PersonalDataKind,
+  SpecialCategoryKind | CriminalDataKind
+>;
+type KindNotCriminal = Exclude<PersonalDataKind, CriminalDataKind>;
+type KindNotSpecial = Exclude<PersonalDataKind, SpecialCategoryKind>;
+
+interface HoldsAny {
+  /**
+   * What kinds of personal data it contains, whichever law the app is under: each law deduces from
+   * them what is sensitive for it. `[]` says none of those `PersonalDataKind` names.
+   */
+  readonly holds: readonly PersonalDataKind[];
+}
+
+interface HoldsNeither {
+  readonly holds: readonly KindNeitherSpecialNorCriminal[];
+}
+
+interface HoldsNoCriminal {
+  readonly holds: readonly KindNotCriminal[];
+}
+
+interface HoldsNoSpecial {
+  readonly holds: readonly KindNotSpecial[];
+}
+
+/**
+ * A category of personal data as `bounda.personal-data.ts` declares it: what it `holds`, on which
+ * basis it is processed, and for how long after the person's last activity it is kept, after which
+ * the runtime forgets it, as `forget(person, { categories })` does, with `reason: "retention"`: a
+ * duration string or milliseconds, as the configuration's durations, or whole calendar months or
+ * years, `"6y"`, which end on the same day of the month, or at the end of the month's last day
+ * when it has no such day. `purposes` and `sources` are what the person's export tells them of it.
+ * One whose `holds` names a kind of `SpecialCategoryKind` (article 9) must give `special`, its
+ * condition, and one that holds `criminal-records` (article 10) must give `criminal`, its
+ * authority, which the export and the record of processing state too. A category an exemption
+ * of article 17(3) keeps past a forgetting cannot rest its special data on `explicit-consent`,
+ * which a withdrawal ends, nor be processed for `direct-marketing`, which an objection ends.
+ */
+// The compiler explains a category it refuses by the last member, sorted by name, whose `holds` the
+// category's fits, so the names and the number of parts of each decide what its message says is
+// missing: `personal-data-errors.test.ts` pins it.
+export type PersonalDataCategory =
+  | (DeclaredCategory & HoldsNeither)
+  | (DeclaredCategory & HoldsAny & WithSpecialAndCriminal)
+  | (DeclaredCategory & HoldsNoCriminal & WithSpecial)
+  | (DeclaredCategory & HoldsNoSpecial & WithCriminal);
+
+// Never what a category is: a `holds` of a unit type among the members is what makes the compiler
+// pick by it the one to explain a refused category by.
+type NoCategory = { readonly [Key in keyof DeclaredCategory]: never } & {
+  readonly holds: undefined;
+};
 
 /**
  * What allows a decision based solely on automated processing, as article 22(2) names the
@@ -308,7 +335,7 @@ export type AutomatedDecisions<Category extends string = PersonalCategoryName> =
  * `personal(schema, { category })` and `.personal({ category })` take. `default` is the category
  * of a field marked without one, and cannot be declared.
  */
-export type PersonalDataCategories = Readonly<Record<string, PersonalDataCategory>>;
+export type PersonalDataCategories = Readonly<Record<string, PersonalDataCategory | NoCategory>>;
 
 /**
  * `bounda.personal-data.ts`.
@@ -448,6 +475,30 @@ type KeptPastForgetting<Category> = Category extends { readonly basis: "consent"
         ? true
         : false;
 
+type KindsOf<Category> = Category extends { readonly holds: readonly (infer Kind)[] }
+  ? Kind
+  : never;
+
+// The categories that give what `Field` says of kinds their `holds` names none of, `never` when none.
+type GroundlessIn<Module, Field extends "special" | "criminal", Kinds> = {
+  [Name in keyof CategoriesOf<Module>]: CategoriesOf<Module>[Name] extends {
+    readonly [Key in Field]: object;
+  }
+    ? [Extract<KindsOf<CategoriesOf<Module>[Name]>, Kinds>] extends [never]
+      ? Name
+      : never
+    : never;
+}[keyof CategoriesOf<Module>] &
+  string;
+
+// What `special` and `criminal` say without data to say it of, as the message says it, `true` when
+// nothing.
+type GroundRules<Module> = [GroundlessIn<Module, "special", SpecialCategoryKind>] extends [never]
+  ? [GroundlessIn<Module, "criminal", CriminalDataKind>] extends [never]
+    ? true
+    : `bounda.personal-data.ts: category "${GroundlessIn<Module, "criminal", CriminalDataKind>}" gives criminal, while its holds names no criminal-records (article 10): leave criminal out, or add them to holds`
+  : `bounda.personal-data.ts: category "${GroundlessIn<Module, "special", SpecialCategoryKind>}" gives special, while its holds names no special category of data (article 9): leave special out, or add to holds what it contains`;
+
 // The categories whose declaration breaks a rule, `never` when none does.
 type BreakingIn<
   Module,
@@ -522,7 +573,10 @@ export type RetiredPersonalCategoriesOf<Module> = {
   string;
 
 // What the module's categories break, as its message says it, `true` when nothing.
-type CategoryRules<Module> = [BreakingIn<Module, "unserved">] extends [never]
+type CategoryRules<Module> =
+  GroundRules<Module> extends true ? KeepingRules<Module> : GroundRules<Module>;
+
+type KeepingRules<Module> = [BreakingIn<Module, "unserved">] extends [never]
   ? [BreakingIn<Module, "unfounded">] extends [never]
     ? [BreakingIn<Module, "kept-on-consent">] extends [never]
       ? [BreakingIn<Module, "kept-marketing">] extends [never]
@@ -543,7 +597,8 @@ type LawRules<Module> = Module extends { readonly laws: infer Laws }
 
 /**
  * `true` when a `bounda.personal-data.ts` module exports `laws`, `categories` and
- * `automatedDecisions` as Bounda reads them, declares no category `default`, gives special data on
+ * `automatedDecisions` as Bounda reads them, declares no category `default`, gives `special` and
+ * `criminal` only to a category that holds such data, gives special data on
  * `archiving-research-or-statistics` its purpose of article 89(1), claims an `erasureExemption`
  * only where it applies, keeps past a forgetting neither special data on `explicit-consent` nor a
  * category for `direct-marketing`, and its decisions name only categories it declares or
@@ -554,7 +609,7 @@ export type DeclaresPersonalData<Module> =
   LawRules<Module> extends true ? DeclaresCategories<Module> : LawRules<Module>;
 
 type DeclaresCategories<Module> = [CategoriesOf<Module>] extends [never]
-  ? "bounda.personal-data.ts must export categories, each with its basis, retention, purposes and sources"
+  ? "bounda.personal-data.ts must export categories, each with its basis, what it holds, its retention, purposes and sources"
   : CategoriesOf<Module> extends PersonalDataCategories
     ? typeof DEFAULT_PERSONAL_CATEGORY extends Extract<keyof CategoriesOf<Module>, string>
       ? 'bounda.personal-data.ts declares "default", the category of fields marked without one; name it otherwise'
@@ -573,7 +628,7 @@ type DeclaresCategories<Module> = [CategoriesOf<Module>] extends [never]
               : "bounda.personal-data.ts has an automated decision on a category it does not declare"
             : "bounda.personal-data.ts declares an automated decision without its categories, logic, significance, consequences, profiling or ground"
         : CategoryRules<Module>
-    : "bounda.personal-data.ts declares a category without a basis Bounda knows, a retention, a purpose or a source, with special or criminal data without a condition or authority Bounda knows, or with a purpose in processedFor or an erasureExemption Bounda does not know";
+    : "bounda.personal-data.ts declares a category without a basis Bounda knows, a retention, a purpose or a source, without holds, the kinds of data it contains, or naming one there Bounda does not know, with special or criminal data without a condition or authority Bounda knows, or with a purpose in processedFor or an erasureExemption Bounda does not know";
 
 /**
  * Why a person's processing is restricted, as article 18(1) of the GDPR names the cases:

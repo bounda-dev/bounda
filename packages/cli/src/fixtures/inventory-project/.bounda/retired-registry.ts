@@ -1,7 +1,7 @@
 import type { EventPayloadArgs, FieldsArgs, Registry } from "@bounda-dev/core";
 
 export const registry = {
-  personalData: { laws: ["gdpr"], automatedDecisions: {}, categories: { contact: { basis: "consent", retention: "730d", purposes: ["Serve the person"], sources: ["data-subject"] }, loyalty: { basis: "contract", retention: "2y", purposes: ["Reward the person"], sources: ["data-subject"], retired: true } } },
+  personalData: { laws: ["gdpr"], automatedDecisions: {}, categories: { contact: { basis: "consent", retention: "730d", purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] }, loyalty: { basis: "contract", retention: "2y", purposes: ["Reward the person"], holds: ["identifiers"], sources: ["data-subject"], retired: true } } },
   aggregates: {
     customer: {
       events: {

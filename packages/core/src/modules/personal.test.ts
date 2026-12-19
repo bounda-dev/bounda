@@ -21,7 +21,7 @@ describe("personal and person", () => {
 
   it("mark the schema they return, found through any wrapper and never on the one they took", () => {
     const email = z.email();
-    const marked = { mark: "personal", category: DEFAULT_PERSONAL_CATEGORY };
+    const marked = { mark: "personal", category: DEFAULT_PERSONAL_CATEGORY, isNot: [] };
     expect(personalMarkOf(personal(email))).toEqual(marked);
     expect(personalMarkOf(personal(email).optional().nullable())).toEqual(marked);
     expect(personalMarkOf(person(z.string()))).toEqual({ mark: "person" });
@@ -40,12 +40,23 @@ describe("personal and person", () => {
     expect(personalMarkOf(personal(z.email(), { category: "profile" }).optional())).toEqual({
       mark: "personal",
       category: "profile",
+      isNot: [],
     });
     expect(personalMarkOf(personal(z.email(), {}))).toEqual({
       mark: "personal",
       category: DEFAULT_PERSONAL_CATEGORY,
+      isNot: [],
     });
     expect(DEFAULT_PERSONAL_CATEGORY).toBe("default");
+  });
+
+  it("keep the kinds of data a personal field was found not to hold", () => {
+    const passportColor = personal(z.string(), { isNot: ["government-ids"] });
+    expect(personalMarkOf(passportColor.optional())).toEqual({
+      mark: "personal",
+      category: DEFAULT_PERSONAL_CATEGORY,
+      isNot: ["government-ids"],
+    });
   });
 
   it("mark a field not personal on a copy, so a schema it shares stays unmarked", () => {
@@ -89,7 +100,7 @@ describe("a mark through zod's methods", () => {
     [
       "personal",
       () => personal(z.number(), { category: "contact" }),
-      { mark: "personal", category: "contact" },
+      { mark: "personal", category: "contact", isNot: [] },
     ],
     ["person", () => person(z.number()), { mark: "person" }],
     ["notPersonal", () => notPersonal(z.number()), { mark: "not-personal" }],
