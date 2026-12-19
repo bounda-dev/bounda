@@ -207,7 +207,10 @@ export type Defect =
   | "PD24"
   // A copy from before two retentions ended, and a forgetting as a whole, leaves that one short of
   // the whole: what the person is given next goes by the retention of what they had.
-  | "PD29";
+  | "PD29"
+  // A move that a copy restored undid is waited for again at the next one, so a forgetting keeps a
+  // category that holds nothing of the field.
+  | "PD30";
 
 export interface State {
   readonly declared: Declaration;
@@ -215,6 +218,8 @@ export interface State {
   // Outside the database, as no restore takes it back.
   readonly ledger: readonly Entry[];
   readonly ledgerAccepted: Accepted | null;
+  // Where the ledger has the address since before a copy was restored that has none there.
+  readonly undone: readonly Category[];
   // The last copy taken.
   readonly copy: Database | null;
   readonly nextId: number;

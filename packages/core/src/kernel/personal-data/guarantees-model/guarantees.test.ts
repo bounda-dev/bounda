@@ -494,6 +494,22 @@ const DEFECTS: readonly PinnedDefect[] = [
     steps: [by("invoice"), { do: "backUp" }, wait(400), forget(), { do: "restore" }, by("remind")],
   },
   {
+    defect: "PD30",
+    name: "a forgetting destroys a category the address was in only before a copy was restored",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, address: "contact" },
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      deploy({ address: "default" }),
+      deploy({ address: "contact" }),
+      { do: "restore" },
+      deploy({ address: "contracts" }),
+      by("register"),
+      forget(),
+    ],
+  },
+  {
     defect: "PD21",
     name: "a customer with data in two categories is snapshotted again",
     adapters: ["sqlite"],

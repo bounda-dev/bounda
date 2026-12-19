@@ -59,6 +59,7 @@ export const initial = (declared: Declaration, now: number): State =>
       },
       ledger: [],
       ledgerAccepted: null,
+      undone: [],
       copy: null,
       nextId: 1,
     },
@@ -109,6 +110,15 @@ const settle = (draft: Draft): void => {
   const inCopy = db.accepted?.address ?? null;
   const settled = inCopy !== null && inCopy.length === 1 && inCopy[0] === own;
   const address = settled ? inCopy : (behind?.address ?? inCopy);
+  if (settled) {
+    draft.undone = [...draft.undone, ...(behind?.address ?? []).filter((name) => name !== own)];
+  } else if (own !== null) {
+    const waited = draft.undone.some(
+      (name) => name !== own && holds(name) && keepsLess(declared[own], rules[name]),
+    );
+    if (waited) draft.defects.add("PD30");
+    else draft.undone = [];
+  }
   db.accepted = {
     rules,
     address:
@@ -353,7 +363,12 @@ const reconcile = (draft: Draft): void => {
             again.add(person);
           }
         } else if (only === null) {
-          if (idle(draft, person)) forget(draft, asked);
+          if (idle(draft, person)) {
+            forget(draft, asked);
+            if (again.has(person)) left.add(person);
+            again.add(person);
+            expired.add(person);
+          }
         } else {
           const due = db.keys.filter((key) => keys.includes(key.id) && ended(draft, key));
           if (due.length > 0) {
