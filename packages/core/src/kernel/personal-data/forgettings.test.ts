@@ -8,6 +8,7 @@ import {
   firstCovering,
   forgettingsAmong,
   keptUnder,
+  onlyKept,
 } from "./forgettings.ts";
 
 const payload = (
@@ -165,5 +166,16 @@ describe("keptUnder", () => {
     }
     // Once its own is gone, never the one a later forgetting kept.
     expect(keptUnder({ ...older, by: january, kept: kept.slice(1) })).toBeNull();
+  });
+
+  it("needs no names for the one key kept of a category, unless a later forgetting may have kept it", () => {
+    expect(onlyKept({ ...on, by: second, kept: ["k"] })).toBe("k");
+    expect(onlyKept({ ...on, by: first, kept: ["k"] })).toBeNull();
+    expect(onlyKept({ ...on, by: second, kept: ["k", "l"] })).toBeNull();
+    expect(onlyKept({ ...on, by: second, kept: [] })).toBeNull();
+    const forgot = recorded(9, { categories: ["invoices"] });
+    const elsewhere = recorded(10, { retained: ["contact"] });
+    const forgettings = [...on.forgettings, forgot, elsewhere];
+    expect(onlyKept({ ...on, forgettings, by: second, kept: ["k"] })).toBe("k");
   });
 });

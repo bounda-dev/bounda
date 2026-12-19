@@ -3,14 +3,19 @@ import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import type { FieldsArgs } from "../../modules/view.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { ledgerFor } from "../test-support.ts";
 import { BACKFILL_FOLLOW_INTERVAL_MS } from "./backfill.ts";
+import { RESEAL_SWITCH_MS } from "./reseal.ts";
+
+const DAY = 86_400_000;
 
 interface Deploy {
   // Whether the address is marked, in the category the tax id is in.
@@ -18,6 +23,21 @@ interface Deploy {
   // Whether the event has an upcast, which trims the address.
   readonly upcast: boolean;
 }
+
+const entered = {
+  project: ({
+    event,
+    table,
+  }: {
+    readonly event: StoredEvent;
+    readonly table: { insert(row: object): Promise<void> };
+  }) =>
+    table.insert({
+      id: event.id,
+      customerId: event.aggregateId,
+      address: (event.payload as { readonly address: string }).address,
+    }),
+};
 
 const registryOf = ({ marked, upcast }: Deploy): Registry =>
   stamped({
@@ -46,6 +66,12 @@ const registryOf = ({ marked, upcast }: Deploy): Registry =>
                   ? personal(z.string(), { category: "invoices" as never })
                   : notPersonal(z.string()),
               }),
+            evolve: () => ({}),
+          },
+          // Never marked, so it opens under no key that tells which its address goes under.
+          shipped: {
+            payload: ({ z, notPersonal }: EventPayloadArgs) =>
+              z.object({ address: notPersonal(z.string()) }),
             evolve: () => ({}),
           },
         },
@@ -79,6 +105,7 @@ const registryOf = ({ marked, upcast }: Deploy): Registry =>
                   taxId: `tax ${command.payload.nth}`,
                   address: `${command.payload.nth} St`,
                 }),
+                events.shipped?.({ address: `${command.payload.nth} Av` }),
               ],
             },
           },
@@ -87,7 +114,28 @@ const registryOf = ({ marked, upcast }: Deploy): Registry =>
         processes: {},
       },
     },
-    readModels: {},
+    readModels: {
+      // A row per event, its address in the category whether the event marks it there or not.
+      addresses: {
+        view: {
+          fields: ({ f }: FieldsArgs) => ({
+            id: f.string().primaryKey().notPersonal(),
+            customerId: f.string().person(),
+            address: f
+              .string()
+              .optional()
+              .personal({ category: "invoices" as never }),
+          }),
+        },
+        projections: { customer: { invoiced: entered, shipped: entered } },
+        queries: {
+          addresses: {
+            handler: ({ table }: { readonly table: { findMany(): Promise<readonly object[]> } }) =>
+              table.findMany(),
+          },
+        },
+      },
+    },
   } as unknown as Registry);
 
 const stops: (() => Promise<void>)[] = [];
@@ -140,6 +188,22 @@ describe.each(adapters)("what a forgetting kept by law, on %s", (_name, adapterO
       >;
       return {
         app,
+        pass: async (ms: number) => {
+          clock.advance(ms);
+          await app.runUntilIdle();
+        },
+        // The addresses the read model shows on the basis of what a forgetting kept.
+        rows: async () => {
+          const { addresses } = app.queries as unknown as Record<
+            string,
+            (
+              payload: object,
+              options: object,
+            ) => Promise<readonly { readonly address: string | null }[]>
+          >;
+          const rows = await addresses?.({}, { includeRestricted: "erasure-exemption" });
+          return rows?.flatMap(({ address }) => address ?? []).sort();
+        },
         invoice: async (nth: number) => {
           await invoice?.({ customerId: "ana", nth });
           await app.runUntilIdle();
@@ -202,5 +266,36 @@ describe.each(adapters)("what a forgetting kept by law, on %s", (_name, adapterO
       [second, second],
     ]);
     expect(await kept()).toHaveLength(2);
+  });
+
+  // A reseal after a compromise replaces both keys, so no forgetting names either of them.
+  it("goes under the key that replaced its own after a reseal, and with it, as a field marked since and through a rebuild", async () => {
+    const start = opened();
+    const first = await start({ marked: false, upcast: false });
+    await first.invoice(1);
+    await first.app.forget("ana");
+    await first.pass(400 * DAY);
+    await first.invoice(2);
+    await first.app.forget("ana");
+    await first.app.rotateTenantKey({ reseal: true });
+    await first.pass(0);
+    await first.pass(RESEAL_SWITCH_MS);
+    await first.app.rebuildReadModel("addresses");
+    expect(await first.rows()).toEqual(["1 Av", "1 St", "2 Av", "2 St"]);
+    await first.app.stop();
+
+    const { app, kept, keys, pass, rows } = await start({ marked: true, upcast: false });
+    const [[one, ofOne] = [], [two, ofTwo] = []] = await keys();
+    expect([ofOne, ofTwo]).toEqual([one, two]);
+    expect(one).not.toBe(two);
+    // Six years from the first invoice, and not yet from the second.
+    await pass(6 * 366 * DAY - 400 * DAY);
+    expect(await kept()).toEqual([
+      { taxId: null, address: null },
+      { taxId: "tax 2", address: "2 St" },
+    ]);
+    expect(await rows()).toEqual(["2 Av", "2 St"]);
+    await app.rebuildReadModel("addresses");
+    expect(await rows()).toEqual(["2 Av", "2 St"]);
   });
 });

@@ -36,6 +36,8 @@ import {
   forgettingsAmong,
   type KeptKey,
   keptUnder,
+  namedBy,
+  onlyKept,
 } from "./forgettings.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import { type RedactedFeeds, redactedFeeds, undeclaredIn } from "./older-shapes.ts";
@@ -252,12 +254,15 @@ export const openSealedWith: OpenSealedWithFunction = (keys) => async (sealed) =
   return key === null ? null : { value: await unseal({ key, sealed }) };
 };
 
+type Retained = Omit<KeptKey<StoredPersonalKey>, "names">;
+
 // Each person's forgettings, keys and discarded key are read once per transaction, which a store
 // whose transactions run one at a time keeps from changing while it runs.
 export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }) => {
   const forgettings = cached<readonly Forgetting[]>();
   const held = new Map<string, Promise<PersonalKey | null>>();
-  const retained = cached<readonly KeptKey<StoredPersonalKey>[]>();
+  const retained = cached<readonly Retained[]>();
+  const names = cached<readonly string[]>();
   const discarded = cached<PersonalKey>();
 
   const forgettingsOf = (person: string): Promise<readonly Forgetting[]> =>
@@ -296,31 +301,35 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
     return { key: await added, discarded: false };
   };
 
-  const retainedOf = (
-    person: string,
-    category: string,
-  ): Promise<readonly KeptKey<StoredPersonalKey>[]> =>
-    retained(JSON.stringify([person, category]), async () => {
-      const kept: KeptKey<StoredPersonalKey>[] = [];
-      for (const { category: of, key, retainedSince } of await keys.list(person)) {
-        if (of !== category || retainedSince === null) continue;
-        const replaced = await keys.predecessors(person, [key.fingerprint]);
-        kept.push({ key, retainedSince, names: [key.fingerprint, ...replaced] });
-      }
-      return kept;
-    });
+  const retainedOf = (person: string, category: string): Promise<readonly Retained[]> =>
+    retained(JSON.stringify([person, category]), async () =>
+      (await keys.list(person)).flatMap(({ category: of, key, retainedSince }) =>
+        of === category && retainedSince !== null ? [{ key, retainedSince }] : [],
+      ),
+    );
+
+  const namesOf = (person: string, fingerprint: string): Promise<readonly string[]> =>
+    names(JSON.stringify([person, fingerprint]), async () =>
+      namedBy(await forgettingsOf(person)).has(fingerprint)
+        ? [fingerprint]
+        : [fingerprint, ...(await keys.predecessors(person, [fingerprint]))],
+    );
 
   const retainedBy = async (
     person: string,
     category: string,
     by: Forgetting,
   ): Promise<ChosenKey> => {
-    const key = keptUnder({
-      forgettings: await forgettingsOf(person),
-      category,
-      by,
-      kept: await retainedOf(person, category),
-    });
+    const kept = await retainedOf(person, category);
+    const of = { forgettings: await forgettingsOf(person), category, by };
+    const key =
+      onlyKept({ ...of, kept })?.key ??
+      keptUnder({
+        ...of,
+        kept: await Promise.all(
+          kept.map(async (one) => ({ ...one, names: await namesOf(person, one.key.fingerprint) })),
+        ),
+      });
     if (key === null) return thrownAway(person);
     return { key: { ...(await keys.open(person, key)), retained: true }, discarded: false };
   };

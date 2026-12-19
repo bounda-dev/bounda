@@ -50,6 +50,25 @@ export const sealingKeySource: SealingKeySourceFunction = ({ keys, eventStore })
   },
 });
 
+export interface RememberingReplacedFunction {
+  (source: SealingKeySource): SealingKeySource;
+}
+
+// Asks once what each key replaced, which never changes while a person holds it: for work of many
+// batches that ends, as a rebuild, which meets a person again in each.
+export const rememberingReplaced: RememberingReplacedFunction = (source) => {
+  const replaced = new Map<string, readonly string[]>();
+  return {
+    ...source,
+    predecessors: async (person, fingerprints) => {
+      const id = JSON.stringify([person, ...fingerprints]);
+      const known = replaced.get(id) ?? (await source.predecessors(person, fingerprints));
+      replaced.set(id, known);
+      return known;
+    },
+  };
+};
+
 const indexerOf = (databaseKey: Pick<DatabaseKey, "indexer"> | null): DatabaseKey["indexer"] => {
   if (databaseKey === null) {
     throw new ConfigurationError(

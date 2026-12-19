@@ -77,7 +77,7 @@ import { digest, fingerprintReadModel } from "./fingerprint.ts";
 import { freshMark, sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
-import { openReadModelSealing } from "./sealing.ts";
+import { openReadModelSealing, rememberingReplaced } from "./sealing.ts";
 import { leftBehind, sealedForGood, settledTypes } from "./settled-scrubs.ts";
 import { eventMark, streamMarkOf } from "./stream-marks.ts";
 
@@ -517,7 +517,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     // Read before the database's key: a rebuild that carries a reseal's mark indexes under the key
     // that reseal put in force.
     const resealed = personal ? await storage.checkpointStore.get(RESEAL_MARK) : 0;
-    const sealing = await openReadModelSealing({
+    const sealingSource = await openReadModelSealing({
       layouts: [layout],
       keys: personalKeys,
       eventStore,
@@ -526,6 +526,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         : null,
       scheduler: storage.scheduler,
     });
+    const sealing = { ...sealingSource, keys: rememberingReplaced(sealingSource.keys) };
     // The whole shadow is indexed under the database's key in force when it starts, which the
     // table's epoch mark says once it takes the live one's place, and carries the reseal's mark the
     // stream held then; a rebuild paused under another key or mark starts again from a fresh shadow.

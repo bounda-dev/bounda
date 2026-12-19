@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import type { SealedValue } from "../../adapter/storage/personal-key-store.ts";
+import type { SealedValue, StoredPersonalKey } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
@@ -977,20 +977,52 @@ describe("createResealKeys", () => {
     const at = await forget({ retained: ["invoices"], fingerprints: [first.fingerprint] });
     const second = await keep("invoices", "2026-02-01T00:00:00.000Z");
     await forget({ retained: ["invoices"], fingerprints: [second.fingerprint] });
-    const replacing = await newStoredKey();
-    await storage.transact((transaction) =>
-      transaction.personalKeys.supersede("ro", first, {
-        ...replacing,
-        at: "2026-03-01T00:00:00.000Z",
+    const replace = async (from: StoredPersonalKey) => {
+      const fresh = await newStoredKey();
+      await storage.transact((transaction) =>
+        transaction.personalKeys.supersede("ro", from, {
+          ...fresh,
+          at: "2026-03-01T00:00:00.000Z",
+        }),
+      );
+      return fresh;
+    };
+    const firstReplaced = await replace(first);
+    const under = async (position: number) =>
+      (await reseal().event("ro", "invoices", position)).key;
+    expect(await under(at - 1)).toMatchObject({
+      fingerprint: firstReplaced.fingerprint,
+      retained: true,
+    });
+    expect(await under(at)).toMatchObject({ fingerprint: second.fingerprint });
+    // Both replaced, no forgetting names either.
+    const secondReplaced = await replace(second);
+    expect(await under(at - 1)).toMatchObject({ fingerprint: firstReplaced.fingerprint });
+    expect(await under(at)).toMatchObject({ fingerprint: secondReplaced.fingerprint });
+  });
+
+  it("asks what a kept key replaced only when no forgetting names it, once a transaction", async () => {
+    const { storage, keep, forget } = await forgettings("ro");
+    const named = await keep("invoices");
+    const at = await forget({ retained: ["invoices"], fingerprints: [named.fingerprint] });
+    const unnamed = await keep("profile");
+    await forget({ retained: ["profile"], fingerprints: [] });
+    await forget({ retained: ["profile"], fingerprints: [] });
+    const asked: (readonly string[])[] = [];
+    const keys = createResealKeys({
+      transaction: storage,
+      keys: keysOver({
+        ...storage.personalKeys,
+        predecessors: async (person: string, fingerprints: readonly string[]) => {
+          asked.push(fingerprints);
+          return storage.personalKeys.predecessors(person, fingerprints);
+        },
       }),
-    );
-    expect(await reseal().event("ro", "invoices", at - 1)).toMatchObject({
-      discarded: false,
-      key: { fingerprint: replacing.fingerprint, retained: true },
     });
-    expect(await reseal().event("ro", "invoices", at)).toMatchObject({
-      key: { fingerprint: second.fingerprint },
-    });
+    for (const category of ["invoices", "profile", "invoices", "profile"]) {
+      expect(await keys.event("ro", category, at - 1)).toMatchObject({ discarded: false });
+    }
+    expect(asked).toEqual([[unnamed.fingerprint]]);
   });
 
   it("reads what a forgetting left retained, the person holding no key in force of it, under the one an earlier forgetting names", async () => {

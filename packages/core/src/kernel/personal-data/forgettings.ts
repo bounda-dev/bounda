@@ -66,6 +66,17 @@ export const firstCovering: FirstCoveringFunction = (forgettings, category, posi
   return null;
 };
 
+export interface NamedByFunction {
+  (forgettings: readonly Forgetting[]): ReadonlySet<string>;
+}
+
+// The fingerprints the forgettings name. A key still kept that is among them is named by the one
+// that kept it, as one that names it later destroys it. A key kept that is not was put in place of
+// one that is by a reseal, or was kept by a forgetting recorded before they named any: only the
+// names of those it replaced tell which.
+export const namedBy: NamedByFunction = (forgettings) =>
+  new Set(forgettings.flatMap(({ payload }) => payload?.fingerprints ?? []));
+
 export interface KeptKey<Key> {
   readonly key: Key;
   readonly retainedSince: string;
@@ -116,4 +127,23 @@ export const keptUnder: KeptUnderFunction = ({ forgettings, category, by, kept }
         : last,
     first,
   ).key;
+};
+
+export interface OnlyKeptArgs<Key> extends Omit<KeptUnderArgs<Key>, "kept"> {
+  readonly kept: readonly Key[];
+}
+
+export interface OnlyKeptFunction {
+  <Key>(args: OnlyKeptArgs<Key>): Key | null;
+}
+
+// What `keptUnder` answers when it takes no names, which cost a read of the store: the one key
+// kept of the category, when no later forgetting could have kept it.
+export const onlyKept: OnlyKeptFunction = ({ forgettings, category, by, kept }) => {
+  const [only, ...others] = kept;
+  if (only === undefined || others.length > 0) return null;
+  const later = forgettings.some(
+    (one) => one.position > by.position && coverOf(one, category) === "retained",
+  );
+  return later ? null : only;
 };

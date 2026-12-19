@@ -1,7 +1,14 @@
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createDisposableKey, type PersonalKey } from "../personal-data/crypto.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
-import { type Forgetting, firstCovering, keptUnder } from "../personal-data/forgettings.ts";
+import {
+  coverOf,
+  type Forgetting,
+  firstCovering,
+  keptUnder,
+  namedBy,
+  onlyKept,
+} from "../personal-data/forgettings.ts";
 import type { CategoryKey, PersonalKeys } from "../personal-data/wrapped-keys.ts";
 
 // The keys a read model's values are sealed and opened with. A key no store holds any more, or
@@ -45,6 +52,9 @@ interface Kept extends CategoryKey {
 
 const isKept = (key: CategoryKey): key is Kept => key.retainedSince !== null;
 
+// Whether no reseal has superseded it.
+const inPlace = ({ key }: CategoryKey): boolean => key.successor === undefined;
+
 // The newest a forgetting kept comes last.
 const byRetainedSince = (a: Kept, b: Kept): number => (a.retainedSince < b.retainedSince ? -1 : 1);
 
@@ -53,13 +63,14 @@ interface ChosenArgs {
   // The person's, oldest first.
   readonly forgettings: readonly Forgetting[];
   // By the fingerprint of a key kept that no forgetting names, those of the keys a reseal replaced
-  // by it.
+  // by it, once fetched.
   readonly replaced: ReadonlyMap<string, readonly string[]>;
   readonly person: string;
   readonly category: string;
   readonly event: StoredEvent | null;
 }
 
+// `unnamed` when it takes what a kept key of the category replaced, not fetched yet.
 const chosen = ({
   held,
   forgettings,
@@ -67,7 +78,7 @@ const chosen = ({
   person,
   category,
   event,
-}: ChosenArgs): PersonalKey | null => {
+}: ChosenArgs): PersonalKey | "unnamed" | null => {
   const ofCategory = held.filter((key) => key.category === category);
   const fingerprints = new Set(
     event === null
@@ -90,10 +101,15 @@ const chosen = ({
     );
   }
   if (since.cover === "forgot") return null;
+  const of = { forgettings, category, by: since.forgetting };
+  const only = onlyKept({ ...of, kept });
+  if (only !== null) return only.key;
+  const named = namedBy(forgettings);
+  if (kept.some(({ key: { fingerprint: own } }) => !named.has(own) && !replaced.has(own))) {
+    return "unnamed";
+  }
   return keptUnder({
-    forgettings,
-    category,
-    by: since.forgetting,
+    ...of,
     kept: kept.map((one) => ({
       ...one,
       names: [one.key.fingerprint, ...(replaced.get(one.key.fingerprint) ?? [])],
@@ -131,6 +147,8 @@ export const createSealingKeyRing: CreateSealingKeyRingFunction = ({ keys, fetch
   const held = new Map<string, readonly CategoryKey[]>();
   const forgotten = new Map<string, readonly Forgetting[]>();
   const replaced = new Map<string, readonly string[]>();
+  // The categories a value was written in that took what a kept key replaced.
+  const unnamed = new Set<string>();
   let disposable: Promise<PersonalKey> | null = null;
   // One key no store keeps per person the ring writes for without a key of their own.
   const discarded = new Map<string, Promise<PersonalKey>>();
@@ -141,31 +159,45 @@ export const createSealingKeyRing: CreateSealingKeyRingFunction = ({ keys, fetch
     discarded.set(person, created);
     return created;
   };
-  // With the names a reseal replaced, of those kept keys alone that no forgetting names.
-  const fetchForgettings = async (
-    persons: ReadonlyMap<string, readonly CategoryKey[]>,
-  ): Promise<void> => {
-    if (persons.size === 0) return;
-    const theirs = await keys.forgettingsOf([...persons.keys()]);
-    for (const [person, own] of persons) {
-      const forgettings = theirs.get(person) ?? [];
-      const named = new Set(forgettings.flatMap(({ payload }) => payload?.fingerprints ?? []));
-      for (const { fingerprint } of own.filter(isKept).map(({ key }) => key)) {
-        if (named.has(fingerprint)) continue;
+  const fetchForgettings = async (persons: readonly string[]): Promise<void> => {
+    if (persons.length === 0) return;
+    const theirs = await keys.forgettingsOf(persons);
+    for (const person of persons) forgotten.set(person, theirs.get(person) ?? []);
+  };
+  // Asked of the store a key at a time, so only for the categories that took it: most values go
+  // under the key their event opened under. For every person held at once, so the batch that lacks
+  // one person's runs again once, not once for each.
+  const fetchReplaced = async (): Promise<void> => {
+    const missing = [...forgotten].flatMap(([person, forgettings]) => {
+      const named = namedBy(forgettings);
+      const theirs = (held.get(person) ?? []).filter(isKept).filter(inPlace);
+      return [...unnamed].flatMap((category) => {
+        const kept = theirs.filter((one) => one.category === category);
+        // Whichever kept the category, the first leaves the most to tell apart.
+        const by = forgettings.find((one) => coverOf(one, category) === "retained");
+        if (by === undefined || onlyKept({ forgettings, category, by, kept }) !== null) return [];
+        return kept
+          .map(({ key }) => key.fingerprint)
+          .filter((fingerprint) => !named.has(fingerprint) && !replaced.has(fingerprint))
+          .map((fingerprint) => ({ person, fingerprint }));
+      });
+    });
+    await Promise.all(
+      missing.map(async ({ person, fingerprint }) => {
         replaced.set(fingerprint, await keys.predecessors(person, [fingerprint]));
-      }
-      forgotten.set(person, forgettings);
-    }
+      }),
+    );
   };
   const fetch = async (persons: Iterable<string>): Promise<void> => {
     const missing = [...new Set(persons)].filter((person) => !held.has(person));
-    if (missing.length === 0) return;
+    if (missing.length === 0) return fetchReplaced();
     const fetched = await keys.heldAllOf(missing);
     // Read after their keys, so a forgetting that changed the keys read is among them: read
     // before, one committed in between would leave the key given after it as held all along. A
     // ring that fetches on its own reads them when it writes, which a query never does.
-    if (!fetching) await fetchForgettings(fetched);
+    if (!fetching) await fetchForgettings(missing.filter((person) => fetched.has(person)));
     for (const person of missing) held.set(person, fetched.get(person) ?? []);
+    if (!fetching) await fetchReplaced();
   };
   const of = async (person: string): Promise<readonly CategoryKey[]> => {
     const known = held.get(person);
@@ -176,29 +208,33 @@ export const createSealingKeyRing: CreateSealingKeyRingFunction = ({ keys, fetch
   };
   // What the person holds in force or kept, without the keys a reseal superseded.
   const own = async (person: string): Promise<readonly CategoryKey[]> =>
-    (await of(person)).filter(({ key }) => key.successor === undefined);
+    (await of(person)).filter(inPlace);
+  const forWrite: SealingKeys["forWrite"] = async (person, category, event) => {
+    if (person === null) {
+      disposable ??= createDisposableKey();
+      return disposable;
+    }
+    const theirs = await own(person);
+    if (fetching && event !== null && theirs.length > 0 && !forgotten.has(person)) {
+      await fetchForgettings([person]);
+    }
+    const key = chosen({
+      held: theirs,
+      forgettings: forgotten.get(person) ?? [],
+      replaced,
+      person,
+      category,
+      event,
+    });
+    if (key !== "unnamed") return key ?? discardedOf(person);
+    unnamed.add(category);
+    if (!fetching) throw new KeysMissingError([person]);
+    await fetchReplaced();
+    return forWrite(person, category, event);
+  };
   return {
     fetch,
-    forWrite: async (person, category, event) => {
-      if (person === null) {
-        disposable ??= createDisposableKey();
-        return disposable;
-      }
-      const theirs = await own(person);
-      if (fetching && event !== null && theirs.length > 0 && !forgotten.has(person)) {
-        await fetchForgettings(new Map([[person, theirs]]));
-      }
-      return (
-        chosen({
-          held: theirs,
-          forgettings: forgotten.get(person) ?? [],
-          replaced,
-          person,
-          category,
-          event,
-        }) ?? discardedOf(person)
-      );
-    },
+    forWrite,
     forOpen: async (person, fingerprint) =>
       (await of(person)).find(({ key }) => key.fingerprint === fingerprint)?.key ?? null,
     kept: async (person, category) =>
