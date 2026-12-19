@@ -13,8 +13,6 @@ import {
 } from "./state.ts";
 import { type AdapterName, createWorld, type World } from "./world.ts";
 
-const SECOND_SNAPSHOT: Defect = "PD21";
-
 const BASES: readonly Basis[] = [null, "erasure-exemption", "legal-claims"];
 
 const PERSONS: readonly Person[] = ["ana", "bo"];
@@ -119,13 +117,7 @@ export const runSequence: RunSequenceFunction = async ({
       state = after(state, step, at, { event, texts }).state;
       if (world.stuck() !== null) say(`work due at ${world.stuck()} is never done`);
       for (const { subscriber, why } of await world.failures()) {
-        // Its error is withheld while a restriction covers the customer's data.
-        const known =
-          adapter === "sqlite" &&
-          subscriber === "snapshot:customer" &&
-          state.db.standing.includes(SECOND_SNAPSHOT) &&
-          (why === null || why.startsWith("UNIQUE constraint failed: bounda_person_rows."));
-        if (!known || into.includes(SECOND_SNAPSHOT)) say(`${subscriber} fails: ${why}`);
+        say(`${subscriber} fails: ${why}`);
       }
       await check(world, state, say);
       await checkEnds(world, state, say);

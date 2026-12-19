@@ -67,6 +67,7 @@ import {
   personalKeysIndexStatements,
   personalKeysTableStatement,
   personRowsBackfillStatements,
+  personRowTriggersAgainStatements,
   restrictedPersonsTableStatements,
   restrictionStatements,
   restrictionsTableStatement,
@@ -511,6 +512,14 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
     },
     { version: 21, migrate: (tx) => keepImplementations(tx, tables) },
     { version: 22, migrate: (tx) => declareImplementations(tx, tables) },
+    {
+      version: 23,
+      migrate: async (tx) => {
+        for (const statement of personRowTriggersAgainStatements(tables)) {
+          await tx.run(statement, []);
+        }
+      },
+    },
   ],
 });
 

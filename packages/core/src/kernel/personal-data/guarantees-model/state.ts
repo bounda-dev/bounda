@@ -162,10 +162,6 @@ export interface Database {
   accepted: Accepted | null;
   // How many of the ledger's entries it holds.
   applied: number;
-  // How many events each customer has, one for each reminder that failed among them.
-  events: Record<Person, number>;
-  // The defects no step can be kept off, once the database is in one.
-  standing: Defect[];
 }
 
 export type Reason = "requested" | "objection" | "retention";
@@ -184,8 +180,7 @@ export type Entry =
 
 /**
  * The defects known and not fixed. Each is pinned by its name in `guarantees.test.ts`, and a step
- * that would run into one is not taken, or what it breaks is excused while it is `standing`: once it
- * is fixed, remove it here and what names it.
+ * that would run into one is not taken: once it is fixed, remove it here and what names it.
  */
 export type Defect =
   // A value sealed, or moved, into a category a forgetting kept is destroyed.
@@ -196,8 +191,6 @@ export type Defect =
   | "PD18"
   // Part of PD18: a value kept, moved to a category no forgetting covered, is sealed in force.
   | "kept data moved in force"
-  // SQLite refuses every snapshot of a customer after the first, with data in two categories.
-  | "PD21"
   // A copy from before a value was moved destroys it, when the key it was moved out of went since.
   | "PD23"
   // A copy from before a retention ended brings back what it destroyed, for as long as a restriction

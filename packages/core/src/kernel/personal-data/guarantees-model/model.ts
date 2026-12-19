@@ -54,8 +54,6 @@ export const initial = (declared: Declaration, now: number): State =>
         accounts: {},
         accepted: null,
         applied: 0,
-        events: { ana: 0, bo: 0 },
-        standing: [],
       },
       ledger: [],
       ledgerAccepted: null,
@@ -416,23 +414,6 @@ const remind = ({ db, now }: Draft): void => {
     if (reminder.ran || reminder.at > now) continue;
     reminder.ran = true;
     db.order += 1;
-    db.events[reminder.person] += 1;
-  }
-};
-
-// A snapshot is taken every two events, and the one after the first is refused while the customer's
-// events are sealed under two keys.
-const snapshot = ({ db }: Draft): void => {
-  for (const person of ["ana", "bo"] as const) {
-    const under = new Set(
-      db.values
-        .filter((value) => value.person === person && opens({ db }, value))
-        .map((value) => value.under),
-    );
-    under.delete("clear");
-    if (db.events[person] > 2 && under.size > 1 && !db.standing.includes("PD21")) {
-      db.standing.push("PD21");
-    }
   }
 };
 
@@ -442,7 +423,6 @@ const stepping = (state: State, now: number, work: (draft: Draft) => void): Afte
   work(draft);
   // Those a copy restored has yet to run.
   remind(draft);
-  snapshot(draft);
   const { now: _, defects, ...after } = draft;
   return { state: after, defects };
 };
@@ -464,7 +444,6 @@ const write = (draft: Draft, step: Write, written: Written): void => {
     return;
   }
   db.order += 1;
-  db.events[who] += 1;
   db.activity[who] = { last: now, forgotten: false };
   if (step.do !== "visit") {
     const { type, fields } = FIELDS[step.do];

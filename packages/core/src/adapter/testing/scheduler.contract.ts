@@ -763,6 +763,23 @@ export const schedulerContract: SchedulerContractFunction = ({ create }) => {
       expect(await scheduler.forget("c-1")).toEqual([]);
     });
 
+    it("replaces a command by one that names a person under two keys, and forgets it", async () => {
+      const persons = [held("c-1", "1"), held("c-1", "2")];
+      for (const total of [1, 2, 3]) {
+        const command = testCommand("1", { total });
+        await scheduler.schedule({
+          dedupeKey: "a",
+          command,
+          executeAt: at(1_000),
+          scheduledAt: at(1_000),
+          context: testContext,
+          persons,
+        });
+        expect(await scheduler.list()).toMatchObject([{ command, persons }]);
+      }
+      expect(await scheduler.forget("c-1")).toHaveLength(1);
+    });
+
     it("reseals a command in place, claimed or not, keeping its time, attempts and claim", async () => {
       const payload = { email: "ada@example.com", note: 1 };
       const sealed = { email: testSealedValue("c-1", "1"), note: 1 };

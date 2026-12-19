@@ -84,6 +84,18 @@ export const idempotencyStoreContract: IdempotencyStoreContractFunction = ({ cre
       });
     });
 
+    it("takes an expired key again for an answer that names a person under two keys, and erases it", async () => {
+      await keys.add("c-1", D, stored("1"));
+      await keys.add("c-1", "invoices", stored("2"));
+      const persons = [held("c-1", "1"), held("c-1", "2")];
+      await store.put({ ...record("k1", 1_000), persons, now });
+      const again = { ...record("k1"), persons };
+      await store.put({ ...again, now: later(1_000) });
+      expect(await store.get({ key: "k1", now: later(1_000) })).toEqual(again);
+      await store.forget("c-1");
+      expect(await store.get({ key: "k1", now: later(1_000) })).toEqual(erasedAt("k1"));
+    });
+
     it("erases the answer of every record that names a person, and no other, keeping their keys taken", async () => {
       await keys.add("c-1", D, stored("1"));
       await keys.add("c-2", D, stored("2"));

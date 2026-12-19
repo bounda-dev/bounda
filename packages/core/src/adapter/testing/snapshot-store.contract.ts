@@ -172,6 +172,25 @@ export const snapshotStoreContract: SnapshotStoreContractFunction = ({ create })
       expect(left).toEqual([null, "2", null, null]);
     });
 
+    it.each([
+      ["under keys of two categories", held("c-1", "2")],
+      ["under a key and in the clear", held("c-1", null)],
+    ])(
+      "replaces a snapshot by one that names a person twice, %s, and forgets it",
+      async (_, again) => {
+        await keys.add("c-1", D, stored("1"));
+        await keys.add("c-1", "invoices", stored("2"));
+        const persons = [held("c-1", "1"), again];
+        await store.put(order42);
+        for (const version of [300, 400]) {
+          await store.put({ ...order42, version, persons });
+          expect(await store.get(order42)).toEqual({ ...order42, version, persons });
+        }
+        await store.forget("c-1");
+        expect(await store.get(order42)).toBeNull();
+      },
+    );
+
     it("writes nothing for a person whose key was kept past a forgetting", async () => {
       await keys.add("c-1", "invoices", stored("1"));
       await keys.retain("c-1", "f-1", {
