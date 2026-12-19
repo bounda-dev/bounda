@@ -33,11 +33,13 @@ const CATEGORIES = {
 type Category = keyof typeof CATEGORIES;
 type Held = Readonly<Record<string, unknown>>;
 
-// What a deploy declares of the event `Ordered`: its fields, each in a category, and how an upcast
-// makes them of those it had before; and a category declared as another.
+type Upcast = (payload: Held) => Held;
+
+// What a deploy declares of the event `Ordered`: its fields, each in a category, and how upcasts
+// make them of those it had before; and a category declared as another.
 interface Shape {
   readonly fields: Readonly<Record<string, Category>>;
-  readonly upcast?: (payload: Held) => Held;
+  readonly upcast?: Upcast | readonly Upcast[];
   readonly as?: Readonly<Partial<Record<Category, Category>>>;
 }
 
@@ -70,7 +72,7 @@ const registryOf = ({ fields, upcast, as = {} }: Shape): Registry =>
             evolve: () => ({}),
           },
         },
-        ...(upcast === undefined ? {} : { upcasts: { ordered: { upcasts: [upcast] } } }),
+        ...(upcast === undefined ? {} : { upcasts: { ordered: { upcasts: [upcast].flat() } } }),
         commands: {
           order: {
             module: {
@@ -796,6 +798,42 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
     const restored = await deploy(before, shape("contact"));
     await restored.pass();
     expect(await held(restored)).toEqual(live);
+  });
+
+  // What tells the ones left whole is where they are and the newest of their versions.
+  it.fails("keeps what a walk moved of an event in an older shape, between two it left whole", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const upcast = [
+      (payload: Held) => ({ ...payload, address: "the address" }),
+      (payload: Held) => ({ ...payload }),
+    ];
+    const shape = (email: Category): Shape => ({ fields: { email, address: "contact" }, upcast });
+    const first = await deploy(adapter, { fields: { email: "contact" } });
+    const second = await deploy(adapter, {
+      fields: { email: "contact", address: "invoices" },
+      upcast: upcast.slice(0, 1),
+    });
+    await second.order();
+    await first.order("c-2");
+    await second.order("c-3");
+    await first.app.stop();
+    await second.app.stop();
+    const before = copy();
+    const third = await deploy(adapter, shape("books"));
+    await third.pass();
+    await third.app.stop();
+    const back = await deploy(adapter, shape("contact"));
+    await back.app.forget("c-2");
+    await back.pass();
+    const live = await back.held("c-2");
+    await back.app.stop();
+    const restored = await deploy(before, shape("contact"));
+    await restored.pass();
+    expect([live, await restored.held("c-2")]).toEqual([
+      { email: "books", address: null },
+      { email: "books", address: null },
+    ]);
   });
 
   it("keeps what a walk moved though the ledger holds its place from before", async () => {
