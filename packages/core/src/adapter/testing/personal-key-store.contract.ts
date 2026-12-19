@@ -376,6 +376,21 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
       ]);
     });
 
+    it("refuses to keep a key the person holds already, in force or kept, and leaves it as it is", async () => {
+      const args = { since: "2026-02-01T00:00:00.000Z", lastActiveAt: "2026-01-15T00:00:00.000Z" };
+      const later = { ...args, since: "2026-04-01T00:00:00.000Z" };
+      await store.add("c-1", "invoices", stored("held"));
+      await store.keep("c-1", "invoices", stored("moved"), args);
+      const before = await store.list("c-1");
+      for (const name of ["held", "moved"]) {
+        await expect(store.keep("c-1", "invoices", stored(name), later)).rejects.toThrow();
+      }
+      expect(await store.list("c-1")).toEqual(before);
+      expect(await store.get("c-1", "invoices")).toEqual(stored("held"));
+      await store.keep("c-2", "invoices", stored("held"), args);
+      expect(await store.list("c-2")).toHaveLength(1);
+    });
+
     it("keeps a key as one a forgetting already kept, beside the key in force and others kept, never in force itself", async () => {
       const earlier = {
         since: "2026-02-01T00:00:00.000Z",

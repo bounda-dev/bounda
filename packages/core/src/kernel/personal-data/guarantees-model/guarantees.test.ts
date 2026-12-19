@@ -443,7 +443,20 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
-    name: "a copy projected once a value moved stays until the next rebuild, though it moved on",
+    name: "a copy a redaction projected once a value moved stays until a rebuild, though it moved on",
+    steps: [
+      by("invoice"),
+      wait(400),
+      by("invoice", "bo"),
+      deploy({ address: "contact" }),
+      by("register"),
+      { do: "accept" },
+      { do: "redact", who: "bo", nth: 4 },
+      deploy({ address: "contracts" }),
+    ],
+  },
+  {
+    name: "a rebuild leaves out of a column what moved on from its category, forgotten since",
     steps: [
       by("invoice"),
       wait(400),

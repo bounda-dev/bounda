@@ -252,7 +252,8 @@ export const namesPerson: NamesPersonFunction = (row, person, keep = []) =>
  * `lastActiveAt` given, whatever keys of the category the person holds, and records the category as
  * `add` does: what a value kept in another category is sealed under once its field moves to this
  * one, so it stays kept and its retention runs from where it ran. It never becomes the key in force,
- * nor changes it. Called inside a transaction, with a key the store does not hold.
+ * nor changes it. Called inside a transaction, with a new key: one the person already holds under
+ * that fingerprint is left as it is, and the call rejects.
  *
  * `listDue` lists, least recently active first, the keys of a category, in force or retained,
  * whose person is not restricted, and `holdDue` sets the hold of one of them, which only the

@@ -121,7 +121,8 @@ Over SQL, `createSqlAcceptedDeclarationStore` and `acceptedDeclarationTableState
 
 `PersonalKeyStore.keep` stores a new key as one a forgetting already kept, with the `since` and
 `lastActiveAt` it is given, beside the key in force and others kept of the category, and records the
-category as `add` does. It is never the key in force. The runtime calls it for what a forgetting had
+category as `add` does. It is never the key in force, and one the person already holds under that
+fingerprint is refused. The runtime calls it for what a forgetting had
 kept, when its field [moves to another category](/personal-data/changing-the-declaration/#changing-a-category).
 A custom adapter adds it; the storage contracts cover it.
 
