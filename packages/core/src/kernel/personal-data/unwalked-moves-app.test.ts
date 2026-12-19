@@ -145,8 +145,8 @@ const deployment = () => {
         clock.set(new Date(clock.now().getTime() + days * DAY));
         await app.runUntilIdle();
       },
-      forget: (customer: string, category: Category) =>
-        app.forget(customer, { categories: [category as never] }),
+      forget: (customer: string, ...categories: readonly Category[]) =>
+        app.forget(customer, { categories: categories as never }),
       redact: async (...fields: readonly string[]) => {
         const { id, aggregateType, aggregateId, type } = await ordered();
         return app.redact("c-1", {
@@ -470,6 +470,104 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
     await restored.pass(31);
     expect(await restored.held()).toEqual({ address: null });
   });
+
+  // Each starts in the first category, where the copy is taken, and does nothing of the walk before
+  // the end but what a forgetting does.
+  const forgetting = (...forget: readonly Category[]) => ({ forget });
+  const moving = (email: Category, address: Category) => ({ email, address });
+  it.each([
+    [
+      "reached nothing, the move undone since",
+      moving("contact", "contact"),
+      [
+        moving("invoices", "contact"),
+        forgetting("books"),
+        moving("contact", "contact"),
+        forgetting("contact"),
+      ],
+      { email: null, address: null },
+    ],
+    [
+      "reached another field's values alone",
+      moving("contact", "offers"),
+      [
+        moving("books", "invoices"),
+        forgetting("books"),
+        moving("offers", "offers"),
+        forgetting("offers"),
+      ],
+      { email: "books", address: null },
+    ],
+    [
+      "was of where the move waited to go, and accepted since",
+      moving("books", "invoices"),
+      [moving("books", "offers"), forgetting("offers"), "accept"],
+      { email: "books", address: "offers" },
+    ],
+    [
+      "was of where the move waited to go, undone since in part",
+      moving("invoices", "invoices"),
+      [
+        moving("books", "invoices"),
+        moving("contact", "books"),
+        forgetting("contact"),
+        moving("books", "contact"),
+      ],
+      { email: "books", address: "invoices" },
+    ],
+    [
+      "found it kept where its move was accepted to leave",
+      moving("contact", "invoices"),
+      [
+        forgetting("invoices"),
+        moving("books", "offers"),
+        "accept",
+        forgetting("contact", "offers"),
+        moving("offers", "contact"),
+      ],
+      { email: "books", address: null },
+    ],
+    [
+      "saved what had left for where the move waits since",
+      moving("offers", "books"),
+      [
+        moving("contact", "offers"),
+        forgetting("offers"),
+        moving("books", "offers"),
+        forgetting("contact"),
+        moving("contact", "offers"),
+        forgetting("contact"),
+      ],
+      { email: "books", address: "books" },
+    ],
+  ] as const)(
+    "holds what the database it was copied from does, where a forgetting %s",
+    async (_what, from, steps, expected) => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      const ordered = (fields: ReturnType<typeof moving>) => deploy(adapter, { fields });
+      let fields = from as ReturnType<typeof moving>;
+      let live = await ordered(fields);
+      await live.order();
+      const before = copy();
+      for (const step of steps) {
+        if (step === "accept") await live.app.acceptPersonalDataChanges();
+        else if ("forget" in step) await live.forget("c-1", ...step.forget);
+        else {
+          await live.app.stop();
+          fields = step;
+          live = await ordered(fields);
+        }
+      }
+      await live.pass();
+      expect(await live.held()).toEqual(expected);
+      await live.app.stop();
+      const restored = await deploy(before, { fields });
+      await restored.pass();
+      await restored.pass();
+      expect(await restored.held()).toEqual(expected);
+    },
+  );
 
   it("applies a redaction the forget ledger holds once the move of what it would take along is accepted", async () => {
     const { adapter, copy } = files();

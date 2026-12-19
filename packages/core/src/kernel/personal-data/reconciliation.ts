@@ -428,11 +428,13 @@ export const forgetAgain: ForgetAgainFunction = async ({
         if (covered === null) return null;
         const scope = scopeOf(covered);
         if (complete) {
+          const then = await keepingOf(transaction, categories, forgottenAt);
           placed = await placing?.asOf(transaction, {
             personId,
             asked: forgottenAt,
             fingerprints,
             covers: (key) => coveredBy(scope, [key]).length > 0,
+            reached: (key) => coveredBy(asScope, [key], then.ends(reason)).length > 0,
           });
         }
         return forgetWithin({

@@ -550,7 +550,7 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
       { address: "invoices" },
       { address: "books" },
     );
-    await app.forget("c-1", { categories: ["contact"] as never });
+    await app.forget("c-1", { categories: ["invoices"] as never });
     expect(await address()).toBe("books");
     await app.stop();
     const undone = await started(adapter, { address: "invoices" }, clock);

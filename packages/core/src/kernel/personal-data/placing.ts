@@ -40,8 +40,10 @@ import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
 export interface ValuePlacing {
   /**
    * Before a forgetting asked for now is written down, so it names the keys the values moved to.
+   * A value it reaches neither where it is nor where its field is stays for the walk, as nothing
+   * the forget ledger holds would tell a copy restored that it moved.
    */
-  now(personId: string): Promise<void>;
+  now(personId: string, covers: (key: HeldPersonalKey) => boolean): Promise<void>;
   /**
    * Unwraps the person's keys, so the transaction `asOf` runs in waits for no remote key service.
    */
@@ -60,6 +62,8 @@ export interface AppliedAgain {
   // The keys it names, any when left out.
   readonly fingerprints?: readonly string[] | undefined;
   covers(key: HeldPersonalKey): boolean;
+  // Whether it reached one like the key when it was asked for, as what it left alone stayed.
+  reached(key: HeldPersonalKey): boolean;
 }
 
 export interface PlacedAsOf {
@@ -113,6 +117,7 @@ const placedIn = (
   person: string,
   event: StoredEvent,
   asked: string | undefined,
+  reached?: (value: SealedValue, category: string) => boolean,
 ): PlacedEvent | null => {
   const owner = eventOwner({ aggregates, processes }, event);
   // Newer code has where the values of what it wrote are.
@@ -151,6 +156,7 @@ const placedIn = (
           written: event.timestamp,
           position: event.position,
           asked: at,
+          reached: reached && ((category) => reached(value, category)),
         });
     // A category the code no longer declares is no place to seal in.
     const into = then === from || (then !== undefined && categories.of(then)) ? then : marked;
@@ -193,7 +199,11 @@ export const createReaches: CreateReachesFunction =
         const placed = placedIn(declared, declaration, person, event, asked);
         for (const { value, into } of placed?.values ?? []) {
           const key = held.get(value.$personal.key);
-          if (key !== undefined && covers({ ...key, category: into })) return true;
+          if (key === undefined) continue;
+          // One it found where the field no longer was, it moved to where it was.
+          if (covers({ ...key, category: into }) || (into !== key.category && covers(key))) {
+            return true;
+          }
         }
       }
       const last = events[batchSize - 1];
@@ -240,7 +250,29 @@ interface Again {
   // The key of its own that takes their place, by category, once one is needed.
   readonly own: Map<string, PersonalKey>;
   readonly kept: () => Promise<RetainKeyArgs>;
+  // Whether it reached the value when it was asked for, had it been in the category.
+  readonly reached: (value: SealedValue, category: string) => boolean;
 }
+
+interface ReachedNowFunction {
+  (
+    held: readonly HeldPersonalKey[],
+    covers: (key: HeldPersonalKey) => boolean,
+  ): (placed: PlacedValue) => boolean;
+}
+
+// Whether a forgetting of what `covers` says reaches the value, where it is or where it belongs.
+const reachedNow: ReachedNowFunction = (held, covers) => {
+  const keys = new Map(held.map((key) => [key.key.fingerprint, key]));
+  const categories = new Set(held.filter(covers).map(({ category }) => category));
+  return ({ value, into }) => {
+    const key = keys.get(value.$personal.key);
+    return (
+      key !== undefined &&
+      (categories.has(into) || covers(key) || covers({ ...key, category: into }))
+    );
+  };
+};
 
 // The fingerprints a payload's values are sealed under.
 const sealedUnder = (payload: unknown): readonly string[] =>
@@ -263,8 +295,14 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     transaction: StorageTransaction,
     person: string,
     after: number,
-    again?: Again,
+    // What a forgetting asked for now covers, or what one applied again puts in place.
+    by: ((key: HeldPersonalKey) => boolean) | Again,
   ): Promise<PlacedPage> => {
+    const again = typeof by === "function" ? undefined : by;
+    const reached =
+      typeof by === "function"
+        ? reachedNow(await transaction.personalKeys.list(person), by)
+        : () => true;
     const events = await transaction.eventStore.readByPerson(
       keepingUnread({ person, afterPosition: after, limit: batchSize }),
     );
@@ -285,12 +323,12 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     // Those it puts them back in though nothing waits there, until the walk.
     const behind = new Map<string, Set<string>>();
     for (const event of events) {
-      const placed = placedIn(declared, declaration, person, event, again?.asked);
+      const placed = placedIn(declared, declaration, person, event, again?.asked, again?.reached);
       if (placed === null) continue;
       const before = sealedBeforeIn(transaction, () => placed.owner);
       const then = again !== undefined && event.timestamp <= again.asked ? again : undefined;
       const sealed: Record<string, unknown> = {};
-      for (const { field, value, into, own } of placed.values) {
+      for (const { field, value, into, own } of placed.values.filter(reached)) {
         if (then !== undefined && !own) {
           const id = `${placed.owner}:${field}`;
           const accepted = acceptedFieldOf(declaration, id) as AcceptedField;
@@ -430,26 +468,30 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
 
   return {
     reaches: createReaches({ ...declared, batchSize }),
-    now: async (person) => {
+    now: async (person, covers) => {
       if (!hasMoved(await storage.acceptedDeclaration.get())) return;
       await unwrap(person);
       // What the walk went past is where its field is.
       let after: number | null = walkedThrough(await storage.checkpointStore.list(), marks);
       while (after !== null) {
         const from: number = after;
-        const page = await storage.transact((transaction) => place(transaction, person, from));
+        const page = await storage.transact((transaction) =>
+          place(transaction, person, from, covers),
+        );
         if (page.discarded) sealedForGood();
         after = page.next;
       }
     },
     unwrap,
-    asOf: async (transaction, { personId, asked, fingerprints, covers }) => {
+    asOf: async (transaction, { personId, asked, fingerprints, covers, reached }) => {
       const keys: string[] = [];
       let discarded = false;
       if (!hasMoved(await transaction.acceptedDeclaration.get())) {
         return { keys, own: [], committed: () => undefined };
       }
-      const given = (await transaction.personalKeys.list(personId)).filter(
+      const held = await transaction.personalKeys.list(personId);
+      const byFingerprint = new Map(held.map((key) => [key.key.fingerprint, key]));
+      const given = held.filter(
         (key) =>
           key.retainedSince === null &&
           fingerprints?.includes(key.key.fingerprint) === false &&
@@ -459,6 +501,10 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         asked,
         since: await givenSince(transaction, personId, asked, given),
         own: new Map(),
+        reached: ({ $personal }, category) => {
+          const key = byFingerprint.get($personal.key);
+          return key !== undefined && reached({ ...key, category });
+        },
         kept: async () => ({
           since: clock.now().toISOString(),
           lastActiveAt:

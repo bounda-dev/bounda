@@ -928,6 +928,21 @@ describe("a field moved to another category", () => {
     // Found where a move went, it got there.
     expect(where(undone, "b", 1, 3, 6)).toBe("b");
     expect(where(field([1, "a"], [2, "b"], [3, "a", "b", "c"], [4, "d"]), "b", 1, 3, 6)).toBe("b");
+    // Where the walk of where the field is now took it, which says nothing of before.
+    const back = field([1, "a"], [2, "b"], [3, "a", "c"], [4, "b"]);
+    expect(where({ ...back, walked: 6 }, "b", 1, 3, 6)).toBe("a");
+    expect(where(back, "b", 1, 3, 6)).toBe("c");
+    // Left alone by a forgetting that reached nothing where it was nor where the field was.
+    const left = (...reached: readonly string[]) =>
+      categoryAt({
+        field: field([1, "a"], [2, "b"]),
+        from: "a",
+        written: days(1).now,
+        position: 6,
+        asked: days(2).now,
+        reached: (category) => reached.includes(category),
+      });
+    expect([left("a"), left("b"), left("c")]).toEqual(["b", "b", "a"]);
     // Before anything is known of it.
     expect(where(field([2, "b", "a"], [3, "c"]), "a", 1, 2)).toBe("b");
     expect(where(field([2, "a"], [3, "c"]), "a", 1, 2)).toBe("a");
@@ -979,8 +994,17 @@ describe("a field moved to another category", () => {
 
   it("has yet to be accepted where a value would go that nobody accepted leaving where it was", () => {
     const kept = { retention: null, survivesRequest: true, survivesObjection: true };
+    const gone = {
+      retention: parseRetention("1d"),
+      survivesRequest: false,
+      survivesObjection: false,
+    };
     const declaration = {
-      categories: { audits: { ...kept, survivesTenant: true, acceptedAt: START } },
+      categories: {
+        audits: { ...kept, survivesTenant: true, acceptedAt: START },
+        letters: { ...kept, survivesTenant: true, acceptedAt: START },
+        notes: { ...gone, survivesTenant: false, acceptedAt: START },
+      },
     };
     const leftAt = (
       position: number,
@@ -1015,6 +1039,9 @@ describe("a field moved to another category", () => {
     // The walk never brought it there to be left.
     expect(leftAt(6, ["orders"], ["audits"], ["audits", "orders"])).toBe(false);
     expect(leftAt(6, ["audits"], ["letters"], ["orders"])).toBe(true);
+    // Nor here, but what was accepted of it took it there, before it was asked for or since.
+    expect(leftAt(6, ["audits"], ["notes"], ["orders"])).toBe(false);
+    expect(leftAt(6, ["audits"], ["notes"], ["audits"], ["orders"])).toBe(true);
     // Left there by a copy that held none, not by an operator.
     const unanswered = { categories: ["orders"], unanswered: true } as const;
     expect(left(["audits"], ["audits", "orders"], unanswered)).toBe(true);

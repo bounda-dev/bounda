@@ -30,7 +30,9 @@ import {
 import {
   inPlace,
   markedIn,
+  movedOn,
   movedTo,
+  placesOf,
   type Whereabouts,
   whereaboutsIn,
   whereaboutsOf,
@@ -125,6 +127,9 @@ export interface CategoryAtArgs {
   readonly position: number;
   // As of then, now when left out.
   readonly asked?: string | undefined;
+  // Whether the forgetting asked for then reached a value of it in the category: it put where the
+  // field was one it reached there or where it was before, any when left out.
+  readonly reached?: ((category: string) => boolean) | undefined;
 }
 
 // Whether the walk of a place brought there a value written at `position` before it.
@@ -135,11 +140,20 @@ export interface CategoryAtFunction {
   (args: CategoryAtArgs): string | undefined;
 }
 
+const anywhere = (): boolean => true;
+
 // Where a value of the field was at `asked`: where the field was marked when it was written, and
 // from there on wherever each move since took it, one that waited, or whose walk never reached it,
-// having left it where it was. The forgetting itself put it where the field was then. What is still
-// in a category a move that waited then left values in was never moved out of it.
-export const categoryAt: CategoryAtFunction = ({ field, from, written, position, asked }) => {
+// having left it where it was. The forgetting itself put what it reached where the field was then.
+// What is still in a category a move that waited then left values in was never moved out of it.
+export const categoryAt: CategoryAtFunction = ({
+  field,
+  from,
+  written,
+  position,
+  asked,
+  reached = anywhere,
+}) => {
   const place = fieldPlace(field, asked);
   if (place.categories.slice(0, -1).includes(from)) return from;
   const places = [...(field.before ?? []), field];
@@ -151,20 +165,16 @@ export const categoryAt: CategoryAtFunction = ({ field, from, written, position,
   const origin = known[first] as AcceptedFieldPlace;
   // Written before anything is known of the field, it was in what a move that waited left, if any.
   const start = origin.acceptedAt <= written ? markedIn(origin) : origin.categories[0];
-  const since = known.slice(first + 1);
-  // Found where one of those moves went, it got there, as by a forgetting of its person.
-  const reached = from === start ? -1 : since.findIndex((each) => markedIn(each) === from);
-  return since
-    .slice(reached + 1)
-    .reduce(
-      (category, next) =>
-        category === undefined ||
-        next.categories.includes(category) ||
-        (next !== place && !walkedPast(next, position))
-          ? category
-          : markedIn(next),
-      reached === -1 ? start : from,
-    );
+  // Found where one of those moves went, it got there, as by a forgetting of its person, unless the
+  // walk of where the field is now is what took it.
+  const told = from !== start && !(markedIn(field) === from && walkedPast(field, position));
+  return known.slice(first + 1).reduce((category, next) => {
+    if (category === undefined || next.categories.includes(category)) return category;
+    const into = markedIn(next);
+    const there = told && into === from;
+    const put = next === place && (reached(category) || (into !== undefined && reached(into)));
+    return put || there || walkedPast(next, position) ? into : category;
+  }, start);
 };
 
 export interface LeftWaitingArgs {
@@ -181,6 +191,24 @@ export interface LeftWaitingFunction {
   (args: LeftWaitingArgs): boolean;
 }
 
+// What a value in the category counted as at the place: where what was accepted of the field since
+// it was last there took it, though no walk did.
+const countedAs = (
+  places: readonly AcceptedFieldPlace[],
+  place: AcceptedFieldPlace,
+  category: string,
+): string => {
+  const known = places.filter(({ acceptedAt }) => acceptedAt <= place.acceptedAt);
+  const last = known.findLastIndex(({ categories }) => categories.includes(category));
+  const there: Whereabouts = new Map([[category, category]]);
+  return last === -1
+    ? category
+    : (known
+        .slice(last + 1)
+        .reduce(movedOn, there)
+        .get(category) as string);
+};
+
 // Whether a value that was in `from` at `asked` has yet to be accepted where the field is now: some
 // move since then goes to a category that keeps less, and nobody accepted it. An acceptance is a
 // place where the field no longer waits, after one where it did.
@@ -192,9 +220,11 @@ export const leftWaiting: LeftWaitingFunction = ({
   position,
   asked,
 }) => {
+  const places = placesOf(field);
   let category = from;
   let place = fieldPlace(field, asked);
-  for (const next of [...(field.before ?? []), field]) {
+  let as = countedAs(places, place, from);
+  for (const next of places) {
     if (next.acceptedAt <= place.acceptedAt) continue;
     const into = markedIn(next);
     // An acceptance leaves the field marked where it was; another deploy moves it elsewhere.
@@ -203,12 +233,17 @@ export const leftWaiting: LeftWaitingFunction = ({
       place.categories.slice(0, -1).includes(category) &&
       into === markedIn(place);
     place = next;
-    if (into === undefined || next.categories.includes(category)) continue;
+    if (into === undefined) continue;
+    if (next.categories.includes(category)) {
+      as = category;
+      continue;
+    }
     const declared = categories.of(into);
-    const asks =
-      declared !== undefined && changeOf(declared, acceptedOf(declaration, category)) !== null;
-    if (asks && !accepted) return true;
-    if (accepted || walkedPast(next, position)) category = into;
+    const asks = (name: string): boolean =>
+      declared !== undefined && changeOf(declared, acceptedOf(declaration, name)) !== null;
+    if (asks(category) && asks(as) && !accepted) return true;
+    as = into;
+    if (walkedPast(next, position)) category = into;
   }
   return field.categories.slice(0, -1).includes(category);
 };
