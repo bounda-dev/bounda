@@ -19,7 +19,7 @@ bounda dead-letters retry 019a0c4e-…
 bounda dead-letters discard 019a0c4e-…
 ```
 
-`list` prints the failed letters, and its [options](/reference/cli/#bounda-dead-letters) narrow
+`list` prints the failed letters, and its [options](/reference/cli/operations/#bounda-dead-letters-list) narrow
 it or print JSON for a script. `retry` runs the failed handler once more and marks
 the letter `retried` if it succeeds; when it fails again the error is printed and the letter stays
 `failed`. `discard` marks it `discarded` without running anything. Letters are never deleted by

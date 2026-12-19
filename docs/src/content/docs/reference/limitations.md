@@ -38,7 +38,7 @@ get today. Each item says why, so nobody discovers it the hard way:
   cursor, as one landed below it, and every entry of a store the configuration does not name, no
   app reads. `bounda forget-ledger prune --all-tenants` prunes them there and names a tenant whose
   database has not applied one that something still applies,
-  [`bounda forget-ledger stranded`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply)
+  [`bounda forget-ledger stranded`](/reference/cli/forget-ledger/#bounda-forget-ledger-stranded)
   lists them and `bounda forget-ledger apply` applies them again, but by hand. A copy taken between
   an entry's time and when it was applied again needs nothing by hand: the ledger keeps the record
   of the application `keepFor` from when it was made, and the copy's reconciliation applies the
@@ -206,7 +206,7 @@ and a master key, kept out of the database and out of JavaScript memory, a whole
 restored, and [found](/personal-data/restores/) whether restored under the running app or while it was stopped,
 what was written before a field was marked [sealed in
 place](/personal-data/marking-later/), [the status of the background
-work](/reference/cli/#bounda-status) and [migrations run before a deploy](/reference/cli/#bounda-migrate),
+work](/reference/cli/operations/#bounda-status) and [migrations run before a deploy](/reference/cli/database/#bounda-migrate),
 [dead letters with a way out](/guides/dead-letters/), [upcasters](/guides/changing-events/) for
 events whose payload changed, [snapshots](/concepts/long-streams/#snapshots) whose validity the
 runtime checks itself, [observability](/reference/observability/) through OpenTelemetry, and a

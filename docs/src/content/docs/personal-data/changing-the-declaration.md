@@ -25,7 +25,7 @@ by category:
 
 Months against days are compared by their shortest and longest, so `1mo` to `30d` waits too. A start
 that leaves something waiting logs a warning that names the categories, and
-[`bounda status`](/reference/cli/#bounda-status) lists them. See what waits and whose data it would
+[`bounda status`](/reference/cli/operations/#bounda-status) lists them. See what waits and whose data it would
 destroy, writing nothing, and accept it:
 
 ```bash

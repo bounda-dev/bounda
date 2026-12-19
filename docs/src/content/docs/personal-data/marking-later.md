@@ -177,4 +177,4 @@ whose scrub it schedules and its entry in the ledger. What the app hands out nam
 type, aggregate and process: a
 `PersonalDataRedacted` as policies, projections and [recipients](/personal-data/recipients/) receive it, a
 tenant's export and
-[`bounda forget-ledger stranded`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply).
+[`bounda forget-ledger stranded`](/reference/cli/forget-ledger/#bounda-forget-ledger-stranded).

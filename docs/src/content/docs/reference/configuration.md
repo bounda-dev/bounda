@@ -27,7 +27,7 @@ for code of your own. See [tenants](/personal-data/keys/#tenants). Such a projec
 export `tenants`, a list of the tenants it serves or a function that resolves to one, which
 commands that go through every tenant reach beside those its stores list, as
 [`bounda forget-ledger prune --all-tenants`](/personal-data/ledger-upkeep/#keeping-the-ledger-short),
-[`bounda personal-data changes --all-tenants`](/reference/cli/#bounda-personal-data-changes),
+[`bounda personal-data changes --all-tenants`](/reference/cli/declaration/#bounda-personal-data-changes),
 [`bounda tenant-key rewrap-master`](/personal-data/rotating-keys/#rotating-the-master-key),
 [`status` and `remove-stale`](/personal-data/rotating-keys/#moving-a-tenants-key-to-another-store) do, and
 so does `forgetTenant` in an app `boot()` creates, which removes the copies of the tenant's key
@@ -91,7 +91,7 @@ export default defineConfig({
   `"us"`, is no transfer; in `"ch"` under one in `"eu"` it is. Keeping it in the European Economic
   Area under a `storage` outside it is none either: chapter V asks for nothing there.
 - The location `storage` declares is the app's. The app refuses to start, with `ConfigurationError`,
-  and [`bounda personal-data inventory`](/reference/cli/#bounda-personal-data-inventory) to draw the
+  and [`bounda personal-data inventory`](/reference/cli/declaration/#bounda-personal-data-inventory) to draw the
   record, on a read model in `readModels`, `personalData.keyWrapper`, `personalData.tenantKeys` or
   `personalData.forgetLedger.store` that declares none, or one under another regime without the
   [safeguard](#stores-in-another-jurisdiction) it takes: each carries the persons' data, or the key that

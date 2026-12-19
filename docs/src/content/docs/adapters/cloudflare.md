@@ -433,7 +433,7 @@ configuration names none, refuses to start with a `ConfigurationError`.
   outside it, so `kvTenantKeys` declares no location and is refused. A store
   of your own declares its place through `defineTenantKeyStore(create, { location: "eu" })` or
   `defineForgetLedger(create, { location })`, which you then answer for.
-- [`bounda personal-data inventory`](/reference/cli/#bounda-personal-data-inventory) says where
+- [`bounda personal-data inventory`](/reference/cli/declaration/#bounda-personal-data-inventory) says where
   each holder and store is kept: `cloudflare, in eu`. Without a jurisdiction it lists the storage,
   and every store that declares no location, as findings.
 

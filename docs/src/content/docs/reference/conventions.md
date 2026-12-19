@@ -200,7 +200,7 @@ Some rules need the modules themselves, so the app checks them when it is create
   read ["OrderPaid"]: run bounda generate again if the module changed since it ran; otherwise
   declare on alone, as a literal of what the module exports, and change it nowhere`, so the types
   the generator wrote never disagree with the app that runs. While `bounda generate --watch` or
-  the `bounda()` Vite plugin catches up with an edit, see [the CLI](/reference/cli/#bounda-generate);
+  the `bounda()` Vite plugin catches up with an edit, see [the CLI](/reference/cli/generate/);
 - a registry that an older `bounda generate` wrote, without that record on every aggregate and
   read model, is refused by every start, `boot()`, `createApp`, `createTestApp`,
   `rebuildReadModel`, the CLI and the hosts of [React Router](/guides/react-router/) and

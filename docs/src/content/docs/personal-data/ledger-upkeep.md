@@ -120,7 +120,7 @@ opened as an app opens it, which creates its table where it is missing. A tenant
 configuration or stores cannot be read is named on stderr, as is one whose entries sit in a store
 whose ledger gives no `forTenant`, and the others are pruned. `pruneTenantForgetLedger` and `listForgetLedgerTenants` from `@bounda-dev/core`, with
 `projectConfig`, `registry` and `tenants()` from `loadProject`, do the same in code (see the
-[CLI](/reference/cli/#bounda-forget-ledger-prune)).
+[CLI](/reference/cli/forget-ledger/#bounda-forget-ledger-prune)).
 
 Every store reached is pruned for every tenant it holds, a store the tenant's configuration no
 longer names included, as one it named before its ledger moved. There an entry goes only once the
@@ -288,4 +288,4 @@ as a request, whenever the person holds a key: list only those forgotten after t
 `app.forgetAgain(entries, { actor })` is the same in code, each entry with its `categories`.
 Without a backup in play, `bounda forget <person>` forgets a person from the command line, `--category`
 naming the categories alone, and `bounda personal-data export <person>` prints their data: see
-the [CLI](/reference/cli/#bounda-personal-data-export-and-bounda-forget-person).
+the [CLI](/reference/cli/person/#bounda-personal-data-export).

@@ -216,9 +216,24 @@ export const SECTIONS: readonly DocsSection[] = [
     summary: "Every command, key, file name and error.",
     groups: [
       {
-        label: "Look it up",
+        label: "Commands",
         pages: [
           { slug: "reference/cli" },
+          { slug: "reference/cli/generate" },
+          { slug: "reference/cli/operations" },
+          { slug: "reference/cli/database" },
+          { slug: "reference/cli/person" },
+          { slug: "reference/cli/declaration" },
+          { slug: "reference/cli/tenant" },
+          { slug: "reference/cli/tenant-key" },
+          { slug: "reference/cli/forget-ledger" },
+          { slug: "reference/cli/shared" },
+          { slug: "reference/cli/in-code" },
+        ],
+      },
+      {
+        label: "Look it up",
+        pages: [
           { slug: "reference/configuration" },
           { slug: "reference/conventions", label: "Conventions" },
           { slug: "reference/errors" },

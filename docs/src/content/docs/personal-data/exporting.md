@@ -319,7 +319,7 @@ const review = await app.as("dpo").exportPersonalData("c-42", { includeWithheld:
 
 `streamPersonalData` takes the same option, as do
 [`personalDataExportResponse`](/guides/react-router/#exporting-a-persons-data) and
-[`bounda personal-data export --include-withheld`](/reference/cli/#bounda-personal-data-export-and-bounda-forget-person).
+[`bounda personal-data export --include-withheld`](/reference/cli/person/#bounda-personal-data-export).
 The [access log](/personal-data/access-log/) records `includeWithheld`, and names, after the person,
 everyone else whose data the values it opened may quote; a value opened of someone whose processing
 is [restricted](/personal-data/restricting/) is named in its record's `restricted` too. Never hand such an export to the person as
@@ -399,7 +399,7 @@ await` left hanging or an iterator dropped, or whose process dies on the way, st
 Every host streams it: your own server with the body above; the Durable Object through `connect`, as a
 stream of the parts over RPC; React Router with
 [`personalDataExportResponse`](/guides/react-router/#exporting-a-persons-data); and the command line with
-[`bounda personal-data export`](/reference/cli/#bounda-personal-data-export-and-bounda-forget-person).
+[`bounda personal-data export`](/reference/cli/person/#bounda-personal-data-export).
 
 Each store keeps the person an event names in a `person` column, indexed with the position, and
 the adapters read by it with `readByPerson`; a scheduled command is found by the `persons` it

@@ -290,7 +290,7 @@ read model may project the event from `projections/bounda/personal-data-redacted
 `PersonalDataRedactedEvent`.
 
 From the command line, `bounda redact <person> --from <file>` reads the events, one a line as JSON
-(see [the CLI reference](/reference/cli/#bounda-redact)).
+(see [the CLI reference](/reference/cli/person/#bounda-redact)).
 
 ## Redactions across releases
 
@@ -325,5 +325,5 @@ the type marks that they make of them otherwise, as `fullName` of `` `${firstNam
 reading nothing else of the event but the type it was stored under, or else in the newest shape the
 redaction named them in that it reads; `current` is left out then. The store and the ledger keep
 them as recorded, so code from before reads them in its own shape, and
-[`bounda forget-ledger stranded`](/reference/cli/#bounda-forget-ledger-stranded-and-bounda-forget-ledger-apply)
+[`bounda forget-ledger stranded`](/reference/cli/forget-ledger/#bounda-forget-ledger-stranded)
 prints each entry as the ledger keeps it, only its types under their current names.

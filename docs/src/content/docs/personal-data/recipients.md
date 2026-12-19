@@ -360,4 +360,4 @@ bounda recipients
 The first prints the person's as JSON; the second, every implementation of the ports that send
 personal data, who receives what goes through it, how many persons were disclosed through it, whether
 its recipient is still being told what came before it, and its failed notices (see
-[the CLI reference](/reference/cli/#bounda-recipients)).
+[the CLI reference](/reference/cli/declaration/#bounda-recipients)).

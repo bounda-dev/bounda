@@ -12,7 +12,7 @@ care while the previous version still runs.
 There are no migration files to write or run. Bounda versions its own tables
 ([what an adapter creates](/adapters/#what-an-adapter-creates)) and brings them forward when the
 app starts, before it serves anything, or before the deploy with
-[`bounda migrate`](/reference/cli/#bounda-migrate):
+[`bounda migrate`](/reference/cli/database/#bounda-migrate):
 
 - A database at the version the installed Bounda expects costs one read, and no lock.
 - A new database, or one that holds none of a set of tables yet, gets those tables as the latest

@@ -289,4 +289,4 @@ bounda restrict c-42 --ground accuracy-contested --category contact
 bounda unrestrict c-42 --notice 7d --ground accuracy-contested
 ```
 
-See [the CLI reference](/reference/cli/#bounda-restrict-and-bounda-unrestrict).
+See [the CLI reference](/reference/cli/person/#bounda-restrict).

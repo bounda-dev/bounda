@@ -209,7 +209,7 @@ holding a page of records at most however much of it was redacted, and `personal
 writes the parts as the same document, as a stream of bytes. React Router answers it from a loader
 with [`personalDataExportResponse`](/guides/react-router/#exporting-a-persons-data), uncached, and the
 CLI with [`bounda personal-data
-export`](/reference/cli/#bounda-personal-data-export-and-bounda-forget-person), to a file readable
+export`](/reference/cli/person/#bounda-personal-data-export), to a file readable
 by its owner alone. Charging for further copies is the app's.
 
 **15(4), the rights of others.** The export hands each person what is theirs alone. A field marked
@@ -597,7 +597,7 @@ store the actor of every change.
 
 ## The record of processing activities (article 30)
 
-[`bounda personal-data inventory`](/reference/cli/#bounda-personal-data-inventory) prints the record
+[`bounda personal-data inventory`](/reference/cli/declaration/#bounda-personal-data-inventory) prints the record
 from the app's modules and configuration, opening no database: the categories with their basis, the
 special categories of data and the criminal data they hold, with their condition or authority, their
 purposes and those the GDPR has rules for, their sources and retention, and the exemptions of 17(3)

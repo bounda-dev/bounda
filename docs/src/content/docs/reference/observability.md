@@ -125,15 +125,15 @@ import { errorFields } from "@bounda-dev/core";
 logger.error("request failed", { path, ...errorFields({ error }) });
 ```
 
-A React Router app exports Bounda's `handleError` from `app/entry.server.tsx`, which logs what a
-loader, an action or the render throws by the same rule: React Router's default logs every message
-and stack, in production too (see [logging errors](/guides/react-router/#logging-errors)).
+Check what your framework logs by itself when a request fails: many log every message and stack, in
+production too. `@bounda-dev/react-router` brings a `handleError` that logs by the same rule
+([logging errors](/guides/react-router/#logging-errors)).
 
 [`runtime.telemetry.errorText: "include"`](/reference/configuration/#telemetry) adds the message
 and the stack everywhere: `errorMessage` and `errorStack` in log lines, `exception.message` and
 `exception.stacktrace` on spans, the message as a failed span's status and `errorMessage` in the
-lag. It is for development: `createTestApp` and the dev server of `@bounda-dev/react-router`
-default to it unless the configuration says otherwise, `bounda --error-text` turns it on for one
+lag. It is for development: `createTestApp` and the [dev server](/guides/react-router/) of
+`@bounda-dev/react-router` default to it unless the configuration says otherwise, `bounda --error-text` turns it on for one
 command, and the logger handed to port implementations follows it too.
 
 The environment variable `BOUNDA_ERROR_TEXT`, `"omit"` or `"include"`, sets it for a deployment
