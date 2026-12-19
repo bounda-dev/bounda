@@ -1,0 +1,252 @@
+import type { Category, Declaration } from "./registry.ts";
+
+// What the model keeps: what a deploy declares of each category, which keys each person holds and
+// which value is under which key. It knows nothing of how the runtime stores any of it.
+
+export type Person = "ana" | "bo";
+
+export type ReadModel = "entries" | "accounts";
+
+// What a query names to read what is kept, or restricted as well; nothing for `null`.
+export type Basis = "erasure-exemption" | "legal-claims" | null;
+
+export type Change = Partial<Declaration>;
+
+export type Step =
+  | { readonly do: "register" | "invoice" | "file" | "visit" | "remind"; readonly who: Person }
+  | {
+      readonly do: "forget";
+      readonly who: Person;
+      // Which categories, the person as a whole when `null`.
+      readonly only: readonly Category[] | null;
+      readonly objection: boolean;
+    }
+  | { readonly do: "restrict"; readonly who: Person; readonly only: "contact" | "records" | null }
+  | { readonly do: "lift"; readonly who: Person }
+  // Redacts one of the person's values that can still be, the `nth` of them round.
+  | { readonly do: "redact"; readonly who: Person; readonly nth: number }
+  | { readonly do: "rebuild"; readonly readModel: ReadModel }
+  | { readonly do: "deploy"; readonly change: Change }
+  | { readonly do: "accept" }
+  | { readonly do: "wait"; readonly days: number }
+  // Waits until a day before, or after, a retention ends: the `nth` of those to come, round.
+  | { readonly do: "near"; readonly side: "before" | "after"; readonly nth: number }
+  | { readonly do: "backUp" }
+  | { readonly do: "restore" };
+
+export const RETENTIONS = ["30d", "1y", "3y", "6y"] as const;
+
+export interface Rule {
+  // `null` for ever.
+  readonly retention: (typeof RETENTIONS)[number] | null;
+  // Whether it outlives a forgetting on request, and one after an objection.
+  readonly request: boolean;
+  readonly objection: boolean;
+}
+
+export type Rules = Readonly<Record<Category, Rule>>;
+
+export const CATEGORIES: readonly Category[] = [
+  "default",
+  "invoices",
+  "contracts",
+  "records",
+  "contact",
+];
+
+export const rulesOf = ({ records, contact, idle }: Declaration): Rules => ({
+  default: { retention: idle, request: false, objection: false },
+  invoices: { retention: "6y", request: true, objection: true },
+  contracts: { retention: "6y", request: true, objection: true },
+  records: { retention: records.retention, request: records.exempt, objection: false },
+  contact: { retention: contact.retention, request: false, objection: false },
+});
+
+export const DAY_MS = 86_400_000;
+
+const YEARS = { "1y": 1, "3y": 3, "6y": 6 } as const;
+
+// Counted here rather than as the app counts it, so that one that ends early or late shows.
+export const endOf = (start: number, { retention }: Pick<Rule, "retention">): number => {
+  if (retention === null) return Number.POSITIVE_INFINITY;
+  if (retention === "30d") return start + 30 * DAY_MS;
+  const from = new Date(start);
+  const end = new Date(start);
+  end.setUTCFullYear(from.getUTCFullYear() + YEARS[retention]);
+  // From the 29th of February to a year without one: the very end of the 28th.
+  return end.getUTCMonth() === from.getUTCMonth()
+    ? end.getTime()
+    : Date.UTC(end.getUTCFullYear(), 2, 1) - 1;
+};
+
+const lasts = (rule: Rule): number => endOf(0, rule);
+
+// Whether data would go that `accepted` keeps.
+export const keepsLess = (declared: Rule, accepted: Rule): boolean =>
+  lasts(declared) < lasts(accepted) ||
+  (accepted.request && !declared.request) ||
+  (accepted.objection && !declared.objection);
+
+export const widest = (one: Rule, other: Rule): Rule => ({
+  retention: lasts(one) >= lasts(other) ? one.retention : other.retention,
+  request: one.request || other.request,
+  objection: one.objection || other.objection,
+});
+
+export interface Key {
+  readonly id: number;
+  readonly person: Person;
+  readonly category: Category;
+  // `null` until an event names the person.
+  lastActive: number | null;
+  // The forgetting that kept it, `null` in force.
+  keptBy: number | null;
+}
+
+export interface Value {
+  readonly text: string;
+  readonly person: Person;
+  readonly event: string;
+  readonly type: "CustomerRegistered" | "InvoiceIssued" | "RecordFiled";
+  readonly field: string;
+  readonly order: number;
+  // The key it is sealed under, `clear` in a field no mark reached, `null` once nothing opens it.
+  under: number | "clear" | null;
+  // The key of the read model's copy, where it is another than the event's; `none` once a rebuild
+  // found nothing in the event to copy.
+  copiedUnder: number | "none" | null;
+  redacted: boolean;
+  // Whether a forgetting ever kept it: from then on only a query that names a basis reads it.
+  kept: boolean;
+}
+
+export interface Forgetting {
+  readonly order: number;
+  readonly person: Person;
+  readonly whole: boolean;
+  readonly categories: readonly Category[];
+  readonly retained: readonly Category[];
+}
+
+interface Reminder {
+  readonly person: Person;
+  // When it runs, and whether it did, and failed.
+  readonly at: number;
+  ran: boolean;
+  readonly values: readonly { readonly text: string; readonly under: number }[];
+}
+
+export interface Restriction {
+  readonly id: number;
+  readonly person: Person;
+  readonly category: Category | null;
+}
+
+export interface Accepted {
+  readonly rules: Rules;
+  // The categories the address may be in, its own last; `null` before any deploy marked it.
+  readonly address: readonly Category[] | null;
+}
+
+// What the database holds, which a copy of it brings back.
+export interface Database {
+  order: number;
+  keys: Key[];
+  values: Value[];
+  forgettings: Forgetting[];
+  reminders: Reminder[];
+  restrictions: Restriction[];
+  activity: Record<Person, { last: number | null; forgotten: boolean }>;
+  // The account's tax id by customer, that of their first invoice.
+  accounts: Partial<Record<Person, string>>;
+  accepted: Accepted | null;
+  // How many of the ledger's entries it holds.
+  applied: number;
+  // How many events each customer has, one for each reminder that failed among them.
+  events: Record<Person, number>;
+  // The defects no step can be kept off, once the database is in one.
+  standing: Defect[];
+}
+
+export type Reason = "requested" | "objection" | "retention";
+
+export type Entry =
+  | {
+      readonly kind: "forgetting";
+      readonly person: Person;
+      readonly only: readonly Category[] | null;
+      readonly reason: Reason;
+      readonly keys: readonly number[];
+    }
+  | { readonly kind: "redaction"; readonly text: string }
+  | { readonly kind: "restriction"; readonly restriction: Restriction }
+  | { readonly kind: "lift"; readonly ids: readonly number[] };
+
+/**
+ * The defects known and not fixed. Each is pinned by its name in `guarantees.test.ts`, and a step
+ * that would run into one is not taken, or what it breaks is excused while it is `standing`: once it
+ * is fixed, remove it here and what names it.
+ */
+export type Defect =
+  // A value sealed, or moved, into a category a forgetting kept is destroyed.
+  | "PD1"
+  // A projection that writes a row whole seals what it read of a kept category in force.
+  | "PD2"
+  // A value moved to a category a forgetting covered is destroyed with nothing to accept.
+  | "PD18"
+  // Part of PD18: a value kept, moved to a category no forgetting covered, is sealed in force.
+  | "kept data moved in force"
+  // SQLite refuses every snapshot of a customer after the first, with data in two categories.
+  | "PD21"
+  // Restricting one category holds back the retention of every other.
+  | "PD22"
+  // A copy from before a value was moved destroys it, when the key it was moved out of went since.
+  | "PD23"
+  // A copy from before a retention ended brings back what it destroyed, for as long as a restriction
+  // given since lasts.
+  | "PD24"
+  // A copy from before two retentions ended, and a forgetting as a whole, leaves that one short of
+  // the whole: what the person is given next goes by the retention of what they had.
+  | "PD29"
+  // A move that a copy restored undid is waited for again at the next one, so a forgetting keeps a
+  // category that holds nothing of the field.
+  | "PD30";
+
+export interface State {
+  readonly declared: Declaration;
+  readonly db: Database;
+  // Outside the database, as no restore takes it back.
+  readonly ledger: readonly Entry[];
+  readonly ledgerAccepted: Accepted | null;
+  // Where the ledger has the address since before a copy was restored that has none there.
+  readonly undone: readonly Category[];
+  // The last copy taken.
+  readonly copy: Database | null;
+  readonly nextId: number;
+}
+
+/**
+ * The values a step writes, with the event that holds them: none for a reminder, which holds them
+ * in its payload.
+ */
+export interface Written {
+  readonly event: string;
+  readonly texts: Readonly<Record<string, string>>;
+}
+
+export const FIELDS = {
+  register: { type: "CustomerRegistered", fields: { name: "default", email: "contact" } },
+  invoice: {
+    type: "InvoiceIssued",
+    fields: { taxId: "invoices", address: "address", email: "contact" },
+  },
+  file: { type: "RecordFiled", fields: { note: "records" } },
+  remind: { type: null, fields: { email: "contact", taxId: "invoices" } },
+} as const;
+
+export type Write = Extract<
+  Step,
+  { readonly do: "register" | "invoice" | "file" | "visit" | "remind" }
+>;
+
+export const isWrite = (step: Step): step is Write => step.do in FIELDS || step.do === "visit";

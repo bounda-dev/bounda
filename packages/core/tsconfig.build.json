@@ -10,6 +10,7 @@
     "src/**/*.test-d.ts",
     "src/**/test-support.ts",
     "src/**/reactive-harness.ts",
+    "src/**/guarantees-model/**",
     "src/**/fixtures/**"
   ]
 }
