@@ -74,6 +74,9 @@ interface Querying<Row extends object> {
 
 const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
 
+// What every category holds, as a deploy may move the address to any of them.
+const ADDRESS = "identifiers";
+
 // The state holds every value a command reads of the customer's events.
 const evolve = ({ state, event }: Folding) => ({
   read: [...state.read, ...Object.values(event.payload)],
@@ -125,14 +128,25 @@ export const registryOf = (
       laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
-        invoices: { basis: "legal-obligation", retention: "6y", ...said },
-        contracts: { basis: "legal-obligation", retention: "6y", ...said },
+        invoices: {
+          basis: "legal-obligation",
+          retention: "6y",
+          holds: ["government-ids", ADDRESS],
+          ...said,
+        },
+        contracts: { basis: "legal-obligation", retention: "6y", holds: [ADDRESS], ...said },
         records: {
           basis: records.exempt ? "public-task" : "contract",
           retention: records.retention,
+          holds: [ADDRESS],
           ...said,
         },
-        contact: { basis: "consent", retention: contact.retention, ...said },
+        contact: {
+          basis: "consent",
+          retention: contact.retention,
+          holds: [ADDRESS],
+          ...said,
+        },
       },
     },
     aggregates: {
