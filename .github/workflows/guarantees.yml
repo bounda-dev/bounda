@@ -1,0 +1,47 @@
+name: Personal data guarantees
+
+# The model of what Bounda promises of personal data
+# (packages/core/src/kernel/personal-data/guarantees-model) against random sequences of operations.
+# Every pull request runs the same few; this runs new and longer ones for minutes. A sequence that
+# breaks a promise fails the run, and its summary gives the seed, the shortest sequence that still
+# breaks it and the command that replays it.
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: The seed of the sequences, a new one when left out.
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  search:
+    name: New sequences on every adapter
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Of each adapter, one after the other.
+      BOUNDA_GUARANTEES_SECONDS: 270
+      BOUNDA_GUARANTEES_RUNS: 1000000
+      BOUNDA_GUARANTEES_LENGTH: 60
+      BOUNDA_GUARANTEES_REPORT: ${{ github.workspace }}/guarantees.md
+      SEED: ${{ inputs.seed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Search
+        run: |
+          BOUNDA_GUARANTEES_SEED="${SEED:-$(date +%s)}" pnpm --filter @bounda-dev/core exec \
+            vitest run src/kernel/personal-data/guarantees-model --typecheck.enabled=false
+      - if: always()
+        name: Summary
+        run: |
+          if [ -f "$BOUNDA_GUARANTEES_REPORT" ]; then
+            cat "$BOUNDA_GUARANTEES_REPORT" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The search did not get to a result: see its log." >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -1,0 +1,222 @@
+import { type Logger, silentLogger } from "../../../contracts/logger.ts";
+import { expectedOf, redactable, refuses } from "./expected.ts";
+import { after, initial, possible } from "./model.ts";
+import { type Declaration, FIRST } from "./registry.ts";
+import {
+  type Basis,
+  type Defect,
+  FIELDS,
+  type Person,
+  type ReadModel,
+  type State,
+  type Step,
+} from "./state.ts";
+import { type AdapterName, createWorld, type World, waitOf } from "./world.ts";
+
+const PERSONS: readonly Person[] = ["ana", "bo"];
+const READ_MODELS: readonly ReadModel[] = ["entries", "accounts"];
+
+// Every value written is its own, `<ana.taxId.12>`, so whatever is read says whose it is, and in
+// characters no sealed value or key has.
+const VALUE = /<(ana|bo)\.\w+\.\d+>/g;
+
+const valuesIn = (read: unknown): ReadonlySet<string> =>
+  new Set(JSON.stringify(read ?? null).match(VALUE) ?? []);
+
+const ofPerson = (texts: Iterable<string>, person: Person): readonly string[] =>
+  [...texts].filter((text) => text.startsWith(`<${person}.`));
+
+export interface Outcome {
+  readonly violations: readonly string[];
+  // How many steps were taken, up to the first that broke a promise.
+  readonly taken: number;
+  // Each step taken, and each left out for a defect.
+  readonly trace: readonly string[];
+}
+
+export interface RunSequenceArgs {
+  readonly adapter: AdapterName;
+  readonly steps: readonly Step[];
+  readonly declaration?: Declaration;
+  // The defects to walk into, rather than skip the step that would.
+  readonly into?: readonly Defect[];
+}
+
+export interface RunSequenceFunction {
+  (args: RunSequenceArgs): Promise<Outcome>;
+}
+
+/**
+ * Runs a sequence on the app and the model alike, and compares after each step what every way of
+ * reading the app answers with what the model says it must. A step the app has nothing to take for,
+ * or that would run into a defect known, is left out.
+ */
+export const runSequence: RunSequenceFunction = async ({
+  adapter,
+  steps,
+  declaration = FIRST,
+  into = [],
+}) => {
+  const violations: string[] = [];
+  const trace: string[] = [];
+  let taken = 0;
+  const logged =
+    (level: string): Logger["warn"] =>
+    (message, fields) => {
+      if (process.env.BOUNDA_GUARANTEES_LOG === "1") {
+        trace.push(`  ! ${level} ${message} ${JSON.stringify(fields)}`);
+      }
+    };
+  const world = await createWorld(adapter, declaration, {
+    ...silentLogger,
+    warn: logged("warn"),
+    error: logged("error"),
+  });
+  let state = initial(declaration, world.now());
+  let values = 0;
+  try {
+    for (const step of steps) {
+      if (!possible(state, step)) continue;
+      if (adapter === "memory" && (step.do === "backUp" || step.do === "restore")) continue;
+      const texts: Record<string, string> = {};
+      if (step.do in FIELDS) {
+        const { who, do: write } = step as { who: Person; do: keyof typeof FIELDS };
+        for (const field of Object.keys(FIELDS[write].fields)) {
+          values += 1;
+          texts[field] = `<${who}.${field}.${values}>`;
+        }
+      }
+      const at = world.now() + (step.do === "wait" ? waitOf(step.days) : 0);
+      const ahead = after(state, step, at, { event: "", texts });
+      const avoided = [...ahead.defects].filter((defect) => !into.includes(defect));
+      if (avoided.length > 0) {
+        trace.push(`(left out, for ${avoided.join(", ")}) ${JSON.stringify(step)}`);
+        continue;
+      }
+      const reached = step.do === "redact" ? redactable(state, step.who) : [];
+      const redacted = step.do === "redact" ? (reached[step.nth % reached.length] ?? null) : null;
+      taken += 1;
+      const say = (violation: string): void => {
+        violations.push(`after step ${taken}: ${violation}`);
+      };
+      trace.push(`${taken}. ${JSON.stringify(step)}`);
+      const answer = await world.take(step, texts, redacted).catch((error: unknown) => {
+        say(`the app fails: ${error}`);
+        return null;
+      });
+      if (answer === null) break;
+      const { refused, event } = answer;
+      if (refused) trace.push("   refused");
+      if (refused !== refuses(state, step)) {
+        say(refused ? "refused, and nothing restricts it" : "taken, and a restriction covers it");
+      }
+      state = after(state, step, at, { event, texts }).state;
+      if (world.stuck() !== null) say(`work due at ${world.stuck()} is never done`);
+      for (const { subscriber, why } of await world.failures()) {
+        const known = adapter === "sqlite" && subscriber === "snapshot:customer";
+        if (!known || into.includes("second snapshot")) say(`${subscriber} fails: ${why}`);
+      }
+      await check(world, state, say);
+      if (violations.length > 0) break;
+    }
+    if (violations.length === 0) {
+      await checkRebuilt(world, state, (violation) => violations.push(`at the end: ${violation}`));
+    }
+  } finally {
+    await world.close();
+  }
+  return { violations, taken, trace };
+};
+
+type Say = (violation: string) => void;
+
+interface Compare {
+  readonly by: string;
+  readonly read: Iterable<string>;
+  // Read by this way, and what it may or may not read; anything else must not be.
+  readonly must: Iterable<string>;
+  readonly may?: Iterable<string>;
+}
+
+const compare = (say: Say, { by, read, must, may = [] }: Compare): void => {
+  const seen = new Set(read);
+  const required = new Set(must);
+  const allowed = new Set([...required, ...may]);
+  const extra = [...seen].filter((text) => !allowed.has(text));
+  const missing = [...required].filter((text) => !seen.has(text));
+  if (extra.length > 0) say(`${by} reads ${extra.join(", ")}, which nothing may read by it`);
+  if (missing.length > 0) say(`${by} does not read ${missing.join(", ")}, which nothing destroyed`);
+};
+
+const check = async (world: World, state: State, say: Say): Promise<void> => {
+  const expected = expectedOf(state);
+  for (const person of PERSONS) {
+    compare(say, {
+      by: `the export of ${person}`,
+      read: valuesIn(await world.exported(person)),
+      must: [...ofPerson(expected.held, person), ...ofPerson(expected.reminded, person)],
+      may: [...ofPerson(expected.stale, person), ...ofPerson(expected.clear, person)],
+    });
+    const given = await world.state(person);
+    if ((given === null) !== expected.refuses(person)) {
+      say(`a command on ${person} was ${given === null ? "" : "not "}refused`);
+    }
+    if (given !== null) {
+      compare(say, {
+        by: `a command on ${person}`,
+        read: valuesIn(given),
+        must: ofPerson(expected.inForce, person),
+      });
+    }
+  }
+  const letters = valuesIn(await world.letters());
+  compare(say, { by: "a dead letter", read: letters, must: [], may: expected.reminded });
+  const bases: readonly Basis[] = [null, "erasure-exemption", "legal-claims"];
+  for (const readModel of READ_MODELS) {
+    for (const basis of bases) {
+      const { must, may } = expected.rows(readModel, basis);
+      compare(say, {
+        by: `${readModel} on ${basis ?? "no basis"}`,
+        read: valuesIn(await world.rows(readModel, basis)),
+        must,
+        may,
+      });
+    }
+  }
+  compare(say, {
+    by: "the database, in the clear,",
+    read: valuesIn(await world.stored()),
+    must: [],
+    may: expected.clear,
+  });
+};
+
+const sorted = (rows: readonly Readonly<Record<string, unknown>>[], stale: ReadonlySet<string>) =>
+  rows
+    .map((row) =>
+      JSON.stringify(
+        Object.entries(row)
+          // Left out and `null` read the same, as does a copy whose event no longer gives it.
+          .filter(([, value]) => value != null && !stale.has(String(value)))
+          .sort(([one], [other]) => one.localeCompare(other)),
+      ),
+    )
+    .sort();
+
+const checkRebuilt = async (world: World, state: State, say: Say): Promise<void> => {
+  const { stale, emails } = expectedOf(state);
+  for (const readModel of READ_MODELS) {
+    const live = sorted(await world.rows(readModel, "legal-claims"), stale);
+    await world.rebuild(readModel);
+    const rebuilt = sorted(await world.rows(readModel, "legal-claims"), new Set());
+    if (JSON.stringify(live) !== JSON.stringify(rebuilt)) {
+      say(`${readModel} rebuilt is ${rebuilt.join(" ")}, and was ${live.join(" ")}`);
+    }
+  }
+  for (const { text, held } of emails) {
+    const found = valuesIn(await world.byEmail(text));
+    if (found.has(text) !== held || (!held && found.size > 0)) {
+      say(`a search by ${text} finds ${found.size === 0 ? "nothing" : [...found].join(", ")}`);
+    }
+  }
+};

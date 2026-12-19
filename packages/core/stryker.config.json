@@ -13,6 +13,7 @@
     "!src/adapter/sqlite/node-sqlite.ts",
     "!src/kernel/test-support.ts",
     "!src/kernel/reactive-harness.ts",
+    "!src/kernel/personal-data/guarantees-model/**",
     "!src/adapter/testing/**",
     "!src/testing/**",
     "!src/node/fixtures/**",

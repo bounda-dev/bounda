@@ -1,0 +1,275 @@
+import type { Table } from "../../../adapter/storage/table.ts";
+import type {
+  CommandPayloadArgs,
+  EventPayloadArgs,
+  PayloadArgs,
+} from "../../../modules/payload.ts";
+import type { Registry } from "../../../modules/registry.ts";
+import type { FieldsArgs } from "../../../modules/view.ts";
+import { stamped } from "../../../testing/stamped.ts";
+
+export type Category = "default" | "invoices" | "contracts" | "records" | "contact";
+
+/**
+ * What a deploy declares. `invoices` and `contracts` are kept by law for 6 years in every one, and
+ * nothing is in `contracts` until a deploy moves the address there; `records`, kept past
+ * a request under an exemption an objection ends, or under none; `contact`, on consent; and the
+ * invoice's address is marked in the category named, or in none yet.
+ */
+export interface Declaration {
+  readonly records: { readonly exempt: boolean; readonly retention: "6y" | "30d" };
+  readonly contact: { readonly retention: "1y" | "30d" };
+  // How long the app keeps a person nobody names, `null` for ever.
+  readonly idle: "3y" | null;
+  readonly address: Category | null;
+}
+
+export const FIRST: Declaration = {
+  records: { exempt: true, retention: "6y" },
+  contact: { retention: "1y" },
+  idle: null,
+  address: "records",
+};
+
+interface EntryRow {
+  readonly entryId: string;
+  readonly customerId: string;
+  readonly name?: string | null;
+  readonly email?: string | null;
+  readonly taxId?: string | null;
+  readonly address?: string | null;
+  readonly note?: string | null;
+}
+
+interface AccountRow {
+  readonly customerId: string;
+  readonly visits: number;
+  readonly taxId: string | null;
+}
+
+interface Folding {
+  readonly state: { readonly read: readonly unknown[] };
+  readonly event: { readonly payload: Readonly<Record<string, unknown>> };
+}
+
+interface Handling {
+  readonly command: { readonly payload: Readonly<Record<string, string>> };
+  readonly state: { readonly read: readonly unknown[] };
+  readonly events: Readonly<Record<string, (payload: unknown) => unknown>>;
+}
+
+interface Projecting<Row extends object> {
+  readonly event: {
+    readonly id: string;
+    readonly aggregateId: string;
+    readonly payload: Readonly<Record<string, string | null>>;
+  };
+  readonly table: Table<Row>;
+}
+
+interface Querying<Row extends object> {
+  readonly query: { readonly payload: { readonly email: string } };
+  readonly table: Table<Row>;
+}
+
+const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
+
+// The state holds every value a command reads of the customer's events.
+const evolve = ({ state, event }: Folding) => ({
+  read: [...state.read, ...Object.values(event.payload)],
+});
+
+const entered = {
+  project: ({ event, table }: Projecting<EntryRow>) =>
+    table.upsert({ entryId: event.id, customerId: event.aggregateId, ...event.payload }),
+};
+
+// Dispatched by name with the customer and the fields of the event it appends, in the clear.
+const appending = (event: string, fields: readonly string[]) => ({
+  module: {
+    payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+      z.object(
+        Object.fromEntries(
+          ["customerId", ...fields].map((field) => [field, notPersonal(z.string())]),
+        ),
+      ),
+    handler: ({ command, events }: Handling) => [
+      events[event]?.(Object.fromEntries(fields.map((field) => [field, command.payload[field]]))),
+    ],
+  },
+});
+
+/**
+ * The app under test as a deploy declares it. `heard` is told the state `peek` was given.
+ */
+export const registryOf = (
+  { records, contact, address }: Declaration,
+  heard: (state: unknown) => void,
+): Registry => {
+  const personal = (category: Category | null) => (args: EventPayloadArgs | CommandPayloadArgs) => {
+    const { z } = args;
+    if (category === null) return args.notPersonal(z.string());
+    return category === "default"
+      ? args.personal(z.string())
+      : args.personal(z.string(), { category: category as never });
+  };
+  const column = (f: FieldsArgs["f"], category: Category) =>
+    category === "default"
+      ? f.string().optional().personal()
+      : f
+          .string()
+          .optional()
+          .personal({ category: category as never });
+  return stamped({
+    personalData: {
+      laws: ["gdpr"],
+      automatedDecisions: {},
+      categories: {
+        invoices: { basis: "legal-obligation", retention: "6y", ...said },
+        contracts: { basis: "legal-obligation", retention: "6y", ...said },
+        records: {
+          basis: records.exempt ? "public-task" : "contract",
+          retention: records.retention,
+          ...said,
+        },
+        contact: { basis: "consent", retention: contact.retention, ...said },
+      },
+    },
+    aggregates: {
+      customer: {
+        stateFingerprint: `address in ${address}`,
+        state: { initialState: { read: [] } },
+        events: {
+          customerRegistered: {
+            payload: (args: EventPayloadArgs) =>
+              args.z.object({ name: personal("default")(args), email: personal("contact")(args) }),
+            evolve,
+          },
+          invoiceIssued: {
+            payload: (args: EventPayloadArgs) =>
+              args.z.object({
+                taxId: personal("invoices")(args),
+                address: personal(address)(args),
+                email: personal("contact")(args),
+              }),
+            evolve,
+          },
+          recordFiled: {
+            payload: (args: EventPayloadArgs) => args.z.object({ note: personal("records")(args) }),
+            evolve,
+          },
+          // Names the customer and holds nothing of theirs: their activity, which a retention
+          // counts from.
+          customerVisited: {
+            payload: ({ z, person }: EventPayloadArgs) =>
+              z.object({ customerId: person(z.string()) }),
+            evolve: ({ state }: Folding) => state,
+          },
+        },
+        commands: {
+          register: appending("customerRegistered", ["name", "email"]),
+          invoice: appending("invoiceIssued", ["taxId", "address", "email"]),
+          file: appending("recordFiled", ["note"]),
+          visit: {
+            module: {
+              payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+                z.object({ customerId: notPersonal(z.string()) }),
+              handler: ({ command, events }: Handling) => [
+                events.customerVisited?.({ customerId: command.payload.customerId }),
+              ],
+            },
+          },
+          peek: {
+            module: {
+              payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+                z.object({ customerId: notPersonal(z.string()) }),
+              handler: ({ state }: Handling) => {
+                heard(state);
+                return [];
+              },
+            },
+          },
+          // Always fails, quoting what it was given: its letter holds its payload and its error.
+          remind: {
+            module: {
+              payload: (args: CommandPayloadArgs) =>
+                args.z.object({
+                  customerId: args.notPersonal(args.z.string()),
+                  email: personal("contact")(args),
+                  taxId: personal("invoices")(args),
+                }),
+              handler: ({ command }: Handling) => {
+                throw new Error(`No reminder reaches ${command.payload.email}`);
+              },
+            },
+          },
+        },
+        policies: {},
+        processes: {},
+      },
+    },
+    readModels: {
+      // A row per event. Each column is in the category of the field it copies, but the address,
+      // in `contact` wherever the event's is, as the event always carries the person's email.
+      entries: {
+        view: {
+          fields: ({ f }: FieldsArgs) => ({
+            entryId: f.string().primaryKey().notPersonal(),
+            customerId: f.string().index().person(),
+            name: column(f, "default"),
+            email: f
+              .string()
+              .optional()
+              .index()
+              .personal({ category: "contact" as never }),
+            taxId: column(f, "invoices"),
+            address: column(f, "contact"),
+            note: column(f, "records"),
+          }),
+        },
+        projections: {
+          customer: { customerRegistered: entered, invoiceIssued: entered, recordFiled: entered },
+        },
+        queries: {
+          entries: { handler: ({ table }: Querying<EntryRow>) => table.findMany() },
+          entriesByEmail: {
+            payload: ({ z }: PayloadArgs) => z.object({ email: z.string() }),
+            handler: ({ query, table }: Querying<EntryRow>) =>
+              table.findMany({ where: { email: query.payload.email } }),
+          },
+        },
+      },
+      // A row per customer, which keeps the tax id of their first invoice and is read and written
+      // whole at each visit.
+      accounts: {
+        view: {
+          fields: ({ f }: FieldsArgs) => ({
+            customerId: f.string().primaryKey().person(),
+            visits: f.number().notPersonal(),
+            taxId: column(f, "invoices"),
+          }),
+        },
+        projections: {
+          customer: {
+            invoiceIssued: {
+              project: async ({ event, table }: Projecting<AccountRow>) => {
+                const { aggregateId: customerId, payload } = event;
+                if ((await table.findOne({ customerId })) !== null) return;
+                await table.insert({ customerId, visits: 0, taxId: payload.taxId ?? null });
+              },
+            },
+            customerVisited: {
+              project: async ({ event, table }: Projecting<AccountRow>) => {
+                const row = await table.findOne({ customerId: event.aggregateId });
+                if (row !== null) await table.upsert({ ...row, visits: row.visits + 1 });
+              },
+            },
+          },
+        },
+        queries: {
+          accounts: { handler: ({ table }: Querying<AccountRow>) => table.findMany() },
+        },
+      },
+    },
+  } as unknown as Registry);
+};
