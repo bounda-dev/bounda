@@ -1,6 +1,6 @@
 import type { Storage } from "../../adapter/adapter.ts";
 import { codePointOrder } from "../../adapter/sql/order.ts";
-import type { StoredPerson } from "../../adapter/storage/person-store.ts";
+import type { StoredPerson, StoredRestriction } from "../../adapter/storage/person-store.ts";
 import {
   DEFAULT_PERSONAL_CATEGORY,
   type HeldPersonalKey,
@@ -156,15 +156,13 @@ export const previewChanges: PreviewChangesFunction = async ({
 
   // Any restriction holds the app's retention, which forgets the person as a whole; a category's is
   // held only by one that covers it.
-  const holds = async (
+  const isHeld = (
     { category, moved }: PersonalDataChange,
-    person: string,
-    row: StoredPerson | null,
-  ): Promise<boolean> =>
-    (row?.restrictedSince ?? null) !== null &&
-    (category === DEFAULT_PERSONAL_CATEGORY ||
-      moved !== null ||
-      covers(await storage.persons.restrictions(person), category));
+    restrictions: readonly StoredRestriction[],
+  ): boolean =>
+    category === DEFAULT_PERSONAL_CATEGORY || moved !== null
+      ? restrictions.length > 0
+      : covers(restrictions, category);
 
   const tallies = waiting.map((change): readonly [PersonalDataChange, Tally] => [
     change,
@@ -192,10 +190,12 @@ export const previewChanges: PreviewChangesFunction = async ({
       // A row is read before its person comes out of the merge.
       const row = rows.get(person) ?? null;
       rows.delete(person);
+      const restrictions =
+        (row?.restrictedSince ?? null) === null ? [] : await storage.persons.restrictions(person);
       for (const [change, tally] of tallies) {
         const of = forgetsFor(change, row, keys.get(person) ?? []);
         if (of.length === 0) continue;
-        if (await holds(change, person, row)) {
+        if (isHeld(change, restrictions)) {
           tally.restricted += 1;
           continue;
         }
