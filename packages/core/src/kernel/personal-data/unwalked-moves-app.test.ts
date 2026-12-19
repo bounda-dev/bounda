@@ -511,7 +511,7 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
   });
 
   // Each starts in the first category, where the copy is taken, and does nothing of the walk before
-  // the end but what a forgetting does.
+  // the end but what a forgetting does, unless it says so.
   const forgetting = (...forget: readonly Category[]) => ({ forget });
   const moving = (email: Category, address: Category) => ({ email, address });
   it.each([
@@ -567,6 +567,19 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
       { email: "books", address: null },
     ],
     [
+      "saved what the walk had brought to a category its field left since",
+      moving("offers", "invoices"),
+      [
+        moving("contact", "invoices"),
+        "walk",
+        moving("books", "invoices"),
+        forgetting("contact"),
+        moving("offers", "invoices"),
+        forgetting("offers"),
+      ],
+      { email: "books", address: "invoices" },
+    ],
+    [
       "saved what had left for where the move waits since",
       moving("offers", "books"),
       [
@@ -591,6 +604,7 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
       const before = copy();
       for (const step of steps) {
         if (step === "accept") await live.app.acceptPersonalDataChanges();
+        else if (step === "walk") await live.pass();
         else if ("forget" in step) await live.forget("c-1", ...step.forget);
         else {
           await live.app.stop();

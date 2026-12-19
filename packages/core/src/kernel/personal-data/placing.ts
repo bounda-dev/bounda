@@ -196,14 +196,29 @@ export const createReaches: CreateReachesFunction =
       );
       for (const event of events) {
         if (event.timestamp > asked) continue;
-        const placed = placedIn(declared, declaration, person, event, asked);
-        for (const { value, into } of placed?.values ?? []) {
-          const key = held.get(value.$personal.key);
-          if (key === undefined) continue;
-          // One it found where the field no longer was, it moved to where it was.
-          if (covers({ ...key, category: into }) || (into !== key.category && covers(key))) {
-            return true;
-          }
+        // One it found where the field no longer was, it moved to where it was.
+        let found = false;
+        const placed = placedIn(
+          declared,
+          declaration,
+          person,
+          event,
+          asked,
+          ({ $personal }, category) => {
+            const key = held.get($personal.key);
+            const reached = key !== undefined && covers({ ...key, category });
+            found ||= reached;
+            return reached;
+          },
+        );
+        if (
+          found ||
+          placed?.values.some(({ value, into }) => {
+            const key = held.get(value.$personal.key);
+            return key !== undefined && covers({ ...key, category: into });
+          })
+        ) {
+          return true;
         }
       }
       const last = events[batchSize - 1];
