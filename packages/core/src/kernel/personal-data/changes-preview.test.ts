@@ -226,6 +226,40 @@ describe.each(adapters)("previewing personal data changes, on %s", (_name, adapt
     });
   });
 
+  it("counts as held by a restriction only whom one covers the category of", async () => {
+    const { app: old, order, later, redeploy } = await prepared(BY_LAW);
+    await order(["c-1", "c-2", "c-3"]);
+    const restrict = (person: string, category: string) =>
+      old.restrict(person, { ground: "accuracy-contested", categories: [category] as never });
+    await restrict("c-2", "default");
+    await restrict("c-3", "orders");
+    later(31);
+    const { app, forgetting } = await redeploy(SHORTER);
+    expect(await app.previewPersonalDataChanges()).toMatchObject({
+      changes: [{ category: "orders", persons: 2, restricted: 1, recipients: [{ persons: 2 }] }],
+    });
+    expect(await forgetting(() => app.acceptPersonalDataChanges())).toEqual({
+      persons: 2,
+      told: 2,
+    });
+    expect(await forgetting(() => app.unrestrict("c-3", { notice: "given" }))).toEqual({
+      persons: 1,
+      told: 1,
+    });
+  });
+
+  it("counts as held from the app's shorter retention whom any restriction covers", async () => {
+    const { app: old, order, later, redeploy } = await prepared(BY_LAW);
+    await order(["c-1", "c-2"]);
+    await old.restrict("c-2", { ground: "accuracy-contested", categories: ["orders"] as never });
+    later(31);
+    const { app, forgetting } = await redeploy({ ...BY_LAW, retention: "30d" });
+    expect(await app.previewPersonalDataChanges()).toMatchObject({
+      changes: [{ category: "default", persons: 1, restricted: 1 }],
+    });
+    expect(await forgetting(() => app.acceptPersonalDataChanges())).toMatchObject({ persons: 1 });
+  });
+
   it("counts what earlier forgettings kept that an exemption dropped no longer keeps, and no one else", async () => {
     const { app: old, order, redeploy } = await prepared(BY_LAW);
     await order(["c-1", "c-2", "c-3", "c-4"]);

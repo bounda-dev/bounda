@@ -30,8 +30,8 @@ start the clock again, and neither does forgetting, which the runtime records in
 active again after being forgotten starts a new clock from that activity; their old events stay
 unreadable. A person with any [restriction](/personal-data/restricting/) is left alone while it lasts,
 since keeping their data is what they asked for, and is forgotten once it is lifted if they are due
-by then; a category's own retention leaves alone only the keys of a restricted category, or of a
-person restricted as a whole.
+by then. A [category's own retention](#each-category-for-its-own-time) waits only for a restriction that covers
+the category.
 
 No timer is armed per person. A subscriber of the dispatcher, `retention`, follows the stream from
 its first event and records in `bounda_persons` when each person was last active and last
@@ -110,8 +110,16 @@ Activity is the person's, as for the app's retention: any event of the app's agg
 them, whatever category it carries, so a customer who keeps ordering keeps their profile. The sweep
 reads each category's keys by their last activity, recorded on every key the person holds in force
 by the same subscriber, `retention`, which runs whenever the app has a retention or declares a
-category; a key whose category is restricted, or whose person is as a whole, is left alone, and a key the sweep could not
+category. A key the sweep could not
 forget waits on its own row, as a person does. `runtime.personalData.retention` is the default
 category's retention, and forgets the person as a whole: every category but those a legal
 obligation keeps, after which each declared category has nothing left to forget but what was
 kept.
+
+A [restriction](/personal-data/restricting/) holds the categories it covers, and the person's others
+go on being forgotten when their own retention ends:
+
+| Past its retention | Waits while the person has a restriction | Forgotten |
+| --- | --- | --- |
+| A category | of that category, or of them as a whole | Once no restriction covers it, whatever others remain |
+| The app's, which forgets the person as a whole | of any category, or of them as a whole | Once none remains |

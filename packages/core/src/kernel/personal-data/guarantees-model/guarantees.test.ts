@@ -375,6 +375,10 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
+    name: "forgets a category past its retention while another is restricted",
+    steps: [by("invoice"), { do: "restrict", who: "ana", only: "records" }, wait(400)],
+  },
+  {
     name: "forgets and redacts again what a copy restored brings back",
     adapters: ["sqlite"],
     steps: [
@@ -468,11 +472,6 @@ const DEFECTS: readonly PinnedDefect[] = [
     defect: "kept data moved in force",
     name: "a field moved after a forgetting that kept it is still read only on a basis",
     steps: [by("invoice"), forget(["records"]), deploy({ address: "contracts" })],
-  },
-  {
-    defect: "PD22",
-    name: "a category restricted leaves the others to their own retention",
-    steps: [by("invoice"), { do: "restrict", who: "ana", only: "records" }, wait(400)],
   },
   {
     defect: "PD23",

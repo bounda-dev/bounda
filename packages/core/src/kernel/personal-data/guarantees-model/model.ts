@@ -269,9 +269,6 @@ const sweep = (draft: Draft): boolean => {
   }
   const due = db.keys.find((key) => ended(draft, key));
   if (due === undefined) return false;
-  if (db.restrictions.some((one) => one.person === due.person)) {
-    draft.defects.add("PD22");
-  }
   forget(draft, { person: due.person, only: null, keys: [due.id], reason: "retention" });
   return true;
 };

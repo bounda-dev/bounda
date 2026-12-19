@@ -19,6 +19,7 @@ import { connect } from "../src/client.ts";
 import { cloudflare } from "../src/definition.ts";
 import { kvTenantKeys } from "../src/tenant-keys.ts";
 import {
+  type categorizedRegistry,
   outage,
   type processRegistry,
   quietRegistry,
@@ -534,6 +535,34 @@ describe("a Bounda Durable Object", () => {
     expect(keys).toEqual([]);
     expect(await settledAlarm(stub)).toBeNull();
   });
+
+  it.each([
+    ["contact", ["contact", "records"], 1],
+    ["records", ["records"], null],
+  ] as const)(
+    "sleeps past a category's retention while %s is restricted, until another one is due",
+    async (restricted, held, hoursLeft) => {
+      const stub = env.CATEGORIZED_STORE.get(env.CATEGORIZED_STORE.newUniqueId());
+      const store = connect<typeof categorizedRegistry>(stub);
+      await store.commands.invoiceCustomer?.({ customerId: "ada" });
+      await store.restrict("ada", {
+        ground: "accuracy-contested",
+        categories: [restricted] as never,
+      });
+      await runInDurableObject(stub, (instance) => backfilled(instance));
+      clock.advance(3_600_000);
+      await runAlarm(stub);
+      const keys = await runInDurableObject(stub as unknown as DurableObjectStub, (_i, state) =>
+        state.storage.sql
+          .exec(`SELECT "category" FROM bounda_personal_keys ORDER BY "category"`)
+          .toArray(),
+      );
+      expect(keys.map(({ category }) => category)).toEqual(held);
+      const armed = await settledAlarm(stub);
+      if (hoursLeft === null) return expect(armed).toBeNull();
+      expect(Math.abs((armed ?? 0) - Date.now() - hoursLeft * 3_600_000)).toBeLessThan(5_000);
+    },
+  );
 
   it("wraps its persons' keys under its tenant's key, kept in KV under the master key in the Worker's secret", async () => {
     const id = env.WRAPPED_STORE.newUniqueId();

@@ -1,5 +1,6 @@
 import type {
   Bare,
+  CategorizedStore,
   EuKeeper,
   EuStore,
   FormerKeeper,
@@ -38,6 +39,7 @@ declare global {
       readonly SLICED_STORE: DurableObjectNamespace<InstanceType<typeof SlicedStore>>;
       readonly REGION_STORE: DurableObjectNamespace<InstanceType<typeof RegionStore>>;
       readonly RETAINED_STORE: DurableObjectNamespace<InstanceType<typeof RetainedStore>>;
+      readonly CATEGORIZED_STORE: DurableObjectNamespace<InstanceType<typeof CategorizedStore>>;
       readonly WRAPPED_STORE: DurableObjectNamespace<InstanceType<typeof WrappedStore>>;
       readonly SNAPSHOT_STORE: DurableObjectNamespace<InstanceType<typeof SnapshotStore>>;
       readonly WITNESSED_STORE: DurableObjectNamespace<InstanceType<typeof WitnessedStore>>;

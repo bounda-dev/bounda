@@ -41,6 +41,7 @@ import {
 import { createPause, holdAfter } from "./hold.ts";
 import type { ForgetIntentions } from "./intention.ts";
 import { NEVER_DUE, type RetentionDueFunction } from "./reconciliation.ts";
+import { covers } from "./refusal.ts";
 import { transactRetrying } from "./transact.ts";
 
 export const RETENTION_SUBSCRIBER: "retention" = "retention";
@@ -144,14 +145,19 @@ const isPast = (
 export const retentionDueOf: RetentionDueOfFunction =
   ({ categories, batchSize, checkpoints }) =>
   async (stores, personId, now, keys) => {
-    const row = await stores.persons.get(personId);
     const keeping = await keepingOf(stores, categories);
-    const past =
-      keys === null
-        ? isIdle(row) && isPast(keeping, categories.default.name, row.lastActiveAt, now)
-        : (row?.restrictedSince ?? null) === null &&
-          keys.every(({ category, lastActiveAt }) => isPast(keeping, category, lastActiveAt, now));
-    if (!past) return false;
+    const isDue = async (): Promise<boolean> => {
+      if (keys === null) {
+        const row = await stores.persons.get(personId);
+        return isIdle(row) && isPast(keeping, categories.default.name, row.lastActiveAt, now);
+      }
+      const restrictions = await stores.persons.restrictions(personId);
+      return keys.every(
+        ({ category, lastActiveAt }) =>
+          !covers(restrictions, category) && isPast(keeping, category, lastActiveAt, now),
+      );
+    };
+    if (!(await isDue())) return false;
     const through = await checkpoints.get(RETENTION_SUBSCRIBER);
     return rowIsCurrent(stores.eventStore, personId, through, batchSize);
   };
@@ -464,12 +470,12 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
           due.person,
           { kind: "keys", fingerprints: [due.fingerprint] },
           async (transaction) => {
-            const [row, key] = await Promise.all([
-              transaction.persons.get(due.person),
+            const [restrictions, key] = await Promise.all([
+              transaction.persons.restrictions(due.person),
               transaction.personalKeys.find(due.person, due.fingerprint),
             ]);
             if (
-              (row?.restrictedSince ?? null) !== null ||
+              covers(restrictions, due.category) ||
               key?.lastActiveAt !== due.lastActiveAt ||
               !(await stillPast(transaction, category, due.lastActiveAt))
             ) {
@@ -511,11 +517,11 @@ export const createRetentionSweep: CreateRetentionSweepFunction = ({
           due.person,
           { kind: "keys", fingerprints: [due.fingerprint] },
           async (transaction) => {
-            const [row, key] = await Promise.all([
-              transaction.persons.get(due.person),
+            const [restrictions, key] = await Promise.all([
+              transaction.persons.restrictions(due.person),
               transaction.personalKeys.find(due.person, due.fingerprint),
             ]);
-            return (row?.restrictedSince ?? null) !== null ||
+            return covers(restrictions, due.category) ||
               key === null ||
               key.retainedSince === null ||
               (await keepingOf(transaction, categories)).keeps(key.category, "requested") ||
