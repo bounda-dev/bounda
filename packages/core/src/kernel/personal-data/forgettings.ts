@@ -85,6 +85,28 @@ export interface KeptKey<Key> {
   readonly names: readonly string[];
 }
 
+export interface KeeperOfArgs extends Omit<KeptKey<unknown>, "key"> {
+  // The person's, oldest first.
+  readonly forgettings: readonly Forgetting[];
+  readonly category: string;
+}
+
+export interface KeeperOfFunction {
+  (args: KeeperOfArgs): Forgetting | undefined;
+}
+
+// The forgetting that kept a key: the first that names it, or one it replaced.
+export const keeperOf: KeeperOfFunction = ({ forgettings, category, names, retainedSince }) =>
+  forgettings.find(({ payload }) =>
+    payload?.fingerprints?.some((fingerprint) => names.includes(fingerprint)),
+  ) ??
+  forgettings.findLast(
+    (one) =>
+      one.payload?.fingerprints === undefined &&
+      coverOf(one, category) === "retained" &&
+      one.timestamp <= retainedSince,
+  );
+
 export interface KeptUnderArgs<Key> {
   // The person's, oldest first.
   readonly forgettings: readonly Forgetting[];
@@ -107,18 +129,8 @@ export interface KeptUnderFunction {
 // Where there is none, it holds what moved to the category already kept, which no forgetting found
 // there: never what one left of it.
 export const keptUnder: KeptUnderFunction = ({ forgettings, category, by, kept }) => {
-  const keeperOf = ({ names, retainedSince }: (typeof kept)[number]): Forgetting | undefined =>
-    forgettings.find(({ payload }) =>
-      payload?.fingerprints?.some((fingerprint) => names.includes(fingerprint)),
-    ) ??
-    forgettings.findLast(
-      (one) =>
-        one.payload?.fingerprints === undefined &&
-        coverOf(one, category) === "retained" &&
-        one.timestamp <= retainedSince,
-    );
   const candidates = kept.flatMap((one) => {
-    const position = keeperOf(one)?.position;
+    const position = keeperOf({ ...one, forgettings, category })?.position;
     return position === undefined || position > by.position ? [] : [{ ...one, position }];
   });
   const [first, ...rest] = candidates;

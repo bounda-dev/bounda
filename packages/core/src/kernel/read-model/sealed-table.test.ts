@@ -44,6 +44,8 @@ const keysOf = (retained: readonly string[] = []): SealingKeys => {
   };
   return {
     forWrite: (person) => (person === null ? createDisposableKey() : keyOf(person)),
+    forCopy: keyOf,
+    inPlaceOf: keyOf,
     forOpen: async (person, fingerprint) => {
       const key = await keyOf(person);
       return key.fingerprint === fingerprint ? key : null;

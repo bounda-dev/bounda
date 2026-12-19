@@ -1,6 +1,7 @@
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import { isRetainedKey } from "../../adapter/storage/restricted-persons.ts";
 import {
+  FORGOTTEN_KEY,
   RETAINED_KEY_PREFIX,
   type StoredPersonalField,
   storedFields,
@@ -18,6 +19,7 @@ import {
   unseal,
 } from "../personal-data/crypto.ts";
 import type { SealingKeys } from "./sealing-keys.ts";
+import { type Handling, type ReadValue, writtenKey } from "./written-key.ts";
 
 type Row = Record<string, unknown>;
 
@@ -67,12 +69,24 @@ export interface SealingContext {
   readonly indexer: BlindIndexer | null;
   // The event being projected, `null` outside a projection.
   readonly event: () => StoredEvent | null;
+  // Where the values written may come from, as `writtenKey` takes them; none outside a projection.
+  readonly handlings?: () => readonly Handling[];
   // Told of each personal value a read opens, with the key it was written under.
   readonly onOpen?: (read: KeyedPerson) => void;
+  // Told of each with the value itself, what a projection may write back.
+  readonly onRead?: (read: ReadValue) => void;
 }
 
 const keyText = (key: PersonalKey): string =>
   key.retained ? `${RETAINED_KEY_PREFIX}${key.fingerprint}` : key.fingerprint;
+
+export interface FingerprintInFunction {
+  (keyText: string): string;
+}
+
+// The fingerprint a key field names, kept past a forgetting or not.
+export const fingerprintIn: FingerprintInFunction = (keyText) =>
+  isRetainedKey(keyText) ? keyText.slice(RETAINED_KEY_PREFIX.length) : keyText;
 
 export interface IndexOfArgs {
   readonly context: Pick<SealingContext, "layout" | "indexer">;
@@ -121,6 +135,8 @@ export interface SealedValuesArgs {
   readonly person: string | null;
   // Whether `values` is a whole row, whose personal fields left out have no value.
   readonly whole: boolean;
+  // The key every value goes under, for those whose row says it already.
+  readonly under?: PersonalKey;
 }
 
 export interface SealedValuesFunction {
@@ -130,11 +146,17 @@ export interface SealedValuesFunction {
 const isBlank = (value: unknown): boolean => value === undefined || value === null;
 
 // `values` as the adapter stores them: each sealed field as the JSON of its envelope, under the key
-// `SealingKeys.forWrite` gives, with its blind index when the person holds that key; each personal
+// `writtenKey` gives, with its blind index when the person holds that key; each personal
 // field's key field. A blank sealed field that may be left out stays blank; one that may not is
 // sealed as `null`, so it reads as `null` and the column keeps a value. Throws `ConfigurationError` for a personal value of a
 // row that names no person.
-export const sealedValues: SealedValuesFunction = async ({ context, values, person, whole }) => {
+export const sealedValues: SealedValuesFunction = async ({
+  context,
+  values,
+  person,
+  whole,
+  under,
+}) => {
   const stored: Row = { ...values };
   for (const field of context.layout.personal) {
     if (!(field.field in values) && !whole) continue;
@@ -152,7 +174,20 @@ export const sealedValues: SealedValuesFunction = async ({ context, values, pers
         `Read model "${context.layout.readModel}": a row writes "${field.field}", marked .personal(), without naming its person in "${context.layout.person}": a personal value is kept under its person's key`,
       );
     }
-    const key = await context.keys.forWrite(person, field.category, context.event(), value);
+    const { category } = field;
+    const event = context.event();
+    const key =
+      under ??
+      (isBlank(value)
+        ? await context.keys.forWrite(person, category, event, value)
+        : await writtenKey({
+            keys: context.keys,
+            handlings: context.handlings?.() ?? [],
+            event,
+            person,
+            category,
+            value,
+          }));
     stored[field.keyField] = keyText(key);
     if (!field.sealed) continue;
     const envelope = await seal({
@@ -203,7 +238,7 @@ export interface OpenedRow {
 }
 
 export interface OpenRowArgs {
-  readonly context: Pick<SealingContext, "layout" | "keys" | "onOpen">;
+  readonly context: Pick<SealingContext, "layout" | "keys" | "onOpen" | "onRead">;
   // As the adapter decoded it: any of the stored fields, others a statement selected.
   readonly stored: Row;
   // Leaves the values under a key a forgetting kept unopened, as `null`.
@@ -219,7 +254,7 @@ export interface OpenRowFunction {
 // went around the runtime leaves, reads as `null`: nothing in the clear comes out of a sealed
 // column.
 export const openRow: OpenRowFunction = async ({
-  context: { layout, keys, onOpen },
+  context: { layout, keys, onOpen, onRead },
   stored,
   hideRetained,
 }) => {
@@ -242,11 +277,19 @@ export const openRow: OpenRowFunction = async ({
           isRetainedKey(keyText)
             ? {
                 person: own,
-                fingerprint: keyText.slice(RETAINED_KEY_PREFIX.length),
+                fingerprint: fingerprintIn(keyText),
                 retained: true,
               }
             : { person: own, fingerprint: keyText },
         );
+        if (onRead !== undefined && keyText !== FORGOTTEN_KEY) {
+          // Only one kept is looked up, to tell whether it still is: a key not fetched yet undoes
+          // the batch.
+          const key = isRetainedKey(keyText)
+            ? await keys.forOpen(own, fingerprintIn(keyText))
+            : { fingerprint: keyText, retained: false };
+          if (key !== null) onRead({ person: own, category: field.category, value, key });
+        }
       }
       continue;
     }
@@ -267,7 +310,16 @@ export const openRow: OpenRowFunction = async ({
       fingerprint: envelope.$personal.key,
       ...(key.retained ? { retained: true as const } : {}),
     });
-    row[field.field] = typed(field.definition.type, await unseal({ key, sealed: envelope }));
+    const opened = typed(field.definition.type, await unseal({ key, sealed: envelope }));
+    row[field.field] = opened;
+    if (opened !== null) {
+      onRead?.({
+        person: envelope.$personal.person,
+        category: field.category,
+        value: opened,
+        key,
+      });
+    }
   }
   return {
     row,

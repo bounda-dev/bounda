@@ -2,9 +2,15 @@ import type { ReadModelTransaction } from "../../adapter/adapter.ts";
 import { RETAINED_KEY_PREFIX } from "../../adapter/storage/sealed-fields.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import type { FieldType } from "../../modules/view.ts";
-import { seal, unseal } from "../personal-data/crypto.ts";
+import { type PersonalKey, seal, unseal } from "../personal-data/crypto.ts";
 import { digest } from "./fingerprint.ts";
-import { indexOf, parseEnvelope, type SealingContext, sealedValues } from "./sealed-rows.ts";
+import {
+  fingerprintIn,
+  indexOf,
+  parseEnvelope,
+  type SealingContext,
+  sealedValues,
+} from "./sealed-rows.ts";
 
 type Row = Record<string, unknown>;
 
@@ -20,6 +26,29 @@ const clearValue = (type: FieldType, text: string): unknown => {
   } catch {
     return text;
   }
+};
+
+interface NotedKeyArgs {
+  readonly context: SealingContext;
+  readonly owner: string;
+  readonly category: string;
+  // What the key field holds.
+  readonly noted: unknown;
+}
+
+// The key a value kept in the clear is sealed under once its field is sealed, when its key field
+// names one a forgetting kept, or one that is gone, which leaves the value no one's to read;
+// `undefined` for one in force, or none noted.
+const notedKey = async ({
+  context: { keys },
+  owner,
+  category,
+  noted,
+}: NotedKeyArgs): Promise<PersonalKey | undefined> => {
+  if (typeof noted !== "string") return undefined;
+  const key = await keys.forOpen(owner, fingerprintIn(noted));
+  if (key === null) return keys.forWrite(null, category, null);
+  return key.retained ? keys.inPlaceOf(owner, [{ key }]) : undefined;
 };
 
 export interface SettledPatchArgs {
@@ -51,6 +80,15 @@ export const settledPatch: SettledPatchFunction = async ({ context, stored, rein
       const text = typeof value === "string" ? value : JSON.stringify(value);
       const clear = clearValue(field.definition.type, text);
       if (owner !== null) {
+        const under =
+          context.handlings === undefined
+            ? await notedKey({
+                context,
+                owner,
+                category: field.category,
+                noted: stored[field.keyField],
+              })
+            : undefined;
         Object.assign(
           patch,
           await sealedValues({
@@ -58,6 +96,7 @@ export const settledPatch: SettledPatchFunction = async ({ context, stored, rein
             values: { [field.field]: clear },
             person: owner,
             whole: false,
+            ...(under === undefined ? {} : { under }),
           }),
         );
         continue;

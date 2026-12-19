@@ -2,7 +2,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { Adapter } from "../../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../../adapter/sqlite/node-sqlite.ts";
 import { createFixedClock } from "../../../contracts/clock.ts";
-import { ProcessingRestrictedError } from "../../../contracts/errors.ts";
+import { ProcessingRestrictedError, ReadModelRestoringError } from "../../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../../contracts/ids.ts";
 import type { Logger } from "../../../contracts/logger.ts";
 import { memory } from "../../../memory/index.ts";
@@ -272,12 +272,27 @@ export const createWorld = async (
     stuckAt = (await app.nextDueAt())?.toISOString() ?? null;
   };
 
+  // Several read models to rebuild for what the backfill sealed are rebuilt one at a time, and a
+  // read of one whose turn has not come is refused until then, so whoever reads tries again.
+  const served = async (): Promise<void> => {
+    for (let round = 0; round < MAX_ROUNDS; round += 1) {
+      try {
+        await app.exportPersonalData("ana");
+        return;
+      } catch (error) {
+        if (!(error instanceof ReadModelRestoringError)) throw error;
+        await idle();
+      }
+    }
+  };
+
   // The backfill rests between two walks, so what a step leaves it to move waits for the next.
   const settle = async (step: Step): Promise<void> => {
     await idle();
     if (step.do !== "deploy" && step.do !== "accept" && step.do !== "restore") return;
     clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
     await idle();
+    await served();
   };
 
   await idle();

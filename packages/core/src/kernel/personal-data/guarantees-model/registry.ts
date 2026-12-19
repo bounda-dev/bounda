@@ -45,6 +45,12 @@ interface AccountRow {
   readonly customerId: string;
   readonly visits: number;
   readonly taxId: string | null;
+  readonly lastTaxId: string | null;
+}
+
+interface HistoryRow {
+  readonly customerId: string;
+  readonly taxIds: readonly string[] | null;
 }
 
 interface Folding {
@@ -253,14 +259,15 @@ export const registryOf = (
           },
         },
       },
-      // A row per customer, which keeps the tax id of their first invoice and is read and written
-      // whole at each visit.
+      // A row per customer, which keeps the tax ids of their first invoice and of their last, and
+      // is read and written whole at each invoice and each visit.
       accounts: {
         view: {
           fields: ({ f }: FieldsArgs) => ({
             customerId: f.string().primaryKey().person(),
             visits: f.number().notPersonal(),
             taxId: column(f, "invoices"),
+            lastTaxId: column(f, "invoices"),
           }),
         },
         projections: {
@@ -268,8 +275,12 @@ export const registryOf = (
             invoiceIssued: {
               project: async ({ event, table }: Projecting<AccountRow>) => {
                 const { aggregateId: customerId, payload } = event;
-                if ((await table.findOne({ customerId })) !== null) return;
-                await table.insert({ customerId, visits: 0, taxId: payload.taxId ?? null });
+                const { taxId = null } = payload;
+                const row = await table.findOne({ customerId });
+                await table.upsert({
+                  ...(row ?? { customerId, visits: 0, taxId }),
+                  lastTaxId: taxId,
+                });
               },
             },
             customerVisited: {
@@ -282,6 +293,33 @@ export const registryOf = (
         },
         queries: {
           accounts: { handler: ({ table }: Querying<AccountRow>) => table.findMany() },
+        },
+      },
+      // A row per customer, with the tax id of every invoice in one field.
+      histories: {
+        view: {
+          fields: ({ f }: FieldsArgs) => ({
+            customerId: f.string().primaryKey().person(),
+            taxIds: f
+              .json()
+              .optional()
+              .personal({ category: "invoices" as never }),
+          }),
+        },
+        projections: {
+          customer: {
+            invoiceIssued: {
+              project: async ({ event, table }: Projecting<HistoryRow>) => {
+                const { aggregateId: customerId, payload } = event;
+                const before = (await table.findOne({ customerId }))?.taxIds ?? [];
+                const taxIds = [...before, ...(payload.taxId == null ? [] : [payload.taxId])];
+                await table.upsert({ customerId, taxIds: taxIds.length === 0 ? null : taxIds });
+              },
+            },
+          },
+        },
+        queries: {
+          histories: { handler: ({ table }: Querying<HistoryRow>) => table.findMany() },
         },
       },
     },
