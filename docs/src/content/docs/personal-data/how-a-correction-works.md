@@ -189,6 +189,7 @@ process's event is named in its state's.
 | --- | --- |
 | The type marks a field now, and every instance runs this code | Writes the event in its current shape, as the backfill would, and seals the field there, in the same transaction. The export lists it as redacted under the name it gave |
 | An instance on other marks runs, as the previous code in a rolling deploy | Leaves the event in its stored shape, which that instance reads, and seals the stored fields the value comes from |
+| A value the event holds waits for its [move to another category](/personal-data/changing-the-declaration/#changing-a-category) to be accepted | The same, which leaves that value where it is |
 | The type marks nothing now | The same: the backfill never writes such an event anew |
 
 A field named as an earlier shape held it, as an entry of the ledger recorded then names it, is
@@ -232,13 +233,16 @@ them for good again, under a key let go at once.
 ### What it refuses of an older shape
 
 Each message follows `redact cannot reach the event <id>:`. When the type marks a field now, the
-same call reaches the event once every instance runs this code.
+same call reaches the event once every instance runs this code and no value the event holds waits
+for its move. While one does, the message goes on to name the move: `..., and the event stays in the
+shape it is stored in while what it holds in "invoices" waits for its move to "contact" to be
+accepted: accept it, or redact "phone" too`.
 
 | Message | Why |
 | --- | --- |
 | `it cannot tell which of the fields "address" comes from holds its value` | Two fields move it and neither holds it as such, as in `consent ? CITIES[code] : null`. Either may be only the guard |
 | `it holds "kind", which "address" comes from, in the clear` | Reaching the value needs a field that `redact` never seals, as above |
-| `redacting "address" would also change "phone"` | One stored field gives both. Ask for both, or wait for the deploy to finish |
+| `redacting "address" would also change "phone"` | One stored field gives both. Ask for both, wait for the deploy to finish, or accept the move |
 | `its upcasts make "address" of nothing it holds for the person` | No seal would make it unreadable |
 | `its upcasts cannot read "address" once what it comes from is gone` | An upcaster throws on `null`, as `consent ? dob.slice(0, 4) : null` does. Sealing `consent` alone would leave `dob` readable where it is stored |
 
@@ -250,12 +254,12 @@ reads again on every pass, and `applyAgain` answers `reconciled`.
 
 | | It waits | This code can never apply it |
 | --- | --- | --- |
-| Why | `redact` would [refuse](#what-it-refuses-of-an-older-shape) it while another instance runs the previous code, or [newer code](#redactions-across-releases) recorded it | See [below](#what-this-code-can-never-apply) |
+| Why | `redact` would [refuse](#what-it-refuses-of-an-older-shape) it while another instance runs the previous code or a move waits, or [newer code](#redactions-across-releases) recorded it | See [below](#what-this-code-can-never-apply) |
 | The rest of the entry | Waits with it | Applied, unless another event of it waits |
 | `status().forgetLedger`, and `bounda status` | Counted in `waiting` | Counted in `blocked` |
 | [Freezing the tenant](/personal-data/freezing-a-tenant/) | Refused | Allowed |
 | Logged | No | A warning on every pass: `a redaction the forget ledger holds names a target this code can never apply ...`, with the person, the entry's id and why |
-| How it ends | By itself, once the deploy has finished | With code that can apply it, or a new `redact` by the names the export gives now |
+| How it ends | By itself, once the deploy has finished and the move is accepted | With code that can apply it, or a new `redact` by the names the export gives now |
 
 - **The previous code**, reconciling beside this one, leaves the entry too, applying none of it.
 - **Pruning.** Both prunes, the app's and `bounda forget-ledger prune`, keep the entry past
