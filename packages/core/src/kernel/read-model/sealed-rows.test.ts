@@ -147,9 +147,26 @@ describe("sealedValues and openRow", () => {
     expect(hidden.row.email).toBeNull();
     expect(hidden.row.phone).toBe("1");
     expect(hidden.inForce).toBe(false);
+    // Its key field names the kept key as it was before, until the forgetting is projected.
+    expect(
+      await openRow({
+        context,
+        stored: { id: "r", customerId: "bo", phone: "1", phone__key: bo.fingerprint },
+        hideRetained: true,
+      }),
+    ).toMatchObject({ retained: true, retainedFields: ["phone"], inForce: false });
+    // And one under a key gone since is no more in force than a sealed one is.
+    expect(
+      await openRow({
+        context,
+        stored: { id: "r", customerId: "ana", phone: "1", phone__key: "gone" },
+        hideRetained: true,
+      }),
+    ).toMatchObject({ retained: false, inForce: false });
+    const ana = await keyOf("ana");
     const unmarked = await openRow({
       context,
-      stored: { id: "r", customerId: "ana", phone: "1", phone__key: "k" },
+      stored: { id: "r", customerId: "ana", phone: "1", phone__key: ana.fingerprint },
       hideRetained: true,
     });
     expect(unmarked).toEqual({

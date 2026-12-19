@@ -495,6 +495,66 @@ describe("reading what a copy has not caught up with", () => {
   });
 });
 
+describe("what a statement shows under another name", () => {
+  const twoFields: FieldsRecord = {
+    orderId: f.string().primaryKey(),
+    customerId: f.string().person(),
+    email: f.string().optional().personal().index(),
+    note: f.string().optional().personal({ category: "profile", clear: true }),
+  };
+
+  it("leaves out on no basis a row that shows the key or the envelope of a kept value, of whoever it is, as text or decoded, and no other", async () => {
+    const { layout, keys, storage } = await setUp(twoFields, ["cy"]);
+    const writer = reading({ storage, layout, keys, indexer, view: "all" });
+    await writer.table.insert({ orderId: "o-1", customerId: "cy", email: "old@x" });
+    await writer.table.insert({ orderId: "o-2", customerId: "ana", email: "a@x" });
+    const cy = await storage.table.findOne({ orderId: "o-1" });
+    const ana = await storage.table.findOne({ orderId: "o-2" });
+    const asked = async (
+      row: Record<string, unknown>,
+      view: ReadingArgs["view"] = "unrestricted",
+      matching: readonly string[] | null = [],
+    ) => {
+      const stores = reading({
+        storage: {
+          table: storage.table,
+          client: { get: async () => row, all: async () => [row], raw: null },
+          restricted: noRestrictions,
+        },
+        layout,
+        keys,
+        indexer,
+        view,
+      });
+      stores.client.unrestricted(
+        undefined,
+        matching === null ? undefined : { matching: matching as never },
+      );
+      expect(await stores.client.get("")).toEqual((await stores.client.all(""))[0] ?? null);
+      return stores.client.all("");
+    };
+    const shows = { total: cy?.email__key };
+    const decoded = JSON.parse(String(cy?.email));
+    for (const row of [shows, { env: cy?.email }, { env: decoded }]) {
+      expect(await asked(row)).toEqual([]);
+      expect(await asked(row, "unrestricted", ["email"])).toEqual([]);
+      expect(await asked(row, "unrestricted", null)).toEqual([]);
+      expect(await asked(row, "retained")).toEqual([row]);
+      expect(await asked(row, "all")).toEqual([row]);
+    }
+    // In a column the view keeps in the clear, whose own value is read as it is.
+    expect(await asked({ orderId: "o-9", customerId: "ana", note: cy?.email__key })).toEqual([]);
+    for (const row of [
+      { env: ana?.email, k: ana?.email__key },
+      { env: JSON.parse(String(ana?.email)) },
+      { k: "forgotten", text: "retained: until May", other: `${cy?.email__key} ` },
+      { text: '{"$personal":', data: { $personal: 1 }, none: null, n: 1 },
+    ]) {
+      expect(await asked(row)).toEqual([row]);
+    }
+  });
+});
+
 describe("what the client asks of a read model with fields sealed and in the clear", () => {
   const mixed: FieldsRecord = {
     orderId: f.string().primaryKey(),

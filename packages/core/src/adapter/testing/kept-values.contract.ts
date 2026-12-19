@@ -46,6 +46,8 @@ type CardTypes = {
   readonly phone: "sealed";
   readonly note: "string";
   readonly gathered: "sealed";
+  readonly copied: "sealed";
+  readonly label: "sealed";
 };
 
 interface CardRow {
@@ -57,6 +59,8 @@ interface CardRow {
   readonly phone?: string | null;
   readonly note?: string | null;
   readonly gathered?: readonly (string | null)[] | null;
+  readonly copied?: string | null;
+  readonly label?: string | null;
 }
 
 type Cards = Table<CardRow, CardTypes>;
@@ -66,6 +70,8 @@ type Client = ReadClient<CardRow, unknown, CardTypes>;
 type How =
   // Writes the row with them.
   | "row"
+  // Writes the row with them, the address also in a column of another category.
+  | "copy"
   // Sets them on every row of the customer, reading none.
   | "every"
   // Reads the row and writes it back with them, the address beside the ones gathered before.
@@ -92,6 +98,7 @@ const project = async ({ event, table }: Wrote): Promise<void> => {
   if (how === "every") return table.update({ customerId }, given);
   const row = { cardId, customerId, total: 10 };
   if (how === "row") return table.upsert({ ...row, ...given });
+  if (how === "copy") return table.upsert({ ...row, ...given, copied: given.address ?? null });
   const before = await table.findOne({ cardId });
   const { address, ...rest } = given;
   return table.upsert({
@@ -189,6 +196,9 @@ const registryFor = (cards: string): Registry => {
               .optional()
               .personal({ ...invoices, clear: true }),
             gathered: f.json().optional().personal(invoices),
+            copied: f.string().optional().personal(contact),
+            // Required, and given a value by no projection.
+            label: f.string().personal(contact),
           }),
         },
         projections: {
@@ -236,6 +246,10 @@ const registryFor = (cards: string): Registry => {
             (client) =>
               `SELECT * FROM ${cards} WHERE ${client.unrestricted(undefined, { matching: [] })} OR 1 = 1 ORDER BY card_id`,
           ),
+          slippedKept: statement(
+            (client) =>
+              `SELECT card_id, address FROM ${cards} WHERE ${client.unrestricted(undefined, { matching: [] })} OR 1 = 1 ORDER BY card_id`,
+          ),
           matching: {
             payload: ({ z }: PayloadArgs) => z.object({ email: z.string() }),
             repository: async ({ client, email }: { client: Client; email: string }) =>
@@ -244,6 +258,26 @@ const registryFor = (cards: string): Registry => {
               ),
             handler: ({ repositoryData }: { repositoryData: unknown }) => repositoryData,
           },
+          matchingTotals: statement(
+            async (client) =>
+              `SELECT COUNT(*) AS n, SUM(c.total) AS spent FROM ${cards} AS c WHERE ${client.unrestricted("c", { matching: ["email"] })} AND c.email__index = '${await client.blindIndex("email", "old@x")}'`,
+          ),
+          keyRenamed: statement(
+            (client) =>
+              `SELECT c.card_id, c.email__key AS k FROM ${cards} AS c WHERE ${client.unrestricted("c", { matching: [] })} ORDER BY c.card_id`,
+          ),
+          envelopeRenamed: statement(
+            (client) =>
+              `SELECT c.card_id, c.email AS env FROM ${cards} AS c WHERE ${client.unrestricted("c", { matching: [] })} ORDER BY c.card_id`,
+          ),
+          indexRenamed: statement(
+            async (client) =>
+              `SELECT c.card_id, c.email__index AS ix, CASE WHEN c.email__index = '${await client.blindIndex("email", "old@x")}' THEN 1 END AS hit FROM ${cards} AS c WHERE ${client.unrestricted("c", { matching: [] })} ORDER BY c.card_id`,
+          ),
+          indexNamed: statement(
+            (client) =>
+              `SELECT c.card_id, c.email__index AS ix FROM ${cards} AS c WHERE ${client.unrestricted("c", { matching: ["email"] })} ORDER BY c.card_id`,
+          ),
           matchingPresence: statement(
             (client) =>
               `SELECT c.* FROM ${cards} AS c WHERE ${client.unrestricted("c", { matching: ["address"] })} AND c.address IS NOT NULL ORDER BY c.card_id`,
@@ -304,24 +338,38 @@ const worldOf = async ({ storage, table }: KeptValuesTarget) => {
     expect(one === null).toBe(count === 0);
     return shown(rows);
   };
+  const write = async (
+    given: Given,
+    { on = "c-1", of = "ana", how = "row" }: { on?: string; of?: string; how?: How } = {},
+  ): Promise<void> => {
+    const blank = Object.fromEntries(FIELDS.map((field) => [field, ""]));
+    await app.commands.write?.({ customerId: of, cardId: on, how, ...blank, ...given });
+  };
+  const forget = async (categories?: readonly string[]): Promise<void> => {
+    await app.forget("ana", categories === undefined ? {} : { categories: categories as never });
+  };
   return {
     find,
+    // What `find` answers while the read model may not have caught up, when a count may still hold
+    // a row it no longer reads.
+    rows: async () => {
+      const { rows } = (await ask("find", { args: {} })) as { rows: readonly CardRow[] };
+      return shown(rows);
+    },
+    settled,
+    unsettled: { write, forget },
     sql: async (query: string, payload?: unknown, basis?: Basis) =>
       shown((await ask(query, payload, basis)) as readonly object[]),
     totals: async (query: string, basis?: Basis) => {
       const [row] = (await ask(query, undefined, basis)) as readonly Record<string, unknown>[];
       return { n: Number(row?.n), spent: Number(row?.spent ?? 0) };
     },
-    write: async (
-      given: Given,
-      { on = "c-1", of = "ana", how = "row" }: { on?: string; of?: string; how?: How } = {},
-    ) => {
-      const blank = Object.fromEntries(FIELDS.map((field) => [field, ""]));
-      await app.commands.write?.({ customerId: of, cardId: on, how, ...blank, ...given });
+    write: async (...args: Parameters<typeof write>) => {
+      await write(...args);
       await settled();
     },
-    forget: async (categories?: readonly string[]) => {
-      await app.forget("ana", categories === undefined ? {} : { categories: categories as never });
+    forget: async (...args: Parameters<typeof forget>) => {
+      await forget(...args);
       await settled();
     },
     restrict: async () => {
@@ -439,6 +487,29 @@ const CASES: readonly Case[] = [
     exempt: [{ cardId: "c-1", address: "Lives at newer", email: "newer@x" }],
   },
   {
+    name: "leaves out a row whose other value was written in a category already forgotten",
+    given: async (world) => {
+      await world.unsettled.write({ address: "old" }, { how: "copy" });
+      await world.unsettled.forget();
+      await world.settled();
+    },
+    none: [],
+    exempt: [{ cardId: "c-1", address: "old" }],
+  },
+  {
+    name: "leaves out a row whose other column is a required one given no value, its category in force",
+    given: async (world) => {
+      await world.write({ address: "old" });
+      await world.write({ phone: "1" }, { on: "c-2" });
+      await world.forget(["invoices"]);
+    },
+    none: [{ cardId: "c-2", phone: "1" }],
+    exempt: [
+      { cardId: "c-1", address: "old" },
+      { cardId: "c-2", phone: "1" },
+    ],
+  },
+  {
     name: "leaves out every row of a person who asked for a restriction, on either",
     given: async (world) => {
       await world.write({ address: "old" });
@@ -502,6 +573,21 @@ export const keptValuesContract: KeptValuesContractFunction = ({ create, sql = t
       };
       await read();
       await world.rebuild();
+      await read();
+    });
+
+    it("leaves out a row with a kept value in the clear before the read model projects the forgetting", async () => {
+      const world = await open();
+      await world.write({ note: "old", phone: "1" });
+      await world.write({ note: "old", address: "old", phone: "1" }, { on: "c-2" });
+      await world.write({ address: "old", phone: "1" }, { on: "c-3" });
+      await world.unsettled.forget(["invoices"]);
+      const read = async () => {
+        expect(await world.rows()).toEqual([{ cardId: "c-3", phone: "1" }]);
+        if (sql) expect(await world.sql("selecting")).toEqual([{ cardId: "c-3", phone: "1" }]);
+      };
+      await read();
+      await world.settled();
       await read();
     });
 
@@ -588,6 +674,52 @@ export const keptValuesContract: KeptValuesContractFunction = ({ create, sql = t
         { cardId: "moved", address: "somewhere" },
       ]);
     });
+
+    it.runIf(sql)(
+      "counts no row by a kept value of a field the SQL says it matches by",
+      async () => {
+        const world = await beside();
+        expect(await world.totals("matchingTotals")).toEqual({ n: 0, spent: 0 });
+        expect(await world.totals("matchingTotals", "erasure-exemption")).toEqual({
+          n: 1,
+          spent: 10,
+        });
+      },
+    );
+
+    it.runIf(sql).each([
+      ["key", "keyRenamed"],
+      ["envelope", "envelopeRenamed"],
+    ])(
+      "leaves it out of SQL that shows the %s of a kept value under another name",
+      async (_, query) => {
+        const world = await beside();
+        const ids = async (basis?: Basis) =>
+          (await world.sql(query, undefined, basis)).map(({ cardId }) => cardId);
+        expect(await ids()).toEqual(["blank", "given"]);
+        expect(await ids("erasure-exemption")).toEqual(["blank", "given", "kept"]);
+        await world.rebuild();
+        expect(await ids()).toEqual(["blank", "given"]);
+      },
+    );
+
+    // A limit, and what closes it: nothing in an index says whose value or key it is of.
+    it.runIf(sql)(
+      "shows the index of a kept value under another name in SQL that does not name its field",
+      async () => {
+        const world = await beside();
+        const index = expect.any(String);
+        expect(await world.sql("indexRenamed")).toEqual([
+          { cardId: "blank" },
+          { cardId: "given", ix: index },
+          { cardId: "kept", ix: index, hit: 1 },
+        ]);
+        expect(await world.sql("indexNamed")).toEqual([
+          { cardId: "blank" },
+          { cardId: "given", ix: index },
+        ]);
+      },
+    );
 
     it.runIf(sql)("reads it in SQL that selects the kept value alone", async () => {
       const world = await open();

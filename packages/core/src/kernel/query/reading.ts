@@ -6,6 +6,8 @@ import type { BlindIndexer } from "../personal-data/blind-index.ts";
 import type { ReturnedRead } from "../ports/returns.ts";
 import { sealedClient } from "../read-model/sealed-client.ts";
 import {
+  envelopeIn,
+  isKeptKeyText,
   type OpenedRow,
   openRow,
   parseEnvelope,
@@ -65,7 +67,8 @@ const primaryKeyOf = (layout: SealedLayout): string =>
  * but on a basis that reads it: it reads `null`, in a row that holds a value in force, and the row
  * is left out without one, or with a kept value in the clear. Nor does it answer a condition:
  * `table` takes it for no value, and SQL through `client`, which matches what is stored, reads no
- * row with a kept value but those its `unrestricted` says what it matches by. A sealed value
+ * row with a kept value but those its `unrestricted` says what it matches by, and none that shows
+ * the key or the envelope of one under another name. A sealed value
  * names its person, so a statement need select the field marked `.person()` only beside a personal
  * field kept in the clear, and the primary key or its key field beside such a field of a person a
  * forgetting kept a key of; a row without them is refused. `count` reads no row, so it notes no one; taking `client.raw` is noted
@@ -147,8 +150,8 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
       const unsure = clearFields.filter(
         (field) => row[field.field] !== undefined && !(field.keyField in row),
       );
-      const kept = await Promise.all(unsure.map((field) => keys.kept(owner, field.category)));
-      if (kept.some(Boolean)) unknown.push(row);
+      const held = await Promise.all(unsure.map((field) => keys.kept(owner, field.category)));
+      if (held.some(Boolean)) unknown.push(row);
     }
     if (unknown.length === 0) return new Set();
     const key = primaryKeyOf(layout);
@@ -158,9 +161,14 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
       );
     }
     const whole = await storedWhole(unknown);
-    const inClear = ({ [key]: id }: Row): boolean =>
-      clearFields.some(({ keyField }) => isRetainedKey(whole.get(idText(id))?.[keyField]));
-    return new Set(unknown.filter(inClear));
+    const kept = new Set<Row>();
+    for (const row of unknown) {
+      const stored = whole.get(idText(row[key]));
+      if (stored === undefined) continue;
+      const { retainedFields } = await open(stored);
+      if (clearFields.some(({ field }) => retainedFields.includes(field))) kept.add(row);
+    }
+    return kept;
   };
   // Of the rows a statement answered that show a kept value and none in force, those that hold none:
   // it may have left out of what it selects the one its condition found, so the row itself says it.
@@ -183,6 +191,41 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
     }
     return none;
   };
+  // The names under which `openRow` opens what a statement selected, or leaves it out.
+  const opening = new Set(
+    layout.personal.flatMap(({ field, sealed, keyField, indexField }) => [
+      ...(sealed ? [field] : []),
+      keyField,
+      ...(indexField === null ? [] : [indexField]),
+    ]),
+  );
+  // The rows that show, under another name, the key or the envelope of a value a forgetting kept:
+  // the statement went by a field its condition did not name.
+  const withKeptRenamed = async (rows: readonly Row[]): Promise<ReadonlySet<Row>> => {
+    if (!hideRetained) return new Set();
+    const shown = rows.map((row) => {
+      const values = Object.entries(row).flatMap(([name, value]) =>
+        opening.has(name) ? [] : [value],
+      );
+      return {
+        row,
+        keyed: values.some(isKeptKeyText),
+        envelopes: values.flatMap((value) => envelopeIn(value) ?? []),
+      };
+    });
+    const named = shown.flatMap(({ envelopes }) =>
+      envelopes.map(({ $personal }) => $personal.person),
+    );
+    if (named.length > 0) await keys.fetch(named);
+    const kept = new Set<Row>();
+    for (const { row, keyed, envelopes } of shown) {
+      const under = await Promise.all(
+        envelopes.map(({ $personal: { person, key } }) => keys.forOpen(person, key)),
+      );
+      if (keyed || under.some((key) => key?.retained === true)) kept.add(row);
+    }
+    return kept;
+  };
   const fromClient = async (
     rows: readonly Row[],
     matching: readonly string[] | null,
@@ -202,6 +245,7 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
     }
     await fetched(rows);
     const kept = await keptInClear(rows);
+    const renamed = await withKeptRenamed(rows);
     const opened = await Promise.all(rows.map(open));
     const none = matching === null ? new Set<Row>() : await withNoneInForce(rows, opened);
     // Whether the row shows a kept value its statement's condition should have left it out for.
@@ -215,7 +259,7 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
     const visible = hideRetained
       ? opened.filter((row, index) => {
           const stored = rows[index] as Row;
-          return !slipped(row) && !kept.has(stored) && !none.has(stored);
+          return !slipped(row) && ![kept, renamed, none].some((left) => left.has(stored));
         })
       : opened;
     if (view === "all" || !restricting) {

@@ -1,6 +1,7 @@
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import { isInForceKey, isRetainedKey } from "../../adapter/storage/restricted-persons.ts";
 import {
+  ENVELOPE_PREFIX,
   FORGOTTEN_KEY,
   RETAINED_KEY_PREFIX,
   type StoredPersonalField,
@@ -94,6 +95,17 @@ export interface FingerprintInFunction {
 // The fingerprint a key field names, kept past a forgetting or not.
 export const fingerprintIn: FingerprintInFunction = (keyText) =>
   isRetainedKey(keyText) ? keyText.slice(RETAINED_KEY_PREFIX.length) : keyText;
+
+// A fingerprint is the base64 of sixteen bytes: text of the app's own that starts alike is no key.
+const KEPT_KEY_TEXT = new RegExp(`^${RETAINED_KEY_PREFIX}[A-Za-z0-9+/]{22}==$`);
+
+export interface IsKeptKeyTextFunction {
+  (value: unknown): boolean;
+}
+
+// Whether a value read under any name is what the key field of a kept value holds.
+export const isKeptKeyText: IsKeptKeyTextFunction = (value) =>
+  typeof value === "string" && KEPT_KEY_TEXT.test(value);
 
 export interface IndexOfArgs {
   readonly context: Pick<SealingContext, "layout" | "indexer">;
@@ -237,6 +249,18 @@ export const parseEnvelope: ParseEnvelopeFunction = (stored) => {
   }
 };
 
+export interface EnvelopeInFunction {
+  (value: unknown): SealedValue | null;
+}
+
+// The envelope a value read under any name is, as stored or decoded as JSON, `null` for another.
+export const envelopeIn: EnvelopeInFunction = (value) => {
+  if (isSealed(value)) return value;
+  return typeof value === "string" && value.startsWith(ENVELOPE_PREFIX)
+    ? parseEnvelope(value)
+    : null;
+};
+
 // A row as read, opened: its fields as the view declares them, and what reading it touched.
 export interface OpenedRow {
   readonly row: Row;
@@ -254,7 +278,8 @@ export interface OpenRowArgs {
   readonly context: Pick<SealingContext, "layout" | "keys" | "onOpen" | "onRead">;
   // As the adapter decoded it: any of the stored fields, others a statement selected.
   readonly stored: Row;
-  // Leaves the values under a key a forgetting kept unopened, as `null`.
+  // Leaves the values under a key a forgetting kept unopened, as `null`, and asks of the key of each
+  // value in the clear, which its key field says nothing of until the forgetting is projected.
   readonly hideRetained: boolean;
 }
 
@@ -285,7 +310,14 @@ export const openRow: OpenRowFunction = async ({
     const value = stored[field.field];
     if (value === undefined || value === null) continue;
     if (!field.sealed) {
-      if (isInForceKey(keyText)) inForce = true;
+      if (isInForceKey(keyText)) {
+        const key =
+          hideRetained && typeof own === "string"
+            ? await keys.forOpen(own, keyText as string)
+            : undefined;
+        if (key?.retained === true) retainedFields.add(field.field);
+        else if (key !== null) inForce = true;
+      }
       // A value in the clear is the row's person's, under the key its key field names.
       if (typeof own === "string" && typeof keyText === "string") {
         onOpen?.(

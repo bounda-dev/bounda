@@ -79,6 +79,9 @@ describe("buildWhere", () => {
     expect(sqlOf({ ne: "c" })).toBe(' WHERE ("customer_id" IS NOT ? OR KEPT)');
     expect(sqlOf({ ne: null })).toBe(' WHERE ("customer_id" IS NOT NULL AND NOT KEPT)');
     expect(sqlOf({ in: ["c"] })).toBe(' WHERE ("customer_id" IN (?) AND NOT KEPT)');
+    expect(sqlOf({ nin: ["c"] })).toBe(
+      ' WHERE (("customer_id" IS NULL OR "customer_id" NOT IN (?)) OR KEPT)',
+    );
     expect(sqlOf({ gt: "c" })).toBe(' WHERE ("customer_id" > ? AND NOT KEPT)');
     expect(
       buildWhere({ where: { orderId: "o" }, columns: lite, dialect: sqliteDialect, kept }).sql,
