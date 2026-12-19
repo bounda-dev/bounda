@@ -27,6 +27,8 @@ const CATEGORY = fc.constantFrom<Category>(
   "contact",
 );
 
+const RESTRICTED = fc.constantFrom("contact" as const, "records" as const, null);
+
 interface Weighed {
   readonly weight: number;
   readonly arbitrary: fc.Arbitrary<Step>;
@@ -73,9 +75,9 @@ const STEP: fc.Arbitrary<Step> = fc.oneof(
     ),
     objection: fc.constantFrom(false, false, true),
   }),
-  stepOf(1, "restrict", { who: PERSON, only: fc.constantFrom("contact", "records", null) }),
-  stepOf(2, "lift", { who: PERSON }),
-  stepOf(1, "redact", { who: PERSON, nth: fc.nat({ max: 7 }) }),
+  stepOf(1, "restrict", { who: PERSON, only: RESTRICTED }),
+  stepOf(1, "lift", { who: PERSON }),
+  stepOf(3, "redact", { who: PERSON, nth: fc.nat({ max: 7 }) }),
   stepOf(1, "rebuild", { readModel: fc.constantFrom("entries", "accounts") }),
   stepOf(4, "deploy", { change: CHANGE }),
   stepOf(3, "accept"),
@@ -86,8 +88,10 @@ const STEP: fc.Arbitrary<Step> = fc.oneof(
   stepOf(2, "restore"),
 );
 
-// A deploy that keeps less waits to be accepted only while the database holds what it would
-// destroy, which steps drawn one by one seldom reach.
+// Some kinds of step are taken only where another left them something to do, which steps drawn one
+// by one seldom reach, so these are drawn together with what they need.
+
+// An `accept` needs a deploy that keeps less, and data held that it would destroy.
 const ACCEPTING: fc.Arbitrary<readonly Step[]> = fc
   .tuple(
     PERSON,
@@ -107,10 +111,19 @@ const ACCEPTING: fc.Arbitrary<readonly Step[]> = fc
     { do: "accept" },
   ]);
 
-// A copy is of use once something happened since, and there only for what comes after it.
-const RESTORING: fc.Arbitrary<readonly Step[]> = fc
-  .array(STEP, { minLength: 1, maxLength: 3, size: "max" })
-  .map((since) => [{ do: "backUp" }, ...since, { do: "restore" }]);
+const SINCE = fc.array(STEP, { minLength: 1, maxLength: 3, size: "max" });
+
+// A `restore` needs a copy, and something done since for it to undo.
+const RESTORING: fc.Arbitrary<readonly Step[]> = SINCE.map((since) => [
+  { do: "backUp" },
+  ...since,
+  { do: "restore" },
+]);
+
+// A `lift` needs a restriction of the same person.
+const LIFTING: fc.Arbitrary<readonly Step[]> = fc
+  .tuple(PERSON, RESTRICTED, SINCE)
+  .map(([who, only, since]) => [{ do: "restrict", who, only }, ...since, { do: "lift", who }]);
 
 const stepsOf = (length: number): fc.Arbitrary<readonly Step[]> =>
   fc
@@ -119,6 +132,7 @@ const stepsOf = (length: number): fc.Arbitrary<readonly Step[]> =>
         { weight: 12, arbitrary: STEP.map((step): readonly Step[] => [step]) },
         { weight: 1, arbitrary: ACCEPTING },
         { weight: 1, arbitrary: RESTORING },
+        { weight: 1, arbitrary: LIFTING },
       ),
       { minLength: 1, maxLength: length, size: "max" },
     )
