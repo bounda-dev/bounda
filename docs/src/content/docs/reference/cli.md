@@ -562,8 +562,8 @@ bounda forget c-42 --actor ops-ana
 ```
 
 `bounda personal-data export <person>` writes, as JSON, what `app.exportPersonalData` answers: every
-record that names the person, with each field's category, every category's basis, special categories
-of data and criminal data, purposes, sources, retention and exemptions from erasure, and the
+record that names the person, with each field's category, the kinds of data every category holds, its
+basis, special categories of data and criminal data, purposes, sources, retention and exemptions from erasure, and the
 person's rights (see [Exporting
 a person's data](/personal-data/exporting/)). It streams it, reading and
 writing a page of records at a time, however long the person's history, and reads no faster than its
@@ -640,8 +640,8 @@ could not be loaded, a tenant could not be reached, or the call was refused or f
 ## `bounda personal-data inventory`
 
 Prints the record of processing activities of article 30 of the GDPR, as far as the modules and the
-configuration say it: the categories of personal data with their basis, the special categories of
-data and the criminal data they hold, with their condition or authority, their purposes, those the
+configuration say it: the categories of personal data with the kinds of data they hold, their basis,
+the special categories of data and the criminal data among them, with their condition or authority, their purposes, those the
 GDPR has rules for, their sources, the ports whose calls return their data, their retention and the
 exemptions of article 17(3) that keep them past erasure, a [retired](/personal-data/changing-the-declaration/#retiring-a-category) one printed as `name (retired)`, the automated decisions, with the special data they decide on and their measures, every
 event, command, process state and read model that holds personal data, whose and where, the
@@ -674,19 +674,24 @@ Personal data inventory (GDPR article 30)
 
 Categories
   default  no basis declared  kept until forgotten  0 fields
+    holds: not declared
     for: no purpose declared
     from: no source declared
   account  contract  forgotten 2y after last activity  14 fields
+    holds: identifiers
     for: Run the user's account
     from: the person
   newsletter  consent  forgotten 2y after last activity  1 field
+    holds: identifiers
     for: Send the newsletter they signed up for
     from: the person
     processed for: direct-marketing
   loyalty (retired)  consent  forgotten 2y after last activity  0 fields
+    holds: identifiers, purchases
     for: Run the loyalty programme
     from: the person
   invoices  legal-obligation  forgotten 6y after last activity  3 fields
+    holds: identifiers, purchases
     for: Keep the invoices tax law requires
     from: the person
     kept past erasure: legal-obligation (article 17(3)(b))
@@ -709,8 +714,9 @@ Complete: every field is classified
 
 The record ends with what keeps it from being complete, one finding a line: a field that can hold
 text and is marked neither `personal`, `person` nor `notPersonal`, a field whose name says personal
-data and is not marked, a personal field whose name says special categories of data or criminal data
-in a category that does not declare them, text no mark reaches, each personal field in the default
+data and is not marked, a personal field whose name says a kind of data its category does not say it
+holds and its mark does not
+[rule out](/personal-data/processing-record/#a-name-that-says-what-the-field-does-not-hold), text no mark reaches, each personal field in the default
 category, which declares no legal basis, logs that carry the text of errors, and a store of
 personal data that declares no location, so the record cannot say whether it is a transfer.
 

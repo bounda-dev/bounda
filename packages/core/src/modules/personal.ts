@@ -2,6 +2,7 @@ import { z } from "zod";
 import { DEFAULT_PERSONAL_CATEGORY } from "../adapter/storage/personal-key-store.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
 import type { AppPersonalCategory } from "../register/index.ts";
+import type { PersonalDataKind } from "./personal-data-kind.ts";
 import type { FieldMark } from "./view.ts";
 
 declare const personalBrand: unique symbol;
@@ -54,6 +55,12 @@ export interface PersonalOptions {
    * Without it, the field is in the default category, `DEFAULT_PERSONAL_CATEGORY`.
    */
   readonly category?: AppPersonalCategory;
+  /**
+   * Kinds of data the field's name suggests and the field does not hold, as a `passportColor` holds
+   * no `government-ids`: what someone decided on reading it, so `bounda personal-data inventory`
+   * lists it as reviewed instead of reporting that the category's `holds` does not name them.
+   */
+  readonly isNot?: readonly PersonalDataKind[];
 }
 
 /**
@@ -119,7 +126,11 @@ export const personal: PersonalFunction = <Schema extends z.ZodType>(
 ) => {
   refuseNotPersonal(schema, "personal");
   const marked = schema.transform((value): z.output<Schema> | null => value);
-  MARKS.add(marked, { mark: "personal", category: options?.category ?? DEFAULT_PERSONAL_CATEGORY });
+  MARKS.add(marked, {
+    mark: "personal",
+    category: options?.category ?? DEFAULT_PERSONAL_CATEGORY,
+    isNot: options?.isNot ?? [],
+  });
   return marked as PersonalSchema<Schema>;
 };
 
@@ -144,11 +155,15 @@ export const notPersonal: NotPersonalFunction = <Schema extends z.ZodType>(schem
 };
 
 /**
- * How a field is marked: `personal` with the category it is sealed under, `person`, or
- * `not-personal`.
+ * How a field is marked: `personal` with the category it is sealed under and the kinds of data it
+ * was found not to hold, `person`, or `not-personal`.
  */
 export type PersonalMark =
-  | { readonly mark: "personal"; readonly category: string }
+  | {
+      readonly mark: "personal";
+      readonly category: string;
+      readonly isNot: readonly PersonalDataKind[];
+    }
   | { readonly mark: "person" }
   | { readonly mark: "not-personal" };
 

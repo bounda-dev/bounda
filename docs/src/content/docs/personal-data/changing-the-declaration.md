@@ -162,7 +162,7 @@ ahead. Once the new code runs on every instance, the forget goes through: roll f
 
 A category the app no longer collects anything in still holds what it collected: values sealed in
 events, kept by a forgetting under an exemption, or told to recipients. Retiring it keeps its whole
-declaration, its basis, retention, purposes, sources and exemptions, with `retired: true`:
+declaration, its basis, retention, purposes, contents, sources and exemptions, with `retired: true`:
 
 ```ts
 // bounda.personal-data.ts
@@ -171,6 +171,7 @@ export const categories = {
     basis: "consent",
     retention: "730d",
     purposes: ["Run the loyalty programme"],
+    holds: ["identifiers", "purchases"],
     sources: ["data-subject"],
     retired: true,
   },

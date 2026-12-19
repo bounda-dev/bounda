@@ -32,20 +32,27 @@ const declared: PersonalDataModule = {
       basis: "consent",
       retention: "30d",
       purposes: ["Serve the person"],
+      holds: ["identifiers"],
       sources: ["data-subject"],
     },
     invoices: {
       basis: "legal-obligation",
       retention: "30d",
       purposes: ["Serve the person"],
+      holds: ["identifiers"],
       sources: ["data-subject"],
     },
   },
 };
 
-const said = { retention: "30d", purposes: ["Serve the person"], sources: ["data-subject"] };
+const said = {
+  retention: "30d",
+  purposes: ["Serve the person"],
+  holds: ["identifiers"],
+  sources: ["data-subject"],
+};
 
-const health = (condition: string) => ({ kinds: ["health"], condition });
+const health = (condition: string) => ({ holds: ["health"], special: { condition } });
 
 // A category for each exemption of article 17(3), and some no exemption spares.
 const exempted = {
@@ -55,17 +62,17 @@ const exempted = {
     invoices: { basis: "legal-obligation", ...said },
     news: { basis: "consent", ...said, processedFor: ["direct-marketing"] },
     census: { basis: "public-task", ...said, processedFor: ["statistics"] },
-    lab: { basis: "contract", ...said, special: health("public-health") },
-    care: { basis: "contract", ...said, special: health("health-or-social-care") },
-    consented: { basis: "consent", ...said, special: health("legal-claims") },
+    lab: { basis: "contract", ...said, ...health("public-health") },
+    care: { basis: "contract", ...said, ...health("health-or-social-care") },
+    consented: { basis: "consent", ...said, ...health("legal-claims") },
     study: {
       basis: "legitimate-interests",
       ...said,
       processedFor: ["scientific-or-historical-research"],
       erasureExemption: "archiving-research-or-statistics",
     },
-    dispute: { basis: "legitimate-interests", ...said, special: health("legal-claims") },
-    screening: { basis: "legitimate-interests", ...said, special: health("public-health") },
+    dispute: { basis: "legitimate-interests", ...said, ...health("legal-claims") },
+    screening: { basis: "legitimate-interests", ...said, ...health("public-health") },
   },
 } as unknown as PersonalDataModule;
 

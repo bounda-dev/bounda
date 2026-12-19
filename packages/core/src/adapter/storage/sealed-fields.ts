@@ -105,6 +105,7 @@ const HIDDEN: FieldDefinition = {
   isIndexed: false,
   mark: null,
   category: null,
+  isNot: [],
   clear: false,
 };
 

@@ -14,6 +14,7 @@ const CATEGORY = {
   basis: "consent",
   retention: "730d",
   purposes: ["Serve the person"],
+  holds: ["identifiers"],
   sources: ["data-subject"],
 } as const;
 

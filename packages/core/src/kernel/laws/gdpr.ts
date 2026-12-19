@@ -1,4 +1,10 @@
+import type { GdprSpecialCategories } from "../../modules/gdpr.ts";
 import type { ErasureExemption } from "../../modules/personal-data.ts";
+import {
+  SPECIAL_CATEGORY_KINDS,
+  type SpecialCategoryKind,
+} from "../../modules/personal-data-kind.ts";
+import type { PersonalCategory } from "../personal-data/categories.ts";
 import { gdprRights } from "./gdpr-rights.ts";
 import { recipientTransferOf, storeTransfer } from "./gdpr-transfer.ts";
 import type { Law } from "./law.ts";
@@ -11,13 +17,23 @@ const EXEMPTION_ARTICLES: Readonly<Record<ErasureExemption, string>> = {
   "legal-claims": "17(3)(e)",
 };
 
+// Those of what it holds that article 9(1) lists, with the condition it declares for them.
+const specialOf = ({ holds, special }: PersonalCategory): GdprSpecialCategories | null => {
+  const [first, ...rest] = (holds ?? []).filter((kind): kind is SpecialCategoryKind =>
+    SPECIAL_CATEGORY_KINDS.includes(kind as SpecialCategoryKind),
+  );
+  return special === null || first === undefined
+    ? null
+    : { kinds: [first, ...rest], condition: special.condition };
+};
+
 export const gdpr: Law = {
   name: "gdpr",
-  category: ({ basis, special, criminal, exemptions }) => ({
-    basis,
-    special,
-    criminal,
-    erasureExemptions: exemptions.map((exemption) => ({
+  category: (category) => ({
+    basis: category.basis,
+    special: specialOf(category),
+    criminal: category.criminal,
+    erasureExemptions: category.exemptions.map((exemption) => ({
       exemption,
       article: EXEMPTION_ARTICLES[exemption],
     })),
@@ -35,7 +51,7 @@ export const gdpr: Law = {
   findings: [
     "unclassified",
     "looks-personal",
-    "looks-special",
+    "looks-undeclared",
     "unmarkable",
     "no-basis",
     "error-text",
