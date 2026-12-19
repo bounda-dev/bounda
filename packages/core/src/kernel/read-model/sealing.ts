@@ -28,7 +28,7 @@ export interface OpenReadModelSealingArgs extends SealingKeySourceArgs {
 }
 
 export interface SealingKeySourceArgs {
-  readonly keys: Pick<PersonalKeys, "heldAllOf" | "discarded">;
+  readonly keys: Pick<PersonalKeys, "heldAllOf" | "discarded" | "predecessors">;
   // Where each person's forgettings are read, from their own stream.
   readonly eventStore: Pick<EventStore, "loadMany">;
 }
@@ -40,6 +40,7 @@ export interface SealingKeySourceFunction {
 export const sealingKeySource: SealingKeySourceFunction = ({ keys, eventStore }) => ({
   heldAllOf: (persons) => keys.heldAllOf(persons),
   discarded: (person) => keys.discarded(person),
+  predecessors: (person, fingerprints) => keys.predecessors(person, fingerprints),
   forgettingsOf: async (persons) => {
     const streams = await eventStore.loadMany({
       aggregateType: BOUNDA_AGGREGATE,
@@ -48,6 +49,25 @@ export const sealingKeySource: SealingKeySourceFunction = ({ keys, eventStore })
     return new Map([...streams].map(([person, events]) => [person, forgettingsAmong(events)]));
   },
 });
+
+export interface RememberingReplacedFunction {
+  (source: SealingKeySource): SealingKeySource;
+}
+
+// Asks once what each key replaced, which never changes while a person holds it: for work of many
+// batches that ends, as a rebuild, which meets a person again in each.
+export const rememberingReplaced: RememberingReplacedFunction = (source) => {
+  const replaced = new Map<string, readonly string[]>();
+  return {
+    ...source,
+    predecessors: async (person, fingerprints) => {
+      const id = JSON.stringify([person, ...fingerprints]);
+      const known = replaced.get(id) ?? (await source.predecessors(person, fingerprints));
+      replaced.set(id, known);
+      return known;
+    },
+  };
+};
 
 const indexerOf = (databaseKey: Pick<DatabaseKey, "indexer"> | null): DatabaseKey["indexer"] => {
   if (databaseKey === null) {

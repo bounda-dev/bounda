@@ -29,7 +29,16 @@ import {
   seal,
   unseal,
 } from "./crypto.ts";
-import { coverOf, type Forgetting, forgettingsAmong } from "./forgettings.ts";
+import {
+  coverOf,
+  type Forgetting,
+  firstCovering,
+  forgettingsAmong,
+  type KeptKey,
+  keptUnder,
+  namedBy,
+  onlyKept,
+} from "./forgettings.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import { type RedactedFeeds, redactedFeeds, undeclaredIn } from "./older-shapes.ts";
 import { lifecycleStateOf, sealState, statePersonOf } from "./process-state.ts";
@@ -184,10 +193,10 @@ export interface ChosenKeys {
  */
 export interface ResealKeys {
   /**
-   * For a value of `category` in an event at `position`: a key no store keeps when a forgetting
-   * of that category of the person came after it, the key it retained when it retained the
-   * category instead, while it lasts, and their key in force otherwise, created when they hold
-   * none.
+   * For a value of `category` in an event at `position`, what the first forgetting after it to
+   * cover that category of the person did: a key no store keeps when it forgot the category, the
+   * key it kept it under, while that lasts, when it retained it, and with none after it their key
+   * in force, created when they hold none.
    */
   event(person: string, category: string, position: number): Promise<ChosenKey>;
   /**
@@ -245,11 +254,15 @@ export const openSealedWith: OpenSealedWithFunction = (keys) => async (sealed) =
   return key === null ? null : { value: await unseal({ key, sealed }) };
 };
 
+type Retained = Omit<KeptKey<StoredPersonalKey>, "names">;
+
 // Each person's forgettings, keys and discarded key are read once per transaction, which a store
 // whose transactions run one at a time keeps from changing while it runs.
 export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }) => {
   const forgettings = cached<readonly Forgetting[]>();
   const held = new Map<string, Promise<PersonalKey | null>>();
+  const retained = cached<readonly Retained[]>();
+  const names = cached<readonly string[]>();
   const discarded = cached<PersonalKey>();
 
   const forgettingsOf = (person: string): Promise<readonly Forgetting[]> =>
@@ -261,17 +274,9 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
       return forgettingsAmong(events);
     });
 
-  // The last forgetting that forgot or kept the category, and what it did.
-  const lastCovering = async (
-    person: string,
-    category: string,
-  ): Promise<{ readonly forgetting: Forgetting; readonly cover: "forgot" | "retained" } | null> => {
-    for (const forgetting of [...(await forgettingsOf(person))].reverse()) {
-      const cover = coverOf(forgetting, category);
-      if (cover !== null) return { forgetting, cover };
-    }
-    return null;
-  };
+  // The last forgetting that forgot or kept the category.
+  const lastCovering = async (person: string, category: string): Promise<Forgetting | undefined> =>
+    (await forgettingsOf(person)).findLast((forgetting) => coverOf(forgetting, category) !== null);
 
   const current = (person: string, category: string): Promise<PersonalKey | null> => {
     const id = JSON.stringify([person, category]);
@@ -296,31 +301,47 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
     return { key: await added, discarded: false };
   };
 
-  // The key a forgetting kept for the category, while it lasts: the last one kept by then.
+  const retainedOf = (person: string, category: string): Promise<readonly Retained[]> =>
+    retained(JSON.stringify([person, category]), async () =>
+      (await keys.list(person)).flatMap(({ category: of, key, retainedSince }) =>
+        of === category && retainedSince !== null ? [{ key, retainedSince }] : [],
+      ),
+    );
+
+  const namesOf = (person: string, fingerprint: string): Promise<readonly string[]> =>
+    names(JSON.stringify([person, fingerprint]), async () =>
+      namedBy(await forgettingsOf(person)).has(fingerprint)
+        ? [fingerprint]
+        : [fingerprint, ...(await keys.predecessors(person, [fingerprint]))],
+    );
+
   const retainedBy = async (
     person: string,
     category: string,
-    forgetting: Forgetting,
+    by: Forgetting,
   ): Promise<ChosenKey> => {
-    let latest: { readonly key: StoredPersonalKey; readonly since: string } | null = null;
-    for (const { category: of, key, retainedSince } of await keys.list(person)) {
-      if (of !== category || retainedSince === null || retainedSince > forgetting.timestamp) {
-        continue;
-      }
-      if (latest === null || latest.since <= retainedSince) latest = { key, since: retainedSince };
-    }
-    if (latest === null) return thrownAway(person);
-    return { key: { ...(await keys.open(person, latest.key)), retained: true }, discarded: false };
+    const kept = await retainedOf(person, category);
+    const of = { forgettings: await forgettingsOf(person), category, by };
+    const key =
+      onlyKept({ ...of, kept })?.key ??
+      keptUnder({
+        ...of,
+        kept: await Promise.all(
+          kept.map(async (one) => ({ ...one, names: await namesOf(person, one.key.fingerprint) })),
+        ),
+      });
+    if (key === null) return thrownAway(person);
+    return { key: { ...(await keys.open(person, key)), retained: true }, discarded: false };
   };
 
   return {
     open: openSealedWith(keys),
     event: async (person, category, position) => {
-      const last = await lastCovering(person, category);
-      if (last === null || last.forgetting.position < position) return kept(person, category);
-      switch (last.cover) {
+      const first = firstCovering(await forgettingsOf(person), category, position);
+      if (first === null) return kept(person, category);
+      switch (first.cover) {
         case "retained":
-          return retainedBy(person, category, last.forgetting);
+          return retainedBy(person, category, first.forgetting);
         case "forgot":
           return thrownAway(person);
       }
@@ -330,8 +351,8 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
         lastCovering(person, category),
         current(person, category),
       ]);
-      if (key === null) return last === null ? kept(person, category) : thrownAway(person);
-      return last !== null && (at === null || last.forgetting.timestamp > at)
+      if (key === null) return last === undefined ? kept(person, category) : thrownAway(person);
+      return last !== undefined && (at === null || last.timestamp > at)
         ? thrownAway(person)
         : { key, discarded: false };
     },

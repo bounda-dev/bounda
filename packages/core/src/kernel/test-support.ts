@@ -783,6 +783,7 @@ export const keylessSealing: SealingSource = {
   keys: {
     heldAllOf: async () => new Map(),
     discarded: () => createDisposableKey(),
+    predecessors: async () => [],
     forgettingsOf: async () => new Map(),
   },
   indexer: null,
@@ -791,7 +792,7 @@ export const keylessSealing: SealingSource = {
 
 export interface SealingKeysOfFunction {
   (storage: {
-    readonly personalKeys: Pick<PersonalKeys, "heldAllOf" | "discarded">;
+    readonly personalKeys: Pick<PersonalKeys, "heldAllOf" | "discarded" | "predecessors">;
     readonly eventStore: Pick<EventStore, "loadMany">;
   }): SealingKeySource;
 }
@@ -821,6 +822,7 @@ export const eachPerson: EachPersonFunction = (keysOf, forgettingsOf = () => [])
       await Promise.all(persons.map(async (person) => [person, await keysOf(person)] as const)),
     ),
   discarded: () => createDisposableKey(),
+  predecessors: async () => [],
 });
 
 export interface ReadPartFunction {
