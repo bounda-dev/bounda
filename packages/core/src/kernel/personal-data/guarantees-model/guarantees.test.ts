@@ -78,7 +78,7 @@ const STEP: fc.Arbitrary<Step> = fc.oneof(
   stepOf(1, "restrict", { who: PERSON, only: RESTRICTED }),
   stepOf(1, "lift", { who: PERSON }),
   stepOf(3, "redact", { who: PERSON, nth: fc.nat({ max: 7 }) }),
-  stepOf(1, "rebuild", { readModel: fc.constantFrom("entries", "accounts") }),
+  stepOf(1, "rebuild", { readModel: fc.constantFrom("entries", "accounts", "histories") }),
   stepOf(4, "deploy", { change: CHANGE }),
   stepOf(3, "accept"),
   // Past nothing, past the shortest retentions, past those of a year and past every one.
@@ -329,6 +329,18 @@ const PINNED: readonly Pinned[] = [
   {
     name: "keeps what a law keeps out of sight after a rebuild, with data given since",
     steps: [by("invoice"), forget(), by("invoice"), { do: "rebuild", readModel: "entries" }],
+  },
+  {
+    name: "keeps out of sight what a forgetting kept of a row written whole",
+    steps: [by("invoice"), forget(), by("invoice"), by("visit")],
+  },
+  {
+    name: "keeps under its own key what each of two forgettings kept of a row written whole",
+    steps: [by("invoice"), forget(), by("invoice"), by("visit"), forget(), by("visit")],
+  },
+  {
+    name: "reads on no basis what a person back gave, once nothing kept is left in its row",
+    steps: [by("invoice"), forget(), wait(400), by("invoice"), by("visit"), wait(1900)],
   },
   {
     name: "snapshots a customer with data in two categories again",
@@ -586,9 +598,9 @@ interface PinnedDefect extends Pinned {
 
 const DEFECTS: readonly PinnedDefect[] = [
   {
-    defect: "PD2",
-    name: "a row written whole keeps out of sight what a forgetting kept of it",
-    steps: [by("invoice"), forget(), by("invoice"), by("visit")],
+    defect: "PD19",
+    name: "a field that gathers what was kept and what was given since keeps the latter",
+    steps: [by("invoice"), forget(), wait(400), by("invoice"), wait(1900)],
   },
   {
     defect: "PD23",

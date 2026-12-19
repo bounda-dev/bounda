@@ -117,6 +117,8 @@ describe("projectBatch with sealed fields", () => {
     const { layout, storage } = await setUp();
     const keys = {
       forWrite: () => createDisposableKey(),
+      forCopy: () => createDisposableKey(),
+      inPlaceOf: () => createDisposableKey(),
       forOpen: async () => null,
       kept: async () => false,
       categoryOf: async () => null,
@@ -177,6 +179,8 @@ describe("projectBatch with sealed fields", () => {
     const asked: string[] = [];
     const keys = {
       forWrite: () => createDisposableKey(),
+      forCopy: () => createDisposableKey(),
+      inPlaceOf: () => createDisposableKey(),
       forOpen: async () => null,
       kept: async () => false,
       categoryOf: async () => null,
@@ -377,6 +381,8 @@ describe("the keys of a batch", () => {
         layout,
         keys: {
           forWrite: () => createDisposableKey(),
+          forCopy: () => createDisposableKey(),
+          inPlaceOf: () => createDisposableKey(),
           forOpen: async () => null,
           kept: async () => false,
           categoryOf: () => Promise.reject(new KeysMissingError(["bo"])),

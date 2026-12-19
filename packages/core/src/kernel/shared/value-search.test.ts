@@ -129,6 +129,7 @@ describe("canonicalJson and sameValueText", () => {
     expect(sameValueText({ b: 1, a: 2 })).toBe(sameValueText({ a: 2, b: 1 }));
     expect(sameValueText(new Date("2026-01-01T00:00:00.000Z"))).toBe('"2026-01-01T00:00:00.000Z"');
     expect(sameValueText("2026-01-01T00:00:00.000Z")).toBe('"2026-01-01T00:00:00.000Z"');
+    expect(sameValueText(new Date(Number.NaN))).toBe("null");
     expect(sameValueText(undefined)).toBe("undefined");
     expect(sameValueText([1, 2])).not.toBe(sameValueText([2, 1]));
   });

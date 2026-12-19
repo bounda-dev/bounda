@@ -28,7 +28,7 @@ export interface PersonalKey {
 }
 
 export interface HeldFingerprintFunction {
-  (key: PersonalKey): string;
+  (key: Pick<PersonalKey, "fingerprint" | "successor">): string;
 }
 
 /**

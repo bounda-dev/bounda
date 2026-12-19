@@ -1,5 +1,5 @@
 import { type Logger, silentLogger } from "../../../contracts/logger.ts";
-import { expectedOf, redactable, refuses } from "./expected.ts";
+import { type Expected, expectedOf, redactable, refuses } from "./expected.ts";
 import { after, initial, nextEnds, possible, waitOf } from "./model.ts";
 import { type Category, type Declaration, FIRST } from "./registry.ts";
 import {
@@ -16,7 +16,7 @@ import { type AdapterName, createWorld, type World } from "./world.ts";
 const BASES: readonly Basis[] = [null, "erasure-exemption", "legal-claims"];
 
 const PERSONS: readonly Person[] = ["ana", "bo"];
-const READ_MODELS: readonly ReadModel[] = ["entries", "accounts"];
+const READ_MODELS: readonly ReadModel[] = ["entries", "accounts", "histories"];
 
 // Every value written is its own, `<ana.taxId.12>`, so whatever is read says whose it is, and in
 // characters no sealed value or key has.
@@ -40,7 +40,7 @@ export interface RunSequenceArgs {
   readonly adapter: AdapterName;
   readonly steps: readonly Step[];
   readonly declaration?: Declaration;
-  // The defects to walk into, rather than skip the step that would.
+  // The defects to walk into, rather than skip the step that would, or leave out what it shows in.
   readonly into?: readonly Defect[];
 }
 
@@ -119,12 +119,14 @@ export const runSequence: RunSequenceFunction = async ({
       for (const { subscriber, why } of await world.failures()) {
         say(`${subscriber} fails: ${why}`);
       }
-      await check(world, state, say);
+      await check(world, expectedOf(state, into), say);
       await checkEnds(world, state, say);
       if (violations.length > 0) break;
     }
     if (violations.length === 0) {
-      await checkRebuilt(world, state, (violation) => violations.push(`at the end: ${violation}`));
+      await checkRebuilt(world, expectedOf(state, into), (violation) =>
+        violations.push(`at the end: ${violation}`),
+      );
     }
   } finally {
     await world.close();
@@ -152,8 +154,7 @@ const compare = (say: Say, { by, read, must, may = [] }: Compare): void => {
   if (missing.length > 0) say(`${by} does not read ${missing.join(", ")}, which nothing destroyed`);
 };
 
-const check = async (world: World, state: State, say: Say): Promise<void> => {
-  const expected = expectedOf(state);
+const check = async (world: World, expected: Expected, say: Say): Promise<void> => {
   for (const person of PERSONS) {
     compare(say, {
       by: `the export of ${person}`,
@@ -225,8 +226,8 @@ const sorted = (rows: readonly Readonly<Record<string, unknown>>[], stale: Reado
     )
     .sort();
 
-const checkRebuilt = async (world: World, state: State, say: Say): Promise<void> => {
-  const { stale, regained, lost, emails } = expectedOf(state);
+const checkRebuilt = async (world: World, expected: Expected, say: Say): Promise<void> => {
+  const { stale, regained, lost, emails, short } = expected;
   const apart = new Set([...stale, ...regained, ...lost]);
   for (const readModel of READ_MODELS) {
     const read = () => Promise.all(BASES.map((basis) => world.rows(readModel, basis)));
@@ -244,7 +245,11 @@ const checkRebuilt = async (world: World, state: State, say: Say): Promise<void>
     );
     for (const [at, basis] of BASES.entries()) {
       const compared = (rows: (typeof live)[number] = []) =>
-        basis === "legal-claims" ? rows : rows.filter((row) => !copied.has(row[id]));
+        rows.filter((row) =>
+          readModel === "histories"
+            ? !short.has(row[id] as Person)
+            : basis === "legal-claims" || !copied.has(row[id]),
+        );
       const was = sorted(compared(live[at]), apart).join(" ");
       const is = sorted(compared(rebuilt[at]), regained).join(" ");
       if (was !== is)

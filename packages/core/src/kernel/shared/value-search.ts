@@ -194,4 +194,4 @@ export interface SameValueTextFunction {
 // What tells two values apart as JSON keeps them: a date as its ISO string, object keys in any
 // order alike.
 export const sameValueText: SameValueTextFunction = (value) =>
-  JSON.stringify(canonicalJson(value instanceof Date ? value.toISOString() : value)) ?? "undefined";
+  JSON.stringify(canonicalJson(value)) ?? "undefined";

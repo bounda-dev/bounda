@@ -5,7 +5,7 @@ import type { Category, Declaration } from "./registry.ts";
 
 export type Person = "ana" | "bo";
 
-export type ReadModel = "entries" | "accounts";
+export type ReadModel = "entries" | "accounts" | "histories";
 
 // What a query names to read what is kept, or restricted as well; nothing for `null`.
 export type Basis = "erasure-exemption" | "legal-claims" | null;
@@ -135,6 +135,12 @@ export interface Forgetting {
   readonly keys: readonly number[];
 }
 
+// What the one field that gathers a customer's tax ids holds, and the key it is under.
+export interface History {
+  readonly texts: readonly string[];
+  readonly under: number;
+}
+
 interface Reminder {
   readonly person: Person;
   // When it runs, and whether it did, and failed.
@@ -168,8 +174,10 @@ export interface Database {
   reminders: Reminder[];
   restrictions: Restriction[];
   activity: Record<Person, { last: number | null; forgotten: boolean }>;
-  // The account's tax id by customer, that of their first invoice.
-  accounts: Partial<Record<Person, string>>;
+  // The tax ids of the account by customer: those of their first invoice and of their last.
+  accounts: Partial<Record<Person, { readonly first: string; readonly last: string }>>;
+  // The tax ids of every invoice by customer, in one field.
+  histories: Partial<Record<Person, History>>;
   accepted: Accepted | null;
   // How many of the ledger's entries it holds.
   applied: number;
@@ -192,11 +200,16 @@ export type Entry =
 
 /**
  * The defects known and not fixed. Each is pinned by its name in `guarantees.test.ts`, and a step
- * that would run into one is not taken: once it is fixed, remove it here and what names it.
+ * that would run into one is not taken, unless it says otherwise: once it is fixed, remove it here
+ * and what names it.
  */
 export type Defect =
-  // A projection that writes a row whole seals what it read of a kept category in force.
-  | "PD2"
+  // A field that gathers what was kept and what was given since is under the kept key alone: it
+  // goes whole with it, though a rebuild brings back what was given since, and lasts as long, though
+  // a restriction holds that key past what destroyed the rest. The same for one made of an event that
+  // holds both in the category, once a field moved there. Its steps are taken, and such a field is
+  // let read either.
+  | "PD19"
   // A copy from before a value was moved destroys it, when the key it was moved out of went since.
   | "PD23"
   // A copy from before a retention ended brings back what it destroyed, for as long as a restriction

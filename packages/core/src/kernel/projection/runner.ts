@@ -37,6 +37,7 @@ import {
 } from "../read-model/sealing-keys.ts";
 import { markedCompareAndSet } from "../read-model/stream-marks.ts";
 import { tableIndexer } from "../read-model/table-indexer.ts";
+import type { Handling, ReadValue } from "../read-model/written-key.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
 import { asError } from "../shared/retry.ts";
 import { ATTRIBUTES, actorAttribute, type TracerFunction, traced } from "../telemetry.ts";
@@ -152,13 +153,24 @@ export const projectBatch: ProjectBatchFunction = async ({
 }) => {
   const started = clock.now().getTime();
   let current: StoredEvent | null = null;
-  let raw = false;
+  // The projection at work on the event, and those that took `client.raw`, whose values are sealed
+  // once the batch is through.
+  let handling: (Handling & { readonly reads: ReadValue[] }) | null = null;
+  const raw: Handling[] = [];
+  let sealingRaw = false;
   // The values of the rows the event's projections read: an error they throw may quote any of
   // them, so it is sealed under those persons too.
   let opened: KeyedPerson[];
   const context: SealingContext = {
     ...sealing,
     event: () => current,
+    handlings: () => {
+      if (sealingRaw) return raw;
+      return handling === null ? [] : [handling];
+    },
+    onRead: (read) => {
+      handling?.reads.push(read);
+    },
     onOpen: (read) => {
       opened.push(read);
     },
@@ -168,7 +180,7 @@ export const projectBatch: ProjectBatchFunction = async ({
     context,
     client: transaction.client,
     onRaw: () => {
-      raw = true;
+      if (handling !== null && !raw.includes(handling)) raw.push(handling);
     },
     // Under the key a value of the person in the category is written under now: one they no
     // longer hold reads as forgotten, as such a value would.
@@ -186,13 +198,17 @@ export const projectBatch: ProjectBatchFunction = async ({
     },
   });
   const settled = async (count: number): Promise<number> => {
-    if (raw && sealing.layout.personal.length > 0) await settleUnsettled({ context, transaction });
+    if (raw.length > 0 && sealing.layout.personal.length > 0) {
+      sealingRaw = true;
+      await settleUnsettled({ context, transaction });
+    }
     return count;
   };
   let done = 0;
   for (const event of events) {
     if (done > 0 && clock.now().getTime() - started >= maxMs) return settled(done);
     current = event;
+    handling = null;
     opened = [];
     const qualified = qualifiedEventType(event.aggregateType, event.type);
     try {
@@ -222,6 +238,7 @@ export const projectBatch: ProjectBatchFunction = async ({
       throw new PartialBatchError(done, error);
     }
     for (const projection of readModel.projectionsByEvent[qualified] ?? []) {
+      handling = { event, reads: [] };
       try {
         await traced({
           tracer,
