@@ -165,7 +165,6 @@ describe("a process letter whose step read the state of another person than its 
     const withheld = ["errorMessage", "errorStack"].map((field) => ({
       field,
       reason: "rights-of-others",
-      article: "15(4)",
     }));
     for (const person of ["c-1", "k-1"]) {
       const exported = await app.exportPersonalData(person);

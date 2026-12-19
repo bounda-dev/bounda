@@ -1275,6 +1275,7 @@ describe("expectForgotten by categories", () => {
     },
     readModels: {},
     personalData: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         marketing: {

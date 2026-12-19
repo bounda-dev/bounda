@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { ForgottenRecipient } from "../../adapter/storage/recipient-store.ts";
-import type { PersonRecipient } from "../../modules/recipient.ts";
+import type { GdprRecipient, PersonRecipient } from "../../modules/recipient.ts";
+import { recipientTransferOf } from "../laws/gdpr-transfer.ts";
 import type { ImplementationRecipient, RecipientRuntime } from "../recipients/build.ts";
-import { recipientTransferOf } from "../recipients/transfer.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { forgottenRecipients, tallyRecipients } from "./tenant-recipients.ts";
 
 const categories = buildPersonalCategories({
   module: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       invoices: {
@@ -21,20 +22,25 @@ const categories = buildPersonalCategories({
   retention: { months: 0, ms: 0 },
 } as never);
 
-const listed = (recipient: Partial<PersonRecipient> = {}): PersonRecipient => ({
+const SCC_TRANSFER = {
+  safeguard: "standard-contractual-clauses",
+  article: "46(2)(c)",
+  regime: "US",
+  partialAdequacy: null,
+} as const;
+
+const listed = ({
+  kind = "processor",
+  transfer = SCC_TRANSFER,
+  ...recipient
+}: Partial<PersonRecipient & GdprRecipient> = {}): PersonRecipient => ({
   port: "customer.mailer",
   implementation: "postmark",
   name: "Postmark",
-  kind: "processor",
+  laws: { gdpr: { kind, transfer } },
   country: "US",
-  transfer: {
-    safeguard: "standard-contractual-clauses",
-    article: "46(2)(c)",
-    regime: "US",
-    partialAdequacy: null,
-  },
   status: "disclosed",
-  categories: [{ name: "default", basis: null }],
+  categories: [{ name: "default", laws: { gdpr: { basis: null } } }],
   firstDisclosedAt: "2026-01-02T00:00:00.000Z",
   lastDisclosedAt: "2026-01-02T00:00:00.000Z",
   declared: true,
@@ -52,7 +58,7 @@ const tallied = (
 
 describe("tallyRecipients", () => {
   it("counts each person once per identity and status, with every category any of them lists", () => {
-    const invoices = [{ name: "invoices", basis: "legal-obligation" }] as const;
+    const invoices = [{ name: "invoices", laws: { gdpr: { basis: "legal-obligation" } } }] as const;
     expect(
       tallied([
         [
@@ -64,7 +70,7 @@ describe("tallyRecipients", () => {
     ).toEqual([
       {
         ...listed(),
-        categories: [{ name: "default", basis: null }, ...invoices],
+        categories: [{ name: "default", laws: { gdpr: { basis: null } } }, ...invoices],
         persons: 2,
       },
       {
@@ -92,7 +98,7 @@ describe("tallyRecipients", () => {
     });
   });
 
-  it("orders by port, status, then identity: name, kind, country and safeguard", () => {
+  it("orders by port, status, then identity: name, country, kind and transfer", () => {
     const identities = tallied([
       [
         listed({ status: "declared", firstDisclosedAt: null, lastDisclosedAt: null }),
@@ -117,8 +123,10 @@ describe("tallyRecipients", () => {
         listed({ name: "Postmark EU", country: "AU" }),
         listed({ port: "customer.crm" }),
       ],
-    ]).map(({ port, status, name, kind, country, transfer }) =>
-      [port, status, name, kind, country, transfer?.safeguard ?? "-"].join(" "),
+    ]).map(({ port, status, name, country, laws }) =>
+      [port, status, name, laws.gdpr?.kind, country, laws.gdpr?.transfer?.safeguard ?? "-"].join(
+        " ",
+      ),
     );
     expect(identities).toEqual([
       "customer.crm disclosed Postmark processor US standard-contractual-clauses",
@@ -126,9 +134,9 @@ describe("tallyRecipients", () => {
       "customer.mailer disclosed Postmark processor CA standard-contractual-clauses",
       "customer.mailer disclosed Postmark processor CH adequacy",
       "customer.mailer disclosed Postmark processor DE -",
+      "customer.mailer disclosed Postmark processor US -",
       "customer.mailer disclosed Postmark processor US binding-corporate-rules",
       "customer.mailer disclosed Postmark processor US standard-contractual-clauses",
-      "customer.mailer disclosed Postmark processor US -",
       "customer.mailer disclosed Postmark third-party US standard-contractual-clauses",
       "customer.mailer disclosed Postmark EU processor AU standard-contractual-clauses",
       "customer.mailer declared Postmark processor US standard-contractual-clauses",
@@ -150,8 +158,8 @@ describe("tallyRecipients", () => {
         listed({ firstDisclosedAt: at(5), lastDisclosedAt: at(5) }),
       ],
       [listed({ firstDisclosedAt: at(1), lastDisclosedAt: at(1) })],
-    ]).map(({ country, transfer, firstDisclosedAt }) =>
-      [country, transfer?.safeguard, firstDisclosedAt].join(" "),
+    ]).map(({ country, laws, firstDisclosedAt }) =>
+      [country, laws.gdpr?.transfer?.safeguard, firstDisclosedAt].join(" "),
     );
     expect(identities).toEqual([
       `US standard-contractual-clauses ${at(1)}`,
@@ -163,6 +171,7 @@ describe("tallyRecipients", () => {
   it("lists a recipient the app declares under an identity no person lists, for none", () => {
     const declared = (
       recipient: Partial<ImplementationRecipient> | null,
+      transfer: GdprRecipient["transfer"] = SCC_TRANSFER,
       port = "customer.mailer",
     ): RecipientRuntime =>
       ({
@@ -173,10 +182,9 @@ describe("tallyRecipients", () => {
             : {
                 implementation: "postmark",
                 name: "Postmark",
-                kind: "processor",
                 country: "US",
-                transfer: recipientTransferOf("US", "standard-contractual-clauses"),
                 ...recipient,
+                laws: { gdpr: { kind: "processor", transfer } },
               },
         categories: ["invoices", "default"],
       }) as unknown as RecipientRuntime;
@@ -185,10 +193,10 @@ describe("tallyRecipients", () => {
         [[listed()]],
         [
           declared({}),
-          declared({ country: "CH", transfer: recipientTransferOf("CH", undefined) }),
-          declared({ country: "DE", transfer: null }, "order.ledger"),
+          declared({ country: "CH" }, recipientTransferOf("CH", undefined)),
+          declared({ country: "DE" }, null, "order.ledger"),
           // Nothing leaves the app through the implementation chosen: no one receives it.
-          declared(null, "order.printer"),
+          declared(null, null, "order.printer"),
         ],
       ),
     ).toEqual([
@@ -200,8 +208,8 @@ describe("tallyRecipients", () => {
         }),
         status: "declared",
         categories: [
-          { name: "default", basis: null },
-          { name: "invoices", basis: "legal-obligation" },
+          { name: "default", laws: { gdpr: { basis: null } } },
+          { name: "invoices", laws: { gdpr: { basis: "legal-obligation" } } },
         ],
         firstDisclosedAt: null,
         lastDisclosedAt: null,
@@ -211,8 +219,8 @@ describe("tallyRecipients", () => {
         ...listed({ port: "order.ledger", country: "DE", transfer: null }),
         status: "declared",
         categories: [
-          { name: "default", basis: null },
-          { name: "invoices", basis: "legal-obligation" },
+          { name: "default", laws: { gdpr: { basis: null } } },
+          { name: "invoices", laws: { gdpr: { basis: "legal-obligation" } } },
         ],
         firstDisclosedAt: null,
         lastDisclosedAt: null,
@@ -222,18 +230,16 @@ describe("tallyRecipients", () => {
   });
 });
 
-const counted = (overrides: Partial<ForgottenRecipient> = {}): ForgottenRecipient => ({
+const counted = ({
+  kind = "processor",
+  transfer = SCC_TRANSFER,
+  ...overrides
+}: Partial<ForgottenRecipient & GdprRecipient> = {}): ForgottenRecipient => ({
   port: "customer.mailer",
   implementation: "postmark",
   recipient: "Postmark",
-  kind: "processor",
+  laws: { gdpr: { kind, transfer } },
   country: "US",
-  transfer: {
-    safeguard: "standard-contractual-clauses",
-    article: "46(2)(c)",
-    regime: "US",
-    partialAdequacy: null,
-  },
   status: "disclosed",
   category: null,
   persons: 1,
@@ -256,14 +262,18 @@ describe("forgottenRecipients", () => {
     port: "customer.mailer",
     implementation: "postmark",
     name: "Postmark",
-    kind: "processor",
-    country: "US",
-    transfer: {
-      safeguard: "standard-contractual-clauses",
-      article: "46(2)(c)",
-      regime: "US",
-      partialAdequacy: null,
+    laws: {
+      gdpr: {
+        kind: "processor",
+        transfer: {
+          safeguard: "standard-contractual-clauses",
+          article: "46(2)(c)",
+          regime: "US",
+          partialAdequacy: null,
+        },
+      },
     },
+    country: "US",
     status: "disclosed",
     declared: true,
   } as const;
@@ -285,10 +295,10 @@ describe("forgottenRecipients", () => {
         ...postmark,
         persons: 3,
         categories: [
-          { name: "default", basis: null, persons: 4 },
+          { name: "default", laws: { gdpr: { basis: null } }, persons: 4 },
           // A category the app no longer has keeps its count, with no basis to name.
-          { name: "gone", basis: null, persons: 1 },
-          { name: "invoices", basis: "legal-obligation", persons: 2 },
+          { name: "gone", laws: { gdpr: { basis: null } }, persons: 1 },
+          { name: "invoices", laws: { gdpr: { basis: "legal-obligation" } }, persons: 2 },
         ],
       },
     ]);
@@ -299,7 +309,9 @@ describe("forgottenRecipients", () => {
       {
         ...postmark,
         persons: 0,
-        categories: [{ name: "invoices", basis: "legal-obligation", persons: 1 }],
+        categories: [
+          { name: "invoices", laws: { gdpr: { basis: "legal-obligation" } }, persons: 1 },
+        ],
       },
     ]);
   });
@@ -338,13 +350,13 @@ describe("forgottenRecipients", () => {
       counted({ kind: "third-party" }),
     ]);
     expect(
-      listed.map(({ port, name, kind, country, transfer, status }) => [
+      listed.map(({ port, name, country, laws, status }) => [
         port,
         status,
         name,
-        kind,
+        laws.gdpr?.kind,
         country,
-        transfer?.safeguard ?? null,
+        laws.gdpr?.transfer?.safeguard ?? null,
       ]),
     ).toEqual([
       ["customer.crm", "disclosed", "Postmark", "processor", "US", "standard-contractual-clauses"],
@@ -377,13 +389,17 @@ describe("forgottenRecipients", () => {
       ],
     ]);
     expect(
-      listed.find(({ transfer }) => transfer?.safeguard === "binding-corporate-rules"),
+      listed.find(({ laws }) => laws.gdpr?.transfer?.safeguard === "binding-corporate-rules"),
     ).toMatchObject({
-      transfer: {
-        safeguard: "binding-corporate-rules",
-        article: "47",
-        regime: "US",
-        partialAdequacy: null,
+      laws: {
+        gdpr: {
+          transfer: {
+            safeguard: "binding-corporate-rules",
+            article: "47",
+            regime: "US",
+            partialAdequacy: null,
+          },
+        },
       },
     });
   });

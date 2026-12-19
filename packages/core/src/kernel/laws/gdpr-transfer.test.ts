@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PARTIAL_ADEQUACY } from "../../modules/recipient.ts";
-import { recipientTransferOf, transferTo } from "./transfer.ts";
+import { recipientTransferOf, transferTo } from "./gdpr-transfer.ts";
 
 describe("recipientTransferOf", () => {
   it("names the partial decision a transfer declaring its safeguard rests on", () => {

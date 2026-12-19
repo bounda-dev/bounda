@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { PARTIAL_ADEQUACY, type RecipientTransfer } from "../../modules/recipient.ts";
+import {
+  type GdprRecipient,
+  PARTIAL_ADEQUACY,
+  type RecipientTransfer,
+} from "../../modules/recipient.ts";
 import type { Storage } from "../adapter.ts";
+import { recipientLawsText } from "../storage/recipient-laws.ts";
 import type { Disclosure, ForgottenRecipient } from "../storage/recipient-store.ts";
-import { transferText } from "../storage/recipient-transfer.ts";
 
 export interface RecipientStoreContractArgs {
   readonly create: () => Promise<Pick<Storage, "recipients" | "transact">>;
@@ -29,25 +33,31 @@ const ADEQUACY: RecipientTransfer = {
   partialAdequacy: US_DECISION,
 };
 
-const disclosure = (overrides: Partial<Disclosure> = {}): Disclosure => ({
+const disclosure = ({
+  kind = "processor",
+  transfer = SCC,
+  ...overrides
+}: Partial<Disclosure & GdprRecipient> = {}): Disclosure => ({
   person: "c-1",
   port: "customer.mailer",
   implementation: "mailchimp",
   recipient: "Mailchimp",
-  kind: "processor",
+  laws: { gdpr: { kind, transfer } },
   country: "US",
-  transfer: SCC,
   category: "contact",
   ...overrides,
 });
 
-const counted = (overrides: Partial<ForgottenRecipient> = {}): ForgottenRecipient => ({
+const counted = ({
+  kind = "processor",
+  transfer = SCC,
+  ...overrides
+}: Partial<ForgottenRecipient & GdprRecipient> = {}): ForgottenRecipient => ({
   port: "customer.mailer",
   implementation: "mailchimp",
   recipient: "Mailchimp",
-  kind: "processor",
+  laws: { gdpr: { kind, transfer } },
   country: "US",
-  transfer: SCC,
   status: "disclosed",
   category: null,
   persons: 1,
@@ -60,9 +70,8 @@ const byCount = (a: ForgottenRecipient, b: ForgottenRecipient): number => {
       row.port,
       row.implementation,
       row.recipient,
-      row.kind,
       row.country,
-      transferText(row.transfer) ?? "",
+      recipientLawsText(row.laws),
       row.status,
       row.category ?? "",
     ]);
@@ -282,7 +291,24 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       expect(await storage.recipients.disclosures("c-regime")).toHaveLength(2);
     });
 
-    it("orders a person's disclosures to a recipient of a category from the first, then by kind, country and transfer", async () => {
+    it("keeps a disclosure no law was declared for apart from the one made once a law was, and counts their forgotten persons apart", async () => {
+      // As one recorded before the app declared any law that tells it a transfer.
+      const before = disclosure({ laws: {} });
+      expect(await storage.recipients.disclose([before], at(1))).toEqual([before]);
+      expect(await storage.recipients.disclose([disclosure()], at(2))).toEqual([disclosure()]);
+      expect(await storage.recipients.disclose([before], at(3))).toEqual([]);
+      expect(await storage.recipients.disclosures("c-1")).toEqual([
+        { ...before, firstAt: at(1), lastAt: at(3) },
+        { ...disclosure(), firstAt: at(2), lastAt: at(2) },
+      ]);
+      await storage.recipients.countForgotten([counted({ laws: {} }), counted()]);
+      await storage.recipients.countForgotten([counted({ laws: {}, persons: 2 })]);
+      expect(await forgottenOf(storage)).toEqual(
+        [counted({ laws: {}, persons: 3 }), counted()].sort(byCount),
+      );
+    });
+
+    it("orders a person's disclosures to a recipient of a category from the first, then by country, kind and transfer", async () => {
       const bcr: RecipientTransfer = {
         ...SCC,
         safeguard: "binding-corporate-rules",
@@ -297,9 +323,12 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       await storage.recipients.disclose([disclosure({ transfer: ADEQUACY })], at(2));
       await storage.recipients.disclose(rows, at(1));
       expect(
-        (await storage.recipients.disclosures("c-1")).map(
-          ({ kind, country, transfer, firstAt }) => [kind, country, transfer?.safeguard, firstAt],
-        ),
+        (await storage.recipients.disclosures("c-1")).map(({ country, laws, firstAt }) => [
+          laws.gdpr?.kind,
+          country,
+          laws.gdpr?.transfer?.safeguard,
+          firstAt,
+        ]),
       ).toEqual([
         ["processor", "CA", "standard-contractual-clauses", at(1)],
         ["processor", "US", "binding-corporate-rules", at(1)],

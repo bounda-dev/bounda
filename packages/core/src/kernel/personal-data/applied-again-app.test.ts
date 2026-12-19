@@ -140,18 +140,19 @@ const restricting = (personId: string, eventId: string, at = LOST): ForgetLedger
 });
 
 // Its transfer as it was kept, not as the lists would derive it now: applied again, it stays so.
+const TRANSFER = {
+  safeguard: "standard-contractual-clauses",
+  article: "46(2)(c)",
+  regime: "CH",
+  partialAdequacy: null,
+} as const;
+
 const DISCLOSURE: LedgerDisclosure = {
   port: "customer.mailer",
   implementation: "acme-mail",
   recipient: "Acme Mail",
-  kind: "processor",
+  laws: { gdpr: { kind: "processor", transfer: TRANSFER } },
   country: "DE",
-  transfer: {
-    safeguard: "standard-contractual-clauses",
-    article: "46(2)(c)",
-    regime: "CH",
-    partialAdequacy: null,
-  },
   category: "default",
 };
 
@@ -839,10 +840,7 @@ describe("applying a forget ledger's entries again by hand", () => {
     const { app } = await start(storage, memory());
     const later: LedgerDisclosure = {
       ...DISCLOSURE,
-      transfer: {
-        ...(DISCLOSURE.transfer as NonNullable<LedgerDisclosure["transfer"]>),
-        regime: "US",
-      },
+      laws: { gdpr: { kind: "processor", transfer: { ...TRANSFER, regime: "US" } } },
     };
     const entries = [
       disclosing("c-1"),
@@ -854,9 +852,9 @@ describe("applying a forget ledger's entries again by hand", () => {
       ["disclosure-c-1", "held"],
       ["later", "applied"],
     ]);
-    expect((await disclosuresOf(storage, "c-1")).map(({ transfer }) => transfer)).toEqual([
-      DISCLOSURE.transfer,
-      later.transfer,
+    expect((await disclosuresOf(storage, "c-1")).map(({ laws }) => laws)).toEqual([
+      DISCLOSURE.laws,
+      later.laws,
     ]);
   });
 

@@ -17,6 +17,7 @@ import {
   listTenants,
   MAX_ACTOR_LENGTH,
   migrateTables,
+  type PrivacyLaw,
   type PrunedTenantForgetLedger,
   parseDuration,
   personalDataExportJson,
@@ -777,6 +778,8 @@ const runRecipients = (
   });
 
 interface InventoryOptions extends ProjectOptions {
+  // Any name: the record refuses one the app is not under, naming those it is.
+  readonly law?: PrivacyLaw;
   readonly json: boolean;
   readonly markdown: boolean;
 }
@@ -794,7 +797,11 @@ const runInventory = async (
   if (project === undefined) return EXIT_FAILURE;
   let inventory: ReturnType<typeof personalDataInventory>;
   try {
-    inventory = personalDataInventory({ registry: project.registry, config: project.config });
+    inventory = personalDataInventory({
+      registry: project.registry,
+      config: project.config,
+      law: options.law,
+    });
   } catch (error) {
     line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
     return EXIT_FAILURE;
@@ -1945,6 +1952,10 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
       .command("inventory")
       .description(
         "print the record of processing activities (GDPR article 30) the modules and the configuration describe, and exit 1 while a field is not classified or looks personal unmarked",
+      )
+      .option(
+        "--law <law>",
+        "print what this one of the laws bounda.personal-data.ts declares asks, instead of every one",
       )
       .addOption(new Option("--json", "print it as JSON").default(false).conflicts("markdown"))
       .addOption(new Option("--markdown", "print it as a Markdown document").default(false)),

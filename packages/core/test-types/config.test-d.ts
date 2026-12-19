@@ -8,9 +8,12 @@ import type {
   DataLocation,
   DeadLetterRetentionStanding,
   EeaCountry,
-  ExportedTransfer,
+  ExportedStore,
+  GdprRecipient,
+  GdprStore,
+  InventoryHolder,
   InventoryRecipient,
-  InventoryTransfer,
+  InventoryRecord,
   IsAdequateFunction,
   IsDataLocationFunction,
   LegalRegime,
@@ -28,6 +31,7 @@ import type {
   PersonalSchema,
   PersonSchema,
   RecipientKind,
+  RecipientLaws,
   RecipientStatus,
   RecipientTransfer,
   RedactedEvent,
@@ -35,6 +39,7 @@ import type {
   Registry,
   RegistryDeclaresPersonalData,
   StoreSafeguard,
+  StoreTransfer,
   SubscriberFailureRetentionStanding,
   TransferSafeguard,
   UnreadableRetentionStatus,
@@ -748,9 +753,8 @@ describe("defineConfig", () => {
       readonly port: string;
       readonly implementation: string;
       readonly recipient: string;
-      readonly kind: string;
       readonly country: string;
-      readonly transfer: RecipientTransfer | null;
+      readonly laws: RecipientLaws;
       readonly category: string;
     }>();
     expectTypeOf(ledgerDisclosureOf).toEqualTypeOf<LedgerDisclosureOfFunction>();
@@ -1175,20 +1179,20 @@ describe("location", () => {
     memory({ location: "us", safeguard: "derogation" });
     // @ts-expect-error a safeguard is one of articles 45 to 47
     defineForgetLedger(() => ({}) as ForgetLedger, { location: "us", safeguard: "privacy-shield" });
-    expectTypeOf<InventoryTransfer>().toEqualTypeOf<{
+    expectTypeOf<StoreTransfer>().toEqualTypeOf<{
       readonly safeguard: "adequacy" | StoreSafeguard;
       readonly article: string;
       readonly regime: LegalRegime;
       readonly partialAdequacy: PartialAdequacy | null;
     }>();
-    expectTypeOf<ExportedTransfer>().toEqualTypeOf<{
+    expectTypeOf<GdprStore>().toEqualTypeOf<{ readonly transfer: StoreTransfer | null }>();
+    expectTypeOf<InventoryHolder["laws"]>().toEqualTypeOf<{ readonly gdpr: GdprStore }>();
+    expectTypeOf<InventoryRecord["laws"]>().toEqualTypeOf<{ readonly gdpr: GdprStore }>();
+    expectTypeOf<ExportedStore>().toEqualTypeOf<{
       readonly store: "read-model" | "master-key" | "tenant-keys" | "forget-ledger";
       readonly readModel: string | null;
       readonly location: DataLocation;
-      readonly safeguard: "adequacy" | StoreSafeguard;
-      readonly article: string;
-      readonly regime: LegalRegime;
-      readonly partialAdequacy: PartialAdequacy | null;
+      readonly laws: { readonly gdpr: GdprStore };
     }>();
     // A recipient's transfer says the same of the country it goes to, with any safeguard.
     expectTypeOf<RecipientTransfer>().toEqualTypeOf<{
@@ -1197,14 +1201,17 @@ describe("location", () => {
       readonly regime: LegalRegime;
       readonly partialAdequacy: PartialAdequacy | null;
     }>();
+    expectTypeOf<GdprRecipient>().toEqualTypeOf<{
+      readonly kind: RecipientKind;
+      readonly transfer: RecipientTransfer | null;
+    }>();
     expectTypeOf<InventoryRecipient>().toEqualTypeOf<{
       readonly port: string;
       readonly implementation: string;
       readonly chosen: boolean;
       readonly name: string;
-      readonly kind: RecipientKind;
       readonly country: CountryCode;
-      readonly transfer: RecipientTransfer | null;
+      readonly laws: { readonly gdpr: GdprRecipient };
       readonly categories: readonly string[];
     }>();
     expectTypeOf<RecipientStatus>().toEqualTypeOf<{
@@ -1214,9 +1221,8 @@ describe("location", () => {
         readonly chosen: boolean;
         readonly recipient: {
           readonly name: string;
-          readonly kind: RecipientKind;
           readonly country: CountryCode;
-          readonly transfer: RecipientTransfer | null;
+          readonly laws: { readonly gdpr: GdprRecipient };
         } | null;
         readonly categories: readonly string[];
       } | null;
@@ -1224,9 +1230,7 @@ describe("location", () => {
       readonly catchingUp: boolean;
       readonly failedNotices: number;
     }>();
-    expectTypeOf<PersonalDataExport["transfers"]>().toEqualTypeOf<readonly ExportedTransfer[]>();
-    expectTypeOf<PersonalDataExportHeader["transfers"]>().toEqualTypeOf<
-      readonly ExportedTransfer[]
-    >();
+    expectTypeOf<PersonalDataExport["stores"]>().toEqualTypeOf<readonly ExportedStore[]>();
+    expectTypeOf<PersonalDataExportHeader["stores"]>().toEqualTypeOf<readonly ExportedStore[]>();
   });
 });

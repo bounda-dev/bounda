@@ -1,18 +1,21 @@
 import type { DeadLetterKind } from "../../adapter/storage/dead-letter-store.ts";
 import type { DispatchOutcome } from "../../adapter/storage/idempotency-store.ts";
 import type { ExportAccess } from "../../modules/audit.ts";
-import type { DataLocation, LegalRegime } from "../../modules/data-location.ts";
+import type { DataLocation } from "../../modules/data-location.ts";
+import type {
+  GdprAutomatedDecision,
+  GdprCategory,
+  GdprExport,
+  GdprStore,
+  WithholdingReason,
+} from "../../modules/gdpr.ts";
 import type {
   AutomatedDecision,
-  CriminalOffenceData,
-  ErasureExemption,
-  LegalBasis,
   PersonalDataSource,
   ProcessingRestriction,
-  SpecialCategoryData,
   SpecificPurpose,
 } from "../../modules/personal-data.ts";
-import type { PartialAdequacy, PersonRecipient, StoreSafeguard } from "../../modules/recipient.ts";
+import type { PersonRecipient } from "../../modules/recipient.ts";
 
 /**
  * The marked fields of a stored payload, as a handler reads them: a field forgotten is `null`,
@@ -36,20 +39,13 @@ export type ExportedCategories = Readonly<Record<string, string>>;
 export type ExportedRestricted = readonly string[];
 
 /**
- * Why the export holds a value of a record back: `rights-of-others`, as article 15(4) of the GDPR
- * asks, since the value is text the app's code wrote while it read data of someone else besides
- * the person, and may quote it.
- */
-export type WithholdingReason = "rights-of-others";
-
-/**
  * A value of a record the export holds back, which reads `null`, unless the export was asked for
- * with `includeWithheld`: the field, why, and the article that asks for it.
+ * with `includeWithheld`: the field, and why. Each law's `withheld`, in the export's `laws`, names
+ * the article that asks for it.
  */
 export interface ExportedWithheld {
   readonly field: string;
   readonly reason: WithholdingReason;
-  readonly article: string;
 }
 
 /**
@@ -66,32 +62,11 @@ export interface PersonalDataExportOptions {
 }
 
 /**
- * An exemption of article 17(3) that keeps a category past a forgetting, with its point:
- * `legal-obligation` and `public-task` 17(3)(b), `public-health` (c),
- * `archiving-research-or-statistics` (d), `legal-claims` (e).
- */
-export interface ExportedErasureExemption {
-  readonly exemption: ErasureExemption;
-  readonly article: string;
-}
-
-export const EXEMPTION_ARTICLES: Readonly<Record<ErasureExemption, string>> = {
-  "legal-obligation": "17(3)(b)",
-  "public-task": "17(3)(b)",
-  "public-health": "17(3)(c)",
-  "archiving-research-or-statistics": "17(3)(d)",
-  "legal-claims": "17(3)(e)",
-};
-
-/**
  * A category of the app as the export tells the person of it, as article 15(1) of the GDPR asks:
- * its `basis`, `null` for the default category, which declares none; the special categories of
- * data it holds and their condition of article 9(2) (`special`), and the authority it processes
- * criminal data under, article 10 (`criminal`), each `null` when it holds none; its `purposes` (a),
- * those among them the GDPR has rules of its own for (`processedFor`), and its `sources` (g), none
- * for the default category; the exemptions of article 17(3) that keep it past their erasure,
- * none when erasure reaches it; and how long it is kept (d): its `retention` after their last
- * activity, `null` when nothing forgets it for inactivity, and, for them, until when.
+ * its `purposes` (a), those among them the GDPR has rules of its own for (`processedFor`), and its
+ * `sources` (g), none for the default category; how long it is kept (d): its `retention` after
+ * their last activity, `null` when nothing forgets it for inactivity, and, for them, until when;
+ * and, in `laws`, what each law the app declares says of it.
  */
 export interface ExportedCategory {
   /**
@@ -99,12 +74,8 @@ export interface ExportedCategory {
    * before under its retention and exemptions.
    */
   readonly retired: boolean;
-  readonly basis: LegalBasis | null;
-  readonly special: SpecialCategoryData | null;
-  readonly criminal: CriminalOffenceData | null;
   readonly purposes: readonly string[];
   readonly processedFor: readonly SpecificPurpose[];
-  readonly erasureExemptions: readonly ExportedErasureExemption[];
   readonly sources: readonly PersonalDataSource[];
   readonly retention: string | null;
   /**
@@ -121,28 +92,8 @@ export interface ExportedCategory {
    * then, as `keptUntil`; `null` when it kept nothing.
    */
   readonly restrictedUntil: string | null;
+  readonly laws: { readonly gdpr: GdprCategory };
 }
-
-/**
- * A right of the person over their data, as the GDPR names them: `access` (article 15),
- * `rectification` (16), `erasure` (17), `restriction` (18), `portability` (20), `objection` on
- * grounds of their particular situation (21(1)), `objection-to-direct-marketing`, at any time and
- * with nothing weighed (21(2)), `objection-to-research-or-statistics` (21(6)),
- * `withdraw-consent` (7(3)), `human-intervention` in an automated decision (22(3)), and
- * `complaint` to a supervisory authority (77).
- */
-export type PersonalDataRight =
-  | "access"
-  | "rectification"
-  | "erasure"
-  | "restriction"
-  | "portability"
-  | "objection"
-  | "objection-to-direct-marketing"
-  | "objection-to-research-or-statistics"
-  | "withdraw-consent"
-  | "human-intervention"
-  | "complaint";
 
 /**
  * A store the app keeps under another legal regime than `storage`'s, as article 15(2) asks the
@@ -151,7 +102,7 @@ export type PersonalDataRight =
  * tenant's key, which every key of the person is wrapped under; `forget-ledger`, the record of
  * whom the app forgot or disclosed data of, by id.
  */
-export interface ExportedTransfer {
+export interface ExportedStore {
   readonly store: "read-model" | "master-key" | "tenant-keys" | "forget-ledger";
   /**
    * `null` unless `store` is `read-model`.
@@ -159,46 +110,21 @@ export interface ExportedTransfer {
   readonly readModel: string | null;
   readonly location: DataLocation;
   /**
-   * The safeguard the store declares, or `adequacy` in a country whose adequacy decision covers it
-   * whole.
+   * What each law the app declares says of keeping it there: the transfer it is, `null` under a
+   * law it is none for.
    */
-  readonly safeguard: "adequacy" | StoreSafeguard;
-  /**
-   * The article of the GDPR the safeguard rests on.
-   */
-  readonly article: string;
-  /**
-   * The legal regime the store is under, as `regimeOf` names `location`.
-   */
-  readonly regime: LegalRegime;
-  /**
-   * The partial adequacy decision the store rests on, whose `condition` the provider keeping it
-   * meets; `null` unless the safeguard is the one of `PARTIAL_ADEQUACY` for its regime.
-   */
-  readonly partialAdequacy: PartialAdequacy | null;
-}
-
-/**
- * A right the person has, as article 15(1)(e) and (f) ask they be told, with its article and the
- * categories it reaches, from the basis each declares, and the condition of article 9(2) and the
- * purposes where they change them: special categories of data on `explicit-consent` can be
- * withdrawn and are portable, whatever the basis; erasure leaves out what an exemption of article
- * 17(3) keeps; direct marketing and research or statistics can be objected to; `null` for every
- * one of their data.
- */
-export interface ExportedRight {
-  readonly right: PersonalDataRight;
-  readonly article: string;
-  readonly categories: readonly string[] | null;
+  readonly laws: { readonly gdpr: GdprStore };
 }
 
 /**
  * An automated decision `bounda.personal-data.ts` declares on a category of theirs, as article
  * 15(1)(h) asks: the logic involved, its significance and the envisaged consequences for them, and,
- * on special categories of data, the measures that safeguard them (article 22(4)).
+ * on special categories of data, the measures that safeguard them (article 22(4)). Its ground is in
+ * `laws`, by the law that asks for one.
  */
-export interface ExportedAutomatedDecision extends AutomatedDecision<string> {
+export interface ExportedAutomatedDecision extends Omit<AutomatedDecision<string>, "ground"> {
   readonly name: string;
+  readonly laws: { readonly gdpr: GdprAutomatedDecision };
 }
 
 /**
@@ -365,13 +291,15 @@ export interface PersonalDataExport {
    */
   readonly position: number;
   /**
+   * What each law the app declares says of the export as a whole, by the law's name: the person's
+   * rights, and the article behind each value a record's `withheld` names. What a law says of a
+   * category, a decision, a recipient or a store is in that one's own `laws`.
+   */
+  readonly laws: { readonly gdpr: GdprExport };
+  /**
    * Every category of the app, the default one included, by name.
    */
   readonly categories: Readonly<Record<string, ExportedCategory>>;
-  /**
-   * Their rights, each with the categories it reaches.
-   */
-  readonly rights: readonly ExportedRight[];
   /**
    * The automated decisions the app declares on a category they hold data of.
    */
@@ -384,15 +312,15 @@ export interface PersonalDataExport {
   /**
    * The recipients of their data, or the categories of recipients, as article 15(1)(c) asks: each
    * port's recipient that was disclosed data of theirs, may hold it, or may receive it, with the
-   * categories concerned and their basis, its country and the safeguard of a transfer out of the
-   * European Economic Area. Each event of `bounda:<personId>` names in `recipients` whom it told.
+   * categories concerned, its country and, by law, its kind and the transfer sending it data is.
+   * Each event of `bounda:<personId>` names in `recipients` whom it told.
    */
   readonly recipients: readonly PersonRecipient[];
   /**
-   * The stores the app keeps under another legal regime than `storage`'s, with the safeguard that
-   * allows it, as article 15(2) asks; none when every store is kept under `storage`'s.
+   * The stores the app keeps under another legal regime than `storage`'s, as article 15(2) asks,
+   * with the transfer each is by law; none when every store is kept under `storage`'s.
    */
-  readonly transfers: readonly ExportedTransfer[];
+  readonly stores: readonly ExportedStore[];
   /**
    * The redactions of the person's data, in the order they were made; each event they reached says
    * which of its fields in `redacted`.
@@ -424,12 +352,12 @@ export interface PersonalDataExportHeader
     | "personId"
     | "exportedAt"
     | "position"
+    | "laws"
     | "categories"
-    | "rights"
     | "automatedDecisions"
     | "restrictions"
     | "recipients"
-    | "transfers"
+    | "stores"
   > {
   readonly readModels: readonly string[];
 }

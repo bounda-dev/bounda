@@ -37,9 +37,8 @@ const disclosure = (
   port,
   implementation: "mailchimp",
   recipient,
-  kind: "processor",
+  laws: { gdpr: { kind: "processor", transfer: null } },
   country: "US",
-  transfer: null,
   category,
 });
 
@@ -47,9 +46,8 @@ const forgotten = (port: string, category: string | null, persons: number): Forg
   port,
   implementation: "mailchimp",
   recipient: "Mailchimp",
-  kind: "processor",
+  laws: { gdpr: { kind: "processor", transfer: null } },
   country: "US",
-  transfer: null,
   status: "disclosed",
   category,
   persons,

@@ -47,6 +47,7 @@ import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 const categories = buildPersonalCategories({
   module: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       marketing: {
@@ -768,6 +769,7 @@ describe("restrictProcessing", () => {
     const said = { retention: "1y", purposes: ["Serve them"], sources: ["data-subject"] } as const;
     const weighing = buildPersonalCategories({
       module: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           weighed: { basis: "legitimate-interests", ...said },

@@ -23,6 +23,7 @@ import { failureUnderCurrentName } from "../aggregate/lineage.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { createStoredCommands } from "../command/stored-commands.ts";
 import { type AppStorage, appStorage } from "../events/app-event-store.ts";
+import { recipientTransferOf } from "../laws/gdpr-transfer.ts";
 import { buildReadModels } from "../read-model/build-read-models.ts";
 import { sealedTable } from "../read-model/sealed-table.ts";
 import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
@@ -32,7 +33,6 @@ import type {
   RecipientsRuntime,
 } from "../recipients/build.ts";
 import { recipientsOf } from "../recipients/listing.ts";
-import { recipientTransferOf } from "../recipients/transfer.ts";
 import { called, keysOver, sealingKeysOf, testWrapping } from "../test-support.ts";
 import { sealAnswer } from "./answers.ts";
 import { createAtRestSealer } from "./at-rest.ts";
@@ -40,7 +40,7 @@ import { buildPersonalCategories } from "./categories.ts";
 import { sealCommandPayload } from "./commands.ts";
 import { seal } from "./crypto.ts";
 import { sealError } from "./errors.ts";
-import type { ExportedTransfer } from "./export.ts";
+import type { ExportedStore } from "./export.ts";
 import type { TenantExportCounts, TenantExportPart, TenantExportRecord } from "./tenant-export.ts";
 import {
   recordedTenantExport,
@@ -132,6 +132,7 @@ const registry: Registry = stamped({
     },
   },
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       invoices: {
@@ -240,7 +241,7 @@ const setup = async (from: Registry = registry) => {
     batchSize = 2,
     ledger = null,
     recipients = NO_RECIPIENTS,
-    transfers = [],
+    stores = [],
     onPage = async () => {
       called(pages, "page");
     },
@@ -248,7 +249,7 @@ const setup = async (from: Registry = registry) => {
     readonly batchSize?: number;
     readonly ledger?: ForgetLedger | null;
     readonly recipients?: RecipientsRuntime;
-    readonly transfers?: readonly ExportedTransfer[];
+    readonly stores?: readonly ExportedStore[];
     readonly onPage?: () => Promise<void>;
   } = {}) =>
     streamTenantExport({
@@ -278,7 +279,7 @@ const setup = async (from: Registry = registry) => {
       categories,
       recipients,
       ports: new Map([["invoices", ["order.billing", "order.ledger"]]]),
-      transfers,
+      stores,
       tenant: "acme",
       exportId: "x-1",
       ledger,
@@ -395,31 +396,32 @@ describe("streamTenantExport", () => {
         reached: { readModels: { orderNotes: 0, orderTotals: 0 }, forgetLedger: null },
         categories: {
           default: {
-            basis: null,
-            special: null,
-            criminal: null,
+            laws: { gdpr: { basis: null, special: null, criminal: null, erasureExemptions: [] } },
             purposes: [],
             processedFor: [],
             retired: false,
-            erasureExemptions: [],
             sources: [],
             retention: "30d",
             ports: [],
           },
           invoices: {
-            basis: "legal-obligation",
-            special: null,
-            criminal: null,
+            laws: {
+              gdpr: {
+                basis: "legal-obligation",
+                special: null,
+                criminal: null,
+                erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }],
+              },
+            },
             purposes: ["Serve the person"],
             processedFor: [],
             retired: false,
-            erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }],
             sources: ["data-subject"],
             retention: "60d",
             ports: ["order.billing", "order.ledger"],
           },
         },
-        transfers: [],
+        stores: [],
         readModels: ["orderNotes", "orderTotals"],
       },
     });
@@ -1240,14 +1242,18 @@ describe("streamTenantExport", () => {
       port: "customer.mailer",
       implementation: "postmark",
       recipient: "Postmark",
-      kind: "processor",
+      laws: {
+        gdpr: {
+          kind: "processor" as const,
+          transfer: {
+            safeguard: "standard-contractual-clauses",
+            article: "46(2)(c)",
+            regime: "US",
+            partialAdequacy: null,
+          } as const,
+        },
+      },
       country: "US",
-      transfer: {
-        safeguard: "standard-contractual-clauses",
-        article: "46(2)(c)",
-        regime: "US",
-        partialAdequacy: null,
-      } as const,
       category,
     });
     await storage.recipients.disclose(
@@ -1281,9 +1287,13 @@ describe("streamTenantExport", () => {
       ...through({
         implementation: "hubspot",
         name: "HubSpot",
-        kind: "processor",
+        laws: {
+          gdpr: {
+            kind: "processor" as const,
+            transfer: recipientTransferOf("US", "standard-contractual-clauses"),
+          },
+        },
         country: "US",
-        transfer: recipientTransferOf("US", "standard-contractual-clauses"),
       }),
       categories: ["default"],
       // What the listing never reads.
@@ -1319,17 +1329,21 @@ describe("streamTenantExport", () => {
       port: "customer.mailer",
       implementation: "postmark",
       recipient: "Postmark",
-      kind: "processor",
+      laws: {
+        gdpr: {
+          kind: "processor" as const,
+          transfer:
+            country === "US"
+              ? ({
+                  safeguard: "standard-contractual-clauses",
+                  article: "46(2)(c)",
+                  regime: "US",
+                  partialAdequacy: null,
+                } as const)
+              : null,
+        },
+      },
       country,
-      transfer:
-        country === "US"
-          ? ({
-              safeguard: "standard-contractual-clauses",
-              article: "46(2)(c)",
-              regime: "US",
-              partialAdequacy: null,
-            } as const)
-          : null,
       category,
     });
     await storage.recipients.disclose(
@@ -1354,9 +1368,13 @@ describe("streamTenantExport", () => {
       ...through({
         implementation: "hubspot",
         name: "HubSpot",
-        kind: "processor",
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: recipientTransferOf("US", "binding-corporate-rules"),
+          },
+        },
         country: "US",
-        transfer: recipientTransferOf("US", "binding-corporate-rules"),
       }),
       categories: ["default"],
     } as unknown as RecipientRuntime;
@@ -1366,9 +1384,8 @@ describe("streamTenantExport", () => {
       ...through({
         implementation: "datev",
         name: "Datev",
-        kind: "joint-controller",
+        laws: { gdpr: { kind: "joint-controller", transfer: null } },
         country: "DE",
-        transfer: null,
       }),
       categories: ["invoices", "default"],
     } as unknown as RecipientRuntime;
@@ -1379,9 +1396,8 @@ describe("streamTenantExport", () => {
       ...through({
         implementation: "postmark",
         name: "Postmark",
-        kind: "processor",
+        laws: { gdpr: { kind: "processor", transfer: recipientTransferOf("CH", undefined) } },
         country: "CH",
-        transfer: recipientTransferOf("CH", undefined),
       }),
       categories: ["invoices"],
     } as unknown as RecipientRuntime;
@@ -1403,7 +1419,7 @@ describe("streamTenantExport", () => {
     const of = (...names: string[]) =>
       names.map((name) => ({
         name,
-        basis: name === "invoices" ? "legal-obligation" : null,
+        laws: { gdpr: { basis: name === "invoices" ? "legal-obligation" : null } },
       }));
     expect(parts.filter((part) => part.kind === "recipient").map((part) => part.recipient)).toEqual(
       [
@@ -1411,14 +1427,18 @@ describe("streamTenantExport", () => {
           port: "customer.crm",
           implementation: "hubspot",
           name: "HubSpot",
-          kind: "processor",
-          country: "US",
-          transfer: {
-            safeguard: "binding-corporate-rules",
-            article: "47",
-            regime: "US",
-            partialAdequacy: null,
+          laws: {
+            gdpr: {
+              kind: "processor",
+              transfer: {
+                safeguard: "binding-corporate-rules",
+                article: "47",
+                regime: "US",
+                partialAdequacy: null,
+              },
+            },
           },
+          country: "US",
           status: "presumed",
           categories: of("default"),
           firstDisclosedAt: null,
@@ -1430,9 +1450,8 @@ describe("streamTenantExport", () => {
           port: "customer.mailer",
           implementation: "postmark",
           name: "Postmark",
-          kind: "processor",
+          laws: { gdpr: { kind: "processor", transfer: scc } },
           country: "US",
-          transfer: scc,
           status: "disclosed",
           categories: of("default", "invoices"),
           firstDisclosedAt: "2026-01-02T00:00:00.000Z",
@@ -1444,9 +1463,8 @@ describe("streamTenantExport", () => {
           port: "customer.mailer",
           implementation: "postmark",
           name: "Postmark EU",
-          kind: "processor",
+          laws: { gdpr: { kind: "processor", transfer: null } },
           country: "DE",
-          transfer: null,
           status: "disclosed",
           categories: of("default"),
           firstDisclosedAt: "2026-01-03T00:00:00.000Z",
@@ -1458,9 +1476,18 @@ describe("streamTenantExport", () => {
           port: "customer.mailer",
           implementation: "postmark",
           name: "Postmark",
-          kind: "processor",
+          laws: {
+            gdpr: {
+              kind: "processor",
+              transfer: {
+                safeguard: "adequacy",
+                article: "45",
+                regime: "CH",
+                partialAdequacy: null,
+              },
+            },
+          },
           country: "CH",
-          transfer: { safeguard: "adequacy", article: "45", regime: "CH", partialAdequacy: null },
           status: "declared",
           categories: of("invoices"),
           firstDisclosedAt: null,
@@ -1472,9 +1499,8 @@ describe("streamTenantExport", () => {
           port: "order.ledger",
           implementation: "datev",
           name: "Datev",
-          kind: "joint-controller",
+          laws: { gdpr: { kind: "joint-controller", transfer: null } },
           country: "DE",
-          transfer: null,
           status: "declared",
           categories: of("default"),
           firstDisclosedAt: null,
@@ -1489,18 +1515,19 @@ describe("streamTenantExport", () => {
 
   it("names in its header the stores kept in another jurisdiction, as it is given them", async () => {
     const { stream } = await setup();
-    const transfers: ExportedTransfer[] = [
+    const stores: ExportedStore[] = [
       {
         store: "tenant-keys",
         readModel: null,
         location: "ch",
-        safeguard: "adequacy",
-        article: "45",
-        regime: "CH",
-        partialAdequacy: null,
+        laws: {
+          gdpr: {
+            transfer: { safeguard: "adequacy", article: "45", regime: "CH", partialAdequacy: null },
+          },
+        },
       },
     ];
-    expect((await stream({ transfers })).header.transfers).toEqual(transfers);
+    expect((await stream({ stores })).header.stores).toEqual(stores);
   });
 
   it("reads each store of persons once a page, and once more only when a page was full", async () => {
@@ -1536,9 +1563,18 @@ describe("streamTenantExport", () => {
         port: "customer.mailer",
         implementation: "mailchimp",
         recipient: "Mailchimp",
-        kind: "processor",
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: {
+              safeguard: "adequacy",
+              article: "45",
+              regime: "EEA",
+              partialAdequacy: null,
+            },
+          },
+        },
         country: "US",
-        transfer: { safeguard: "adequacy", article: "45", regime: "EEA", partialAdequacy: null },
         category: "contact",
       },
     };
@@ -1825,7 +1861,7 @@ describe("recordedTenantExport", () => {
       frozenAt: "2026-01-01T00:00:00.000Z",
       reached: { readModels: {}, forgetLedger: null },
       categories: {},
-      transfers: [],
+      stores: [],
       readModels: [],
     },
     parts: (async function* () {

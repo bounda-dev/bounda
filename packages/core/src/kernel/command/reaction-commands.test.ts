@@ -506,6 +506,7 @@ describe("createReactionCommands", () => {
   it("forgets after an objection, ending what an earlier forgetting kept that it reaches, apart from a request", async () => {
     const census = buildPersonalCategories({
       module: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           census: {

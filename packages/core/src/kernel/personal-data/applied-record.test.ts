@@ -25,9 +25,8 @@ const DISCLOSURE: LedgerDisclosure = {
   port: "customer.mailer",
   implementation: "acme-mail",
   recipient: "Acme Mail",
-  kind: "processor",
+  laws: { gdpr: { kind: "processor", transfer: null } },
   country: "DE",
-  transfer: null,
   category: "contact",
 };
 

@@ -34,6 +34,7 @@ const declaring = ({
 }: Declared = {}): PersonalCategories =>
   buildPersonalCategories({
     module: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: { [name]: { basis, retention, ...said } },
     } as unknown as PersonalDataModule,
@@ -767,6 +768,7 @@ describe("a field moved to another category", () => {
   const marking = (category: string, audited: RetentionInput = "30d"): PersonalCategories =>
     buildPersonalCategories({
       module: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           orders: { basis: "contract", retention: "1y", ...said },

@@ -1063,6 +1063,7 @@ describe("emitTypes for the files at the project root", () => {
       emitTypes({ model: { ...model, ...extra }, path: "/project/.bounda/types.ts" }).content;
     const personalDataContract = [
       "export declare namespace PersonalData {",
+      "  type Laws = core.PersonalDataLaws;",
       "  type Categories = core.PersonalDataCategories;",
       "  type AutomatedDecisions = core.AutomatedDecisions;",
       "}",

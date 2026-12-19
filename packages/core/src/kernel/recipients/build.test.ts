@@ -8,6 +8,7 @@ import { buildRecipients, currentAddress, declaredPorts, recipientRenames } from
 
 const categories = buildPersonalCategories({
   module: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       contact: {
@@ -132,14 +133,18 @@ describe("buildRecipients", () => {
       recipient: {
         implementation: "mailchimp",
         name: "Mailchimp",
-        kind: "processor",
-        country: "US",
-        transfer: {
-          safeguard: "standard-contractual-clauses",
-          article: "46(2)(c)",
-          regime: "US",
-          partialAdequacy: null,
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
+          },
         },
+        country: "US",
       },
       categories: ["contact"],
       formerly: ["customer.newsletter"],
@@ -149,7 +154,7 @@ describe("buildRecipients", () => {
     expect(mailer?.implementations.get("memory")).toBeNull();
     expect(await mailer?.implementation("memory")).toBe("memory of customer.mailer");
     expect(recipients.byPort["customers.audience"]).toMatchObject({
-      recipient: { implementation: "ads", name: "Audience", transfer: null },
+      recipient: { implementation: "ads", name: "Audience", laws: { gdpr: { transfer: null } } },
       formerly: [],
     });
     expect(recipients.byPort["customer.newsletter"]).toBe(mailer);

@@ -62,8 +62,8 @@ import type {
   ExportedRight,
   ExportedRow,
   ExportedScheduledCommand,
+  ExportedStore,
   ExportedSubscriberFailure,
-  ExportedTransfer,
   ExportedWithheld,
   ExportOutcome,
   Field,
@@ -83,6 +83,13 @@ import type {
   ForgetsPersonalData,
   ForgetTenantAccess,
   ForgottenTenantStatus,
+  GdprAutomatedDecision,
+  GdprCategory,
+  GdprExport,
+  GdprRecipient,
+  GdprRecipientCategory,
+  GdprRecord,
+  GdprWithholding,
   HasPersonalFields,
   HostLogOfArgs,
   HostRejection,
@@ -90,6 +97,9 @@ import type {
   ImplementationModule,
   IncludeRestrictedOptions,
   Instant,
+  InventoryAutomatedDecision,
+  InventoryCategory,
+  InventoryFinding,
   IsUnreadableFunction,
   KeyRotationStatus,
   LegalBasis,
@@ -120,6 +130,8 @@ import type {
   PersonalDataForgottenPayload,
   PersonalDataForgottenReason,
   PersonalDataInventory,
+  PersonalDataInventoryArgs,
+  PersonalDataLaws,
   PersonalDataRedactedEvent,
   PersonalDataRedactedPayload,
   PersonalDataRight,
@@ -129,6 +141,7 @@ import type {
   PersonFunction,
   PersonRecipient,
   PolicyModule,
+  PrivacyLaw,
   ProcessCorrelation,
   ProcessingRestrictedEvent,
   ProcessingRestrictedPayload,
@@ -150,7 +163,6 @@ import type {
   ReadEventsArgs,
   RecipientKind,
   RecipientStatus,
-  RecipientTransfer,
   ReconciliationAccess,
   RecordHostRejection,
   RedactAccess,
@@ -224,6 +236,7 @@ import {
   PERSONAL_DATA_EXPORT_VERSION,
   PERSONAL_DATA_FORGOTTEN_REASONS,
   PERSONAL_DATA_INVENTORY_VERSION,
+  PRIVACY_LAWS,
   personalDataExportJson,
   removeStaleTenantKeys,
   SPECIAL_CATEGORY_CONDITIONS,
@@ -1300,6 +1313,13 @@ describe("personal data", () => {
   it("names the categories bounda.personal-data.ts declares, and checks the declaration", () => {
     expectTypeOf<PersonalCategory>().toEqualTypeOf<"delivery" | "invoices" | "dietary">();
     expectTypeOf<PersonalDataDeclaration>().toEqualTypeOf<true>();
+    expectTypeOf<PersonalData.Laws>().toEqualTypeOf<PersonalDataLaws>();
+    expectTypeOf<PersonalDataLaws>().toEqualTypeOf<readonly ["gdpr"]>();
+    expectTypeOf<PrivacyLaw>().toEqualTypeOf<"gdpr">();
+    expectTypeOf(PRIVACY_LAWS).toEqualTypeOf<readonly PrivacyLaw[]>();
+    expectTypeOf<
+      typeof import("./fixtures/order-app/bounda.personal-data.ts").laws
+    >().toEqualTypeOf<["gdpr"]>();
     expectTypeOf<PersonalData.Categories>().toEqualTypeOf<PersonalDataCategories>();
     expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<AutomatedDecisions>();
     expectTypeOf<PersonalDataCategory>().toEqualTypeOf<{
@@ -1451,20 +1471,30 @@ describe("personal data", () => {
       readonly {
         readonly field: string;
         readonly reason: "rights-of-others";
-        readonly article: string;
       }[]
     >();
+    expectTypeOf<PersonalDataInventory["laws"]>().toEqualTypeOf<{ readonly gdpr: GdprRecord }>();
+    expectTypeOf<GdprRecord>().toEqualTypeOf<{
+      readonly article: string;
+      readonly withheld: readonly GdprWithholding[];
+    }>();
+    expectTypeOf<InventoryCategory["laws"]>().toEqualTypeOf<{ readonly gdpr: GdprCategory }>();
+    expectTypeOf<InventoryAutomatedDecision["laws"]>().toEqualTypeOf<{
+      readonly gdpr: GdprAutomatedDecision;
+    }>();
+    expectTypeOf<InventoryFinding["askedBy"]>().toEqualTypeOf<readonly PrivacyLaw[]>();
+    expectTypeOf<PersonalDataInventoryArgs["law"]>().toEqualTypeOf<PrivacyLaw | undefined>();
     expectTypeOf<PersonalDataExport>().toEqualTypeOf<{
       readonly version: 4;
       readonly personId: string;
       readonly exportedAt: string;
       readonly position: number;
       readonly categories: Readonly<Record<string, ExportedCategory>>;
-      readonly rights: readonly ExportedRight[];
+      readonly laws: { readonly gdpr: GdprExport };
       readonly automatedDecisions: readonly ExportedAutomatedDecision[];
       readonly restrictions: readonly ProcessingRestriction[];
       readonly recipients: readonly PersonRecipient[];
-      readonly transfers: readonly ExportedTransfer[];
+      readonly stores: readonly ExportedStore[];
       readonly redactions: readonly ExportedRedaction[];
       readonly events: readonly ExportedEvent[];
       readonly scheduledCommands: readonly ExportedScheduledCommand[];
@@ -1488,11 +1518,11 @@ describe("personal data", () => {
       readonly exportedAt: string;
       readonly position: number;
       readonly categories: Readonly<Record<string, ExportedCategory>>;
-      readonly rights: readonly ExportedRight[];
+      readonly laws: { readonly gdpr: GdprExport };
       readonly automatedDecisions: readonly ExportedAutomatedDecision[];
       readonly restrictions: readonly ProcessingRestriction[];
       readonly recipients: readonly PersonRecipient[];
-      readonly transfers: readonly ExportedTransfer[];
+      readonly stores: readonly ExportedStore[];
       readonly readModels: readonly string[];
     }>();
     expectTypeOf<PersonalDataExportPart>().toEqualTypeOf<
@@ -1513,17 +1543,24 @@ describe("personal data", () => {
     >();
     expectTypeOf<ExportedCategory>().toEqualTypeOf<{
       readonly retired: boolean;
-      readonly basis: LegalBasis | null;
-      readonly special: SpecialCategoryData | null;
-      readonly criminal: CriminalOffenceData | null;
       readonly purposes: readonly string[];
       readonly processedFor: readonly SpecificPurpose[];
-      readonly erasureExemptions: readonly ExportedErasureExemption[];
       readonly sources: readonly PersonalDataSource[];
       readonly retention: string | null;
       readonly held: boolean;
       readonly keptUntil: string | null;
       readonly restrictedUntil: string | null;
+      readonly laws: { readonly gdpr: GdprCategory };
+    }>();
+    expectTypeOf<GdprCategory>().toEqualTypeOf<{
+      readonly basis: LegalBasis | null;
+      readonly special: SpecialCategoryData | null;
+      readonly criminal: CriminalOffenceData | null;
+      readonly erasureExemptions: readonly ExportedErasureExemption[];
+    }>();
+    expectTypeOf<GdprExport>().toEqualTypeOf<{
+      readonly rights: readonly ExportedRight[];
+      readonly withheld: readonly GdprWithholding[];
     }>();
     expectTypeOf<ExportedRight>().toEqualTypeOf<{
       readonly right: PersonalDataRight;
@@ -1548,7 +1585,15 @@ describe("personal data", () => {
       | "complaint"
     >();
     expectTypeOf<ExportedAutomatedDecision["name"]>().toEqualTypeOf<string>();
-    expectTypeOf<ExportedAutomatedDecision>().toExtend<AutomatedDecision<string>>();
+    expectTypeOf<Omit<ExportedAutomatedDecision, "name" | "laws">>().toEqualTypeOf<
+      Omit<AutomatedDecision<string>, "ground">
+    >();
+    expectTypeOf<ExportedAutomatedDecision["laws"]>().toEqualTypeOf<{
+      readonly gdpr: GdprAutomatedDecision;
+    }>();
+    expectTypeOf<GdprAutomatedDecision>().toEqualTypeOf<{
+      readonly ground: AutomatedDecisionGround;
+    }>();
     expectTypeOf<ExportedAutomatedDecision["measures"]>().toEqualTypeOf<string | undefined>();
     expectTypeOf<ExportedAnswer>().toEqualTypeOf<{
       readonly idempotencyKey: string | null;
@@ -1560,6 +1605,9 @@ describe("personal data", () => {
     expectTypeOf<ExportedWithheld>().toEqualTypeOf<{
       readonly field: string;
       readonly reason: WithholdingReason;
+    }>();
+    expectTypeOf<GdprWithholding>().toEqualTypeOf<{
+      readonly reason: WithholdingReason;
       readonly article: string;
     }>();
     expectTypeOf<WithholdingReason>().toEqualTypeOf<"rights-of-others">();
@@ -1570,18 +1618,19 @@ describe("personal data", () => {
       readonly port: string;
       readonly implementation: string;
       readonly name: string;
-      readonly kind: RecipientKind;
       readonly country: CountryCode;
-      readonly transfer: RecipientTransfer | null;
       readonly status: "disclosed" | "presumed" | "declared";
       readonly categories: readonly {
         readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
-        readonly basis: LegalBasis | null;
+        readonly laws: { readonly gdpr: GdprRecipientCategory };
       }[];
       readonly firstDisclosedAt: string | null;
       readonly lastDisclosedAt: string | null;
       readonly declared: boolean;
+      // Left out of what it was disclosed under before the app declared the law.
+      readonly laws: { readonly gdpr?: GdprRecipient };
     }>();
+    expectTypeOf<GdprRecipientCategory>().toEqualTypeOf<{ readonly basis: LegalBasis | null }>();
     expectTypeOf<RecipientKind>().toEqualTypeOf<"processor" | "joint-controller" | "third-party">();
     expectTypeOf<TransferSafeguard>().toEqualTypeOf<
       | "data-privacy-framework"

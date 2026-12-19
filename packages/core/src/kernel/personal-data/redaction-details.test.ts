@@ -46,6 +46,7 @@ const registry = stamped({
   // An aggregate this code no longer has: earlier code wrote its events.
   retiredAggregates: { mailing: { state: { retired: true }, literals: {} } },
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       profile: {

@@ -7,8 +7,8 @@ import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { DispatchOutcome } from "../../adapter/storage/idempotency-store.ts";
 import type { CausationContext, EventMetadata } from "../../contracts/metadata.ts";
 import type { TenantExportAccess } from "../../modules/audit.ts";
+import type { GdprRecipientCategory } from "../../modules/gdpr.ts";
 import type {
-  LegalBasis,
   PersonalCategoryName,
   ProcessingRestriction,
   RetiredPersonalCategoryName,
@@ -18,7 +18,7 @@ import type {
   ExportedCategories,
   ExportedCategory,
   ExportedRestricted,
-  ExportedTransfer,
+  ExportedStore,
 } from "./export.ts";
 
 /**
@@ -89,11 +89,11 @@ export interface TenantExportHeader {
   readonly reached: TenantExportReached;
   readonly categories: Readonly<Record<string, TenantExportCategory>>;
   /**
-   * The stores the app keeps out of the jurisdiction `storage` declares, with the safeguard that
-   * allows it, as a person's export lists them; none when every store is kept where `storage` is.
-   * Where each recipient is, and the safeguard of a transfer to it, `recipient` parts say.
+   * The stores the app keeps out of the jurisdiction `storage` declares, with the transfer each is
+   * by law, as a person's export lists them; none when every store is kept where `storage` is.
+   * Where each recipient is, and the transfer sending it data is, `recipient` parts say.
    */
-  readonly transfers: readonly ExportedTransfer[];
+  readonly stores: readonly ExportedStore[];
   readonly readModels: readonly string[];
 }
 
@@ -126,7 +126,7 @@ export interface TenantExportedPerson {
 
 /**
  * A recipient of the tenant's data, as the `person` parts list it, summed over every person: one
- * per port, implementation, identity it had then (its name, kind, country and the transfer it rested on) and
+ * per port, implementation, identity it had then (its name, country and what each law said of it) and
  * status, with every category concerned, the earliest and the latest disclosure, and how many
  * persons it is listed so for. The recipient of an implementation the app chooses that no person is
  * listed for, under its identity now, comes as `declared`, with every category its port sends, for
@@ -155,13 +155,13 @@ export interface TenantExportForgottenRecipient
    */
   readonly persons: number;
   /**
-   * Each category a forgetting took a person off it for, with its basis, `null` for the default
-   * category or one the app no longer has, and how many persons: a person forgotten in part is
-   * counted under the categories forgotten, and under `persons` once nothing of theirs is left.
+   * Each category a forgetting took a person off it for, with what each law the app declares says
+   * of it, and how many persons: a person forgotten in part is counted under the categories
+   * forgotten, and under `persons` once nothing of theirs is left.
    */
   readonly categories: readonly {
     readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
-    readonly basis: LegalBasis | null;
+    readonly laws: { readonly gdpr: GdprRecipientCategory };
     readonly persons: number;
   }[];
 }

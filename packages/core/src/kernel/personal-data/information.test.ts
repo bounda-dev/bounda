@@ -19,6 +19,7 @@ const scoring = {
 } as const;
 
 const module = {
+  laws: ["gdpr"],
   categories: {
     profile: { basis: "contract", retention: "30d", ...said },
     invoices: { basis: "legal-obligation", retention: "60d", ...said },
@@ -79,27 +80,21 @@ describe("personalDataInformation", () => {
       person: null,
     });
     expect(told.default).toEqual({
-      basis: null,
-      special: null,
-      criminal: null,
       purposes: [],
       processedFor: [],
       retired: false,
-      erasureExemptions: [],
       sources: [],
       retention: "20d",
       held: false,
       keptUntil: null,
       restrictedUntil: null,
+      laws: { gdpr: { basis: null, special: null, criminal: null, erasureExemptions: [] } },
     });
     expect(told.profile).toEqual({
-      basis: "contract",
-      special: null,
-      criminal: null,
       ...said,
       processedFor: [],
       retired: false,
-      erasureExemptions: [],
+      laws: { gdpr: { basis: "contract", special: null, criminal: null, erasureExemptions: [] } },
       retention: "30d",
       held: true,
       keptUntil: null,
@@ -185,13 +180,13 @@ describe("personalDataInformation", () => {
   });
 
   it("tells each right with the categories it reaches, by their basis, and the decisions on what they hold", () => {
-    const { rights, automatedDecisions } = personalDataInformation({
+    const { laws, automatedDecisions } = personalDataInformation({
       categories,
       keeping,
       keys: [key("profile", null), key("fraud", null)],
       person: null,
     });
-    expect(rights).toEqual([
+    expect(laws.gdpr.rights).toEqual([
       { right: "access", article: "15", categories: null },
       { right: "rectification", article: "16", categories: null },
       {
@@ -206,15 +201,24 @@ describe("personalDataInformation", () => {
       { right: "human-intervention", article: "22(3)", categories: ["profile"] },
       { right: "complaint", article: "77", categories: null },
     ]);
+    // What each value an export holds back is held back by.
+    expect(laws.gdpr.withheld).toEqual([{ reason: "rights-of-others", article: "15(4)" }]);
+    const { ground: _, ...decided } = scoring;
     expect(automatedDecisions).toEqual([
-      { name: "scoring", ...scoring },
-      { name: "vetting", ...scoring, categories: ["fraud", "census"], ground: "law" },
+      { name: "scoring", ...decided, laws: { gdpr: { ground: "contract" } } },
+      {
+        name: "vetting",
+        ...decided,
+        categories: ["fraud", "census"],
+        laws: { gdpr: { ground: "law" } },
+      },
     ]);
   });
 
   it("tells the special categories of data and the criminal data of each category, and lets explicit consent be withdrawn and its data be carried, whatever the basis", async () => {
     const special = buildPersonalCategories({
       module: {
+        laws: ["gdpr"],
         categories: {
           care: {
             basis: "vital-interests",
@@ -255,33 +259,38 @@ describe("personalDataInformation", () => {
       keys: [key("care", null)],
       person: null,
     });
-    expect(told.categories.care).toMatchObject({
+    expect(told.categories.care?.laws.gdpr).toMatchObject({
       basis: "vital-interests",
       special: { kinds: ["health"], condition: "explicit-consent" },
       criminal: null,
     });
-    expect(told.categories.union?.special?.condition).toBe("employment-and-social-protection");
-    expect(told.categories.record).toMatchObject({
+    expect(told.categories.union?.laws.gdpr.special?.condition).toBe(
+      "employment-and-social-protection",
+    );
+    expect(told.categories.record?.laws.gdpr).toMatchObject({
       special: null,
       criminal: { authority: "official-authority" },
     });
-    expect(told.rights.map(({ right, categories: reached }) => [right, reached])).toEqual([
-      ["access", null],
-      ["rectification", null],
-      ["erasure", ["default", "care"]],
-      ["restriction", null],
-      ["portability", ["care"]],
-      ["objection", ["record"]],
-      ["withdraw-consent", ["care"]],
-      ["human-intervention", ["care"]],
-      ["complaint", null],
-    ]);
+    expect(told.laws.gdpr.rights.map(({ right, categories: reached }) => [right, reached])).toEqual(
+      [
+        ["access", null],
+        ["rectification", null],
+        ["erasure", ["default", "care"]],
+        ["restriction", null],
+        ["portability", ["care"]],
+        ["objection", ["record"]],
+        ["withdraw-consent", ["care"]],
+        ["human-intervention", ["care"]],
+        ["complaint", null],
+      ],
+    );
+    const { ground: _, ...decided } = scoring;
     expect(told.automatedDecisions).toEqual([
       {
         name: "triage",
-        ...scoring,
+        ...decided,
         categories: ["care"],
-        ground: "explicit-consent",
+        laws: { gdpr: { ground: "explicit-consent" } },
         measures: "A nurse reviews it",
       },
     ]);
@@ -291,6 +300,7 @@ describe("personalDataInformation", () => {
     const special = (condition: string) => ({ kinds: ["health"], condition });
     const purposed = buildPersonalCategories({
       module: {
+        laws: ["gdpr"],
         categories: {
           news: { basis: "consent", retention: "1y", ...said, processedFor: ["direct-marketing"] },
           offers: {
@@ -335,23 +345,29 @@ describe("personalDataInformation", () => {
     expect(told.categories.news).toMatchObject({
       processedFor: ["direct-marketing"],
       retired: false,
-      erasureExemptions: [],
+      laws: { gdpr: { erasureExemptions: [] } },
     });
     expect(told.categories.study).toMatchObject({
       processedFor: ["scientific-or-historical-research"],
       retired: false,
-      erasureExemptions: [{ exemption: "archiving-research-or-statistics", article: "17(3)(d)" }],
+      laws: {
+        gdpr: {
+          erasureExemptions: [
+            { exemption: "archiving-research-or-statistics", article: "17(3)(d)" },
+          ],
+        },
+      },
     });
-    expect(told.categories.census?.erasureExemptions).toEqual([
+    expect(told.categories.census?.laws.gdpr.erasureExemptions).toEqual([
       { exemption: "public-task", article: "17(3)(b)" },
     ]);
-    expect(told.categories.lab?.erasureExemptions).toEqual([
+    expect(told.categories.lab?.laws.gdpr.erasureExemptions).toEqual([
       { exemption: "public-health", article: "17(3)(c)" },
     ]);
-    expect(told.categories.dispute?.erasureExemptions).toEqual([
+    expect(told.categories.dispute?.laws.gdpr.erasureExemptions).toEqual([
       { exemption: "legal-claims", article: "17(3)(e)" },
     ]);
-    expect(told.rights).toEqual([
+    expect(told.laws.gdpr.rights).toEqual([
       { right: "access", article: "15", categories: null },
       { right: "rectification", article: "16", categories: null },
       {
@@ -380,6 +396,7 @@ describe("personalDataInformation", () => {
   it("leaves out the rights that reach none of the app's categories, and decisions on what they do not hold", async () => {
     const plain = buildPersonalCategories({
       module: {
+        laws: ["gdpr"],
         categories: { invoices: { basis: "legal-obligation", retention: "6y", ...said } },
         automatedDecisions: {
           vetting: { ...scoring, categories: ["invoices"], ground: "explicit-consent" },
@@ -387,13 +404,13 @@ describe("personalDataInformation", () => {
       } as unknown as PersonalDataModule,
       retention: null,
     });
-    const { rights, automatedDecisions } = personalDataInformation({
+    const { laws, automatedDecisions } = personalDataInformation({
       categories: plain,
       keeping: await declaredBy(plain),
       keys: [],
       person: null,
     });
-    expect(rights.map(({ right, categories: reached }) => [right, reached])).toEqual([
+    expect(laws.gdpr.rights.map(({ right, categories: reached }) => [right, reached])).toEqual([
       ["access", null],
       ["rectification", null],
       ["erasure", ["default"]],

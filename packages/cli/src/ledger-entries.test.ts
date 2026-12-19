@@ -75,9 +75,8 @@ const disclosure = {
   port: "customer.mailer",
   implementation: "acme-mail",
   recipient: "Acme Mail",
-  kind: "processor",
+  laws: { gdpr: { kind: "processor", transfer: null } },
   country: "DE",
-  transfer: null,
   category: "contact",
 };
 
@@ -87,6 +86,9 @@ const scc = {
   regime: "US",
   partialAdequacy: null,
 };
+
+// The laws of a recipient whose transfer is `transfer`.
+const under = (transfer: unknown) => ({ gdpr: { kind: "processor", transfer } });
 
 // Each entry as `bounda forget-ledger stranded` prints it, with the tenant whose it is.
 const lines = (...entries: readonly unknown[]): string =>
@@ -142,7 +144,7 @@ describe("parseLedgerEntries", () => {
       {
         ...base,
         eventId: "e-7",
-        disclosure: { ...disclosure, transfer: { ...scc, regime: "CA" } },
+        disclosure: { ...disclosure, laws: under({ ...scc, regime: "CA" }) },
       },
       { ...base, eventId: "e-8", appliedAgain: { eventId: "e-0", forgottenAt: AT } },
       // A copy carried of an entry the ledger read committed, which says so.
@@ -374,14 +376,19 @@ describe("parseLedgerEntries", () => {
       { ...base, disclosure: { ...disclosure, port: "" } },
       // One written before disclosures named the implementation, which nothing tells any more.
       { ...base, disclosure: { ...disclosure, implementation: undefined } },
-      { ...base, disclosure: { ...disclosure, transfer: { ...scc, article: 46 } } },
-      { ...base, disclosure: { ...disclosure, transfer: { ...scc, partialAdequacy: undefined } } },
-      // One written before disclosures kept their transfer, which nothing derives any more.
-      { ...base, disclosure: { ...disclosure, transfer: undefined, safeguard: scc.safeguard } },
-      { ...base, disclosure: { ...disclosure, transfer: undefined, safeguard: null } },
-      { ...base, disclosure: { ...disclosure, transfer: undefined } },
-      { ...base, disclosure: { ...disclosure, transfer: undefined, safeguard: 1 } },
-      { ...base, disclosure: { ...disclosure, transfer: undefined, safeguard: "scc" } },
+      { ...base, disclosure: { ...disclosure, laws: under({ ...scc, article: 46 }) } },
+      {
+        ...base,
+        disclosure: { ...disclosure, laws: under({ ...scc, partialAdequacy: undefined }) },
+      },
+      { ...base, disclosure: { ...disclosure, laws: { elsewhere: under(scc).gdpr } } },
+      // One written before disclosures kept the laws, which nothing derives any more.
+      { ...base, disclosure: { ...disclosure, laws: undefined } },
+      { ...base, disclosure: { ...disclosure, laws: undefined, kind: "processor", transfer: scc } },
+      {
+        ...base,
+        disclosure: { ...disclosure, laws: undefined, kind: "processor", transfer: null },
+      },
     ]) {
       expect(() => parseLedgerEntries(lines(base, entry))).toThrow(NOT_ONE_KIND);
     }

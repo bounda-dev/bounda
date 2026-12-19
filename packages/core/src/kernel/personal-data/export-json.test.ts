@@ -16,15 +16,15 @@ const header = (readModels: readonly string[]): PersonalDataExportPart => ({
     personId: "ana",
     exportedAt: "2026-01-01T00:00:00.000Z",
     position: 3,
+    laws: {
+      gdpr: { rights: [{ right: "access", article: "15", categories: null }], withheld: [] },
+    },
     categories: {
       default: {
         retired: false,
-        basis: null,
-        special: null,
-        criminal: null,
+        laws: { gdpr: { basis: null, special: null, criminal: null, erasureExemptions: [] } },
         purposes: [],
         processedFor: [],
-        erasureExemptions: [],
         sources: [],
         retention: null,
         held: false,
@@ -32,11 +32,10 @@ const header = (readModels: readonly string[]): PersonalDataExportPart => ({
         restrictedUntil: null,
       },
     },
-    rights: [{ right: "access", article: "15", categories: null }],
     automatedDecisions: [],
     restrictions: [],
     recipients: [],
-    transfers: [],
+    stores: [],
     readModels,
   } satisfies PersonalDataExportHeader,
 });
@@ -79,7 +78,7 @@ const failure: PersonalDataExportPart = {
   },
 };
 
-const FOR_OTHERS = { reason: "rights-of-others", article: "15(4)" } as const;
+const FOR_OTHERS = { reason: "rights-of-others" } as const;
 
 // Each part of a kind that can hold a value back, holding one back.
 const withheld: readonly PersonalDataExportPart[] = [

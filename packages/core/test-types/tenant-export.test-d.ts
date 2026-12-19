@@ -8,9 +8,9 @@ import {
   type ExportedCategories,
   type ExportedCategory,
   type ExportedRestricted,
-  type ExportedTransfer,
+  type ExportedStore,
   type ExportOutcome,
-  type LegalBasis,
+  type GdprRecipientCategory,
   type PersonalCategoryName,
   type PersonalDataAccess,
   type PersonRecipient,
@@ -76,7 +76,7 @@ describe("the tenant export", () => {
       readonly frozenAt: string;
       readonly reached: TenantExportReached;
       readonly categories: Readonly<Record<string, TenantExportCategory>>;
-      readonly transfers: readonly ExportedTransfer[];
+      readonly stores: readonly ExportedStore[];
       readonly readModels: readonly string[];
     }>();
     expectTypeOf<TenantExportReached>().toEqualTypeOf<{
@@ -165,15 +165,14 @@ describe("the tenant export", () => {
       readonly port: string;
       readonly implementation: string;
       readonly name: string;
-      readonly kind: PersonRecipient["kind"];
       readonly country: PersonRecipient["country"];
-      readonly transfer: PersonRecipient["transfer"];
+      readonly laws: PersonRecipient["laws"];
       readonly status: "disclosed" | "presumed";
       readonly declared: boolean;
       readonly persons: number;
       readonly categories: readonly {
         readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
-        readonly basis: LegalBasis | null;
+        readonly laws: { readonly gdpr: GdprRecipientCategory };
         readonly persons: number;
       }[];
     }>();

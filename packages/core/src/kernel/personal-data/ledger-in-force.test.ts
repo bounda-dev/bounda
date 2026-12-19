@@ -96,7 +96,13 @@ const registryOf = (
           },
     ...(categories === undefined
       ? {}
-      : { personalData: { categories, automatedDecisions: {} } as unknown as PersonalDataModule }),
+      : {
+          personalData: {
+            laws: ["gdpr"],
+            categories,
+            automatedDecisions: {},
+          } as unknown as PersonalDataModule,
+        }),
   } as unknown as Registry);
 
 const MARKETING = {
@@ -120,7 +126,7 @@ describe("what declares personal data", () => {
       "The registry marks fields personal() or person()",
     );
     const module = (categories: unknown) =>
-      ({ categories, automatedDecisions: {} }) as unknown as PersonalDataModule;
+      ({ laws: ["gdpr"], categories, automatedDecisions: {} }) as unknown as PersonalDataModule;
     expect(declaresPersonalData({ marks: false, forgets: false, module: module(MARKETING) })).toBe(
       "bounda.personal-data.ts declares categories",
     );

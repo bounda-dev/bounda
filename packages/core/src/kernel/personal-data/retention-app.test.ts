@@ -134,6 +134,7 @@ const categorized = stamped({
   },
   readModels: {},
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       profile: {

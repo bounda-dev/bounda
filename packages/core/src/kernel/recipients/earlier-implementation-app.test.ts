@@ -102,6 +102,7 @@ const registryWith = (world: Outside, implementations: readonly string[] | null)
   };
   return stamped({
     personalData: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         contact: {

@@ -32,7 +32,11 @@ const SHORTER: Deploy = { orders: { basis: "legal-obligation", retention: "30d" 
 
 const registryOf = ({ orders }: Deploy): Registry =>
   stamped({
-    personalData: { automatedDecisions: {}, categories: { orders: { ...orders, ...said } } },
+    personalData: {
+      laws: ["gdpr"],
+      automatedDecisions: {},
+      categories: { orders: { ...orders, ...said } },
+    },
     aggregates: {
       customer: {
         state: { initialState: {} },

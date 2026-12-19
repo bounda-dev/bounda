@@ -133,6 +133,7 @@ const callProcess = (seen: string[], restricted?: RestrictionBasis) => ({
 const registryWith = ({ reportBasis }: { readonly reportBasis?: RestrictionBasis } = {}) =>
   stamped({
     personalData: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         marketing: {

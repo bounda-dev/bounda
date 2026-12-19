@@ -35,9 +35,8 @@ const disclosing = (eventId: string, category: string): ForgetLedgerEntry => ({
     port: "mailer",
     implementation: "mailchimp",
     recipient: "Mailchimp",
-    kind: "processor",
+    laws: { gdpr: { kind: "processor", transfer: null } },
     country: "DE",
-    transfer: null,
     category,
   },
 });

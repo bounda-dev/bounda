@@ -77,6 +77,7 @@ const registry = stamped({
 const newer = {
   ...registry,
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       profile: {

@@ -25,6 +25,7 @@ import { createForgetIntentions } from "./intention.ts";
 const DAY_MS = 86_400_000;
 
 const declared: PersonalDataModule = {
+  laws: ["gdpr"],
   automatedDecisions: {},
   categories: {
     profile: {
@@ -48,6 +49,7 @@ const health = (condition: string) => ({ kinds: ["health"], condition });
 
 // A category for each exemption of article 17(3), and some no exemption spares.
 const exempted = {
+  laws: ["gdpr"],
   automatedDecisions: {},
   categories: {
     invoices: { basis: "legal-obligation", ...said },

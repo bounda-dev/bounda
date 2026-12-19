@@ -496,6 +496,7 @@ const categorized = stamped({
   },
   readModels: {},
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       marketing: {
@@ -2352,14 +2353,18 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           port: "customer.mailer",
           implementation: "mailchimp",
           recipient: "Mailchimp",
-          kind: "processor",
-          country: "US",
-          transfer: {
-            safeguard: "standard-contractual-clauses",
-            article: "46(2)(c)",
-            regime: "US",
-            partialAdequacy: null,
+          laws: {
+            gdpr: {
+              kind: "processor",
+              transfer: {
+                safeguard: "standard-contractual-clauses",
+                article: "46(2)(c)",
+                regime: "US",
+                partialAdequacy: null,
+              },
+            },
           },
+          country: "US",
           status: "disclosed",
           persons: 1,
         };

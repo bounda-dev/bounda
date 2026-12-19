@@ -70,6 +70,7 @@ const customer = (commands: Readonly<Record<string, unknown>>) => ({
 const app = (commands: Readonly<Record<string, unknown>>): Registry =>
   stamped({
     personalData: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         contact: {

@@ -454,6 +454,7 @@ const unretired = registryOf(
 
 // The phone kept apart from the address, in a category of its own.
 const phonesDeclared = {
+  laws: ["gdpr"],
   automatedDecisions: {},
   categories: {
     phones: {

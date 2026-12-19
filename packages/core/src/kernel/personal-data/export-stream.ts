@@ -54,7 +54,7 @@ import {
   type ExportedDeadLetter,
   type ExportedRedaction,
   type ExportedRestricted,
-  type ExportedTransfer,
+  type ExportedStore,
   type ExportedWithheld,
   NO_EXPORTED_RECORDS,
   PERSONAL_DATA_EXPORT_VERSION,
@@ -111,7 +111,7 @@ export interface StreamPersonalDataArgs {
    * The stores whose keeping is a transfer out of `storage`'s legal regime, which every export
    * lists.
    */
-  readonly transfers: readonly ExportedTransfer[];
+  readonly stores: readonly ExportedStore[];
   readonly personId: string;
   /**
    * Whether what article 15(4) holds back is opened, still marked.
@@ -146,7 +146,7 @@ interface Marked {
 
 const NOTHING_MARKED: Marked = { data: {}, categories: {} };
 
-export const WITHHELD_FOR_OTHERS = { reason: "rights-of-others", article: "15(4)" } as const;
+export const WITHHELD_FOR_OTHERS = { reason: "rights-of-others" } as const;
 
 export const TEXT_FIELDS = ["errorMessage", "errorStack"] as const;
 
@@ -330,7 +330,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   batchSize,
   categories,
   recipients,
-  transfers,
+  stores,
   personId,
   includeWithheld,
   onPage,
@@ -359,7 +359,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
     ...information,
     restrictions,
     recipients: await recipientsOf({ storage, recipients, categories, personId }),
-    transfers,
+    stores,
     readModels: Object.values(readModels.byName)
       .filter(({ personalData }) => personalData !== null)
       .map(({ name }) => name),

@@ -128,6 +128,7 @@ import { walkFingerprint } from "./personal-data/resealing.ts";
 import { restrictedPersonsHosts } from "./personal-data/restricted-persons.ts";
 import { RETENTION_SUBSCRIBER } from "./personal-data/retention.ts";
 import { withStoredMarks } from "./personal-data/stored-marks.ts";
+import { transferredStores } from "./personal-data/stores.ts";
 import type { TenantExportPart } from "./personal-data/tenant-export.ts";
 import {
   type AppProject,
@@ -135,7 +136,6 @@ import {
   type RemovedStaleTenantKeys,
 } from "./personal-data/tenant-key-stores.ts";
 import type { TenantKeys } from "./personal-data/tenant-keys.ts";
-import { storeTransfers } from "./personal-data/transfers.ts";
 import { witnessedWrapping } from "./personal-data/witness.ts";
 import { keylessWrapping, type PersonalKeys } from "./personal-data/wrapped-keys.ts";
 import { createDelayedPolicies } from "./policy/delayed.ts";
@@ -1364,8 +1364,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         .filter(([, { layout }]) => layout.personal.length > 0)
         .map(([name]) => name),
     );
-    const transfers = storeTransfers({
+    const stores = transferredStores({
       config,
+      laws: personalCategories.laws,
       personal: (name) => personalReadModels.has(name),
     });
     const returns = buildPortReturns({ registry, categories: personalCategories });
@@ -2099,7 +2100,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         categories: personalCategories,
         recipients,
         returningPorts,
-        transfers,
+        stores,
         pendingDeclarations,
         ledger,
         fencedStores,

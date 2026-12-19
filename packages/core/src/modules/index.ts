@@ -127,8 +127,24 @@ export type {
   StoredEventOf,
   StoredEventUnion,
 } from "./event.ts";
+export type {
+  ExportedErasureExemption,
+  ExportedRight,
+  GdprAutomatedDecision,
+  GdprCategory,
+  GdprExport,
+  GdprRecipientCategory,
+  GdprRecord,
+  GdprStore,
+  GdprWithholding,
+  PersonalDataRight,
+  StoreTransfer,
+  WithholdingReason,
+} from "./gdpr.ts";
 export type { CheckGeneratedRegistryFunction } from "./generated.ts";
 export { checkGeneratedRegistry } from "./generated.ts";
+export type { PersonalDataLaws, PrivacyLaw } from "./law.ts";
+export { PRIVACY_LAWS } from "./law.ts";
 export type {
   LineageExport,
   LineageProblem,
@@ -289,6 +305,7 @@ export type {
   AdequateCountry,
   CountryCode,
   EeaCountry,
+  GdprRecipient,
   NamesRecipient,
   NotifiedRecipient,
   NotifiesRecipient,
@@ -301,6 +318,7 @@ export type {
   RecipientForgottenArgs,
   RecipientHandlerName,
   RecipientKind,
+  RecipientLaws,
   RecipientLiftAnnouncedArgs,
   RecipientLiftedArgs,
   RecipientModule,

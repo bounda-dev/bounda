@@ -43,7 +43,7 @@ import { type CommandAsHeld, commandAsHeld } from "./command-shapes.ts";
 import { openCommandPayload, sealedKeys } from "./commands.ts";
 import { openTextWith, textPersons } from "./errors.ts";
 import { type Envelopes, envelopesIn, openedUnder, redactedIn, sharedIn } from "./event-store.ts";
-import type { ExportedCategories, ExportedRestricted, ExportedTransfer } from "./export.ts";
+import type { ExportedCategories, ExportedRestricted, ExportedStore } from "./export.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { personalDataInformation } from "./information.ts";
 import { FORGET_LEDGER_SUBSCRIBER } from "./ledger-outbox.ts";
@@ -119,7 +119,7 @@ export interface StreamTenantExportArgs {
   /**
    * The stores kept out of `storage`'s jurisdiction, as a person's export lists them.
    */
-  readonly transfers: readonly ExportedTransfer[];
+  readonly stores: readonly ExportedStore[];
   readonly tenant: string;
   readonly exportId: string;
   /**
@@ -231,7 +231,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
   categories,
   recipients,
   ports,
-  transfers,
+  stores,
   tenant,
   exportId,
   ledger,
@@ -274,7 +274,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
     frozenAt,
     reached,
     categories: appCategories,
-    transfers,
+    stores,
     readModels: Object.keys(readModels.byName),
   };
 

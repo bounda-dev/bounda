@@ -255,14 +255,18 @@ describe("the SQL forget ledger", () => {
       port: "customer.mailer",
       implementation: "mailchimp",
       recipient: "Mailchimp",
-      kind: "processor",
-      country: "US",
-      transfer: {
-        safeguard: "standard-contractual-clauses",
-        article: "46(2)(c)",
-        regime: "US",
-        partialAdequacy: null,
+      laws: {
+        gdpr: {
+          kind: "processor",
+          transfer: {
+            safeguard: "standard-contractual-clauses",
+            article: "46(2)(c)",
+            regime: "US",
+            partialAdequacy: null,
+          },
+        },
       },
+      country: "US",
       category: "contact",
     };
     await ledger.append([

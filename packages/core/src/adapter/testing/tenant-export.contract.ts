@@ -374,8 +374,13 @@ export const tenantExportContract: TenantExportContractFunction = ({ create }) =
         position: expect.any(Number),
         frozenAt: "2026-03-01T00:00:00.000Z",
         reached: { readModels: { notes: expect.any(Number) }, forgetLedger: expect.any(Number) },
-        categories: { default: expect.objectContaining({ basis: null, purposes: [] }) },
-        transfers: [],
+        categories: {
+          default: expect.objectContaining({
+            purposes: [],
+            laws: { gdpr: { basis: null, special: null, criminal: null, erasureExemptions: [] } },
+          }),
+        },
+        stores: [],
         readModels: ["notes"],
       });
       const position = header?.position ?? -1;
@@ -798,14 +803,18 @@ export const tenantExportContract: TenantExportContractFunction = ({ create }) =
         port: "member.mailer",
         implementation: "mailchimp",
         name: "Mailchimp",
-        kind: "processor",
-        country: "US",
-        transfer: {
-          safeguard: "standard-contractual-clauses",
-          article: "46(2)(c)",
-          regime: "US",
-          partialAdequacy: null,
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
+          },
         },
+        country: "US",
         status: "disclosed",
         declared: true,
       };
@@ -819,7 +828,7 @@ export const tenantExportContract: TenantExportContractFunction = ({ create }) =
         {
           ...mailchimp,
           persons: 2,
-          categories: [{ name: "default", basis: null, persons: 2 }],
+          categories: [{ name: "default", laws: { gdpr: { basis: null } }, persons: 2 }],
         },
       ]);
       // Nothing in it names a forgotten person or when their data went.

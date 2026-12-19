@@ -57,7 +57,7 @@ export interface CreateExportsArgs {
   readonly categories: PersonalCategories;
   readonly recipients: RecipientsRuntime;
   readonly returningPorts: ReadonlyMap<string, readonly string[]>;
-  readonly transfers: StreamPersonalDataArgs["transfers"];
+  readonly stores: StreamPersonalDataArgs["stores"];
   readonly pendingDeclarations: PendingRecipients;
   readonly ledger: ForgetLedger | null;
   readonly fencedStores: FencedStores;
@@ -96,7 +96,7 @@ export const createExports: CreateExportsFunction = ({
   categories: personalCategories,
   recipients,
   returningPorts,
-  transfers,
+  stores,
   pendingDeclarations,
   ledger,
   fencedStores,
@@ -152,7 +152,7 @@ export const createExports: CreateExportsFunction = ({
             batchSize: config.runtime.dispatcher.batchSize,
             categories: personalCategories,
             recipients,
-            transfers,
+            stores,
             personId,
             includeWithheld,
             // The header and each page, vouched for before they are handed out.
@@ -227,7 +227,7 @@ export const createExports: CreateExportsFunction = ({
             categories: personalCategories,
             recipients,
             ports: returningPorts,
-            transfers,
+            stores,
             tenant: tenantId,
             exportId,
             ledger,

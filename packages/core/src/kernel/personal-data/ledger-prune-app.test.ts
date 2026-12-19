@@ -833,6 +833,7 @@ describe("pruning, and listing what is stranded, by the categories the database 
     const retiring = {
       ...registry,
       personalData: {
+        laws: ["gdpr"],
         automatedDecisions: {},
         categories: {
           legacy: {

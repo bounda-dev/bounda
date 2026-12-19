@@ -168,7 +168,7 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       await storage.close();
     });
 
-    it("reads the counts of forgotten persons by recipient, a transfer or category of none as empty, and each disclosure's transfer as kept, none as empty, under a key that holds it", async () => {
+    it("reads the counts of forgotten persons by recipient, a category of none as empty, and each disclosure's laws as kept, under a key that holds them", async () => {
       const adapter = await create();
       const storage = await adapter.createStorage();
       const transfer = {
@@ -177,33 +177,32 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
         regime: "US",
         partialAdequacy: null,
       } as const;
-      const text = JSON.stringify(transfer);
+      const sent = { gdpr: { kind: "processor", transfer } } as const;
+      const within = { gdpr: { kind: "processor", transfer: null } } as const;
       const counted = {
         port: "customer.mailer",
         implementation: "mailchimp",
         recipient: "Mailchimp",
-        kind: "processor",
+        laws: within,
         country: "US",
-        transfer: null,
         status: "disclosed",
         category: null,
         persons: 1,
       } as const;
       await storage.recipients.countForgotten([
         counted,
-        { ...counted, transfer, category: "contact", persons: 2 },
+        { ...counted, laws: sent, category: "contact", persons: 2 },
       ]);
       const identity = {
         port: "customer.mailer",
         implementation: "mailchimp",
         recipient: "Mailchimp",
-        kind: "processor",
         country: "US",
       };
       await storage.recipients.disclose(
         [
-          { ...identity, person: "c-1", transfer, category: "contact" },
-          { ...identity, person: "c-2", transfer: null, category: "contact" },
+          { ...identity, person: "c-1", laws: sent, category: "contact" },
+          { ...identity, person: "c-2", laws: within, category: "contact" },
         ],
         "2026-01-01T00:00:00.000Z",
       );
@@ -211,45 +210,27 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       const table = tableOf(inspected, "bounda_forgotten_recipients");
       expect(table.store).toBe("forgottenRecipients");
       expect([...table.key].sort()).toEqual(
-        [
-          "category",
-          "country",
-          "implementation",
-          "kind",
-          "port",
-          "recipient",
-          "status",
-          "transfer",
-        ].sort(),
+        ["category", "country", "implementation", "laws", "port", "recipient", "status"].sort(),
       );
       expect(
         [...table.rows]
           .sort((a, b) => String(a.category).localeCompare(String(b.category)))
           .map((row) => ({ ...row, persons: Number(row.persons) })),
       ).toEqual([
-        { ...counted, transfer: "", category: "" },
-        { ...counted, transfer: text, category: "contact", persons: 2 },
+        { ...counted, laws: JSON.stringify(within), category: "" },
+        { ...counted, laws: JSON.stringify(sent), category: "contact", persons: 2 },
       ]);
       const disclosures = tableOf(inspected, "bounda_disclosures");
       expect([...disclosures.key].sort()).toEqual(
-        [
-          "category",
-          "country",
-          "implementation",
-          "kind",
-          "person",
-          "port",
-          "recipient",
-          "transfer",
-        ].sort(),
+        ["category", "country", "implementation", "laws", "person", "port", "recipient"].sort(),
       );
       expect(
         [...disclosures.rows]
           .sort((a, b) => String(a.person).localeCompare(String(b.person)))
-          .map(({ person, transfer: kept }) => ({ person, transfer: kept })),
+          .map(({ person, laws }) => ({ person, laws })),
       ).toEqual([
-        { person: "c-1", transfer: text },
-        { person: "c-2", transfer: "" },
+        { person: "c-1", laws: JSON.stringify(sent) },
+        { person: "c-2", laws: JSON.stringify(within) },
       ]);
       await storage.close();
     });

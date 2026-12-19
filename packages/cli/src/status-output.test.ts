@@ -102,9 +102,8 @@ const status: AppStatus = {
         chosen: true,
         recipient: {
           name: "Brevo",
-          kind: "third-party",
+          laws: { gdpr: { kind: "third-party", transfer: null } },
           country: "FR",
-          transfer: null,
         },
         categories: ["contact", "invoices"],
       },
@@ -119,14 +118,18 @@ const status: AppStatus = {
         chosen: true,
         recipient: {
           name: "Mailchimp",
-          kind: "processor",
-          country: "US",
-          transfer: {
-            safeguard: "data-privacy-framework",
-            article: "45",
-            regime: "US",
-            partialAdequacy: PARTIAL_ADEQUACY.US,
+          laws: {
+            gdpr: {
+              kind: "processor",
+              transfer: {
+                safeguard: "data-privacy-framework",
+                article: "45",
+                regime: "US",
+                partialAdequacy: PARTIAL_ADEQUACY.US,
+              },
+            },
           },
+          country: "US",
         },
         categories: ["contact"],
       },

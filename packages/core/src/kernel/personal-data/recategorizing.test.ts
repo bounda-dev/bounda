@@ -60,6 +60,7 @@ const registryOf = (category: "marketing" | "billing" | undefined): Registry =>
     },
     readModels: {},
     personalData: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         marketing: {

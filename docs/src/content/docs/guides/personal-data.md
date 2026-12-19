@@ -109,12 +109,15 @@ activities](#the-record-of-processing-activities) lists every decision.
 Not all of a person's data goes at the same time. A profile is kept while they are a customer; an
 invoice, for the years the law asks, even if they ask to be forgotten; a newsletter address, until
 they withdraw their consent. Each kind is a category, declared in `bounda.personal-data.ts`, at the
-project root beside `bounda.config.ts`, with its legal basis, as article 6 of the GDPR names it, its
-retention, its purposes and its sources:
+project root beside `bounda.config.ts`, under the [laws](#the-laws-the-app-is-under) the app is
+under, with its legal basis, as article 6 of the GDPR names it, its retention, its purposes and its
+sources:
 
 ```ts
 // bounda.personal-data.ts
 import type { PersonalData } from "./.bounda/types";
+
+export const laws = ["gdpr"] satisfies PersonalData.Laws;
 
 export const categories = {
   profile: {
@@ -238,6 +241,29 @@ and the kept one goes on its own once its retention has passed, with a `Personal
 that names the category in `expired`. Whether a key is kept that way, and since when, is recorded
 on its row. A category whose retention had already run out at the forgetting is forgotten with the
 rest.
+
+### The laws the app is under
+
+`laws` names the privacy laws the app is under. A file without it does not compile, and the app
+refuses to start on one. `"gdpr"`, the General Data Protection Regulation, is the only one Bounda
+admits: a list with any other name, with none, or with one twice does not compile either. An app
+without `bounda.personal-data.ts` is under the GDPR.
+
+What the app declares is the app's, whatever the law: a category's purposes, sources and retention,
+a decision's logic, a recipient's name and country, where a store keeps its data. What a law says of
+it is that law's: a category's basis, the exemption that keeps it past erasure, a person's rights,
+the transfer sending data to a country is. So everything Bounda tells, a person's
+[export](#exporting-a-persons-data), a [tenant's](#handing-a-tenant-back), the [record of
+processing](#the-record-of-processing-activities), [`recipientsOf`](#telling-the-person) and
+`app.status()`, keeps the second kind apart, in the `laws` of each thing it tells, by the law's name:
+
+```ts
+{ name: "profile", purposes: ["Run the customer's account"], retention: "30d",
+  laws: { gdpr: { basis: "contract", special: null, criminal: null, erasureExemptions: [] } } }
+```
+
+The [record of processing](#the-record-of-processing-activities) can be drawn for one of them:
+`bounda personal-data inventory --law gdpr`.
 
 ### Special categories and criminal data
 
@@ -1081,65 +1107,72 @@ the whole export in memory: for a person with a long history, [stream it](#a-lon
 
 ```ts
 {
-  version: 3,
+  version: 4,
   personId: "c-42",
   exportedAt: "2026-03-01T10:00:00.000Z",
   position: 812,
-  categories: {
-    default: { basis: null, special: null, criminal: null, purposes: [], processedFor: [],
-      erasureExemptions: [], sources: [], retention: "730d", retired: false, held: true,
-      keptUntil: "2028-02-28T10:00:00.000Z", restrictedUntil: null },
-    profile: { basis: "contract", special: null, criminal: null,
-      purposes: ["Run the customer's account"], processedFor: [], erasureExemptions: [],
-      sources: ["data-subject"], retention: "30d", retired: false, held: true,
-      keptUntil: "2026-03-30T10:00:00.000Z", restrictedUntil: null },
-    newsletter: { basis: "consent", special: null, criminal: null,
-      purposes: ["Send the newsletter they signed up for"], processedFor: ["direct-marketing"],
-      erasureExemptions: [], sources: ["data-subject"], retention: "730d", retired: false,
-      held: false, keptUntil: null, restrictedUntil: null },
-    invoices: { basis: "legal-obligation", special: null, criminal: null,
-      purposes: ["Keep the invoices tax law requires"], processedFor: [],
-      erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }],
-      sources: ["data-subject", { kind: "third-party", name: "Stripe" }], retention: "6y",
-      retired: false, held: true, keptUntil: "2032-02-28T10:00:00.000Z", restrictedUntil: null },
+  laws: {
+    gdpr: {
+      rights: [
+        { right: "access", article: "15", categories: null },
+        { right: "rectification", article: "16", categories: null },
+        { right: "erasure", article: "17", categories: ["default", "profile", "newsletter"] },
+        { right: "restriction", article: "18", categories: null },
+        { right: "portability", article: "20", categories: ["profile", "newsletter"] },
+        { right: "objection", article: "21(1)", categories: [] },
+        { right: "objection-to-direct-marketing", article: "21(2)", categories: ["newsletter"] },
+        { right: "withdraw-consent", article: "7(3)", categories: ["newsletter"] },
+        { right: "human-intervention", article: "22(3)", categories: ["profile"] },
+        { right: "complaint", article: "77", categories: null },
+      ],
+      withheld: [{ reason: "rights-of-others", article: "15(4)" }],
+    },
   },
-  rights: [
-    { right: "access", article: "15", categories: null },
-    { right: "rectification", article: "16", categories: null },
-    { right: "erasure", article: "17", categories: ["default", "profile", "newsletter"] },
-    { right: "restriction", article: "18", categories: null },
-    { right: "portability", article: "20", categories: ["profile", "newsletter"] },
-    { right: "objection", article: "21(1)", categories: [] },
-    { right: "objection-to-direct-marketing", article: "21(2)", categories: ["newsletter"] },
-    { right: "withdraw-consent", article: "7(3)", categories: ["newsletter"] },
-    { right: "human-intervention", article: "22(3)", categories: ["profile"] },
-    { right: "complaint", article: "77", categories: null },
-  ],
+  categories: {
+    default: { purposes: [], processedFor: [], sources: [], retention: "730d", retired: false,
+      held: true, keptUntil: "2028-02-28T10:00:00.000Z", restrictedUntil: null,
+      laws: { gdpr: { basis: null, special: null, criminal: null, erasureExemptions: [] } } },
+    profile: { purposes: ["Run the customer's account"], processedFor: [],
+      sources: ["data-subject"], retention: "30d", retired: false, held: true,
+      keptUntil: "2026-03-30T10:00:00.000Z", restrictedUntil: null,
+      laws: { gdpr: { basis: "contract", special: null, criminal: null, erasureExemptions: [] } } },
+    newsletter: { purposes: ["Send the newsletter they signed up for"],
+      processedFor: ["direct-marketing"], sources: ["data-subject"], retention: "730d",
+      retired: false, held: false, keptUntil: null, restrictedUntil: null,
+      laws: { gdpr: { basis: "consent", special: null, criminal: null, erasureExemptions: [] } } },
+    invoices: { purposes: ["Keep the invoices tax law requires"], processedFor: [],
+      sources: ["data-subject", { kind: "third-party", name: "Stripe" }], retention: "6y",
+      retired: false, held: true, keptUntil: "2032-02-28T10:00:00.000Z", restrictedUntil: null,
+      laws: { gdpr: { basis: "legal-obligation", special: null, criminal: null,
+        erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }] } } },
+  },
   automatedDecisions: [
     { name: "payLater", categories: ["profile"],
       logic: "A score of the orders paid on time and the amount asked for",
       significance: "Whether the customer may pay an order a month after it arrives",
       consequences: "Without it, the order is paid when placed", profiling: true,
-      ground: "contract" },
+      laws: { gdpr: { ground: "contract" } } },
   ],
   restrictions: [
     { ground: "accuracy-contested", categories: ["invoices"], since: "2026-02-20T09:00:00.000Z" },
   ],
   recipients: [
-    { port: "customer.mailer", name: "Mailchimp", kind: "processor", country: "US",
-      transfer: { safeguard: "data-privacy-framework", article: "45", regime: "US",
-        partialAdequacy: {
-          decision: "Commission Implementing Decision (EU) 2023/1795", celex: "32023D1795",
-          covers: "organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce",
-          condition: "on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, none of it journalistic material" } },
+    { port: "customer.mailer", implementation: "mailchimp", name: "Mailchimp", country: "US",
+      laws: { gdpr: { kind: "processor",
+        transfer: { safeguard: "data-privacy-framework", article: "45", regime: "US",
+          partialAdequacy: {
+            decision: "Commission Implementing Decision (EU) 2023/1795", celex: "32023D1795",
+            covers: "organisations in the United States included in the Data Privacy Framework List of the US Department of Commerce",
+            condition: "on the Data Privacy Framework List, with an active certification that covers the data transferred, human resources data or other, none of it journalistic material" } } } },
       status: "disclosed",
-      categories: [{ name: "profile", basis: "contract" }],
+      categories: [{ name: "profile", laws: { gdpr: { basis: "contract" } } }],
       firstDisclosedAt: "2026-02-01T09:00:00.000Z", lastDisclosedAt: "2026-02-20T09:00:00.000Z",
       declared: true },
   ],
-  transfers: [
-    { store: "tenant-keys", readModel: null, location: "ch", safeguard: "adequacy", article: "45",
-      regime: "CH", partialAdequacy: null },
+  stores: [
+    { store: "tenant-keys", readModel: null, location: "ch",
+      laws: { gdpr: { transfer: { safeguard: "adequacy", article: "45", regime: "CH",
+        partialAdequacy: null } } } },
   ],
   redactions: [
     { eventId, at: "2026-02-21T09:00:00.000Z", events: [{ id, fields: ["phone"] }] },
@@ -1192,30 +1225,32 @@ without it was written before Bounda numbered the format. Version 2 lists each r
 data with the transfer [kept with the disclosure](#what-a-disclosure-keeps), once under each
 transfer, where version 1 derived it as the export was written. Version 3 says of each category
 whether it is [`retired`](#retiring-a-category). Version 4 names the `implementation` of the port
-each recipient receives the data through.
+each recipient receives the data through, and keeps apart, in `laws`, what each [law the app is
+under](#the-laws-the-app-is-under) says: of the export as a whole right after its `position`, and
+of a category, a decision, a recipient or a store in its own.
 
 The export says everything article 15(1) of the GDPR asks besides the data, from what the app
 declares, so nothing has to be written by hand next to it:
 
 | Article 15(1) | In the export |
 | --- | --- |
-| (a) the purposes | each category's `purposes` and `processedFor`, with its `basis` and, for special or criminal data, its `special` condition or `criminal` authority |
+| (a) the purposes | each category's `purposes` and `processedFor`, with its `laws.gdpr.basis` and, for special or criminal data, its `special` condition or `criminal` authority beside it |
 | (b) the categories of data | `categories`, and the category of each field of every record |
-| (c) the recipients, and (15(2)) the safeguards of a transfer out of the EEA | `recipients` and `transfers` |
-| (d) how long it is kept, or the criteria | each category's `retention`, `keptUntil` and `restrictedUntil`, and the `erasureExemptions` that keep it past erasure |
-| (e) the rights to rectification, erasure, restriction and objection | `rights` |
-| (f) the right to complain to a supervisory authority | `rights`, `complaint` |
+| (c) the recipients, and (15(2)) the safeguards of a transfer out of the EEA | `recipients` and `stores`, each with its `laws.gdpr.transfer` |
+| (d) how long it is kept, or the criteria | each category's `retention`, `keptUntil` and `restrictedUntil`, and the `laws.gdpr.erasureExemptions` that keep it past erasure |
+| (e) the rights to rectification, erasure, restriction and objection | `laws.gdpr.rights` |
+| (f) the right to complain to a supervisory authority | `laws.gdpr.rights`, `complaint` |
 | (g) the source of data not collected from the person | each category's `sources` |
 | (h) automated decisions, profiling included | `automatedDecisions`, with their `measures` on special categories of data |
 
-`categories` describes every category of the app: its `basis`, `null` for the default category,
-which declares none; its [`special`](#special-categories-and-criminal-data) categories of data, with
-their condition of article 9(2), and the authority it processes `criminal` data under, each `null`
-when it holds none; its `purposes`, those among them the GDPR has [rules
-for](#purposes-and-exemptions), `processedFor`, and its `sources`, none for the default category;
-whether the app [`retired`](#retiring-a-category) it, collecting nothing in it any more;
-the `erasureExemptions` that keep it past their erasure, each with its point of article 17(3), none
-when erasure reaches it; how long it is kept after their last activity, its `retention`, `null` when
+`categories` describes every category of the app: its `purposes`, those among them the GDPR has
+[rules for](#purposes-and-exemptions), `processedFor`, and its `sources`, none for the default
+category; whether the app [`retired`](#retiring-a-category) it, collecting nothing in it any more;
+in `laws.gdpr`, its `basis`, `null` for the default category, which declares none, its
+[`special`](#special-categories-and-criminal-data) categories of data, with their condition of
+article 9(2), and the authority it processes `criminal` data under, each `null` when it holds none,
+and the `erasureExemptions` that keep it past their erasure, each with its point of article 17(3),
+none when erasure reaches it; how long it is kept after their last activity, its `retention`, `null` when
 nothing forgets it for inactivity; whether
 the runtime `held` data of theirs in it when the export began, a key of theirs in force or kept; for
 them, `keptUntil`, when the retention forgets what they hold of it unless they are active again
@@ -1234,7 +1269,7 @@ recorded for it mark is listed as a field its type marks. A scheduled command's 
 same way: the fields its command marks now, and every other field it holds sealed for the person,
 of a command the app no longer has too, each under the category its envelope names.
 
-`rights` lists their rights, each with its article and the categories it reaches, `null` for all of
+`laws.gdpr.rights` lists their rights, each with its article and the categories it reaches, `null` for all of
 their data, from the basis each category declares: access, rectification, restriction and the
 complaint to a supervisory authority always; erasure for every category but those an
 [exemption](#categories) of article 17(3) keeps; objection for those processed on `public-task` or
@@ -1247,7 +1282,7 @@ withdrawal of consent for those on `consent` or whose special data rests on `exp
 (article 7(3)), and human intervention for the categories of an automated decision on a `contract`
 or `explicit-consent` (article 22(3)), each only when it reaches one. `automatedDecisions` are the
 decisions [`bounda.personal-data.ts` declares](#categories) on a category they hold data of, with their
-`measures` when they declare them.
+`measures` when they declare them and their `ground` in `laws.gdpr`.
 
 `restrictions` are the [restrictions](#restricting-processing) the person asked for and has not had
 lifted, one per ground, with the categories each covers, `null` for the person as a whole, and
@@ -1260,20 +1295,22 @@ error's text or a rejection's message may quote any of their data.
 
 `recipients` are the [recipients](#recipients) of their data, as `recipientsOf` lists them: each
 one disclosed data of theirs, presumed to hold it, or declared for a category of theirs, with the
-categories concerned and their basis, its country and, for a transfer out of the European Economic
-Area, its safeguard, or `adequacy` for a country an adequacy decision covers whole, the article it
-rests on, the legal regime the data goes to and, when the safeguard names a [partial adequacy decision](/reference/configuration/#partial-adequacy-decisions),
-that decision as `partialAdequacy`, as article 15(1)(c) asks.
+categories concerned and their basis, its country and, in `laws.gdpr`, its `kind` and the
+`transfer` sending it data is, `null` inside the European Economic Area: its safeguard, or
+`adequacy` for a country an adequacy decision covers whole, the article it rests on, the legal
+regime the data goes to and, when the safeguard names a [partial adequacy
+decision](/reference/configuration/#partial-adequacy-decisions), that decision as
+`partialAdequacy`, as article 15(1)(c) asks.
 
-`transfers` are the stores the app keeps out of the jurisdiction `storage` declares and of the
-European Economic Area, each under the safeguard that allows it, or `adequacy` for a country an
-adequacy decision covers whole, as article 15(2) asks: a read model that holds personal data
+`stores` are the stores the app keeps out of the jurisdiction `storage` declares and of the
+European Economic Area, as article 15(2) asks: a read model that holds personal data
 (`read-model`, with its name), the master key, the tenant's key, or the forget ledger, with its
-`location`, its `safeguard`, the `article` it rests on, the `regime`, the legal regime the store
-is under as [`regimeOf`](/reference/configuration/#data-location) names its location: a store in
-`"fedramp"` is under `"US"`, and `partialAdequacy`, the partial adequacy decision it rests on or
-`null`. It is empty while every store is kept
-where `storage` is. See [stores in another jurisdiction](#stores-in-another-jurisdiction).
+`location` and, in `laws.gdpr`, the `transfer` keeping it there is: the `safeguard` that allows it,
+or `adequacy` for a country an adequacy decision covers whole, the `article` it rests on, the
+`regime`, the legal regime the store is under as
+[`regimeOf`](/reference/configuration/#data-location) names its location: a store in `"fedramp"` is
+under `"US"`, and `partialAdequacy`, the partial adequacy decision it rests on or `null`. It is
+empty while every store is kept where `storage` is. See [stores in another jurisdiction](#stores-in-another-jurisdiction).
 
 `redactions` are the [redactions](#correcting-a-persons-data) of their data, in the order they
 were made, each with the id of its `PersonalDataRedacted`, when, and the events and fields it
@@ -1354,10 +1391,13 @@ answer its `idempotencyKey` and `outcome`:
 
 ```ts
 withheld: [
-  { field: "errorMessage", reason: "rights-of-others", article: "15(4)" },
-  { field: "errorStack", reason: "rights-of-others", article: "15(4)" },
+  { field: "errorMessage", reason: "rights-of-others" },
+  { field: "errorStack", reason: "rights-of-others" },
 ]
 ```
+
+The article that asks for each reason is in the export's `laws.gdpr.withheld`, once for the whole
+document.
 
 A value that no longer opens, because someone it is encrypted under was forgotten, reads `null`
 with nothing held back: there is nothing left to hand over. Whether handing a value over would
@@ -2531,6 +2571,10 @@ declaration resting on another safeguard, or a decision adopted for its country 
 beside it, from its own first time, so every transfer the person's data went through stays on the
 record. Each is kept as it was: a change of the lists, a country that leaves or joins the area, an
 article renumbered, a decision amended or struck down, leaves what each past disclosure rested on.
+The kind and the transfer are what the GDPR says of it, so they are kept under its name, in the
+disclosure's `laws`, with what any other law the app was under then said. A law the app declares
+later says nothing of what was disclosed before: the disclosure is told without it.
+
 So `recipientsOf`, the export and the tenant's export list a recipient once under each
 implementation, identity and transfer, each under what allowed it when it was made, with its first and last time (articles 15(2)
 and 30(1)(e)), and a forgetting counts the person under each of them for the [tenant's
@@ -2572,14 +2616,13 @@ person may ask (article 19): those disclosed data of theirs, with the identity t
 then and when it was first and last recorded; those presumed to hold it; and, of each port, the one
 its chosen implementation declares now, for a category the person has data of that it received none
 of yet and may (article 15(1)(c) asks for those too). Each one with its `port`, its
-`implementation`, `name`, `kind`, `country`, `transfer`, the `safeguard` of one out of
-the European Economic Area, the `article` it rests on, the `regime` the data goes to and the
-`partialAdequacy` it rests on, if any, or `null`: for one disclosed data, the transfer [kept with
-the disclosure](#what-a-disclosure-keeps), so a recipient comes once under each identity and
-transfer its disclosures of the person were recorded with; for one presumed or declared, the
-transfer its declaration names now. Then
-its `status`, `disclosed`, `presumed` or `declared`, the
-`categories` concerned with their basis, and `declared`, `false` for a port or an implementation
+`implementation`, `name`, `country` and, in `laws.gdpr`, its `kind` and its `transfer`, the
+`safeguard` of one out of the European Economic Area, the `article` it rests on, the `regime` the
+data goes to and the `partialAdequacy` it rests on, if any, or `null`: for one disclosed data, what
+was [kept with the disclosure](#what-a-disclosure-keeps), so a recipient comes once under each
+identity and transfer its disclosures of the person were recorded with; for one presumed or
+declared, what its declaration says now. Then its `status`, `disclosed`, `presumed` or `declared`,
+the `categories` concerned with their basis, in each one's `laws.gdpr`, and `declared`, `false` for a port or an implementation
 the app no longer has. The [export](#exporting-a-persons-data) lists the same as `recipients`. Each call is
 recorded in the access log, as `recipientsOf`. From the command line:
 
@@ -3014,11 +3057,16 @@ bounda personal-data inventory --markdown > record-of-processing.md
 It reads the registry and `bounda.config.ts`, as `bounda rebuild` loads them, and opens no
 database. As JSON it is what `personalDataInventory` returns, `version` first: the version of its
 format, `PERSONAL_DATA_INVENTORY_VERSION`, which a release that changes what a list holds, or adds
-one, raises, and which a record printed before Bounda numbered the format lacks. Version 2 adds the
+one, raises, and which a record printed before Bounda numbered the format lacks. `--law gdpr`, or
+`personalDataInventory({ registry, config, law: "gdpr" })`, draws it for one of the [laws the app is
+under](#the-laws-the-app-is-under), and fails for one it is not; without it, it says what each of
+them asks. Version 2 adds the
 fields left unmarked and what an export holds back of each record, and names each field without a
 basis in a finding of its own. Version 3 says of each category whether it is
 [`retired`](#retiring-a-category). Version 4 names the `implementation` that declares each recipient,
-and whether it is the one `chosen`. The record lists:
+and whether it is the one `chosen`, and says in `laws`, as the export does, what each law says of
+the record and of each thing it lists, and in each finding's `askedBy` whose record it keeps from
+being complete. The record lists:
 
 - each [category](#categories), with its basis, the [special categories of data and the criminal
   data](#special-categories-and-criminal-data) it holds, with their condition or authority, its
@@ -3714,7 +3762,7 @@ export default defineConfig({
 - The [record of processing](#the-record-of-processing-activities) names each transfer next to the
   store by the legal regime it goes to, `in ch, transferred to CH under adequacy (article 45)`, and
   every person's
-  [export](#exporting-a-persons-data) lists it in `transfers`, as does the tenant's when it is
+  [export](#exporting-a-persons-data) lists it in `stores`, as does the tenant's when it is
   [handed back](#handing-a-tenant-back).
 - On Cloudflare the keeper takes a `jurisdiction` and a `safeguard` of its own: see [keepers in
   another jurisdiction](/adapters/cloudflare/#keepers-in-another-jurisdiction).
@@ -3871,10 +3919,10 @@ then hands out, in this order:
 
 | Part | What it holds |
 | --- | --- |
-| `header` | `format` (`"bounda.tenant-export"`) and `version` (`12`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `bounda.personal-data.ts` declares it, whether [`retired`](#retiring-a-category) included, with the `ports` whose `returnsPersonalData` says they return its data, the `transfers`, the stores kept in another jurisdiction as a person's export lists them, and every read model, in the order their rows come |
+| `header` | `format` (`"bounda.tenant-export"`) and `version` (`12`), the tenant, the export's `exportId`, `exportedAt`, the `position` of the stream's head when it began, `frozenAt`, `reached`, how far in the stream each read model's rows and the forget ledger's copy of it got, `forgetLedger` `null` without one, every category of the app as `bounda.personal-data.ts` declares it, whether [`retired`](#retiring-a-category) included, with the `ports` whose `returnsPersonalData` says they return its data, the `stores` kept in another jurisdiction, as a person's export lists them, and every read model, in the order their rows come |
 | `person` | each person who holds a key, in force or kept, or whom the runtime keeps a record of, a restriction or, under a [retention](#retention), their activity, once, by id: `lastActiveAt`, `forgottenAt`, the categories they hold data of with `keptUntil` and `restrictedUntil`, their `restrictions`, and the [recipients](#recipients) of their data, as their own export lists them |
-| `recipient` | each recipient of the tenant's data, the `person` parts' recipients summed: one per port, implementation, identity it had then, its `country` and `transfer` included, and status, the categories concerned, the earliest and latest disclosure, and how many `persons` list it so; and each recipient the app declares that no person lists under its identity now, `declared`, for none |
-| `forgottenRecipient` | each recipient that persons since [forgotten](#forgetting-a-person) were listed with, one per port, implementation, identity it had then, its `country` and `transfer` included, and status, `disclosed` or `presumed`: how many `persons` forgettings took off it whole, and each category taken off it with its `basis` and how many `persons`; never whom, nor when |
+| `recipient` | each recipient of the tenant's data, the `person` parts' recipients summed: one per port, implementation, identity it had then, its `country` and what each law says of it included, and status, the categories concerned, the earliest and latest disclosure, and how many `persons` list it so; and each recipient the app declares that no person lists under its identity now, `declared`, for none |
+| `forgottenRecipient` | each recipient that persons since [forgotten](#forgetting-a-person) were listed with, one per port, implementation, identity it had then, its `country` and what each law says of it included, and status, `disclosed` or `presumed`: how many `persons` forgettings took off it whole, and each category taken off it with its basis and how many `persons`; never whom, nor when |
 | `event` | every event of the stream up to the header's `position`, as the handlers read it today: upcast, its whole `payload` opened, with its `metadata` and the `person` it names; `categories` names the category of each personal field, the one its envelope names for a value the store holds sealed and else the one its marks give, `restricted` the fields the controller may only keep, each by the restrictions of the person its envelope names in that category, and `redacted` the fields a [redaction](#correcting-a-persons-data) sealed for good |
 | `scheduledCommand` | every command waiting to run, under its command's current name, its payload opened in the [shape its command takes now](#in-a-commands-payload), with the `persons` it names; `categories` names the category of each personal field as an event's record does, by its envelope for a value held sealed |
 | `deadLetter` | every [dead letter](/guides/dead-letters/), whatever its status, its error's text and payload opened, a scheduled command's under its current name and in its current shape, without the `schemaVersion` it was stored in, its payload's `categories` named as a scheduled command's |
@@ -3900,12 +3948,12 @@ is [restricted](#restricting-processing), or that a forgetting kept under an exe
 the data, not the means to open it.
 
 Where the tenant's data went, and on what each transfer rests, is in two places. The header's
-`transfers` are the stores the app keeps out of the jurisdiction `storage` declares, each with its
-`location`, `regime`, `safeguard`, `article` and `partialAdequacy` (see [stores in another
+`stores` are those the app keeps out of the jurisdiction `storage` declares, each with its
+`location` and, in `laws.gdpr`, the `transfer` keeping it there is (see [stores in another
 jurisdiction](#stores-in-another-jurisdiction)). The `recipient` parts are every recipient the
-data went to, may hold it or may receive it, each with its `country` and, out of the European
-Economic Area, the `transfer`: its `safeguard`, `article`, `regime` and `partialAdequacy`, for a
-disclosure as [kept with it](#what-a-disclosure-keeps). A recipient that moved, changed its
+data went to, may hold it or may receive it, each with its `country` and, in `laws.gdpr`, its
+`kind` and, out of the European Economic Area, the `transfer`: its `safeguard`, `article`, `regime`
+and `partialAdequacy`, for a disclosure as [kept with it](#what-a-disclosure-keeps). A recipient that moved, changed its
 safeguard, or whose country's regime or decision changed between disclosures, comes once under each
 identity and transfer its disclosures were recorded with, so each transfer is told under what
 allowed it then; version 7 derived the transfer as the export was written. Each person's part says which of them hold their data. A
@@ -3921,8 +3969,8 @@ time: the earliest or latest disclosure of a forgotten person is that person's o
 forgetting erased (see [the GDPR reference](/reference/gdpr/#erasure-article-17)). With a [forget
 ledger](#the-forget-ledger), the first disclosure of each category of a person to a recipient under
 each identity and transfer is also among the `forgetLedgerEntry` parts, for as long as the ledger keeps it, with the recipient's
-identity and country then and the `transfer` it rested on as the ledger kept it when it was first
-recorded, `null` in the European Economic Area: its `safeguard`, `article`, `regime` and `partialAdequacy` of that day,
+identity and country then and, in `laws`, the `transfer` it rested on as the ledger kept it when it was
+first recorded, `null` in the European Economic Area: its `safeguard`, `article`, `regime` and `partialAdequacy` of that day,
 never derived again from what the country is now.
 
 What it leaves out is not data of the tenant's: snapshots, the state of aggregates the events it
@@ -4232,9 +4280,9 @@ turned it committed when that names one, which says the lifts announced a restri
 as it committed where its intention could not, and nothing else of what is appended again, and an
 intention's `reached`, where the
 database stood when it was written, which it may drop once the entry is committed, and a
-disclosure's `transfer` as it was appended, never derived again, which `ledgerDisclosureOf` from
+disclosure's `laws` as they were appended, never derived again, which `ledgerDisclosureOf` from
 `@bounda-dev/core/adapter` reads back, and `null` for one it cannot read, one stored before
-disclosures kept their transfer included, whose transfer nothing derives, which must never be read
+disclosures kept their `laws` included, which nothing derives, which must never be read
 as an entry without a disclosure, a forgetting of the person as a whole: a ledger fails the read
 rather than leave it out, but for the entries of disclosures stored before they kept their
 `implementation`, which a ledger of your own removes; its `read` returns

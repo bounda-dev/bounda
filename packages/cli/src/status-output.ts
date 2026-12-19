@@ -283,7 +283,8 @@ export interface FormatRecipientsFunction {
 // Who receives what goes through the implementation.
 const receiver = (recipient: NonNullable<RecipientStatus["declared"]>["recipient"]): string => {
   if (recipient === null) return "nothing leaves the app through it";
-  const { name, kind, country, transfer } = recipient;
+  const { name, country, laws } = recipient;
+  const { kind, transfer } = laws.gdpr;
   return `${name}, ${kind}, ${country}${transfer === null ? "" : `, ${formatTransfer(transfer, "recipient")}`}`;
 };
 

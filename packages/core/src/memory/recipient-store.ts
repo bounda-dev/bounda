@@ -1,4 +1,5 @@
 import { codePointOrder } from "../adapter/sql/order.ts";
+import { recipientLawsText } from "../adapter/storage/recipient-laws.ts";
 import {
   afterRename,
   type DeclaredRecipient,
@@ -15,7 +16,6 @@ import {
   renames,
   type StoredDisclosure,
 } from "../adapter/storage/recipient-store.ts";
-import { transferText } from "../adapter/storage/recipient-transfer.ts";
 
 export interface KeptRecipientStore {
   readonly store: RecipientStore;
@@ -38,10 +38,8 @@ const byDisclosure = (a: StoredDisclosure, b: StoredDisclosure): number =>
   codePointOrder(a.recipient, b.recipient) ||
   codePointOrder(a.category, b.category) ||
   codePointOrder(a.firstAt, b.firstAt) ||
-  codePointOrder(a.kind, b.kind) ||
   codePointOrder(a.country, b.country) ||
-  // No transfer reads `null`, before any transfer's text, as SQL's `''` does.
-  codePointOrder(String(transferText(a.transfer)), String(transferText(b.transfer)));
+  codePointOrder(recipientLawsText(a.laws), recipientLawsText(b.laws));
 
 const byAddress = (a: RecipientAddress, b: RecipientAddress): number =>
   codePointOrder(a.port, b.port) || codePointOrder(a.implementation, b.implementation);
@@ -225,12 +223,11 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
         port: row.port,
         implementation: row.implementation,
         recipient: row.recipient,
-        kind: row.kind,
         country: row.country,
         category: row.category,
         first_at: row.firstAt,
         last_at: row.lastAt,
-        transfer: transferText(row.transfer) ?? "",
+        laws: recipientLawsText(row.laws),
       })),
     recipientRows: () =>
       [...recipients.values()].map((row) => ({
@@ -246,12 +243,11 @@ export const createKeptRecipientStore: CreateKeptRecipientStoreFunction = () => 
         port: row.port,
         implementation: row.implementation,
         recipient: row.recipient,
-        kind: row.kind,
         country: row.country,
         status: row.status,
         category: row.category ?? "",
         persons: row.persons,
-        transfer: transferText(row.transfer) ?? "",
+        laws: recipientLawsText(row.laws),
       })),
   };
 };

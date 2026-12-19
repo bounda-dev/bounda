@@ -1,4 +1,5 @@
-import type { RecipientTransfer } from "../../modules/recipient.ts";
+import type { RecipientLaws } from "../../modules/recipient.ts";
+import { recipientLawsText, storedRecipientLawsOf } from "../storage/recipient-laws.ts";
 import {
   afterRename,
   type DeclaredRecipient,
@@ -13,7 +14,6 @@ import {
   renames,
   type StoredDisclosure,
 } from "../storage/recipient-store.ts";
-import { storedTransferOf, transferText } from "../storage/recipient-transfer.ts";
 import type { SqlDialect } from "./dialect.ts";
 import { byteOrder } from "./order.ts";
 import type { SqlExecutor } from "./sql-table.ts";
@@ -33,35 +33,29 @@ export interface CreateSqlRecipientStoreFunction {
   (args: CreateSqlRecipientStoreArgs): RecipientStore;
 }
 
-const DISCLOSURE_COLUMNS = `"person", "port", "implementation", "recipient", "kind", "country", "category", "first_at", "last_at", "transfer"`;
+const DISCLOSURE_COLUMNS = `"person", "port", "implementation", "recipient", "country", "category", "first_at", "last_at", "laws"`;
 
-const DISCLOSURE_KEY = `"person", "port", "implementation", "recipient", "kind", "country", "transfer", "category"`;
+const DISCLOSURE_KEY = `"person", "port", "implementation", "recipient", "country", "laws", "category"`;
 
 // A person's disclosures in the order the memory store lists them: the transfers to one recipient
 // of one category from the first.
 const disclosureOrder = (byCode: string): string =>
-  `"port"${byCode}, "implementation"${byCode}, "recipient"${byCode}, "category"${byCode}, "first_at", "kind"${byCode}, "country"${byCode}, "transfer"${byCode}`;
+  `"port"${byCode}, "implementation"${byCode}, "recipient"${byCode}, "category"${byCode}, "first_at", "country"${byCode}, "laws"${byCode}`;
 
-// `none` is what the column holds for no transfer.
-const transferOfColumn = (
-  value: unknown,
-  none: null | "",
-  row: Readonly<Record<string, unknown>>,
-): RecipientTransfer | null => {
-  if (value === none) return null;
+const lawsOfColumn = (row: Readonly<Record<string, unknown>>): RecipientLaws => {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(String(value));
+    parsed = JSON.parse(String(row.laws));
   } catch {
-    // Left undefined, which no transfer is.
+    // Left undefined, which no laws are.
   }
-  const transfer = storedTransferOf(parsed);
-  if (transfer === null || transfer === undefined) {
+  const laws = storedRecipientLawsOf(parsed);
+  if (laws === null) {
     throw new Error(
-      `The recipient store holds a transfer to ${String(row.recipient)} of ${String(row.port)} it cannot read`,
+      `The recipient store holds laws of ${String(row.recipient)} of ${String(row.port)} it cannot read`,
     );
   }
-  return transfer;
+  return laws;
 };
 
 const storedDisclosure = (row: Readonly<Record<string, unknown>>): StoredDisclosure => ({
@@ -69,9 +63,8 @@ const storedDisclosure = (row: Readonly<Record<string, unknown>>): StoredDisclos
   port: String(row.port),
   implementation: String(row.implementation),
   recipient: String(row.recipient),
-  kind: String(row.kind),
   country: String(row.country),
-  transfer: transferOfColumn(row.transfer, "", row),
+  laws: lawsOfColumn(row),
   category: String(row.category),
   firstAt: String(row.first_at),
   lastAt: String(row.last_at),
@@ -89,18 +82,17 @@ const declaredRecipient = (row: Readonly<Record<string, unknown>>): DeclaredReci
   declaredAt: String(row.declared_at),
 });
 
-const FORGOTTEN_COLUMNS = `"port", "implementation", "recipient", "kind", "country", "status", "category", "persons", "transfer"`;
+const FORGOTTEN_COLUMNS = `"port", "implementation", "recipient", "country", "status", "category", "persons", "laws"`;
 
-const FORGOTTEN_KEY = `"port", "implementation", "recipient", "kind", "country", "transfer", "status", "category"`;
+const FORGOTTEN_KEY = `"port", "implementation", "recipient", "country", "laws", "status", "category"`;
 
-// A count's transfer and category are part of its key, which holds no null: `''` stands for none.
+// A count's category is part of its key, which holds no null: `''` stands for none.
 const forgottenRecipient = (row: Readonly<Record<string, unknown>>): ForgottenRecipient => ({
   port: String(row.port),
   implementation: String(row.implementation),
   recipient: String(row.recipient),
-  kind: String(row.kind),
   country: String(row.country),
-  transfer: transferOfColumn(row.transfer, "", row),
+  laws: lawsOfColumn(row),
   status: String(row.status) as ForgottenRecipientStatus,
   category: row.category === "" ? null : String(row.category),
   persons: Number(row.persons),
@@ -136,18 +128,17 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
       const added: Disclosure[] = [];
       for (const row of rows) {
         const inserted = await db.all(
-          `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)}, ${p(10)}) ON CONFLICT (${DISCLOSURE_KEY}) DO NOTHING RETURNING "person"`,
+          `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)}) ON CONFLICT (${DISCLOSURE_KEY}) DO NOTHING RETURNING "person"`,
           [
             row.person,
             row.port,
             row.implementation,
             row.recipient,
-            row.kind,
             row.country,
             row.category,
             at,
             at,
-            transferText(row.transfer) ?? "",
+            recipientLawsText(row.laws),
           ],
         );
         if (inserted.length === 1) {
@@ -155,16 +146,15 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
           continue;
         }
         await db.run(
-          `UPDATE ${disclosures} SET "last_at" = ${p(1)} WHERE "person" = ${p(2)} AND "port" = ${p(3)} AND "implementation" = ${p(4)} AND "recipient" = ${p(5)} AND "kind" = ${p(6)} AND "country" = ${p(7)} AND "transfer" = ${p(8)} AND "category" = ${p(9)} AND "last_at" < ${p(10)}`,
+          `UPDATE ${disclosures} SET "last_at" = ${p(1)} WHERE "person" = ${p(2)} AND "port" = ${p(3)} AND "implementation" = ${p(4)} AND "recipient" = ${p(5)} AND "country" = ${p(6)} AND "laws" = ${p(7)} AND "category" = ${p(8)} AND "last_at" < ${p(9)}`,
           [
             at,
             row.person,
             row.port,
             row.implementation,
             row.recipient,
-            row.kind,
             row.country,
-            transferText(row.transfer) ?? "",
+            recipientLawsText(row.laws),
             row.category,
             at,
           ],
@@ -249,7 +239,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
       const moved = (first: number) =>
         `"port" = ${p(first)}${from.implementation === undefined ? "" : ` AND "implementation" = ${p(first + 1)}`}`;
       await db.run(
-        `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) SELECT "person", ${p(1)}, ${kept}, "recipient", "kind", "country", "category", "first_at", "last_at", "transfer" FROM ${disclosures} WHERE ${moved(target.length + 1)} ON CONFLICT (${DISCLOSURE_KEY}) DO UPDATE SET "first_at" = ${earlier("first_at", disclosures)}, "last_at" = ${later("last_at", disclosures)}`,
+        `INSERT INTO ${disclosures} (${DISCLOSURE_COLUMNS}) SELECT "person", ${p(1)}, ${kept}, "recipient", "country", "category", "first_at", "last_at", "laws" FROM ${disclosures} WHERE ${moved(target.length + 1)} ON CONFLICT (${DISCLOSURE_KEY}) DO UPDATE SET "first_at" = ${earlier("first_at", disclosures)}, "last_at" = ${later("last_at", disclosures)}`,
         [...target, ...source],
       );
       await db.run(`DELETE FROM ${disclosures} WHERE ${moved(1)}`, source);
@@ -292,7 +282,7 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
         );
       }
       await db.run(
-        `INSERT INTO ${forgotten} (${FORGOTTEN_COLUMNS}) SELECT ${p(1)}, ${kept}, "recipient", "kind", "country", "status", "category", "persons", "transfer" FROM ${forgotten} WHERE ${moved(target.length + 1)} ON CONFLICT (${FORGOTTEN_KEY}) DO UPDATE SET "persons" = ${forgotten}."persons" + excluded."persons"`,
+        `INSERT INTO ${forgotten} (${FORGOTTEN_COLUMNS}) SELECT ${p(1)}, ${kept}, "recipient", "country", "status", "category", "persons", "laws" FROM ${forgotten} WHERE ${moved(target.length + 1)} ON CONFLICT (${FORGOTTEN_KEY}) DO UPDATE SET "persons" = ${forgotten}."persons" + excluded."persons"`,
         [...target, ...source],
       );
       await db.run(`DELETE FROM ${forgotten} WHERE ${moved(1)}`, source);
@@ -317,17 +307,16 @@ export const createSqlRecipientStore: CreateSqlRecipientStoreFunction = ({
     countForgotten: async (counts) => {
       for (const counted of counts) {
         await db.run(
-          `INSERT INTO ${forgotten} (${FORGOTTEN_COLUMNS}) VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)}) ON CONFLICT (${FORGOTTEN_KEY}) DO UPDATE SET "persons" = ${forgotten}."persons" + excluded."persons"`,
+          `INSERT INTO ${forgotten} (${FORGOTTEN_COLUMNS}) VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}) ON CONFLICT (${FORGOTTEN_KEY}) DO UPDATE SET "persons" = ${forgotten}."persons" + excluded."persons"`,
           [
             counted.port,
             counted.implementation,
             counted.recipient,
-            counted.kind,
             counted.country,
             counted.status,
             counted.category ?? "",
             counted.persons,
-            transferText(counted.transfer) ?? "",
+            recipientLawsText(counted.laws),
           ],
         );
       }
@@ -373,13 +362,12 @@ export const forgottenRecipientsTableStatement: ForgottenRecipientsTableStatemen
     "port" TEXT NOT NULL,
     "implementation" TEXT NOT NULL,
     "recipient" TEXT NOT NULL,
-    "kind" TEXT NOT NULL,
     "country" TEXT NOT NULL,
     "status" TEXT NOT NULL,
     "category" TEXT NOT NULL,
     "persons" BIGINT NOT NULL,
-    "transfer" TEXT NOT NULL,
-    PRIMARY KEY ("port", "implementation", "recipient", "kind", "country", "transfer", "status", "category")
+    "laws" TEXT NOT NULL,
+    PRIMARY KEY ("port", "implementation", "recipient", "country", "laws", "status", "category")
   )`;
 
 export interface DisclosuresTableStatementFunction {
@@ -387,8 +375,7 @@ export interface DisclosuresTableStatementFunction {
 }
 
 // The primary key leads with the person, which `disclosures` and `forget` read by, and holds the
-// recipient's identity and the transfer, so each transfer is a disclosure of its own; no transfer is
-// `''` there.
+// recipient's identity and its laws, so each transfer is a disclosure of its own.
 export const disclosuresTableStatement: DisclosuresTableStatementFunction = (
   table,
 ) => `CREATE TABLE IF NOT EXISTS ${table} (
@@ -396,13 +383,12 @@ export const disclosuresTableStatement: DisclosuresTableStatementFunction = (
     "port" TEXT NOT NULL,
     "implementation" TEXT NOT NULL,
     "recipient" TEXT NOT NULL,
-    "kind" TEXT NOT NULL,
     "country" TEXT NOT NULL,
     "category" TEXT NOT NULL,
     "first_at" TEXT NOT NULL,
     "last_at" TEXT NOT NULL,
-    "transfer" TEXT NOT NULL,
-    PRIMARY KEY ("person", "port", "implementation", "recipient", "kind", "country", "transfer", "category")
+    "laws" TEXT NOT NULL,
+    PRIMARY KEY ("person", "port", "implementation", "recipient", "country", "laws", "category")
   )`;
 
 export interface RecipientsTableStatementFunction {

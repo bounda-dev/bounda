@@ -61,9 +61,8 @@ const DISCLOSURE: LedgerDisclosure = {
   port: "mailer",
   implementation: "acme-mail",
   recipient: "Acme Mail",
-  kind: "processor",
+  laws: { gdpr: { kind: "processor", transfer: null } },
   country: "DE",
-  transfer: null,
   category: "contact",
 };
 
@@ -75,6 +74,7 @@ const FORGOTTEN: TenantFence = { state: "forgotten", tenant: "acme", since: at(4
 const RULES: ReconciliationRules = {
   categories: buildPersonalCategories({
     module: {
+      laws: ["gdpr"],
       automatedDecisions: {},
       categories: {
         contact: {
@@ -694,7 +694,6 @@ describe("pruning a forget ledger with no app running", () => {
     const stored: StoredDisclosure = {
       person: "p-1",
       ...DISCLOSURE,
-      transfer: null,
       firstAt: at(3),
       lastAt: at(3),
     };
@@ -702,15 +701,24 @@ describe("pruning a forget ledger with no app running", () => {
       [{}, { before: CUTOFF, entries: 1, unapplied: false }],
       [{ port: "other" }, { before: at(3), entries: 0, unapplied: true }],
       [{ recipient: "Other Mail" }, { before: at(3), entries: 0, unapplied: true }],
-      [{ kind: "controller" }, { before: at(3), entries: 0, unapplied: true }],
+      [{ laws: {} }, { before: at(3), entries: 0, unapplied: true }],
+      [
+        { laws: { gdpr: { kind: "third-party", transfer: null } } },
+        { before: at(3), entries: 0, unapplied: true },
+      ],
       [{ country: "FR" }, { before: at(3), entries: 0, unapplied: true }],
       [
         {
-          transfer: {
-            safeguard: "standard-contractual-clauses",
-            article: "46(2)(c)",
-            regime: "US",
-            partialAdequacy: null,
+          laws: {
+            gdpr: {
+              kind: "processor",
+              transfer: {
+                safeguard: "standard-contractual-clauses",
+                article: "46(2)(c)",
+                regime: "US",
+                partialAdequacy: null,
+              },
+            },
           },
         },
         { before: at(3), entries: 0, unapplied: true },

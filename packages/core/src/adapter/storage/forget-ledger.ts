@@ -9,9 +9,9 @@ import {
   type ProcessingRestrictionLiftedPayload,
   type RedactedEvent,
 } from "../../modules/bounda-events.ts";
-import type { RecipientTransfer } from "../../modules/recipient.ts";
+import type { RecipientLaws } from "../../modules/recipient.ts";
 import { codePointOrder } from "../sql/order.ts";
-import { storedTransferOf } from "./recipient-transfer.ts";
+import { storedRecipientLawsOf } from "./recipient-laws.ts";
 import type { TenantFenceStore } from "./tenant-fence.ts";
 
 /**
@@ -49,15 +49,13 @@ export interface LedgerDisclosure {
   readonly port: string;
   readonly implementation: string;
   readonly recipient: string;
-  readonly kind: string;
   readonly country: string;
   /**
-   * The transfer out of the European Economic Area the disclosure rested on when it was first
-   * recorded, as `PersonRecipient.transfer` named it then, `null` for a recipient in it: kept as
-   * it was, since the regime of a country, the article of a safeguard and a partial adequacy
-   * decision are those of that day.
+   * What each law the app declared said of the recipient when the disclosure was first recorded,
+   * as `PersonRecipient.laws` had it then: kept as it was, since the regime of a country, the
+   * article of a safeguard and a partial adequacy decision are those of that day.
    */
-  readonly transfer: RecipientTransfer | null;
+  readonly laws: RecipientLaws;
   readonly category: string;
 }
 
@@ -128,8 +126,8 @@ export interface ForgetLedgerEntry {
   readonly redaction?: LedgerRedaction;
   /**
    * Present on an entry that records a disclosure to a recipient rather than a forgetting, whose
-   * `eventId` is derived from the person, the port, the implementation, the recipient's name, kind and country, the
-   * transfer and the category, `forgottenAt` is when it was first recorded, `reason` `requested` and `categories` `null`: whom a recipient
+   * `eventId` is derived from the person, the port, the implementation, the recipient's name and country, its
+   * laws and the category, `forgottenAt` is when it was first recorded, `reason` `requested` and `categories` `null`: whom a recipient
    * holds data of has to outlive a restore, so it is told when they are forgotten.
    */
   readonly disclosure?: LedgerDisclosure;
@@ -460,18 +458,17 @@ export interface LedgerDisclosureOfFunction {
 const isText = (value: unknown): value is string => typeof value === "string";
 
 /**
- * A disclosure a ledger stored, read back: one as `LedgerDisclosure` has it, its transfer and any
- * partial adequacy decision as they were kept. `null` for anything else, which a ledger must not
+ * A disclosure a ledger stored, read back: one as `LedgerDisclosure` has it, its laws as they were
+ * kept. `null` for anything else, which a ledger must not
  * read as an entry without a disclosure: that would be a forgetting of the person as a whole. One
  * without its `implementation` was written before disclosures kept it: remove the entry.
  */
 export const ledgerDisclosureOf: LedgerDisclosureOfFunction = (stored) => {
   if (typeof stored !== "object" || stored === null) return null;
-  const [port, implementation, recipient, kind, country, category]: unknown[] = [
+  const [port, implementation, recipient, country, category]: unknown[] = [
     "port",
     "implementation",
     "recipient",
-    "kind",
     "country",
     "category",
   ].map((field) => Reflect.get(stored, field));
@@ -480,15 +477,12 @@ export const ledgerDisclosureOf: LedgerDisclosureOfFunction = (stored) => {
       isText(port) &&
       isText(implementation) &&
       isText(recipient) &&
-      isText(kind) &&
       isText(country) &&
       isText(category)
     )
   ) {
     return null;
   }
-  const transfer = storedTransferOf(Reflect.get(stored, "transfer"));
-  return transfer === undefined
-    ? null
-    : { port, implementation, recipient, kind, country, transfer, category };
+  const laws = storedRecipientLawsOf(Reflect.get(stored, "laws"));
+  return laws === null ? null : { port, implementation, recipient, country, laws, category };
 };

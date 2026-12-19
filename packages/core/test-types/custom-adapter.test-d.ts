@@ -1,4 +1,4 @@
-import type { RecipientTransfer } from "@bounda-dev/core";
+import type { GdprRecipient, RecipientLaws } from "@bounda-dev/core";
 import type {
   DeclaredRecipient,
   Disclosure,
@@ -6,6 +6,7 @@ import type {
   ForgottenRecipient,
   IdempotencyStore,
   IsRetainedKeyFunction,
+  LedgerDisclosure,
   LineageName,
   LineageRole,
   ListRetainedArgs,
@@ -93,11 +94,15 @@ describe("an adapter of your own", () => {
     expectTypeOf<StoredDisclosure>().toMatchTypeOf<Disclosure>();
   });
 
-  it("keeps each disclosure's and count's transfer whole, as the ledger keeps a disclosure's", () => {
-    expectTypeOf<Disclosure["transfer"]>().toEqualTypeOf<RecipientTransfer | null>();
-    expectTypeOf<ForgottenRecipient["transfer"]>().toEqualTypeOf<RecipientTransfer | null>();
-    expectTypeOf<Disclosure>().not.toHaveProperty("safeguard");
-    expectTypeOf<ForgottenRecipient>().not.toHaveProperty("safeguard");
+  it("keeps what each law said of a disclosure's and a count's recipient, as the ledger does", () => {
+    expectTypeOf<RecipientLaws>().toEqualTypeOf<{ readonly gdpr?: GdprRecipient }>();
+    expectTypeOf<Disclosure["laws"]>().toEqualTypeOf<RecipientLaws>();
+    expectTypeOf<ForgottenRecipient["laws"]>().toEqualTypeOf<RecipientLaws>();
+    expectTypeOf<LedgerDisclosure["laws"]>().toEqualTypeOf<RecipientLaws>();
+    for (const moved of ["kind", "transfer"] as const) {
+      expectTypeOf<Disclosure>().not.toHaveProperty(moved);
+      expectTypeOf<ForgottenRecipient>().not.toHaveProperty(moved);
+    }
     expectTypeOf<RecipientStore["countForgotten"]>().parameters.toEqualTypeOf<
       [counts: readonly ForgottenRecipient[]]
     >();

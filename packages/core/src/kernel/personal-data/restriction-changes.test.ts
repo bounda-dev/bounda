@@ -347,6 +347,7 @@ describe("scheduledLifts", () => {
 
 const categories = buildPersonalCategories({
   module: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       marketing: {

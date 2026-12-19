@@ -32,6 +32,7 @@ const { safeguard: _, ...US_DECISION } = PARTIAL_ADEQUACY.US;
 
 const registry = {
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       contact: {
@@ -190,12 +191,12 @@ const config: Config = {
 
 // What a person's export holds back of an entry sealed under someone else too.
 const TEXT_HELD = [
-  { field: "errorMessage", reason: "rights-of-others", article: "15(4)" },
-  { field: "errorStack", reason: "rights-of-others", article: "15(4)" },
+  { field: "errorMessage", reason: "rights-of-others" },
+  { field: "errorStack", reason: "rights-of-others" },
 ];
 const ANSWER_HELD = [
-  { field: "idempotencyKey", reason: "rights-of-others", article: "15(4)" },
-  { field: "outcome", reason: "rights-of-others", article: "15(4)" },
+  { field: "idempotencyKey", reason: "rights-of-others" },
+  { field: "outcome", reason: "rights-of-others" },
 ];
 
 // Built in each test, which a mutation tool's run of that test sees.
@@ -206,24 +207,38 @@ describe("personalDataInventory", () => {
     expect(Object.keys(inventory)[0]).toBe("version");
   });
 
+  it("says what each law the app is under asks, and what it alone does for one of them, refusing one it is not under", () => {
+    const inventory = personalDataInventory({ registry, config });
+    expect(inventory.laws).toEqual({
+      gdpr: { article: "30", withheld: [{ reason: "rights-of-others", article: "15(4)" }] },
+    });
+    expect(personalDataInventory({ registry, config, law: "gdpr" })).toEqual(inventory);
+    expect(() => personalDataInventory({ registry, config, law: "ccpa" as never })).toThrow(
+      new ConfigurationError('the app is not under the law "ccpa": it is under "gdpr"'),
+    );
+  });
+
+  it("is under the GDPR without a bounda.personal-data.ts", () => {
+    const { personalData: _, ...bare } = registry;
+    const unmarked = { ...bare, aggregates: {}, readModels: {} } as unknown as Registry;
+    expect(
+      personalDataInventory({ registry: unmarked, config: { storage: memory() } }).laws,
+    ).toEqual({ gdpr: expect.objectContaining({ article: "30" }) });
+  });
+
   it("lists every category with its basis, purposes, sources, the ports that return its data, retention, exemptions from erasure and how many fields it holds", () => {
     const inventory = personalDataInventory({ registry, config });
     const said = {
-      special: null,
-      criminal: null,
       purposes: ["Serve the person"],
       sources: ["data-subject"],
     };
     expect(inventory.categories).toEqual([
       {
         name: "default",
-        basis: null,
-        special: null,
-        criminal: null,
+        laws: { gdpr: { basis: null, special: null, criminal: null, erasureExemptions: [] } },
         purposes: [],
         processedFor: [],
         retired: false,
-        erasureExemptions: [],
         sources: [],
         ports: [],
         retention: "2y",
@@ -231,22 +246,29 @@ describe("personalDataInventory", () => {
       },
       {
         name: "contact",
-        basis: "consent",
         ...said,
         processedFor: ["direct-marketing"],
         retired: false,
-        erasureExemptions: [],
+        laws: {
+          gdpr: { basis: "consent", special: null, criminal: null, erasureExemptions: [] },
+        },
         ports: ["customer.archive", "customer.crm", "customers.lookup"],
         retention: "730d",
         fields: 2,
       },
       {
         name: "invoices",
-        basis: "legal-obligation",
         ...said,
         processedFor: [],
         retired: false,
-        erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }],
+        laws: {
+          gdpr: {
+            basis: "legal-obligation",
+            special: null,
+            criminal: null,
+            erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }],
+          },
+        },
         ports: ["customer.crm"],
         retention: "6y",
         fields: 1,
@@ -277,13 +299,10 @@ describe("personalDataInventory", () => {
     });
     expect(inventory.categories.at(-1)).toEqual({
       name: "leads",
-      basis: "consent",
-      special: null,
-      criminal: null,
+      laws: { gdpr: { basis: "consent", special: null, criminal: null, erasureExemptions: [] } },
       purposes: ["Reach people who asked to be called"],
       processedFor: [],
       retired: true,
-      erasureExemptions: [],
       sources: [{ kind: "third-party", name: "A broker" }],
       ports: [],
       retention: "90d",
@@ -307,7 +326,10 @@ describe("personalDataInventory", () => {
       } as Registry,
       config,
     });
-    expect(inventory.automatedDecisions).toEqual([{ name: "scoring", ...scoring }]);
+    const { ground: _, ...decided } = scoring;
+    expect(inventory.automatedDecisions).toEqual([
+      { name: "scoring", ...decided, laws: { gdpr: { ground: "explicit-consent" } } },
+    ]);
   });
 
   it("lists what holds personal data, whose, where and how it is kept", () => {
@@ -315,36 +337,37 @@ describe("personalDataInventory", () => {
     expect(inventory.holders).toEqual([
       {
         kind: "event",
+        laws: { gdpr: { transfer: null } },
         name: "customer.CustomerRegistered",
         person: null,
         fields: [{ name: "email", category: "contact", sealing: "sealed" }],
         stores: ["event-store", "snapshots"],
         database: "memory",
         location: null,
-        transfer: null,
       },
       {
         kind: "command",
+        laws: { gdpr: { transfer: null } },
         name: "customer.remindCustomer",
         person: "customerId",
         fields: [{ name: "email", category: "default", sealing: "sealed" }],
         stores: ["scheduled-commands", "dead-letters"],
         database: "memory",
         location: null,
-        transfer: null,
       },
       {
         kind: "process-state",
+        laws: { gdpr: { transfer: null } },
         name: "customer.onboarding",
         person: "customerId",
         fields: [{ name: "billingAddress", category: "invoices", sealing: "sealed" }],
         stores: ["event-store"],
         database: "memory",
         location: null,
-        transfer: null,
       },
       {
         kind: "read-model",
+        laws: { gdpr: { transfer: null } },
         name: "customers",
         person: "customerId",
         fields: [
@@ -354,7 +377,6 @@ describe("personalDataInventory", () => {
         stores: ["read-model"],
         database: "memory",
         location: null,
-        transfer: null,
       },
     ]);
   });
@@ -367,9 +389,8 @@ describe("personalDataInventory", () => {
         implementation: "brevo",
         chosen: false,
         name: "Brevo",
-        kind: "processor",
+        laws: { gdpr: { kind: "processor", transfer: null } },
         country: "FR",
-        transfer: null,
         categories: ["contact"],
       },
       {
@@ -377,14 +398,18 @@ describe("personalDataInventory", () => {
         implementation: "mailchimp",
         chosen: true,
         name: "Mailchimp",
-        kind: "processor",
-        country: "US",
-        transfer: {
-          safeguard: "standard-contractual-clauses",
-          article: "46(2)(c)",
-          regime: "US",
-          partialAdequacy: null,
+        laws: {
+          gdpr: {
+            kind: "processor",
+            transfer: {
+              safeguard: "standard-contractual-clauses",
+              article: "46(2)(c)",
+              regime: "US",
+              partialAdequacy: null,
+            },
+          },
         },
+        country: "US",
         categories: ["contact"],
       },
     ]);
@@ -393,7 +418,7 @@ describe("personalDataInventory", () => {
         name: "personal-keys",
         where: "memory",
         location: null,
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: null,
         withheld: [],
       },
@@ -401,7 +426,7 @@ describe("personalDataInventory", () => {
         name: "persons",
         where: "memory",
         location: null,
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: null,
         withheld: [],
       },
@@ -409,7 +434,7 @@ describe("personalDataInventory", () => {
         name: "forgettings",
         where: "memory",
         location: null,
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: null,
         withheld: [],
       },
@@ -417,7 +442,7 @@ describe("personalDataInventory", () => {
         name: "remembered-answers",
         where: "memory",
         location: null,
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: "1d",
         withheld: ANSWER_HELD,
       },
@@ -425,7 +450,7 @@ describe("personalDataInventory", () => {
         name: "dead-letters",
         where: "memory",
         location: null,
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: "30d",
         withheld: TEXT_HELD,
       },
@@ -433,7 +458,7 @@ describe("personalDataInventory", () => {
         name: "subscriber-failures",
         where: "memory",
         location: null,
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: "30d",
         withheld: TEXT_HELD,
       },
@@ -441,7 +466,7 @@ describe("personalDataInventory", () => {
         name: "disclosures",
         where: "memory",
         location: null,
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: null,
         withheld: [],
       },
@@ -449,7 +474,7 @@ describe("personalDataInventory", () => {
         name: "access-log",
         where: "bounda.audit.ts",
         location: null,
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: null,
         withheld: [],
       },
@@ -457,7 +482,7 @@ describe("personalDataInventory", () => {
         name: "host-log",
         where: "bounda.audit.ts",
         location: null,
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: null,
         withheld: [],
       },
@@ -534,7 +559,7 @@ describe("personalDataInventory", () => {
       },
     });
     expect(
-      inventory.holders.map(({ name, location, transfer }) => [name, location, transfer]),
+      inventory.holders.map(({ name, location, laws }) => [name, location, laws.gdpr.transfer]),
     ).toEqual([
       ["customer.CustomerRegistered", "eu", null],
       ["customer.remindCustomer", "eu", null],
@@ -546,7 +571,7 @@ describe("personalDataInventory", () => {
       ],
     ]);
     expect(
-      inventory.records.map(({ name, location, transfer }) => [name, location, transfer]),
+      inventory.records.map(({ name, location, laws }) => [name, location, laws.gdpr.transfer]),
     ).toEqual([
       ["personal-keys", "eu", null],
       ["persons", "eu", null],
@@ -619,7 +644,9 @@ describe("personalDataInventory", () => {
       registry: declaring({ ...mailchimp, safeguard: "data-privacy-framework" }),
       config,
     });
-    expect(certified.recipients.find(({ name }) => name === "Mailchimp")?.transfer).toEqual({
+    expect(
+      certified.recipients.find(({ name }) => name === "Mailchimp")?.laws.gdpr.transfer,
+    ).toEqual({
       safeguard: "data-privacy-framework",
       article: "45",
       regime: "US",
@@ -755,6 +782,7 @@ describe("personalDataInventory", () => {
     const inventory = personalDataInventory({
       registry: {
         personalData: {
+          laws: ["gdpr"],
           automatedDecisions: { triage },
           categories: {
             care: { basis: "contract", ...said, special },
@@ -802,14 +830,17 @@ describe("personalDataInventory", () => {
       config: { storage: memory(), runtime: { telemetry: { errorText: "omit" } } },
     });
     expect(
-      inventory.categories.map(({ name, special: kinds, criminal }) => [name, kinds, criminal]),
+      inventory.categories.map(({ name, laws: { gdpr } }) => [name, gdpr.special, gdpr.criminal]),
     ).toEqual([
       ["default", null, null],
       ["care", special, null],
       ["record", null, { authority: "law" }],
       ["contact", null, null],
     ]);
-    expect(inventory.automatedDecisions).toEqual([{ name: "triage", ...triage }]);
+    const { ground: _, ...decided } = triage;
+    expect(inventory.automatedDecisions).toEqual([
+      { name: "triage", ...decided, laws: { gdpr: { ground: triage.ground } } },
+    ]);
     const looksSpecial = inventory.findings.filter(({ kind }) => kind === "looks-special");
     expect(looksSpecial.map(({ holder, field }) => `${holder}: ${field}`)).toEqual([
       "patient.PatientAdmitted: allergies",
@@ -830,6 +861,7 @@ describe("personalDataInventory", () => {
     const either = personalDataInventory({
       registry: {
         personalData: {
+          laws: ["gdpr"],
           automatedDecisions: {},
           categories: { record: { basis: "public-task", ...said, criminal: { authority: "law" } } },
         },
@@ -913,6 +945,7 @@ describe("personalDataInventory", () => {
         field: null,
         message:
           'runtime.telemetry.errorText is "include": logs and spans carry the text of errors, which may quote personal data no forgetting reaches',
+        askedBy: ["gdpr"],
       },
     ]);
   });
@@ -985,60 +1018,60 @@ describe("personalDataInventory", () => {
     expect(holders).toEqual([
       {
         kind: "event",
+        laws: { gdpr: { transfer: null } },
         name: "member.Joined",
         person: null,
         fields: [{ name: "name", category: "default", sealing: "sealed" }],
         stores: ["event-store"],
         database: "memory",
         location: null,
-        transfer: null,
       },
       {
         kind: "event",
+        laws: { gdpr: { transfer: null } },
         name: "member.Left",
         person: "referrerId",
         fields: [],
         stores: ["event-store"],
         database: "memory",
         location: null,
-        transfer: null,
       },
       {
         kind: "read-model",
+        laws: { gdpr: { transfer: null } },
         name: "members",
         person: "memberId",
         fields: [{ name: "name", category: "default", sealing: "sealed" }],
         stores: ["read-model"],
         database: "memory",
         location: null,
-        transfer: null,
       },
       {
         kind: "read-model",
+        laws: { gdpr: { transfer: null } },
         name: "visits",
         person: "memberId",
         fields: [],
         stores: ["read-model"],
         database: "memory",
         location: null,
-        transfer: null,
       },
       {
         kind: "read-model",
+        laws: { gdpr: { transfer: null } },
         name: "notes",
         person: null,
         fields: [{ name: "text", category: "default", sealing: "sealed" }],
         stores: ["read-model"],
         database: "memory",
         location: null,
-        transfer: null,
       },
     ]);
     expect(records).toContainEqual({
       name: "forget-ledger",
       where: "forget-ledger",
       location: null,
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: "400d",
       withheld: [],
     });
@@ -1047,7 +1080,7 @@ describe("personalDataInventory", () => {
       name: "dead-letters",
       where: "memory",
       location: null,
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: "30d",
       withheld: TEXT_HELD,
     });
@@ -1055,7 +1088,7 @@ describe("personalDataInventory", () => {
       name: "master-key",
       where: "key-wrapper",
       location: null,
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     });
@@ -1063,7 +1096,7 @@ describe("personalDataInventory", () => {
       name: "tenant-keys",
       where: "tenant-keys",
       location: null,
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     });
@@ -1096,7 +1129,7 @@ describe("personalDataInventory", () => {
       name: "master-key",
       where: "key-wrapper",
       location: "eu",
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     });
@@ -1120,7 +1153,7 @@ describe("personalDataInventory", () => {
       name: "tenant-keys",
       where: "tenant-keys",
       location: "eu",
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     });
@@ -1150,7 +1183,7 @@ describe("personalDataInventory", () => {
         name: "tenant-keys",
         where: "tenant-keys",
         location: "eu",
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: null,
         withheld: [],
       },
@@ -1158,7 +1191,7 @@ describe("personalDataInventory", () => {
         name: "tenant-keys",
         where: "former-tenant-keys",
         location: "eu",
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: null,
         withheld: [],
       },
@@ -1166,7 +1199,7 @@ describe("personalDataInventory", () => {
         name: "tenant-keys",
         where: "former-tenant-keys",
         location: null,
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: null,
         withheld: [],
       },
@@ -1213,7 +1246,7 @@ describe("personalDataInventory", () => {
         name: "forget-ledger",
         where: "forget-ledger",
         location: null,
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: "35d",
         withheld: [],
       },
@@ -1221,7 +1254,7 @@ describe("personalDataInventory", () => {
         name: "forget-ledger",
         where: "former-forget-ledgers",
         location: "eu",
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: "35d",
         withheld: [],
       },
@@ -1229,7 +1262,7 @@ describe("personalDataInventory", () => {
         name: "forget-ledger",
         where: "former-forget-ledgers",
         location: null,
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: "35d",
         withheld: [],
       },
@@ -1240,7 +1273,7 @@ describe("personalDataInventory", () => {
         name: "forget-ledger",
         where: "former-forget-ledgers",
         location: null,
-        transfer: null,
+        laws: { gdpr: { transfer: null } },
         keptFor: null,
         withheld: [],
       },
@@ -1429,7 +1462,7 @@ describe("personalDataInventory", () => {
       name: "forget-ledger",
       where: "forget-ledger",
       location: "eu",
-      transfer: null,
+      laws: { gdpr: { transfer: null } },
       keptFor: null,
       withheld: [],
     });
@@ -1464,6 +1497,7 @@ describe("personalDataInventory", () => {
         field: "name",
         message:
           'members: field "name" is in the default category, which declares no legal basis, purpose or source; declare categories in bounda.personal-data.ts and give the field one',
+        askedBy: ["gdpr"],
       },
       {
         kind: "no-basis",
@@ -1471,6 +1505,7 @@ describe("personalDataInventory", () => {
         field: "nickname",
         message:
           'members: field "nickname" is in the default category, which declares no legal basis, purpose or source; declare categories in bounda.personal-data.ts and give the field one',
+        askedBy: ["gdpr"],
       },
     ]);
   });

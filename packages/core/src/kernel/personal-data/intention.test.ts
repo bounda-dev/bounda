@@ -116,9 +116,8 @@ describe("the intentions of forgetting", () => {
           port: "crm",
           implementation: "acme",
           recipient: "Acme",
-          kind: "processor",
+          laws: { gdpr: { kind: "processor", transfer: null } },
           country: "ES",
-          transfer: null,
           category: "contact",
         },
       ],
@@ -298,9 +297,8 @@ describe("the intentions of forgetting", () => {
               port: "customer.mailer",
               implementation: "mailchimp",
               recipient: "Mailchimp",
-              kind: "processor",
+              laws: { gdpr: { kind: "processor", transfer: null } },
               country: "US",
-              transfer: null,
               category: "contact",
             },
           ],
@@ -385,9 +383,8 @@ describe("the intentions of forgetting", () => {
           port: "customer.mailer",
           implementation: "mailchimp",
           recipient: "Mailchimp",
-          kind: "processor",
+          laws: { gdpr: { kind: "processor", transfer: null } },
           country: "US",
-          transfer: null,
           category: "contact",
         },
       ],
@@ -457,23 +454,24 @@ describe("the intentions of forgetting", () => {
 
   it("record disclosures in the ledger under an id each, and refuse them when it does not take them", async () => {
     const appended: ForgetLedgerEntry[] = [];
+    const transfer = {
+      safeguard: "adequacy",
+      article: "45",
+      regime: "EEA",
+      partialAdequacy: null,
+    } as const;
+    const told = { gdpr: { kind: "processor", transfer } } as const;
+    const within = { gdpr: { kind: "processor", transfer: null } } as const;
     const disclosure = {
       person: "c-1",
       port: "customer.mailer",
       implementation: "mailchimp",
       recipient: "Mailchimp",
-      kind: "processor",
+      laws: told,
       country: "US",
-      // Kept as given, whatever the lists say now.
-      transfer: {
-        safeguard: "adequacy" as const,
-        article: "45",
-        regime: "EEA" as const,
-        partialAdequacy: null,
-      },
       category: "contact",
     };
-    const inEea = { ...disclosure, person: "c-2", country: "FR", transfer: null };
+    const inEea = { ...disclosure, person: "c-2", country: "FR", laws: within };
     const { intentions } = await setUp({
       ledger: recordingLedger(async (entries) => {
         appended.push(...entries);
@@ -484,7 +482,6 @@ describe("the intentions of forgetting", () => {
       port: "customer.mailer",
       implementation: "mailchimp",
       recipient: "Mailchimp",
-      kind: "processor",
     };
     expect(appended).toEqual([
       {
@@ -496,7 +493,7 @@ describe("the intentions of forgetting", () => {
         disclosure: {
           ...identity,
           country: "US",
-          transfer: disclosure.transfer,
+          laws: told,
           category: "contact",
         },
         committed: false,
@@ -507,33 +504,40 @@ describe("the intentions of forgetting", () => {
         eventId: disclosureEntryId(inEea),
         forgottenAt: NOW.toISOString(),
         reason: "requested",
-        disclosure: { ...identity, country: "FR", transfer: null, category: "contact" },
+        disclosure: { ...identity, country: "FR", laws: within, category: "contact" },
         committed: false,
       },
     ]);
-    expect(disclosureEntryId(disclosure)).toBe("42e76530-7842-51df-ab9b-5b37a892d01a");
+    expect(disclosureEntryId(disclosure)).toBe("3292430b-bfd7-50b3-b1d5-97dfd2e7a7b1");
     // Every part of what tells one disclosure from another tells its entry apart, a later
-    // transfer to the recipient too; the transfer by its text, whatever order its fields came in.
+    // transfer to the recipient too, and one no law was declared for; its laws by their text,
+    // whatever order their fields came in.
     for (const other of [
       { person: "c-9" },
       { port: "customer.crm" },
       { implementation: "postmark" },
       { recipient: "Brevo" },
-      { kind: "third-party" },
       { country: "CA" },
-      { transfer: null },
-      { transfer: { ...disclosure.transfer, regime: "US" } },
+      { laws: {} },
+      { laws: { gdpr: { kind: "third-party", transfer } } },
+      { laws: within },
+      { laws: { gdpr: { kind: "processor", transfer: { ...transfer, regime: "US" } } } },
       { category: "profile" },
     ] as const) {
       expect(disclosureEntryId({ ...disclosure, ...other }), JSON.stringify(other)).not.toBe(
         disclosureEntryId(disclosure),
       );
     }
-    const { partialAdequacy, regime, article, safeguard } = disclosure.transfer;
+    const { partialAdequacy, regime, article, safeguard } = transfer;
     expect(
       disclosureEntryId({
         ...disclosure,
-        transfer: { partialAdequacy, regime, article, safeguard },
+        laws: {
+          gdpr: {
+            transfer: { partialAdequacy, regime, article, safeguard },
+            kind: "processor",
+          },
+        },
       }),
     ).toBe(disclosureEntryId(disclosure));
     const failing = await setUp({

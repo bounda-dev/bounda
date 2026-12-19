@@ -25,14 +25,18 @@ const disclosure = (port: string, category: string, person = "c-1"): Disclosure 
   port,
   implementation: "mailchimp",
   recipient: "Mailchimp",
-  kind: "processor",
-  country: "US",
-  transfer: {
-    safeguard: "standard-contractual-clauses",
-    article: "46(2)(c)",
-    regime: "US",
-    partialAdequacy: null,
+  laws: {
+    gdpr: {
+      kind: "processor",
+      transfer: {
+        safeguard: "standard-contractual-clauses",
+        article: "46(2)(c)",
+        regime: "US",
+        partialAdequacy: null,
+      },
+    },
   },
+  country: "US",
   category,
 });
 

@@ -31,9 +31,8 @@ const disclosure = {
   port: "customer.mailer",
   implementation: "mailchimp",
   recipient: "Mailchimp",
-  kind: "processor",
+  laws: { gdpr: { kind: "processor", transfer: null } } as const,
   country: "US",
-  transfer: null,
   category: "contact",
 };
 

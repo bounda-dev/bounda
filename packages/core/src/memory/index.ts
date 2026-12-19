@@ -366,31 +366,13 @@ export const memory: MemoryFunction = (options = {}) => {
           storageTable({ table: "tenancy", key: ["scope"], rows: tenancy.rows() }),
           storageTable({
             table: "disclosures",
-            key: [
-              "person",
-              "port",
-              "implementation",
-              "recipient",
-              "kind",
-              "country",
-              "transfer",
-              "category",
-            ],
+            key: ["person", "port", "implementation", "recipient", "country", "laws", "category"],
             rows: recipients.disclosureRows(),
           }),
           storageTable({ table: "recipients", key: ["port"], rows: recipients.recipientRows() }),
           storageTable({
             table: "forgottenRecipients",
-            key: [
-              "port",
-              "implementation",
-              "recipient",
-              "kind",
-              "country",
-              "transfer",
-              "status",
-              "category",
-            ],
+            key: ["port", "implementation", "recipient", "country", "laws", "status", "category"],
             rows: recipients.forgottenRows(),
           }),
           storageTable({

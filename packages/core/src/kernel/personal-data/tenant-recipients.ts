@@ -1,9 +1,9 @@
+import { recipientLawsText } from "../../adapter/storage/recipient-laws.ts";
 import type { ForgottenRecipient } from "../../adapter/storage/recipient-store.ts";
-import { transferText } from "../../adapter/storage/recipient-transfer.ts";
-import type { LegalBasis } from "../../modules/personal-data.ts";
-import type { CountryCode, PersonRecipient, RecipientKind } from "../../modules/recipient.ts";
+import type { CountryCode, PersonRecipient } from "../../modules/recipient.ts";
+import { underLaws } from "../laws/law.ts";
 import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
-import type { PersonalCategories, PersonalCategory, StoredCategoryName } from "./categories.ts";
+import type { PersonalCategories, StoredCategoryName } from "./categories.ts";
 import type { TenantExportForgottenRecipient, TenantExportRecipient } from "./tenant-export.ts";
 
 // The recipients the `person` parts list, summed as each page of them is built: it holds one entry
@@ -16,28 +16,27 @@ export interface RecipientTally {
 
 export interface TallyRecipientsArgs {
   readonly recipients: Pick<RecipientsRuntime, "all">;
-  readonly categories: Pick<PersonalCategories, "of">;
+  readonly categories: Pick<PersonalCategories, "of" | "laws">;
 }
 
 export interface TallyRecipientsFunction {
   (args: TallyRecipientsArgs): RecipientTally;
 }
 
-type Identity = Pick<
-  PersonRecipient,
-  "port" | "implementation" | "name" | "kind" | "country" | "transfer"
->;
+type Identity = Pick<PersonRecipient, "port" | "implementation" | "name" | "country" | "laws">;
+
+type Told = PersonRecipient["categories"][number]["laws"];
 
 interface Tallied {
   readonly recipient: PersonRecipient;
-  readonly categories: Map<string, LegalBasis | null>;
+  readonly categories: Map<string, Told>;
   persons: number;
   first: string | null;
   last: string | null;
 }
 
-const identityOf = ({ port, implementation, name, kind, country, transfer }: Identity): string =>
-  JSON.stringify([port, implementation, name, kind, country, transferText(transfer)]);
+const identityOf = ({ port, implementation, name, country, laws }: Identity): string =>
+  JSON.stringify([port, implementation, name, country, recipientLawsText(laws)]);
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -65,14 +64,14 @@ export const tallyRecipients: TallyRecipientsFunction = ({ recipients, categorie
         if (held === undefined) {
           tallied.set(key, {
             recipient,
-            categories: new Map(recipient.categories.map(({ name, basis }) => [name, basis])),
+            categories: new Map(recipient.categories.map(({ name, laws }) => [name, laws])),
             persons: 1,
             first: recipient.firstDisclosedAt,
             last: recipient.lastDisclosedAt,
           });
           continue;
         }
-        for (const { name, basis } of recipient.categories) held.categories.set(name, basis);
+        for (const { name, laws } of recipient.categories) held.categories.set(name, laws);
         held.persons += 1;
         held.first = earlier(held.first, recipient.firstDisclosedAt);
         held.last = later(held.last, recipient.lastDisclosedAt);
@@ -84,7 +83,7 @@ export const tallyRecipients: TallyRecipientsFunction = ({ recipients, categorie
           ...recipient,
           categories: [...named.keys()].sort(byText).map((name) => ({
             name: name as StoredCategoryName,
-            basis: named.get(name) as LegalBasis | null,
+            laws: named.get(name) as Told,
           })),
           firstDisclosedAt: first,
           lastDisclosedAt: last,
@@ -101,8 +100,7 @@ export const tallyRecipients: TallyRecipientsFunction = ({ recipients, categorie
           status: "declared",
           categories: [...declared.categories].sort(byText).map((name) => ({
             name: name as StoredCategoryName,
-            // `buildRecipients` refuses a declaration that names a category the app lacks.
-            basis: (categories.of(name) as PersonalCategory).basis,
+            laws: underLaws(categories.laws, (law) => law.recipientCategory(categories.of(name))),
           })),
           firstDisclosedAt: null,
           lastDisclosedAt: null,
@@ -125,7 +123,7 @@ export const tallyRecipients: TallyRecipientsFunction = ({ recipients, categorie
 
 export interface ForgottenRecipientsArgs {
   readonly recipients: Pick<RecipientsRuntime, "byPort">;
-  readonly categories: Pick<PersonalCategories, "of">;
+  readonly categories: Pick<PersonalCategories, "of" | "laws">;
   // As `RecipientStore.forgottenCounts` resolves them.
   readonly counted: readonly ForgottenRecipient[];
 }
@@ -157,9 +155,8 @@ export const forgottenRecipients: ForgottenRecipientsFunction = ({
       port,
       implementation,
       name: row.recipient,
-      kind: row.kind as RecipientKind,
       country: row.country as CountryCode,
-      transfer: row.transfer,
+      laws: row.laws,
       status: row.status,
       declared: recipients.byPort[port]?.implementations.has(implementation) === true,
     };
@@ -175,7 +172,7 @@ export const forgottenRecipients: ForgottenRecipientsFunction = ({
       persons,
       categories: [...named.keys()].sort(byText).map((name) => ({
         name: name as StoredCategoryName,
-        basis: categories.of(name)?.basis ?? null,
+        laws: underLaws(categories.laws, (law) => law.recipientCategory(categories.of(name))),
         persons: named.get(name) as number,
       })),
     }))

@@ -18,6 +18,7 @@ const same = ({ state }: { readonly state: object }) => state;
 // invoice of the payer it names, and notes are retired.
 const registry = stamped({
   personalData: {
+    laws: ["gdpr"],
     automatedDecisions: {},
     categories: {
       invoices: {

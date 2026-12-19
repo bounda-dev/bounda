@@ -50,7 +50,6 @@ describe("ledgerDisclosureOf", () => {
     port: "customer.mailer",
     implementation: "mailchimp",
     recipient: "Mailchimp",
-    kind: "processor",
     country: "US",
   };
   const transfer = {
@@ -59,60 +58,50 @@ describe("ledgerDisclosureOf", () => {
     regime: "US",
     partialAdequacy: null,
   } as const;
+  const under = (kept: unknown) => ({ gdpr: { kind: "processor", transfer: kept } });
 
-  it("reads a disclosure with its transfer as it was kept, whatever the lists say now", () => {
-    const kept = { ...identity, transfer: { ...transfer, regime: "EEA" }, category: "contact" };
+  it("reads a disclosure with its laws as they were kept, whatever the lists say now", () => {
+    const kept = { ...identity, laws: under({ ...transfer, regime: "EEA" }), category: "contact" };
     expect(ledgerDisclosureOf({ ...kept, extra: 1 })).toEqual(kept);
     // A partial decision as it was kept, though a later one would read otherwise.
     const { safeguard, ...told } = PARTIAL_ADEQUACY.US;
     const decision = { ...told, condition: "as kept" };
+    const decided = { safeguard, article: "45", regime: "US" };
     const partial = {
       ...identity,
-      transfer: { safeguard, article: "45", regime: "US", partialAdequacy: decision },
+      laws: under({ ...decided, partialAdequacy: decision }),
       category: "contact",
     };
     expect(
       ledgerDisclosureOf({
         ...partial,
-        transfer: { ...partial.transfer, partialAdequacy: { ...decision, extra: 1 } },
+        laws: under({ ...decided, partialAdequacy: { ...decision, extra: 1 } }),
       }),
     ).toEqual(partial);
-    expect(
-      ledgerDisclosureOf({ ...identity, country: "FR", transfer: null, category: "c" }),
-    ).toEqual({ ...identity, country: "FR", transfer: null, category: "c" });
+    const within = { ...identity, country: "FR", laws: under(null), category: "c" };
+    expect(ledgerDisclosureOf(within)).toEqual(within);
+    // Made before the app declared a law that says anything of it.
+    const before = { ...identity, laws: {}, category: "c" };
+    expect(ledgerDisclosureOf(before)).toEqual(before);
   });
 
-  it("reads a disclosure kept on adequacy when a declaration still wrote it, and the scope of a partial decision beside it", () => {
-    const { safeguard: scope, ...decision } = PARTIAL_ADEQUACY.US;
-    const adequacy = { safeguard: "adequacy", article: "45" };
-    const before = {
-      ...identity,
-      transfer: { ...adequacy, regime: "US", partialAdequacy: { scope, ...decision } },
-      category: "contact",
-    };
-    expect(ledgerDisclosureOf(before)).toEqual({
-      ...before,
-      transfer: { ...adequacy, regime: "US", partialAdequacy: decision },
-    });
-    const whole = {
-      ...identity,
-      country: "CH",
-      transfer: { ...adequacy, regime: "CH", partialAdequacy: null },
-      category: "contact",
-    };
-    expect(ledgerDisclosureOf(whole)).toEqual(whole);
-  });
-
-  it("reads nothing of a disclosure written before it kept its transfer, whatever its safeguard says: no transfer is derived from the country as the lists read it now", () => {
-    for (const safeguard of ["standard-contractual-clauses", "adequacy", null, undefined]) {
-      expect(ledgerDisclosureOf({ ...identity, safeguard, category: "contact" })).toBeNull();
+  it("reads nothing of a disclosure written before it kept the laws, whatever its transfer says: none is derived from the country as the lists read it now", () => {
+    for (const kept of [transfer, null, undefined]) {
+      expect(
+        ledgerDisclosureOf({
+          ...identity,
+          kind: "processor",
+          transfer: kept,
+          category: "contact",
+        }),
+      ).toBeNull();
     }
     expect(ledgerDisclosureOf({ ...identity, category: "contact" })).toBeNull();
   });
 
   it("reads nothing else", () => {
-    const whole = { ...identity, transfer, category: "contact" };
-    for (const field of ["port", "recipient", "kind", "country", "category"]) {
+    const whole = { ...identity, laws: under(transfer), category: "contact" };
+    for (const field of ["port", "implementation", "recipient", "country", "laws", "category"]) {
       expect(ledgerDisclosureOf({ ...whole, [field]: 1 })).toBeNull();
       const { [field as keyof typeof whole]: _, ...without } = whole;
       expect(ledgerDisclosureOf(without)).toBeNull();
@@ -133,7 +122,18 @@ describe("ledgerDisclosureOf", () => {
         partialAdequacy: { ...PARTIAL_ADEQUACY.US, [field]: 1 },
       })),
     ]) {
-      expect(ledgerDisclosureOf({ ...whole, transfer: kept })).toBeNull();
+      expect(ledgerDisclosureOf({ ...whole, laws: under(kept) })).toBeNull();
+    }
+    // A law it does not admit, or one that says nothing it can read, is not one that said nothing.
+    for (const laws of [
+      null,
+      [],
+      { gdpr: null },
+      { gdpr: { kind: "anyone", transfer } },
+      { gdpr: { kind: "processor" } },
+      { gdpr: { kind: "processor", transfer }, elsewhere: { kind: "processor", transfer } },
+    ]) {
+      expect(ledgerDisclosureOf({ ...whole, laws })).toBeNull();
     }
   });
 });
