@@ -39,6 +39,16 @@ export interface AcceptedFieldPlace {
    * When the database took this in, as an ISO timestamp.
    */
   readonly acceptedAt: string;
+  /**
+   * The position through which a walk brought the values written before it here; left out while
+   * none did.
+   */
+  readonly walked?: number;
+  /**
+   * Set where the place before waited for an operator and a copy restored held nothing of it: the
+   * field waits no more there, though nobody accepted its move.
+   */
+  readonly unanswered?: true;
 }
 
 /**
@@ -50,6 +60,12 @@ export interface AcceptedField extends AcceptedFieldPlace {
    * was when it was asked for. Left out of a field that was never anywhere else.
    */
   readonly before?: readonly AcceptedFieldPlace[];
+  /**
+   * The other categories its values may still be in, as no walk has reached the end since the field
+   * left them, each with the one they count as, where what was accepted since took them: a move is
+   * judged against them too. Left out once one has.
+   */
+  readonly behind?: Readonly<Record<string, string>>;
 }
 
 /**

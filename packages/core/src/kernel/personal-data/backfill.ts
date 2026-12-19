@@ -17,6 +17,7 @@ import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { createLease, LEASE_MS, type Lease } from "../shared/lease.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
+import { walkedFields } from "./accepted-declaration.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { latestOf } from "./declaration-ledger.ts";
@@ -631,6 +632,26 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     });
   };
 
+  // Tells the declaration how far the values of the fields that moved were brought, short of the
+  // first event left in an older shape.
+  const noteWalked = async (through: number, ended: boolean): Promise<void> => {
+    if (categories === undefined) return;
+    const noted = await checkpointStore.get(rows.rewrite);
+    const far = noted === 0 ? through : Math.min(through, noted - 1);
+    const walked = async ({ acceptedDeclaration }: Pick<GuardedStorage, "acceptedDeclaration">) =>
+      walkedFields({
+        declaration: await acceptedDeclaration.get(),
+        categories,
+        through: far,
+        ended,
+      });
+    if ((await walked(storage)) === null) return;
+    await storage.transact(async (transaction) => {
+      const declaration = await walked(transaction);
+      if (declaration !== null) await transaction.acceptedDeclaration.put(declaration);
+    });
+  };
+
   // Once the database accepted anything since it left values where they were, the walk goes back
   // to the first and goes through the stores again: an operator may have accepted their move.
   const comeBack = async (reached: number): Promise<number | "moved"> => {
@@ -718,6 +739,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     // Noted before the position moves past it: a crash between the two leaves a note, never a
     // value no walk comes back to.
     await noteHeld(sealed.held, through);
+    await noteWalked(through, false);
     if (!(await checkpointStore.compareAndSet(rows.position, position, through))) return "moved";
     await walkedTo(through);
     warnOf(sealed, position, through);
@@ -907,6 +929,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     caughtUp = !others && (await checkpointStore.get(rows.rewrite)) === 0;
     // Not while a value waits where it was: these marks do not say where every value is.
     if (caughtUp && (await checkpointStore.get(rows.waiting)) === 0) await recordSealed(listed);
+    if (caughtUp) await noteWalked(await checkpointStore.get(rows.position), true);
     restUntil = at + BACKFILL_FOLLOW_INTERVAL_MS;
     await releaseHold();
     await removeStale(at, listed);

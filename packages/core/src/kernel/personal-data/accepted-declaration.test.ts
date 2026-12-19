@@ -869,7 +869,10 @@ describe("a field moved to another category", () => {
 
     await restore();
     await at(marking("orders", "2y"), { storage, ledger }, days(3)).settle();
-    expect(await fieldOf({ storage })).toEqual(field);
+    const { behind, ...place } = field as AcceptedField;
+    expect(behind).toEqual({ audits: "orders" });
+    // The copy never held any of it there.
+    expect(await fieldOf({ storage })).toEqual(place);
   });
 
   it("was, for a forgetting, where it was accepted to be last when that was asked for", () => {
@@ -888,17 +891,25 @@ describe("a field moved to another category", () => {
   });
 
   it("had a value where it was written, then wherever a move that did not wait took it", () => {
+    // A walk went through position 5 in each place.
     const field = (...places: readonly (readonly [number, ...string[]])[]): AcceptedField => {
       const [last, ...before] = places
-        .map(([day, ...held]) => ({ categories: held, acceptedAt: days(day).now }))
+        .map(([day, ...held]) => ({ categories: held, acceptedAt: days(day).now, walked: 5 }))
         .reverse();
       return { ...(last as AcceptedField), before: before.reverse() };
     };
-    const where = (of: AcceptedField, from: string, written: number, asked?: number) =>
+    const where = (
+      of: AcceptedField,
+      from: string,
+      written: number,
+      asked?: number,
+      position = 5,
+    ) =>
       categoryAt({
         field: of,
         from,
         written: days(written).now,
+        position,
         asked: asked === undefined ? undefined : days(asked).now,
       });
     const moved = field([1, "a"], [2, "b"], [3, "b", "c"], [4, "c"]);
@@ -910,6 +921,13 @@ describe("a field moved to another category", () => {
     expect(where(moved, "b", 3, 3)).toBe("b");
     // Back where it was, out of a category it waits to leave.
     expect(where(field([1, "a"], [2, "b"], [3, "b", "a"]), "a", 1, 3)).toBe("b");
+    // Past where the walk went, it was where it had been, but for where the forgetting put it.
+    expect([2, 3, 4].map((asked) => where(moved, "a", 1, asked, 6))).toEqual(["b", "c", "c"]);
+    const undone = field([1, "a"], [2, "b"], [3, "b", "a"], [4, "b", "c"]);
+    expect([5, 6].map((position) => where(undone, "a", 1, 3, position))).toEqual(["b", "a"]);
+    // Found where a move went, it got there.
+    expect(where(undone, "b", 1, 3, 6)).toBe("b");
+    expect(where(field([1, "a"], [2, "b"], [3, "a", "b", "c"], [4, "d"]), "b", 1, 3, 6)).toBe("b");
     // Before anything is known of it.
     expect(where(field([2, "b", "a"], [3, "c"]), "a", 1, 2)).toBe("b");
     expect(where(field([2, "a"], [3, "c"]), "a", 1, 2)).toBe("a");
@@ -931,7 +949,9 @@ describe("a field moved to another category", () => {
       before: [
         { categories: ["orders"], acceptedAt: START },
         { categories: ["audits"], acceptedAt: days(1).now },
+        { categories: ["audits", "orders"], acceptedAt: days(2).now },
       ],
+      unanswered: true,
     });
   });
 
@@ -940,18 +960,28 @@ describe("a field moved to another category", () => {
     const declaration = {
       categories: { audits: { ...kept, survivesTenant: true, acceptedAt: START } },
     };
-    const left = (...places: readonly (readonly string[])[]): boolean => {
+    const leftAt = (
+      position: number,
+      ...places: readonly (readonly string[] | Partial<AcceptedField>)[]
+    ): boolean => {
       const [last, ...before] = places
-        .map((categories, day) => ({ categories, acceptedAt: days(day).now }))
-        .reverse();
+        .map((place, day) => ({
+          ...(Array.isArray(place) ? { categories: place } : place),
+          acceptedAt: days(day).now,
+          walked: 5,
+        }))
+        .reverse() as AcceptedField[];
       return leftWaiting({
         declaration,
         categories: marking("orders"),
         field: { ...(last as AcceptedField), before: before.reverse() },
-        from: places[0]?.at(0) as string,
+        from: (places[0] as readonly string[])[0] as string,
+        position,
         asked: START,
       });
     };
+    const left = (...places: Parameters<typeof leftAt> extends [number, ...infer P] ? P : never) =>
+      leftAt(5, ...places);
     expect(left(["audits"], ["orders"])).toBe(true);
     expect(left(["audits"], ["audits", "orders"])).toBe(true);
     expect(left(["audits"], ["audits", "orders"], ["orders"])).toBe(false);
@@ -960,6 +990,12 @@ describe("a field moved to another category", () => {
     expect(left(["orders"], ["audits"])).toBe(false);
     expect(left(["orders"], ["audits"], ["orders"])).toBe(true);
     expect(left(["orders"], ["audits"], ["audits", "orders"])).toBe(true);
+    // The walk never brought it there to be left.
+    expect(leftAt(6, ["orders"], ["audits"], ["audits", "orders"])).toBe(false);
+    expect(leftAt(6, ["audits"], ["letters"], ["orders"])).toBe(true);
+    // Left there by a copy that held none, not by an operator.
+    const unanswered = { categories: ["orders"], unanswered: true } as const;
+    expect(left(["audits"], ["audits", "orders"], unanswered)).toBe(true);
     expect(left(["audits"])).toBe(false);
     expect(
       leftWaiting({

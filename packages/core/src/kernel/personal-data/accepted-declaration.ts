@@ -27,6 +27,15 @@ import {
   type ReadDeclarationLedgerArgs,
   readDeclarationLedger,
 } from "./declaration-ledger.ts";
+import {
+  inPlace,
+  markedIn,
+  movedTo,
+  type Whereabouts,
+  whereaboutsIn,
+  whereaboutsOf,
+  withEarlier,
+} from "./field-moves.ts";
 import type { EndsKeptFunction } from "./intention.ts";
 import type { NewKeys } from "./new-keys.ts";
 
@@ -108,45 +117,53 @@ export const fieldPlace: FieldPlaceFunction = (field, asked) => {
   return before.findLast(({ acceptedAt }) => acceptedAt <= asked) ?? before[0] ?? field;
 };
 
-export interface MarkedInFunction {
-  (place: AcceptedFieldPlace): string | undefined;
-}
-
-// The category the code marked the field in while it was there, `undefined` for one of a ledger
-// this code cannot name.
-export const markedIn: MarkedInFunction = ({ categories }) => categories.at(-1);
-
 export interface CategoryAtArgs {
   readonly field: AcceptedField;
-  // The category a value of it is sealed in, and when the value was written.
+  // The category a value of it is sealed in, and when and at which position it was written.
   readonly from: string;
   readonly written: string;
+  readonly position: number;
   // As of then, now when left out.
   readonly asked?: string | undefined;
 }
+
+// Whether the walk of a place brought there a value written at `position` before it.
+const walkedPast = ({ walked = 0 }: AcceptedFieldPlace, position: number): boolean =>
+  position <= walked;
 
 export interface CategoryAtFunction {
   (args: CategoryAtArgs): string | undefined;
 }
 
 // Where a value of the field was at `asked`: where the field was marked when it was written, and
-// from there on wherever each move since took it, one that waited having left it where it was.
-// What is still in a category a move that waited then left values in was never moved out of it.
-export const categoryAt: CategoryAtFunction = ({ field, from, written, asked }) => {
+// from there on wherever each move since took it, one that waited, or whose walk never reached it,
+// having left it where it was. The forgetting itself put it where the field was then. What is still
+// in a category a move that waited then left values in was never moved out of it.
+export const categoryAt: CategoryAtFunction = ({ field, from, written, position, asked }) => {
   const place = fieldPlace(field, asked);
   if (place.categories.slice(0, -1).includes(from)) return from;
   const places = [...(field.before ?? []), field];
   const known = places.slice(0, places.indexOf(place) + 1);
-  const first = known.findLastIndex(({ acceptedAt }) => acceptedAt <= written);
+  const first = Math.max(
+    known.findLastIndex(({ acceptedAt }) => acceptedAt <= written),
+    0,
+  );
+  const origin = known[first] as AcceptedFieldPlace;
   // Written before anything is known of the field, it was in what a move that waited left, if any.
-  const start =
-    first === -1 ? known[0]?.categories[0] : markedIn(known[first] as AcceptedFieldPlace);
-  return known
-    .slice(Math.max(first, 0) + 1)
+  const start = origin.acceptedAt <= written ? markedIn(origin) : origin.categories[0];
+  const since = known.slice(first + 1);
+  // Found where one of those moves went, it got there, as by a forgetting of its person.
+  const reached = from === start ? -1 : since.findIndex((each) => markedIn(each) === from);
+  return since
+    .slice(reached + 1)
     .reduce(
       (category, next) =>
-        category !== undefined && next.categories.includes(category) ? category : markedIn(next),
-      start,
+        category === undefined ||
+        next.categories.includes(category) ||
+        (next !== place && !walkedPast(next, position))
+          ? category
+          : markedIn(next),
+      reached === -1 ? start : from,
     );
 };
 
@@ -154,8 +171,9 @@ export interface LeftWaitingArgs {
   readonly declaration: AcceptedDeclaration;
   readonly categories: PersonalCategories;
   readonly field: AcceptedField;
-  // The category a value of it was in at `asked`.
+  // The category a value of it, written at `position`, was in at `asked`.
   readonly from: string;
+  readonly position: number;
   readonly asked: string;
 }
 
@@ -171,6 +189,7 @@ export const leftWaiting: LeftWaitingFunction = ({
   categories,
   field,
   from,
+  position,
   asked,
 }) => {
   let category = from;
@@ -179,14 +198,17 @@ export const leftWaiting: LeftWaitingFunction = ({
     if (next.acceptedAt <= place.acceptedAt) continue;
     const into = markedIn(next);
     // An acceptance leaves the field marked where it was; another deploy moves it elsewhere.
-    const accepted = place.categories.slice(0, -1).includes(category) && into === markedIn(place);
+    const accepted =
+      next.unanswered !== true &&
+      place.categories.slice(0, -1).includes(category) &&
+      into === markedIn(place);
     place = next;
     if (into === undefined || next.categories.includes(category)) continue;
     const declared = categories.of(into);
     const asks =
       declared !== undefined && changeOf(declared, acceptedOf(declaration, category)) !== null;
     if (asks && !accepted) return true;
-    category = into;
+    if (accepted || walkedPast(next, position)) category = into;
   }
   return field.categories.slice(0, -1).includes(category);
 };
@@ -353,27 +375,6 @@ export const fieldAcceptedAt: FieldAcceptedAtFunction = (declaration, id, catego
   return field?.categories.includes(category) ? field.acceptedAt : null;
 };
 
-// The field moved to `categories`, after every place it was in.
-const movedTo = (
-  { before = [], categories, acceptedAt }: AcceptedField,
-  to: readonly string[],
-  at: string,
-): AcceptedField => ({
-  categories: to,
-  acceptedAt: at,
-  before: [...before, { categories, acceptedAt }],
-});
-
-// The field as the ledger has it, after the places the copy knows from before any the ledger does,
-// as one recorded before fields kept where they were.
-const withEarlier = (field: AcceptedField, inCopy: AcceptedField | undefined): AcceptedField => {
-  const [first = field] = field.before ?? [];
-  const earlier = (inCopy === undefined ? [] : [...(inCopy.before ?? []), inCopy])
-    .filter(({ acceptedAt }) => acceptedAt < first.acceptedAt)
-    .map(({ categories, acceptedAt }) => ({ categories, acceptedAt }));
-  return earlier.length === 0 ? field : { ...field, before: [...earlier, ...(field.before ?? [])] };
-};
-
 // Whether the field's values are accepted in the category alone.
 const solelyIn = (field: AcceptedField | undefined, category: string): boolean =>
   field !== undefined && field.categories.length === 1 && field.categories[0] === category;
@@ -439,6 +440,44 @@ export const waitingMovesOf: WaitingMovesOfFunction = (declaration, categories) 
   return waiting;
 };
 
+export interface WalkedFieldsArgs {
+  readonly declaration: AcceptedDeclaration | null;
+  readonly categories: PersonalCategories;
+  // The position the walk went through, and whether it reached the end, the stores included.
+  readonly through: number;
+  readonly ended: boolean;
+}
+
+export interface WalkedFieldsFunction {
+  (args: WalkedFieldsArgs): AcceptedDeclaration | null;
+}
+
+// The declaration once the walk brought the values of the fields that moved as far as `through`,
+// `null` when that changes nothing of it: at the end, none is left where its field was, but for
+// what waits there for some other field's move.
+export const walkedFields: WalkedFieldsFunction = ({ declaration, categories, through, ended }) => {
+  const walked: Record<string, AcceptedField> = {};
+  const waiting = waitingMovesOf(declaration, categories);
+  for (const [id, { category }] of categories.fields) {
+    const field = acceptedFieldOf(declaration, id);
+    if (field?.behind === undefined || markedIn(field) !== category) continue;
+    const { behind, ...place } = field;
+    const left = Object.entries(behind).filter(
+      ([name]) => !ended || waiting.has(JSON.stringify([name, category])),
+    );
+    const far = Math.max(field.walked ?? 0, through);
+    if (left.length === Object.keys(behind).length && far === (field.walked ?? 0)) continue;
+    walked[id] = {
+      ...place,
+      ...(far === 0 ? {} : { walked: far }),
+      ...(left.length === 0 ? {} : { behind: Object.fromEntries(left) }),
+    };
+  }
+  return declaration === null || Object.keys(walked).length === 0
+    ? null
+    : { ...declaration, fields: { ...declaration.fields, ...walked } };
+};
+
 // Where the database accepted the values of a field it knows nothing of: in those of the fields of
 // the same event, command or process the code no longer marks, which an upcast may have renamed it
 // from.
@@ -453,11 +492,12 @@ const inheritedOf = (
     .map(([, field]) => field);
   const [first] = left;
   if (first === undefined) return undefined;
-  const { acceptedAt, before } = first;
+  const { behind: _, ...field } = first;
+  const behind = Object.assign({}, ...left.map((each) => each.behind));
   return {
+    ...field,
     categories: [...new Set(left.flatMap(({ categories: held }) => held))],
-    acceptedAt,
-    ...(before === undefined ? {} : { before }),
+    ...(Object.keys(behind).length === 0 ? {} : { behind }),
   };
 };
 
@@ -708,32 +748,27 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           const listed = taking ? sinceFields.get(id) : undefined;
           const inLedger = listed === undefined ? undefined : withEarlier(listed, inCopy);
           const placed = inLedger ?? inCopy ?? inheritedOf(accepted, categories, id);
-          // What the copy holds in the category the code marks the field in alone is in that
-          // category alone, whatever was accepted since.
-          const known = solelyIn(inCopy, own) ? inCopy : placed;
-          const category = categories.of(own);
-          const others = (known?.categories ?? []).filter(
-            (name) =>
-              name !== own &&
-              holds(name) &&
-              category !== undefined &&
-              changeOf(category, ruleIn(name)) !== null,
-          );
-          const next = [...others, own];
           if (placed === undefined) {
-            replacedFields.set(id, { categories: next, acceptedAt });
-          } else if (!sameCategories(placed.categories, next)) {
-            // A move that waited and has nothing to wait for in the copy was accepted by nobody:
-            // it is not told as one that was.
-            const undone = inLedger !== undefined && placed.categories.at(-1) === own;
-            replacedFields.set(
-              id,
-              undone && placed.before !== undefined
-                ? { categories: next, acceptedAt, before: placed.before }
-                : movedTo(placed, next, acceptedAt),
-            );
+            replacedFields.set(id, { categories: [own], acceptedAt });
+            continue;
+          }
+          const values: Whereabouts =
+            inLedger === undefined ? whereaboutsOf(placed) : whereaboutsIn(inCopy, inLedger);
+          const category = categories.of(own);
+          const asks = (name: string): boolean =>
+            category !== undefined && changeOf(category, ruleIn(name)) !== null;
+          // Judged by where they may be, and by what was accepted of them there since.
+          const others = [...values]
+            .filter(([name, as]) => name !== own && holds(name) && asks(name) && asks(as))
+            .map(([name]) => name);
+          const next = [...others, own];
+          if (!sameCategories(placed.categories, next)) {
+            // A move that waited and has nothing to wait for in the copy was accepted by nobody.
+            const unanswered = inLedger !== undefined && markedIn(placed) === own;
+            const field = movedTo(placed, next, acceptedAt, values);
+            replacedFields.set(id, unanswered ? { ...field, unanswered } : field);
           } else if (placed !== inCopy) {
-            replacedFields.set(id, placed);
+            replacedFields.set(id, inPlace(placed, values));
           }
         }
         return {

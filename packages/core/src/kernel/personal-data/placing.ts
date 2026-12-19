@@ -24,6 +24,7 @@ import { walkAgain, walkBegun, walkedThrough } from "./backfill.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { categoryOf, isSealed, type PersonalKey, type SealedValue, seal } from "./crypto.ts";
 import { eventOwner } from "./field-categories.ts";
+import { markedIn, whereaboutsOf } from "./field-moves.ts";
 import { sealedBeforeIn } from "./held-moves.ts";
 import { fieldCategory } from "./marks.ts";
 import { lifecycleStateOf } from "./process-state.ts";
@@ -144,7 +145,13 @@ const placedIn = (
         waitingMovesOf(declaration, categories).has(JSON.stringify([from, marked])));
     const then = stays
       ? from
-      : categoryAt({ field: accepted, from, written: event.timestamp, asked: at });
+      : categoryAt({
+          field: accepted,
+          from,
+          written: event.timestamp,
+          position: event.position,
+          asked: at,
+        });
     // A category the code no longer declares is no place to seal in.
     const into = then === from || (then !== undefined && categories.of(then)) ? then : marked;
     return [{ field, value, into, own: into === marked }];
@@ -275,6 +282,8 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     let moved = false;
     // The categories nobody accepted some field's values leaving, by the field.
     const left = new Map<string, Set<string>>();
+    // Those it puts them back in though nothing waits there, until the walk.
+    const behind = new Map<string, Set<string>>();
     for (const event of events) {
       const placed = placedIn(declared, declaration, person, event, again?.asked);
       if (placed === null) continue;
@@ -292,10 +301,13 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
               categories: declared.categories,
               field: accepted,
               from: into,
+              position: event.position,
               asked,
             })
           ) {
             left.set(id, (left.get(id) ?? new Set(accepted.categories)).add(into));
+          } else if (!whereaboutsOf(accepted).has(into)) {
+            behind.set(id, (behind.get(id) ?? new Set()).add(into));
           }
         }
         const given = then?.since.get(into);
@@ -348,15 +360,28 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         types: [...discarded],
       });
     }
-    if (left.size > 0 && declaration !== null) {
-      const waiting = [...left].map(([id, into]) => {
+    if (left.size + behind.size > 0 && declaration !== null) {
+      const placed = [...new Set([...left.keys(), ...behind.keys()])].map((id) => {
         const field = acceptedFieldOf(declaration, id) as AcceptedField;
-        const held = [...into].filter((category) => !field.categories.includes(category));
-        return [id, { ...field, categories: [...held, ...field.categories] }] as const;
+        const own = markedIn(field) as string;
+        const held = [...(left.get(id) ?? [])].filter(
+          (category) => !field.categories.includes(category),
+        );
+        const put = [...(behind.get(id) ?? [])].map((category) => [category, own]);
+        return [
+          id,
+          {
+            ...field,
+            categories: [...held, ...field.categories],
+            ...(put.length === 0
+              ? {}
+              : { behind: { ...Object.fromEntries(put), ...field.behind } }),
+          },
+        ] as const;
       });
       await transaction.acceptedDeclaration.put({
         ...declaration,
-        fields: { ...declaration.fields, ...Object.fromEntries(waiting) },
+        fields: { ...declaration.fields, ...Object.fromEntries(placed) },
       });
     }
     if (moved) await walkBegun(transaction.checkpointStore, marks, clock.now().getTime());

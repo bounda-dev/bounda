@@ -9,6 +9,7 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { RebuildReadModelOptions } from "../app.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import { othersRunningIn } from "../personal-data/backfill.ts";
+import type { PersonalCategories } from "../personal-data/categories.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
 import { type Redactions, settleRedaction } from "../personal-data/redact.ts";
 import {
@@ -45,6 +46,7 @@ export interface CreateRedactionsArgs {
   readonly intentions: ForgetIntentions;
   readonly wrapping: PersonalKeyWrapping;
   readonly forgetLedger: LedgerInForce | null;
+  readonly categories: PersonalCategories;
   // The fingerprint of what the backfill walks, `null` when the code marks nothing.
   readonly walked: string | null;
   readonly heldAtStart: ScrubWaitsArgs["heldAtStart"];
@@ -79,6 +81,7 @@ export const createRedactions: CreateRedactionsFunction = ({
   intentions,
   wrapping,
   forgetLedger,
+  categories,
   walked,
   heldAtStart,
   rebuild,
@@ -104,6 +107,7 @@ export const createRedactions: CreateRedactionsFunction = ({
     addressOf: currentAddress(recipients),
     ledgered: forgetLedger !== null,
     rewrites: async (checkpoints) => !othersRunningOf(await checkpoints.list()),
+    categories,
     onRedacted,
   };
   // Whether code of other marks runs now, as in a rolling deploy, as the backfill's walk tells it.

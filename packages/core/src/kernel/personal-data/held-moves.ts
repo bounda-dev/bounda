@@ -114,30 +114,39 @@ export const createHoldingOpen: CreateHoldingOpenFunction = ({ transaction, cate
   };
 };
 
-export interface HoldsRewriteFunction {
+// The move of a value the database has yet to accept.
+export interface WaitingMove {
+  readonly from: string;
+  readonly into: string;
+}
+
+export interface RewriteWaitsForFunction {
   (
     transaction: Pick<StorageTransaction, "acceptedDeclaration">,
     categories: PersonalCategories | null,
     stored: unknown,
     into: readonly string[],
-  ): Promise<boolean>;
+  ): Promise<WaitingMove | null>;
 }
 
-// Whether a payload stored in an older shape holds a value that rewriting it in its current one,
-// sealing in `into`, would move where the database has yet to accept: its fields may have been
-// renamed since, so any value of it counts.
-export const holdsRewrite: HoldsRewriteFunction = async (transaction, categories, stored, into) => {
-  if (!isRecord(stored)) return false;
+// The first move that waits of those that rewriting a payload stored in an older shape in its
+// current one, sealing in `into`, would make, `null` for none: its fields may have been renamed
+// since, so any value of it counts.
+export const rewriteWaitsFor: RewriteWaitsForFunction = async (
+  transaction,
+  categories,
+  stored,
+  into,
+) => {
+  if (!isRecord(stored)) return null;
   const pairs = await waitingOf(transaction, categories);
-  return Object.values(stored).some(
-    (value) =>
-      isSealed(value) &&
-      into.some(
-        (category) =>
-          category !== categoryOf(value) &&
-          pairs.has(JSON.stringify([categoryOf(value), category])),
-      ),
-  );
+  for (const value of Object.values(stored)) {
+    if (!isSealed(value)) continue;
+    const from = categoryOf(value);
+    const waiting = into.find((category) => pairs.has(JSON.stringify([from, category])));
+    if (waiting !== undefined) return { from, into: waiting };
+  }
+  return null;
 };
 
 export interface HeldAtFunction {

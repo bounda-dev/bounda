@@ -1,0 +1,521 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Adapter } from "../../adapter/adapter.ts";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
+import { createSequentialIdGenerator } from "../../contracts/ids.ts";
+import { memory } from "../../memory/index.ts";
+import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
+import type { Registry } from "../../modules/registry.ts";
+import { createTestKeys } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
+import { createApp } from "../app.ts";
+import { isSealed } from "./crypto.ts";
+
+// What a deploy asks, forgets and redacts of values that are not where the code marks their field:
+// the walk did not bring them there yet, or their move waits.
+
+const DAY = 86_400_000;
+
+const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
+
+const CATEGORIES = {
+  invoices: { basis: "legal-obligation", retention: "6y", ...said },
+  books: { basis: "legal-obligation", retention: "6y", ...said },
+  receipts: { basis: "legal-obligation", retention: "1y", ...said },
+  contact: { basis: "consent", retention: "30d", ...said },
+  offers: { basis: "consent", retention: "7d", ...said },
+} as const;
+
+type Category = keyof typeof CATEGORIES;
+type Held = Readonly<Record<string, unknown>>;
+
+// What a deploy declares of the event `Ordered`: its fields, each in a category, and how an upcast
+// makes them of those it had before.
+interface Shape {
+  readonly fields: Readonly<Record<string, Category>>;
+  readonly upcast?: (payload: Held) => Held;
+}
+
+const registryOf = ({ fields, upcast }: Shape): Registry =>
+  stamped({
+    personalData: { laws: ["gdpr"], automatedDecisions: {}, categories: CATEGORIES },
+    aggregates: {
+      customer: {
+        state: { initialState: {} },
+        events: {
+          ordered: {
+            payload: ({ z, personal }: EventPayloadArgs) =>
+              z.object(
+                Object.fromEntries(
+                  Object.entries(fields).map(([field, category]) => [
+                    field,
+                    personal(z.string(), { category: category as never }),
+                  ]),
+                ),
+              ),
+            evolve: () => ({}),
+          },
+        },
+        ...(upcast === undefined ? {} : { upcasts: { ordered: { upcasts: [upcast] } } }),
+        commands: {
+          order: {
+            module: {
+              payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+                z.object({ customerId: notPersonal(z.string()) }),
+              handler: ({ events }: { events: Record<string, (payload: unknown) => unknown> }) => [
+                events.ordered?.(
+                  Object.fromEntries(Object.keys(fields).map((field) => [field, `the ${field}`])),
+                ),
+              ],
+            },
+          },
+        },
+        policies: {},
+        processes: {},
+      },
+    },
+    readModels: {},
+  } as unknown as Registry);
+
+const address = (category: Category): Shape => ({ fields: { address: category } });
+
+// One that runs while the app works, as outside a test.
+const runningClock = (): FixedClock => {
+  const clock = createFixedClock(new Date("2026-03-01T00:00:00.000Z"));
+  const still = clock.now;
+  clock.now = () => {
+    clock.advance(1);
+    return still();
+  };
+  return clock;
+};
+
+const cleanups: (() => void | Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+let starts = 0;
+
+// One deployment: a clock, a forget ledger and keys, whichever database its deploys run on.
+const deployment = () => {
+  const clock = runningClock();
+  const keys = createTestKeys();
+  const store = memory();
+  return async (adapter: Adapter, shape: Shape) => {
+    starts += 1;
+    const app = await createApp({
+      registry: registryOf(shape),
+      config: {
+        storage: adapter,
+        runtime: {
+          dispatcher: { batchSize: 1 },
+          personalData: { ...keys, forgetLedger: { store } },
+        },
+      },
+      ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+      clock,
+    });
+    cleanups.push(() => app.stop());
+    const ordered = async (customer = "c-1"): Promise<StoredEvent> => {
+      const events = await (await adapter.createStorage()).eventStore.readAll({
+        afterPosition: 0,
+        limit: 1000,
+      });
+      const found = events.find(
+        ({ type, aggregateId }) => type === "Ordered" && aggregateId === customer,
+      );
+      if (found === undefined) throw new Error(`${customer} ordered nothing`);
+      return found;
+    };
+    return {
+      app,
+      ordered,
+      order: async (customerId = "c-1"): Promise<void> => {
+        await (
+          app.commands as unknown as Record<string, (payload: object) => Promise<unknown>>
+        ).order?.({ customerId });
+      },
+      pass: async (days = 1): Promise<void> => {
+        clock.set(new Date(clock.now().getTime() + days * DAY));
+        await app.runUntilIdle();
+      },
+      forget: (customer: string, category: Category) =>
+        app.forget(customer, { categories: [category as never] }),
+      redact: async (...fields: readonly string[]) => {
+        const { id, aggregateType, aggregateId, type } = await ordered();
+        return app.redact("c-1", {
+          events: [{ id, aggregateType, aggregateId, type, fields }] as never,
+        });
+      },
+      asked: async (): Promise<readonly string[]> =>
+        (await app.personalDataChanges()).map(
+          ({ moved, category }) => `${moved?.from}->${category}`,
+        ),
+      // The category each field of the customer's first order is in, `null` once no key opens it.
+      held: async (customer = "c-1"): Promise<Readonly<Record<string, string | null>>> => {
+        const { payload } = await ordered(customer);
+        const held = await (await adapter.createStorage()).personalKeys.list(customer);
+        return Object.fromEntries(
+          Object.entries(payload as Held).map(([field, value]) => {
+            if (!isSealed(value)) throw new Error(`${field} is in the clear`);
+            const { key, category } = value.$personal;
+            return [
+              field,
+              held.some((each) => each.key.fingerprint === key) ? (category ?? "default") : null,
+            ];
+          }),
+        );
+      },
+    };
+  };
+};
+
+// A database whose walk stops for good past a position.
+const stoppingPast = (adapter: Adapter, position: number): Adapter => ({
+  ...adapter,
+  createStorage: async (...args) => {
+    const opened = await adapter.createStorage(...args);
+    return {
+      ...opened,
+      transact: (work) =>
+        opened.transact((transaction) =>
+          work({
+            ...transaction,
+            eventStore: {
+              ...transaction.eventStore,
+              reseal: (events) =>
+                events.some((event) => event.position > position)
+                  ? Promise.reject(new Error("the process stopped"))
+                  : transaction.eventStore.reseal(events),
+            },
+          }),
+        ),
+    };
+  },
+});
+
+const adapters: readonly [string, () => Adapter][] = [
+  ["memory", () => memory()],
+  ["SQLite (node:sqlite)", () => createNodeSqliteAdapter().adapter],
+];
+
+describe.each(adapters)("a field moved before its values followed, on %s", (_name, adapterOf) => {
+  it.each([
+    ["contact", 31],
+    ["receipts", 400],
+  ] as const)(
+    "asks to move them to %s from where they still are, and keeps them until then",
+    async (into, days) => {
+      const adapter = adapterOf();
+      const deploy = deployment();
+      const first = await deploy(adapter, address("invoices"));
+      await first.order();
+      await first.app.stop();
+      await (await deploy(adapter, address("books"))).app.stop();
+      const last = await deploy(adapter, address(into));
+      expect(await last.asked()).toEqual([`invoices->${into}`]);
+      await last.pass(days);
+      expect(await last.held()).toEqual({ address: "invoices" });
+
+      await last.app.acceptPersonalDataChanges();
+      await last.pass();
+      expect(await last.held()).toEqual({ address: null });
+      expect(await last.asked()).toEqual([]);
+    },
+  );
+
+  it("keeps what a forgetting kept before it, until the move is accepted", async () => {
+    const adapter = adapterOf();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("invoices"));
+    await first.order();
+    await first.app.forget("c-1");
+    await first.app.stop();
+    await (await deploy(adapter, address("books"))).app.stop();
+    const last = await deploy(adapter, address("contact"));
+    await last.pass();
+    expect(await last.held()).toEqual({ address: "invoices" });
+    expect(await last.app.previewPersonalDataChanges()).toMatchObject({
+      changes: [{ moved: { from: "invoices" }, category: "contact", persons: 1 }],
+    });
+  });
+
+  it("asks from both categories once the walk stopped halfway", async () => {
+    const adapter = adapterOf();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("invoices"));
+    await first.order("c-1");
+    const { position } = await first.ordered("c-1");
+    await first.order("c-2");
+    await first.app.stop();
+    const second = await deploy(stoppingPast(adapter, position), address("books"));
+    await second.app.runUntilIdle();
+    await second.app.stop();
+    const last = await deploy(adapter, address("contact"));
+    expect(await last.asked()).toEqual(["books->contact", "invoices->contact"]);
+    await last.pass(31);
+    expect([await last.held("c-1"), await last.held("c-2")]).toEqual([
+      { address: "books" },
+      { address: "invoices" },
+    ]);
+  });
+
+  it("asks only from where they went once the walk reached the end", async () => {
+    const adapter = adapterOf();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("invoices"));
+    await first.order("c-1");
+    // Another field's, or another person's, may stay in the category it left.
+    await first.app.stop();
+    const second = await deploy(adapter, address("books"));
+    await second.pass();
+    await second.app.stop();
+    const back = await deploy(adapter, address("invoices"));
+    await back.order("c-2");
+    await back.pass();
+    await back.app.stop();
+    const again = await deploy(adapter, address("books"));
+    await again.pass();
+    await again.app.stop();
+    const last = await deploy(adapter, address("contact"));
+    expect(await last.asked()).toEqual(["books->contact"]);
+  });
+
+  it("asks nothing to come back to where they never left", async () => {
+    const adapter = adapterOf();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("contact"));
+    await first.order();
+    await first.app.stop();
+    await (await deploy(adapter, address("books"))).app.stop();
+    const last = await deploy(adapter, address("contact"));
+    expect(await last.asked()).toEqual([]);
+    await last.pass(31);
+    expect(await last.held()).toEqual({ address: null });
+  });
+
+  it("asks again past a move accepted, and not yet walked, for one to what keeps still less", async () => {
+    const adapter = adapterOf();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("invoices"));
+    await first.order();
+    await first.app.stop();
+    const second = await deploy(adapter, address("contact"));
+    await second.app.acceptPersonalDataChanges();
+    await second.app.stop();
+    // As long as what was accepted: nothing to ask.
+    const same = await deploy(adapter, address("contact"));
+    expect(await same.asked()).toEqual([]);
+    await same.app.stop();
+    const last = await deploy(adapter, address("offers"));
+    expect(await last.asked()).toEqual(["invoices->offers"]);
+    await last.pass(8);
+    expect(await last.held()).toEqual({ address: "invoices" });
+  });
+});
+
+describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", () => {
+  // Databases in files, which a copy is taken of as a backup takes it.
+  const files = () => {
+    const directory = mkdtempSync(join(tmpdir(), "bounda-unwalked-moves-"));
+    cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+    const open = (name: string) => {
+      const { adapter, db } = createNodeSqliteAdapter(join(directory, name));
+      return { adapter, db };
+    };
+    const live = open("live.db");
+    return {
+      adapter: live.adapter,
+      copy: (): Adapter => {
+        live.db.exec(`VACUUM INTO '${join(directory, "copy.db")}'`);
+        return open("copy.db").adapter;
+      },
+    };
+  };
+
+  it("asks again what nobody accepted, two moves later", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("invoices"));
+    await first.order();
+    const before = copy();
+    await first.app.stop();
+    const second = await deploy(adapter, address("books"));
+    await second.pass();
+    await second.app.stop();
+    const third = await deploy(adapter, address("contact"));
+    await third.pass();
+    expect(await third.asked()).toEqual(["books->contact"]);
+    await third.app.stop();
+    const restored = await deploy(before, address("contact"));
+    expect(await restored.asked()).toEqual(["invoices->contact"]);
+    await restored.pass(31);
+    expect(await restored.held()).toEqual({ address: "invoices" });
+  });
+
+  it("asks nothing again of a move accepted, two moves later", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const first = await deploy(adapter, address("invoices"));
+    await first.order();
+    const before = copy();
+    await first.app.stop();
+    const second = await deploy(adapter, address("books"));
+    await second.pass();
+    await second.app.stop();
+    const third = await deploy(adapter, address("contact"));
+    await third.app.acceptPersonalDataChanges();
+    await third.pass();
+    await third.app.stop();
+    const restored = await deploy(before, address("contact"));
+    expect(await restored.asked()).toEqual([]);
+    await restored.pass(31);
+    expect(await restored.held()).toEqual({ address: null });
+  });
+
+  it("applies a redaction the forget ledger holds once the move of what it would take along is accepted", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const first = await deploy(adapter, SHARED[0]);
+    await first.order();
+    const before = copy();
+    await first.app.stop();
+    const second = await deploy(adapter, labelled("invoices"));
+    await second.pass();
+    await second.redact("label");
+    await second.app.stop();
+    const restored = await deploy(before, SHARED[1]);
+    await restored.pass();
+    expect(await restored.asked()).toEqual(["invoices->contact"]);
+    expect(await restored.held()).toEqual({ full: "invoices" });
+    expect((await restored.app.status()).forgetLedger).toMatchObject({ waiting: 1, blocked: 0 });
+
+    await restored.app.acceptPersonalDataChanges();
+    await restored.pass();
+    expect(await restored.held()).toEqual({ label: null, address: "contact" });
+  });
+
+  // `contact`, copied; then `invoices`, whose walk goes through none of the events, or the first of
+  // them, and `contact` again, where both persons are forgotten.
+  it.each([
+    ["none", 0, [null, null]],
+    ["the first", 1, ["invoices", null]],
+  ] as const)(
+    "forgets what was forgotten where it never left, the move undone with %s walked",
+    async (_walked, events, expected) => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      const first = await deploy(adapter, address("contact"));
+      await first.order("c-1");
+      const { position } = await first.ordered("c-1");
+      await first.order("c-2");
+      const before = copy();
+      await first.app.stop();
+      const moved = await deploy(stoppingPast(adapter, position), address("invoices"));
+      await moved.order("c-3");
+      if (events > 0) await moved.app.runUntilIdle();
+      await moved.app.stop();
+      const back = await deploy(adapter, address("contact"));
+      await back.app.runUntilIdle();
+      for (const customer of ["c-1", "c-2"]) await back.forget(customer, "contact");
+      await back.app.runUntilIdle();
+      const heldIn = async ({ held }: typeof back) => [
+        (await held("c-1")).address,
+        (await held("c-2")).address,
+      ];
+      expect(await heldIn(back)).toEqual(expected);
+      await back.app.stop();
+      const restored = await deploy(before, address("contact"));
+      await restored.pass();
+      expect(await heldIn(restored)).toEqual(expected);
+    },
+  );
+});
+
+// An address made of two stored fields, beside one that stays where it is.
+const JOINED: readonly [Shape, Shape] = [
+  { fields: { taxId: "invoices", street: "books", city: "invoices" } },
+  {
+    fields: { taxId: "invoices", address: "contact" },
+    upcast: ({ taxId, street, city }) => ({
+      taxId,
+      address: street === null || city === null ? null : `${street}, ${city}`,
+    }),
+  },
+];
+
+// A label and an address of one stored field, the label staying where it is.
+const labelled = (category: Category): Shape => ({
+  fields: { label: "invoices", address: category },
+  upcast: ({ full }) => ({ label: full, address: full }),
+});
+const SHARED: readonly [Shape, Shape] = [{ fields: { full: "invoices" } }, labelled("contact")];
+
+describe.each(adapters)(
+  "a redaction of an event in an older shape while the move of one of its values waits, on %s",
+  (_name, adapterOf) => {
+    const deployed = async ([before, after]: readonly [Shape, Shape], forgotten: boolean) => {
+      const adapter = adapterOf();
+      const deploy = deployment();
+      const first = await deploy(adapter, before);
+      await first.order();
+      if (forgotten) await first.app.forget("c-1");
+      await first.app.stop();
+      const second = await deploy(adapter, after);
+      await second.pass();
+      return { ...second, adapter, deploy };
+    };
+    const versionOf = ({ metadata }: StoredEvent) => metadata.schemaVersion;
+
+    it.each([true, false])(
+      "seals what it names alone, and leaves the rest until the move is accepted: forgotten before, %s",
+      async (forgotten) => {
+        const { app, redact, held, ordered, pass } = await deployed(JOINED, forgotten);
+        await redact("taxId");
+        await pass(31);
+        expect(await held()).toEqual({ taxId: null, street: "books", city: "invoices" });
+        expect(versionOf(await ordered())).toBe(1);
+
+        await app.acceptPersonalDataChanges();
+        await pass();
+        expect(await held()).toEqual({ taxId: null, address: null });
+        expect(versionOf(await ordered())).toBe(2);
+      },
+    );
+
+    it("seals the value whose move waits", async () => {
+      const { redact, held, pass } = await deployed(JOINED, false);
+      await redact("address");
+      await pass();
+      expect(await held()).toEqual({ taxId: "invoices", street: null, city: null });
+    });
+
+    it("refuses one that would take with it a value whose move waits, until it is accepted or redacted too", async () => {
+      const { app, redact, held, pass } = await deployed(SHARED, false);
+      await expect(redact("label")).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+        message: expect.stringContaining(
+          'redacting "label" would also change "address", and the event stays in the shape it is stored in while what it holds in "invoices" waits for its move to "contact" to be accepted: accept it, or redact "address" too',
+        ),
+      });
+      expect(await held()).toEqual({ full: "invoices" });
+
+      await app.acceptPersonalDataChanges();
+      await pass(0);
+      await redact("label");
+      expect(await held()).toEqual({ label: null, address: "contact" });
+    });
+
+    it("redacts both at once", async () => {
+      const { redact, held } = await deployed(SHARED, false);
+      await redact("label", "address");
+      expect(await held()).toEqual({ full: null });
+    });
+  },
+);

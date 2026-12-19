@@ -289,6 +289,7 @@ describe("checkRedactionTargets of renamed types", () => {
       checkReachable({
         eventStore: storage.eventStore,
         checkpoints: storage.checkpointStore,
+        acceptedDeclaration: storage.acceptedDeclaration,
         keys: { opened: async () => null },
         rewrites: async () => false,
         aggregates,
@@ -301,6 +302,7 @@ describe("checkRedactionTargets of renamed types", () => {
       checkReachable({
         eventStore: storage.eventStore,
         checkpoints: storage.checkpointStore,
+        acceptedDeclaration: storage.acceptedDeclaration,
         keys: { opened: async () => null },
         rewrites: async () => false,
         aggregates,
@@ -339,6 +341,7 @@ describe("a redaction of an event newer code wrote", () => {
     const refused = await checkReachable({
       eventStore: storage.eventStore,
       checkpoints: storage.checkpointStore,
+      acceptedDeclaration: storage.acceptedDeclaration,
       keys: { opened: async () => null },
       rewrites: async () => false,
       aggregates,
@@ -549,6 +552,7 @@ describe("checkReachable", () => {
       checkReachable({
         eventStore: storage.eventStore,
         checkpoints: storage.checkpointStore,
+        acceptedDeclaration: storage.acceptedDeclaration,
         keys: { opened: async () => null },
         rewrites: async () => false,
         aggregates,

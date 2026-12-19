@@ -23,6 +23,12 @@ const fieldAt = (at: number, field: string, nth: number): string =>
 // The same of each place the field was in before, numbered from `0`, the oldest.
 const placeAt = (at: number, field: string, place: number, nth: number): string =>
   `${CHANGES}:${at}:before:${field}:${place}:${nth}`;
+// How far its walk went in each of those places, and in the one it is in, numbered last.
+const walkedAt = (at: number, field: string, place: number): string =>
+  `${CHANGES}:${at}:walked:${field}:${place}`;
+// Whether it is one that left a move unanswered.
+const unansweredAt = (at: number, field: string, place: number): string =>
+  `${CHANGES}:${at}:unanswered:${field}:${place}`;
 const named = (category: string): number => Number.parseInt(digest(category).slice(0, 12), 16);
 
 const WITHOUT_END = 0;
@@ -175,6 +181,19 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
         }
         return acceptedAt === undefined ? undefined : { categories, acceptedAt };
       };
+      const whole = async (
+        place: AcceptedFieldPlace,
+        field: string,
+        nth: number,
+      ): Promise<AcceptedFieldPlace> => {
+        const [walked] = await store.readMark(walkedAt(latest, field, nth));
+        const [unanswered] = await store.readMark(unansweredAt(latest, field, nth));
+        return {
+          ...place,
+          ...(walked === undefined ? {} : { walked: walked.value }),
+          ...(unanswered === undefined ? {} : { unanswered: true }),
+        };
+      };
       for (const field of fields) {
         const place = await placed((nth) => fieldAt(latest, field, nth));
         if (place === undefined) continue;
@@ -183,9 +202,12 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
           const at = before.length;
           const earlier = await placed((nth) => placeAt(latest, field, at, nth));
           if (earlier === undefined) break;
-          before.push(earlier);
+          before.push(await whole(earlier, field, at));
         }
-        read.set(field, { ...place, ...(before.length === 0 ? {} : { before }) });
+        read.set(field, {
+          ...(await whole(place, field, before.length)),
+          ...(before.length === 0 ? {} : { before }),
+        });
       }
       return read;
     },
@@ -211,8 +233,23 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       };
       for (const [field, accepted] of Object.entries(declaration.fields ?? {})) {
         await place(accepted, (nth) => fieldAt(at, field, nth));
-        for (const [index, earlier] of (accepted.before ?? []).entries()) {
+        const before = accepted.before ?? [];
+        for (const [index, earlier] of before.entries()) {
           await place(earlier, (nth) => placeAt(at, field, index, nth));
+        }
+        for (const [index, { walked, unanswered, acceptedAt }] of [...before, accepted].entries()) {
+          if (walked !== undefined) {
+            await ledger.raiseMark(walkedAt(at, field, index), {
+              value: walked,
+              raisedAt: acceptedAt,
+            });
+          }
+          if (unanswered === true) {
+            await ledger.raiseMark(unansweredAt(at, field, index), {
+              value: 1,
+              raisedAt: acceptedAt,
+            });
+          }
         }
       }
       await ledger.raiseMark(CHANGES, { value: at, raisedAt });

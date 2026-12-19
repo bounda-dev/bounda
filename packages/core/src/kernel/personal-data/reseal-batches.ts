@@ -46,7 +46,7 @@ import {
   type HeldMoves,
   type HoldingOpen,
   heldAt,
-  holdsRewrite,
+  rewriteWaitsFor,
   sealedBeforeIn,
 } from "./held-moves.ts";
 import { fieldCategory } from "./marks.ts";
@@ -370,12 +370,12 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     }
     return (
       holding.held() ||
-      holdsRewrite(
+      (await rewriteWaitsFor(
         transaction,
         categories,
         held,
         marks.fields.map((field) => fieldCategory(marks, field)),
-      )
+      )) !== null
     );
   };
 
@@ -693,12 +693,12 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       let held: HeldMoves | null = null;
       for (const { entry, rewrite: plan } of items) {
         if (
-          await holdsRewrite(
+          (await rewriteWaitsFor(
             transaction,
             categories,
             entry.command.payload,
             plan.sealing.map(({ category }) => category),
-          )
+          )) !== null
         ) {
           held = addHeld(held, { position: STORES_ONLY, at: await heldAt(transaction) });
           continue;
@@ -892,12 +892,12 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const rewriting =
       payloadAsRead &&
       rewrite !== null &&
-      !(await holdsRewrite(
+      (await rewriteWaitsFor(
         transaction,
         categories,
         letter.payload,
         rewrite.sealing.map(({ category }) => category),
-      ));
+      )) === null;
     if (payloadAsRead && rewrite !== null && !rewriting) held = true;
     if (rewriting) {
       changed = true;
