@@ -28,7 +28,7 @@ export interface OpenReadModelSealingArgs extends SealingKeySourceArgs {
 }
 
 export interface SealingKeySourceArgs {
-  readonly keys: Pick<PersonalKeys, "heldAllOf" | "discarded">;
+  readonly keys: Pick<PersonalKeys, "heldAllOf" | "discarded" | "predecessors">;
   // Where each person's forgettings are read, from their own stream.
   readonly eventStore: Pick<EventStore, "loadMany">;
 }
@@ -40,6 +40,7 @@ export interface SealingKeySourceFunction {
 export const sealingKeySource: SealingKeySourceFunction = ({ keys, eventStore }) => ({
   heldAllOf: (persons) => keys.heldAllOf(persons),
   discarded: (person) => keys.discarded(person),
+  predecessors: (person, fingerprints) => keys.predecessors(person, fingerprints),
   forgettingsOf: async (persons) => {
     const streams = await eventStore.loadMany({
       aggregateType: BOUNDA_AGGREGATE,

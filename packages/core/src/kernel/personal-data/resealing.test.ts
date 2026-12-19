@@ -857,7 +857,6 @@ describe("createResealKeys", () => {
   it("discards a key for what an event held of a person forgotten after it, and creates one otherwise", async () => {
     const { storage, keys, back } = await setup();
     expect(await keys.event("gone", "default", 3)).toMatchObject({ discarded: true });
-    expect(await keys.event("gone", "default", 4)).toMatchObject({ discarded: true });
     expect(await storage.personalKeys.list("gone")).toEqual([]);
     const again = await keys.event("gone", "default", 3);
     expect(again.key).toBe((await keys.event("gone", "default", 1)).key);
@@ -912,54 +911,102 @@ describe("createResealKeys", () => {
     });
   });
 
-  it("reads what a forgetting retained under the latest key it kept of that category, and discards once none is kept", async () => {
+  // Forgettings of a person one after another, and how to keep a key of theirs, by default a
+  // moment after the forgetting that names it was asked for.
+  const forgettings = async (person: string) => {
     const { storage } = await setup();
-    const kept = async (category: string, since: string) => {
-      const key = await storage.personalKeys.add("bo", category, await newStoredKey());
-      await storage.personalKeys.retain("bo", key.fingerprint, {
-        since,
-        lastActiveAt: "2025-12-01T00:00:00.000Z",
-      });
-      return key;
+    let version = 0;
+    return {
+      storage,
+      reseal: () =>
+        createResealKeys({ transaction: storage, keys: keysOver(storage.personalKeys) }),
+      keep: async (category: string, since = "2026-01-02T00:00:00.250Z") => {
+        const key = await storage.personalKeys.add(person, category, await newStoredKey());
+        await storage.personalKeys.retain(person, key.fingerprint, { since, lastActiveAt: since });
+        return key;
+      },
+      // Resolves to its position.
+      forget: async (payload: object): Promise<number> => {
+        version += 1;
+        const { events } = await storage.eventStore.append({
+          aggregateType: BOUNDA_AGGREGATE,
+          aggregateId: person,
+          expectedVersion: version - 1,
+          events: [
+            forgotten(person, version, {
+              whole: false,
+              categories: [],
+              retained: [],
+              expired: [],
+              ...payload,
+            }),
+          ],
+        });
+        return events[0]?.position ?? 0;
+      },
     };
-    await kept("invoices", "2025-12-15T00:00:00.000Z");
-    const latest = await kept("invoices", "2026-01-01T00:00:00.000Z");
-    await kept("invoices", "2026-02-01T00:00:00.000Z");
-    await kept("profile", "2026-01-01T12:00:00.000Z");
-    const retained = { whole: true, categories: ["default"], retained: ["invoices"], expired: [] };
-    await storage.eventStore.append({
-      aggregateType: BOUNDA_AGGREGATE,
-      aggregateId: "bo",
-      expectedVersion: 0,
-      events: [forgotten("bo", 1, retained)],
-    });
+  };
+
+  it("reads what a forgetting retained under the key it names, whenever it was kept, and discards it once that key is gone", async () => {
+    const { storage, reseal, keep, forget } = await forgettings("bo");
+    // The later one kept its key first, as a clock set back leaves them.
+    const first = await keep("invoices", "2026-03-01T00:00:00.000Z");
+    const second = await keep("invoices", "2026-02-01T00:00:00.000Z");
+    const other = await keep("profile");
     await storage.personalKeys.add("bo", "invoices", await newStoredKey());
-    // Whatever order the store lists the keys in, the one in force first or last.
-    for (const order of [1, -1]) {
-      const listed = keysOver({
-        ...storage.personalKeys,
-        list: async (person: string) =>
-          [...(await storage.personalKeys.list(person))].sort(
-            (a, b) => order * ((a.retainedSince ?? "") < (b.retainedSince ?? "") ? -1 : 1),
-          ),
-      });
-      const ordered = createResealKeys({ transaction: storage, keys: listed });
-      expect(await ordered.event("bo", "invoices", 3)).toMatchObject({
-        discarded: false,
-        key: { fingerprint: latest.fingerprint, retained: true },
-      });
-    }
-    const keys = createResealKeys({ transaction: storage, keys: keysOver(storage.personalKeys) });
-    await storage.eventStore.append({
-      aggregateType: BOUNDA_AGGREGATE,
-      aggregateId: "cy",
-      expectedVersion: 0,
-      events: [forgotten("cy", 1, retained)],
+    const at = await forget({
+      retained: ["invoices", "profile"],
+      fingerprints: [other.fingerprint, first.fingerprint],
     });
-    expect(await keys.event("cy", "invoices", 3)).toMatchObject({ discarded: true });
+    await forget({ retained: ["invoices"], fingerprints: [second.fingerprint] });
+    expect(await reseal().event("bo", "invoices", at - 1)).toMatchObject({
+      discarded: false,
+      key: { fingerprint: first.fingerprint, retained: true },
+    });
+    expect(await reseal().event("bo", "invoices", at)).toMatchObject({
+      discarded: false,
+      key: { fingerprint: second.fingerprint, retained: true },
+    });
+    await storage.personalKeys.remove("bo", first.fingerprint);
+    expect(await reseal().event("bo", "invoices", at - 1)).toMatchObject({ discarded: true });
   });
 
-  it("takes, of two keys of a category retained at the same instant, the one the store lists last", async () => {
+  it("reads what a forgetting retained under the key a reseal has replaced the one it names by", async () => {
+    const { storage, reseal, keep, forget } = await forgettings("ro");
+    const first = await keep("invoices");
+    const at = await forget({ retained: ["invoices"], fingerprints: [first.fingerprint] });
+    const second = await keep("invoices", "2026-02-01T00:00:00.000Z");
+    await forget({ retained: ["invoices"], fingerprints: [second.fingerprint] });
+    const replacing = await newStoredKey();
+    await storage.transact((transaction) =>
+      transaction.personalKeys.supersede("ro", first, {
+        ...replacing,
+        at: "2026-03-01T00:00:00.000Z",
+      }),
+    );
+    expect(await reseal().event("ro", "invoices", at - 1)).toMatchObject({
+      discarded: false,
+      key: { fingerprint: replacing.fingerprint, retained: true },
+    });
+    expect(await reseal().event("ro", "invoices", at)).toMatchObject({
+      key: { fingerprint: second.fingerprint },
+    });
+  });
+
+  it("reads what a forgetting left retained, the person holding no key in force of it, under the one an earlier forgetting names", async () => {
+    const { reseal, keep, forget } = await forgettings("jo");
+    const standing = await keep("invoices");
+    const at = await forget({ retained: ["invoices"], fingerprints: [standing.fingerprint] });
+    await forget({ whole: true, retained: ["invoices"], fingerprints: ["gone"] });
+    const later = await keep("invoices", "2026-02-01T00:00:00.000Z");
+    await forget({ retained: ["invoices"], fingerprints: [later.fingerprint] });
+    expect(await reseal().event("jo", "invoices", at)).toMatchObject({
+      discarded: false,
+      key: { fingerprint: standing.fingerprint },
+    });
+  });
+
+  it("takes, of two keys of a category no forgetting names, retained at the same instant, the one the store lists last", async () => {
     const { storage } = await setup();
     const since = "2026-01-01T00:00:00.000Z";
     for (let kept = 0; kept < 2; kept += 1) {
@@ -987,43 +1034,22 @@ describe("createResealKeys", () => {
     }
   });
 
-  it("goes by the last forgetting that covered the category", async () => {
-    const { storage } = await setup();
-    const held = await storage.personalKeys.add("di", "invoices", await newStoredKey());
-    await storage.personalKeys.retain("di", held.fingerprint, {
-      since: "2026-01-02T00:00:00.000Z",
-      lastActiveAt: "2026-01-01T00:00:00.000Z",
-    });
-    await storage.eventStore.append({
-      aggregateType: BOUNDA_AGGREGATE,
-      aggregateId: "di",
-      expectedVersion: 0,
-      events: [
-        forgotten("di", 1, { whole: false, categories: ["invoices"], retained: [], expired: [] }),
-        forgotten("di", 2, { whole: false, categories: [], retained: ["invoices"], expired: [] }),
-      ],
-    });
-    // The other way round: kept first, then forgotten, with the key it had kept still there.
-    const once = await storage.personalKeys.add("ed", "invoices", await newStoredKey());
-    await storage.personalKeys.retain("ed", once.fingerprint, {
-      since: "2026-01-02T00:00:00.000Z",
-      lastActiveAt: "2026-01-01T00:00:00.000Z",
-    });
-    await storage.eventStore.append({
-      aggregateType: BOUNDA_AGGREGATE,
-      aggregateId: "ed",
-      expectedVersion: 0,
-      events: [
-        forgotten("ed", 1, { whole: false, categories: [], retained: ["invoices"], expired: [] }),
-        forgotten("ed", 2, { whole: false, categories: ["invoices"], retained: [], expired: [] }),
-      ],
-    });
-    const keys = createResealKeys({ transaction: storage, keys: keysOver(storage.personalKeys) });
-    expect(await keys.event("di", "invoices", 3)).toMatchObject({
-      discarded: false,
-      key: { fingerprint: held.fingerprint },
-    });
-    expect(await keys.event("ed", "invoices", 3)).toMatchObject({ discarded: true });
+  it("goes by the first forgetting after the event to cover the category, not by a later one", async () => {
+    const { storage, reseal, keep, forget } = await forgettings("di");
+    const before = await forget({ categories: ["profile"] });
+    const destroying = await forget({ categories: ["invoices"] });
+    const kept = await keep("invoices");
+    const keeping = await forget({ retained: ["invoices"], fingerprints: [kept.fingerprint] });
+    await forget({ categories: ["invoices"] });
+    expect(await reseal().event("di", "invoices", before)).toMatchObject({ discarded: true });
+    for (const position of [destroying, keeping - 1]) {
+      expect(await reseal().event("di", "invoices", position)).toMatchObject({
+        discarded: false,
+        key: { fingerprint: kept.fingerprint },
+      });
+    }
+    expect(await reseal().event("di", "invoices", keeping)).toMatchObject({ discarded: true });
+    expect(await storage.personalKeys.get("di", "invoices")).toBeNull();
   });
 
   it("discards a key for what an event held of a category declared after the person was forgotten as a whole", async () => {

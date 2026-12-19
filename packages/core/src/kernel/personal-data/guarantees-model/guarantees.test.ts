@@ -388,6 +388,29 @@ const PINNED: readonly Pinned[] = [
       { do: "restore" },
     ],
   },
+  {
+    name: "a field marked after a forgetting kept its category is kept as the rest of it",
+    declaration: { ...FIRST, address: null },
+    steps: [by("invoice"), forget(), deploy({ address: "invoices" })],
+  },
+  {
+    name: "a field marked after two forgettings is kept by each as it left the category",
+    declaration: { ...FIRST, address: null },
+    steps: [by("invoice"), forget(), by("invoice"), forget(), deploy({ address: "invoices" })],
+  },
+  {
+    name: "what a forgetting destroyed is not back because a later one kept its category",
+    declaration: { ...FIRST, address: null, records: { exempt: false, retention: "6y" } },
+    steps: [
+      by("invoice"),
+      by("file"),
+      forget(),
+      deploy({ records: { exempt: true, retention: "6y" } }),
+      by("file"),
+      forget(),
+      deploy({ address: "records" }),
+    ],
+  },
 ];
 
 describe.skipIf(env("REPLAY") !== undefined)("a sequence pinned", () => {
@@ -448,12 +471,6 @@ interface PinnedDefect extends Pinned {
 }
 
 const DEFECTS: readonly PinnedDefect[] = [
-  {
-    defect: "PD1",
-    name: "a field marked after a forgetting kept its category is kept as the rest of it",
-    declaration: { ...FIRST, address: null },
-    steps: [by("invoice"), forget(), deploy({ address: "invoices" })],
-  },
   {
     defect: "PD2",
     name: "a row written whole keeps out of sight what a forgetting kept of it",

@@ -396,6 +396,7 @@ describe("the keys of a batch", () => {
     const opened = await withKeys({
       redactions: async () => [],
       keys: {
+        predecessors: async () => [],
         discarded: () => createDisposableKey(),
         heldAllOf: async (persons) => {
           asked.push([...persons]);

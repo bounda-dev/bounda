@@ -2,9 +2,17 @@ import { describe, expect, it } from "vitest";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { PersonalDataForgottenPayload } from "../../modules/bounda-events.ts";
-import { coverOf, type Forgetting, forgettingsAmong } from "./forgettings.ts";
+import {
+  coverOf,
+  type Forgetting,
+  firstCovering,
+  forgettingsAmong,
+  keptUnder,
+} from "./forgettings.ts";
 
-const payload = (did: Partial<Record<"whole" | "categories" | "retained", unknown>>) =>
+const payload = (
+  did: Partial<Record<"whole" | "categories" | "retained" | "fingerprints", unknown>>,
+) =>
   ({
     whole: false,
     categories: [],
@@ -62,5 +70,70 @@ describe("coverOf", () => {
 
   it("leaves a category alone when the forgetting only ended what an earlier one kept of it", () => {
     expect(coverOf(forgetting({}), "invoices")).toBeNull();
+  });
+});
+
+const recorded = (position: number, did: Parameters<typeof payload>[0]): Forgetting => ({
+  ...forgetting(did),
+  position,
+});
+
+describe("firstCovering", () => {
+  const kept = recorded(3, { retained: ["invoices"] });
+  const forgot = recorded(7, { categories: ["invoices"] });
+  const all = [recorded(1, { categories: ["contact"] }), kept, forgot];
+
+  it("finds the first one after the position to forget or keep the category, and says which", () => {
+    expect(firstCovering(all, "invoices", 0)).toEqual({ forgetting: kept, cover: "retained" });
+    expect(firstCovering(all, "invoices", 2)).toEqual({ forgetting: kept, cover: "retained" });
+    expect(firstCovering(all, "invoices", 3)).toEqual({ forgetting: forgot, cover: "forgot" });
+  });
+
+  it("finds none once the position is past every one that covers the category", () => {
+    expect(firstCovering(all, "invoices", 7)).toBeNull();
+    expect(firstCovering(all, "contact", 1)).toBeNull();
+  });
+});
+
+describe("keptUnder", () => {
+  const first = recorded(3, { retained: ["invoices"], fingerprints: ["f1"] });
+  const standing = recorded(5, { whole: true, retained: ["invoices"], fingerprints: [] });
+  const second = recorded(7, { retained: ["invoices"], fingerprints: ["f2"] });
+  const forgettings = [first, standing, second];
+  const held = (key: string, names: readonly string[] = [key], retainedSince = "2026-02-01") => ({
+    key,
+    names,
+    retainedSince,
+  });
+
+  it("is the key the forgetting names, whatever order they are held in", () => {
+    for (const kept of [
+      [held("f1"), held("f2")],
+      [held("f2"), held("f1")],
+    ]) {
+      expect(keptUnder({ forgettings, by: first, kept })).toBe("f1");
+      expect(keptUnder({ forgettings, by: second, kept })).toBe("f2");
+    }
+  });
+
+  it("is the key an earlier forgetting names when it names none, never one a later forgetting does", () => {
+    expect(keptUnder({ forgettings, by: standing, kept: [held("f1"), held("f2")] })).toBe("f1");
+    expect(keptUnder({ forgettings, by: standing, kept: [held("f2")] })).toBeNull();
+    expect(keptUnder({ forgettings, by: first, kept: [] })).toBeNull();
+  });
+
+  it("is the key a reseal replaced the one named by", () => {
+    const kept = [held("f2"), held("f9", ["f9", "f1"])];
+    expect(keptUnder({ forgettings, by: first, kept })).toBe("f9");
+  });
+
+  it("takes a key no forgetting names as kept before all that are, the latest kept among several", () => {
+    const unnamed = [held("new", ["new"], "2026-01-02"), held("old", ["old"], "2026-01-01")];
+    expect(keptUnder({ forgettings, by: first, kept: unnamed })).toBe("new");
+    expect(keptUnder({ forgettings, by: first, kept: unnamed.toReversed() })).toBe("new");
+    expect(keptUnder({ forgettings, by: first, kept: [...unnamed, held("f1")] })).toBe("f1");
+    expect(
+      keptUnder({ forgettings: [{ ...first, payload: null }], by: first, kept: [held("f1")] }),
+    ).toBe("f1");
   });
 });

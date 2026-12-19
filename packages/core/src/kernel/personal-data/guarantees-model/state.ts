@@ -188,8 +188,6 @@ export type Entry =
  * is fixed, remove it here and what names it.
  */
 export type Defect =
-  // A value sealed, or moved, into a category a forgetting kept is destroyed.
-  | "PD1"
   // A projection that writes a row whole seals what it read of a kept category in force.
   | "PD2"
   // A value moved to a category a forgetting covered is destroyed with nothing to accept.

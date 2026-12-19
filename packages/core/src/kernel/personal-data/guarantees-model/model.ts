@@ -295,10 +295,10 @@ const move = (draft: Draft): void => {
     if (from === undefined || from?.category === own) continue;
     const less = from !== null && keepsLess(declared, rules[from.category]);
     if (less && address?.includes(from.category) === true) continue;
-    const last = db.forgettings
+    const first = db.forgettings
       .filter(({ order, person }) => order > value.order && person === value.person)
-      .findLast((one) => coverOf(one, own) !== null);
-    if (last === undefined) {
+      .find((one) => coverOf(one, own) !== null);
+    if (first === undefined) {
       if (from !== null && from.keptBy !== null) draft.defects.add("kept data moved in force");
       value.under = given(draft, value.person, own).id;
       continue;
@@ -309,11 +309,10 @@ const move = (draft: Draft): void => {
           key.person === value.person &&
           key.category === own &&
           key.keptBy !== null &&
-          key.keptBy <= last.order,
+          key.keptBy <= first.order,
       )
       .at(-1);
-    if (coverOf(last, own) === "retained" && latest !== undefined) {
-      draft.defects.add("PD1");
+    if (coverOf(first, own) === "retained" && latest !== undefined) {
       value.under = latest.id;
       value.kept = true;
       continue;

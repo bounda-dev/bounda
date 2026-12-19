@@ -290,24 +290,45 @@ describe("a forgetting recorded after the event", () => {
     expect(await ring.forWrite("ana", "invoices", at(8))).toBe(second);
   });
 
-  it("writes under the last key kept before the next forgetting of the category when the one it kept is not named: replaced by a reseal, or kept by an earlier one", async () => {
-    const replaced = await key(true);
-    const resealed = await key(true);
+  it.each([
+    ["on its own", true],
+    ["before it writes", false],
+  ])(
+    "writes under the key a reseal replaced the one it kept by, though a restore kept it again after the next forgetting was asked for, fetching %s",
+    async (_when, fetching) => {
+      const replaced = await key(true);
+      const resealed = await key(true);
+      const second = await key(true);
+      const asked: string[][] = [];
+      const ring = createSealingKeyRing({
+        keys: {
+          ...eachPerson(
+            () => [
+              held("invoices", second, "2026-03-01T00:00:00.500Z"),
+              held("invoices", resealed, "2026-03-01T00:00:00.250Z"),
+            ],
+            () => [
+              forgetting(5, { kept: ["invoices"], named: [replaced], at: JANUARY }),
+              forgetting(9, { kept: ["invoices"], named: [second], at: FEBRUARY }),
+            ],
+          ),
+          predecessors: async (person, fingerprints) => {
+            asked.push([person, ...fingerprints]);
+            return fingerprints.includes(resealed.fingerprint) ? [replaced.fingerprint] : [];
+          },
+        },
+        fetching,
+      });
+      await ring.fetch(["ana"]);
+      expect(await ring.forWrite("ana", "invoices", at(4))).toBe(resealed);
+      expect(await ring.forWrite("ana", "invoices", at(8))).toBe(second);
+      // Only for the key no forgetting names, and once.
+      expect(asked).toEqual([["ana", resealed.fingerprint]]);
+    },
+  );
+
+  it("writes under the last key kept by then when the one it kept is not named: kept by an earlier one, or recorded before fingerprints", async () => {
     const second = await key(true);
-    const reseal = createSealingKeyRing({
-      keys: eachPerson(
-        () => [
-          held("invoices", second, FEBRUARY),
-          held("invoices", resealed, "2026-01-01T00:00:00.250Z"),
-        ],
-        () => [
-          forgetting(5, { kept: ["invoices"], named: [replaced], at: JANUARY }),
-          forgetting(9, { kept: ["invoices"], named: [second], at: FEBRUARY }),
-        ],
-      ),
-      fetching: true,
-    });
-    expect(await reseal.forWrite("ana", "invoices", at(4))).toBe(resealed);
     // The person held no key in force when the second came: the first one's stood.
     const earlier = await key(true);
     const standing = createSealingKeyRing({
@@ -435,6 +456,7 @@ describe("a ring's reads", () => {
             persons.filter((p) => p !== "cy").map((p) => [p, [held("invoices", inForce)]]),
           );
         },
+        predecessors: async () => [],
         forgettingsOf: async () => new Map(),
       },
       fetching: false,
