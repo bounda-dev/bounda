@@ -614,6 +614,20 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
         (await store.listRetained({ except: [], limit: 10 })).map(({ person }) => person),
       ).toEqual(["c-3", "c-2", "c-1"]);
       expect(await store.listRetained({ except: ["invoices"], limit: 1 })).toHaveLength(1);
+      // A restriction of another category leaves this one listed; one of this category does not.
+      const restrict = (person: string, category: string) =>
+        persons.restrict(person, {
+          ground: "legal-claims",
+          categories: [category],
+          since: new Date("2026-02-05T00:00:00.000Z"),
+          by: `r-${category}`,
+        });
+      await restrict("c-3", "billing");
+      await restrict("c-1", "invoices");
+      expect(
+        (await store.listRetained({ except: [], limit: 10 })).map(({ person }) => person),
+      ).toEqual(["c-3", "c-2"]);
+      expect(await store.countRetained({ except: [] })).toBe(2);
       const hold = { until: "2026-03-01T00:00:00.000Z", attempts: 1 };
       await store.holdDue("c-3", "f-3", "2026-01-01T00:00:00.000Z", hold);
       const before = new Date("2026-02-28T00:00:00.000Z");

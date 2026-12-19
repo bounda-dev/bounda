@@ -241,8 +241,9 @@ kept still come out, named in `restricted`.
 `keptUntil` is the earlier of the category's own retention and the default one's, which forgets the person as
 a whole. For a category an exemption keeps past that, it is the category's own.
 
-While the person is [restricted](/personal-data/restricting/), the retention waits for the restriction to be
-lifted. So either date is when the data goes at the soonest.
+A [restriction](/personal-data/restricting/) makes a retention wait until it is lifted: one that
+covers the category, the category's own; any of the person's, the default one's. So either date is
+when the data goes at the soonest.
 
 In `laws.gdpr`, each category has:
 

@@ -7,6 +7,7 @@ import { createBoundaKeeper, createBoundaObject, createWorker } from "../src/ind
 import { durableObjectForgetLedger, durableObjectTenantKeys } from "../src/keeper-stores.ts";
 import { kvTenantKeys } from "../src/tenant-keys.ts";
 import {
+  categorizedRegistry,
   processRegistry,
   quietRegistry,
   regionRegistry,
@@ -64,6 +65,15 @@ export const QuietStore = createBoundaObject({
 export const RetainedStore = createBoundaObject({
   registry: quietRegistry,
   config: { storage: cloudflare(), runtime: { personalData: { ...ledgered(), retention: "1h" } } },
+  clock,
+});
+
+/**
+ * An app with two categories of personal data, each with a retention of its own.
+ */
+export const CategorizedStore = createBoundaObject({
+  registry: categorizedRegistry,
+  config: { storage: cloudflare(), runtime: { personalData: ledgered() } },
   clock,
 });
 

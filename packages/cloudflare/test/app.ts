@@ -383,6 +383,53 @@ export const slicedRegistry = {
   },
 } satisfies Registry;
 
+const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
+
+/**
+ * A customer whose invoice holds data in two categories: `contact`, kept an hour after their last
+ * activity, and `records`, kept two.
+ */
+export const categorizedRegistry = {
+  personalData: {
+    laws: ["gdpr"],
+    automatedDecisions: {},
+    categories: {
+      contact: { basis: "consent", retention: "1h", ...said },
+      records: { basis: "contract", retention: "2h", ...said },
+    },
+  },
+  aggregates: {
+    customer: {
+      state: { initialState: {} },
+      events: {
+        customerInvoiced: {
+          payload: ({ z, personal }: EventPayloadArgs) =>
+            z.object({
+              email: personal(z.string(), { category: "contact" as never }),
+              taxId: personal(z.string(), { category: "records" as never }),
+            }),
+          evolve: () => ({}),
+        },
+      },
+      commands: {
+        invoiceCustomer: {
+          module: {
+            payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+              z.object({ customerId: notPersonal(z.string()) }),
+            handler: ({ events }: { events: Events }) => [
+              events.customerInvoiced?.({ email: "ada@example.com", taxId: "T-1" }),
+            ],
+          },
+        },
+      },
+      policies: {},
+      processes: {},
+      literals: {},
+    },
+  },
+  readModels: {},
+} as unknown as Registry;
+
 const placeOrder = quietRegistry.aggregates.order.commands.placeOrder.module.handler;
 
 /**

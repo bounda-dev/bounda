@@ -198,8 +198,6 @@ export type Defect =
   | "kept data moved in force"
   // SQLite refuses every snapshot of a customer after the first, with data in two categories.
   | "PD21"
-  // Restricting one category holds back the retention of every other.
-  | "PD22"
   // A copy from before a value was moved destroys it, when the key it was moved out of went since.
   | "PD23"
   // A copy from before a retention ended brings back what it destroyed, for as long as a restriction
