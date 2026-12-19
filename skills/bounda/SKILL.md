@@ -20,8 +20,9 @@ under `app/`; each file is one concept and exports the functions that concept ne
 
 Read the docs before writing a module; do not guess the API. They ship with the installed version
 in `node_modules/@bounda-dev/core/docs/`: start at `README.md`, the index, then
-`getting-started/core-concepts.md`, and `reference/conventions.md` for what every kind of file
-exports; `guides/project-layout.md` and `guides/read-models.md` show each one with an example.
+`getting-started/core-concepts.md`, and `reference/conventions/index.md` (`conventions.md` beside that
+folder in older versions) for what every kind of file exports; `guides/project-layout.md` and
+`guides/read-models.md` show each one with an example.
 Versions before that directory existed have no copy there: read https://docs.bounda.dev
 (https://docs.bounda.dev/llms.txt), which follows the latest code, and check what it shows
 against the installed package's types.

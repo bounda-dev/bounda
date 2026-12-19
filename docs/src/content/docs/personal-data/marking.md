@@ -192,7 +192,7 @@ person is not named`.
 
 A state's [upcasters](/guides/stored-state/#a-processs-state) run on it after it is decrypted,
 as an event's do, so one that reads a personal field must take `null` there too: the start
-[refuses](/reference/conventions/#what-boot-refuses) one it can tell throws on it, under the name
+[refuses](/reference/conventions/checks/#an-upcaster-that-cannot-read-null) one it can tell throws on it, under the name
 the stored state holds the field by as well, as `email` for an upcaster that makes `contact` of it.
 Everything else reads the state in its current shape: the backfill writes it so, the export names
 its fields so, and [`redact`](/personal-data/correcting/) takes them by those names, whether the
@@ -215,4 +215,4 @@ marked `.optional()` reads as `string | null | undefined`: absent, or forgotten.
 
 An [upcaster](/guides/changing-events/) runs on the payload after it is decrypted, so one that
 reads a personal field of an old shape must take `null` there too: the start
-[refuses](/reference/conventions/#what-boot-refuses) one it can tell throws on it.
+[refuses](/reference/conventions/checks/#an-upcaster-that-cannot-read-null) one it can tell throws on it.

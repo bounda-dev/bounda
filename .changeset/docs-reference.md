@@ -3,4 +3,4 @@
 "create-bounda": patch
 ---
 
-**The reference inside `@bounda-dev/core` has an index and one place per entry.** Every command of the CLI and every configuration key has its own heading, reached from a table of all of them. Where data is kept, and what allows a transfer, is a page of its own, `docs/personal-data/transfers.md`, which new projects' READMEs link.
+**The reference inside `@bounda-dev/core` has an index and one place per entry.** Every command of the CLI, every configuration key and every kind of file Bounda reads has its own heading, reached from a table of all of them. The entry on files now lists `PersonalDataRedacted` among the events a policy or a projection of the runtime's takes. Where data is kept, and what allows a transfer, is a page of its own, `docs/personal-data/transfers.md`, which new projects' READMEs link.

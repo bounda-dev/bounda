@@ -190,7 +190,7 @@ The time a process may stay open is a deadline too, `timeout`, set from `config.
 process starts. Its handler is `at-timeout.ts`, which receives the same arguments, and reaching it
 ends the process as timed out, with what the handler returns merged into the final state. A
 `deadline()` and its `at-` file come in pairs, and none is named `timeout`
-([what boot refuses](/reference/conventions/#what-boot-refuses)).
+([what boot refuses](/reference/conventions/reactions/#deadline-handler)).
 
 The events the commands of `at-timeout.ts` cause still reach the process's own handlers: an
 `OrderCancelled` it causes runs `on-order-cancelled.ts` as any other would, once the process has

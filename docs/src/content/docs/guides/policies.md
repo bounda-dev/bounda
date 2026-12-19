@@ -33,7 +33,7 @@ export const on = ["OrderPaid", "OrderCancelled"];
   it was merged into ([merging event types](/guides/renaming-events/#merging-event-types)).
 - The generator refuses an `on` it cannot read, and one that names an event the aggregate does not
   have, has retired, renamed or merged into another. The start refuses a policy whose `on` is no
-  longer what the generator read ([conventions](/reference/conventions/#what-boot-refuses)).
+  longer what the generator read ([conventions](/reference/conventions/checks/#a-literal-that-changed)).
 - A policy that has `-on-` but names no event and exports no `on`, a misspelling most likely, gets a
   warning.
 
@@ -43,7 +43,7 @@ reacts to `payment`'s `PaymentFailed`. Its key carries the aggregate, `paymentCa
 so it never collides with an `order` policy of the same name. The policies and processes of an
 aggregate need distinct keys, since the key is what the runtime records a handled event under,
 and a policy cannot be named after an aggregate
-([what the generator refuses](/reference/conventions/#what-the-generator-refuses)).
+([what the generator refuses](/reference/conventions/reactions/#keys)).
 
 ## What it can do
 

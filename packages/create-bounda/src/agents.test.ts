@@ -11,7 +11,7 @@ describe("the pages an agent is sent to", () => {
     "%s names pages the docs have",
     async (file) => {
       const text = await readFile(resolve(ROOT, file), "utf8");
-      const pages = [...text.matchAll(/`([a-z-]+\/[a-z-]+)\.md`/g)].map(([, page]) => page);
+      const pages = [...text.matchAll(/`((?:[a-z-]+\/)+[a-z-]+)\.md`/g)].map(([, page]) => page);
 
       expect(pages.length).toBeGreaterThan(0);
       expect(

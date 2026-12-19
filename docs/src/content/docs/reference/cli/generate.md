@@ -31,7 +31,7 @@ A file it removes has a line of its own too, as `  removed  <path>`.
 | Exit code | When |
 | --- | --- |
 | `0` | Generated, possibly with warnings |
-| `1` | The layout breaks a [convention](/reference/conventions/#what-the-generator-refuses). Every problem is listed with its path, and nothing is written. Or the command line is wrong |
+| `1` | The layout breaks a [convention](/reference/conventions/checks/#in-bounda-generate). Every problem is listed with its path, and nothing is written. Or the command line is wrong |
 | `2` | Something else failed, such as a file where `.bounda/` should be |
 
 It loads no app, so it runs on Cloudflare as anywhere.
@@ -45,7 +45,7 @@ It loads no app, so it runs on Cloudflare as anywhere.
   and of the type inferred for it. Its
   [snapshots](/concepts/long-streams/#what-a-snapshot-is-valid-for) are valid for that fingerprint.
 
-[Generated files](/reference/conventions/#generated-files) says what each one holds.
+[Generated files](/reference/conventions/generated/) says what each one holds.
 
 ## What it reads of a module
 
@@ -61,7 +61,7 @@ alone in a `const` statement of its own:
 | `on` | a policy or a projection | Typing its handler; it names events as they are named now |
 
 The registry records what it read of each, beside the module, and the app refuses to start while a
-module exports anything else ([what boot refuses](/reference/conventions/#what-boot-refuses)).
+module exports anything else ([what boot refuses](/reference/conventions/checks/#a-literal-that-changed)).
 
 After upgrading Bounda, run `bounda generate` again: every start refuses a registry an older
 version wrote without that record, `createApp`, `createTestApp`, the other commands and the hosts
@@ -71,7 +71,7 @@ included.
 
 Warnings go to standard error and leave the exit code alone. They come from a layout that is most
 likely wrong without breaking a convention
-([what the generator warns about](/reference/conventions/#what-the-generator-warns-about)), and from
+([what the generator warns about](/reference/conventions/checks/#what-the-generator-warns-about)), and from
 state inference:
 
 ```

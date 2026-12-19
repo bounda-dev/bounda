@@ -209,7 +209,7 @@ An upcaster must read null in every field marked personal, as forgetting a perso
 
 Read `null` there, as `email?.toLowerCase() ?? null` does. A field counts as personal where the
 event marks it today or code that ran on the store marked it, so one personal in one version and
-not in another is tried in both. [What boot refuses](/reference/conventions/#what-boot-refuses)
+not in another is tried in both. [What boot refuses](/reference/conventions/checks/#an-upcaster-that-cannot-read-null)
 says which upcasters the start cannot judge.
 
 ## When to write one, and when not to

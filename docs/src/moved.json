@@ -168,5 +168,12 @@
   },
   "/personal-data/keys/": {
     "stores-in-another-jurisdiction": "/personal-data/transfers/#in-another-jurisdiction"
+  },
+  "/reference/conventions/": {
+    "files-and-what-they-export": "/reference/conventions/",
+    "what-the-generator-refuses": "/reference/conventions/checks/#in-bounda-generate",
+    "what-boot-refuses": "/reference/conventions/checks/#at-the-start",
+    "what-the-generator-warns-about": "/reference/conventions/checks/#what-the-generator-warns-about",
+    "generated-files": "/reference/conventions/generated/"
   }
 }
