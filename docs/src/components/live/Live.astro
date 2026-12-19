@@ -156,19 +156,13 @@ const sources = await Promise.all(
       return this.#shop;
     }
 
-    async #run(action: ActionName) {
+    // One step at a time: a press while another is drawn would be drawn over by it.
+    async #exclusively(step: () => Promise<void>) {
       if (this.#busy) return;
       this.#busy = true;
       this.setAttribute("aria-busy", "true");
       try {
-        const shop = await this.#open();
-        const outcome = await shop.act(action);
-        this.#tell(outcome);
-        this.#show(await shop.view());
-        await pause(REACTION_MS);
-        await shop.settle();
-        this.#show(await shop.view());
-        if (action === "rebuild") await this.#sweep();
+        await step();
       } catch {
         this.#part("[data-outcome]").textContent =
           "The runtime did not load. Reload the page to try again.";
@@ -178,13 +172,27 @@ const sources = await Promise.all(
       }
     }
 
-    async #reset() {
-      if (this.#busy) return;
-      this.#shop = undefined;
-      const shop = await this.#open();
-      this.#part("[data-outcome]").replaceChildren();
-      this.#part("[data-events]").replaceChildren();
-      this.#show(await shop.view());
+    #run(action: ActionName): Promise<void> {
+      return this.#exclusively(async () => {
+        const shop = await this.#open();
+        const outcome = await shop.act(action);
+        this.#tell(outcome);
+        this.#show(await shop.view());
+        await pause(REACTION_MS);
+        await shop.settle();
+        this.#show(await shop.view());
+        if (action === "rebuild") await this.#sweep();
+      });
+    }
+
+    #reset(): Promise<void> {
+      return this.#exclusively(async () => {
+        this.#shop = undefined;
+        const view = await (await this.#open()).view();
+        this.#part("[data-outcome]").replaceChildren();
+        this.#part("[data-events]").replaceChildren();
+        this.#show(view);
+      });
     }
 
     #tell({ call, answer, refused, file }: Outcome) {
