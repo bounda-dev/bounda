@@ -12,6 +12,7 @@ import { createRecordingLogger } from "../test-support.ts";
 import {
   type CreateDeclarationAcceptanceArgs,
   createDeclarationAcceptance,
+  fieldPlace,
   keepingOf,
 } from "./accepted-declaration.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
@@ -800,6 +801,58 @@ describe("a field moved to another category", () => {
     await at(marking("audits", "2y"), { storage, ledger }).settle();
     expect((await storage.acceptedDeclaration.get())?.fields?.[FIELD]?.categories).toEqual([
       "audits",
+    ]);
+  });
+
+  const fieldOf = async ({ storage }: { readonly storage: Storage }) =>
+    (await storage.acceptedDeclaration.get())?.fields?.[FIELD];
+
+  it("remembers every place it was in, which a copy restored takes from the ledger", async () => {
+    const { storage, ledger } = await opened(["orders", "audits"]);
+    await at(marking("orders", "2y"), { storage, ledger }).settle();
+    const restore = await copyOf({ storage });
+    await at(marking("audits", "2y"), { storage, ledger }, days(1)).settle();
+    const back = at(marking("orders", "2y"), { storage, ledger }, days(2));
+    await back.settle();
+    await back.accept();
+    const before = [
+      { categories: ["orders"], acceptedAt: START },
+      { categories: ["audits"], acceptedAt: days(1).now },
+      { categories: ["audits", "orders"], acceptedAt: days(2).now },
+    ];
+    const field = await fieldOf({ storage });
+    expect(field).toMatchObject({ categories: ["orders"], before });
+
+    await restore();
+    await at(marking("orders", "2y"), { storage, ledger }, days(3)).settle();
+    expect(await fieldOf({ storage })).toEqual(field);
+  });
+
+  it("was, for a forgetting, where it was accepted to be last when that was asked for", () => {
+    const places = [
+      { categories: ["orders"], acceptedAt: days(1).now },
+      { categories: ["orders", "audits"], acceptedAt: days(2).now },
+    ];
+    const field = { categories: ["audits"], acceptedAt: days(3).now, before: places };
+    expect(fieldPlace(field)).toBe(field);
+    expect(fieldPlace(field, days(3).now)).toBe(field);
+    expect(fieldPlace(field, days(2.5).now)).toBe(places[1]);
+    expect(fieldPlace(field, days(1).now)).toBe(places[0]);
+    expect(fieldPlace(field, START)).toBe(places[0]);
+    const { before: _, ...alone } = field;
+    expect(fieldPlace(alone, START)).toBe(alone);
+  });
+
+  it("is kept by the move that waited when a forgetting was asked for alone", async () => {
+    const { storage, ledger } = await opened(["orders", "audits"]);
+    await at(marking("orders"), { storage, ledger }).settle();
+    await at(marking("audits"), { storage, ledger }, days(2)).settle();
+    const keepsAt = async (asked?: string): Promise<boolean> =>
+      (await keepingOf(storage, marking("audits"), asked)).keeps("orders", "requested");
+    expect([await keepsAt(), await keepsAt(days(2).now), await keepsAt(days(1).now)]).toEqual([
+      true,
+      true,
+      false,
     ]);
   });
 });

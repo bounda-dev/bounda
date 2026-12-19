@@ -41,6 +41,7 @@ export type {
   AcceptedDeclaration,
   AcceptedDeclarationStore,
   AcceptedField,
+  AcceptedFieldPlace,
 } from "./storage/accepted-declaration-store.ts";
 export type {
   CheckAppendArgs,

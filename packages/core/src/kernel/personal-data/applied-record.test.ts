@@ -241,6 +241,7 @@ describe("the records of hand applications", () => {
       },
       asked: async () => [],
       disclose: async () => undefined,
+      placing: () => undefined,
     };
     const ids = createSequentialIdGenerator();
     const clock = createFixedClock(NOW);
@@ -276,6 +277,7 @@ describe("the records of hand applications", () => {
           return [restriction];
         },
         disclose: async () => undefined,
+        placing: () => undefined,
       },
       ledger: null,
       ids: createSequentialIdGenerator(),

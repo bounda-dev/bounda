@@ -113,6 +113,8 @@ export interface Value {
   readonly type: "CustomerRegistered" | "InvoiceIssued" | "RecordFiled";
   readonly field: string;
   readonly order: number;
+  // When it was written.
+  readonly at: number;
   // The key it is sealed under, `clear` in a field no mark reached, `null` once nothing opens it.
   under: number | "clear" | null;
   // The key of the read model's copy, where it is another than the event's; `none` once a rebuild
@@ -149,6 +151,12 @@ export interface Restriction {
   readonly category: Category | null;
 }
 
+// Where the address may be, its own category last, and since when.
+export interface Place {
+  readonly address: readonly Category[];
+  readonly since: number;
+}
+
 export interface Accepted {
   readonly rules: Rules;
   // Since when each category has its rule.
@@ -157,6 +165,8 @@ export interface Accepted {
   readonly address: readonly Category[] | null;
   // Since when it is there.
   readonly since: number;
+  // Where it was before, oldest first.
+  readonly before: readonly Place[];
 }
 
 // What the database holds, which a copy of it brings back.
@@ -197,17 +207,9 @@ export type Entry =
 export type Defect =
   // A projection that writes a row whole seals what it read of a kept category in force.
   | "PD2"
-  // A copy from before a value was moved destroys it, when the key it was moved out of went since.
-  | "PD23"
   // A copy from before a retention ended brings back what it destroyed, for as long as a restriction
   // given since lasts.
-  | "PD24"
-  // A copy from before two retentions ended, and a forgetting as a whole, leaves that one short of
-  // the whole: what the person is given next goes by the retention of what they had.
-  | "PD29"
-  // A move that a copy restored undid is waited for again at the next one, so a forgetting keeps a
-  // category that holds nothing of the field.
-  | "PD30";
+  | "PD24";
 
 export interface State {
   readonly declared: Declaration;
@@ -215,8 +217,6 @@ export interface State {
   // Outside the database, as no restore takes it back.
   readonly ledger: readonly Entry[];
   readonly ledgerAccepted: Accepted | null;
-  // Where the ledger has the address since before a copy was restored that has none there.
-  readonly undone: readonly Category[];
   // The last copy taken.
   readonly copy: Database | null;
   readonly nextId: number;

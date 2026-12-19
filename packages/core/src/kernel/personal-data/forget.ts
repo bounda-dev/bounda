@@ -130,7 +130,12 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
     if (applied !== null) return { held: applied };
   }
   const now = clock.now();
-  const keeping = await keepingOf(transaction, categories);
+  const current = await keepingOf(transaction, categories);
+  // One checked already is applied again: what it keeps goes by the moves that waited when it was
+  // asked for, and how long, as ever since, by those that wait now.
+  const keeping = checked
+    ? await keepingOf(transaction, categories, intention.forgottenAt)
+    : current;
   // A key the scope covers that the intention does not name was given to the person after it: a
   // caller that checked the intention already keeps it.
   const covered = coveredBy(
@@ -175,7 +180,7 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
   let destroyed = 0;
   for (const { category, key, retainedSince } of asked) {
     if (scope.kind !== "keys" && keeping.keeps(category, intention.reason)) {
-      const kept = await keptUntil(args, keeping, category, lastActive);
+      const kept = await keptUntil(args, current, category, lastActive);
       if (kept.until > now.getTime()) {
         await transaction.personalKeys.retain(personId, key.fingerprint, {
           since: now.toISOString(),

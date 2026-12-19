@@ -1,3 +1,4 @@
+import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type {
   EventStore,
   EventTypeMarksKey,
@@ -218,6 +219,51 @@ export interface OthersRunningFunction {
 // shape an event is rewritten in, nor know a type this code does, or this one a type it does.
 export const othersRunningIn: OthersRunningFunction = ({ checkpoints, marks, at }) =>
   backfillRowsOf(checkpoints).some(runsOther(marks, at));
+
+// Whether a walk of other marks started since these did, or at the same moment, which their names
+// then order, so only one of them walks again. The row of these marks holds `started` itself, so
+// it is never later.
+const walkedSince = (marks: string, started: number, listed: readonly BackfillRow[]): boolean =>
+  listed.some(
+    ({ owner, name, position }) =>
+      name === "started" && (position > started || (position === started && owner > marks)),
+  );
+
+export interface WalkedThroughFunction {
+  (
+    checkpoints: readonly { readonly subscriber: string; readonly position: number }[],
+    marks: string,
+  ): number;
+}
+
+// The position through which the walk for `marks` left every value where they say, `0` when those
+// of other marks walked since: before anything it left as it was, to come back to.
+export const walkedThrough: WalkedThroughFunction = (checkpoints, marks) => {
+  const listed = backfillRowsOf(checkpoints);
+  const rows = rowsOf(marks);
+  const at = (row: string): number =>
+    listed.find(({ subscriber }) => subscriber === row)?.position ?? 0;
+  if (walkedSince(marks, at(rows.started), listed)) return 0;
+  const left = [at(rows.rewrite), at(rows.waiting)].filter((position) => position > 0);
+  return Math.min(at(rows.position), ...left.map((position) => position - 1));
+};
+
+export interface WalkAgainFunction {
+  (
+    checkpoints: Pick<CheckpointStore, "get" | "set" | "remove">,
+    marks: string,
+    position: number,
+  ): Promise<void>;
+}
+
+// Takes the walk for `marks` back before `position`, whose event holds a value they do not say.
+export const walkAgain: WalkAgainFunction = async (checkpoints, marks, position) => {
+  const rows = rowsOf(marks);
+  if ((await checkpoints.get(rows.position)) >= position) {
+    await checkpoints.set(rows.position, position - 1);
+  }
+  await checkpoints.remove(rows.stores);
+};
 
 const rowsOf = (marks: string) => {
   const row = (name: string): string => `${BACKFILL_PREFIX}${marks}:${name}`;
@@ -462,20 +508,12 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   const othersRunning = (at: number, listed: readonly BackfillRow[]): boolean =>
     listed.some(runsOther(marks, at));
 
-  const walkedSince = (started: number, listed: readonly BackfillRow[]): boolean =>
-    listed.some(({ owner, name, position }) => {
-      // Marks started at the same moment are ordered by name, so only one of them walks again. The
-      // row of these marks holds `started` itself, so it is never later.
-      const later = position > started || (position === started && owner > marks);
-      return name === "started" && later;
-    });
-
   // When the first pass under these marks ran. Once marks walked since these were, what they
   // sealed follows them, as a field moved to another category, so these walk again from the first
   // event, as when a deploy goes back to them.
   const startedAt = async (at: number, listed: readonly BackfillRow[]): Promise<number> => {
     const started = await checkpointStore.get(rows.started);
-    if (started !== 0 && walkedSince(started, listed)) {
+    if (started !== 0 && walkedSince(marks, started, listed)) {
       for (const row of [
         rows.position,
         rows.stores,

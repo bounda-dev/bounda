@@ -4,6 +4,7 @@ import type {
   AcceptedCategory,
   AcceptedDeclaration,
   AcceptedField,
+  AcceptedFieldPlace,
 } from "../../adapter/storage/accepted-declaration-store.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import { fenceError, isFenceError } from "../../adapter/storage/tenant-fence.ts";
@@ -90,8 +91,30 @@ export interface KeepingOfFunction {
   (
     stores: Pick<StorageTransaction, "acceptedDeclaration">,
     categories: PersonalCategories,
+    // When a forgetting applied again was asked for: a field's values count where they were then.
+    asked?: string,
   ): Promise<Keeping>;
 }
+
+export interface FieldPlaceFunction {
+  (field: AcceptedField, asked?: string): AcceptedFieldPlace;
+}
+
+// Where the field's values were accepted to be at `asked`, now when left out. Nothing says where
+// one was before the first place recorded, so that one counts.
+export const fieldPlace: FieldPlaceFunction = (field, asked) => {
+  if (asked === undefined || field.acceptedAt <= asked) return field;
+  const before = field.before ?? [];
+  return before.findLast(({ acceptedAt }) => acceptedAt <= asked) ?? before[0] ?? field;
+};
+
+export interface MarkedInFunction {
+  (place: AcceptedFieldPlace): string | undefined;
+}
+
+// The category the code marked the field in while it was there, `undefined` for one of a ledger
+// this code cannot name.
+export const markedIn: MarkedInFunction = ({ categories }) => categories.at(-1);
 
 // The categories a field the code marks may still have values in, but the one it marks it in: a
 // move the database has yet to accept leaves them there, kept as long as that one keeps them too,
@@ -100,10 +123,16 @@ export interface KeepingOfFunction {
 const linksOf = (
   declaration: AcceptedDeclaration | null,
   categories: PersonalCategories,
+  asked?: string,
 ): ReadonlyMap<string, ReadonlySet<string>> => {
   const links = new Map<string, Set<string>>();
-  for (const [id, { category: own }] of categories.fields) {
-    for (const other of acceptedFieldOf(declaration, id)?.categories ?? []) {
+  for (const [id, { category }] of categories.fields) {
+    const field = acceptedFieldOf(declaration, id);
+    if (field === undefined) continue;
+    const place = fieldPlace(field, asked);
+    const own = asked === undefined ? category : markedIn(place);
+    if (own === undefined) continue;
+    for (const other of place.categories) {
       if (other !== own) links.set(other, (links.get(other) ?? new Set()).add(own));
     }
   }
@@ -113,9 +142,10 @@ const linksOf = (
 const keepingUnder = (
   declaration: AcceptedDeclaration | null,
   categories: PersonalCategories,
+  asked?: string,
 ): Keeping => {
   const accepted = new Map(Object.entries(declaration?.categories ?? {}));
-  const links = linksOf(declaration, categories);
+  const links = linksOf(declaration, categories, asked);
   const ownRulesOf = (name: string): readonly CategoryRule[] =>
     [categories.of(name)]
       .flatMap((category) => (category === undefined ? [] : [ruleOf(category)]))
@@ -163,8 +193,8 @@ const keepingUnder = (
   };
 };
 
-export const keepingOf: KeepingOfFunction = async ({ acceptedDeclaration }, categories) =>
-  keepingUnder(await acceptedDeclaration.get(), categories);
+export const keepingOf: KeepingOfFunction = async ({ acceptedDeclaration }, categories, asked) =>
+  keepingUnder(await acceptedDeclaration.get(), categories, asked);
 
 export interface DeclaredKeepingFunction {
   (categories: PersonalCategories): Keeping;
@@ -223,11 +253,12 @@ export interface PersonalDataChange {
   readonly erasedBy: readonly ("requested" | "objection" | "tenant")[];
 }
 
+export interface AcceptedFieldOfFunction {
+  (declaration: AcceptedDeclaration | null, id: string): AcceptedField | undefined;
+}
+
 // A field's id is its own.
-const acceptedFieldOf = (
-  declaration: AcceptedDeclaration | null,
-  id: string,
-): AcceptedField | undefined =>
+export const acceptedFieldOf: AcceptedFieldOfFunction = (declaration, id) =>
   declaration?.fields !== undefined && Object.hasOwn(declaration.fields, id)
     ? declaration.fields[id]
     : undefined;
@@ -243,6 +274,17 @@ export interface FieldAcceptedAtFunction {
 // When the database accepted the field where it is now, `null` for one it knows nothing of.
 export const fieldAcceptedAt: FieldAcceptedAtFunction = (declaration, id) =>
   acceptedFieldOf(declaration, id)?.acceptedAt ?? null;
+
+// The field moved to `categories`, after every place it was in.
+const movedTo = (
+  { before = [], categories, acceptedAt }: AcceptedField,
+  to: readonly string[],
+  at: string,
+): AcceptedField => ({
+  categories: to,
+  acceptedAt: at,
+  before: [...before, { categories, acceptedAt }],
+});
 
 // Whether the field's values are accepted in the category alone.
 const solelyIn = (field: AcceptedField | undefined, category: string): boolean =>
@@ -318,13 +360,16 @@ const inheritedOf = (
   id: string,
 ): AcceptedField | undefined => {
   const owner = id.slice(0, id.lastIndexOf(":") + 1);
-  const left = Object.entries(declaration?.fields ?? {}).filter(
-    ([other]) => other.startsWith(owner) && !categories.fields.has(other),
-  );
-  if (left.length === 0) return undefined;
+  const left = Object.entries(declaration?.fields ?? {})
+    .filter(([other]) => other.startsWith(owner) && !categories.fields.has(other))
+    .map(([, field]) => field);
+  const [first] = left;
+  if (first === undefined) return undefined;
+  const { acceptedAt, before } = first;
   return {
-    categories: [...new Set(left.flatMap(([, { categories: held }]) => held))],
-    acceptedAt: left[0]?.[1].acceptedAt as string,
+    categories: [...new Set(left.flatMap(({ categories: held }) => held))],
+    acceptedAt,
+    ...(before === undefined ? {} : { before }),
   };
 };
 
@@ -521,15 +566,14 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     const since: ReadonlyMap<string, AcceptedCategory> = behind
       ? await fromLedger(() => held.rules(known))
       : new Map();
-    // A field the copy holds in the category the code marks it in alone, and the ledger otherwise,
-    // has values in that category alone, whatever was accepted since.
-    const unsettled = fields
-      .filter(([id, { category }]) => !solelyIn(acceptedFieldOf(current, id), category))
-      .map(([id]) => id);
-    const sinceFields: ReadonlyMap<string, AcceptedField> =
-      behind && unsettled.length > 0
-        ? await fromLedger(() => held.fields(unsettled, known))
-        : new Map();
+    const sinceFields: ReadonlyMap<string, AcceptedField> = behind
+      ? await fromLedger(() =>
+          held.fields(
+            fields.map(([id]) => id),
+            known,
+          ),
+        )
+      : new Map();
     const differs =
       declared.some(({ name, rule }) => {
         const known = since.get(name) ?? acceptedOf(current, name);
@@ -544,7 +588,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         // Another instance may have taken it meanwhile, and gone on from there.
         const taking = held.latest > latestOf(accepted);
         const replaced = new Map(taking ? since : []);
-        const replacedFields = new Map(taking ? sinceFields : []);
+        const replacedFields = new Map<string, AcceptedField>();
         // Past every other, as the clock of the instance that accepted one may run ahead: of two
         // declarations, the one accepted last is in force.
         const acceptedAt = new Date(
@@ -572,10 +616,12 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         const ruleIn = (name: string): AcceptedCategory | undefined =>
           replaced.get(name) ?? acceptedOf(accepted, name);
         for (const [id, { category: own }] of fields) {
-          const known =
-            replacedFields.get(id) ??
-            acceptedFieldOf(accepted, id) ??
-            inheritedOf(accepted, categories, id);
+          const inCopy = acceptedFieldOf(accepted, id);
+          const inLedger = taking ? sinceFields.get(id) : undefined;
+          const placed = inLedger ?? inCopy ?? inheritedOf(accepted, categories, id);
+          // What the copy holds in the category the code marks the field in alone is in that
+          // category alone, whatever was accepted since.
+          const known = solelyIn(inCopy, own) ? inCopy : placed;
           const category = categories.of(own);
           const others = (known?.categories ?? []).filter(
             (name) =>
@@ -585,8 +631,12 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
               changeOf(category, ruleIn(name)) !== null,
           );
           const next = [...others, own];
-          if (known === undefined || !sameCategories(known.categories, next)) {
+          if (placed === undefined) {
             replacedFields.set(id, { categories: next, acceptedAt });
+          } else if (!sameCategories(placed.categories, next)) {
+            replacedFields.set(id, movedTo(placed, next, acceptedAt));
+          } else if (placed !== inCopy) {
+            replacedFields.set(id, placed);
           }
         }
         return {
@@ -699,11 +749,18 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
             { ...rule, acceptedAt: new Date(time).toISOString() },
           ]),
         );
-      const movingAt = (time: number): Readonly<Record<string, AcceptedField>> =>
+      const movingAt = (
+        from: AcceptedDeclaration,
+        time: number,
+      ): Readonly<Record<string, AcceptedField>> =>
         Object.fromEntries(
           moving.map((id) => [
             id,
-            { categories: [ownOf(id)], acceptedAt: new Date(time).toISOString() },
+            movedTo(
+              acceptedFieldOf(from, id) as AcceptedField,
+              [ownOf(id)],
+              new Date(time).toISOString(),
+            ),
           ]),
         );
       changing?.();
@@ -711,7 +768,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         held.record({
           ...listed,
           categories: { ...listed.categories, ...acceptingAt(at) },
-          fields: { ...listed.fields, ...movingAt(at) },
+          fields: { ...listed.fields, ...movingAt(listed, at) },
         }),
       );
       // Only what was listed: a category that code keeping it for longer widened meanwhile, and a
@@ -741,7 +798,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         const unchanged = latest === latestOf(listed);
         const time = unchanged ? at : Math.max(latest, at) + 1;
         const rules = acceptingAt(time);
-        const placed = movingAt(time);
+        const placed = movingAt(accepted, time);
         return {
           categories: Object.fromEntries(
             accepting.map(({ name }) => [
@@ -756,7 +813,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
               id,
               movedNow.includes(id)
                 ? (placed[id] as AcceptedField)
-                : { ...knownField(id), acceptedAt: new Date(time).toISOString() },
+                : movedTo(knownField(id), knownField(id).categories, new Date(time).toISOString()),
             ]),
           ),
         };

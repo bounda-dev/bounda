@@ -1,0 +1,292 @@
+import { describe, expect, it } from "vitest";
+import type { Storage } from "../../adapter/adapter.ts";
+import type { AcceptedField } from "../../adapter/storage/accepted-declaration-store.ts";
+import { pendingEvent } from "../../adapter/testing/fixtures.ts";
+import { createFixedClock } from "../../contracts/clock.ts";
+import { memory } from "../../memory/index.ts";
+import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
+import type { PersonalDataModule } from "../../modules/personal-data.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { ProcessesRuntime } from "../process/build-processes.ts";
+import { processAggregateType } from "../process/lifecycle.ts";
+import { newStoredKey, openedKey, testWrapping } from "../test-support.ts";
+import { BACKFILL_PREFIX } from "./backfill.ts";
+import { buildPersonalCategories } from "./categories.ts";
+import { seal } from "./crypto.ts";
+import { createValuePlacing } from "./placing.ts";
+import { NO_STORED_MARKS } from "./stored-marks.ts";
+
+const day = (count: number): string =>
+  new Date(Date.parse("2026-06-01T00:00:00.000Z") + count * 86_400_000).toISOString();
+
+const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
+const EVENT = "event:customer.Ordered:address";
+const STATE = "process:shipping:address";
+
+const categories = buildPersonalCategories({
+  module: {
+    laws: ["gdpr"],
+    automatedDecisions: {},
+    categories: {
+      orders: { basis: "contract", retention: "1y", ...said },
+      audits: { basis: "legal-obligation", retention: "6y", ...said },
+    },
+  } as unknown as PersonalDataModule,
+  retention: null,
+  fields: new Map([
+    [EVENT, { name: "customer.Ordered.address", category: "audits" }],
+    [STATE, { name: "shipping.address", category: "audits" }],
+  ]),
+});
+
+const personal = { person: null, fields: ["address"], categories: { address: "audits" } };
+
+const aggregates = {
+  byName: {
+    customer: {
+      name: "customer",
+      identity: "customer",
+      snapshot: {},
+      retired: new Set(),
+      retiredProcesses: new Set(),
+      lineage: new Map([["Ordered", { type: "Ordered", retired: false, identity: "Ordered" }]]),
+      eventsByType: { Ordered: { personal } },
+    },
+  },
+  storedMarks: NO_STORED_MARKS,
+  retiredAggregates: [],
+} as unknown as AggregatesRuntime;
+
+const processes = {
+  byName: { shipping: { name: "shipping", identity: "shipping", personal } },
+} as unknown as ProcessesRuntime;
+
+// Accepted in `orders` the first day, and in `audits` since the tenth.
+const MOVED: AcceptedField = {
+  categories: ["audits"],
+  acceptedAt: day(10),
+  before: [{ categories: ["orders"], acceptedAt: day(0) }],
+};
+
+interface Enveloped {
+  readonly $personal: { readonly key: string; readonly category: string };
+}
+
+const opened = async (field: AcceptedField = MOVED) => {
+  const storage = await memory().createStorage();
+  await storage.transact((transaction) =>
+    transaction.acceptedDeclaration.put({
+      categories: {},
+      fields: { [EVENT]: field, [STATE]: field },
+    }),
+  );
+  const orders = await newStoredKey();
+  await storage.personalKeys.add("c-1", "orders", orders);
+  const told: string[] = [];
+  const placing = createValuePlacing({
+    storage,
+    categories,
+    aggregates,
+    processes,
+    wrapping: testWrapping(createFixedClock()),
+    marks: "m1",
+    batchSize: 2,
+    sealedForGood: () => told.push("sealed"),
+  });
+  const sealedIn = async (category: string, key = orders, person = "c-1") => ({
+    address: await seal({ key: await openedKey(key), person, category, value: "1 Main St" }),
+  });
+  const versions = new Map<string, number>();
+  const write = async (
+    timestamp: string,
+    payload: unknown,
+    [aggregateType, type]: readonly [string, string] = ["customer", "Ordered"],
+  ): Promise<void> => {
+    const expectedVersion = versions.get(aggregateType) ?? 0;
+    versions.set(aggregateType, expectedVersion + 1);
+    await storage.eventStore.append({
+      aggregateType,
+      aggregateId: "c-1",
+      expectedVersion,
+      events: [
+        {
+          ...pendingEvent({
+            aggregateType,
+            aggregateId: "c-1",
+            version: expectedVersion + 1,
+            type,
+          }),
+          id: `${aggregateType}-${expectedVersion}`,
+          payload,
+          timestamp,
+          person: "c-1",
+        },
+      ],
+    });
+  };
+  const events = () => storage.eventStore.readAll({ afterPosition: 0, limit: 100 });
+  // The category each event's address is in, `gone` under a key the person does not hold.
+  const placed = async (): Promise<readonly string[]> => {
+    const held = new Set(
+      (await storage.personalKeys.list("c-1")).map((one) => one.key.fingerprint),
+    );
+    return (await events()).flatMap(({ payload }) => {
+      const { address, state } = payload as {
+        readonly address?: Enveloped;
+        readonly state?: { readonly address: Enveloped };
+      };
+      const value = address ?? state?.address;
+      if (value === undefined) return [];
+      return [held.has(value.$personal.key) ? value.$personal.category : "gone"];
+    });
+  };
+  return { storage, orders, placing, told, sealedIn, write, events, placed };
+};
+
+const walked = async (storage: Storage, position: number): Promise<void> => {
+  await storage.checkpointStore.set(`${BACKFILL_PREFIX}m1:started`, 1);
+  await storage.checkpointStore.set(`${BACKFILL_PREFIX}m1:stores`, 1);
+  await storage.checkpointStore.set(`${BACKFILL_PREFIX}m1:position`, position);
+};
+
+describe("before a forgetting asked for now", () => {
+  it("puts every value of the person where its field is, a page at a time, a process's state too", async () => {
+    const { placing, sealedIn, write, placed, events } = await opened();
+    for (const at of [day(1), day(2), day(3)]) await write(at, await sealedIn("orders"));
+    await write(day(4), { state: await sealedIn("orders"), kept: true }, [
+      processAggregateType("shipping"),
+      "ProcessStarted",
+    ]);
+    await placing.now("c-1");
+    expect(await placed()).toEqual(["audits", "audits", "audits", "audits"]);
+    expect((await events()).at(-1)?.payload).toMatchObject({ kept: true });
+  });
+
+  it("reads only what came after the walk", async () => {
+    const { placing, sealedIn, write, placed, storage } = await opened();
+    for (const at of [day(1), day(2), day(3)]) await write(at, await sealedIn("orders"));
+    await walked(storage, 2);
+    await placing.now("c-1");
+    expect(await placed()).toEqual(["orders", "orders", "audits"]);
+  });
+
+  it("leaves alone a field that never moved", async () => {
+    const { before: _, ...still } = MOVED;
+    const { placing, sealedIn, write, placed } = await opened(still);
+    await write(day(1), await sealedIn("orders"));
+    await placing.now("c-1");
+    expect(await placed()).toEqual(["orders"]);
+  });
+
+  it("leaves alone what is in the clear, another person's, or under no key left", async () => {
+    const { placing, sealedIn, write, events, orders } = await opened();
+    await write(day(1), { address: "in the clear" });
+    await write(day(2), await sealedIn("orders", orders, "c-2"));
+    await write(day(3), null);
+    await write(day(4), await sealedIn("orders", await newStoredKey()));
+    const before = await events();
+    await placing.now("c-1");
+    expect(await events()).toEqual(before);
+  });
+
+  it("drops the snapshot of what it seals anew", async () => {
+    const { placing, sealedIn, write, storage } = await opened();
+    await write(day(1), await sealedIn("orders"));
+    const stream = { aggregateType: "customer", aggregateId: "c-1" };
+    await storage.snapshotStore.put({
+      ...stream,
+      version: 1,
+      state: "{}",
+      fingerprint: "f",
+      persons: [],
+    });
+    expect(await storage.snapshotStore.get(stream)).not.toBeNull();
+    await placing.now("c-1");
+    expect(await storage.snapshotStore.get(stream)).toBeNull();
+  });
+
+  it("seals for good what its new category was forgotten of since the move, and tells it", async () => {
+    const { placing, sealedIn, write, placed, told } = await opened({
+      ...MOVED,
+      acceptedAt: day(2),
+    });
+    await write(day(1), await sealedIn("orders"));
+    await write(
+      day(3),
+      {
+        personId: "c-1",
+        reason: "requested",
+        whole: false,
+        categories: ["audits"],
+        retained: [],
+        expired: [],
+        fingerprints: [],
+      },
+      [BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT],
+    );
+    await placing.now("c-1");
+    expect(await placed()).toEqual(["gone"]);
+    expect(told).toEqual(["sealed"]);
+  });
+});
+
+describe("a forgetting applied again", () => {
+  it("finds what was written by then where its field was, names its keys, and has the walk come back to it", async () => {
+    const { placing, sealedIn, write, placed, storage, orders } = await opened();
+    const audits = await newStoredKey();
+    await storage.personalKeys.add("c-1", "audits", audits);
+    for (const at of [day(1), day(2), day(11)]) await write(at, await sealedIn("audits", audits));
+    await walked(storage, 3);
+    const named = await storage.transact((transaction) => placing.asOf(transaction, "c-1", day(5)));
+    expect(await placed()).toEqual(["orders", "orders", "audits"]);
+    expect([...new Set(named)]).toEqual([orders.fingerprint]);
+    expect(await storage.checkpointStore.get(`${BACKFILL_PREFIX}m1:position`)).toBe(0);
+    expect(await storage.checkpointStore.get(`${BACKFILL_PREFIX}m1:stores`)).toBe(0);
+  });
+
+  it("names the keys of what is there already, as another applied before left it, and of nothing written since", async () => {
+    const { placing, sealedIn, write, storage } = await opened();
+    const audits = await newStoredKey();
+    await storage.personalKeys.add("c-1", "audits", audits);
+    await write(day(1), await sealedIn("audits", audits));
+    await write(day(13), await sealedIn("audits", await newStoredKey()));
+    await walked(storage, 2);
+    expect(
+      await storage.transact((transaction) => placing.asOf(transaction, "c-1", day(12))),
+    ).toEqual([audits.fingerprint]);
+    expect(await storage.checkpointStore.get(`${BACKFILL_PREFIX}m1:position`)).toBe(2);
+  });
+
+  it("takes a value whose field was in a category the code no longer declares to where it is now", async () => {
+    const { placing, sealedIn, write, placed, storage } = await opened({
+      ...MOVED,
+      before: [{ categories: ["removed"], acceptedAt: day(0) }],
+    });
+    await write(day(1), await sealedIn("orders"));
+    await storage.transact((transaction) => placing.asOf(transaction, "c-1", day(5)));
+    expect(await placed()).toEqual(["audits"]);
+  });
+
+  it("reached what was written by then in a category it covers, under a key still held", async () => {
+    const { placing, sealedIn, write, storage } = await opened();
+    const reaches = (asked: string, category: string): Promise<boolean> =>
+      placing.reaches(storage, "c-1", asked, (key) => key.category === category);
+    await write(day(1), { address: "in the clear" });
+    await write(day(2), await sealedIn("orders", await newStoredKey()));
+    await write(day(3), null);
+    await write(day(4), await sealedIn("orders"));
+    expect(await reaches(day(5), "orders")).toBe(true);
+    expect(await reaches(day(5), "audits")).toBe(false);
+    expect(await reaches(day(12), "audits")).toBe(true);
+    expect(await reaches(day(3), "orders")).toBe(false);
+    await write(day(13), await sealedIn("orders"));
+    expect(await reaches(day(3), "orders")).toBe(false);
+  });
+
+  it("reached nothing of a field that never moved", async () => {
+    const { before: _, ...still } = MOVED;
+    const { placing, sealedIn, write, storage } = await opened(still);
+    await write(day(1), await sealedIn("orders"));
+    expect(await placing.reaches(storage, "c-1", day(12), () => true)).toBe(false);
+  });
+});

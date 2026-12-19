@@ -52,6 +52,7 @@ import {
 import { FORGET_LEDGER_LANDED, type Landing, landingOf } from "./landing.ts";
 import { forgetLedgerCarryAge } from "./ledger-carry.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
+import type { ReachesFunction } from "./placing.ts";
 import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
 import { dropWaitsRows } from "./redaction-waits.ts";
@@ -167,6 +168,8 @@ export interface RetentionDueFunction {
     personId: string,
     now: Date,
     keys: readonly HeldPersonalKey[] | null,
+    // When the forgetting was asked for, by which a field that moved since counts.
+    asked?: string,
   ): Promise<boolean>;
 }
 
@@ -246,6 +249,8 @@ export interface DueKeysOfArgs {
   readonly categories: PersonalCategories;
   readonly retentionDue: RetentionDueFunction;
   readonly clock: Pick<Clock, "now">;
+  // Left out where no field is marked personal.
+  readonly reaches?: ReachesFunction | undefined;
 }
 
 type DueStores = Pick<
@@ -259,13 +264,16 @@ export interface DueKeysOfFunction {
 
 // The keys in force the entry covers and names, as the stores given hold them, `null` when the
 // forgetting is not due: it covers no category the app has, the stores hold its event, the person
-// holds no such key, or, for one the retention made, the retention would not forget them now.
+// holds no such key, or, for one the retention made, the retention would not forget them now. None
+// when all it reached is under the key of a category its field had left by then, as in a copy from
+// before the move.
 export const dueKeysOf: DueKeysOfFunction =
-  ({ entry, categories, retentionDue, clock }) =>
+  ({ entry, categories, retentionDue, clock, reaches }) =>
   async (stores) => {
-    const coverage = coverageOf(entry, categories, await keepingOf(stores, categories));
-    if (coverage === null) return null;
     const { personId, eventId, reason, fingerprints } = entry;
+    const asked = eventId === undefined ? undefined : entry.forgottenAt;
+    const coverage = coverageOf(entry, categories, await keepingOf(stores, categories, asked));
+    if (coverage === null) return null;
     if (eventId !== undefined) {
       const applied = await stores.eventStore.readOne({
         aggregateType: BOUNDA_AGGREGATE,
@@ -274,11 +282,22 @@ export const dueKeysOf: DueKeysOfFunction =
       });
       if (applied !== null) return null;
     }
-    const covered = namedKeysOf(coverage, await stores.personalKeys.list(personId), fingerprints);
-    if (covered.length === 0) return null;
+    const held = await stores.personalKeys.list(personId);
+    const covered = namedKeysOf(coverage, held, fingerprints);
+    if (covered.length === 0) {
+      // What the retention made, its sweep makes again.
+      if (reason === "retention" || asked === undefined || reaches === undefined) return null;
+      const reached = await reaches(
+        stores,
+        personId,
+        asked,
+        (key) => coveredBy(coverage.scope, [key], coverage.ends).length > 0,
+      );
+      return reached ? covered : null;
+    }
     if (reason !== "retention") return covered;
     const keys = coverage.scope.kind === "whole" ? null : covered;
-    return (await retentionDue(stores, personId, clock.now(), keys)) ? covered : null;
+    return (await retentionDue(stores, personId, clock.now(), keys, asked)) ? covered : null;
   };
 
 export interface DatabaseStand {
@@ -361,7 +380,8 @@ export const forgetAgain: ForgetAgainFunction = async ({
   if (ahead !== undefined) throw new CategoryAheadError(ahead);
   const asScope = coverageOf(entry, categories, await keepingOf(storage, categories))?.scope;
   if (asScope === undefined) return null;
-  const dueKeys = dueKeysOf({ entry, categories, retentionDue, clock });
+  const placing = intentions.placing();
+  const dueKeys = dueKeysOf({ entry, categories, retentionDue, clock, reaches: placing?.reaches });
   // A category's retention destroys the keys it found due, whatever their category's basis.
   const scopeOf = (covered: readonly HeldPersonalKey[]): ForgetScope =>
     reason === "retention" && asScope.kind !== "whole"
@@ -384,6 +404,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
     await intentions.record(fingerprints === undefined ? recorded : { ...recorded, fingerprints });
   }
   const correlationId = ids.next();
+  if (complete) await placing?.unwrap(personId);
   // A complete entry is due only while the person holds a key it names, so it is never stale; an
   // intention of its own takes another that names a key given meanwhile, as `forget` does.
   for (;;) {
@@ -403,12 +424,18 @@ export const forgetAgain: ForgetAgainFunction = async ({
       work: async (transaction) => {
         const covered = await dueKeys(transaction);
         if (covered === null) return null;
+        const placed = complete
+          ? ((await placing?.asOf(transaction, personId, forgottenAt)) ?? [])
+          : [];
         return forgetWithin({
           transaction,
           ids,
           clock,
           personId,
-          intention,
+          intention:
+            fingerprints === undefined || placed.length === 0
+              ? intention
+              : { ...intention, fingerprints: [...new Set([...fingerprints, ...placed])] },
           context: startedBy(correlationId, by),
           categories,
           recipients,

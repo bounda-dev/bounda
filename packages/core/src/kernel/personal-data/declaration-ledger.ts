@@ -2,6 +2,7 @@ import type {
   AcceptedCategory,
   AcceptedDeclaration,
   AcceptedField,
+  AcceptedFieldPlace,
 } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import { digest } from "../read-model/fingerprint.ts";
@@ -19,6 +20,9 @@ const ruleAt = (at: number, category: string): string => `${CHANGES}:${at}:${cat
 // names its category by a digest, which the reader tells among the names it knows.
 const fieldAt = (at: number, field: string, nth: number): string =>
   `${CHANGES}:${at}:field:${field}:${nth}`;
+// The same of each place the field was in before, numbered from `0`, the oldest.
+const placeAt = (at: number, field: string, place: number, nth: number): string =>
+  `${CHANGES}:${at}:before:${field}:${place}:${nth}`;
 const named = (category: string): number => Number.parseInt(digest(category).slice(0, 12), 16);
 
 const WITHOUT_END = 0;
@@ -157,17 +161,31 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       const read = new Map<string, AcceptedField>();
       if (store === null || latest === 0) return read;
       const byDigest = new Map(known.map((category) => [named(category), category]));
-      for (const field of fields) {
+      const placed = async (
+        name: (nth: number) => string,
+      ): Promise<AcceptedFieldPlace | undefined> => {
         const categories: string[] = [];
         let acceptedAt: string | undefined;
         for (let nth = 0; ; nth += 1) {
-          const [mark] = await store.readMark(fieldAt(latest, field, nth));
+          const [mark] = await store.readMark(name(nth));
           if (mark === undefined) break;
           acceptedAt = mark.raisedAt;
           const category = byDigest.get(mark.value);
           if (category !== undefined) categories.push(category);
         }
-        if (acceptedAt !== undefined) read.set(field, { categories, acceptedAt });
+        return acceptedAt === undefined ? undefined : { categories, acceptedAt };
+      };
+      for (const field of fields) {
+        const place = await placed((nth) => fieldAt(latest, field, nth));
+        if (place === undefined) continue;
+        const before: AcceptedFieldPlace[] = [];
+        for (;;) {
+          const at = before.length;
+          const earlier = await placed((nth) => placeAt(latest, field, at, nth));
+          if (earlier === undefined) break;
+          before.push(earlier);
+        }
+        read.set(field, { ...place, ...(before.length === 0 ? {} : { before }) });
       }
       return read;
     },
@@ -183,12 +201,18 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
           raisedAt: rule.acceptedAt,
         });
       }
-      for (const [field, { categories, acceptedAt }] of Object.entries(declaration.fields ?? {})) {
+      const place = async (
+        { categories, acceptedAt }: AcceptedFieldPlace,
+        name: (nth: number) => string,
+      ): Promise<void> => {
         for (const [nth, category] of categories.entries()) {
-          await ledger.raiseMark(fieldAt(at, field, nth), {
-            value: named(category),
-            raisedAt: acceptedAt,
-          });
+          await ledger.raiseMark(name(nth), { value: named(category), raisedAt: acceptedAt });
+        }
+      };
+      for (const [field, accepted] of Object.entries(declaration.fields ?? {})) {
+        await place(accepted, (nth) => fieldAt(at, field, nth));
+        for (const [index, earlier] of (accepted.before ?? []).entries()) {
+          await place(earlier, (nth) => placeAt(at, field, index, nth));
         }
       }
       await ledger.raiseMark(CHANGES, { value: at, raisedAt });

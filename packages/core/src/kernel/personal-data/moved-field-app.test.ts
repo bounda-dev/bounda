@@ -511,6 +511,78 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     }
   });
 
+  // Started over the first one's database with the address moved, its worker yet to run.
+  const deployed = async (first: Deploy, second: Deploy, act = async (_: Started) => {}) => {
+    const adapter = adapterOf();
+    const before = await started(adapter, first, runningClock());
+    await before.order("c-1");
+    await act(before);
+    await before.app.stop();
+    return { adapter, ...(await started(adapter, second, before.clock)) };
+  };
+
+  it("leaves in force what had moved by a forgetting of the category it left, before the value was moved", async () => {
+    const { adapter, app, pass, address } = await deployed(
+      { address: "contact" },
+      { address: "invoices" },
+    );
+    expect(await address()).toBe("contact");
+    await app.forget("c-1", { categories: ["contact"] as never });
+    expect(await address()).toBe("invoices");
+    expect(await keyOf(adapter, "contact")).toEqual([]);
+    expect(await keyOf(adapter, "invoices")).toMatchObject([{ retainedSince: null }]);
+    await pass(1);
+    expect(await address()).toBe("invoices");
+  });
+
+  it("destroys nothing of what had moved when the app stood stopped past the retention it left", async () => {
+    const { adapter, pass, address } = await deployed(
+      { address: "contact" },
+      { address: "invoices" },
+      async ({ clock }) => clock.set(new Date(clock.now().getTime() + 31 * DAY)),
+    );
+    await pass(0);
+    expect(await keyOf(adapter, "contact")).toEqual([]);
+    expect(await address()).toBe("invoices");
+    await pass(6 * 365 - 40);
+    expect(await address()).toBe("invoices");
+  });
+
+  it("destroys what a forgetting asked before the move reached, and not what was written after it", async () => {
+    const adapter = adapterOf();
+    const first = await started(adapter, { address: "contact" }, runningClock());
+    await first.order("c-1");
+    const [key] = await keyOf(adapter, "contact");
+    const ledger = await ledgerFor(adapter).createForgetLedger({ tenant: "default" });
+    // Its commit never came: the process stopped in between.
+    await ledger.append([
+      {
+        personId: "c-1",
+        categories: ["contact"],
+        eventId: "asked",
+        forgottenAt: first.clock.now().toISOString(),
+        reason: "requested",
+        fingerprints: [key?.key.fingerprint as string],
+        committed: false,
+      },
+    ]);
+    await first.order("c-1");
+    await first.app.stop();
+    const { app, pass } = await started(adapter, { address: "invoices" }, first.clock);
+    // Past the time another instance is given to commit it.
+    await pass(1);
+    const held = await keyOf(adapter, "invoices");
+    const ordered = (await app.events.read({ limit: 1000 })).filter(
+      ({ type }) => type === "Ordered",
+    );
+    expect(
+      ordered.map(({ payload }) => {
+        const { $personal: sealed } = (payload as { readonly address: Sealed }).address;
+        return held.some(({ key }) => key.fingerprint === sealed.key);
+      }),
+    ).toEqual([false, true]);
+  });
+
   it("leaves what a forgetting kept to the term of a category that keeps it for less, once accepted", async () => {
     const { app, pass, address, forgotten } = await moved(
       { address: "invoices" },
