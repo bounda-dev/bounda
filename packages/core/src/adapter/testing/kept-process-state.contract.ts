@@ -57,13 +57,17 @@ interface Deploy {
   readonly exempt: boolean;
   // Whether its state has the two tax ids in one field, which an upcast makes of the two.
   readonly joined: boolean;
+  // Whether its state marks them in a category that keeps less, as no law asks for it.
+  readonly moved: boolean;
 }
+
+const FIRST: Deploy = { exempt: true, joined: false, moved: false };
 
 const invoices = { category: "invoices" as never };
 const contact = { category: "contact" as never };
 
 const registryFor = (
-  { exempt, joined }: Deploy,
+  { exempt, joined, moved }: Deploy,
   heard: (state: Step["state"]) => void,
 ): Registry => {
   const kept = {
@@ -142,10 +146,11 @@ const registryFor = (
               state: ({ z, personal, notPersonal, deadline }: ProcessStateArgs) => {
                 const marked = (category: typeof invoices) =>
                   personal(z.string(), category).nullable().default(null);
+                const taxIds = moved ? contact : invoices;
                 return z.object({
                   ...(joined
                     ? { both: marked(invoices) }
-                    : { first: marked(invoices), last: marked(invoices), made: marked(invoices) }),
+                    : { first: marked(taxIds), last: marked(taxIds), made: marked(taxIds) }),
                   mail: marked(contact),
                   steps: notPersonal(z.number()).default(0),
                   due: deadline(),
@@ -215,7 +220,7 @@ const worldOf = async (storage: Adapter) => {
       clock,
     });
   };
-  const apps = [await deployed({ exempt: true, joined: false })];
+  const apps = [await deployed(FIRST)];
   const app = () => apps.at(-1) as BoundaApp<Registry>;
   const settled = async (): Promise<void> => {
     await app().runUntilIdle();
@@ -240,8 +245,8 @@ const worldOf = async (storage: Adapter) => {
       await settled();
     },
     ask,
-    forget: async () => {
-      await app().forget("ana");
+    forget: async (categories?: readonly string[]) => {
+      await app().forget("ana", categories === undefined ? {} : ({ categories } as never));
       await settled();
     },
     pass: async (days: number) => {
@@ -251,7 +256,11 @@ const worldOf = async (storage: Adapter) => {
     },
     // Another deploy of the app, on the same database.
     deploy: async (deploy: Partial<Deploy>) => {
-      apps.push(await deployed({ exempt: true, joined: false, ...deploy }));
+      apps.push(await deployed({ ...FIRST, ...deploy }));
+      await settled();
+    },
+    accept: async () => {
+      await app().acceptPersonalDataChanges();
       await settled();
     },
     exported: async () => JSON.stringify(await app().exportPersonalData("ana")),
@@ -365,6 +374,17 @@ const CASES: readonly Case[] = [
     inForce: ["contact", "invoices"],
   },
   {
+    name: "but for what a step copies of it to a category nobody forgot",
+    given: async ({ order, forget, ask }) => {
+      await order("old");
+      await forget(["invoices"]);
+      await ask("copyFirst");
+    },
+    exempt: { ...OLD, mail: "old" },
+    none: { mail: "old" },
+    inForce: ["contact"],
+  },
+  {
     name: "beside what a step gives a field of another category",
     given: keptThen("fresh"),
     exempt: { ...OLD, mail: "fresh" },
@@ -412,6 +432,18 @@ export const keptProcessStateContract: KeptProcessStateContractFunction = ({ cre
         expect(await world.ask("nothing")).toEqual({});
         expect(await world.letters()).toEqual([]);
       });
+    });
+
+    it("keeps what a step writes back while its field waits to move to another category, and after", async () => {
+      const world = await open();
+      await backThen()(world);
+      await world.deploy({ moved: true });
+      expect(await world.ask("count")).toEqual(BACK);
+      await world.accept();
+      expect(await world.ask("count")).toEqual(BACK);
+      await world.deploy({ moved: true, exempt: false });
+      expect(await world.ask("nothing")).toEqual({ last: "new" });
+      expect(await world.letters()).toEqual([]);
     });
 
     it("leaves nothing of it once its retention ends, whatever wrote it since", async () => {
