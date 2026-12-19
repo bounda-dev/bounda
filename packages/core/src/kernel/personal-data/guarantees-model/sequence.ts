@@ -113,7 +113,10 @@ export const runSequence: RunSequenceFunction = async ({
       state = after(state, step, at, { event, texts }).state;
       if (world.stuck() !== null) say(`work due at ${world.stuck()} is never done`);
       for (const { subscriber, why } of await world.failures()) {
-        const known = adapter === "sqlite" && subscriber === "snapshot:customer";
+        const known =
+          adapter === "sqlite" &&
+          subscriber === "snapshot:customer" &&
+          why.startsWith("UNIQUE constraint failed: bounda_person_rows.");
         if (!known || into.includes("second snapshot")) say(`${subscriber} fails: ${why}`);
       }
       await check(world, state, say);
