@@ -10,13 +10,16 @@ import {
 } from "./markdown.ts";
 
 // The docs' map, as `docs/src/sidebar.ts` writes it: what the pack reads of it.
+export interface DocsPage {
+  // Its path on the site, such as `guides/testing`.
+  readonly slug: string;
+  // The pages that go deeper into it, listed under it.
+  readonly details?: readonly DocsPage[];
+}
+
 export interface DocsSection {
   readonly label: string;
-  readonly groups: readonly {
-    readonly label: string;
-    // A page by its path on the site, such as `guides/testing`.
-    readonly pages: readonly { readonly slug: string }[];
-  }[];
+  readonly groups: readonly { readonly label: string; readonly pages: readonly DocsPage[] }[];
 }
 
 export interface RenderIndexArgs {
@@ -34,19 +37,18 @@ const slugOf = (path: string): string => path.replace(/(?:\/index)?\.md$/, "");
 
 export const renderIndex: RenderIndexFunction = ({ pages, sections, version, site }) => {
   const bySlug = new Map(pages.map((page) => [slugOf(page.path), page]));
+  const linesOf = ({ slug, details = [] }: DocsPage): readonly string[] => {
+    const page = bySlug.get(slug);
+    if (page === undefined) throw new Error(`the sidebar lists ${slug}, which is no page`);
+    return [
+      `- [${page.title}](./${page.path}): ${page.description}`,
+      ...details.flatMap(linesOf).map((line) => `  ${line}`),
+    ];
+  };
   const listed = sections.flatMap(({ label, groups }) => [
     `## ${label}`,
     "",
-    ...groups.flatMap((group) => [
-      `### ${group.label}`,
-      "",
-      ...group.pages.map(({ slug }) => {
-        const page = bySlug.get(slug);
-        if (page === undefined) throw new Error(`the sidebar lists ${slug}, which is no page`);
-        return `- [${page.title}](./${page.path}): ${page.description}`;
-      }),
-      "",
-    ]),
+    ...groups.flatMap((group) => [`### ${group.label}`, "", ...group.pages.flatMap(linesOf), ""]),
   ]);
   return [
     "# Bounda documentation",
@@ -79,13 +81,18 @@ const walk = async (directory: string): Promise<readonly string[]> => {
     .toSorted();
 };
 
+const slugsOf = ({ slug, details = [] }: DocsPage): readonly string[] => [
+  slug,
+  ...details.flatMap(slugsOf),
+];
+
 const outputOf = (path: string): string => path.replace(/\.mdx$/, ".md");
 
 export const packDocs: PackDocsFunction = async ({ source, target, sections, version, site }) => {
   const files = await walk(source);
   // A page missing here fails the pack, so a new one cannot ship without a place in the sidebar.
   const listed = new Set(
-    sections.flatMap(({ groups }) => groups.flatMap(({ pages }) => pages.map(({ slug }) => slug))),
+    sections.flatMap(({ groups }) => groups.flatMap(({ pages }) => pages.flatMap(slugsOf))),
   );
   const unknown = files.filter(
     (path) => !/\.mdx?$/.test(path) || !listed.has(slugOf(outputOf(path))),

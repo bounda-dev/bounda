@@ -97,6 +97,22 @@ describe("packDocs", () => {
     await expect(readFile(join(target, "guides/removed.md"), "utf8")).rejects.toThrow();
   });
 
+  it("packs the pages the sidebar lists under another", async () => {
+    await write("guides/testing.md", page("Testing"));
+    await write("guides/doubles.md", page("Doubles"));
+    const pages = [{ slug: "guides/testing", details: [{ slug: "guides/doubles" }] }];
+
+    const files = await packDocs({
+      source,
+      target,
+      sections: [{ label: "Build", groups: [{ label: "Testing", pages }] }],
+      version: "0.2.0",
+      site: SITE,
+    });
+
+    expect(files).toEqual(["README.md", "guides/doubles.md", "guides/testing.md"]);
+  });
+
   it("refuses a page the sidebar does not list and a file that is not Markdown", async () => {
     await write("guides/launch.md", page("Launch"));
     await write("guides/testing.svg", "<svg />");
@@ -183,7 +199,7 @@ describe("packDocs", () => {
 });
 
 describe("renderIndex", () => {
-  it("lists the pages by section and group, in the sidebar's order, with their descriptions", () => {
+  it("lists the pages by section and group, in the sidebar's order, with their descriptions, and under each the ones that go deeper", () => {
     const pages = [
       { path: "guides/a.md", title: "A", description: "First.", body: "" },
       { path: "guides/index.md", title: "Guides", description: "All of them.", body: "" },
@@ -193,8 +209,8 @@ describe("renderIndex", () => {
       {
         label: "Build",
         groups: [
-          { label: "Deciding", pages: [{ slug: "guides/a" }] },
-          { label: "Reading", pages: [{ slug: "concepts/z" }, { slug: "guides" }] },
+          { label: "Deciding", pages: [{ slug: "guides/a", details: [{ slug: "concepts/z" }] }] },
+          { label: "Reading", pages: [{ slug: "guides" }] },
         ],
       },
     ];
@@ -210,10 +226,10 @@ describe("renderIndex", () => {
         "### Deciding",
         "",
         "- [A](./guides/a.md): First.",
+        "  - [Z](./concepts/z.md): Why.",
         "",
         "### Reading",
         "",
-        "- [Z](./concepts/z.md): Why.",
         "- [Guides](./guides/index.md): All of them.",
         "",
       ].join("\n"),

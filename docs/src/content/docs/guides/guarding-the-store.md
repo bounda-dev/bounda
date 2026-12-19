@@ -1,5 +1,5 @@
 ---
-title: Testing against stored history
+title: Checking a release against real data
 description: Capture samples of what a real store holds and check every release against them.
 ---
 

@@ -1,5 +1,5 @@
 ---
-title: Testing old history
+title: Testing with old events
 description: Seed a test app with the events an older version of your code stored, and check what today's code makes of them.
 ---
 

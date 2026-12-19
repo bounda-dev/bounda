@@ -55,7 +55,8 @@ A project from `create-bounda` comes with a ledger: `./ledger/forget-ledger.db` 
 out of Git; a third PostgreSQL database, in `FORGET_LEDGER_URL`; or the keeper on Cloudflare.
 
 Its other keys, such as `keepFor` and `timeout`, are in [the configuration
-reference](/reference/configuration/personal-data/#forgetledgerstore).
+reference](/reference/configuration/personal-data/#forgetledgerstore). [Keeping the forget
+ledger](/personal-data/ledger-upkeep/) says how long an entry stays and how to prune it.
 
 ### On Cloudflare
 
