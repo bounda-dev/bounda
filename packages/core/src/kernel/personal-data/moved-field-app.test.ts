@@ -27,7 +27,8 @@ interface Sealed {
 
 const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
 
-// Kept by law for years, as long or for one, and kept for a month on consent.
+// Kept by law for years, as long or for one, for a month on consent, and for years past whatever
+// the person asks but an objection.
 const categoriesOf = (retired: boolean) => ({
   invoices: {
     basis: "legal-obligation",
@@ -39,10 +40,11 @@ const categoriesOf = (retired: boolean) => ({
   receipts: { basis: "legal-obligation", retention: "1y", ...said },
   contact: { basis: "consent", retention: "30d", ...said },
   news: { basis: "consent", retention: "30d", ...said },
+  census: { basis: "public-task", retention: "6y", ...said },
 });
 
 // The category the address is marked in, `undefined` for the default one.
-type Address = "invoices" | "books" | "receipts" | "contact" | "news" | undefined;
+type Address = "invoices" | "books" | "receipts" | "contact" | "news" | "census" | undefined;
 
 // How the address is named: `address`, `addr`, or `address` as an upcast renames `addr`.
 type Named = "address" | "addr" | "renamed";
@@ -676,6 +678,166 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     },
   );
 
+  // As the ledger holds one the database lacks.
+  const askedAgain = async (
+    adapter: Adapter,
+    {
+      at,
+      ...entry
+    }: { readonly at: string; readonly categories: readonly string[] } & Partial<{
+      readonly reason: "requested" | "objection";
+      readonly fingerprints: readonly string[];
+    }>,
+  ): Promise<void> => {
+    const ledger = await ledgerFor(adapter).createForgetLedger({ tenant: "default" });
+    await ledger.append([
+      {
+        personId: "c-1",
+        eventId: "asked",
+        forgottenAt: at,
+        reason: "requested",
+        fingerprints: ["elsewhere"],
+        ...entry,
+      },
+    ]);
+  };
+
+  it("applies no forgetting again to a person whose values were all written after it was asked", async () => {
+    const adapter = adapterOf();
+    const first = await started(adapter, { address: "contact" }, runningClock());
+    await first.order("c-2");
+    await first.app.stop();
+    const { app, clock, order, pass, forgotten } = await started(
+      adapter,
+      { address: "invoices" },
+      first.clock,
+    );
+    await pass(1);
+    await askedAgain(adapter, { at: clock.now().toISOString(), categories: ["invoices"] });
+    clock.set(new Date(clock.now().getTime() + DAY));
+    await order("c-1");
+    await app.restored();
+    await pass(1);
+    expect(await forgotten()).toEqual([]);
+    expect(await keyOf(adapter, "invoices")).toMatchObject([{ retainedSince: null }]);
+  });
+
+  it("says nothing of a category forgotten again whose key was given to the person since", async () => {
+    const { adapter, app, clock, order, pass, forgotten } = await deployed(
+      { address: "contact" },
+      { address: "census" },
+    );
+    await pass(1);
+    await askedAgain(adapter, {
+      at: clock.now().toISOString(),
+      categories: ["census"],
+      reason: "objection",
+    });
+    clock.set(new Date(clock.now().getTime() + DAY));
+    await order("c-1");
+    await app.restored();
+    await pass(1);
+    expect(await forgotten()).toMatchObject([{ categories: [], retained: [], whole: false }]);
+    expect(await keyOf(adapter, "census")).toMatchObject([{ retainedSince: null }]);
+  });
+
+  it("ends again what an objection ended, whatever the category its field moved to since would keep", async () => {
+    const { adapter, app, address, pass } = await deployed(
+      { address: "census" },
+      { address: "receipts" },
+      async (before) => {
+        await forgetting(["census"])(before);
+        expect(await before.address()).toBe("census");
+      },
+    );
+    const [kept] = await keyOf(adapter, "census");
+    expect(kept?.retainedSince).toEqual(expect.any(String));
+    await askedAgain(adapter, {
+      at: kept?.retainedSince as string,
+      categories: ["census"],
+      reason: "objection",
+      fingerprints: [kept?.key.fingerprint as string],
+    });
+    await app.restored();
+    await pass(1);
+    expect(await address()).toBeNull();
+  });
+
+  it("leaves what waited in the category its field had left when the one it moved to was forgotten, and destroys what was written in that one", async () => {
+    const { adapter, app, clock, order, pass } = await moved(
+      { address: "invoices" },
+      { address: "contact" },
+    );
+    await order("c-1");
+    const at = clock.now().toISOString();
+    await pass(1);
+    await app.acceptPersonalDataChanges();
+    await pass(1);
+    const [held] = await keyOf(adapter, "contact");
+    await askedAgain(adapter, {
+      at,
+      categories: ["contact"],
+      fingerprints: [held?.key.fingerprint as string],
+    });
+    await app.restored();
+    await pass(1);
+    const keys = await keyOf(adapter, "contact");
+    const ordered = (await app.events.read({ limit: 1000 })).filter(
+      ({ type }) => type === "Ordered",
+    );
+    expect(
+      ordered.map(({ payload }) => {
+        const { $personal: sealed } = (payload as { readonly address: Sealed }).address;
+        return keys.some(({ key }) => key.fingerprint === sealed.key);
+      }),
+    ).toEqual([true, false]);
+  });
+
+  // Written past the runtime: what a payload carried in may be sealed for another person.
+  it.each(["now", "again"] as const)(
+    "leaves to another person what the event of one forgotten %s holds of theirs",
+    async (when) => {
+      const adapter = adapterOf();
+      const first = await started(adapter, { address: "contact" }, runningClock());
+      await first.order("c-2");
+      await first.order("c-1");
+      const { eventStore, personalKeys } = await adapter.createStorage();
+      const read = async () =>
+        (await eventStore.readByPerson({ person: "c-1", afterPosition: 0, limit: 10 })).filter(
+          ({ type }) => type === "Ordered",
+        );
+      const [theirs] = (
+        await eventStore.readByPerson({ person: "c-2", afterPosition: 0, limit: 1 })
+      ).map(({ payload }) => (payload as { readonly address: Sealed }).address);
+      const [own] = await read();
+      await eventStore.reseal([
+        {
+          position: own?.position as number,
+          payload: { ...(own?.payload as object), address: theirs },
+          person: "c-1",
+        },
+      ]);
+      await first.app.stop();
+      const { app, clock, pass } = await started(adapter, { address: "invoices" }, first.clock);
+      if (when === "now") await app.forget("c-1", { categories: ["contact"] as never });
+      else {
+        const [held] = await keyOf(adapter, "contact");
+        await askedAgain(adapter, {
+          at: clock.now().toISOString(),
+          categories: ["contact", "invoices"],
+          fingerprints: [held?.key.fingerprint as string],
+        });
+        await app.restored();
+      }
+      await pass(1);
+      const [event] = await read();
+      expect(event?.payload).toMatchObject({ address: theirs });
+      expect(await personalKeys.find("c-2", theirs?.$personal.key as string)).toMatchObject({
+        retainedSince: null,
+      });
+    },
+  );
+
   it("leaves what a forgetting kept to the term of a category that keeps it for less, once accepted", async () => {
     const { app, pass, address, forgotten } = await moved(
       { address: "invoices" },
@@ -1044,6 +1206,52 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     await other.app.acceptPersonalDataChanges();
     await one.pass(1);
     expect(await one.address()).toBeNull();
+  });
+});
+
+describe("a copy from before a move out and back, its person forgotten in between, on SQLite (node:sqlite)", () => {
+  const run = async (accepts: boolean) => {
+    const directory = mkdtempSync(join(tmpdir(), "bounda-moved-back-"));
+    const open = (file: string) => createNodeSqliteAdapter(join(directory, file));
+    const [ledger, keys, clock] = [memory(), createTestKeys(), runningClock()];
+    const deployed = (adapter: Adapter, address: Address) =>
+      started(adapter, { address }, clock, ledger, keys);
+    const { adapter, db } = open("live.db");
+    const first = await deployed(adapter, "contact");
+    await first.order("c-1");
+    db.exec(`VACUUM INTO '${join(directory, "copy.db")}'`);
+    await first.app.stop();
+    const between = await deployed(adapter, "invoices");
+    await between.app.runUntilIdle();
+    await between.app.forget("c-1", { categories: ["contact" as never] });
+    await between.app.stop();
+    const back = await deployed(adapter, "contact");
+    await back.pass(1);
+    if (accepts) await back.app.acceptPersonalDataChanges();
+    await back.pass(1);
+    const live = await back.address();
+    await back.app.stop();
+    const copied = open("copy.db");
+    const again = await deployed(copied.adapter, "contact");
+    await again.pass(1);
+    const restored = await again.address();
+    const changes = await again.app.personalDataChanges();
+    await again.app.stop();
+    for (const database of [db, copied.db]) database.close();
+    rmSync(directory, { recursive: true });
+    return { live, restored, changes };
+  };
+
+  it("asks, as the database does, before what the forgetting left goes to what keeps it for less", async () => {
+    expect(await run(false)).toMatchObject({
+      live: "invoices",
+      restored: "invoices",
+      changes: [{ category: "contact", moved: { from: "invoices" } }],
+    });
+  });
+
+  it("asks nothing once the move back was accepted", async () => {
+    expect(await run(true)).toEqual({ live: "contact", restored: "contact", changes: [] });
   });
 });
 
