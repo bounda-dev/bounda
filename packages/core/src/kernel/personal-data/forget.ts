@@ -1,4 +1,5 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
+import type { RetainKeyArgs } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
 import { CategoryAheadError, ValidationError } from "../../contracts/errors.ts";
@@ -60,6 +61,11 @@ export interface ForgetWithinArgs {
    * scope covers named by it.
    */
   readonly checked?: boolean;
+  /**
+   * Keys made for what it reached under one given to the person since, which stays in force: kept
+   * already, they go unless it keeps their category.
+   */
+  readonly own?: readonly string[] | undefined;
 }
 
 export interface Forgotten {
@@ -130,7 +136,12 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
     if (applied !== null) return { held: applied };
   }
   const now = clock.now();
-  const keeping = await keepingOf(transaction, categories);
+  const current = await keepingOf(transaction, categories);
+  // One checked already is applied again: what it keeps goes by the moves that waited when it was
+  // asked for, and how long, as ever since, by those that wait now.
+  const keeping = checked
+    ? await keepingOf(transaction, categories, intention.forgottenAt)
+    : current;
   // A key the scope covers that the intention does not name was given to the person after it: a
   // caller that checked the intention already keeps it.
   const covered = coveredBy(
@@ -138,8 +149,11 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
     await transaction.personalKeys.list(personId),
     keeping.ends(intention.reason),
   );
+  const { own = [] } = args;
   const asked = covered.filter(
-    ({ key }) => fingerprints === undefined || fingerprints.includes(key.fingerprint),
+    ({ key }) =>
+      !own.includes(key.fingerprint) &&
+      (fingerprints === undefined || fingerprints.includes(key.fingerprint)),
   );
   if (!checked && asked.length < covered.length) return STALE_INTENTION;
   // Newer code declares the category, and may keep its key: nothing goes until that code runs.
@@ -173,20 +187,27 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
   const gone = new Set<string>();
   const expired = new Set<string>();
   let destroyed = 0;
+  // Since when and from what activity on it keeps a key of the category, `null` when it does not.
+  const keptAs = async (category: string): Promise<RetainKeyArgs | null> => {
+    if (scope.kind === "keys" || !keeping.keeps(category, intention.reason)) return null;
+    const { until, lastActiveAt } = await keptUntil(args, current, category, lastActive);
+    return until > now.getTime() ? { since: now.toISOString(), lastActiveAt } : null;
+  };
   for (const { category, key, retainedSince } of asked) {
-    if (scope.kind !== "keys" && keeping.keeps(category, intention.reason)) {
-      const kept = await keptUntil(args, keeping, category, lastActive);
-      if (kept.until > now.getTime()) {
-        await transaction.personalKeys.retain(personId, key.fingerprint, {
-          since: now.toISOString(),
-          lastActiveAt: kept.lastActiveAt,
-        });
-        continue;
-      }
+    const kept = await keptAs(category);
+    if (kept !== null) {
+      await transaction.personalKeys.retain(personId, key.fingerprint, kept);
+      continue;
     }
     if (await transaction.personalKeys.remove(personId, key.fingerprint)) destroyed += 1;
     // What an objection ends of an earlier forgetting is forgotten now, not expired.
     (retainedSince === null || scope.kind !== "keys" ? gone : expired).add(category);
+  }
+  // Their category is not forgotten: the key given since stays in force.
+  for (const fingerprint of own) {
+    const made = await transaction.personalKeys.find(personId, fingerprint);
+    if (made === null || (await keptAs(made.category)) !== null) continue;
+    if (await transaction.personalKeys.remove(personId, fingerprint)) destroyed += 1;
   }
   // A forgetting as a whole keeps nothing, unless a caller that checked its intention left a key
   // given after it in force; that key's category is then neither whole nor forgotten.
@@ -223,7 +244,7 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
       ? []
       : named.filter((category) => retainedAfter.has(category))) as StoredCategoryName[],
     expired: [...expired] as StoredCategoryName[],
-    fingerprints: [...asked.map(({ key }) => key.fingerprint), ...replaced],
+    fingerprints: [...asked.map(({ key }) => key.fingerprint), ...own, ...replaced],
     cancelledCommands: cancelled.map(({ dedupeKey, command }) => ({
       commandId: scheduledCommandId(dedupeKey) ?? dedupeKey,
       type: command.type,

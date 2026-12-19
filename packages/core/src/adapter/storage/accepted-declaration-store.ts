@@ -27,9 +27,9 @@ export interface AcceptedCategory {
 }
 
 /**
- * Where the database accepted the values of a field marked personal to be.
+ * Where the database accepted the values of a field marked personal to be, and since when.
  */
-export interface AcceptedField {
+export interface AcceptedFieldPlace {
   /**
    * The categories its values may be sealed in: those a move to a category that keeps less left
    * them in, until an operator accepts it, then the one the code marks it in.
@@ -39,6 +39,17 @@ export interface AcceptedField {
    * When the database took this in, as an ISO timestamp.
    */
   readonly acceptedAt: string;
+}
+
+/**
+ * Where a field's values are accepted to be now, and where they were before.
+ */
+export interface AcceptedField extends AcceptedFieldPlace {
+  /**
+   * Every place before this one, oldest first: a forgetting applied again goes by where the field
+   * was when it was asked for. Left out of a field that was never anywhere else.
+   */
+  readonly before?: readonly AcceptedFieldPlace[];
 }
 
 /**

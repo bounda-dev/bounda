@@ -118,6 +118,7 @@ export const createApplicationRecords: CreateApplicationRecordsFunction = ({
       intend: (args) => byHand(() => intentions.intend(args)),
       record,
       asked: (personId) => intentions.asked(personId),
+      placing: () => intentions.placing(),
       disclose: async (disclosures, at) => {
         for (const { person, ...disclosure } of disclosures) {
           await record({

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
 import type {
   ForgetLedger,
   ForgetLedgerEntry,
@@ -139,6 +140,7 @@ interface DatabaseArgs {
   readonly person?: { readonly lastActiveAt: string };
   // The rows of `p-1`'s restrictions.
   readonly restrictions?: readonly StoredRestriction[];
+  readonly accepted?: AcceptedDeclaration;
 }
 
 interface Stream {
@@ -165,6 +167,7 @@ const database = ({
   stored = [],
   person,
   restrictions = [],
+  accepted,
 }: DatabaseArgs = {}): AppliedStorage =>
   ({
     checkpointStore: {
@@ -194,14 +197,15 @@ const database = ({
                 event.aggregateId === aggregateId &&
                 event.id === eventId,
             ) ?? null),
-      readByPerson: async () => [],
+      readByPerson: async ({ person: asked }: { readonly person: string }) =>
+        stored.filter((event) => event.person === asked),
       load: async ({ aggregateType, aggregateId }: Stream) => {
         const own = aggregateType === BOUNDA_AGGREGATE && aggregateId === "p-1" ? events : [];
         return { events: own, version: own.length };
       },
       lastPosition: async () => position,
     },
-    acceptedDeclaration: { get: async () => null },
+    acceptedDeclaration: { get: async () => accepted ?? null },
     personalKeys: {
       list: async (asked: string) => (asked === "p-1" ? keys : []),
       find: async (asked: string, fingerprint: string) =>
@@ -845,6 +849,45 @@ describe("pruning intentions nothing applies, with no app running", () => {
       [{ categories: [] }, [key("f-1")], REMOVED],
     ] as const) {
       expect(await pruneIntention(intention, { keys })).toEqual(expected);
+    }
+  });
+
+  it("keeps a forgetting's intention that reached, where its field was then, a value under a key it does not name", async () => {
+    const registered = {
+      aggregateType: "customer",
+      aggregateId: "p-1",
+      type: "CustomerRegistered",
+      position: 1,
+      timestamp: at(10),
+      person: "p-1",
+      payload: {
+        email: { $personal: { person: "p-1", category: "default", key: "f-2", iv: "", data: "" } },
+      },
+    } as unknown as StoredEvent;
+    const { customer } = RULES.aggregates.byName;
+    const rules = {
+      ...RULES,
+      aggregates: {
+        ...RULES.aggregates,
+        byName: { customer: { ...customer, identity: "customer" } },
+      },
+    } as ReconciliationRules;
+    const wasIn = (category: string): AcceptedDeclaration => ({
+      categories: {},
+      fields: {
+        "event:customer.CustomerRegistered:email": {
+          categories: ["default"],
+          acceptedAt: at(2),
+          before: [{ categories: [category], acceptedAt: at(20) }],
+        },
+      },
+    });
+    for (const [category, expected] of [
+      ["contact", KEPT],
+      ["default", REMOVED],
+    ] as const) {
+      const args = { keys: [key("f-2")], stored: [registered], accepted: wasIn(category) };
+      expect(await pruneIntention({ categories: ["contact"] }, args, rules)).toEqual(expected);
     }
   });
 

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
+import type {
+  AcceptedDeclaration,
+  AcceptedField,
+} from "../../adapter/storage/accepted-declaration-store.ts";
 import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import { pendingEvent, testPersonalKey } from "../../adapter/testing/fixtures.ts";
@@ -11,10 +15,14 @@ import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import {
   type CreateDeclarationAcceptanceArgs,
+  categoryAt,
   createDeclarationAcceptance,
+  fieldPlace,
   keepingOf,
+  leftWaiting,
 } from "./accepted-declaration.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
+import { readDeclarationLedger } from "./declaration-ledger.ts";
 
 const START = "2026-03-01T00:00:00.000Z";
 const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
@@ -800,6 +808,198 @@ describe("a field moved to another category", () => {
     await at(marking("audits", "2y"), { storage, ledger }).settle();
     expect((await storage.acceptedDeclaration.get())?.fields?.[FIELD]?.categories).toEqual([
       "audits",
+    ]);
+  });
+
+  const fieldOf = async ({ storage }: { readonly storage: Storage }) =>
+    (await storage.acceptedDeclaration.get())?.fields?.[FIELD];
+
+  it("is listed with the others that wait by the category each moved to, as declared, then by the one it left", async () => {
+    const law = { basis: "legal-obligation", retention: "6y", ...said };
+    const over = (placed: Readonly<Record<string, string>>): PersonalCategories =>
+      buildPersonalCategories({
+        module: {
+          laws: ["gdpr"],
+          automatedDecisions: {},
+          categories: {
+            orders: { basis: "contract", retention: "1y", ...said },
+            letters: { basis: "contract", retention: "1y", ...said },
+            books: law,
+            audits: law,
+          },
+        } as unknown as PersonalDataModule,
+        retention: null,
+        fields: new Map(
+          Object.entries(placed).map(([name, category]) => [
+            `event:customer.ordered:${name}`,
+            { name: `customer.ordered.${name}`, category },
+          ]),
+        ),
+      });
+    const { storage, ledger } = await opened(["audits", "books"]);
+    await at(over({ one: "audits", two: "books", three: "audits" }), { storage, ledger }).settle();
+    const now = at(
+      over({ one: "letters", two: "orders", three: "orders" }),
+      { storage, ledger },
+      days(1),
+    );
+    await now.settle();
+    expect((await now.changes()).map(({ category, moved }) => [category, moved?.from])).toEqual([
+      ["orders", "audits"],
+      ["orders", "books"],
+      ["letters", "audits"],
+    ]);
+  });
+
+  it("remembers every place it was in, which a copy restored takes from the ledger", async () => {
+    const { storage, ledger } = await opened(["orders", "audits"]);
+    await at(marking("orders", "2y"), { storage, ledger }).settle();
+    const restore = await copyOf({ storage });
+    await at(marking("audits", "2y"), { storage, ledger }, days(1)).settle();
+    const back = at(marking("orders", "2y"), { storage, ledger }, days(2));
+    await back.settle();
+    await back.accept();
+    const before = [
+      { categories: ["orders"], acceptedAt: START },
+      { categories: ["audits"], acceptedAt: days(1).now },
+      { categories: ["audits", "orders"], acceptedAt: days(2).now },
+    ];
+    const field = await fieldOf({ storage });
+    expect(field).toMatchObject({ categories: ["orders"], before });
+
+    await restore();
+    await at(marking("orders", "2y"), { storage, ledger }, days(3)).settle();
+    expect(await fieldOf({ storage })).toEqual(field);
+  });
+
+  it("was, for a forgetting, where it was accepted to be last when that was asked for", () => {
+    const places = [
+      { categories: ["orders"], acceptedAt: days(1).now },
+      { categories: ["orders", "audits"], acceptedAt: days(2).now },
+    ];
+    const field = { categories: ["audits"], acceptedAt: days(3).now, before: places };
+    expect(fieldPlace(field)).toBe(field);
+    expect(fieldPlace(field, days(3).now)).toBe(field);
+    expect(fieldPlace(field, days(2.5).now)).toBe(places[1]);
+    expect(fieldPlace(field, days(1).now)).toBe(places[0]);
+    expect(fieldPlace(field, START)).toBe(places[0]);
+    const { before: _, ...alone } = field;
+    expect(fieldPlace(alone, START)).toBe(alone);
+  });
+
+  it("had a value where it was written, then wherever a move that did not wait took it", () => {
+    const field = (...places: readonly (readonly [number, ...string[]])[]): AcceptedField => {
+      const [last, ...before] = places
+        .map(([day, ...held]) => ({ categories: held, acceptedAt: days(day).now }))
+        .reverse();
+      return { ...(last as AcceptedField), before: before.reverse() };
+    };
+    const where = (of: AcceptedField, from: string, written: number, asked?: number) =>
+      categoryAt({
+        field: of,
+        from,
+        written: days(written).now,
+        asked: asked === undefined ? undefined : days(asked).now,
+      });
+    const moved = field([1, "a"], [2, "b"], [3, "b", "c"], [4, "c"]);
+    expect([1, 2, 3, 4].map((asked) => where(moved, "a", 1, asked))).toEqual(["a", "b", "b", "c"]);
+    expect(where(moved, "a", 1)).toBe("c");
+    expect(where(moved, "a", 2, 3)).toBe("b");
+    // Written once the move waited, in the category the code marked it in.
+    expect(where(moved, "c", 3, 3)).toBe("c");
+    expect(where(moved, "b", 3, 3)).toBe("b");
+    // Back where it was, out of a category it waits to leave.
+    expect(where(field([1, "a"], [2, "b"], [3, "b", "a"]), "a", 1, 3)).toBe("b");
+    // Before anything is known of it.
+    expect(where(field([2, "b", "a"], [3, "c"]), "a", 1, 2)).toBe("b");
+    expect(where(field([2, "a"], [3, "c"]), "a", 1, 2)).toBe("a");
+    expect(where({ categories: ["a"], acceptedAt: days(2).now }, "a", 1, 3)).toBe("a");
+  });
+
+  it("waits for nothing in a restored copy that holds it only where it is, and tells no move as accepted", async () => {
+    const { storage, ledger } = await opened(["orders", "audits"]);
+    await at(marking("orders"), { storage, ledger }).settle();
+    const restore = await copyOf({ storage });
+    await at(marking("audits", "2y"), { storage, ledger }, days(1)).settle();
+    await at(marking("orders"), { storage, ledger }, days(2)).settle();
+    expect((await fieldOf({ storage }))?.categories).toEqual(["audits", "orders"]);
+    await restore();
+    await at(marking("orders"), { storage, ledger }, days(3)).settle();
+    expect(await fieldOf({ storage })).toEqual({
+      categories: ["orders"],
+      acceptedAt: days(3).now,
+      before: [
+        { categories: ["orders"], acceptedAt: START },
+        { categories: ["audits"], acceptedAt: days(1).now },
+      ],
+    });
+  });
+
+  it("has yet to be accepted where a value would go that nobody accepted leaving where it was", () => {
+    const kept = { retention: null, survivesRequest: true, survivesObjection: true };
+    const declaration = {
+      categories: { audits: { ...kept, survivesTenant: true, acceptedAt: START } },
+    };
+    const left = (...places: readonly (readonly string[])[]): boolean => {
+      const [last, ...before] = places
+        .map((categories, day) => ({ categories, acceptedAt: days(day).now }))
+        .reverse();
+      return leftWaiting({
+        declaration,
+        categories: marking("orders"),
+        field: { ...(last as AcceptedField), before: before.reverse() },
+        from: places[0]?.at(0) as string,
+        asked: START,
+      });
+    };
+    expect(left(["audits"], ["orders"])).toBe(true);
+    expect(left(["audits"], ["audits", "orders"])).toBe(true);
+    expect(left(["audits"], ["audits", "orders"], ["orders"])).toBe(false);
+    expect(left(["audits", "orders"], ["orders"])).toBe(false);
+    expect(left(["audits"], ["audits", "letters"], ["orders"])).toBe(true);
+    expect(left(["orders"], ["audits"])).toBe(false);
+    expect(left(["orders"], ["audits"], ["orders"])).toBe(true);
+    expect(left(["orders"], ["audits"], ["audits", "orders"])).toBe(true);
+    expect(left(["audits"])).toBe(false);
+    expect(
+      leftWaiting({
+        declaration,
+        categories: marking("orders"),
+        field: { categories: ["orders"], acceptedAt: START },
+        from: "orders",
+        asked: START,
+      }),
+    ).toBe(false);
+  });
+
+  it("was first where the copy says, past a ledger that held only where it is, as earlier code left it", async () => {
+    const { storage, ledger } = await opened(["orders", "audits"]);
+    await at(marking("orders", "2y"), { storage, ledger }).settle();
+    const restore = await copyOf({ storage });
+    await at(marking("audits", "2y"), { storage, ledger }, days(1)).settle();
+    const accepted = (await storage.acceptedDeclaration.get()) as AcceptedDeclaration;
+    const { before, ...place } = (await fieldOf({ storage })) as AcceptedField;
+    const earlier = await memory().createForgetLedger({ tenant: "default" });
+    await (await readDeclarationLedger({ ledger: earlier })).record({
+      ...accepted,
+      fields: { [FIELD]: place },
+    });
+    await restore();
+    await at(marking("audits", "2y"), { storage, ledger: earlier }, days(2)).settle();
+    expect(await fieldOf({ storage })).toEqual({ ...place, before });
+    expect(before).toEqual([{ categories: ["orders"], acceptedAt: START }]);
+  });
+
+  it("is kept by the move that waited when a forgetting was asked for alone", async () => {
+    const { storage, ledger } = await opened(["orders", "audits"]);
+    await at(marking("orders"), { storage, ledger }).settle();
+    await at(marking("audits"), { storage, ledger }, days(2)).settle();
+    const keepsAt = async (asked?: string): Promise<boolean> =>
+      (await keepingOf(storage, marking("audits"), asked)).keeps("orders", "requested");
+    expect([await keepsAt(), await keepsAt(days(2).now), await keepsAt(days(1).now)]).toEqual([
+      true,
+      true,
+      false,
     ]);
   });
 });

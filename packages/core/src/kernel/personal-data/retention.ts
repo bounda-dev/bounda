@@ -94,11 +94,14 @@ const forgettingOf = (event: StoredEvent & { readonly person: string }): PersonA
   forgottenAt: event.timestamp,
 });
 
+// Whether no event past the checkpoint changes what the record says: a forgetting changes a
+// person's, and leaves every key it does not destroy as it was.
 const rowIsCurrent = async (
   eventStore: EventStore,
   person: string,
   through: number,
   batchSize: number,
+  changes: (event: StoredEvent) => boolean = (event) => isActivity(event) || isForget(event),
 ): Promise<boolean> => {
   for (let after = through; ; ) {
     const events = await eventStore.readByPerson({
@@ -106,7 +109,7 @@ const rowIsCurrent = async (
       afterPosition: after,
       limit: batchSize,
     });
-    if (events.some((event) => isActivity(event) || isForget(event))) return false;
+    if (events.some(changes)) return false;
     const last = events[batchSize - 1];
     if (last === undefined) return true;
     after = last.position;
@@ -144,8 +147,8 @@ const isPast = (
  */
 export const retentionDueOf: RetentionDueOfFunction =
   ({ categories, batchSize, checkpoints }) =>
-  async (stores, personId, now, keys) => {
-    const keeping = await keepingOf(stores, categories);
+  async (stores, personId, now, keys, asked) => {
+    const keeping = await keepingOf(stores, categories, asked);
     const isDue = async (): Promise<boolean> => {
       if (keys === null) {
         const row = await stores.persons.get(personId);
@@ -159,7 +162,13 @@ export const retentionDueOf: RetentionDueOfFunction =
     };
     if (!(await isDue())) return false;
     const through = await checkpoints.get(RETENTION_SUBSCRIBER);
-    return rowIsCurrent(stores.eventStore, personId, through, batchSize);
+    return rowIsCurrent(
+      stores.eventStore,
+      personId,
+      through,
+      batchSize,
+      keys === null ? undefined : isActivity,
+    );
   };
 
 export interface AppRetentionDueFunction {
