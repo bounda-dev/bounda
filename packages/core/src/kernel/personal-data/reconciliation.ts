@@ -52,7 +52,7 @@ import {
 import { FORGET_LEDGER_LANDED, type Landing, landingOf } from "./landing.ts";
 import { forgetLedgerCarryAge } from "./ledger-carry.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
-import type { ReachesFunction } from "./placing.ts";
+import type { PlacedAsOf, ReachesFunction } from "./placing.ts";
 import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
 import { dropWaitsRows } from "./redaction-waits.ts";
@@ -418,33 +418,44 @@ export const forgetAgain: ForgetAgainFunction = async ({
           keys: storage.personalKeys,
           actor: by,
         });
+    let placed: PlacedAsOf | undefined;
     const outcome = await transactRetrying({
       storage,
       concurrencyRetries,
       work: async (transaction) => {
+        placed = undefined;
         const covered = await dueKeys(transaction);
         if (covered === null) return null;
-        const placed = complete
-          ? ((await placing?.asOf(transaction, personId, forgottenAt)) ?? [])
-          : [];
+        const scope = scopeOf(covered);
+        if (complete) {
+          placed = await placing?.asOf(transaction, {
+            personId,
+            asked: forgottenAt,
+            fingerprints,
+            covers: (key) => coveredBy(scope, [key]).length > 0,
+            now: clock.now(),
+          });
+        }
         return forgetWithin({
           transaction,
           ids,
           clock,
           personId,
           intention:
-            fingerprints === undefined || placed.length === 0
+            fingerprints === undefined || placed === undefined
               ? intention
-              : { ...intention, fingerprints: [...new Set([...fingerprints, ...placed])] },
+              : { ...intention, fingerprints: [...new Set([...fingerprints, ...placed.keys])] },
           context: startedBy(correlationId, by),
           categories,
           recipients,
-          scope: scopeOf(covered),
+          scope,
           batchSize,
           checked: complete,
+          own: placed?.own,
         });
       },
     });
+    placed?.committed();
     if (outcome !== STALE_INTENTION) return outcome === null || "held" in outcome ? null : outcome;
   }
 };

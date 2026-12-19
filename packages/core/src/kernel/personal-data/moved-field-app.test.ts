@@ -583,6 +583,51 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     ).toEqual([false, true]);
   });
 
+  // Asked of another copy of the database, whose key of the category this one never had.
+  it.each([
+    ["destroys", "contact", "invoices", [null, "contact"]],
+    ["keeps", "invoices", "contact", ["kept", "invoices"]],
+  ] as const)(
+    "%s what a forgetting of the category it moved to reached, and leaves what the person gave since",
+    async (_does, into, from, expected) => {
+      const { adapter, app, pass, clock, order, forgotten } = await deployed(
+        { address: from },
+        { address: into },
+      );
+      await app.acceptPersonalDataChanges();
+      await pass(1);
+      const ledger = await ledgerFor(adapter).createForgetLedger({ tenant: "default" });
+      await ledger.append([
+        {
+          personId: "c-1",
+          categories: [into],
+          eventId: "asked",
+          forgottenAt: clock.now().toISOString(),
+          reason: "requested",
+          fingerprints: ["elsewhere"],
+        },
+      ]);
+      clock.set(new Date(clock.now().getTime() + DAY));
+      await order("c-1");
+      await app.restored();
+      await pass(1);
+      const held = await (await adapter.createStorage()).personalKeys.list("c-1");
+      const ordered = (await app.events.read({ limit: 1000 })).filter(
+        ({ type }) => type === "Ordered",
+      );
+      expect(
+        ordered.map(({ payload }) => {
+          const { $personal: sealed } = (payload as { readonly address: Sealed }).address;
+          const under = held.find(({ key }) => key.fingerprint === sealed.key);
+          if (under === undefined) return null;
+          return under.retainedSince === null ? sealed.category : "kept";
+        }),
+      ).toEqual(expected);
+      // By that forgetting alone, with no retention to finish it.
+      expect(await forgotten()).toHaveLength(1);
+    },
+  );
+
   it("leaves what a forgetting kept to the term of a category that keeps it for less, once accepted", async () => {
     const { app, pass, address, forgotten } = await moved(
       { address: "invoices" },

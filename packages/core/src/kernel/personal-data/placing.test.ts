@@ -230,6 +230,15 @@ describe("before a forgetting asked for now", () => {
   });
 });
 
+// One of the day, which covers everything and names the keys given, any when left out.
+const again = (asked: number, fingerprints?: readonly string[]) => ({
+  personId: "c-1",
+  asked: day(asked),
+  fingerprints,
+  covers: () => true,
+  now: new Date(day(20)),
+});
+
 describe("a forgetting applied again", () => {
   it("finds what was written by then where its field was, names its keys, and has the walk come back to it", async () => {
     const { placing, sealedIn, write, placed, storage, orders } = await opened();
@@ -237,9 +246,9 @@ describe("a forgetting applied again", () => {
     await storage.personalKeys.add("c-1", "audits", audits);
     for (const at of [day(1), day(2), day(11)]) await write(at, await sealedIn("audits", audits));
     await walked(storage, 3);
-    const named = await storage.transact((transaction) => placing.asOf(transaction, "c-1", day(5)));
+    const { keys } = await storage.transact((transaction) => placing.asOf(transaction, again(5)));
     expect(await placed()).toEqual(["orders", "orders", "audits"]);
-    expect([...new Set(named)]).toEqual([orders.fingerprint]);
+    expect([...new Set(keys)]).toEqual([orders.fingerprint]);
     expect(await storage.checkpointStore.get(`${BACKFILL_PREFIX}m1:position`)).toBe(0);
     expect(await storage.checkpointStore.get(`${BACKFILL_PREFIX}m1:stores`)).toBe(0);
   });
@@ -251,10 +260,49 @@ describe("a forgetting applied again", () => {
     await write(day(1), await sealedIn("audits", audits));
     await write(day(13), await sealedIn("audits", await newStoredKey()));
     await walked(storage, 2);
-    expect(
-      await storage.transact((transaction) => placing.asOf(transaction, "c-1", day(12))),
-    ).toEqual([audits.fingerprint]);
+    const { keys } = await storage.transact((transaction) => placing.asOf(transaction, again(12)));
+    expect(keys).toEqual([audits.fingerprint]);
     expect(await storage.checkpointStore.get(`${BACKFILL_PREFIX}m1:position`)).toBe(2);
+  });
+
+  it("puts under a key of its own what would go with one given to the person since", async () => {
+    const { placing, sealedIn, write, events, storage, orders, told } = await opened({
+      ...MOVED,
+      acceptedAt: day(2),
+    });
+    const audits = await newStoredKey();
+    await storage.personalKeys.add("c-1", "audits", audits);
+    await write(day(1), await sealedIn("orders"));
+    await write(day(3), await sealedIn("audits", audits));
+    await write(day(13), await sealedIn("audits", audits));
+    const { keys, own, committed } = await storage.transact((transaction) =>
+      placing.asOf(transaction, again(12, [orders.fingerprint])),
+    );
+    const under = (await events()).map(
+      ({ payload }) => (payload as { readonly address: Enveloped }).address.$personal.key,
+    );
+    const [made] = own;
+    expect(own).toHaveLength(1);
+    expect(new Set(keys)).toEqual(new Set(own));
+    expect(under).toEqual([made, made, audits.fingerprint]);
+    const held = await storage.personalKeys.find("c-1", made as string);
+    expect(held).toMatchObject({ category: "audits", retainedSince: day(20) });
+    expect(told).toEqual([]);
+    committed();
+    expect(told).toEqual(["sealed"]);
+  });
+
+  it("names the key one applied before it made, which holds nothing written since", async () => {
+    const { placing, sealedIn, write, storage, orders } = await opened();
+    const audits = await newStoredKey();
+    await storage.personalKeys.add("c-1", "audits", audits);
+    await write(day(1), await sealedIn("audits", audits));
+    await write(day(2), await sealedIn("orders"));
+    const { keys, own } = await storage.transact((transaction) =>
+      placing.asOf(transaction, again(12, [orders.fingerprint])),
+    );
+    expect([...new Set(keys)]).toEqual([audits.fingerprint]);
+    expect(own).toEqual([]);
   });
 
   it("takes a value whose field was in a category the code no longer declares to where it is now", async () => {
@@ -263,7 +311,7 @@ describe("a forgetting applied again", () => {
       before: [{ categories: ["removed"], acceptedAt: day(0) }],
     });
     await write(day(1), await sealedIn("orders"));
-    await storage.transact((transaction) => placing.asOf(transaction, "c-1", day(5)));
+    await storage.transact((transaction) => placing.asOf(transaction, again(5)));
     expect(await placed()).toEqual(["audits"]);
   });
 
