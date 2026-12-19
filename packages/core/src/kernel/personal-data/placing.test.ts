@@ -181,7 +181,7 @@ describe("before a forgetting asked for now", () => {
       processAggregateType("shipping"),
       "ProcessStarted",
     ]);
-    await placing.now("c-1");
+    await placing.now("c-1", () => true);
     expect(await placed()).toEqual(["audits", "audits", "audits", "audits"]);
     expect((await events()).at(-1)?.payload).toMatchObject({ kept: true });
   });
@@ -190,15 +190,45 @@ describe("before a forgetting asked for now", () => {
     const { placing, sealedIn, write, placed, storage } = await opened();
     for (const at of [day(1), day(2), day(3)]) await write(at, await sealedIn("orders"));
     await walked(storage, 2);
-    await placing.now("c-1");
+    await placing.now("c-1", () => true);
     expect(await placed()).toEqual(["orders", "orders", "audits"]);
+  });
+
+  it.each([
+    ["orders", ["audits", "letters"]],
+    ["audits", ["audits", "letters"]],
+    ["letters", ["orders", "letters"]],
+    ["others", ["orders", "letters"]],
+  ] as const)(
+    "puts where its field is only what one of %s reaches, where it was or there",
+    async (category, expected) => {
+      const { placing, sealedIn, write, placed, storage } = await opened();
+      const letters = await newStoredKey();
+      await storage.personalKeys.add("c-1", "letters", letters);
+      await write(day(1), await sealedIn("orders"));
+      await write(day(2), { personId: "c-1", state: await sealedIn("letters", letters) }, [
+        "customer",
+        "Unmarked",
+      ]);
+      await placing.now("c-1", (key) => key.category === category);
+      expect(await placed()).toEqual(expected);
+    },
+  );
+
+  it("puts beside the key one of keys names what belongs in its category", async () => {
+    const { placing, sealedIn, write, placed, storage } = await opened();
+    const audits = await newStoredKey();
+    await storage.personalKeys.add("c-1", "audits", audits);
+    await write(day(1), await sealedIn("orders"));
+    await placing.now("c-1", ({ key }) => key.fingerprint === audits.fingerprint);
+    expect(await placed()).toEqual(["audits"]);
   });
 
   it("leaves alone a field that never moved", async () => {
     const { before: _, ...still } = MOVED;
     const { placing, sealedIn, write, placed } = await opened(still);
     await write(day(1), await sealedIn("orders"));
-    await placing.now("c-1");
+    await placing.now("c-1", () => true);
     expect(await placed()).toEqual(["orders"]);
   });
 
@@ -209,7 +239,7 @@ describe("before a forgetting asked for now", () => {
     await write(day(3), null);
     await write(day(4), await sealedIn("orders", await newStoredKey()));
     const before = await events();
-    await placing.now("c-1");
+    await placing.now("c-1", () => true);
     expect(await events()).toEqual(before);
   });
 
@@ -232,7 +262,7 @@ describe("before a forgetting asked for now", () => {
         fields: { [EVENT]: MOVED, [STATE]: { ...MOVED, categories: ["letters", "audits"] } },
       }),
     );
-    await placing.now("c-1");
+    await placing.now("c-1", () => true);
     expect(await placed()).toEqual(["letters"]);
   });
 
@@ -240,10 +270,10 @@ describe("before a forgetting asked for now", () => {
     const { placing, sealedIn, write, storage } = await opened();
     const startedOf = (marks: string) =>
       storage.checkpointStore.get(`${BACKFILL_PREFIX}${marks}:started`);
-    await placing.now("c-1");
+    await placing.now("c-1", () => true);
     expect(await startedOf("m1")).toBe(0);
     await write(day(1), await sealedIn("orders"));
-    await placing.now("c-1");
+    await placing.now("c-1", () => true);
     expect(await startedOf("m1")).toBe(Date.parse(day(20)));
   });
 
@@ -252,7 +282,7 @@ describe("before a forgetting asked for now", () => {
     await write(day(1), await sealedIn("orders"));
     await write(day(2), await sealedIn("orders"), ["customer", "Ordered"], 2);
     await write(day(3), await sealedIn("orders"));
-    await placing.now("c-1");
+    await placing.now("c-1", () => true);
     expect(await placed()).toEqual(["audits", "orders", "audits"]);
   });
 
@@ -268,7 +298,7 @@ describe("before a forgetting asked for now", () => {
       persons: [],
     });
     expect(await storage.snapshotStore.get(stream)).not.toBeNull();
-    await placing.now("c-1");
+    await placing.now("c-1", () => true);
     expect(await storage.snapshotStore.get(stream)).toBeNull();
   });
 
@@ -291,7 +321,7 @@ describe("before a forgetting asked for now", () => {
       },
       [BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT],
     );
-    await placing.now("c-1");
+    await placing.now("c-1", () => true);
     expect(await placed()).toEqual(["gone"]);
     expect(told).toEqual(["sealed"]);
   });
@@ -303,6 +333,7 @@ const again = (asked: number, fingerprints?: readonly string[]) => ({
   asked: day(asked),
   fingerprints,
   covers: () => true,
+  reached: () => true,
 });
 
 describe("a forgetting applied again", () => {

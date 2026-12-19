@@ -110,7 +110,7 @@ retention goes on from when the person was last active.
 
 Once the database takes the field in its new category, forgetting the old one no longer reaches the
 value, and forgetting the new one does, even before the worker gets to it: a forgetting, the
-retention's included, first moves the person's own values. One the [forget
+retention's included, first moves the values of the person it reaches. One the [forget
 ledger](/personal-data/forget-ledger/) applies again after a restore goes by where the field was when it was
 asked for: what it destroyed before the move is destroyed again, and what had moved by then stays. What
 one keeps in a category the field left since for one that keeps less waits there for you, as before
@@ -143,6 +143,22 @@ declared to keep less than the database accepted; nothing is destroyed for it un
   in a category that does, it is kept until the end of that category's retention.
 - **A move to a category that keeps as much needs nothing.** The database takes the field in its
   new category at once, and what a forgetting had kept goes on being kept.
+- **A move is judged from wherever the values still are.** Deploy a second move before the worker
+  has walked the first to its end, and some values have yet to leave the first category: from
+  `invoices` to `books`, and then to `contact`, it waits for what is still in `invoices` too, and
+  lists one change for each. A category stops counting once a walk begun after the field left it
+  reaches the end, with no event left in an older shape for another move that waits. A copy restored
+  from before both moves asks the same, unless you had accepted them.
+- **A category is held to what it declared before while values are on their way there.** Declare a shorter
+  retention for `books` before the worker has brought it the values of `invoices`, or while their
+  move waits, and it waits as a change of its own, for what `books` holds already too. The database
+  knows which categories hold data, not of which field, so any data in `invoices` counts.
+- **A redaction may have to wait for it.** An event stored in an older shape is written in its
+  current one only once every value it holds may move. Until then
+  [`redact`](/personal-data/correcting/) seals in the stored shape the fields that shape can give up
+  alone, and refuses one that would [take another along](/personal-data/how-a-correction-works/#what-it-refuses-of-an-older-shape):
+  the error names the move that waits. Accept it, or redact both fields. One the forget ledger
+  applies again after a restore waits, and is applied once you accept the move.
 - **The same holds for any move**: into or out of the default category, out of a [retired
   one](#retiring-a-category), or to a category that replaces one retired with it. An instance of the
   earlier code still running keeps writing the field where its code marks it, and one that starts

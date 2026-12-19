@@ -1,4 +1,5 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
+import type { AcceptedDeclarationStore } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { EventStore, ResealedEvent } from "../../adapter/storage/event-store.ts";
 import {
@@ -49,7 +50,7 @@ import {
   sameValueText,
 } from "../shared/value-search.ts";
 import { appendSystemEvent } from "../system-events.ts";
-import type { StoredCategoryName } from "./categories.ts";
+import type { PersonalCategories, StoredCategoryName } from "./categories.ts";
 import { commandAsHeld } from "./command-shapes.ts";
 import {
   heldCommandFields,
@@ -68,7 +69,7 @@ import {
 import { openTextWith, textPersons } from "./errors.ts";
 import { eventOwner } from "./field-categories.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
-import { sealedBeforeIn } from "./held-moves.ts";
+import { rewriteWaitsFor, sealedBeforeIn, type WaitingMove } from "./held-moves.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import {
   changedBy,
@@ -199,6 +200,8 @@ export interface RedactWithinArgs {
   // back, and one that waits rejects, for its caller to try again.
   readonly kept: boolean;
   readonly rewrites: RewritesFunction;
+  // By which a move of a value waits; none does without, as in a store no app runs on.
+  readonly categories?: PersonalCategories | undefined;
 }
 
 // Fields of an event sealed beside those a target names, which this code cannot tell apart from
@@ -287,8 +290,28 @@ export interface RewritesFunction {
 // the walk writes it.
 interface Rewriting {
   allowed(): Promise<boolean>;
+  // The move of a value the event holds that waits, which the walk leaves the event as stored for.
+  waitsFor(
+    holder: Readonly<Record<string, unknown>>,
+    marks: PersonalMarks | null,
+  ): Promise<WaitingMove | null>;
   payload(plan: UpcastPlan, event: StoredEvent): Promise<unknown>;
 }
+
+// As the walk tells it, of what the stores have accepted by the first event asked of: once a check,
+// or once a transaction.
+const waitingIn =
+  (
+    stores: Pick<StorageTransaction, "acceptedDeclaration">,
+    categories: PersonalCategories | undefined,
+  ): Rewriting["waitsFor"] =>
+  (holder, marks) =>
+    rewriteWaitsFor(
+      stores,
+      categories ?? null,
+      holder,
+      marks?.fields.map((field) => fieldCategory(marks, field)) ?? [],
+    );
 
 interface Holding {
   readonly event: StoredEvent;
@@ -572,13 +595,24 @@ const reachOlder = async ({
       : isRecord(current) && target.fields.every((field) => current[field] !== undefined)
         ? target.fields
         : null;
-  // Not while code before it runs, which may read only the stored shape: a field the stored shape
-  // cannot give up alone waits for that.
-  const rewriteBy = async (by: Rewriting): Promise<Rewrite | null> => {
-    const plan = planUpcastRewrite({ event, aggregates, person: personId });
-    return plan !== null && (await by.allowed()) ? rewriteWith(args, event, plan, by) : null;
-  };
-  const rewrite = rewriting === null ? null : await rewriteBy(rewriting);
+  // Not while code before it runs, which may read only the stored shape, nor while a value it holds
+  // waits for its move: a field the stored shape cannot give up alone waits for that.
+  const plan =
+    rewriting === null ? null : planUpcastRewrite({ event, aggregates, person: personId });
+  const moving =
+    rewriting === null || plan === null ? null : await rewriting.waitsFor(holder, marks);
+  const rewrite =
+    rewriting !== null && plan !== null && moving === null && (await rewriting.allowed())
+      ? rewriteWith(args, event, plan, rewriting)
+      : null;
+  // Why a client's redaction is refused, with the ways out where accepting a move is one.
+  const refused = (why: string, beside?: string): ValidationError =>
+    refusal(
+      target,
+      moving === null
+        ? why
+        : `${why}, and the event stays in the shape it is stored in while what it holds in "${moving.from}" waits for its move to "${moving.into}" to be accepted: accept it${beside === undefined ? "" : `, or redact "${beside}" too`}`,
+    );
   if (rewrite !== null && naming !== null) return rewrite(asNamed(marks, naming), new Set());
   const marked = new Set(values.filter(markedNowOrThen(aggregates, event, marks)));
   // A field of the current shape is personal whatever stored field its value comes from; a stored
@@ -667,7 +701,7 @@ const reachOlder = async ({
     }
     const fields = reaching(asked, at);
     if (typeof fields === "string") {
-      if (strict) throw refusal(target, fields);
+      if (strict) throw refused(fields);
       if (open === null) return anyValue;
       return waits(fields);
     }
@@ -682,7 +716,7 @@ const reachOlder = async ({
     }).find((field) => !target.fields.includes(field));
     if (other !== undefined) {
       const why = `redacting "${asked}" would also change "${other}"`;
-      if (strict) throw refusal(target, why);
+      if (strict) throw refused(why, other);
       return waits(why);
     }
     for (const found of fields) if (!reached.has(found.field)) reached.set(found.field, found);
@@ -875,12 +909,14 @@ export interface CheckReachableArgs {
   // The store as written, which holds the envelopes and the marks recorded.
   readonly eventStore: Pick<EventStore, "readOne" | "marksOf" | "types" | "lineageNames">;
   readonly checkpoints: Pick<CheckpointStore, "list">;
+  readonly acceptedDeclaration: AcceptedDeclarationStore;
   // The person's keys as the kernel reads them, unwrapped: an event stored in an older shape is
   // read through its upcasts as its export gives it.
   readonly keys: Pick<PersonalKeys, "opened">;
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
   readonly rewrites: RewritesFunction;
+  readonly categories?: PersonalCategories | undefined;
   readonly personId: string;
   readonly targets: readonly RedactedEvent[];
 }
@@ -900,10 +936,12 @@ export interface CheckReachableFunction {
 export const checkReachable: CheckReachableFunction = async ({
   eventStore,
   checkpoints,
+  acceptedDeclaration,
   keys,
   aggregates: started,
   processes,
   rewrites,
+  categories,
   personId,
   targets,
 }) => {
@@ -912,6 +950,7 @@ export const checkReachable: CheckReachableFunction = async ({
   // Sealed under a key no store keeps: what is checked is only whom each field is sealed for.
   const rewriting: Rewriting = {
     allowed: once(() => rewrites(checkpoints)),
+    waitsFor: waitingIn({ acceptedDeclaration }, categories),
     payload: async (plan) => {
       const opened = await plan.opened(open);
       const key = await createDisposableKey();
@@ -1347,9 +1386,14 @@ const scrubbed = async (
 const rewritingIn = (
   transaction: StorageTransaction,
   keys: ResealKeys,
-  { rewrites, ...declared }: Pick<RedactWithinArgs, "rewrites" | "aggregates" | "processes">,
+  {
+    rewrites,
+    categories,
+    ...declared
+  }: Pick<RedactWithinArgs, "rewrites" | "categories" | "aggregates" | "processes">,
 ): Rewriting => ({
   allowed: once(() => rewrites(transaction.checkpointStore)),
+  waitsFor: waitingIn(transaction, categories),
   payload: async (plan, event) => {
     const opened = await plan.opened(keys.open);
     const chosen = await chosenFor(

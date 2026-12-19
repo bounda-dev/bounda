@@ -1,31 +1,48 @@
 import type { StorageTransaction } from "../../adapter/adapter.ts";
 import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import { acceptedOf, fieldAcceptedAt, waitingMovesOf } from "./accepted-declaration.ts";
+import {
+  acceptedFieldOf,
+  acceptedOf,
+  fieldAcceptedAt,
+  waitingMovesOf,
+} from "./accepted-declaration.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { categoryOf, isSealed } from "./crypto.ts";
 import { latestOf } from "./declaration-ledger.ts";
+import { markedIn } from "./field-moves.ts";
 import type { FieldToSeal, OpenSealedFunction, SealedBefore } from "./resealing.ts";
 
 // Values a reseal left where they are, as their move waits: `position`, the first event that holds
 // one, `Infinity` when only a stored command or a dead letter does; `at`, when the declaration that
-// kept them there was accepted last, in milliseconds.
+// kept them there was accepted last, in milliseconds. `whole`, the first left whole, in an older
+// shape, with values in it whose own moves wait for nothing, and `wholes`, each of them.
 export interface HeldMoves {
   readonly position: number;
   readonly at: number;
+  readonly whole?: number | undefined;
+  readonly wholes?: ReadonlySet<number> | undefined;
 }
 
 export interface AddHeldFunction {
   (one: HeldMoves | null, other: HeldMoves | null): HeldMoves | null;
 }
 
-export const addHeld: AddHeldFunction = (one, other) =>
-  one === null || other === null
-    ? (one ?? other)
-    : { position: Math.min(one.position, other.position), at: Math.min(one.at, other.at) };
+export const addHeld: AddHeldFunction = (one, other) => {
+  if (one === null || other === null) return one ?? other;
+  const whole = [one.whole, other.whole].filter((position) => position !== undefined);
+  const wholes = new Set([...(one.wholes ?? []), ...(other.wholes ?? [])]);
+  return {
+    position: Math.min(one.position, other.position),
+    at: Math.min(one.at, other.at),
+    ...(whole.length === 0 ? {} : { whole: Math.min(...whole) }),
+    ...(wholes.size === 0 ? {} : { wholes }),
+  };
+};
 
 // Opens what a reseal moves to another category, but for a value whose move the database has yet
-// to accept: it stays sealed where it is, and `held` tells.
+// to accept, or whose field it has elsewhere, as once newer code runs beside, whose own walk moves
+// it: it stays sealed where it is, and `held` tells.
 export interface HoldingOpen {
   readonly open: OpenSealedFunction;
   held(): boolean;
@@ -36,6 +53,8 @@ export interface HoldingOpenArgs {
   // `null` holds nothing, as for a store no app runs on.
   readonly categories: PersonalCategories | null;
   readonly open: OpenSealedFunction;
+  // The id the fields of the record share, `null` for none.
+  readonly owner: () => string | null;
 }
 
 export interface CreateHoldingOpenFunction {
@@ -97,14 +116,28 @@ const waitingOf = (
   return read;
 };
 
-export const createHoldingOpen: CreateHoldingOpenFunction = ({ transaction, categories, open }) => {
+export const createHoldingOpen: CreateHoldingOpenFunction = ({
+  transaction,
+  categories,
+  open,
+  owner,
+}) => {
   let held = false;
+  const elsewhere = async (field: string | undefined, into: string): Promise<boolean> => {
+    const of = field === undefined || categories === null ? null : owner();
+    if (of === null) return false;
+    const accepted = acceptedFieldOf(await declarationOf(transaction), `${of}:${field}`);
+    return accepted !== undefined && markedIn(accepted) !== into;
+  };
   return {
-    open: async (sealed, into) => {
+    open: async (sealed, into, field) => {
       const opened = await open(sealed);
       const from = categoryOf(sealed);
       if (opened === null || into === undefined || from === into) return opened;
-      if (!(await waitingOf(transaction, categories)).has(JSON.stringify([from, into]))) {
+      if (
+        !(await waitingOf(transaction, categories)).has(JSON.stringify([from, into])) &&
+        !(await elsewhere(field, into))
+      ) {
         return opened;
       }
       held = true;
@@ -114,30 +147,39 @@ export const createHoldingOpen: CreateHoldingOpenFunction = ({ transaction, cate
   };
 };
 
-export interface HoldsRewriteFunction {
+// The move of a value the database has yet to accept.
+export interface WaitingMove {
+  readonly from: string;
+  readonly into: string;
+}
+
+export interface RewriteWaitsForFunction {
   (
     transaction: Pick<StorageTransaction, "acceptedDeclaration">,
     categories: PersonalCategories | null,
     stored: unknown,
     into: readonly string[],
-  ): Promise<boolean>;
+  ): Promise<WaitingMove | null>;
 }
 
-// Whether a payload stored in an older shape holds a value that rewriting it in its current one,
-// sealing in `into`, would move where the database has yet to accept: its fields may have been
-// renamed since, so any value of it counts.
-export const holdsRewrite: HoldsRewriteFunction = async (transaction, categories, stored, into) => {
-  if (!isRecord(stored)) return false;
+// The first move that waits of those that rewriting a payload stored in an older shape in its
+// current one, sealing in `into`, would make, `null` for none: its fields may have been renamed
+// since, so any value of it counts.
+export const rewriteWaitsFor: RewriteWaitsForFunction = async (
+  transaction,
+  categories,
+  stored,
+  into,
+) => {
+  if (!isRecord(stored)) return null;
   const pairs = await waitingOf(transaction, categories);
-  return Object.values(stored).some(
-    (value) =>
-      isSealed(value) &&
-      into.some(
-        (category) =>
-          category !== categoryOf(value) &&
-          pairs.has(JSON.stringify([categoryOf(value), category])),
-      ),
-  );
+  for (const value of Object.values(stored)) {
+    if (!isSealed(value)) continue;
+    const from = categoryOf(value);
+    const waiting = into.find((category) => pairs.has(JSON.stringify([from, category])));
+    if (waiting !== undefined) return { from, into: waiting };
+  }
+  return null;
 };
 
 export interface HeldAtFunction {

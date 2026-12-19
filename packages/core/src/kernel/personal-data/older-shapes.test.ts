@@ -1379,6 +1379,7 @@ describe("checkReachable of an event stored in an older shape", () => {
       await checkReachable({
         eventStore: storage.eventStore,
         checkpoints: storage.checkpointStore,
+        acceptedDeclaration: storage.acceptedDeclaration,
         keys: { opened: async () => null },
         aggregates: aggregatesOf(profiles),
         processes: { byName: {} },
@@ -1444,6 +1445,7 @@ describe("checkReachable of a target that names its fields in a shape between th
       await checkReachable({
         eventStore: storage.eventStore,
         checkpoints: storage.checkpointStore,
+        acceptedDeclaration: storage.acceptedDeclaration,
         keys: { opened: async () => null },
         aggregates: aggregatesOf(registryOf(...upcasts)),
         processes: { byName: {} },

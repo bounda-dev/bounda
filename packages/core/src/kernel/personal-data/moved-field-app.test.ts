@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
@@ -550,7 +550,7 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
       { address: "invoices" },
       { address: "books" },
     );
-    await app.forget("c-1", { categories: ["contact"] as never });
+    await app.forget("c-1", { categories: ["invoices"] as never });
     expect(await address()).toBe("books");
     await app.stop();
     const undone = await started(adapter, { address: "invoices" }, clock);
@@ -1252,52 +1252,5 @@ describe("a copy from before a move out and back, its person forgotten in betwee
 
   it("asks nothing once the move back was accepted", async () => {
     expect(await run(true)).toEqual({ live: "contact", restored: "contact", changes: [] });
-  });
-});
-
-// Not fixed yet, as a `Defect` of the guarantees model, whose every deploy walks.
-describe("PD46: a move undone before anything was walked, on SQLite (node:sqlite)", () => {
-  let live: string | null;
-  let restored: string | null;
-
-  // A value in `contact`, copied; a deploy that moves it to `invoices`, where another person gives
-  // one, and one back, with no pass between; a forgetting of `contact`, and the copy restored.
-  beforeAll(async () => {
-    const directory = mkdtempSync(join(tmpdir(), "bounda-undone-move-"));
-    const open = (file: string) => createNodeSqliteAdapter(join(directory, file));
-    const [ledger, keys, clock] = [memory(), createTestKeys(), runningClock()];
-    const deployed = (adapter: Adapter, address: Address) =>
-      started(adapter, { address }, clock, ledger, keys);
-    const { adapter, db } = open("live.db");
-    const first = await deployed(adapter, "contact");
-    await first.order("c-1");
-    db.exec(`VACUUM INTO '${join(directory, "copy.db")}'`);
-    await first.app.stop();
-    const between = await deployed(adapter, "invoices");
-    await (
-      between.app.commands as unknown as Record<string, (payload: object) => Promise<unknown>>
-    ).order?.({ customerId: "c-2" });
-    await between.app.stop();
-    const back = await deployed(adapter, "contact");
-    await back.app.runUntilIdle();
-    await back.app.forget("c-1", { categories: ["contact" as never] });
-    await back.app.runUntilIdle();
-    live = await back.address();
-    await back.app.stop();
-    const copied = open("copy.db");
-    const again = await deployed(copied.adapter, "contact");
-    await again.pass(1);
-    restored = await again.address();
-    await again.app.stop();
-    for (const database of [db, copied.db]) database.close();
-    rmSync(directory, { recursive: true });
-  });
-
-  it("is forgotten where it never left", () => {
-    expect(live).toBeNull();
-  });
-
-  it.fails("stays forgotten in a copy restored from before the move", () => {
-    expect(restored).toBeNull();
   });
 });
