@@ -54,12 +54,14 @@ const categories = buildPersonalCategories({
         basis: "legitimate-interests",
         retention: "730d",
         purposes: ["Serve the person"],
+        holds: ["identifiers"],
         sources: ["data-subject"],
       },
       invoices: {
         basis: "public-task",
         retention: "6y",
         purposes: ["Serve the person"],
+        holds: ["identifiers"],
         sources: ["data-subject"],
       },
     },
@@ -766,7 +768,12 @@ describe("restrictProcessing", () => {
   });
 
   it("holds objection-pending only for what an objection under article 21(1) is weighed for: public-task or legitimate-interests, not direct marketing", async () => {
-    const said = { retention: "1y", purposes: ["Serve them"], sources: ["data-subject"] } as const;
+    const said = {
+      retention: "1y",
+      purposes: ["Serve them"],
+      holds: ["identifiers"],
+      sources: ["data-subject"],
+    } as const;
     const weighing = buildPersonalCategories({
       module: {
         laws: ["gdpr"],

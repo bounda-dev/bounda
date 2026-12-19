@@ -1,6 +1,7 @@
 import { DEFAULT_PERSONAL_CATEGORY } from "../adapter/storage/personal-key-store.ts";
 import type { Simplify } from "./naming.ts";
 import type { PersonalOptions } from "./personal.ts";
+import type { PersonalDataKind } from "./personal-data-kind.ts";
 
 /**
  * Storage types a read-model field can have.
@@ -60,6 +61,11 @@ export interface FieldDefinition<
    * one; `null` for any other field.
    */
   readonly category: string | null;
+  /**
+   * The kinds of data a field marked `personal` was found not to hold, as `isNot` says; none for
+   * any other field.
+   */
+  readonly isNot: readonly PersonalDataKind[];
   /**
    * Whether a field marked `personal` is stored in the clear rather than sealed; `false` for any
    * other field.
@@ -235,6 +241,7 @@ interface FieldFlags {
   readonly isIndexed: boolean;
   readonly mark: FieldMark | null;
   readonly category: string | null;
+  readonly isNot: readonly PersonalDataKind[];
   readonly clear: boolean;
 }
 
@@ -250,6 +257,7 @@ const createField = (flags: FieldFlags): AnyField =>
     isIndexed: flags.isIndexed,
     mark: flags.mark,
     category: flags.category,
+    isNot: flags.isNot,
     clear: flags.clear,
     optional: () => createField({ ...flags, isOptional: true }),
     primaryKey: () => createField({ ...flags, isPrimaryKey: true }),
@@ -260,6 +268,7 @@ const createField = (flags: FieldFlags): AnyField =>
         ...flags,
         mark: "personal",
         category: options?.category ?? DEFAULT_PERSONAL_CATEGORY,
+        isNot: options?.isNot ?? [],
         clear: options?.clear === true,
       }),
     person: () => createField({ ...flags, mark: "person" }),
@@ -275,6 +284,7 @@ const field = <Value, Type extends FieldType>(type: Type): Field<Value, false, n
     isIndexed: false,
     mark: null,
     category: null,
+    isNot: [],
     clear: false,
   }) as unknown as Field<Value, false, null, Type>;
 

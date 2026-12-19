@@ -68,6 +68,7 @@ export const personalDataInformation: PersonalDataInformationFunction = ({
           : earliest([own, whole]);
     exported[name] = {
       retired: category.retired,
+      holds: category.holds,
       purposes,
       processedFor: category.processedFor,
       sources,

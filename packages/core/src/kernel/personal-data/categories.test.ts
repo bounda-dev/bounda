@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
+import { PERSONAL_DATA_KINDS } from "../../modules/personal-data-kind.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import {
@@ -45,12 +46,14 @@ describe("buildPersonalCategories", () => {
             basis: "contract",
             retention: "30d",
             purposes: ["Serve the person"],
+            holds: ["identifiers"],
             sources: ["data-subject"],
           },
           invoices: {
             basis: "legal-obligation",
             retention: "6y",
             purposes: ["Serve the person"],
+            holds: ["identifiers"],
             sources: ["data-subject"],
           },
         },
@@ -59,6 +62,7 @@ describe("buildPersonalCategories", () => {
     });
     const said = {
       purposes: ["Serve the person"],
+      holds: ["identifiers"],
       sources: ["data-subject"],
       special: null,
       criminal: null,
@@ -70,6 +74,7 @@ describe("buildPersonalCategories", () => {
         basis: null,
         retention: { months: 0, ms: 5_000 },
         purposes: [],
+        holds: null,
         sources: [],
         special: null,
         criminal: null,
@@ -109,6 +114,7 @@ describe("buildPersonalCategories", () => {
         basis: null,
         retention: null,
         purposes: [],
+        holds: null,
         sources: [],
         special: null,
         criminal: null,
@@ -126,6 +132,7 @@ describe("buildPersonalCategories", () => {
       basis: "contract",
       retention: "1d",
       purposes: ["Greet them", "Bill them"],
+      holds: ["identifiers"],
       sources: [
         "data-subject",
         "derived",
@@ -205,98 +212,159 @@ describe("buildPersonalCategories", () => {
     }
   });
 
-  it("keeps the special categories of data and the criminal data a category declares, with their condition and authority, and refuses those it cannot read", () => {
-    const said = { retention: "1d", purposes: ["Treat them"], sources: ["data-subject"] };
+  it("keeps what each category holds, each kind once, in its order, and refuses what it cannot read", () => {
+    const said = {
+      basis: "contract",
+      retention: "1d",
+      purposes: ["Serve the person"],
+      sources: ["data-subject"],
+    };
+    const built = buildPersonalCategories({
+      module: module({
+        contact: { ...said, holds: ["location", "identifiers", "location"] },
+        plain: { ...said, holds: [] },
+        gone: { ...said, holds: ["purchases"], retired: true },
+        all: {
+          ...said,
+          holds: [...PERSONAL_DATA_KINDS],
+          special: { condition: "legal-claims" },
+          criminal: { authority: "law" },
+        },
+      }),
+      retention: null,
+    });
+    expect(built.all.map(({ name, holds }) => [name, holds])).toEqual([
+      ["default", null],
+      ["contact", ["location", "identifiers"]],
+      ["plain", []],
+      ["gone", ["purchases"]],
+      ["all", PERSONAL_DATA_KINDS],
+    ]);
+    const at = 'bounda.personal-data.ts: category "contact"';
+    const known = PERSONAL_DATA_KINDS.map((kind) => `"${kind}"`).join(", ");
+    for (const wrong of [undefined, null, "identifiers", { identifiers: true }]) {
+      expect(refusal({ contact: { ...said, holds: wrong } })).toBe(
+        `${at} must say in holds which kinds of personal data it contains, [] for none of ${known}`,
+      );
+    }
+    for (const [wrong, named] of [
+      ["helth", '"helth"'],
+      [1, "1"],
+      [null, "null"],
+    ]) {
+      expect(refusal({ contact: { ...said, holds: ["identifiers", wrong] } })).toBe(
+        `${at} names ${named} in holds, a kind of data Bounda does not know; it knows ${known}`,
+      );
+    }
+  });
+
+  it("keeps the condition and the authority of a category that holds special categories of data or criminal data, and refuses one without them, or with them and no such data", () => {
+    const said = {
+      retention: "1d",
+      purposes: ["Treat them"],
+      sources: ["data-subject"],
+    };
     const built = buildPersonalCategories({
       module: module({
         care: {
           basis: "contract",
           ...said,
-          special: { kinds: ["health", "genetic"], condition: "health-or-social-care" },
+          holds: ["health", "identifiers", "genetic"],
+          special: { condition: "health-or-social-care" },
         },
-        record: { basis: "legal-obligation", ...said, criminal: { authority: "law" } },
+        record: {
+          basis: "legal-obligation",
+          ...said,
+          holds: ["criminal-records"],
+          criminal: { authority: "law" },
+        },
         both: {
           basis: "public-task",
           ...said,
-          special: { kinds: ["sex-life-or-sexual-orientation"], condition: "legal-claims" },
+          holds: ["sexuality", "criminal-records"],
+          special: { condition: "legal-claims" },
           criminal: { authority: "official-authority" },
         },
         kept: {
           basis: "legal-obligation",
           ...said,
-          special: {
-            kinds: ["trade-union-membership"],
-            condition: "employment-and-social-protection",
-          },
+          holds: ["union-membership"],
+          special: { condition: "employment-and-social-protection" },
         },
       }),
       retention: null,
     });
     expect(built.of("care")).toMatchObject({
-      special: { kinds: ["health", "genetic"], condition: "health-or-social-care" },
+      holds: ["health", "identifiers", "genetic"],
+      special: { condition: "health-or-social-care" },
       criminal: null,
     });
     expect(built.of("record")).toMatchObject({ special: null, criminal: { authority: "law" } });
     expect(built.of("both")).toMatchObject({
-      special: { kinds: ["sex-life-or-sexual-orientation"], condition: "legal-claims" },
+      special: { condition: "legal-claims" },
       criminal: { authority: "official-authority" },
     });
     expect(built.of("kept")?.special?.condition).toBe("employment-and-social-protection");
     const at = 'bounda.personal-data.ts: category "care"';
-    const kinds = `${at} must name the special categories of data it holds, at least one of "racial-or-ethnic-origin", "political-opinions", "religious-or-philosophical-beliefs", "trade-union-membership", "genetic", "biometric", "health", "sex-life-or-sexual-orientation"`;
-    for (const wrong of [
-      null,
+    const conditions =
+      '"explicit-consent", "employment-and-social-protection", "vital-interests", "not-for-profit-body", "made-public", "legal-claims", "substantial-public-interest", "health-or-social-care", "public-health", "archiving-research-or-statistics"';
+    for (const kind of [
+      "ethnicity",
+      "beliefs",
+      "political-views",
+      "union-membership",
       "health",
-      [],
-      { condition: "explicit-consent" },
-      { kinds: [], condition: "explicit-consent" },
-      { kinds: ["gossip"], condition: "explicit-consent" },
-      { kinds: ["health", 1], condition: "explicit-consent" },
-      { kinds: "health", condition: "explicit-consent" },
+      "health-ids",
+      "genetic",
+      "biometric",
+      "sexuality",
     ]) {
-      expect(refusal({ care: { basis: "contract", ...said, special: wrong } })).toBe(kinds);
+      const special = `${at} holds "${kind}", special categories of data (article 9), and must name in special: { condition } the condition of article 9(2) it processes them on, one of ${conditions}`;
+      const holds = ["identifiers", kind];
+      for (const wrong of [undefined, null, "health", {}, { condition: "whim" }]) {
+        expect(refusal({ care: { basis: "contract", ...said, holds, special: wrong } })).toBe(
+          special,
+        );
+      }
     }
-    for (const wrong of [undefined, "whim", "consent", null]) {
+    const criminal = `${at} holds "criminal-records" and must name in criminal: { authority } the authority of article 10 it processes them under, one of "official-authority", "law"`;
+    for (const wrong of [undefined, null, "law", {}, { authority: "court" }]) {
       expect(
         refusal({
-          care: { basis: "contract", ...said, special: { kinds: ["health"], condition: wrong } },
+          care: { basis: "contract", ...said, holds: ["criminal-records"], criminal: wrong },
         }),
-      ).toBe(
-        `${at} must name the condition of article 9(2) it processes special categories of data on, one of "explicit-consent", "employment-and-social-protection", "vital-interests", "not-for-profit-body", "made-public", "legal-claims", "substantial-public-interest", "health-or-social-care", "public-health", "archiving-research-or-statistics"`,
+      ).toBe(criminal);
+    }
+    const holds = ["biometric-not-identifying", "administrative-sanctions", "social-assistance"];
+    for (const groundless of [{ condition: "explicit-consent" }, null, {}]) {
+      expect(refusal({ care: { basis: "contract", ...said, holds, special: groundless } })).toBe(
+        `${at} gives special, while its holds names no special category of data (article 9): leave special out, or add to holds what it contains, at least one of "ethnicity", "beliefs", "political-views", "union-membership", "health", "health-ids", "genetic", "biometric", "sexuality"`,
       );
     }
-    for (const wrong of [null, "law", {}, { authority: "court" }, { authority: undefined }]) {
-      expect(refusal({ care: { basis: "contract", ...said, criminal: wrong } })).toBe(
-        `${at} must name the authority of article 10 it processes criminal data under, one of "official-authority", "law"`,
+    for (const groundless of [{ authority: "law" }, null]) {
+      expect(refusal({ care: { basis: "contract", ...said, holds, criminal: groundless } })).toBe(
+        `${at} gives criminal, while its holds names no "criminal-records" (article 10): leave criminal out, or add them to holds`,
       );
     }
-    expect(
-      refusal({
-        care: {
-          basis: "legal-obligation",
-          ...said,
-          special: { kinds: ["health"], condition: "explicit-consent" },
-        },
-      }),
-    ).toBe(
+    const consented = { ...said, holds: ["health"], special: { condition: "explicit-consent" } };
+    expect(refusal({ care: { basis: "legal-obligation", ...consented } })).toBe(
       `${at} is kept past a forgetting (legal-obligation), and cannot rest its special categories of data on explicit-consent, which a withdrawal ends`,
     );
     expect(
       buildPersonalCategories({
-        module: module({
-          care: {
-            basis: "consent",
-            ...said,
-            special: { kinds: ["health"], condition: "explicit-consent" },
-          },
-        }),
+        module: module({ care: { basis: "consent", ...consented } }),
         retention: null,
       }).of("care")?.special,
-    ).toEqual({ kinds: ["health"], condition: "explicit-consent" });
+    ).toEqual({ condition: "explicit-consent" });
   });
 
   it("keeps the purposes the GDPR has rules for, and refuses those it cannot read and special data on archiving-research-or-statistics without one of article 89(1)", () => {
-    const said = { retention: "1d", purposes: ["Write to them"], sources: ["data-subject"] };
+    const said = {
+      retention: "1d",
+      purposes: ["Write to them"],
+      holds: ["identifiers"],
+      sources: ["data-subject"],
+    };
     const built = buildPersonalCategories({
       module: module({
         news: { basis: "consent", ...said, processedFor: ["direct-marketing"] },
@@ -304,13 +372,15 @@ describe("buildPersonalCategories", () => {
           basis: "legitimate-interests",
           ...said,
           processedFor: ["statistics", "scientific-or-historical-research"],
-          special: { kinds: ["health"], condition: "archiving-research-or-statistics" },
+          holds: ["health"],
+          special: { condition: "archiving-research-or-statistics" },
         },
         archive: {
           basis: "public-task",
           ...said,
           processedFor: ["archiving-in-the-public-interest"],
-          special: { kinds: ["political-opinions"], condition: "archiving-research-or-statistics" },
+          holds: ["political-views"],
+          special: { condition: "archiving-research-or-statistics" },
         },
         plain: { basis: "contract", ...said },
       }),
@@ -330,40 +400,48 @@ describe("buildPersonalCategories", () => {
       );
     }
     const archival = `${at} holds special categories of data on archiving-research-or-statistics and must name the purpose of article 89(1) it serves in processedFor, one of "archiving-in-the-public-interest", "scientific-or-historical-research", "statistics"`;
-    const special = { kinds: ["health"], condition: "archiving-research-or-statistics" };
-    expect(refusal({ news: { basis: "contract", ...said, special } })).toBe(archival);
+    const special = {
+      holds: ["health"],
+      special: { condition: "archiving-research-or-statistics" },
+    };
+    expect(refusal({ news: { basis: "contract", ...said, ...special } })).toBe(archival);
     expect(
       refusal({
-        news: { basis: "contract", ...said, special, processedFor: ["direct-marketing"] },
+        news: { basis: "contract", ...said, ...special, processedFor: ["direct-marketing"] },
       }),
     ).toBe(archival);
   });
 
   it("names the exemptions of article 17(3) a category's basis, condition and claim carry, none on consent, and refuses a claim that does not apply", () => {
-    const said = { retention: "1d", purposes: ["Treat them"], sources: ["data-subject"] };
-    const on = (condition: string) => ({ kinds: ["health"], condition });
+    const said = {
+      retention: "1d",
+      purposes: ["Treat them"],
+      holds: ["identifiers"],
+      sources: ["data-subject"],
+    };
+    const on = (condition: string) => ({ holds: ["health"], special: { condition } });
     const built = buildPersonalCategories({
       module: module({
         served: { basis: "contract", ...said },
         taxed: { basis: "legal-obligation", ...said },
         public: { basis: "public-task", ...said },
-        treated: { basis: "contract", ...said, special: on("health-or-social-care") },
+        treated: { basis: "contract", ...said, ...on("health-or-social-care") },
         screened: {
           basis: "contract",
           ...said,
-          special: on("health-or-social-care"),
+          ...on("health-or-social-care"),
           erasureExemption: "public-health",
         },
-        tracked: { basis: "vital-interests", ...said, special: on("public-health") },
+        tracked: { basis: "vital-interests", ...said, ...on("public-health") },
         claimed: {
           basis: "vital-interests",
           ...said,
-          special: on("public-health"),
+          ...on("public-health"),
           erasureExemption: "public-health",
         },
-        disputed: { basis: "contract", ...said, special: on("legal-claims") },
-        consented: { basis: "consent", ...said, special: on("public-health") },
-        defended: { basis: "consent", ...said, special: on("legal-claims") },
+        disputed: { basis: "contract", ...said, ...on("legal-claims") },
+        consented: { basis: "consent", ...said, ...on("public-health") },
+        defended: { basis: "consent", ...said, ...on("legal-claims") },
         counted: {
           basis: "legitimate-interests",
           ...said,
@@ -374,11 +452,11 @@ describe("buildPersonalCategories", () => {
         everything: {
           basis: "legal-obligation",
           ...said,
-          special: on("public-health"),
+          ...on("public-health"),
           processedFor: ["archiving-in-the-public-interest"],
           erasureExemption: "archiving-research-or-statistics",
         },
-        litigated: { basis: "public-task", ...said, special: on("legal-claims") },
+        litigated: { basis: "public-task", ...said, ...on("legal-claims") },
       }),
       retention: null,
     });
@@ -413,7 +491,7 @@ describe("buildPersonalCategories", () => {
           care: {
             basis: "consent",
             ...said,
-            special: on("public-health"),
+            ...on("public-health"),
             processedFor: ["statistics"],
             erasureExemption: claim,
           },
@@ -431,7 +509,7 @@ describe("buildPersonalCategories", () => {
         care: {
           basis: "contract",
           ...said,
-          special: on("vital-interests"),
+          ...on("vital-interests"),
           erasureExemption: "public-health",
         },
       }),
@@ -452,10 +530,15 @@ describe("buildPersonalCategories", () => {
   });
 
   it("refuses a category kept past a forgetting whose special data rests on explicit consent, or that is processed for direct marketing", () => {
-    const said = { retention: "1d", purposes: ["Write to them"], sources: ["data-subject"] };
+    const said = {
+      retention: "1d",
+      purposes: ["Write to them"],
+      holds: ["identifiers"],
+      sources: ["data-subject"],
+    };
     const at = 'bounda.personal-data.ts: category "news"';
-    const consented = { kinds: ["health"], condition: "explicit-consent" };
-    expect(refusal({ news: { basis: "public-task", ...said, special: consented } })).toBe(
+    const consented = { holds: ["health"], special: { condition: "explicit-consent" } };
+    expect(refusal({ news: { basis: "public-task", ...said, ...consented } })).toBe(
       `${at} is kept past a forgetting (public-task), and cannot rest its special categories of data on explicit-consent, which a withdrawal ends`,
     );
     expect(
@@ -463,7 +546,7 @@ describe("buildPersonalCategories", () => {
         news: {
           basis: "contract",
           ...said,
-          special: consented,
+          ...consented,
           processedFor: ["scientific-or-historical-research"],
           erasureExemption: "archiving-research-or-statistics",
         },
@@ -476,7 +559,7 @@ describe("buildPersonalCategories", () => {
         news: {
           basis: "legal-obligation",
           ...said,
-          special: consented,
+          ...consented,
           processedFor: ["statistics"],
           erasureExemption: "archiving-research-or-statistics",
         },
@@ -494,7 +577,8 @@ describe("buildPersonalCategories", () => {
         news: {
           basis: "contract",
           ...said,
-          special: { kinds: ["health"], condition: "legal-claims" },
+          holds: ["health"],
+          special: { condition: "legal-claims" },
           processedFor: ["statistics", "direct-marketing"],
           erasureExemption: "archiving-research-or-statistics",
         },
@@ -506,10 +590,11 @@ describe("buildPersonalCategories", () => {
         offers: {
           basis: "consent",
           ...said,
-          special: { kinds: ["health"], condition: "public-health" },
+          holds: ["health"],
+          special: { condition: "public-health" },
           processedFor: ["direct-marketing"],
         },
-        consented: { basis: "contract", ...said, special: consented },
+        consented: { basis: "contract", ...said, ...consented },
       }),
       retention: null,
     });
@@ -517,25 +602,38 @@ describe("buildPersonalCategories", () => {
   });
 
   it("lets an automated decision on special categories of data rest only on explicit consent or a substantial public interest, with its measures, as article 22(4) asks", () => {
-    const said = { retention: "1d", purposes: ["Treat them"], sources: ["data-subject"] };
+    const said = {
+      retention: "1d",
+      purposes: ["Treat them"],
+      holds: ["identifiers"],
+      sources: ["data-subject"],
+    };
     const categories = {
       profile: { basis: "contract", ...said },
       consented: {
         basis: "contract",
         ...said,
-        special: { kinds: ["health"], condition: "explicit-consent" },
+        holds: ["health"],
+        special: { condition: "explicit-consent" },
       },
       public: {
         basis: "public-task",
         ...said,
-        special: { kinds: ["biometric"], condition: "substantial-public-interest" },
+        holds: ["biometric"],
+        special: { condition: "substantial-public-interest" },
       },
       care: {
         basis: "contract",
         ...said,
-        special: { kinds: ["health"], condition: "health-or-social-care" },
+        holds: ["health"],
+        special: { condition: "health-or-social-care" },
       },
-      record: { basis: "legal-obligation", ...said, criminal: { authority: "law" } },
+      record: {
+        basis: "legal-obligation",
+        ...said,
+        holds: ["criminal-records"],
+        criminal: { authority: "law" },
+      },
     };
     const decision = {
       logic: "A score of their answers",
@@ -589,6 +687,7 @@ describe("buildPersonalCategories", () => {
           basis: "consent",
           retention: "1d",
           purposes: ["Serve the person"],
+          holds: ["identifiers"],
           sources: ["data-subject"],
         },
       }),
@@ -602,6 +701,7 @@ describe("buildPersonalCategories", () => {
             basis: "consent",
             retention: "1d",
             purposes: ["Serve the person"],
+            holds: ["identifiers"],
             sources: ["data-subject"],
           },
         }),
@@ -615,6 +715,7 @@ describe("buildPersonalCategories", () => {
           basis: "whim",
           retention: "1d",
           purposes: ["Serve the person"],
+          holds: ["identifiers"],
           sources: ["data-subject"],
         },
       }),
@@ -624,14 +725,24 @@ describe("buildPersonalCategories", () => {
     expect(refusal({ "a-1": null })).toContain("must name its basis");
     expect(
       refusal({
-        profile: { retention: "1d", purposes: ["Serve the person"], sources: ["data-subject"] },
+        profile: {
+          retention: "1d",
+          purposes: ["Serve the person"],
+          holds: ["identifiers"],
+          sources: ["data-subject"],
+        },
       }),
     ).toBe(
       'bounda.personal-data.ts: category "profile" must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"',
     );
     expect(
       refusal({
-        profile: { basis: "consent", purposes: ["Serve the person"], sources: ["data-subject"] },
+        profile: {
+          basis: "consent",
+          purposes: ["Serve the person"],
+          holds: ["identifiers"],
+          sources: ["data-subject"],
+        },
       }),
     ).toBe(
       'bounda.personal-data.ts: category "profile" must give its retention as a duration, such as "30d", milliseconds, or whole months or years, such as "6y"',
@@ -642,6 +753,7 @@ describe("buildPersonalCategories", () => {
           basis: "consent",
           retention: "a month",
           purposes: ["Serve the person"],
+          holds: ["identifiers"],
           sources: ["data-subject"],
         },
       }),
@@ -654,6 +766,7 @@ describe("buildPersonalCategories", () => {
           basis: "consent",
           retention: 0,
           purposes: ["Serve the person"],
+          holds: ["identifiers"],
           sources: ["data-subject"],
         },
       }),
@@ -665,6 +778,7 @@ describe("buildPersonalCategories", () => {
             basis: "consent",
             retention: 1,
             purposes: ["Serve the person"],
+            holds: ["identifiers"],
             sources: ["data-subject"],
           },
         }),
@@ -685,6 +799,7 @@ describe("pendsObjection", () => {
           basis: "consent",
           retention: "30d",
           purposes: ["Serve the person"],
+          holds: ["identifiers"],
           sources: ["data-subject"],
         },
       },
@@ -710,6 +825,7 @@ describe("checkMarkedCategories", () => {
           basis: "consent",
           retention: "1d",
           purposes: ["Serve the person"],
+          holds: ["identifiers"],
           sources: ["data-subject"],
         },
       },
@@ -799,6 +915,7 @@ describe("a retired category", () => {
     basis: "legal-obligation",
     retention: "6y",
     purposes: ["Bill the person"],
+    holds: ["identifiers"],
     sources: ["data-subject"],
   };
   const categories = buildPersonalCategories({
@@ -816,6 +933,7 @@ describe("a retired category", () => {
       basis: "legal-obligation",
       retention: { months: 72, ms: 0 },
       purposes: ["Bill the person"],
+      holds: ["identifiers"],
       sources: ["data-subject"],
       special: null,
       criminal: null,
@@ -900,12 +1018,14 @@ const storeCategories = buildPersonalCategories({
         basis: "consent",
         retention: "30d",
         purposes: ["Serve the person"],
+        holds: ["identifiers"],
         sources: ["data-subject"],
       },
       invoices: {
         basis: "legal-obligation",
         retention: "6y",
         purposes: ["Bill the person"],
+        holds: ["identifiers"],
         sources: ["data-subject"],
         retired: true,
       },
@@ -1014,7 +1134,11 @@ describe("an app whose bounda.personal-data.ts leaves out a category's basis or 
     }) as unknown as Registry;
 
   it("does not start", async () => {
-    const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
+    const said = {
+      purposes: ["Serve the person"],
+      holds: ["identifiers"],
+      sources: ["data-subject"],
+    };
     await expect(
       createTestApp({ registry: registryWith({ retention: "1d", ...said }) }),
     ).rejects.toThrow(

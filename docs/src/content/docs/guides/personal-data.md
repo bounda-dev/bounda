@@ -110,8 +110,8 @@ Not all of a person's data goes at the same time. A profile is kept while they a
 invoice, for the years the law asks, even if they ask to be forgotten; a newsletter address, until
 they withdraw their consent. Each kind is a category, declared in `bounda.personal-data.ts`, at the
 project root beside `bounda.config.ts`, under the [laws](#the-laws-the-app-is-under) the app is
-under, with its legal basis, as article 6 of the GDPR names it, its retention, its purposes and its
-sources:
+under, with its legal basis, as article 6 of the GDPR names it, its retention, its purposes, what it
+holds and its sources:
 
 ```ts
 // bounda.personal-data.ts
@@ -124,18 +124,21 @@ export const categories = {
     basis: "contract",
     retention: "30d",
     purposes: ["Run the customer's account", "Deliver their orders"],
+    holds: ["identifiers"],
     sources: ["data-subject"],
   },
   marketing: {
     basis: "consent",
     retention: "730d",
     purposes: ["Send the newsletter they signed up for"],
+    holds: ["identifiers", "online-activity"],
     sources: ["data-subject", "derived"],
   },
   invoices: {
     basis: "legal-obligation",
     retention: "6y",
     purposes: ["Keep the invoices tax law requires"],
+    holds: ["identifiers", "purchases"],
     sources: ["data-subject", { kind: "third-party", name: "Stripe" }],
   },
 } satisfies PersonalData.Categories;
@@ -146,7 +149,8 @@ export const automatedDecisions = {} satisfies PersonalData.AutomatedDecisions;
 `purposes` say why the category is processed, in words for the person, at least one: the
 [export](#exporting-a-persons-data) hands them to them, as article 15(1)(a) asks, and the
 [record of processing activities](#the-record-of-processing-activities) lists them, as article
-30(1)(b) does. `sources` say where its data comes from, at least one, as article 15(1)(g) asks for
+30(1)(b) does. `holds` says [what kinds of data it contains](#what-a-category-holds), which decides
+what a law asks of it. `sources` say where its data comes from, at least one, as article 15(1)(g) asks for
 data not collected from the person: `"data-subject"`, the person themselves; `"derived"`, what
 the app works out from other data of theirs, such as a score or a segment; or
 `{ kind: "third-party", name }` and `{ kind: "public", name }`, a source by its name, a provider
@@ -195,9 +199,10 @@ export const payload = ({ z, personal, person }: Event.PayloadArgs) =>
 The generator registers the names, so a category the file does not declare, in `personal`,
 `.personal` or `forget`, does not compile, nor does one it [retired](#retiring-a-category) in
 `personal` or `.personal`, and `.bounda/types.ts` fails to compile while the file
-declares a category `default` or one without a basis Bounda knows, a retention, a purpose or a
-source, or with [special or criminal data](#special-categories-and-criminal-data) it does not
-declare as Bounda reads it, while it does not export `automatedDecisions`, or while a decision lacks
+declares a category `default` or one without a basis Bounda knows, a retention, a purpose, what it
+`holds` or a source, or one that holds [special or criminal
+data](#special-categories-and-criminal-data) without the condition or authority it needs, or gives
+one without holding such data, while it does not export `automatedDecisions`, or while a decision lacks
 what it must say, names a category the file does not declare, or decides on special data as article
 22(4) does not allow; the app refuses to start on the same, for a project that skipped the type
 check. A field marked without a category is in the default category, `default`, whose retention is
@@ -249,28 +254,87 @@ refuses to start on one. `"gdpr"`, the General Data Protection Regulation, is th
 admits: a list with any other name, with none, or with one twice does not compile either. An app
 without `bounda.personal-data.ts` is under the GDPR.
 
-What the app declares is the app's, whatever the law: a category's purposes, sources and retention,
-a decision's logic, a recipient's name and country, where a store keeps its data. What a law says of
-it is that law's: a category's basis, the exemption that keeps it past erasure, a person's rights,
-the transfer sending data to a country is. So everything Bounda tells, a person's
+What the app declares is the app's, whatever the law: what a category holds, its purposes, sources
+and retention, a decision's logic, a recipient's name and country, where a store keeps its data. What
+a law says of it is that law's: a category's basis, the exemption that keeps it past erasure, a
+person's rights, the transfer sending data to a country is. So everything Bounda tells, a person's
 [export](#exporting-a-persons-data), a [tenant's](#handing-a-tenant-back), the [record of
 processing](#the-record-of-processing-activities), [`recipientsOf`](#telling-the-person) and
 `app.status()`, keeps the second kind apart, in the `laws` of each thing it tells, by the law's name:
 
 ```ts
-{ name: "profile", purposes: ["Run the customer's account"], retention: "30d",
+{ name: "profile", holds: ["identifiers"], purposes: ["Run the customer's account"],
+  retention: "30d",
   laws: { gdpr: { basis: "contract", special: null, criminal: null, erasureExemptions: [] } } }
 ```
 
 The [record of processing](#the-record-of-processing-activities) can be drawn for one of them:
 `bounda personal-data inventory --law gdpr`.
 
+### What a category holds
+
+`holds` lists the kinds of personal data a category contains, every one that applies. It says what
+the data is, not what a law makes of it: each [law the app is under](#the-laws-the-app-is-under)
+deduces from these names what is sensitive for it and what it asks. Every category says it, a
+[retired](#retiring-a-category) one too. `[]` says it contains none of them, as a note on where to
+leave a parcel.
+
+Two kinds are told apart only where some privacy law treats them differently, the GDPR or another.
+These are the ones some law protects more than the rest:
+
+| Kind | What it is |
+| --- | --- |
+| `ethnicity` | racial or ethnic origin |
+| `beliefs` | religious or philosophical |
+| `political-views` | opinions, parties, activities |
+| `union-membership` | in a trade union |
+| `health` | physical or mental, what reveals it included: an allergy, a prescription, a step-free delivery |
+| `health-ids` | a health insurance's or a patient's number |
+| `genetic` | from a biological sample or a test of one |
+| `biometric` | what identifies a person by their body or behaviour: a face or fingerprint template |
+| `biometric-not-identifying` | measured from the body by such means and never used to identify: an age estimated from a face |
+| `sexuality` | sex life or sexual orientation |
+| `criminal-records` | convictions and offences, accusations and proceedings for them included |
+| `administrative-sanctions` | sanctions of an authority for what is no offence, and the proceedings for them |
+| `social-assistance` | aid from public welfare |
+| `intimate-life` | private life no other kind names: a diary, a family conflict |
+| `government-ids` | the number of an identity card, a passport, a driving licence, a tax or social security record |
+| `credentials` | passwords, security codes and answers, a card's code or PIN |
+| `bank-or-card-numbers` | the number of a bank account or a payment card |
+| `location` | where a person or their device is, to less than about half a kilometre |
+| `approximate-location` | the same no finer than that: the city an IP address is in |
+| `citizenship-or-immigration` | nationality, citizenship, visa or residence status |
+| `private-messages` | what a person writes to others, not to the app or whoever runs it |
+| `neural` | measured from the nervous system |
+
+And these are ordinary, though a privacy notice may have to name them:
+
+| Kind | What it is |
+| --- | --- |
+| `identifiers` | name, postal and email address, phone, account name, IP address, device id |
+| `demographics` | age, gender, marital status, household |
+| `finances` | income, debts, credit score |
+| `purchases` | what a person bought, asked for or considered |
+| `online-activity` | browsing, searches, use of a site or an app |
+| `photos-or-recordings` | image, audio, video |
+| `employment` | job, employer, work history |
+| `education` | studies, grades |
+| `inferences` | what the app works out of a person's preferences, traits or behaviour |
+
+A photo is `photos-or-recordings`, and becomes `biometric` once something makes of it a template
+that identifies the person. A street address is `identifiers`, and where a courier's phone is now is
+`location`. Data that reveals a kind indirectly is of that kind too, as the Court of Justice held of
+special categories (C-184/20, *OT*): a subscription to a party's newsletter is `political-views`.
+
+What each law protects is read from its text, and is no legal advice: whether a category holds a
+kind is the controller's to judge.
+
 ### Special categories and criminal data
 
 Article 9 of the GDPR forbids processing special categories of data unless a condition of 9(2)
 lifts the prohibition, and article 10 allows data on criminal convictions and offences only under
-official authority or a law. A category that holds such data says so, besides its basis of article
-6, which it still needs:
+official authority or a law. A category whose `holds` names such data says which, besides its basis
+of article 6, which it still needs:
 
 ```ts
 export const categories = {
@@ -278,29 +342,32 @@ export const categories = {
     basis: "contract",
     retention: "1y",
     purposes: ["Leave out of each order what the customer cannot eat"],
+    holds: ["health"],
     sources: ["data-subject"],
-    special: { kinds: ["health"], condition: "explicit-consent" },
+    special: { condition: "explicit-consent" },
   },
   vetting: {
     basis: "legal-obligation",
     retention: "6y",
     purposes: ["Check the drivers the law requires to have no record"],
+    holds: ["criminal-records"],
     sources: [{ kind: "public", name: "The criminal records register" }],
     criminal: { authority: "law" },
   },
 } satisfies PersonalData.Categories;
 ```
 
-`special` names the `kinds` of article 9(1) the category holds, at least one:
-`racial-or-ethnic-origin`, `political-opinions`, `religious-or-philosophical-beliefs`,
-`trade-union-membership`, `genetic`, `biometric` (processed to identify a person uniquely),
-`health` and `sex-life-or-sexual-orientation`; and the `condition` of article 9(2) it is processed
-on: `explicit-consent` (a), `employment-and-social-protection` (b), `vital-interests` (c),
+The special categories of article 9(1) are `ethnicity`, `beliefs`, `political-views`,
+`union-membership`, `health`, `health-ids`, `genetic`, `biometric` and `sexuality`. A category that
+holds any of them gives in `special` the `condition` of article 9(2) it is processed on:
+`explicit-consent` (a), `employment-and-social-protection` (b), `vital-interests` (c),
 `not-for-profit-body` (d), `made-public` (e), `legal-claims` (f), `substantial-public-interest`
 (g), `health-or-social-care` (h), `public-health` (i) or `archiving-research-or-statistics` (j).
-`criminal` names the `authority` of article 10 it is processed under: an `official-authority`, or
-a `law` that provides appropriate safeguards. A category may declare both. Data the GDPR names
-apart is best kept in a category of its own, with its own retention, so it is forgotten and
+One that holds `criminal-records` gives in `criminal` the `authority` of article 10 it is processed
+under: an `official-authority`, or a `law` that provides appropriate safeguards. One that holds both
+gives both. A category that leaves out what its data needs does not compile, with an error on its
+name that says which is missing, and one that gives `special` or `criminal` while its `holds` names
+no such data fails in `.bounda/types.ts`. Data the GDPR names apart is best kept in a category of its own, with its own retention, so it is forgotten and
 restricted on its own.
 
 A category an [exemption](#categories) keeps past a forgetting cannot rest its special data on
@@ -310,10 +377,10 @@ on. The
 its `rights` follow the condition where the GDPR makes them differ: special data on
 `explicit-consent` can be withdrawn and is portable, as consent is, whatever the basis. The
 [record of processing activities](#the-record-of-processing-activities) lists them, and flags a
-field marked personal whose name says special or criminal data, such as `allergies` or
-`criminalRecord`, in a category that does not declare it.
+field marked personal whose name says a kind of data its category does not say it holds, such as
+`allergies` or `criminalRecord`.
 
-An [automated decision](#categories) on a category that declares special data is allowed only when
+An [automated decision](#categories) on a category that holds special data is allowed only when
 that category's condition is `explicit-consent` or `substantial-public-interest`, and must say its
 `measures`, the suitable measures that safeguard the person, in words for them (article 22(4)):
 
@@ -345,6 +412,7 @@ export const categories = {
     basis: "consent",
     retention: "730d",
     purposes: ["Send the newsletter they signed up for"],
+    holds: ["identifiers"],
     sources: ["data-subject"],
     processedFor: ["direct-marketing"],
   },
@@ -352,8 +420,9 @@ export const categories = {
     basis: "legitimate-interests",
     retention: "10y",
     purposes: ["Measure which treatments work"],
+    holds: ["health"],
     sources: ["derived"],
-    special: { kinds: ["health"], condition: "archiving-research-or-statistics" },
+    special: { condition: "archiving-research-or-statistics" },
     processedFor: ["scientific-or-historical-research", "statistics"],
     erasureExemption: "archiving-research-or-statistics",
   },
@@ -551,7 +620,7 @@ ahead. Once the new code runs on every instance, the forget goes through: roll f
 
 A category the app no longer collects anything in still holds what it collected: values sealed in
 events, kept by a forgetting under an exemption, or told to recipients. Retiring it keeps its whole
-declaration, its basis, retention, purposes, sources and exemptions, with `retired: true`:
+declaration, its basis, retention, purposes, contents, sources and exemptions, with `retired: true`:
 
 ```ts
 // bounda.personal-data.ts
@@ -560,6 +629,7 @@ export const categories = {
     basis: "consent",
     retention: "730d",
     purposes: ["Run the loyalty programme"],
+    holds: ["identifiers", "purchases"],
     sources: ["data-subject"],
     retired: true,
   },
@@ -1129,20 +1199,20 @@ the whole export in memory: for a person with a long history, [stream it](#a-lon
     },
   },
   categories: {
-    default: { purposes: [], processedFor: [], sources: [], retention: "730d", retired: false,
-      held: true, keptUntil: "2028-02-28T10:00:00.000Z", restrictedUntil: null,
+    default: { retired: false, holds: null, purposes: [], processedFor: [], sources: [],
+      retention: "730d", held: true, keptUntil: "2028-02-28T10:00:00.000Z", restrictedUntil: null,
       laws: { gdpr: { basis: null, special: null, criminal: null, erasureExemptions: [] } } },
-    profile: { purposes: ["Run the customer's account"], processedFor: [],
-      sources: ["data-subject"], retention: "30d", retired: false, held: true,
+    profile: { retired: false, holds: ["identifiers"], purposes: ["Run the customer's account"],
+      processedFor: [], sources: ["data-subject"], retention: "30d", held: true,
       keptUntil: "2026-03-30T10:00:00.000Z", restrictedUntil: null,
       laws: { gdpr: { basis: "contract", special: null, criminal: null, erasureExemptions: [] } } },
-    newsletter: { purposes: ["Send the newsletter they signed up for"],
-      processedFor: ["direct-marketing"], sources: ["data-subject"], retention: "730d",
-      retired: false, held: false, keptUntil: null, restrictedUntil: null,
+    newsletter: { retired: false, holds: ["identifiers"],
+      purposes: ["Send the newsletter they signed up for"], processedFor: ["direct-marketing"],
+      sources: ["data-subject"], retention: "730d", held: false, keptUntil: null, restrictedUntil: null,
       laws: { gdpr: { basis: "consent", special: null, criminal: null, erasureExemptions: [] } } },
-    invoices: { purposes: ["Keep the invoices tax law requires"], processedFor: [],
-      sources: ["data-subject", { kind: "third-party", name: "Stripe" }], retention: "6y",
-      retired: false, held: true, keptUntil: "2032-02-28T10:00:00.000Z", restrictedUntil: null,
+    invoices: { retired: false, holds: ["identifiers", "purchases"],
+      purposes: ["Keep the invoices tax law requires"], processedFor: [],
+      sources: ["data-subject", { kind: "third-party", name: "Stripe" }], retention: "6y", held: true, keptUntil: "2032-02-28T10:00:00.000Z", restrictedUntil: null,
       laws: { gdpr: { basis: "legal-obligation", special: null, criminal: null,
         erasureExemptions: [{ exemption: "legal-obligation", article: "17(3)(b)" }] } } },
   },
@@ -1225,7 +1295,8 @@ without it was written before Bounda numbered the format. Version 2 lists each r
 data with the transfer [kept with the disclosure](#what-a-disclosure-keeps), once under each
 transfer, where version 1 derived it as the export was written. Version 3 says of each category
 whether it is [`retired`](#retiring-a-category). Version 4 names the `implementation` of the port
-each recipient receives the data through, and keeps apart, in `laws`, what each [law the app is
+each recipient receives the data through, says what each category [`holds`](#what-a-category-holds),
+and keeps apart, in `laws`, what each [law the app is
 under](#the-laws-the-app-is-under) says: of the export as a whole right after its `position`, and
 of a category, a decision, a recipient or a store in its own.
 
@@ -1235,7 +1306,7 @@ declares, so nothing has to be written by hand next to it:
 | Article 15(1) | In the export |
 | --- | --- |
 | (a) the purposes | each category's `purposes` and `processedFor`, with its `laws.gdpr.basis` and, for special or criminal data, its `special` condition or `criminal` authority beside it |
-| (b) the categories of data | `categories`, and the category of each field of every record |
+| (b) the categories of data | `categories`, with what each `holds`, and the category of each field of every record |
 | (c) the recipients, and (15(2)) the safeguards of a transfer out of the EEA | `recipients` and `stores`, each with its `laws.gdpr.transfer` |
 | (d) how long it is kept, or the criteria | each category's `retention`, `keptUntil` and `restrictedUntil`, and the `laws.gdpr.erasureExemptions` that keep it past erasure |
 | (e) the rights to rectification, erasure, restriction and objection | `laws.gdpr.rights` |
@@ -1243,12 +1314,13 @@ declares, so nothing has to be written by hand next to it:
 | (g) the source of data not collected from the person | each category's `sources` |
 | (h) automated decisions, profiling included | `automatedDecisions`, with their `measures` on special categories of data |
 
-`categories` describes every category of the app: its `purposes`, those among them the GDPR has
+`categories` describes every category of the app: the kinds of data it
+[`holds`](#what-a-category-holds), `null` for the default category, which does not say; its `purposes`, those among them the GDPR has
 [rules for](#purposes-and-exemptions), `processedFor`, and its `sources`, none for the default
 category; whether the app [`retired`](#retiring-a-category) it, collecting nothing in it any more;
 in `laws.gdpr`, its `basis`, `null` for the default category, which declares none, its
-[`special`](#special-categories-and-criminal-data) categories of data, with their condition of
-article 9(2), and the authority it processes `criminal` data under, each `null` when it holds none,
+[`special`](#special-categories-and-criminal-data) categories of data, the `kinds` among those it
+holds that article 9(1) lists, with their condition of article 9(2), and the authority it processes `criminal` data under, each `null` when it holds none,
 and the `erasureExemptions` that keep it past their erasure, each with its point of article 17(3),
 none when erasure reaches it; how long it is kept after their last activity, its `retention`, `null` when
 nothing forgets it for inactivity; whether
@@ -3063,13 +3135,15 @@ under](#the-laws-the-app-is-under), and fails for one it is not; without it, it 
 them asks. Version 2 adds the
 fields left unmarked and what an export holds back of each record, and names each field without a
 basis in a finding of its own. Version 3 says of each category whether it is
-[`retired`](#retiring-a-category). Version 4 names the `implementation` that declares each recipient,
-and whether it is the one `chosen`, and says in `laws`, as the export does, what each law says of
+[`retired`](#retiring-a-category). Version 4 says what each category [`holds`](#what-a-category-holds)
+and which kinds each field [was found not to](#the-record-of-processing-activities), `isNot`, names
+the `implementation` that declares each recipient, and whether it is the one `chosen`, and says in `laws`, as the export does, what each law says of
 the record and of each thing it lists, and in each finding's `askedBy` whose record it keeps from
 being complete. The record lists:
 
-- each [category](#categories), with its basis, the [special categories of data and the criminal
-  data](#special-categories-and-criminal-data) it holds, with their condition or authority, its
+- each [category](#categories), with the kinds of data it [holds](#what-a-category-holds), its basis,
+  the [special categories of data and the criminal
+  data](#special-categories-and-criminal-data) among them, with their condition or authority, its
   purposes and those the GDPR has [rules for](#purposes-and-exemptions), its sources, the ports
   whose calls [return its data](/guides/calling-the-outside-world/#personal-data-a-port-returns),
   how long after the person's last activity it is kept, the exemptions of article 17(3) that keep it
@@ -3131,9 +3205,9 @@ so a CI step fails on it:
   `personal`, `person` nor `notPersonal`, which only a project that skipped the type check can
   have;
 - a field of any type, marked none of them, whose name says personal data;
-- a field marked `personal`, or `.personal()` in a read model, whose name says special categories of
-  data or criminal data, in a category that does not
-  [declare them](#special-categories-and-criminal-data);
+- a field marked `personal`, or `.personal()` in a read model, whose name says a kind of data its
+  category does not say it [`holds`](#what-a-category-holds), unless its own mark says it
+  [is not](#a-name-that-says-what-the-field-does-not-hold);
 - text no mark reaches: a payload or a state that is not an object, or an object that keeps keys it
   does not declare, as `z.looseObject` and `.catchall()` do, which does not compile either;
 - each personal field in the default category, which declares no legal basis, purpose or source,
@@ -3157,16 +3231,49 @@ and free text written about someone (`note`, `comment`, `message`, `bio`). Words
 `birthDate`, `birth_date` and `birthdate` all match, while `latency` never matches `lat`. A field the
 list names wrongly, such as `welcomeEmailSentAt`, takes `notPersonal` like any other.
 
-A field marked personal is held to a stricter list, of the words that, in data about a person, say
-special data: of health (`health`, `medical`, `diagnosis`, `disability`, `pregnancy`, `allergy`,
-`medication`), `genetic` and `dna`, `biometric`, origin (`ethnicity`, `ethnic`, `racial`), belief
-(`religion`, `religious`, `political`), `tradeUnion`, sex life or orientation (`sexuality`,
-`sexualOrientation`, `sexLife`), which a category must declare `special` for, and of criminal
-records (`criminal`, `offence`, `offense`), which it must declare `criminal` for; `conviction`
-names a belief as well as a sentence, so either will do. Data that reveals a special category
-indirectly is of that category too, as the Court of Justice held (C-184/20, *OT*), so a
-`politicalParty` or a `healthInsuranceNumber` is. `race` and `orientation` are left off it, since
-a race may be run and an orientation may be a direction.
+A field marked personal is held to a shorter list, of the words that, in data about a person, say a
+kind of data some law protects more than the rest, and is reported when its category's `holds`
+names none of the kinds its word may be:
+
+| In the field's name | Kind |
+| --- | --- |
+| `health`, `medical`, `diagnosis`, `disability`, `pregnancy`, `allergy`, `allergies`, `medication` | `health` or `health-ids` |
+| `genetic`, `dna` | `genetic` |
+| `biometric` | `biometric` or `biometric-not-identifying` |
+| `ethnicity`, `ethnic`, `racial` | `ethnicity` |
+| `religion`, `religious` | `beliefs` |
+| `political` | `political-views` |
+| `tradeUnion` | `union-membership` |
+| `sexuality`, `sexualOrientation`, `sexLife` | `sexuality` |
+| `criminal`, `offence`, `offense` | `criminal-records` |
+| `conviction` | `beliefs` or `criminal-records` |
+| `passport`, `ssn`, `nif`, `nie`, `dni`, `nationalId`, `driverLicense`, `taxId` | `government-ids` |
+| `iban`, `cardNumber`, `bankAccount` | `bank-or-card-numbers` |
+| `cvv`, `cvc` | `credentials` |
+| `latitude`, `longitude`, `geolocation`, `gps` | `location` or `approximate-location` |
+| `nationality` | `citizenship-or-immigration` |
+
+`race` and `orientation` are left off it, since a race may be run and an orientation may be a
+direction, and so is `card`, which may be a loyalty card.
+
+#### A name that says what the field does not hold
+
+A name is a hint, and some mislead: the `passportColor` of a travel wallet a person ordered is
+personal, and no passport number. `isNot` on the field's own mark says so, naming the kinds it was
+found not to hold, rather than have the category declare data it does not contain:
+
+```ts
+export const payload = ({ z, person, personal }: Event.PayloadArgs) =>
+  z.object({
+    customerId: person(z.string()),
+    passportColor: personal(z.string(), { category: "profile", isNot: ["government-ids"] }),
+  });
+```
+
+A read model's field takes it too, `.personal({ category: "profile", isNot: ["government-ids"] })`.
+The record lists it beside the field, for whoever reviews it. It answers for the kinds it names and
+no other: a field whose name says two is reported until both are answered. It changes nothing
+else: the field is sealed, exported and forgotten as any other of its category.
 
 ## Where the keys live
 

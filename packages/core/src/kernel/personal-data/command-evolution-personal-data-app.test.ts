@@ -77,6 +77,7 @@ const app = (commands: Readonly<Record<string, unknown>>): Registry =>
           basis: "contract",
           retention: "2y",
           purposes: ["Remind the customer"],
+          holds: ["identifiers"],
           sources: ["data-subject"],
         },
       },

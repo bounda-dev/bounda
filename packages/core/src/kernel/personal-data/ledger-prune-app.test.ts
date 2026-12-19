@@ -840,6 +840,7 @@ describe("pruning, and listing what is stranded, by the categories the database 
             basis: "consent",
             retention: "1y",
             purposes: ["Serve the person"],
+            holds: ["identifiers"],
             sources: ["data-subject"],
             retired: true,
           },

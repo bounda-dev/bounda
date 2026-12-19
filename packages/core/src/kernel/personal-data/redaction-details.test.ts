@@ -53,6 +53,7 @@ const registry = stamped({
         basis: "consent",
         retention: "2y",
         purposes: ["Serve the person"],
+        holds: ["identifiers"],
         sources: ["data-subject"],
       },
     },

@@ -15,7 +15,7 @@ import { ledgerFor } from "../test-support.ts";
 const DAY = 86_400_000;
 const START = new Date("2026-03-01T00:00:00.000Z");
 
-const said = { purposes: ["Serve the person"], sources: ["data-subject"] };
+const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
 const ignored = async () => undefined;
 
 interface Deploy {

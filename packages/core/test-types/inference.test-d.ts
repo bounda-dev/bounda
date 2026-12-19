@@ -89,6 +89,7 @@ import type {
   GdprRecipient,
   GdprRecipientCategory,
   GdprRecord,
+  GdprSpecialCategories,
   GdprWithholding,
   HasPersonalFields,
   HostLogOfArgs,
@@ -131,6 +132,7 @@ import type {
   PersonalDataForgottenReason,
   PersonalDataInventory,
   PersonalDataInventoryArgs,
+  PersonalDataKind,
   PersonalDataLaws,
   PersonalDataRedactedEvent,
   PersonalDataRedactedPayload,
@@ -236,6 +238,7 @@ import {
   PERSONAL_DATA_EXPORT_VERSION,
   PERSONAL_DATA_FORGOTTEN_REASONS,
   PERSONAL_DATA_INVENTORY_VERSION,
+  PERSONAL_DATA_KINDS,
   PRIVACY_LAWS,
   personalDataExportJson,
   removeStaleTenantKeys,
@@ -1322,17 +1325,65 @@ describe("personal data", () => {
     >().toEqualTypeOf<["gdpr"]>();
     expectTypeOf<PersonalData.Categories>().toEqualTypeOf<PersonalDataCategories>();
     expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<AutomatedDecisions>();
-    expectTypeOf<PersonalDataCategory>().toEqualTypeOf<{
-      readonly basis: LegalBasis;
-      readonly retention: RetentionInput;
-      readonly purposes: readonly [string, ...string[]];
-      readonly sources: readonly [PersonalDataSource, ...PersonalDataSource[]];
-      readonly special?: SpecialCategoryData;
-      readonly criminal?: CriminalOffenceData;
-      readonly processedFor?: readonly [SpecificPurpose, ...SpecificPurpose[]];
-      readonly erasureExemption?: DeclaredErasureExemption;
-      readonly retired?: true;
-    }>();
+    expectTypeOf<PersonalDataCategory["basis"]>().toEqualTypeOf<LegalBasis>();
+    expectTypeOf<PersonalDataCategory["retention"]>().toEqualTypeOf<RetentionInput>();
+    expectTypeOf<PersonalDataCategory["purposes"]>().toEqualTypeOf<
+      readonly [string, ...string[]]
+    >();
+    expectTypeOf<PersonalDataCategory["sources"]>().toEqualTypeOf<
+      readonly [PersonalDataSource, ...PersonalDataSource[]]
+    >();
+    expectTypeOf<PersonalDataCategory["holds"][number]>().toEqualTypeOf<PersonalDataKind>();
+    expectTypeOf<PersonalDataCategory["special"]>().toEqualTypeOf<
+      SpecialCategoryData | undefined
+    >();
+    expectTypeOf<PersonalDataCategory["criminal"]>().toEqualTypeOf<
+      CriminalOffenceData | undefined
+    >();
+    expectTypeOf<PersonalDataCategory["processedFor"]>().toEqualTypeOf<
+      readonly [SpecificPurpose, ...SpecificPurpose[]] | undefined
+    >();
+    expectTypeOf<PersonalDataCategory["erasureExemption"]>().toEqualTypeOf<
+      DeclaredErasureExemption | undefined
+    >();
+    expectTypeOf<PersonalDataCategory["retired"]>().toEqualTypeOf<true | undefined>();
+    expectTypeOf<
+      typeof import("./fixtures/order-app/bounda.personal-data.ts").categories.dietary.holds
+    >().toEqualTypeOf<"health"[]>();
+    expectTypeOf<PersonalDataKind>().toEqualTypeOf<
+      | "ethnicity"
+      | "beliefs"
+      | "political-views"
+      | "union-membership"
+      | "health"
+      | "health-ids"
+      | "genetic"
+      | "biometric"
+      | "biometric-not-identifying"
+      | "sexuality"
+      | "criminal-records"
+      | "administrative-sanctions"
+      | "social-assistance"
+      | "intimate-life"
+      | "government-ids"
+      | "credentials"
+      | "bank-or-card-numbers"
+      | "location"
+      | "approximate-location"
+      | "citizenship-or-immigration"
+      | "private-messages"
+      | "neural"
+      | "identifiers"
+      | "demographics"
+      | "finances"
+      | "purchases"
+      | "online-activity"
+      | "photos-or-recordings"
+      | "employment"
+      | "education"
+      | "inferences"
+    >();
+    expectTypeOf(PERSONAL_DATA_KINDS).toEqualTypeOf<readonly PersonalDataKind[]>();
     expectTypeOf<SpecificPurpose>().toEqualTypeOf<
       | "direct-marketing"
       | "archiving-in-the-public-interest"
@@ -1352,18 +1403,18 @@ describe("personal data", () => {
       "public-health" | "archiving-research-or-statistics"
     >();
     expectTypeOf<SpecialCategoryData>().toEqualTypeOf<{
-      readonly kinds: readonly [SpecialCategoryKind, ...SpecialCategoryKind[]];
       readonly condition: SpecialCategoryCondition;
     }>();
     expectTypeOf<SpecialCategoryKind>().toEqualTypeOf<
-      | "racial-or-ethnic-origin"
-      | "political-opinions"
-      | "religious-or-philosophical-beliefs"
-      | "trade-union-membership"
+      | "ethnicity"
+      | "beliefs"
+      | "political-views"
+      | "union-membership"
+      | "health"
+      | "health-ids"
       | "genetic"
       | "biometric"
-      | "health"
-      | "sex-life-or-sexual-orientation"
+      | "sexuality"
     >();
     expectTypeOf<SpecialCategoryCondition>().toEqualTypeOf<
       | "explicit-consent"
@@ -1424,6 +1475,7 @@ describe("personal data", () => {
     >();
     expectTypeOf<PersonalOptions>().toEqualTypeOf<{
       readonly category?: "delivery" | "invoices" | "dietary";
+      readonly isNot?: readonly PersonalDataKind[];
     }>();
     expectTypeOf<OrderPlaced.EvolveArgs["event"]["payload"]["note"]>().toEqualTypeOf<
       string | null | undefined
@@ -1543,6 +1595,7 @@ describe("personal data", () => {
     >();
     expectTypeOf<ExportedCategory>().toEqualTypeOf<{
       readonly retired: boolean;
+      readonly holds: readonly PersonalDataKind[] | null;
       readonly purposes: readonly string[];
       readonly processedFor: readonly SpecificPurpose[];
       readonly sources: readonly PersonalDataSource[];
@@ -1554,9 +1607,13 @@ describe("personal data", () => {
     }>();
     expectTypeOf<GdprCategory>().toEqualTypeOf<{
       readonly basis: LegalBasis | null;
-      readonly special: SpecialCategoryData | null;
+      readonly special: GdprSpecialCategories | null;
       readonly criminal: CriminalOffenceData | null;
       readonly erasureExemptions: readonly ExportedErasureExemption[];
+    }>();
+    expectTypeOf<GdprSpecialCategories>().toEqualTypeOf<{
+      readonly kinds: readonly [SpecialCategoryKind, ...SpecialCategoryKind[]];
+      readonly condition: SpecialCategoryCondition;
     }>();
     expectTypeOf<GdprExport>().toEqualTypeOf<{
       readonly rights: readonly ExportedRight[];

@@ -4,8 +4,9 @@ import type {
   CriminalOffenceData,
   ErasureExemption,
   LegalBasis,
-  SpecialCategoryData,
+  SpecialCategoryCondition,
 } from "./personal-data.ts";
+import type { SpecialCategoryKind } from "./personal-data-kind.ts";
 import type { PartialAdequacy, StoreSafeguard } from "./recipient.ts";
 
 /**
@@ -16,6 +17,15 @@ import type { PartialAdequacy, StoreSafeguard } from "./recipient.ts";
 export interface ExportedErasureExemption {
   readonly exemption: ErasureExemption;
   readonly article: string;
+}
+
+/**
+ * The special categories of data a category holds: those of its `holds` that article 9(1) of the
+ * GDPR lists, and the condition of article 9(2) it is processed on.
+ */
+export interface GdprSpecialCategories {
+  readonly kinds: readonly [SpecialCategoryKind, ...SpecialCategoryKind[]];
+  readonly condition: SpecialCategoryCondition;
 }
 
 /**
@@ -30,7 +40,7 @@ export interface GdprCategory {
   /**
    * The special categories of data it holds and their condition of article 9(2); `null` for none.
    */
-  readonly special: SpecialCategoryData | null;
+  readonly special: GdprSpecialCategories | null;
   /**
    * The authority of article 10 it processes criminal data under; `null` for none.
    */

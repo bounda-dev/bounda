@@ -11,6 +11,7 @@ import {
   type ObjectionPendingCategoriesOf,
   type PersonalDataCategories,
   type PersonalDataCategory,
+  type PersonalDataKind,
   type PersonalDataLaws,
   type PolicyModule,
   type PrivacyLaw,
@@ -18,12 +19,13 @@ import {
   type ProcessHandlerReturnCheck,
   type ProcessStateOf,
   type Registry,
+  type SpecialCategoryKind,
   type Table,
 } from "@bounda-dev/core";
 import type { Adapter, AdapterDefinition } from "@bounda-dev/core/adapter";
 import { defineConfig } from "@bounda-dev/core/config";
 import { describe, expectTypeOf, it } from "vitest";
-import type { Commands } from "./fixtures/order-app/.bounda/types.ts";
+import type { Commands, PersonalData } from "./fixtures/order-app/.bounda/types.ts";
 import type { Event as CustomerRegistered } from "./fixtures/order-app/app/domain/customer/+types/customer-registered.ts";
 import type { Command as RegisterCustomer } from "./fixtures/order-app/app/domain/customer/commands/+types/register-customer.ts";
 import type { Command as PayOrder } from "./fixtures/order-app/app/domain/order/commands/+types/pay-order.ts";
@@ -286,6 +288,7 @@ describe("what does not compile", () => {
       basis: "legal-obligation",
       retention: "6y",
       purposes: ["Serve the person"],
+      holds: ["identifiers"],
       sources: ["data-subject"],
     };
     const weeks: PersonalDataCategory = {
@@ -293,6 +296,7 @@ describe("what does not compile", () => {
       // @ts-expect-error a retention takes days, months or years, never weeks
       retention: "2w",
       purposes: ["Serve the person"],
+      holds: ["identifiers"],
       sources: ["data-subject"],
     };
     const unsaid: PersonalDataCategory = {
@@ -300,6 +304,7 @@ describe("what does not compile", () => {
       retention: "1d",
       // @ts-expect-error a category says at least one purpose
       purposes: [],
+      holds: [],
       // @ts-expect-error and comes from a source Bounda knows
       sources: ["rumour"],
     };
@@ -307,22 +312,32 @@ describe("what does not compile", () => {
     const unbased: PersonalDataCategory = {
       retention: "1d",
       purposes: ["Serve the person"],
+      holds: ["identifiers"],
       sources: ["data-subject"],
     };
     // @ts-expect-error and its retention
     const unbounded: PersonalDataCategory = {
       basis: "consent",
       purposes: ["Serve the person"],
+      holds: ["identifiers"],
+      sources: ["data-subject"],
+    };
+    // @ts-expect-error and what it holds
+    const unheld: PersonalDataCategory = {
+      basis: "consent",
+      retention: "1d",
+      purposes: ["Serve the person"],
       sources: ["data-subject"],
     };
     const retired: PersonalDataCategory = { ...year, retired: true };
     // @ts-expect-error a category in use leaves retired out
     const unretired: PersonalDataCategory = { ...year, retired: false };
-    void [year, weeks, unsaid, unbased, unbounded, retired, unretired];
+    void [year, weeks, unsaid, unbased, unbounded, unheld, retired, unretired];
     interface Profile {
       readonly basis: "consent";
       readonly retention: "1d";
       readonly purposes: readonly ["Greet them"];
+      readonly holds: readonly ["identifiers"];
       readonly sources: readonly [{ readonly kind: "third-party"; readonly name: "A broker" }];
     }
     interface Scoring {
@@ -368,6 +383,13 @@ describe("what does not compile", () => {
     type Unbased = Expect<DeclaresPersonalData<WithoutBasis>>;
     // @ts-expect-error a category without a retention
     type Unbounded = Expect<DeclaresPersonalData<WithoutRetention>>;
+    type WithoutHolds = {
+      readonly laws: readonly ["gdpr"];
+      readonly categories: { readonly profile: Omit<Profile, "holds"> };
+      readonly automatedDecisions: Readonly<Record<string, never>>;
+    };
+    // @ts-expect-error a category that does not say what it holds
+    type Unheld = Expect<DeclaresPersonalData<WithoutHolds>>;
     type OnlyLaws = { readonly laws: readonly ["gdpr"] };
     // @ts-expect-error a module without categories
     type Nothing = Expect<DeclaresPersonalData<OnlyLaws>>;
@@ -410,6 +432,7 @@ describe("what does not compile", () => {
       Basis?,
       Unbased?,
       Unbounded?,
+      Unheld?,
       Nothing?,
       Silent?,
       Undeclared?,
@@ -476,37 +499,74 @@ describe("what does not compile", () => {
       purposes: ["Treat them"],
       sources: ["data-subject"],
     } as const;
-    const care: PersonalDataCategory = {
-      ...said,
-      special: { kinds: ["health", "genetic"], condition: "health-or-social-care" },
-      criminal: { authority: "law" },
-    };
+    const special = { condition: "explicit-consent" } as const;
+    const criminal = { authority: "law" } as const;
+    const accepted: readonly PersonalDataCategory[] = [
+      { ...said, holds: [] },
+      { ...said, holds: ["identifiers", "biometric-not-identifying", "administrative-sanctions"] },
+      { ...said, holds: ["health", "identifiers"], special },
+      { ...said, holds: ["criminal-records", "identifiers"], criminal },
+      { ...said, holds: ["health", "criminal-records"], special, criminal },
+    ];
     const gossip: PersonalDataCategory = {
       ...said,
-      // @ts-expect-error a special category article 9(1) does not list
-      special: { kinds: ["gossip"], condition: "explicit-consent" },
+      // @ts-expect-error a kind of data Bounda does not know
+      holds: ["identifiers", "gossip"],
     };
-    const kindless: PersonalDataCategory = {
+    const single: PersonalDataCategory = {
       ...said,
-      // @ts-expect-error at least one special category
-      special: { kinds: [], condition: "explicit-consent" },
+      // @ts-expect-error a list, of one kind too
+      holds: "identifiers",
     };
-    const unconditioned: PersonalDataCategory = {
-      ...said,
-      // @ts-expect-error a condition of article 9(2)
-      special: { kinds: ["health"] },
-    };
+    // @ts-expect-error special categories of data without the condition of article 9(2)
+    const unconditioned: PersonalDataCategory = { ...said, holds: ["identifiers", "health"] };
     const whim: PersonalDataCategory = {
       ...said,
+      holds: ["health"],
       // @ts-expect-error a condition article 9(2) does not name
-      special: { kinds: ["health"], condition: "whim" },
+      special: { condition: "whim" },
     };
-    const unauthorised: PersonalDataCategory = {
+    const kinds: PersonalDataCategory = {
       ...said,
+      holds: ["health"],
+      // @ts-expect-error which says no kinds: holds does
+      special: { kinds: ["health"], condition: "explicit-consent" },
+    };
+    // @ts-expect-error criminal data without the authority of article 10
+    const unauthorised: PersonalDataCategory = { ...said, holds: ["criminal-records"] };
+    const court: PersonalDataCategory = {
+      ...said,
+      holds: ["criminal-records"],
       // @ts-expect-error an authority article 10 does not name
       criminal: { authority: "court" },
     };
-    void [care, gossip, kindless, unconditioned, whim, unauthorised];
+    const both = ["health", "criminal-records"] as const;
+    // @ts-expect-error both kinds with the condition alone
+    const unauthorisedToo: PersonalDataCategory = { ...said, holds: both, special };
+    // @ts-expect-error both kinds with the authority alone
+    const unconditionedToo: PersonalDataCategory = { ...said, holds: both, criminal };
+    void [accepted, gossip, single, unconditioned, whim, kinds, unauthorised, court];
+    void [unauthorisedToo, unconditionedToo];
+    // Every kind of data the GDPR asks a condition for, and no other.
+    type Asks<Kind extends PersonalDataKind> = Kind extends unknown
+      ? { readonly holds: readonly [Kind] } & typeof said extends PersonalDataCategory
+        ? never
+        : Kind
+      : never;
+    expectTypeOf<Asks<PersonalDataKind>>().toEqualTypeOf<
+      SpecialCategoryKind | "criminal-records"
+    >();
+    // With `satisfies`, as in bounda.personal-data.ts, the error lands on the category's own name.
+    const named = {
+      care: { ...said, holds: ["health"], special },
+      // @ts-expect-error special categories of data without their condition
+      unconditioned: { ...said, holds: ["health"] },
+      // @ts-expect-error criminal data without its authority
+      unauthorised: { ...said, holds: ["criminal-records"] },
+      // @ts-expect-error what it holds
+      unheld: { ...said },
+    } satisfies PersonalData.Categories;
+    void named;
     const decisions = {
       triage: {
         categories: ["care"],
@@ -533,11 +593,9 @@ describe("what does not compile", () => {
       readonly basis: "contract";
       readonly retention: "1y";
       readonly purposes: readonly ["Treat them"];
+      readonly holds: readonly ["health"];
       readonly sources: readonly ["data-subject"];
-      readonly special: {
-        readonly kinds: readonly ["health"];
-        readonly condition: "explicit-consent";
-      };
+      readonly special: { readonly condition: "explicit-consent" };
     }
     interface Triage {
       readonly categories: readonly ["care", "default"];
@@ -548,19 +606,17 @@ describe("what does not compile", () => {
       readonly ground: "explicit-consent";
       readonly measures: "A nurse reviews it";
     }
-    type Public = Omit<Care, "special"> & {
-      readonly special: {
-        readonly kinds: readonly ["biometric"];
-        readonly condition: "substantial-public-interest";
-      };
+    type Public = Omit<Care, "holds" | "special"> & {
+      readonly holds: readonly ["biometric"];
+      readonly special: { readonly condition: "substantial-public-interest" };
     };
     type Treated = Omit<Care, "special"> & {
-      readonly special: {
-        readonly kinds: readonly ["health"];
-        readonly condition: "health-or-social-care";
-      };
+      readonly special: { readonly condition: "health-or-social-care" };
     };
-    type Convictions = Omit<Care, "special"> & { readonly criminal: { readonly authority: "law" } };
+    type Convictions = Omit<Care, "holds" | "special"> & {
+      readonly holds: readonly ["criminal-records"];
+      readonly criminal: { readonly authority: "law" };
+    };
     type Complete = Expect<
       DeclaresPersonalData<{
         readonly laws: readonly ["gdpr"];
@@ -602,27 +658,51 @@ describe("what does not compile", () => {
       readonly categories: { readonly care: Care };
       readonly automatedDecisions: { readonly triage: Omit<Triage, "measures"> };
     };
-    type UnknownKindModule = {
+    type Declaring<Category> = {
       readonly laws: readonly ["gdpr"];
-      readonly categories: {
-        readonly care: Omit<Care, "special"> & {
-          readonly special: {
-            readonly kinds: readonly ["gossip"];
-            readonly condition: "made-public";
-          };
-        };
-      };
+      readonly categories: { readonly care: Category };
       readonly automatedDecisions: Readonly<Record<string, never>>;
     };
+    type Holding<Kind> = Omit<Care, "holds"> & { readonly holds: readonly [Kind] };
+    type Accused = Omit<Convictions, "holds"> & { readonly holds: readonly ["identifiers"] };
     // @ts-expect-error special data kept past a forgetting on consent a withdrawal ends
     type Kept = Expect<DeclaresPersonalData<KeptModule>>;
     // @ts-expect-error a decision on special data article 22(4) does not allow
     type Unallowed = Expect<DeclaresPersonalData<UnallowedModule>>;
     // @ts-expect-error a decision on special data without its measures
     type Unmeasured = Expect<DeclaresPersonalData<UnmeasuredModule>>;
-    // @ts-expect-error a special category Bounda does not know
-    type UnknownKind = Expect<DeclaresPersonalData<UnknownKindModule>>;
-    const checks: [Complete?, Kept?, Unallowed?, Unmeasured?, UnknownKind?] = [];
+    // @ts-expect-error a kind of data Bounda does not know
+    type UnknownKind = Expect<DeclaresPersonalData<Declaring<Holding<"gossip">>>>;
+    // @ts-expect-error special categories of data without their condition
+    type Unconditioned = Expect<DeclaresPersonalData<Declaring<Omit<Care, "special">>>>;
+    // @ts-expect-error criminal data without its authority
+    type Unauthorised = Expect<DeclaresPersonalData<Declaring<Omit<Convictions, "criminal">>>>;
+    // @ts-expect-error a condition for special categories of data it does not hold
+    type Conditioned = Expect<DeclaresPersonalData<Declaring<Holding<"identifiers">>>>;
+    // @ts-expect-error an authority for criminal data it does not hold
+    type Authorised = Expect<DeclaresPersonalData<Declaring<Accused>>>;
+    const conditioned =
+      'bounda.personal-data.ts: category "care" gives special, while its holds names no special category of data (article 9): leave special out, or add to holds what it contains' as const;
+    const authorised =
+      'bounda.personal-data.ts: category "care" gives criminal, while its holds names no criminal-records (article 10): leave criminal out, or add them to holds' as const;
+    expectTypeOf<DeclaresPersonalData<Declaring<Holding<"identifiers">>>>().toEqualTypeOf<
+      typeof conditioned
+    >();
+    expectTypeOf<
+      DeclaresPersonalData<Declaring<Omit<Care, "holds"> & { readonly holds: readonly [] }>>
+    >().toEqualTypeOf<typeof conditioned>();
+    expectTypeOf<DeclaresPersonalData<Declaring<Accused>>>().toEqualTypeOf<typeof authorised>();
+    const checks: [
+      Complete?,
+      Kept?,
+      Unallowed?,
+      Unmeasured?,
+      UnknownKind?,
+      Unconditioned?,
+      Unauthorised?,
+      Conditioned?,
+      Authorised?,
+    ] = [];
     void checks;
   });
 
@@ -631,6 +711,7 @@ describe("what does not compile", () => {
     const said = {
       retention: "1y",
       purposes: ["Write to them"],
+      holds: ["identifiers"],
       sources: ["data-subject"],
     } as const;
     const news: PersonalDataCategory = {
@@ -671,25 +752,29 @@ describe("what does not compile", () => {
       lab: {
         basis: "contract",
         ...said,
-        special: { kinds: ["health"], condition: "health-or-social-care" },
+        holds: ["health"],
+        special: { condition: "health-or-social-care" },
         erasureExemption: "public-health",
       },
       study: {
         basis: "vital-interests",
         ...said,
-        special: { kinds: ["genetic"], condition: "archiving-research-or-statistics" },
+        holds: ["genetic"],
+        special: { condition: "archiving-research-or-statistics" },
         processedFor: ["scientific-or-historical-research"],
         erasureExemption: "archiving-research-or-statistics",
       },
       dispute: {
         basis: "contract",
         ...said,
-        special: { kinds: ["health"], condition: "legal-claims" },
+        holds: ["health"],
+        special: { condition: "legal-claims" },
       },
       promoted: {
         basis: "consent",
         ...said,
-        special: { kinds: ["health"], condition: "public-health" },
+        holds: ["health"],
+        special: { condition: "public-health" },
         processedFor: ["direct-marketing"],
       },
     } satisfies PersonalDataCategories;
@@ -705,19 +790,23 @@ describe("what does not compile", () => {
       readonly categories: { readonly refused: Category };
       readonly automatedDecisions: Readonly<Record<string, never>>;
     };
-    interface Base {
+    interface Said {
       readonly retention: "1y";
       readonly purposes: readonly ["Write to them"];
       readonly sources: readonly ["data-subject"];
     }
-    type Special<Condition> = {
-      readonly special: { readonly kinds: readonly ["health"]; readonly condition: Condition };
-    };
+    interface Base extends Said {
+      readonly holds: readonly ["identifiers"];
+    }
+    interface Special<Condition> extends Said {
+      readonly holds: readonly ["health"];
+      readonly special: { readonly condition: Condition };
+    }
     type Unserved = With<
-      Base & { readonly basis: "contract" } & Special<"archiving-research-or-statistics">
+      { readonly basis: "contract" } & Special<"archiving-research-or-statistics">
     >;
     type Marketed = With<
-      Base & {
+      {
         readonly basis: "contract";
         readonly processedFor: readonly ["direct-marketing"];
       } & Special<"archiving-research-or-statistics">
@@ -730,7 +819,7 @@ describe("what does not compile", () => {
       }
     >;
     type Unhealthy = With<
-      Base & {
+      {
         readonly basis: "contract";
         readonly erasureExemption: "public-health";
       } & Special<"vital-interests">
@@ -742,11 +831,9 @@ describe("what does not compile", () => {
         readonly erasureExemption: "archiving-research-or-statistics";
       }
     >;
-    type PublicConsent = With<
-      Base & { readonly basis: "public-task" } & Special<"explicit-consent">
-    >;
+    type PublicConsent = With<{ readonly basis: "public-task" } & Special<"explicit-consent">>;
     type ClaimedConsent = With<
-      Base & {
+      {
         readonly basis: "contract";
         readonly processedFor: readonly ["statistics"];
         readonly erasureExemption: "archiving-research-or-statistics";
@@ -766,7 +853,7 @@ describe("what does not compile", () => {
       }
     >;
     type DisputedMarketing = With<
-      Base & {
+      {
         readonly basis: "contract";
         readonly processedFor: readonly ["direct-marketing"];
       } & Special<"legal-claims">

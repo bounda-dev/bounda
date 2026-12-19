@@ -48,7 +48,7 @@ Names are kebab-case. `<x>` is a name you choose.
 | `app/domain/<aggregate>/processes/<process>/at-<deadline>.ts`, `at-timeout.ts` | `handler` |
 | `app/domain/<aggregate>/processes/<process>/<other-aggregate>/on-<event>.ts` | `handler`, for that aggregate's event |
 | `bounda.audit.ts`, at the project root | optional: `onPersonalDataAccess`, typed as `Audit.OnPersonalDataAccess`, where the [access log](/guides/personal-data/#who-opened-what) goes, and `onHostRejection`, typed as `Audit.OnHostRejection`, where the [host log](/guides/personal-data/#refused-requests) goes; without it, the host's logger |
-| `bounda.personal-data.ts`, at the project root | optional: `laws`, `satisfies PersonalData.Laws`, the [privacy laws the app is under](/guides/personal-data/#the-laws-the-app-is-under), `["gdpr"]`, the only one Bounda admits, `categories`, `satisfies PersonalData.Categories`, the [categories of personal data](/guides/personal-data/#categories) with their basis, retention, purposes, sources, any special or criminal data, the purposes the GDPR has rules for and an exemption from erasure they claim, `retired: true` on one no field is marked in any more, which keeps its declaration for good (see [retiring a category](/guides/personal-data/#retiring-a-category)), and `automatedDecisions`, `satisfies PersonalData.AutomatedDecisions`, `{}` for none; without the file, the app is under the GDPR and every personal field is in the default category |
+| `bounda.personal-data.ts`, at the project root | optional: `laws`, `satisfies PersonalData.Laws`, the [privacy laws the app is under](/guides/personal-data/#the-laws-the-app-is-under), `["gdpr"]`, the only one Bounda admits, `categories`, `satisfies PersonalData.Categories`, the [categories of personal data](/guides/personal-data/#categories) with their basis, retention, purposes, the [kinds of data](/guides/personal-data/#what-a-category-holds) each `holds`, sources, the condition or authority of any special or criminal data, the purposes the GDPR has rules for and an exemption from erasure they claim, `retired: true` on one no field is marked in any more, which keeps its declaration for good (see [retiring a category](/guides/personal-data/#retiring-a-category)), and `automatedDecisions`, `satisfies PersonalData.AutomatedDecisions`, `{}` for none; without the file, the app is under the GDPR and every personal field is in the default category |
 | `app/read/<read-model>/view.ts` | `fields`; `.person()` on at most one field, `.personal()` on those that hold that person's data, `.notPersonal()` on those that hold none; `holdsPersonalData = false` (optional) to state it keeps nothing of anyone's data though it projects events with personal fields |
 | `app/read/<read-model>/projections/<aggregate>/<event>.ts` | `project`; `on` optional, a string literal or an array of them, as a policy's |
 | `app/read/<read-model>/projections/bounda/personal-data-forgotten.ts` | `project`. A projection of `PersonalDataForgotten`, this one or another of `projections/bounda/` whose `on` names it, is required once the view keeps a field in the clear with `.personal({ clear: true })`, or a projection of the read model sees a field marked `personal` and the view marks no field `.personal()`; this file counts only when it is handed `PersonalDataForgotten`, so an `on` that leaves it out does not |
@@ -168,8 +168,9 @@ not export `returnsPersonalData`, or exports one that does not fit the port
 The app refuses to start on the same rules, with `ConfigurationError`. The generated registry is checked against
 `Registry`, so a `bounda.audit.ts` whose `onPersonalDataAccess` is not an `OnPersonalDataAccess`,
 or whose `onHostRejection` is not an `OnHostRejection`, fails to compile there. `PersonalDataDeclaration` fails to compile while `bounda.personal-data.ts`
-exports no `laws`, or a list of none, of one twice or of one Bounda does not admit; declares a category named `default`, or one without a basis Bounda knows, a retention, a purpose
-or a source, or with special or criminal data without a kind, condition or authority Bounda knows,
+exports no `laws`, or a list of none, of one twice or of one Bounda does not admit; declares a category named `default`, or one without a basis Bounda knows, a retention, a purpose,
+a list of the kinds of data it `holds` that Bounda knows or a source, or that holds special or
+criminal data without its condition or authority, or gives one while it holds no such data,
 or with a purpose in `processedFor` or an `erasureExemption` Bounda does not know; special data on
 `archiving-research-or-statistics` without a purpose of article 89(1) in `processedFor`; an
 `erasureExemption` that does not apply, on `consent`, `public-health` without special data on
@@ -284,8 +285,10 @@ Some rules need the modules themselves, so the app checks them when it is create
   admit or one twice, whose `categories` is not an object, declares `default`, names a
   category with anything but letters, digits, `-` and `_` after a first letter, or gives one a
   basis article 6 does not name, a retention that is not a duration longer than none, no purpose
-  in words or a source Bounda does not know, `special` data without kinds of article 9(1) or a
-  condition of article 9(2), `criminal` data without an authority of article 10, a `processedFor`
+  in words or a source Bounda does not know, a `holds` that is not a list of kinds of data Bounda
+  knows, kinds of article 9(1) without a condition of article 9(2) in `special`,
+  `criminal-records` without an authority of article 10 in `criminal`, either given without such
+  data, a `processedFor`
   without purposes Bounda knows, special data on `archiving-research-or-statistics` without a
   purpose of article 89(1), an `erasureExemption` Bounda does not know or that does not apply, or a
   category an exemption of article 17(3) keeps past a forgetting with special data on
