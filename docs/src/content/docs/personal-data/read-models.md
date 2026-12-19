@@ -212,7 +212,8 @@ therefore leaves out every row that holds one, whatever else is in it, and a pag
 of the statement lacks rows that `table` reads. To read them, name in `matching` every sealed field the
 statement mentions, its `__index` and `__key` columns included. Only selecting the field itself, under
 its own name or through `*`, needs no name; a column under another name or inside an expression does.
-`[]` is for a statement that mentions none otherwise:
+Through `client.raw` every sealed field it selects does, by `*` too, since nothing filters what the
+driver answers. `[]` is for a statement that mentions none otherwise:
 
 ```ts
 // app/read/customer-orders/queries/spent.ts

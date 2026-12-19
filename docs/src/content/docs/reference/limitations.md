@@ -278,7 +278,9 @@ A [restriction](/personal-data/restricting/) leaves a person's rows out of what 
     still reads as `null`, and a row that shows its key or its sealed text under another name is dropped;
   - one that puts it beside an `OR` lets the rows reach a `COUNT` or a `SUM`. A row it answers is still
     dropped;
-  - one through `client.raw`, the driver, leaves the rows out only when it holds it.
+  - one through `client.raw`, the driver, leaves the rows out only when it holds it. Nothing hides or
+    drops what it answers, so `SELECT *` with `matching: []` shows the blind index, the key and the sealed
+    text of what was kept: name in `matching` every sealed field it selects.
 
 ## What it does get
 

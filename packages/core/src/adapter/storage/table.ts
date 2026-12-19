@@ -160,7 +160,8 @@ export interface UnrestrictedOptions<Row, Types extends FieldTypes<Row> = FieldT
   /**
    * Every field sealed at rest the statement mentions, its `__index` and `__key` columns included,
    * but to select the field itself under its own name or through `*`. A column under another name,
-   * or inside an expression, is a mention. `[]` is for a statement that mentions none otherwise.
+   * or inside an expression, is a mention, and so is any column selected through `raw`, by `*` too:
+   * nothing filters what the driver answers. `[]` is for a statement that mentions none otherwise.
    */
   readonly matching: readonly SealedField<Row, Types>[];
 }
@@ -210,8 +211,8 @@ export interface ReadClient<
    * exemption, even beside values in force, as the statement sees what is stored and would match by
    * the kept one. With `matching`, it lets through the rows `table` reads, the kept values `null`,
    * but those whose kept value is in a field `matching` names. A field mentioned and not named may
-   * tell of its kept value, as its blind index does; a row answered with the key or the sealed text
-   * of a kept value under another name is left out all the same.
+   * tell of its kept value, as its blind index does; a row `get` or `all` would answer with the key
+   * or the sealed text of a kept value under another name is left out all the same.
    *
    * Throws `ConfigurationError` for an alias that is not a plain SQL identifier, for a field in
    * `matching` that is not sealed at rest, and in a query on the in-memory adapter, which runs no
