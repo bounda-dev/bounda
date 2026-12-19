@@ -23,7 +23,7 @@ export const handler = async ({ event, commands }: Policy.HandlerArgs) => {
 | --- | --- | --- |
 | `handler` | required | What it does |
 | `on` | optional | The event types it reacts to, as they are named now, in place of the one its name ends with. A string or an array, as a [literal](/reference/conventions/#values-written-as-literals) |
-| `delay` | optional | How long after the event it runs ([delaying a policy](/guides/reacting-to-events/#delaying-a-policy)) |
+| `delay` | optional | How long after the event it runs ([delaying a policy](/guides/deadlines-and-delays/#delaying-a-policy)) |
 | `restricted` | optional | The [basis it processes restricted data on](/personal-data/restricting/#processing-restricted-data-anyway) |
 
 ### Whose events
@@ -153,7 +153,7 @@ export const handler = async ({ event, commands }: Process.HandlerArgs) => {
 
 **`processes/<process>/at-<deadline>.ts`**, one per field of the state declared with `deadline()`:
 `nextReminder` runs `at-next-reminder.ts`. **`at-timeout.ts`** runs when the process's lifetime is
-over. Each exports `handler`. See [deadlines](/guides/reacting-to-events/#deadlines).
+over. Each exports `handler`. See [deadlines](/guides/deadlines-and-delays/#deadlines).
 
 ```ts
 // app/domain/order/processes/order-payment/at-next-reminder.ts

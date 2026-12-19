@@ -27,28 +27,28 @@
     "someone-elses-data": "/personal-data/exporting/#someone-elses-data",
     "a-long-history": "/personal-data/exporting/#a-long-history",
     "correcting-a-persons-data": "/personal-data/correcting/",
-    "redactions-across-releases": "/personal-data/correcting/#redactions-across-releases",
+    "redactions-across-releases": "/personal-data/how-a-correction-works/#redactions-across-releases",
     "restricting-processing": "/personal-data/restricting/",
     "what-restricted-means": "/personal-data/restricting/#what-restricted-means",
     "processing-restricted-data-anyway": "/personal-data/restricting/#processing-restricted-data-anyway",
     "lifting-a-restriction": "/personal-data/restricting/#lifting-a-restriction",
-    "restrictions-and-restores": "/personal-data/restricting/#restrictions-and-restores",
+    "restrictions-and-restores": "/personal-data/restrictions-and-restores/",
     "from-the-command-line": "/personal-data/restricting/#from-the-command-line",
     "retention": "/personal-data/retention/",
     "inactivity": "/personal-data/retention/#inactivity",
     "end-of-purpose": "/personal-data/retention/#end-of-purpose",
     "each-category-for-its-own-time": "/personal-data/retention/#each-category-for-its-own-time",
     "who-opened-what": "/personal-data/access-log/",
-    "erasures-restrictions-and-redactions": "/personal-data/access-log/#erasures-restrictions-and-redactions",
-    "a-forgetting-recorded-once": "/personal-data/access-log/#a-forgetting-recorded-once",
-    "refused-requests": "/personal-data/access-log/#refused-requests",
+    "erasures-restrictions-and-redactions": "/personal-data/access-log-changes/",
+    "a-forgetting-recorded-once": "/personal-data/access-log-changes/#a-forgetting-recorded-once",
+    "refused-requests": "/personal-data/host-log/",
     "recipients": "/personal-data/recipients/",
     "a-transfer-by-its-country": "/personal-data/recipients/#a-transfer-by-its-country",
     "what-was-disclosed": "/personal-data/recipients/#what-was-disclosed",
     "who-is-told-and-how": "/personal-data/recipients/#who-is-told-and-how",
-    "recipients-declared-late-renamed-or-removed": "/personal-data/recipients/#recipients-declared-late-renamed-or-removed",
-    "what-a-disclosure-keeps": "/personal-data/recipients/#what-a-disclosure-keeps",
-    "disclosures-and-restores": "/personal-data/recipients/#disclosures-and-restores",
+    "recipients-declared-late-renamed-or-removed": "/personal-data/recipients-over-time/#a-port-declared-late",
+    "what-a-disclosure-keeps": "/personal-data/recipients-over-time/#what-a-disclosure-keeps",
+    "disclosures-and-restores": "/personal-data/recipients-over-time/#disclosures-and-restores",
     "telling-the-person": "/personal-data/recipients/#telling-the-person",
     "the-record-of-processing-activities": "/personal-data/processing-record/",
     "where-the-keys-live": "/personal-data/keys/",
@@ -72,7 +72,7 @@
     "the-forget-ledger": "/personal-data/forget-ledger/",
     "what-the-runtime-does-with-it": "/personal-data/forget-ledger/#what-the-runtime-does-with-it",
     "keeping-the-ledger-short": "/personal-data/ledger-upkeep/#keeping-the-ledger-short",
-    "moving-the-ledger": "/personal-data/ledger-upkeep/#moving-the-ledger",
+    "moving-the-ledger": "/personal-data/moving-the-ledger/",
     "forgetting-again-by-hand": "/personal-data/ledger-upkeep/#forgetting-again-by-hand",
     "restores": "/personal-data/restores/",
     "old-backups": "/personal-data/restores/#old-backups",
@@ -81,10 +81,10 @@
   },
   "/guides/changing-events/": {
     "renaming-an-event-type": "/guides/renaming-events/#renaming-an-event-type",
-    "merging-event-types": "/guides/renaming-events/#merging-event-types",
-    "retiring-an-event-type": "/guides/renaming-events/#retiring-an-event-type",
-    "retiring-a-renamed-type": "/guides/renaming-events/#retiring-a-renamed-type",
-    "what-a-start-refuses": "/guides/renaming-events/#what-a-start-refuses",
+    "merging-event-types": "/guides/merging-events/#merging-event-types",
+    "retiring-an-event-type": "/guides/retiring-events/#retiring-an-event-type",
+    "retiring-a-renamed-type": "/guides/retiring-events/#retiring-a-renamed-type",
+    "what-a-start-refuses": "/guides/what-a-start-refuses/",
     "a-processs-state": "/guides/stored-state/#a-processs-state",
     "renaming-a-deadline": "/guides/stored-state/#renaming-a-deadline",
     "scheduled-commands": "/guides/stored-state/#scheduled-commands",
@@ -175,5 +175,100 @@
     "what-boot-refuses": "/reference/conventions/checks/#at-the-start",
     "what-the-generator-warns-about": "/reference/conventions/checks/#what-the-generator-warns-about",
     "generated-files": "/reference/conventions/generated/"
+  },
+  "/guides/renaming-events/": {
+    "merging-event-types": "/guides/merging-events/#merging-event-types",
+    "retiring-an-event-type": "/guides/retiring-events/#retiring-an-event-type",
+    "retiring-a-renamed-type": "/guides/retiring-events/#retiring-a-renamed-type",
+    "what-a-start-refuses": "/guides/what-a-start-refuses/"
+  },
+  "/guides/reacting-to-events/": {
+    "deadlines": "/guides/deadlines-and-delays/#deadlines",
+    "delaying-a-command": "/guides/deadlines-and-delays/#delaying-a-command",
+    "delaying-a-policy": "/guides/deadlines-and-delays/#delaying-a-policy"
+  },
+  "/personal-data/correcting/": {
+    "redactions-across-releases": "/personal-data/how-a-correction-works/#redactions-across-releases"
+  },
+  "/personal-data/restricting/": {
+    "restrictions-and-restores": "/personal-data/restrictions-and-restores/"
+  },
+  "/personal-data/forget-ledger/": {
+    "what-it-records": "/personal-data/ledger-entries/#the-fields-of-an-entry"
+  },
+  "/personal-data/ledger-upkeep/": {
+    "moving-the-ledger": "/personal-data/moving-the-ledger/"
+  },
+  "/guides/backups/": {
+    "read-models-in-another-database": "/guides/after-a-restore/#read-models-in-another-database",
+    "reads-after-a-restore": "/guides/after-a-restore/#reads-after-a-restore",
+    "what-is-guaranteed": "/guides/after-a-restore/#what-is-guaranteed",
+    "for-adapter-authors": "/guides/after-a-restore/#for-adapter-authors"
+  },
+  "/personal-data/access-log/": {
+    "erasures-restrictions-and-redactions": "/personal-data/access-log-changes/",
+    "a-forgetting-recorded-once": "/personal-data/access-log-changes/#a-forgetting-recorded-once",
+    "refused-requests": "/personal-data/host-log/"
+  },
+  "/personal-data/recipients/": {
+    "recipients-declared-late-renamed-or-removed": "/personal-data/recipients-over-time/#a-port-declared-late",
+    "what-a-disclosure-keeps": "/personal-data/recipients-over-time/#what-a-disclosure-keeps",
+    "disclosures-and-restores": "/personal-data/recipients-over-time/#disclosures-and-restores"
+  },
+  "/guides/react-router/": {
+    "one-line-in-viteconfigts": "/guides/react-router/#set-it-up",
+    "logging-errors": "/guides/react-router-hosting/#logging-errors",
+    "development-and-production-on-node": "/guides/react-router-hosting/#development-and-production-on-node",
+    "tenants": "/guides/react-router-hosting/#tenants",
+    "on-cloudflare": "/guides/react-router-hosting/#on-cloudflare",
+    "options": "/guides/react-router-hosting/#options",
+    "without-the-plugin": "/guides/react-router-hosting/#without-the-plugin"
+  },
+  "/guides/testing/": {
+    "rununtilidle-is-the-whole-trick": "/guides/testing/#rununtilidle",
+    "nothing-left-of-a-forgotten-person": "/personal-data/testing/#nothing-left-of-a-forgotten-person",
+    "nothing-left-of-a-forgotten-tenant": "/personal-data/testing/#nothing-left-of-a-forgotten-tenant",
+    "nothing-left-of-a-value-corrected": "/personal-data/testing/#nothing-left-of-a-value-corrected",
+    "nothing-handed-out-of-a-restricted-person": "/personal-data/testing/#nothing-handed-out-of-a-restricted-person",
+    "recipients-told": "/personal-data/testing/#recipients-told",
+    "history-from-an-older-version": "/guides/testing-old-history/",
+    "personal-data-in-old-history": "/guides/testing-old-history/#personal-data-in-old-history",
+    "a-processs-instances-in-old-history": "/guides/testing-old-history/#a-processs-instances-in-old-history"
+  },
+  "/adapters/cloudflare/": {
+    "the-master-key": "/adapters/cloudflare/keys/#the-master-key",
+    "tenant-keys": "/adapters/cloudflare/keys/#tenant-keys",
+    "the-forget-ledger": "/adapters/cloudflare/keys/#the-forget-ledger",
+    "rotating-the-master-key": "/adapters/cloudflare/keys/#rotating-the-master-key",
+    "moving-tenant-keys": "/adapters/cloudflare/keys/#moving-tenant-keys",
+    "data-location": "/adapters/cloudflare/data-location/",
+    "keepers-in-another-jurisdiction": "/adapters/cloudflare/data-location/#keepers-in-another-jurisdiction",
+    "the-http-api": "/adapters/cloudflare/http-api/",
+    "who-makes-a-request": "/adapters/cloudflare/http-api/#who-makes-a-request"
+  },
+  "/adapters/": {
+    "what-an-adapter-creates": "/adapters/tables/#what-an-adapter-creates",
+    "an-adapter-of-your-own": "/adapters/your-own/"
+  },
+  "/reference/gdpr/": {
+    "principles-article-5": "/reference/gdpr/principles/#principles-article-5",
+    "lawful-basis-and-special-data-articles-6-to-10": "/reference/gdpr/principles/#lawful-basis-article-6",
+    "transparency-and-modalities-articles-12-to-14": "/reference/gdpr/access/#transparency-and-modalities-article-12",
+    "access-article-15": "/reference/gdpr/access/#access-article-15",
+    "rectification-article-16": "/reference/gdpr/rights/#rectification-article-16",
+    "erasure-article-17": "/reference/gdpr/erasure/",
+    "restriction-article-18": "/reference/gdpr/rights/#restriction-article-18",
+    "notification-to-recipients-article-19": "/reference/gdpr/rights/#notification-to-recipients-article-19",
+    "portability-article-20": "/reference/gdpr/rights/#portability-article-20",
+    "objection-article-21": "/reference/gdpr/rights/#objection-article-21",
+    "automated-decisions-article-22": "/reference/gdpr/rights/#automated-decisions-article-22",
+    "by-design-and-by-default-article-25": "/reference/gdpr/controller/#by-design-and-by-default-article-25",
+    "controllers-and-processors-articles-26-to-29": "/reference/gdpr/controller/#controllers-and-processors-articles-26-to-28",
+    "the-record-of-processing-activities-article-30": "/reference/gdpr/controller/#the-record-of-processing-activities-article-30",
+    "security-article-32": "/reference/gdpr/controller/#security-article-32",
+    "breaches-articles-33-and-34": "/reference/gdpr/controller/#breaches-articles-33-and-34",
+    "impact-assessment-and-data-protection-officer-articles-35-to-39": "/reference/gdpr/controller/#impact-assessment-articles-35-and-36",
+    "transfers-out-of-the-eea-articles-44-to-49": "/reference/gdpr/transfers/#transfers-out-of-the-eea-articles-44-to-49",
+    "remedies-articles-77-to-82": "/reference/gdpr/transfers/#complaint-to-a-supervisory-authority-article-77"
   }
 }

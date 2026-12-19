@@ -201,7 +201,7 @@ It bounds each call alone. The start waits for the reconciliation as a whole how
 The ledgers a tenant's entries were kept in before `forgetLedger.store`, as a move to another store
 leaves them. A list, none by default. Nothing else names them, and they hold those entries until they
 are pruned or the tenant is forgotten. See [moving the
-ledger](/personal-data/ledger-upkeep/#moving-the-ledger).
+ledger](/personal-data/moving-the-ledger/).
 
 Who reads them:
 

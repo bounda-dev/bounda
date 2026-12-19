@@ -1,6 +1,5 @@
-// The tables "What an adapter creates" lists in the adapters' page of the docs, in its order,
-// without their prefix: `storageSchemaContract` holds every engine to them, and
-// `documented-tables.test.ts` holds the page to them.
+// The tables docs/src/content/docs/adapters/tables.md lists, in its order, without their prefix:
+// `storageSchemaContract` holds every engine to them, and `documented-tables.test.ts` the page.
 export const DOCUMENTED_TABLES: readonly string[] = [
   "events",
   "event_types",

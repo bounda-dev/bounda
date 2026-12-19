@@ -250,7 +250,7 @@ export const handler = async ({ aggregateId, commands }: Process.DeadlineArgs) =
 The process's own `timeout`, 30 days in the storefront, is the last resort: it detects an
 instance stuck for any reason, a lock nobody released included: it releases the lock and cancels
 the order, and the `OrderCancelled` it causes cancels the payment through `on-order-cancelled.ts`,
-as any other cancellation does. See [deadlines](/guides/reacting-to-events/#deadlines).
+as any other cancellation does. See [deadlines](/guides/deadlines-and-delays/#deadlines).
 
 ## Retry before compensating
 

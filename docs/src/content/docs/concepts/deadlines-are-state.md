@@ -45,13 +45,13 @@ its earliest pending deadline and written with the state it comes from, and when
 runtime does not trust it: it works out from the state what is due, so an entry the state no
 longer backs runs nothing. `ProcessDeadlineReached` records in the instance's stream that a
 deadline came due. How `after()` counts and what a deadline handler must return are in
-[Deadlines](/guides/reacting-to-events/#deadlines).
+[Deadlines](/guides/deadlines-and-delays/#deadlines).
 
 ## The timeout is a deadline too
 
 The time a process may stay open is the reserved deadline `timeout`, handled by `at-timeout.ts`, and
 reaching it ends the process at once. What its commands cause is not lost: those events still reach
-the ended instance's handlers, as follow-ups ([the rules](/guides/reacting-to-events/#deadlines)).
+the ended instance's handlers, as follow-ups ([the rules](/guides/deadlines-and-delays/#deadlines)).
 The storefront's `at-timeout.ts` cancels the order, and the `OrderCancelled` it causes runs
 `on-order-cancelled.ts`, which cancels the payment, exactly as for a cancellation from anywhere
 else. The compensation is written once.
@@ -136,7 +136,7 @@ new handler ([renaming a deadline](/guides/stored-state/#renaming-a-deadline)).
 
 ## Where to read more
 
-- [Deadlines](/guides/reacting-to-events/#deadlines), the rules in the terms of the handler's code,
+- [Deadlines](/guides/deadlines-and-delays/#deadlines), the rules in the terms of the handler's code,
   and [Processes](/guides/processes/) for the file contract.
 - [A step that never answers](/guides/sagas/#a-step-that-never-answers), the storefront's payment
   window and timeout as a saga.

@@ -108,7 +108,7 @@ marks, which may quote it, is erased, and a snapshot of its stream is dropped an
 value no key opens any more, its
 person forgotten in its old category, stays as it is: it was forgotten already. Going back to
 earlier marks walks the stream again too. An event of a [retired
-type](/guides/renaming-events/#retiring-an-event-type) has no marks of today to move to: what it
+type](/guides/retiring-events/#retiring-an-event-type) has no marks of today to move to: what it
 holds sealed stays in the category it was sealed under.
 
 A move to a category that keeps less, `invoices` kept 6 years by law to `contact` kept 30 days on
@@ -196,14 +196,14 @@ export const categories = {
   prints it as `loyalty (retired)`.
 - **A port keeps being told to erase it.** A recipient that named it leaves it out of
   `categories` once it is retired, and the store keeps it in the port's declaration all the same: a
-  port [declared late](/personal-data/recipients/#recipients-declared-late-renamed-or-removed) is still presumed to hold it of
+  port [declared late](/personal-data/recipients-over-time/#a-port-declared-late) is still presumed to hold it of
   every person whose data existed then, so a forgetting and the end of its retention keep telling
   the port to erase it. A port recorded as receiving it is told as any recorded one is.
 - **What moved out of it.** A field moved from it to a category in use is sealed anew there by the
   [backfill](/personal-data/marking-later/), as for any move, once [accepted](#changing-a-category) when
   that category keeps less: once the walk catches up, what the retired category holds is what a
   forgetting kept, what a move that waits left there, and what events of [retired
-  types](/guides/renaming-events/#retiring-an-event-type) sealed in it.
+  types](/guides/retiring-events/#retiring-an-event-type) sealed in it.
 
 The entry stays in the file for good, as a retired event type's module does. The store records every
 category a key was given in and every category a write it holds names, [as
@@ -229,6 +229,6 @@ anything, an entry that names a category the app neither declares nor retires.
 This code cannot tell a category it dropped, whose keys forgetting at once would destroy before
 their retention and past their exemptions, from one that newer code in a rolling deploy declares and
 keeps. A category the store never recorded, which no key and no write it holds ever named, may be
-deleted from the file. A [retired event type](/guides/renaming-events/#what-a-start-refuses)
+deleted from the file. A [retired event type](/guides/what-a-start-refuses/)
 whose recorded marks seal in a category the file neither declares nor retires is refused the same
 way.

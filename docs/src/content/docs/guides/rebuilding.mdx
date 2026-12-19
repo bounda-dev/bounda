@@ -149,7 +149,7 @@ is one read of the global stream away:
 
 `waitingDeadlines`, next to `subscribers`, counts the process deadlines this instance's worker
 holds back until the process runner has handled the events stored before them
-([deadlines](/guides/reacting-to-events/#deadlines)), and the retries of a person's dead letters
+([deadlines](/guides/deadlines-and-delays/#deadlines)), and the retries of a person's dead letters
 that wait the same way for every reactive runner once their
 [restriction is lifted](/personal-data/restricting/). It stays above zero only
 while a runner is behind, and each runs anyway after ten rounds.

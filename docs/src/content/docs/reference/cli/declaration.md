@@ -97,7 +97,7 @@ running them.
 
 **Where each thing is kept** names the database's adapter, and the jurisdiction it declares:
 `postgresql, in eu`, or `cloudflare, in eu` for
-[Durable Objects in the EU](/adapters/cloudflare/#data-location). One kept out of `storage`'s
+[Durable Objects in the EU](/adapters/cloudflare/data-location/). One kept out of `storage`'s
 jurisdiction adds the transfer: the legal regime it goes to, its safeguard and the safeguard's
 article. A recipient out of the European Economic Area says the same.
 
@@ -164,7 +164,7 @@ start accepts by itself.
 | What happened | Prints |
 | --- | --- |
 | Nothing waits | `nothing waits: the database accepted the personal data declared` |
-| `--apply` accepted it | `accepted; the worker destroys what is no longer kept from now on, for good`, then each change. The [access log](/personal-data/access-log/#erasures-restrictions-and-redactions) records it as `acceptPersonalDataChanges` |
+| `--apply` accepted it | `accepted; the worker destroys what is no longer kept from now on, for good`, then each change. The [access log](/personal-data/access-log-changes/) records it as `acceptPersonalDataChanges` |
 
 With `--all-tenants`, a tenant that fails is named on standard error and the rest go on. The tenants
 are those whose key the [tenant key store](/personal-data/keys/#the-tenant-key-store) of their own
@@ -218,7 +218,7 @@ disclosed to it, and how many of its notices wait as failed
 wait as dead letters until one of these:
 
 - its file is added again;
-- it is named in the [`formerly`](/personal-data/recipients/#recipients-declared-late-renamed-or-removed)
+- it is named in the [`formerly`](/personal-data/recipients-over-time/#a-port-declared-late)
   of what took it over;
 - an operator tells its recipient and discards them.
 

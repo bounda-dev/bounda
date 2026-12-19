@@ -5,11 +5,12 @@ description: An app in memory, a clock that only moves when told to, and asserti
 
 import { TabItem, Tabs } from "@astrojs/starlight/components";
 
-`createTestApp` builds an app for tests: in-memory storage, a clock that only moves when you move
-it, and sequential ids (`id-1`, `id-2`, …). Nothing is shared between tests and nothing depends on
-wall-clock time, so the same assertions hold on every run. Its logs carry the text of errors, so a
-failing test says what failed, unless the `config` you pass sets
-[`runtime.telemetry.errorText`](/reference/observability/#error-text).
+`createTestApp` builds your app for a test: in-memory storage, a clock that moves only when you move
+it, and sequential ids (`id-1`, `id-2`, …). Tests share nothing and never read wall-clock time, so
+the same assertions hold on every run.
+
+Every test has the same shape: dispatch a command, `await app.runUntilIdle()`, assert through a
+query. This is the one a new project comes with:
 
 ```ts
 import { createTestApp } from "@bounda-dev/core/testing";
@@ -36,26 +37,32 @@ describe("orders", () => {
 });
 ```
 
-That is the shape of every test: dispatch a command, `await app.runUntilIdle()`, assert
-through a query. This one is the test a new project comes with.
+- `app.stop()` ends the test: it waits for passes in flight and closes the storage.
+- A test app logs the text of errors, so a failing test says what failed, unless the `config` you
+  pass sets [`runtime.telemetry.errorText`](/reference/observability/#error-text).
 
-## `runUntilIdle` is the whole trick
+Two kinds of test have a page of their own: [that nothing is left of a person, or handed
+out](/personal-data/testing/), and [history an older version stored](/guides/testing-old-history/).
+
+## `runUntilIdle`
 
 A command returns as soon as its events are stored. Projections, policies and processes run
-afterwards, so asserting straight after the command would race them. `runUntilIdle()` runs
-dispatcher passes and due scheduled commands until nothing moves, which is the point where every
-consequence of what you dispatched has happened.
+afterwards, so an assertion straight after the command would race them.
 
-It works in every runtime role, and it is the reason tests need no timers, no polling and no
-`await sleep(50)`. It resolves to `{ idle: true, rejections }`; pass `{ maxPasses }` to stop
-earlier, which is how a test checks that a chain of reactions takes more than one round.
+`runUntilIdle()` runs dispatcher passes and due scheduled commands until nothing moves. By then
+every consequence of what you dispatched has happened, with no timer, polling or `await sleep(50)`
+in the test. It works in every runtime role.
 
-Call `app.stop()` when the test ends: it waits for passes in flight and closes storage.
+It resolves to `{ idle, rejections }`:
+
+- `idle` is `true`, unless you passed `{ maxPasses }` and the rounds ran out with work left. That is
+  how a test checks that a chain of reactions takes more than one round.
+- `rejections` are the commands [rejected inside reactions](#rejections-inside-reactions).
 
 ## Asserting a rejection
 
-A command its handler rejects throws a `DomainError` to `app.commands`, with the code in
-`rejected`. Assert on the code, not on the message, so the wording stays free to change:
+A command its handler rejects throws a `DomainError` to `app.commands`, with the code in `rejected`.
+Assert on the code and not on the message, so the wording stays free to change:
 
 ```ts
 await expect(
@@ -65,12 +72,12 @@ await expect(
 
 ### Rejections inside reactions
 
-The commands a policy, a process or the scheduler dispatches have no caller to throw to: a
-rejection there is an answer the handler may ignore, and the run goes on (see
-[what a command answers](/guides/reacting-to-events/#what-a-command-answers)). `runUntilIdle()`
-returns the ones that happened while it ran, in order, each with the command's `type`, the code in
-`rejected`, its `message` and the aggregate it was for. A test asserts the ones it expects, so an
-unexpected one does not pass in silence:
+A command that a policy, a process or the scheduler dispatches has no caller to throw to. Its
+rejection is an answer the handler may ignore, and the run goes on ([what a command
+answers](/guides/reacting-to-events/#what-a-command-answers)).
+
+`runUntilIdle()` returns the ones that happened while it ran, in order. Assert the ones you expect,
+so an unexpected one does not pass in silence:
 
 ```ts
 await app.commands.settlePayment({ paymentId });
@@ -79,18 +86,17 @@ const { rejections } = await app.runUntilIdle();
 expect(rejections).toMatchObject([{ type: "MarkOrderPaid", rejected: "NotOpen" }]);
 ```
 
-A run that is retried counts its rejections only from the attempt that commits.
+Each has the command's `type`, the code in `rejected`, its `message` and the aggregate it was for. A
+run that is retried counts its rejections only from the attempt that commits.
 
 ## Time
 
-The clock starts at `2026-01-01T00:00:00Z` and stays there until you advance it. A scheduled
-command becomes due, a delayed policy runs, a process deadline comes due and a person past the
-[retention](/personal-data/retention/) is forgotten because the clock moved — never because
-the test waited.
+The clock starts at `2026-01-01T00:00:00Z` and stays there until you advance it. Pass `now` to start
+somewhere else: `createTestApp({ registry, now: new Date("2026-06-01") })`.
 
-The examples from here on come from the storefront's
-[test](https://github.com/bounda-dev/bounda/blob/main/examples/storefront/tests/storefront.test.ts),
-where an order carries items:
+Everything that waits for time waits for that clock: a scheduled command, a delayed policy, a
+process's deadline, a person's [retention](/personal-data/retention/). Advance it, then run until
+idle:
 
 ```ts
 const ORDER = "018f6a5e-4c3c-7c1e-9d4b-0b2c4a1d8e01";
@@ -112,7 +118,10 @@ it("reminds the customer a day later only while the order is still placed", asyn
 });
 ```
 
-The same two lines — advance, then process — test a process that gives up:
+The examples with `ORDER` and `items` come from the storefront's
+[test](https://github.com/bounda-dev/bounda/blob/main/examples/storefront/tests/storefront.test.ts),
+where an order carries items. The same two lines, advance and run until idle, test a process that
+gives up:
 
 ```ts
 clock.advance(72 * HOUR);
@@ -123,39 +132,117 @@ expect(await app.queries.getOrderSummary({ orderId: ORDER })).toMatchObject({
 });
 ```
 
-One advance is enough however many deadlines it passes: `runUntilIdle()` runs a daily reminder
-for every day the clock skipped, in order, before it resolves.
+One advance is enough however many deadlines it passes: `runUntilIdle()` runs a daily reminder for
+every day the clock skipped, in order.
 
-Retries are the one wait you never advance for. A policy, a process handler or a scheduled command
-that fails with an error worth retrying waits for its back-off, and `runUntilIdle()` moves the
-clock to it itself: by the time it resolves, every such failure has been retried until it went
-through or gave up as a [dead letter](/guides/dead-letters/). A test of a
-provider that fails once dispatches, runs until idle and asserts the second call; `clock.now()`
-says how far the retries took it. It never moves the clock past the last retry: what is
-scheduled before it runs on the way, in order, and what is scheduled after it waits for your
-advance. A retry that no longer waits, because its process ended or its deadline moved, moves
-nothing. Await `runUntilIdle()` before dispatching anything else: moving the clock also runs out
-the time of a command or handler that is still running on the same app.
+### Retries
 
-A test that builds a process state by hand, say to call a handler on its own, needs its moments
-typed as `Instant`, which a plain string is not: `asInstant` from `@bounda-dev/core` makes one from
-a date or an ISO 8601 string in UTC, `nextReminder: asInstant("2026-01-02T00:00:00.000Z")`.
+A retry is the one wait you never advance for. When a policy, a process handler or a scheduled
+command fails with an error worth retrying, `runUntilIdle()` moves the clock to its back-off itself.
+By the time it resolves, each such failure has gone through or given up as a [dead
+letter](/guides/dead-letters/).
 
-Pass `now` to start somewhere else: `createTestApp({ registry, now: new Date("2026-06-01") })`.
+So a test of a provider that fails once dispatches, runs until idle and asserts the second call.
+`clock.now()` says how far the retries took the clock.
 
-The clock also owns every wait the runtime makes. A handler timeout fires when the clock passes
-it, not after real milliseconds: a command handler that never finishes holds
-`await app.commands.x()` until you advance the clock past `runtime.commands.timeout`, and a policy
-or process handler holds `runUntilIdle()` until it passes `runtime.policies.timeout` or
-`runtime.processes.handlerTimeout`. The background loops that `app.start()` arms wait on it too: in
-a test they run only when you advance the clock, and `clock.pending()` says how many waits are
-armed, which is none once `app.stop()` has resolved.
+- The clock never moves past the last retry. What is scheduled before it runs on the way, in order;
+  what is scheduled after it waits for you to advance.
+- A retry that no longer waits, because its process ended or its deadline moved, moves nothing.
+- Await `runUntilIdle()` before you dispatch anything else. Moving the clock also runs out the time
+  of a command or handler still running on the same app.
+
+### Timeouts and background loops
+
+The clock owns every wait the runtime makes, so a timeout fires when the clock passes it and not
+after real milliseconds.
+
+| What never finishes | What it holds | Until the clock passes |
+|---|---|---|
+| A command handler | `await app.commands.x()` | `runtime.commands.timeout` |
+| A policy handler | `runUntilIdle()` | `runtime.policies.timeout` |
+| A process handler | `runUntilIdle()` | `runtime.processes.handlerTimeout` |
+
+The background loops `app.start()` arms run only when you advance the clock. `clock.pending()` says
+how many waits are armed: none once `app.stop()` has resolved.
+
+### A process state built by hand
+
+To call a process's handler on its own, a test builds the state itself. Its moments are typed as
+`Instant`, which a plain string is not. `asInstant` from `@bounda-dev/core` makes one from a date or
+an ISO 8601 string in UTC: `nextReminder: asInstant("2026-01-02T00:00:00.000Z")`.
+
+## Doubles
+
+Pass what each [port](/guides/ports/) of an aggregate or a read model receives, by module and port.
+A double written in the test records for that test alone, so tests running in parallel share nothing:
+
+```ts
+import type { NotifierArgs } from "../app/domain/order/notifier.ts";
+
+const sent: NotifierArgs[] = [];
+const { app } = await createTestApp({
+  registry,
+  adapter: sqlite({ memory: true }),
+  ports: { order: { notifier: async (confirmation) => void sent.push(confirmation) } },
+});
+```
+
+A policy runs after the command, so let it run, then assert on what the double recorded:
+
+```ts
+await app.commands.placeOrder({ orderId: ORDER, customerId: "ada", items });
+await app.runUntilIdle();
+expect(sent).toEqual([
+  { orderId: ORDER, customerId: "ada", total: 139, idempotencyKey: expect.any(String) },
+]);
+```
+
+- A provider that rejects or hangs is a double that throws or never resolves: no file per scenario.
+- The handlers receive the double as it is, and `app.stop()` never closes it: it belongs to the test.
+- For a port that sends personal data, a double can [stand in for one of its
+  recipients](/personal-data/testing/#recipients-told).
+
+### An implementation, by its file name
+
+A port can take the file name of one of its implementations instead:
+
+```ts
+const { app } = await createTestApp({
+  registry,
+  ports: { order: { inventory: "http" } },
+  env: { INVENTORY_URL: "http://localhost:8080" },
+});
+```
+
+One that exports `create` is built for that test app and closed by `app.stop()`. It receives:
+
+- the test's clock and logger;
+- `env`, what the test passes and never the test's `process.env`: an empty object otherwise;
+- `tenant`, what the test passes, the name a Durable Object would have: `default` otherwise, as in
+  `createTestApp({ registry, ports, tenant: "acme" })`.
+
+On Cloudflare `env` is `Cloudflare.Env`, whose bindings an empty object does not have. There
+`createTestApp` requires it as soon as an implementation exports `create`: inside workerd, pass `env`
+from `cloudflare:workers`.
+
+### A port the test leaves out
+
+`createTestApp` does not read `bounda.config.ts`. A port you leave out has no implementation, even
+when the project has only one, so a test never calls a real provider it did not ask for.
+
+A handler that reads such a port throws a `ConfigurationError` that names the aggregate and the port
+and says what to pass:
+
+- A command rejects with it.
+- A policy or a process does not retry it. From then on every `app.runUntilIdle()` throws it, so the
+  test fails with that message and not with an assertion further down.
+- Handlers that never read the port run as usual. Reading every port at once, as
+  `({ notifier, ...rest })` does, reads that one too.
 
 ## Against a real database
 
-The in-memory adapter is the default, not a requirement. Point the test at a real engine to
-exercise the SQL the adapter generates, the column types it picks and the read-model schema it
-creates:
+Pass an `adapter` to run the test on a real engine, with the SQL the adapter generates, the column
+types it picks and the read-model schema it creates:
 
 <Tabs syncKey="database">
 <TabItem label="SQLite">
@@ -208,87 +295,25 @@ See [testing on Cloudflare](/adapters/cloudflare/#testing).
 </TabItem>
 </Tabs>
 
-Its ids go on where the store leaves them: every test app over one adapter hands out ids of one
-sequence, and one over a store an earlier app wrote, a file reopened through another adapter
-included, starts past the last `id-<n>` its events, scheduled commands and dead letters hold. So a
-restart test boots twice over one store, or two apps run over it side by side, without two events
-sharing an id.
+### Several test apps over one database
 
-A test app needs no master key, tenant key store nor forget ledger: given none, it keeps keys
-of its own in memory for each adapter, so every test app over the same adapter opens what another
-sealed, and an app that declares personal data keeps its forget ledger in memory too, the same for
-every test app over that adapter. A `forgetLedger` the test configures wins. Tests that open one
-database through two adapters, as two instances would, pass the same `createTestKeys()` from
-`@bounda-dev/core/testing` to each as `runtime.personalData`, and one forget ledger, such as
-`forgetLedger: { store: ledger }` with one `memory()` for both: each adapter keeps a ledger of its
-own otherwise (see [Personal data in tests](/personal-data/testing/)).
+A restart test boots twice over one store, and two apps can run over it side by side. No two events
+share an id:
 
-## Doubles
+- Every test app over one adapter hands out ids of one sequence.
+- An app over a store an earlier one wrote, a file reopened through another adapter included, starts
+  past the last `id-<n>` its events, scheduled commands and dead letters hold.
 
-A test passes what each port of each aggregate or read model receives, by module and port. Pass a double
-written in the test, so each test owns what it records and tests running in parallel share
-nothing:
-
-```ts
-import type { NotifierArgs } from "../app/domain/order/notifier.ts";
-
-const sent: NotifierArgs[] = [];
-const { app } = await createTestApp({
-  registry,
-  adapter: sqlite({ memory: true }),
-  ports: { order: { notifier: async (confirmation) => void sent.push(confirmation) } },
-});
-```
-
-A policy runs after the command, so let it run, then assert on what the double recorded:
-
-```ts
-await app.commands.placeOrder({ orderId: ORDER, customerId: "ada", items });
-await app.runUntilIdle();
-expect(sent).toEqual([
-  { orderId: ORDER, customerId: "ada", total: 139, idempotencyKey: expect.any(String) },
-]);
-```
-
-The same way, a provider that rejects or hangs is a double that throws or never resolves, with no
-file for each scenario. The handlers receive a double as it is, and `app.stop()` never closes it:
-it belongs to the test.
-
-A port can also take the file name of one of its implementations. An implementation that exports
-`create` is then built for that test app, with the test's clock and logger, and closed by
-`app.stop()`. Its `env` is what the test passes, never the test's `process.env`, and an empty
-object otherwise:
-
-```ts
-const { app } = await createTestApp({
-  registry,
-  ports: { order: { inventory: "http" } },
-  env: { INVENTORY_URL: "http://localhost:8080" },
-});
-```
-
-An implementation that reads `tenant` receives what the test passes as `tenant`, the name a
-Durable Object would have, and `default` without it: `createTestApp({ registry, ports, tenant: "acme" })`.
-
-On Cloudflare `env` is `Cloudflare.Env`, whose bindings an empty object does not have, so
-`createTestApp` requires it there as soon as an implementation exports `create`; inside workerd,
-pass `env` from `cloudflare:workers`.
-
-`createTestApp` does not read `bounda.config.ts`, and a port the test leaves out has no
-implementation, even when it has only one, so a test never calls a real provider it did not ask
-for. A handler that reads that port throws a `ConfigurationError` that names the aggregate and the
-port and says what to pass. A command rejects with it, a policy or a process does not retry it,
-and from then on every `app.runUntilIdle()` throws it, so the test fails with that message
-instead of an assertion further down. Handlers that never read the port run as usual, but reading every port
-at once, as `({ notifier, ...rest })` does, reads that one too.
+Personal data opens too: a test app needs no master key, and shares its keys and its forget ledger
+with every test app over the same adapter. Two adapters over one database need [the keys passed to
+both](/personal-data/testing/#keys-and-the-forget-ledger).
 
 ## Who acts
 
-`app.as(actor)` gives the same app as a client acting as that id, as a host binds it for a
-request (see [Who acts](/concepts/ids-causation-and-correlation/#who-acts)). A command whose
-handler reads `command.metadata.actor` is tested through it, and so is an audit read model that
-projects `event.metadata.actor`. In an app whose `cancelOrder` refuses anyone but the order's
-customer with `NotYourOrder`:
+`app.as(actor)` gives a client that acts as that id, as a host binds it for a request ([who
+acts](/concepts/ids-causation-and-correlation/#who-acts)). Use it to test a command whose handler
+reads `command.metadata.actor`, or an audit read model that projects `event.metadata.actor`. In an
+app whose `cancelOrder` refuses anyone but the order's customer with `NotYourOrder`:
 
 ```ts
 const ada = app.as("ada");
@@ -301,9 +326,11 @@ await app.runUntilIdle();
 
 The bound client has no `runUntilIdle` or `stop`: those stay on `app`.
 
-The [access log](/personal-data/access-log/) names the actor too. A test app never
-calls the project's `bounda.audit.ts`, as it reaches no port the test did not ask for: its records
-go to `logger`, or to the `onPersonalDataAccess` the test passes:
+### The access log
+
+The [access log](/personal-data/access-log/) names the actor too. A test app never calls the
+project's `bounda.audit.ts`, as it reaches no port the test did not ask for. Its records go to
+`logger`, or to the `onPersonalDataAccess` you pass:
 
 ```ts
 const records: PersonalDataAccess[] = [];
@@ -320,323 +347,49 @@ expect(records).toMatchObject([
 ]);
 ```
 
-The [host log](/personal-data/access-log/#refused-requests) goes the same way: to `logger`, or to the
-`onHostRejection` the test passes, which receives each call the app refuses for its tenant's
-forgetting or freeze.
+The [host log](/personal-data/host-log/) goes the same way: to `logger`, or to the
+`onHostRejection` you pass, which receives each call the app refuses because its tenant is forgotten
+or frozen.
 
 ## Nothing left behind
 
-`app.getLag()` reports how far each subscriber is behind the head of the global stream.
-Asserting it is zero proves a test left no work pending, which catches a policy that quietly
-stopped reacting:
+`app.getLag()` reports how far each subscriber is behind the head of the global stream. Asserting
+zero proves every subscriber got past every event, so none is stuck on one:
 
 ```ts
 expect((await app.getLag()).maxLag).toBe(0);
 ```
 
-## Nothing left of a forgotten person
-
-`expectForgotten` checks, after `forget`, that no value the person had is left readable in any
-table the app keeps, read as stored, in what it logged or in its spans, and rejects naming each
-place and what to do:
-
-```ts
-import { createTestApp, expectForgotten } from "@bounda-dev/core/testing";
-
-await app.forget("c-1");
-await app.runUntilIdle();
-await expectForgotten(app, "c-1");
-```
-
-A read model's fields [sealed at rest](/personal-data/read-models/#sealed-at-rest) hold only ciphertext,
-which it opens with the keys the person still holds, so a sealed column passes once the person is
-forgotten, projection of the forgetting or not; a column kept in the clear, or one the read model
-did not mark, is found until the read model's projection of `PersonalDataForgotten` clears it.
-Key and blind index columns are key material, compared whole and never searched inside.
-[Personal data in tests](/personal-data/testing/) says what it looks for and where. An
-app built with `createApp`, `boot()` or `createBounda`, or run by a Durable Object, takes a witness
-from `createWitness()` instead, and every expectation searches it as it searches a test app: see
-[An app built otherwise](/personal-data/testing/#an-app-built-otherwise).
-
-## Nothing left of a forgotten tenant
-
-`expectTenantForgotten` checks, after `forgetTenant`, that the app serves nothing, that no key,
-snapshot or remembered answer of the tenant is left, that the tenant key store holds no version of
-its key, that the forget ledger holds no entry and no mark of the tenant once every recipient was
-told, and that no value of any of its persons is left readable:
-
-```ts
-import { createTestApp, expectTenantForgotten } from "@bounda-dev/core/testing";
-
-const { app } = await createTestApp({ registry, tenant: "acme" });
-// ...
-await app.forgetTenant("acme");
-await expectTenantForgotten(app);
-// Once the worker has told every recipient, the ledger must hold nothing of the tenant either.
-await app.runUntilIdle();
-await expectTenantForgotten(app);
-```
-
-It rejects with `TenantNotForgottenError`, whose `problems` and `found` say what is left. Given an
-adapter instead, such as one over a copy restored from before the forgetting, it checks that
-adapter's tables for the `values` the test passes. See
-[Forgetting a tenant](/personal-data/forgetting-a-tenant/).
-
-## Nothing left of a value corrected
-
-`expectRedacted` checks, after `redact`, that no value the redaction made unreadable can still be
-read: in any table the app keeps, read as stored, in a value sealed under a key the person still
-holds, as another event that copied it and was left unredacted, in what it logged or in its spans.
-It rejects with `NotRedactedError`, naming each place and what to do:
-
-```ts
-import { createTestApp, expectRedacted } from "@bounda-dev/core/testing";
-
-const [registered] = (await app.exportPersonalData("c-1")).events;
-await app.redact("c-1", { events: [{ ...registered, fields: ["email"] }] });
-await app.runUntilIdle();
-await expectRedacted(app, "c-1");
-```
-
-A read model writes `null` over its copies of an old value as it projects the redaction, and the
-worker rebuilds every one that projects a redacted event, so call it after `runUntilIdle()`: until
-the worker has, it rejects, naming each redaction a read model may still hold a copy derived from;
-see [Correcting a person's data](/personal-data/correcting/)
-and [Personal data in tests](/personal-data/testing/).
-
-## Nothing handed out of a restricted person
-
-`expectRestricted` checks, after `restrict`, that what the app hands out keeps the person's
-restricted data back: the results the test passes as `places`, and the app's dead letters and
-subscriber failures as an operator lists them. It rejects with `NotRestrictedError`, naming each
-value found and where:
-
-```ts
-import { createTestApp, expectRestricted } from "@bounda-dev/core/testing";
-
-await app.restrict("c-1", { ground: "accuracy-contested" });
-await app.catchUpReadModels();
-await expectRestricted(app, "c-1", {
-  places: { "pro customers": await app.queries.customersOnPlan({ plan: "pro" }) },
-});
-```
-
-It looks for every value the person's export marks restricted, and the `values` the test adds;
-see [Personal data in tests](/personal-data/testing/).
-
-## Recipients told
-
-A port that [sends personal data](/personal-data/recipients/) takes a double as any port
-does, and on its own the double is nobody: what it is sent is recorded as disclosed to no one, as
-through an implementation whose `recipient` is `null`. `standInFor` makes it stand in for one of the
-port's implementations, by its file name: what it is sent is recorded as disclosed to the recipient
-that implementation declares, which the test never builds. The port's handlers receive the double: after `forget`, `restrict`, `unrestrict` or `redact`,
-`runUntilIdle()` hands each notice to the recipients that received the person's data, so the test
-reads what the double was told. `app.recipientsOf` says what was recorded as disclosed:
-
-```ts
-import { createTestApp, standInFor } from "@bounda-dev/core/testing";
-
-const told: string[] = [];
-const { app } = await createTestApp({
-  registry,
-  ports: {
-    customer: {
-      mailer: standInFor("mailchimp", {
-        welcome: async () => {},
-        erase: async ({ personId }: { personId: string }) => void told.push(personId),
-        suppress: async () => {},
-        resume: async () => {},
-      }),
-    },
-  },
-});
-await app.commands.registerCustomer({ customerId: "c-1", email: "ana@example.com" });
-await app.runUntilIdle();
-expect(await app.recipientsOf("c-1")).toMatchObject([
-  { port: "customer.mailer", implementation: "mailchimp", name: "Mailchimp", status: "disclosed" },
-]);
-await app.forget("c-1");
-await app.runUntilIdle();
-expect(told).toEqual(["c-1"]);
-```
-
-To test that a person whose data went to one provider, and to another since, has both told, give a
-list: a stand-in for each, the first the one the app sends through now. Open the test app on an
-adapter another one wrote to, `mailchimp` and `brevo` being doubles like the one above:
-
-```ts
-import { createTestApp, memory, standInFor } from "@bounda-dev/core/testing";
-
-const adapter = memory();
-const before = await createTestApp({
-  registry,
-  adapter,
-  ports: { customer: { mailer: standInFor("mailchimp", mailchimp) } },
-});
-await before.app.commands.registerCustomer({ customerId: "c-1", email: "ana@example.com" });
-await before.app.runUntilIdle();
-await before.app.stop();
-
-const { app } = await createTestApp({
-  registry,
-  adapter,
-  ports: { customer: { mailer: [standInFor("brevo", brevo), standInFor("mailchimp", mailchimp)] } },
-});
-await app.forget("c-1"); // told through mailchimp, whose double received the data
-await app.runUntilIdle();
-```
-
-A test app never builds an implementation the test did not give it, so it tells none: a notice for
-data that went through another one is filed as a dead letter, and `runUntilIdle()` throws, saying
-which `standInFor` to pass.
-
-A handler that throws is retried, its back-off moved through by `runUntilIdle()`, and filed as a
-dead letter of kind `recipient` once its attempts run out, which the test retries with
-`app.deadLetters.retry`.
+A scheduled command still waiting is not lag, nor is a run that gave up, which `app.deadLetters.list()`
+shows.
 
 ## Snapshots are checked
 
-An aggregate configured with [`snapshot`](/concepts/long-streams/#snapshots) gets them in a test
-app too: `runUntilIdle()` writes them, and every later command loads from one. A test app checks
-every such load against a fold of the whole stream, where a production app checks a sample, and
-throws `SnapshotError` instead of dropping the snapshot: from the command whose state differs, or
-from `runUntilIdle()` when the subscriber met the difference or a state it cannot keep. A suite
-that passes with `snapshot` configured has proved the aggregate's fold a function of its events
-alone, and its state made of data.
+An aggregate configured with [`snapshot`](/concepts/long-streams/#snapshots) gets snapshots in a test
+app too: `runUntilIdle()` writes them, and every later command loads from one.
 
-## History from an older version
+A production app checks a sample of those loads against a fold of the whole stream. A test app checks
+every one, and throws `SnapshotError` where a production app drops the snapshot:
 
-An [upcaster](/guides/changing-events/) acts on events stored long ago, which a test cannot get by
-running today's commands. `createTestApp` takes them as `events`, written to the store before the
-app boots, as the version of the code that stored them wrote them:
+- from the command whose state differs;
+- from `runUntilIdle()`, when the subscriber met the difference, or a state it cannot keep.
 
-```ts
-import { createTestApp, type SeededEvent } from "@bounda-dev/core/testing";
-
-it("reads an order stored before prices had a currency", async () => {
-  const history: readonly SeededEvent[] = [
-    {
-      aggregateType: "order",
-      aggregateId: ORDER,
-      type: "OrderPlaced",
-      schemaVersion: 1,
-      payload: { customerId: "ada", lines: [{ sku: "keyboard", quantity: 1, price: 120 }] },
-    },
-  ];
-  const { app } = await createTestApp({ registry, events: history });
-  await app.runUntilIdle();
-
-  expect(await app.queries.getOrderSummary({ orderId: ORDER })).toMatchObject({ currency: "EUR" });
-  await app.stop();
-});
-```
-
-The app upcasts them as it would any stored event, so what a command, a projection or a policy
-sees is the current shape: a test of the chain from end to end, and of what the app does with the
-result.
-
-- `schemaVersion` defaults to 1, `timestamp` to the clock's start. Add `timestamp` when the
-  upcaster reads it.
-- Each stream's versions follow one another in the order given, from where the store stands.
-- `type` is one the aggregate reads, or one it [retired](/guides/renaming-events/#retiring-an-event-type).
-- `aggregateType` is any name the aggregate had, current or
-  [former](/guides/renaming-aggregates/#renaming-an-aggregate-or-a-process), or a retired aggregate's:
-  the seed is stored under the identity of its lineage, as the code that wrote it stored it, and
-  read under the name the aggregate has now.
-- `begins: true` says the event's module exported `begin` in the version that stored it: a seed of
-  a retired type that opened its stream then refuses to boot, as the deploy that retired it would.
-- Seeded events get the ids `seed-1`, `seed-2`, and so on; the app's own start at `id-1`, or past
-  the last `id-<n>` the store holds.
-- They are written once per store: a later `createTestApp` over the same adapter, as in a restart
-  test that boots twice, appends none again, so it can pass the same `events` both times. One that
-  passes other seeds refuses to boot.
-- A seed no version could have stored refuses to boot: an aggregate the registry does not have, a
-  `schemaVersion` that is not a positive integer, or one above what the code reads, as for an event
-  newer code wrote.
-
-History you wrote is history you remembered. To test against what the store really holds, capture
-redacted samples of it and check them with `checkStoredSamples`, as
-[guarding what the store holds](/guides/guarding-the-store/) says.
-
-### Personal data in old history
-
-A seed is stored as the version that wrote it stored it, personal data included. Give `marks`, what
-that version's payload schema marked, and the fields they name are stored sealed for the person
-they name, the value of their `person` field or else the stream's id, and the app finds those marks
-recorded, as that version's start recorded them:
-
-```ts
-const history: readonly SeededEvent[] = [
-  {
-    aggregateType: "invoice",
-    aggregateId: INVOICE,
-    type: "InvoiceSent",
-    payload: { payerId: "ada", amount: 120 },
-    marks: { person: "payerId", fields: ["amount"], categories: { amount: "invoices" } },
-  },
-];
-```
-
-`person` states whom the event names, and must be the one the marks name. Without `marks`, a seed is
-history written before its schema marked anything: its fields stay in the clear and it names
-nobody, until the [backfill walk](/personal-data/marking-later/) seals them under
-today's marks. The walk runs in the background, so call `await app.runUntilIdle()` before asserting
-what a `forget` left of such a seed. A retired type has no marks today: one of its seeds without
-`marks` keeps its fields in the clear for good.
-
-### A process's instances in old history
-
-An instance of a process that an earlier version left, its
-[state](/guides/stored-state/#a-processs-state) in an older shape, is seeded the same way, on
-the process's stream, `process:<aggregate>.<process>`, with the instance's
-id as `aggregateId` and the lifecycle events the runtime wrote for it:
-
-```ts
-const history: readonly SeededEvent[] = [
-  {
-    aggregateType: "process:order.orderPayment",
-    aggregateId: ORDER,
-    type: "ProcessStarted",
-    schemaVersion: 1,
-    payload: {
-      state: { reminderCount: 2, nextReminder: null, paymentDeadline: null, paidAt: null },
-      eventId: "placed",
-      timeoutAt: "2026-01-04T00:00:00.000Z",
-    },
-  },
-];
-```
-
-- `aggregateType` names the aggregate and the process by any name each had, current or
-  [former](/guides/renaming-aggregates/#renaming-an-aggregate-or-a-process), or a
-  [retired](/guides/renaming-aggregates/#retiring-an-aggregate-or-a-process) process's: the seed is
-  stored under the identity of their lineage, and read under the names they have now.
-- `ProcessStarted`, `ProcessHandled`, `ProcessDeadlineReached` and `ProcessTimedOut` carry the
-  state as `state`, in a version up to the one its `state.upcast.ts` reaches, any for a retired
-  process; the app loads it through the upcasters, as any stored state. The other lifecycle events
-  are in version 1, and none `begins`.
-- The seed writes the stream alone: a seeded instance waits for its deadlines and its timeout only
-  from its next step on, which schedules them, as any step does.
-- `marks` name fields of the state, sealed for the person the state names: the value of its
-  `person` field, or, when the marks name none, the instance's id while a field they mark holds a
-  value. The app finds them recorded, as for an event; a retired process's seed without `marks`
-  records that its state marked nothing.
-- A seed of a process the registry has under no name, current, former or retired, of a type that
-  is no lifecycle event of a process, or of one that carries the state with no object as `state`,
-  refuses to boot.
+A suite that passes with `snapshot` configured has proved that the aggregate's fold depends on its
+events alone, and that its state is made of data.
 
 ## What is worth testing
 
-- **The rules**, through commands: what is accepted, what is rejected and with which code, and
-  what the aggregate does on the second attempt.
+- **The rules**, through commands: what is accepted, what is rejected and with which code, and what
+  the aggregate does on the second attempt.
 - **The consequences**, through queries: the read model after the events, including fields a
   projection fills from more than one event.
 - **Time**, by advancing the clock: reminders that go out, reminders that no longer apply, and
   processes that run out of time.
-- **Commands in, queries out.** An app test drives the app as a caller does and checks what a
-  caller can see. Projections and process state are how the app gets there; asserting on them
-  turns a refactor into a test rewrite. Events are not in that list: they are the aggregate's
-  contract and stay in the event store for good. An app test reaches them through what they
-  produce, a row in a query or a rule a later command meets, and a change to their shape is an
-  [upcaster](/guides/changing-events/), not a test rewrite.
+
+Commands in, queries out: an app test drives the app as a caller does and checks what a caller can
+see. Projections and process state are how the app gets there, and asserting on them turns a refactor
+into a test rewrite.
+
+Events are the aggregate's contract and stay in the event store for good. An app test reaches them
+through what they produce, a row in a query or a rule a later command meets. A change to their shape
+is an [upcaster](/guides/changing-events/), not a test rewrite.

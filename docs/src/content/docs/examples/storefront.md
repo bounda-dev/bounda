@@ -125,7 +125,7 @@ loaded from a snapshot against a fold of the whole stream, and fails the command
 
 **A delay from the environment.** The reminder's delay comes from `REMINDER_DELAY`, a string
 that `asDuration` checks where it is used
-([delaying a command](/guides/reacting-to-events/#delaying-a-command)).
+([delaying a command](/guides/deadlines-and-delays/#delaying-a-command)).
 
 **Time in tests.** The clock of `createTestApp` moves only when told to, so a reminder a day away
 and a payment window three days away are two lines:

@@ -57,7 +57,7 @@ alone in a `const` statement of its own:
 | `formerly` | an event's upcast module | [Renaming an event type](/guides/renaming-events/#renaming-an-event-type) |
 | | a command's upcast module | [Renaming a command](/guides/stored-state/#scheduled-commands) |
 | | an aggregate's `state.ts`, a process's `index.ts` | [Renaming an aggregate or a process](/guides/renaming-aggregates/#renaming-an-aggregate-or-a-process) |
-| `merged` | an event's upcast module | [Merging event types](/guides/renaming-events/#merging-event-types) |
+| `merged` | an event's upcast module | [Merging event types](/guides/merging-events/#merging-event-types) |
 | `on` | a policy or a projection | Typing its handler; it names events as they are named now |
 
 The registry records what it read of each, beside the module, and the app refuses to start while a

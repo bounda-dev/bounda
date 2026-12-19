@@ -40,7 +40,7 @@ status.
    database went back, a [restore](/personal-data/restores/) counted then. An entry that cannot be committed yet
    is not left behind: a redaction that [waits](/personal-data/correcting/) to apply whole to an
    event stored in an older shape, one that names an event's fields in a
-   [schema version](/personal-data/correcting/#redactions-across-releases) only newer code reads, an entry naming a
+   [schema version](/personal-data/how-a-correction-works/#redactions-across-releases) only newer code reads, an entry naming a
    category this code neither declares nor retires, which newer code wrote, or one that records a
    field or a change of restrictions only newer code knows. `freezeTenant` commits
    the rest, then rejects, with `ValidationError` for the first redaction, `The forget ledger holds

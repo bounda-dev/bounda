@@ -154,7 +154,7 @@ name.
 It refuses the stores a start refuses:
 
 - one holding events this code does not account for, such as a type no module names or a retired type
-  it cannot seal ([what a start refuses](/guides/renaming-events/#what-a-start-refuses));
+  it cannot seal ([what a start refuses](/guides/what-a-start-refuses/));
 - one that recorded a personal-data category this code neither declares nor
   [retires](/personal-data/changing-the-declaration/#retiring-a-category).
 

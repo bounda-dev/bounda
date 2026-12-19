@@ -30,7 +30,7 @@ export const on = ["OrderPaid", "OrderCancelled"];
 
 - A name in an event's [`formerly`](/guides/renaming-events/#renaming-an-event-type) names the event
   it became. One in its `merged` is refused, since the policy would react to every event of the type
-  it was merged into ([merging event types](/guides/renaming-events/#merging-event-types)).
+  it was merged into ([merging event types](/guides/merging-events/#merging-event-types)).
 - The generator refuses an `on` it cannot read, and one that names an event the aggregate does not
   have, has retired, renamed or merged into another. The start refuses a policy whose `on` is no
   longer what the generator read ([conventions](/reference/conventions/checks/#a-literal-that-changed)).
@@ -51,7 +51,7 @@ Policies dispatch through `commands`, the typed facade of every command in the a
 be delayed: `commands.sendReminder({ orderId }, { delay: "24h" })`. The call's type follows: one
 with `delay` resolves with `scheduled: true` and `executeAt`, one without with what the command
 decided (`eventTypes`, and `position` from `app.commands`), with no scheduled case to rule out
-first; see [delaying a command](/guides/reacting-to-events/#delaying-a-command).
+first; see [delaying a command](/guides/deadlines-and-delays/#delaying-a-command).
 
 A policy receives the aggregate's ports next to `event` and `commands`: an `order` policy
 gets `order`'s, also when it reacts to another aggregate's event.
@@ -71,7 +71,7 @@ export const handler = async ({ event, mailer, idempotencyKey }: Policy.HandlerA
 
 A policy that exports `delay` (`export const delay = "1m"`, or `asDuration(...)` for a value
 from the environment) runs that long after the event instead of as soon as it is read; see
-[delaying a policy](/guides/reacting-to-events/#delaying-a-policy).
+[delaying a policy](/guides/deadlines-and-delays/#delaying-a-policy).
 
 A policy runs after the events it reacts to are stored, and at least once, with an inbox
 ([what the runtime promises](/guides/reacting-to-events/#what-the-runtime-promises)): a call it

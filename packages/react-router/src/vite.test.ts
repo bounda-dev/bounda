@@ -442,7 +442,7 @@ describe("bounda() Vite plugin", { timeout: GENERATION_TIMEOUT_MS }, () => {
         expect(recorded.warnings).toEqual(
           warned
             ? [
-                `[bounda] ${file === undefined ? "app/entry.server.tsx is missing" : `app/${file} does not export handleError`}, so React Router logs the message and the stack of whatever a loader, an action or the render throws, and a message may quote personal data. Export Bounda's from it: export { handleError } from "@bounda-dev/react-router/app"; see https://docs.bounda.dev/guides/react-router/#logging-errors`,
+                `[bounda] ${file === undefined ? "app/entry.server.tsx is missing" : `app/${file} does not export handleError`}, so React Router logs the message and the stack of whatever a loader, an action or the render throws, and a message may quote personal data. Export Bounda's from it: export { handleError } from "@bounda-dev/react-router/app"; see https://docs.bounda.dev/guides/react-router-hosting/#logging-errors`,
               ]
             : [],
         );

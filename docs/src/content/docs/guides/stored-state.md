@@ -72,7 +72,7 @@ flow.
 
 ### Renaming a deadline
 
-A [deadline](/guides/reacting-to-events/#deadlines) is a field of the state, so renaming it takes
+A [deadline](/guides/deadlines-and-delays/#deadlines) is a field of the state, so renaming it takes
 an upcaster as any field does, and its `at-<field>.ts` is renamed with it. The lifecycle events
 also name a deadline outside the state, the one an instance reached and the one a step failed on,
 and `deadlines` says what each name a deadline had before is now. Say `nextReminder` became
@@ -101,7 +101,7 @@ export const deadlines = { nextReminder: "followUp" } satisfies Process.RenamedD
 
 ## Scheduled commands
 
-A command dispatched with [`delay`](/guides/reacting-to-events/#delaying-a-command) waits in the
+A command dispatched with [`delay`](/guides/deadlines-and-delays/#delaying-a-command) waits in the
 scheduler, and one that gave up waits in a [dead letter](/guides/dead-letters/), both with the
 payload the code of their day wrote and under the name the command had then. A command whose payload
 changes shape, or that is renamed, while some are stored takes `commands/<command>.upcast.ts`, next
@@ -163,7 +163,7 @@ It works as an event's upcast module does:
   reaction retried across the rename gives the commands it sends the same ids: a handler's
   `idempotencyKey` and a delayed command's place in the scheduler stay the same. A start refuses
   code that gives a name the store recorded for one command to another, saying what to do, as it
-  does for an event's ([what a start refuses](/guides/renaming-events/#what-a-start-refuses)).
+  does for an event's ([what a start refuses](/guides/what-a-start-refuses/)).
 - **The current name, the current shape.** Dead letters, `ScheduledCommandFailed` and the commands
   `PersonalDataForgotten` and `PersonalDataRedacted` name are handed out under the command's current
   name. A person's and a tenant's [export](/personal-data/exporting/) hand a

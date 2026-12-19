@@ -126,7 +126,7 @@ export const upcasts = [
 ```
 
 - `type`: the name it was stored under, the current one, one of its
-  [former names](/guides/renaming-events/#renaming-an-event-type) or one of the [types merged into it](/guides/renaming-events/#merging-event-types),
+  [former names](/guides/renaming-events/#renaming-an-event-type) or one of the [types merged into it](/guides/merging-events/#merging-event-types),
   which tells apart the payloads of the types merged.
 - `aggregateId`: the stream the event belongs to.
 - `timestamp`: when it was stored, as an ISO-8601 string: compare it with another ISO string, or
@@ -135,7 +135,7 @@ export const upcasts = [
 
 That is all of it, frozen: no metadata, so an upcaster stays a function of the event's own
 history.
-[Testing](/guides/testing/#history-from-an-older-version) shows how to run one end to end.
+[Testing](/guides/testing-old-history/) shows how to run one end to end.
 
 ## What the runtime checks
 
@@ -148,7 +148,7 @@ A database written before the catalogue has it filled from its events when it mi
   `ConfigurationError` naming each kind, while it holds an event this code does not account for:
   a schema version past the one its upcasters reach; a type of the runtime's own events, or of a
   process's lifecycle, that this Bounda does not know; or a type of one of the app's aggregates
-  that no module of the aggregate names, neither an event, a [retired](/guides/renaming-events/#retiring-an-event-type)
+  that no module of the aggregate names, neither an event, a [retired](/guides/retiring-events/#retiring-an-event-type)
   one nor a [former name](/guides/renaming-events/#renaming-an-event-type) of either; or the streams of an aggregate, or the
   instances of a process, that no aggregate or process of the code names, current,
   [former or retired](/guides/renaming-aggregates/#renaming-an-aggregate-or-a-process), once for each. A former name is
@@ -191,7 +191,7 @@ A database written before the catalogue has it filled from its events when it mi
     once code whose upcaster reads it runs.
   - Retrying the dead letter once code whose upcaster reads it runs goes through.
 
-An event of a type its aggregate [retired](/guides/renaming-events/#retiring-an-event-type) is read as stored, in whatever
+An event of a type its aggregate [retired](/guides/retiring-events/#retiring-an-event-type) is read as stored, in whatever
 schema version wrote it.
 
 An upcaster reads `null` where a field marked personal was forgotten or redacted. An app, a
@@ -221,12 +221,12 @@ says which upcasters the start cannot judge.
   `currency: "EUR"` above.
 - **Something that was never in the payload and cannot be derived**: not an upcaster. Introduce a
   new event type and keep handling the old one; upcasters transform, they do not invent.
-- **An event the domain no longer records**: not an upcaster either. [Retire](/guides/renaming-events/#retiring-an-event-type)
+- **An event the domain no longer records**: not an upcaster either. [Retire](/guides/retiring-events/#retiring-an-event-type)
   its type.
 - **A type renamed**: its former name in `formerly`, next to the upcasters, if any
   ([renaming an event type](/guides/renaming-events/#renaming-an-event-type)). **Two types that now record one thing**:
   the names of the one taken in, in `merged`, and an upcaster that tells their payloads apart
-  ([merging event types](/guides/renaming-events/#merging-event-types)).
+  ([merging event types](/guides/merging-events/#merging-event-types)).
 
 Upcasters are cheap but not free: they run on every read of an old event. An aggregate with
 thousands of old events re-runs the chain on every command, unless it takes

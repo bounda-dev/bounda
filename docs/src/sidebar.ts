@@ -63,6 +63,7 @@ export const SECTIONS: readonly DocsSection[] = [
         label: "Reacting",
         pages: [
           { slug: "guides/reacting-to-events" },
+          { slug: "guides/deadlines-and-delays" },
           { slug: "guides/policies" },
           { slug: "guides/processes" },
           { slug: "guides/sagas" },
@@ -72,15 +73,20 @@ export const SECTIONS: readonly DocsSection[] = [
         label: "The app",
         pages: [
           { slug: "guides/testing" },
+          { slug: "guides/testing-old-history" },
           { slug: "guides/serving-requests" },
           { slug: "guides/react-router", label: "With React Router" },
+          { slug: "guides/react-router-hosting" },
         ],
       },
       {
         label: "Changing what is stored",
         pages: [
           { slug: "guides/changing-events" },
-          { slug: "guides/renaming-events", label: "Renaming, merging, retiring" },
+          { slug: "guides/renaming-events" },
+          { slug: "guides/merging-events" },
+          { slug: "guides/retiring-events" },
+          { slug: "guides/what-a-start-refuses" },
           { slug: "guides/stored-state", label: "Process states and commands" },
           { slug: "guides/renaming-aggregates", label: "Aggregates and processes" },
           { slug: "guides/guarding-the-store" },
@@ -108,8 +114,11 @@ export const SECTIONS: readonly DocsSection[] = [
         pages: [
           { slug: "personal-data/forgetting", label: "Forget me" },
           { slug: "personal-data/exporting", label: "Show me my data" },
+          { slug: "personal-data/what-an-export-holds" },
           { slug: "personal-data/correcting", label: "Correct it" },
+          { slug: "personal-data/how-a-correction-works" },
           { slug: "personal-data/restricting", label: "Stop using it" },
+          { slug: "personal-data/restrictions-and-restores" },
           { slug: "personal-data/retention" },
           { slug: "personal-data/testing" },
         ],
@@ -118,10 +127,12 @@ export const SECTIONS: readonly DocsSection[] = [
         label: "Accounting for it",
         pages: [
           { slug: "personal-data/access-log" },
+          { slug: "personal-data/access-log-changes" },
+          { slug: "personal-data/host-log" },
           { slug: "personal-data/recipients" },
+          { slug: "personal-data/recipients-over-time" },
           { slug: "personal-data/transfers" },
           { slug: "personal-data/processing-record" },
-          { slug: "reference/gdpr", label: "The GDPR, article by article" },
         ],
       },
       {
@@ -140,8 +151,22 @@ export const SECTIONS: readonly DocsSection[] = [
         label: "Backups",
         pages: [
           { slug: "personal-data/forget-ledger" },
+          { slug: "personal-data/ledger-entries", label: "What it records" },
           { slug: "personal-data/ledger-upkeep" },
+          { slug: "personal-data/moving-the-ledger" },
           { slug: "personal-data/restores" },
+        ],
+      },
+      {
+        label: "The GDPR, article by article",
+        pages: [
+          { slug: "reference/gdpr", label: "What Bounda covers" },
+          { slug: "reference/gdpr/principles", label: "Principles (5 to 10)" },
+          { slug: "reference/gdpr/access", label: "Access (12 to 15)" },
+          { slug: "reference/gdpr/erasure", label: "Erasure (17)" },
+          { slug: "reference/gdpr/rights", label: "The other rights (16 to 22)" },
+          { slug: "reference/gdpr/controller", label: "Your duties (25 to 39)" },
+          { slug: "reference/gdpr/transfers", label: "Transfers (44 to 49)" },
         ],
       },
     ],
@@ -157,6 +182,11 @@ export const SECTIONS: readonly DocsSection[] = [
           { slug: "adapters/sqlite" },
           { slug: "adapters/postgresql" },
           { slug: "adapters/cloudflare" },
+          { slug: "adapters/cloudflare/keys", label: "Cloudflare: keys and ledger" },
+          { slug: "adapters/cloudflare/data-location", label: "Cloudflare: data location" },
+          { slug: "adapters/cloudflare/http-api", label: "Cloudflare: HTTP API" },
+          { slug: "adapters/tables", label: "The tables it creates" },
+          { slug: "adapters/your-own", label: "One of your own" },
         ],
       },
       {
@@ -166,6 +196,7 @@ export const SECTIONS: readonly DocsSection[] = [
           { slug: "guides/releasing" },
           { slug: "guides/rebuilding" },
           { slug: "guides/backups" },
+          { slug: "guides/after-a-restore" },
         ],
       },
       {
