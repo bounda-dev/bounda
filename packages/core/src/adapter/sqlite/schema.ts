@@ -116,16 +116,27 @@ export const checkpointTableStatement: CheckpointTableStatementFunction = (table
     "position" INTEGER NOT NULL
   )`;
 
+const PERSON_ROW_EVENTS = ["insert", "update", "delete"] as const;
+
+type PersonRowEvent = (typeof PERSON_ROW_EVENTS)[number];
+
+const personRowTrigger = (
+  { personRows }: Pick<StorageTables, "personRows">,
+  { store }: PersonIndexedStore,
+  event: PersonRowEvent,
+): string => quoteIdentifier(`${personRows.slice(1, -1)}_${store}_${event}`);
+
 // A row's references follow its `persons` in the statement that writes or removes the row, whatever
-// runs it: writing a row's `persons` again is how its references are rewritten.
-const personRowTriggers = (
+// runs it: writing a row's `persons` again is how its references are rewritten. `DISTINCT` because
+// `persons` names a person once per key, and SQLite runs a trigger an upsert's `DO UPDATE` fires
+// without its `OR IGNORE`.
+const personRowTriggersOf = (
   tables: StorageTables,
   table: string,
   indexed: PersonIndexedStore,
 ): readonly string[] => {
-  const trigger = (event: string): string =>
-    quoteIdentifier(`${tables.personRows.slice(1, -1)}_${indexed.store}_${event}`);
-  const insert = `INSERT OR IGNORE INTO ${tables.personRows} ("person", "store", "row") SELECT json_extract("value", '$.person'), '${indexed.store}', ${rowOf("NEW", indexed)} FROM json_each(NEW."persons");`;
+  const trigger = (event: PersonRowEvent): string => personRowTrigger(tables, indexed, event);
+  const insert = `INSERT OR IGNORE INTO ${tables.personRows} ("person", "store", "row") SELECT DISTINCT json_extract("value", '$.person'), '${indexed.store}', ${rowOf("NEW", indexed)} FROM json_each(NEW."persons");`;
   const remove = `DELETE FROM ${tables.personRows} WHERE "store" = '${indexed.store}' AND "row" = ${rowOf("OLD", indexed)};`;
   const columns = ["persons", ...indexed.key].map((column) => `"${column}"`).join(", ");
   return [
@@ -134,6 +145,29 @@ const personRowTriggers = (
     `CREATE TRIGGER IF NOT EXISTS ${trigger("delete")} AFTER DELETE ON ${table} BEGIN ${remove} END`,
   ];
 };
+
+const personRowTriggers = (tables: StorageTables): readonly string[] => [
+  ...personRowTriggersOf(tables, tables.snapshots, PERSON_INDEXED.snapshots),
+  ...personRowTriggersOf(tables, tables.idempotencyKeys, PERSON_INDEXED.idempotencyKeys),
+  ...personRowTriggersOf(tables, tables.scheduledCommands, PERSON_INDEXED.scheduledCommands),
+  ...personRowTriggersOf(tables, tables.deadLetters, PERSON_INDEXED.deadLetters),
+];
+
+export interface PersonRowTriggersAgainStatementsFunction {
+  (tables: StorageTables): readonly string[];
+}
+
+// Migration 23 of the storage tables: SQLite changes no trigger in place.
+export const personRowTriggersAgainStatements: PersonRowTriggersAgainStatementsFunction = (
+  tables,
+) => [
+  ...Object.values(PERSON_INDEXED).flatMap((indexed) =>
+    PERSON_ROW_EVENTS.map(
+      (event) => `DROP TRIGGER IF EXISTS ${personRowTrigger(tables, indexed, event)}`,
+    ),
+  ),
+  ...personRowTriggers(tables),
+];
 
 export interface DeadLetterReadsStatementsFunction {
   (tables: Pick<StorageTables, "deadLetters" | "personRows">): readonly string[];
@@ -280,10 +314,7 @@ const trailingTablesStatements = (tables: StorageTables): readonly string[] => [
     PRIMARY KEY ("person", "store", "row")
   ) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS ${indexName(tables.personRows, "row")} ON ${tables.personRows} ("store", "row")`,
-  ...personRowTriggers(tables, tables.snapshots, PERSON_INDEXED.snapshots),
-  ...personRowTriggers(tables, tables.idempotencyKeys, PERSON_INDEXED.idempotencyKeys),
-  ...personRowTriggers(tables, tables.scheduledCommands, PERSON_INDEXED.scheduledCommands),
-  ...personRowTriggers(tables, tables.deadLetters, PERSON_INDEXED.deadLetters),
+  ...personRowTriggers(tables),
   ...deadLetterReadsStatements(tables),
 ];
 

@@ -331,15 +331,9 @@ const PINNED: readonly Pinned[] = [
     steps: [by("invoice"), forget(), by("invoice"), { do: "rebuild", readModel: "entries" }],
   },
   {
-    name: "excuses the snapshot that fails for its known defect alone, its error withheld",
+    name: "snapshots a customer with data in two categories again",
     adapters: ["sqlite"],
-    steps: [
-      by("register"),
-      by("register"),
-      by("register"),
-      by("register"),
-      { do: "restrict", who: "ana", only: "contact" },
-    ],
+    steps: [by("register"), by("register"), by("register"), by("register")],
   },
   {
     name: "ends with an objection what an exemption kept on request",
@@ -522,12 +516,6 @@ const DEFECTS: readonly PinnedDefect[] = [
       by("register"),
       forget(),
     ],
-  },
-  {
-    defect: "PD21",
-    name: "a customer with data in two categories is snapshotted again",
-    adapters: ["sqlite"],
-    steps: [by("register"), by("register"), by("register"), by("register")],
   },
 ];
 

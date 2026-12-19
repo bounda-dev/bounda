@@ -81,9 +81,10 @@ const LATEST = [
 const CHECKPOINTS_LATEST = 6;
 const FORGET_LEDGER_LATEST = 19;
 
-// PostgreSQL's storage takes one more: the indexes that compare text by bytes, as SQLite's does.
+// Each storage takes one the other does without: PostgreSQL's, the indexes that compare text by
+// bytes, as SQLite's do; SQLite's, the triggers that index its rows by person.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 22,
+  sqlite: 23,
   postgresql: 23,
 };
 

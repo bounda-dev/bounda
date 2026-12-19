@@ -754,6 +754,19 @@ export const deadLetterStoreContract: DeadLetterStoreContractFunction = ({ creat
       expect(await store.get("t")).toMatchObject({ schemaVersion: 2 });
     });
 
+    it("reseals a letter that names a person under two keys, and forgets it", async () => {
+      const persons = [held("c-1", "1"), held("c-1", "2")];
+      await store.add(letter("s", { kind: "scheduled", payload: { email: "a" }, persons }));
+      await store.reseal("s", {
+        person: null,
+        errorMessage: "timeout",
+        payload: { email: "b" },
+        persons,
+      });
+      expect(await store.get("s")).toMatchObject({ payload: { email: "b" }, persons });
+      expect((await store.forget("c-1")).map(({ id }) => id)).toEqual(["s"]);
+    });
+
     it("reseals what a letter leaves out as none", async () => {
       await store.add(
         letter("s", {
