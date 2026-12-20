@@ -132,7 +132,7 @@ describe("what the compiler says of a category of bounda.personal-data.ts", () =
       "a basis article 6 does not name",
       "baseless",
       "basis",
-      /^Type '"whim"' is not assignable to type 'LegalBasis'\.$/,
+      /^Type '"whim"' is not assignable to type '\{ readonly gdpr: LegalBasis; \} \| LegalBasis'\.$/,
     ],
     ["a property it misspells", "overspelled", "retird", /Did you mean to write 'retired'\?$/],
   ])("names %s, where it is wrong", (_, category, at, says) => {

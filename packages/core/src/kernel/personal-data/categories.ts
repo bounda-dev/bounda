@@ -3,24 +3,28 @@ import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-st
 import { describeNames } from "../../config/ports.ts";
 import { parseRetention, type Retention } from "../../contracts/duration.ts";
 import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
+import type { LawField } from "../../modules/per-law.ts";
 import {
   type AutomatedDecision,
-  type CriminalOffenceData,
-  type DeclaredErasureExemption,
-  type LegalBasis,
   type PersonalCategoryName,
   type PersonalDataModule,
   type PersonalDataSource,
   type RetiredPersonalCategoryName,
   SPECIFIC_PURPOSES,
-  type SpecialCategoryData,
   type SpecificPurpose,
 } from "../../modules/personal-data.ts";
 import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { lawsOf } from "../laws/declared.ts";
+import { givenEachLaw } from "../laws/each-law.ts";
 import type { Law } from "../laws/law.ts";
-import { objectable, pendsObjection, type Survival, survives } from "../laws/together.ts";
+import {
+  contradiction,
+  objectable,
+  pendsObjection,
+  type Survival,
+  survives,
+} from "../laws/together.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import type { DeclaredField } from "./field-categories.ts";
 import { holdsOf } from "./kinds.ts";
@@ -32,13 +36,12 @@ import { categoriesOfEntry } from "./named-categories.ts";
 export type StoredCategoryName = PersonalCategoryName | RetiredPersonalCategoryName;
 
 /**
- * A category as `bounda.personal-data.ts` declares it: its basis, `null` for the default category,
- * which declares none, and its retention, `null` when nothing forgets it for inactivity, as the
- * default category without `runtime.personalData.retention`.
+ * A category as `bounda.personal-data.ts` declares it: its retention, `null` when nothing forgets
+ * it for inactivity, as the default category without `runtime.personalData.retention`, and what
+ * each law the app is under reads of it.
  */
 export interface DeclaredPersonalCategory {
   readonly name: string;
-  readonly basis: LegalBasis | null;
   readonly retention: Retention | null;
   /**
    * None for the default category, which declares none.
@@ -51,21 +54,14 @@ export interface DeclaredPersonalCategory {
    */
   readonly holds: readonly PersonalDataKind[] | null;
   /**
-   * `null` for a category without special categories of data (article 9), as the default one.
-   */
-  readonly special: SpecialCategoryData | null;
-  /**
-   * `null` for a category without data on criminal convictions and offences (article 10).
-   */
-  readonly criminal: CriminalOffenceData | null;
-  /**
    * None for a category that declares none, as the default one.
    */
   readonly processedFor: readonly SpecificPurpose[];
   /**
-   * The exemption from erasure it claims itself; `null` for none, as the default category.
+   * What each law reads of it where a law has a say, by the law's name, as that law's own
+   * `readCategory` gave it: only the law knows what it holds.
    */
-  readonly erasureExemption: DeclaredErasureExemption | null;
+  readonly under: Readonly<Record<string, unknown>>;
   /**
    * Whether `bounda.personal-data.ts` retired it: no field is marked in it any more, and what was
    * marked in it before stays under its retention and exemptions.
@@ -93,8 +89,12 @@ export interface PersonalCategory extends DeclaredPersonalCategory {
 /**
  * An automated decision `bounda.personal-data.ts` declares, by its name.
  */
-export interface DeclaredDecision extends AutomatedDecision<string> {
+export interface DeclaredDecision extends Omit<AutomatedDecision<string>, "ground"> {
   readonly name: string;
+  /**
+   * Its ground as each law reads it, by the law's name, as that law's own `readDecision` gave it.
+   */
+  readonly under: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -181,6 +181,11 @@ const processedForOf = (processedFor: unknown, at: string): SpecificPurpose[] =>
   return purposes;
 };
 
+// What declares it as a law's own message names it: under which law, where the app is under more
+// than one.
+const underLaw = (at: string, law: Law, laws: readonly Law[]): string =>
+  laws.length === 1 ? at : `${at}, under ${law.name},`;
+
 const declaredIn = (
   module: PersonalDataModule | undefined,
   laws: readonly Law[],
@@ -231,28 +236,42 @@ const declaredIn = (
     if (retired !== undefined && retired !== true) {
       throw new ConfigurationError(`${at} must give retired as true, or leave it out`);
     }
-    const { basis, special, criminal, erasureExemption } = category;
-    for (const law of laws) {
-      law.checkCategory({
-        written: { basis, special, criminal, erasureExemption },
-        holds,
-        processedFor,
-        at,
-      });
-    }
-    return {
+    const given = (field: Exclude<LawField, "ground">) =>
+      givenEachLaw({ given: category[field], field, laws, at });
+    const [basis, special, criminal, erasureExemption] = [
+      given("basis"),
+      given("special"),
+      given("criminal"),
+      given("erasureExemption"),
+    ];
+    const declared = {
       name,
-      basis,
       retention,
       purposes,
       sources,
       holds,
-      special: special === undefined ? null : { condition: special.condition },
-      criminal: criminal === undefined ? null : { authority: criminal.authority },
       processedFor,
-      erasureExemption: erasureExemption ?? null,
       retired: retired === true,
+      under: Object.fromEntries(
+        laws.map((law) => [
+          law.name,
+          law.readCategory({
+            written: {
+              basis: basis(law),
+              special: special(law),
+              criminal: criminal(law),
+              erasureExemption: erasureExemption(law),
+            },
+            holds,
+            processedFor,
+            at: underLaw(at, law, laws),
+          }),
+        ]),
+      ),
     };
+    const contradicted = contradiction(laws, declared);
+    if (contradicted !== null) throw new ConfigurationError(`${at} ${contradicted}`);
+    return declared;
   });
 };
 
@@ -303,9 +322,7 @@ const decisionsIn = (
     }
     const categories: [string, ...string[]] = [first, ...rest];
     const decided = [...known.values()].filter((category) => categories.includes(category.name));
-    for (const law of laws) {
-      law.checkDecision({ ground: decision.ground, measures, categories: decided, at });
-    }
+    const ground = givenEachLaw({ given: decision.ground, field: "ground", laws, at });
     return {
       name,
       categories,
@@ -313,8 +330,18 @@ const decisionsIn = (
       significance: decision.significance,
       consequences: decision.consequences,
       profiling: decision.profiling,
-      ground: decision.ground,
       ...(measures === undefined ? {} : { measures }),
+      under: Object.fromEntries(
+        laws.map((law) => [
+          law.name,
+          law.readDecision({
+            ground: ground(law),
+            measures,
+            categories: decided,
+            at: underLaw(at, law, laws),
+          }),
+        ]),
+      ),
     };
   });
 };
@@ -340,16 +367,13 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
   const fallback: PersonalCategory = {
     ...underLaws({
       name: DEFAULT_PERSONAL_CATEGORY,
-      basis: null,
       retention,
       purposes: [],
       sources: [],
       holds: null,
-      special: null,
-      criminal: null,
       processedFor: [],
-      erasureExemption: null,
       retired: false,
+      under: Object.fromEntries(laws.map((law) => [law.name, law.undeclared])),
     }),
     pendsObjection: true,
   };

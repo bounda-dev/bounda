@@ -5,7 +5,8 @@ import type {
   AppRegistry,
   AppRetiredPersonalCategory,
 } from "../register/index.ts";
-import type { PersonalDataLaws } from "./law.ts";
+import type { PersonalDataLaws, PrivacyLaw } from "./law.ts";
+import type { Admits, Having, LawField, Listed, PerLaw, Said } from "./per-law.ts";
 import type {
   CriminalDataKind,
   PersonalDataKind,
@@ -180,9 +181,9 @@ export const ERASURE_EXEMPTIONS: readonly ErasureExemption[] = [
  */
 export type DeclaredErasureExemption = "public-health" | "archiving-research-or-statistics";
 
-// What a category declares whatever it holds.
-interface DeclaredCategory {
-  readonly basis: LegalBasis;
+// What a category declares whatever it holds, under `Laws`.
+interface DeclaredCategory<Laws extends readonly PrivacyLaw[]> {
+  readonly basis: PerLaw<Laws, "basis">;
   readonly retention: RetentionInput;
   /**
    * Why it is processed, in words for the person: article 15(1)(a). At least one.
@@ -192,8 +193,8 @@ interface DeclaredCategory {
    * Where it comes from: article 15(1)(g). At least one.
    */
   readonly sources: readonly [PersonalDataSource, ...PersonalDataSource[]];
-  readonly special?: SpecialCategoryData;
-  readonly criminal?: CriminalOffenceData;
+  readonly special?: PerLaw<Laws, "special">;
+  readonly criminal?: PerLaw<Laws, "criminal">;
   /**
    * The purposes among `purposes` the GDPR has rules of its own for, which decide the objections
    * the person has: at least one when given, and one of article 89(1) for special data on
@@ -206,7 +207,7 @@ interface DeclaredCategory {
    * `public-health` on special data on `health-or-social-care` or `public-health`,
    * `archiving-research-or-statistics` with a purpose of article 89(1). Never on `consent`.
    */
-  readonly erasureExemption?: DeclaredErasureExemption;
+  readonly erasureExemption?: PerLaw<Laws, "erasureExemption">;
   /**
    * Retires the category: no field, call or decision names it any more, while what was marked in
    * it before stays under its retention and exemptions, never forgotten at once, and the exports
@@ -217,12 +218,16 @@ interface DeclaredCategory {
   readonly retired?: true;
 }
 
+// Present, whatever it is: what it may be is `DeclaredCategory`'s to say, and a union said twice
+// makes the compiler cross its members.
+type Given = NonNullable<unknown>;
+
 interface WithSpecial {
-  readonly special: SpecialCategoryData;
+  readonly special: Given;
 }
 
 interface WithCriminal {
-  readonly criminal: CriminalOffenceData;
+  readonly criminal: Given;
 }
 
 interface WithSpecialAndCriminal extends WithSpecial, WithCriminal {}
@@ -270,15 +275,15 @@ interface HoldsNoSpecial {
 // The compiler explains a category it refuses by the last member, sorted by name, whose `holds` the
 // category's fits, so the names and the number of parts of each decide what its message says is
 // missing: `personal-data-errors.test.ts` pins it.
-export type PersonalDataCategory =
-  | (DeclaredCategory & HoldsNeither)
-  | (DeclaredCategory & HoldsAny & WithSpecialAndCriminal)
-  | (DeclaredCategory & HoldsNoCriminal & WithSpecial)
-  | (DeclaredCategory & HoldsNoSpecial & WithCriminal);
+export type PersonalDataCategory<Laws extends readonly PrivacyLaw[] = PersonalDataLaws> =
+  | (DeclaredCategory<Laws> & HoldsNeither)
+  | (DeclaredCategory<Laws> & HoldsAny & WithSpecialAndCriminal)
+  | (DeclaredCategory<Laws> & HoldsNoCriminal & WithSpecial)
+  | (DeclaredCategory<Laws> & HoldsNoSpecial & WithCriminal);
 
 // Never what a category is: a `holds` of a unit type among the members is what makes the compiler
 // pick by it the one to explain a refused category by.
-type NoCategory = { readonly [Key in keyof DeclaredCategory]: never } & {
+type NoCategory = { readonly [Key in keyof DeclaredCategory<PersonalDataLaws>]: never } & {
   readonly holds: undefined;
 };
 
@@ -308,13 +313,16 @@ export const AUTOMATED_DECISION_GROUNDS: readonly AutomatedDecisionGround[] = [
  * is allowed only when that category's condition is `explicit-consent` or
  * `substantial-public-interest`, and must say its `measures` (article 22(4)).
  */
-export interface AutomatedDecision<Category extends string = PersonalCategoryName> {
+export interface AutomatedDecision<
+  Category extends string = PersonalCategoryName,
+  Laws extends readonly PrivacyLaw[] = PersonalDataLaws,
+> {
   readonly categories: readonly [Category, ...Category[]];
   readonly logic: string;
   readonly significance: string;
   readonly consequences: string;
   readonly profiling: boolean;
-  readonly ground: AutomatedDecisionGround;
+  readonly ground: PerLaw<Laws, "ground">;
   /**
    * The suitable measures that safeguard the person's rights, freedoms and legitimate interests,
    * in words for them: required on special categories of data (article 22(4)).
@@ -326,9 +334,24 @@ export interface AutomatedDecision<Category extends string = PersonalCategoryNam
  * What `bounda.personal-data.ts` exports as `automatedDecisions`: each decision by a name of the
  * app's, `{}` for an app that makes none.
  */
-export type AutomatedDecisions<Category extends string = PersonalCategoryName> = Readonly<
-  Record<string, AutomatedDecision<Category>>
->;
+export type AutomatedDecisions<
+  Category extends string = PersonalCategoryName,
+  Laws extends readonly PrivacyLaw[] = PersonalDataLaws,
+> = Readonly<Record<string, AutomatedDecision<Category, Laws>>>;
+
+/**
+ * `AutomatedDecisions` under the laws `bounda.personal-data.ts` exports as `laws`, which is what
+ * the generator's `PersonalData.AutomatedDecisions` is: `ground` takes what those laws admit. Under
+ * laws whose type does not say which they are, what any list of laws admits.
+ */
+export type AutomatedDecisionsUnder<
+  Laws,
+  Category extends string = PersonalCategoryName,
+> = Laws extends readonly PrivacyLaw[]
+  ? number extends Laws["length"]
+    ? AutomatedDecisions<Category>
+    : AutomatedDecisions<Category, Laws>
+  : AutomatedDecisions<Category>;
 
 /**
  * What `bounda.personal-data.ts` exports as `categories`: each category by its name, which
@@ -336,6 +359,18 @@ export type AutomatedDecisions<Category extends string = PersonalCategoryName> =
  * of a field marked without one, and cannot be declared.
  */
 export type PersonalDataCategories = Readonly<Record<string, PersonalDataCategory | NoCategory>>;
+
+/**
+ * `PersonalDataCategories` under the laws `bounda.personal-data.ts` exports as `laws`, which is
+ * what the generator's `PersonalData.Categories` is: `basis`, `special`, `criminal` and
+ * `erasureExemption` take what those laws admit, alone or one per law. Under laws whose type does
+ * not say which they are, what any list of laws admits.
+ */
+export type CategoriesUnder<Laws> = Laws extends readonly PrivacyLaw[]
+  ? number extends Laws["length"]
+    ? PersonalDataCategories
+    : Readonly<Record<string, PersonalDataCategory<Laws> | NoCategory>>
+  : PersonalDataCategories;
 
 /**
  * `bounda.personal-data.ts`.
@@ -388,6 +423,27 @@ type CategoriesOf<Module> = Module extends { readonly categories: infer Categori
   ? Categories
   : never;
 
+// The laws the module declares, the GDPR alone where its type does not say them.
+type LawsOf<Module> = Module extends { readonly laws: infer Laws extends readonly PrivacyLaw[] }
+  ? number extends Laws["length"]
+    ? readonly ["gdpr"]
+    : Laws
+  : readonly ["gdpr"];
+
+type CategoryField = Exclude<LawField, "ground">;
+
+// A category as one law reads it: each value of a law's vocabulary as `Said` gives it to the law.
+type ReadBy<Category, Law extends string> = {
+  readonly [Key in keyof Category]: Key extends CategoryField
+    ? Said<Category[Key], Law>
+    : Category[Key];
+};
+
+// The module's categories as the GDPR reads them.
+type GdprCategoriesOf<Module> = {
+  readonly [Name in keyof CategoriesOf<Module>]: ReadBy<CategoriesOf<Module>[Name], "gdpr">;
+};
+
 type DecisionsOf<Module> = Module extends { readonly automatedDecisions: infer Decisions }
   ? Decisions
   : never;
@@ -416,12 +472,15 @@ type RetiredIn<Module> = {
 
 // The conditions of article 9(2) of the categories a decision names, `never` when none is special.
 type ConditionsOf<Module, Category> = {
-  [Name in Extract<Category, keyof CategoriesOf<Module>>]: CategoriesOf<Module>[Name] extends {
+  [Name in Extract<
+    Category,
+    keyof GdprCategoriesOf<Module>
+  >]: GdprCategoriesOf<Module>[Name] extends {
     readonly special: { readonly condition: infer Condition };
   }
     ? Condition
     : never;
-}[Extract<Category, keyof CategoriesOf<Module>>];
+}[Extract<Category, keyof GdprCategoriesOf<Module>>];
 
 // What article 22(4) allows a decision on special categories to rest on.
 type DecidableCondition = "explicit-consent" | "substantial-public-interest";
@@ -432,7 +491,11 @@ export const DECIDABLE_CONDITIONS: readonly SpecialCategoryCondition[] = [
 ] satisfies readonly DecidableCondition[];
 
 // The decisions on special categories whose condition article 22(4) does not allow.
-type UnallowedIn<Module> = {
+type UnallowedIn<Module> = "gdpr" extends LawsOf<Module>[number]
+  ? UnallowedByGdprIn<Module>
+  : never;
+
+type UnallowedByGdprIn<Module> = {
   [Name in keyof DecisionsOf<Module>]: [
     Exclude<ConditionsOf<Module, DecidedOn<DecisionsOf<Module>[Name]>>, DecidableCondition>,
   ] extends [never]
@@ -441,7 +504,11 @@ type UnallowedIn<Module> = {
 }[keyof DecisionsOf<Module>];
 
 // The decisions on special categories that do not say their measures.
-type UnmeasuredIn<Module> = {
+type UnmeasuredIn<Module> = "gdpr" extends LawsOf<Module>[number]
+  ? UnmeasuredByGdprIn<Module>
+  : never;
+
+type UnmeasuredByGdprIn<Module> = {
   [Name in keyof DecisionsOf<Module>]: [
     ConditionsOf<Module, DecidedOn<DecisionsOf<Module>[Name]>>,
   ] extends [never]
@@ -481,14 +548,14 @@ type KindsOf<Category> = Category extends { readonly holds: readonly (infer Kind
 
 // The categories that give what `Field` says of kinds their `holds` names none of, `never` when none.
 type GroundlessIn<Module, Field extends "special" | "criminal", Kinds> = {
-  [Name in keyof CategoriesOf<Module>]: CategoriesOf<Module>[Name] extends {
+  [Name in keyof GdprCategoriesOf<Module>]: GdprCategoriesOf<Module>[Name] extends {
     readonly [Key in Field]: object;
   }
-    ? [Extract<KindsOf<CategoriesOf<Module>[Name]>, Kinds>] extends [never]
+    ? [Extract<KindsOf<GdprCategoriesOf<Module>[Name]>, Kinds>] extends [never]
       ? Name
       : never
     : never;
-}[keyof CategoriesOf<Module>] &
+}[keyof GdprCategoriesOf<Module>] &
   string;
 
 // What `special` and `criminal` say without data to say it of, as the message says it, `true` when
@@ -504,10 +571,13 @@ type BreakingIn<
   Module,
   Rule extends "kept-on-consent" | "kept-marketing" | "unserved" | "unfounded",
 > = {
-  [Name in keyof CategoriesOf<Module>]: Breaks<CategoriesOf<Module>[Name], Rule> extends true
+  [Name in keyof GdprCategoriesOf<Module>]: Breaks<
+    GdprCategoriesOf<Module>[Name],
+    Rule
+  > extends true
     ? Name
     : never;
-}[keyof CategoriesOf<Module>];
+}[keyof GdprCategoriesOf<Module>];
 
 type Breaks<Category, Rule> = Rule extends "kept-on-consent"
   ? KeptPastForgetting<Category> extends true
@@ -572,9 +642,109 @@ export type RetiredPersonalCategoriesOf<Module> = {
 }[keyof CategoriesOf<Module>] &
   string;
 
+// What the module's categories break of the GDPR's rules, as its message says it, `true` when
+// nothing, or when the app is not under it.
+type GdprRules<Module> = "gdpr" extends LawsOf<Module>[number]
+  ? GroundRules<Module> extends true
+    ? KeepingRules<Module>
+    : GroundRules<Module>
+  : true;
+
+// The laws among `Law` that do not admit the value.
+type Unadmitting<Law extends PrivacyLaw, Field extends LawField, Value> = Law extends unknown
+  ? Value extends Admits<Law, Field>
+    ? never
+    : Law
+  : never;
+
+// What a value says wrongly of the laws, where two or more have a notion of it: alone, a word one
+// of them does not admit, or one per law that leaves a law unanswered. The declaration's own types
+// refuse both where the value is, without the name of what declares it, which this gives.
+type PerLawFault<
+  At extends string,
+  Field extends LawField,
+  Value,
+  Laws extends readonly PrivacyLaw[],
+> =
+  Having<Laws, Field> extends infer Has extends readonly [PrivacyLaw, PrivacyLaw, ...PrivacyLaw[]]
+    ? [Extract<keyof Value, Has[number] | "otherwise">] extends [never]
+      ? [Unadmitting<Has[number], Field, Value>] extends [never]
+        ? never
+        : `${At} gives its ${Field}${Value extends string ? ` "${Value}"` : ""} alone, which ${Unadmitting<Has[number], Field, Value>} does not admit: give one per law, { ${Listed<Has>} } or { ${Has[0]}: …, otherwise: … }`
+      : Value extends { readonly otherwise: unknown }
+        ? never
+        : [Exclude<Has[number], keyof Value>] extends [never]
+          ? never
+          : `${At} gives its ${Field} under ${Extract<keyof Value, string>} and leaves ${Exclude<Has[number], keyof Value>} unanswered: add ${Exclude<Has[number], keyof Value>}, or otherwise for the laws not named`
+    : never;
+
+type PerLawFaultsOf<
+  At extends string,
+  Declared,
+  Laws extends readonly PrivacyLaw[],
+  Fields extends LawField,
+> = {
+  [Field in Fields]: Declared extends { readonly [Key in Field]: infer Value }
+    ? PerLawFault<At, Field, Value, Laws>
+    : never;
+}[Fields];
+
+type PerLawFaultsIn<Module> =
+  | {
+      [Name in keyof CategoriesOf<Module> & string]: PerLawFaultsOf<
+        `bounda.personal-data.ts: category "${Name}"`,
+        CategoriesOf<Module>[Name],
+        LawsOf<Module>,
+        CategoryField
+      >;
+    }[keyof CategoriesOf<Module> & string]
+  | {
+      [Name in keyof DecisionsOf<Module> & string]: PerLawFaultsOf<
+        `bounda.personal-data.ts: automated decision "${Name}"`,
+        DecisionsOf<Module>[Name],
+        LawsOf<Module>,
+        "ground"
+      >;
+    }[keyof DecisionsOf<Module> & string];
+
+type Requiring<Category, Law extends PrivacyLaw> = Law extends unknown
+  ? ReadingOf<Category, Law>["requires"] extends true
+    ? Law
+    : never
+  : never;
+
+// What the laws that do not require the category kept end it by, each as the message says it.
+type Ending<Category, Law extends PrivacyLaw, Kept extends PrivacyLaw> = Law extends Kept
+  ? never
+  : [ReadingOf<Category, Law>["ends"]] extends [never]
+    ? never
+    : `under ${Law} ${ReadingOf<Category, Law>["ends"] & string}`;
+
+// The categories one law requires kept while another has them end whatever keeps them, each as its
+// message says it: no rule says which of the two gives way.
+type ContradictingIn<Module> = {
+  [Name in keyof CategoriesOf<Module> & string]: [
+    Requiring<CategoriesOf<Module>[Name], LawsOf<Module>[number]>,
+  ] extends [never]
+    ? never
+    : [
+          Ending<
+            CategoriesOf<Module>[Name],
+            LawsOf<Module>[number],
+            Requiring<CategoriesOf<Module>[Name], LawsOf<Module>[number]>
+          >,
+        ] extends [never]
+      ? never
+      : `bounda.personal-data.ts: category "${Name}" must be kept under ${Requiring<CategoriesOf<Module>[Name], LawsOf<Module>[number]>}, while ${Ending<CategoriesOf<Module>[Name], LawsOf<Module>[number], Requiring<CategoriesOf<Module>[Name], LawsOf<Module>[number]>>}: declare two categories`;
+}[keyof CategoriesOf<Module> & string];
+
 // What the module's categories break, as its message says it, `true` when nothing.
 type CategoryRules<Module> =
-  GroundRules<Module> extends true ? KeepingRules<Module> : GroundRules<Module>;
+  GdprRules<Module> extends true
+    ? [ContradictingIn<Module>] extends [never]
+      ? true
+      : ContradictingIn<Module>
+    : GdprRules<Module>;
 
 type KeepingRules<Module> = [BreakingIn<Module, "unserved">] extends [never]
   ? [BreakingIn<Module, "unfounded">] extends [never]
@@ -610,13 +780,18 @@ export type DeclaresPersonalData<Module> =
 
 type DeclaresCategories<Module> = [CategoriesOf<Module>] extends [never]
   ? "bounda.personal-data.ts must export categories, each with its basis, what it holds, its retention, purposes and sources"
-  : CategoriesOf<Module> extends PersonalDataCategories
+  : [PerLawFaultsIn<Module>] extends [never]
+    ? DeclaresEachCategory<Module>
+    : PerLawFaultsIn<Module>;
+
+type DeclaresEachCategory<Module> =
+  CategoriesOf<Module> extends CategoriesUnder<LawsOf<Module>>
     ? typeof DEFAULT_PERSONAL_CATEGORY extends Extract<keyof CategoriesOf<Module>, string>
       ? 'bounda.personal-data.ts declares "default", the category of fields marked without one; name it otherwise'
       : CategoryRules<Module> extends true
         ? [DecisionsOf<Module>] extends [never]
           ? "bounda.personal-data.ts must export automatedDecisions, {} when the app decides nothing about a person by automated means alone"
-          : DecisionsOf<Module> extends AutomatedDecisions<string>
+          : DecisionsOf<Module> extends AutomatedDecisionsUnder<LawsOf<Module>, string>
             ? [UndeclaredIn<Module>] extends [never]
               ? [RetiredIn<Module>] extends [never]
                 ? [UnallowedIn<Module>] extends [never]
@@ -690,17 +865,51 @@ export interface ProcessingRestriction {
   readonly since: string;
 }
 
-// The categories of a module an objection under article 21(1) reaches and is weighed for: on
+// Whether an objection under article 21(1) reaches the category and is weighed for it: on
 // public-task or legitimate-interests, and not for direct marketing.
-type WeighedIn<Module> = {
-  [Name in keyof CategoriesOf<Module>]: CategoriesOf<Module>[Name] extends {
-    readonly basis: "public-task" | "legitimate-interests";
-  }
-    ? CategoriesOf<Module>[Name] extends { readonly processedFor: readonly (infer Purpose)[] }
+type GdprWeighs<Category> = Category extends {
+  readonly basis: "public-task" | "legitimate-interests";
+}
+  ? Category extends { readonly processedFor: readonly (infer Purpose)[] }
+    ? "direct-marketing" extends Purpose
+      ? false
+      : true
+    : true
+  : false;
+
+// Why the GDPR has the category end whatever keeps it, in words that follow the law's name.
+type GdprEnds<Category> = Category extends { readonly basis: "consent" }
+  ? "it is on consent, which a withdrawal ends"
+  : Category extends { readonly special: { readonly condition: "explicit-consent" } }
+    ? "its special categories of data rest on explicit-consent, which a withdrawal ends"
+    : Category extends { readonly processedFor: readonly (infer Purpose)[] }
       ? "direct-marketing" extends Purpose
-        ? never
-        : Name
-      : Name
+        ? "it is processed for direct-marketing, which an objection stops at once"
+        : never
+      : never;
+
+// What each law reads in a category as it is declared for that law, by the law's name: whether the
+// law requires it kept, why the law has it end whatever keeps it, `never` when it does not, and
+// whether the law weighs an objection to it. `law-errors.test.ts` adds a law of its own to it.
+export interface LawReadings<Category> {
+  readonly gdpr: {
+    readonly requires: Category extends { readonly basis: "legal-obligation" } ? true : false;
+    readonly ends: GdprEnds<Category>;
+    readonly weighs: GdprWeighs<Category>;
+  };
+}
+
+type ReadingOf<Category, Law extends PrivacyLaw> = Law extends unknown
+  ? LawReadings<ReadBy<Category, Law>>[Law]
+  : never;
+
+// The categories of a module an objection some law gives is weighed for.
+type WeighedIn<Module> = {
+  [Name in keyof CategoriesOf<Module>]: true extends ReadingOf<
+    CategoriesOf<Module>[Name],
+    LawsOf<Module>[number]
+  >["weighs"]
+    ? Name
     : never;
 }[keyof CategoriesOf<Module>];
 

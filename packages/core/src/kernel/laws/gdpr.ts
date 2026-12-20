@@ -4,12 +4,17 @@ import {
   SPECIAL_CATEGORY_KINDS,
   type SpecialCategoryKind,
 } from "../../modules/personal-data-kind.ts";
-import type { PersonalCategory } from "../personal-data/categories.ts";
-import { erasureExemptionsOf, gdprCheckCategory, gdprCheckDecision } from "./gdpr-declaration.ts";
-import { gdprKeeps, gdprObjectable, gdprPendsObjection } from "./gdpr-erasure.ts";
+import {
+  erasureExemptionsOf,
+  type GdprReading,
+  type GdprValues,
+  gdprReadCategory,
+  gdprReadDecision,
+} from "./gdpr-declaration.ts";
+import { gdprEnds, gdprKeeps, gdprObjectable, gdprPendsObjection } from "./gdpr-erasure.ts";
 import { gdprRights } from "./gdpr-rights.ts";
 import { recipientTransferOf, storeTransfer } from "./gdpr-transfer.ts";
-import type { Law } from "./law.ts";
+import { type CategoryUnder, type Law, lawOf } from "./law.ts";
 
 const EXEMPTION_ARTICLES: Readonly<Record<ErasureExemption, string>> = {
   "legal-obligation": "17(3)(b)",
@@ -20,7 +25,7 @@ const EXEMPTION_ARTICLES: Readonly<Record<ErasureExemption, string>> = {
 };
 
 // Those of what it holds that article 9(1) lists, with the condition it declares for them.
-const specialOf = ({ holds, special }: PersonalCategory): GdprSpecialCategories | null => {
+const specialOf = ({ holds, special }: CategoryUnder<GdprValues>): GdprSpecialCategories | null => {
   const [first, ...rest] = (holds ?? []).filter((kind): kind is SpecialCategoryKind =>
     SPECIAL_CATEGORY_KINDS.includes(kind as SpecialCategoryKind),
   );
@@ -29,11 +34,15 @@ const specialOf = ({ holds, special }: PersonalCategory): GdprSpecialCategories 
     : { kinds: [first, ...rest], condition: special.condition };
 };
 
-export const gdpr: Law = {
-  name: "gdpr",
-  checkCategory: gdprCheckCategory,
-  checkDecision: gdprCheckDecision,
+// What the GDPR says, for the law of any name that says the same of what it is given: `gdpr`, and
+// the laws Bounda's own tests bring beside it.
+export const gdprReading: GdprReading = {
+  fields: ["basis", "special", "criminal", "erasureExemption", "ground"],
+  undeclared: { basis: null, special: null, criminal: null, erasureExemption: null },
+  readCategory: gdprReadCategory,
+  readDecision: gdprReadDecision,
   keeps: gdprKeeps,
+  ends: gdprEnds,
   objectable: gdprObjectable,
   pendsObjection: gdprPendsObjection,
   category: (category) => ({
@@ -65,3 +74,5 @@ export const gdpr: Law = {
     "no-location",
   ],
 };
+
+export const gdpr: Law = lawOf("gdpr", gdprReading);

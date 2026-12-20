@@ -1,0 +1,72 @@
+import { describeNames } from "../../config/ports.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
+import type { LawField } from "../../modules/per-law.ts";
+import { isRecord } from "../shared/merge-fields.ts";
+import type { Law } from "./law.ts";
+
+export interface GivenEachLawArgs {
+  // What `bounda.personal-data.ts` gives as the field, unchecked: one value alone, or one per law.
+  readonly given: unknown;
+  readonly field: LawField;
+  // The laws the app is under.
+  readonly laws: readonly Law[];
+  // What declares it, as a message names it.
+  readonly at: string;
+}
+
+export interface GivenEachLawFunction {
+  (args: GivenEachLawArgs): (law: Law) => unknown;
+}
+
+const OTHERWISE = "otherwise";
+
+/**
+ * What a declaration gives each law as one field, unchecked: the value under the law's name, the
+ * one `otherwise` gives for the laws not named, or the one given alone; `undefined` for a law that
+ * has no notion of the field. An object is one per law when it has a key that is `otherwise` or a
+ * law the app is under. Throws `ConfigurationError` for one that names a law the app is not under
+ * or one that has no such notion, leaves a law unanswered, or gives an `otherwise` beside no law or
+ * that answers for none, which the types would have refused.
+ */
+export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at }) => {
+  const having = laws.filter((law) => law.fields.includes(field));
+  const alone = (law: Law): unknown => (having.includes(law) ? given : undefined);
+  if (!isRecord(given)) return alone;
+  const names = Object.keys(given).filter((key) => key !== OTHERWISE);
+  const declared = laws.map(({ name }) => name as string);
+  if (!(OTHERWISE in given) && !names.some((name) => declared.includes(name))) return alone;
+  const unknown = names.find((name) => !declared.includes(name));
+  if (unknown !== undefined) {
+    throw new ConfigurationError(
+      `${at} gives its ${field} for "${unknown}", which is not a law the app is under: laws names ${describeNames(declared)}`,
+    );
+  }
+  const answering = new Map(having.map((law) => [law.name as string, law]));
+  const without = names.find((name) => !answering.has(name));
+  if (without !== undefined) {
+    throw new ConfigurationError(
+      `${at} gives its ${field} for ${without}, which has no ${field} of its own: leave ${without} out`,
+    );
+  }
+  if (names.length === 0) {
+    throw new ConfigurationError(
+      `${at} gives otherwise for its ${field} and names no law: give the value alone`,
+    );
+  }
+  const unnamed = having.filter(({ name }) => !names.includes(name)).map(({ name }) => name);
+  if (OTHERWISE in given && unnamed.length === 0) {
+    throw new ConfigurationError(
+      `${at} gives otherwise for its ${field}, while it names every law that has one: leave otherwise out`,
+    );
+  }
+  if (!(OTHERWISE in given) && unnamed.length > 0) {
+    throw new ConfigurationError(
+      `${at} gives its ${field} under ${names.join(" and ")} and leaves ${unnamed.join(" and ")} unanswered: add ${unnamed.join(" and ")}, or otherwise for the laws not named`,
+    );
+  }
+  const said = new Map(Object.entries(given));
+  return (law) => {
+    if (!answering.has(law.name)) return undefined;
+    return said.has(law.name) ? said.get(law.name) : said.get(OTHERWISE);
+  };
+};
