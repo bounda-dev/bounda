@@ -48,7 +48,7 @@ import type { AggregateRuntime, AggregatesRuntime, CommandRuntime } from "../agg
 import type { AppStorage } from "../events/app-event-store.ts";
 import { type RecordAccess, recorded } from "../personal-data/access.ts";
 import { openAnswer, sealAnswer } from "../personal-data/answers.ts";
-import type { HeldSealer } from "../personal-data/blind-index.ts";
+import type { AtRestSealer } from "../personal-data/at-rest.ts";
 import { type SealedPayload, sealCommandPayload } from "../personal-data/commands.ts";
 import { createEarlierAnswers, type EarlierAnswers } from "../personal-data/earlier-answers.ts";
 import { hidingRetained } from "../personal-data/event-store.ts";
@@ -601,14 +601,16 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
     commands.add(1, { [ATTRIBUTES.commandType]: type, [ATTRIBUTES.outcome]: outcome });
   };
 
-  const filingsOf = async (
-    key: string,
-    atRest: HeldSealer | null,
-  ): Promise<Pick<Idempotency, "filed" | "filings">> => {
-    if (atRest === null) return { filed: key, filings: [key] };
-    const filings = await atRest.lookups(key);
+  const filingsOf = async (key: string): Promise<Pick<Idempotency, "filed" | "filings">> => {
+    if (storage.atRest === null) return { filed: key, filings: [key] };
+    const filings = await storage.atRest.lookups(key);
     return { filed: filings[0] ?? key, filings };
   };
+
+  // What a transaction about to open seals an answer with: inside it, the database's keys are
+  // those read before it, since it waits for no read of the store made outside it.
+  const sealerNow = async (): Promise<AtRestSealer | null> =>
+    storage.atRest === null ? null : storage.atRest.held();
 
   // `rejected` answers a rejection inside the command's span, where its log line belongs.
   const send = async <Rejected>(
@@ -637,16 +639,12 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
       options.idempotencyKey === undefined
         ? undefined
         : checkIdempotencyKey(type, options.idempotencyKey);
-    // Under the database's keys as read now: the answer is sealed inside a transaction, which
-    // waits for no read of the store made outside it.
-    const atRest =
-      key === undefined || storage.atRest === null ? null : await storage.atRest.held();
     const idempotency: Idempotency | undefined =
       key === undefined
         ? undefined
         : {
             key,
-            ...(await filingsOf(key, atRest)),
+            ...(await filingsOf(key)),
             fingerprint: await fingerprintOf({
               identity: runtime.identity,
               payload,
@@ -722,6 +720,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
       { key, filed, fingerprint }: Idempotency,
       outcome: DispatchOutcome,
       keys: PersonalKeys,
+      atRest: AtRestSealer | null,
       read: readonly KeyedPerson[] = [],
     ): Promise<PutIdempotencyRecordArgs> => {
       const sealed = await sealAnswer({
@@ -797,20 +796,29 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
         const scheduling = async (
           transaction: DispatchStores,
           keys: PersonalKeys,
+          atRest: AtRestSealer | null,
         ): Promise<ScheduledDispatch> => {
           const answer = await schedule(transaction.scheduler, delay, sealed);
-          await transaction.idempotencyStore.put(await recordOf(idempotency, answer, keys));
+          await transaction.idempotencyStore.put(await recordOf(idempotency, answer, keys, atRest));
           return answer;
         };
-        return within === undefined
-          ? storage.transact((transaction) => scheduling(transaction, transaction.personalKeys))
-          : scheduling(within, storage.personalKeys);
+        if (within !== undefined) return scheduling(within, storage.personalKeys, storage.atRest);
+        const atRest = await sealerNow();
+        return storage.transact((transaction) =>
+          scheduling(transaction, transaction.personalKeys, atRest),
+        );
       }
       if (idempotency === undefined) return run(stores.eventStore);
       if (within !== undefined) {
         const answer = await run(within.eventStore);
         await within.idempotencyStore.put(
-          await recordOf(idempotency, outcomeOf(answer), storage.personalKeys, personsOf(answer)),
+          await recordOf(
+            idempotency,
+            outcomeOf(answer),
+            storage.personalKeys,
+            storage.atRest,
+            personsOf(answer),
+          ),
         );
         return answer;
       }
@@ -818,6 +826,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
       const recording: EventStore = {
         ...storage.eventStore,
         append: async (args) => {
+          const atRest = await sealerNow();
           const appended = await storage.transact(async (transaction) => {
             const result = await transaction.eventStore.append(args);
             await transaction.idempotencyStore.put(
@@ -825,6 +834,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
                 idempotency,
                 storedDispatch(aggregate, aggregateId, result),
                 transaction.personalKeys,
+                atRest,
               ),
             );
             return result;
@@ -836,7 +846,13 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
       const answer = await run(recording);
       if (!recorded)
         await storage.idempotencyStore.put(
-          await recordOf(idempotency, outcomeOf(answer), storage.personalKeys, personsOf(answer)),
+          await recordOf(
+            idempotency,
+            outcomeOf(answer),
+            storage.personalKeys,
+            storage.atRest,
+            personsOf(answer),
+          ),
         );
       return answer;
     };

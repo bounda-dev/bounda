@@ -37,7 +37,9 @@ interface CustomerRow {
 
 type Events = Record<string, (payload?: unknown) => unknown>;
 
-// What a test has a command's handler do while it runs, as a wall clock that steps meanwhile.
+// What a test has a command do while its payload is checked and while its handler runs, as a wall
+// clock that steps meanwhile.
+let whileChecking: (() => void) | null = null;
 let whileHandling: (() => void) | null = null;
 
 const registry = stamped({
@@ -82,7 +84,10 @@ const registry = stamped({
         sendParcel: {
           module: {
             payload: ({ z, notPersonal }: CommandPayloadArgs) =>
-              z.object({ parcelId: notPersonal(z.string()) }),
+              z.object({ parcelId: notPersonal(z.string()) }).refine(() => {
+                whileChecking?.();
+                return true;
+              }),
             handler: ({ events }: { events: Events }) => {
               whileHandling?.();
               return [events.parcelSent?.({})];
@@ -131,7 +136,10 @@ const START = new Date("2026-05-01T00:00:00.000Z");
 const HOUR = 3_600_000;
 const ENV = { WITHIN_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(7))) };
 
-type Send = (payload: unknown, options?: { idempotencyKey: string }) => Promise<unknown>;
+type Send = (
+  payload: unknown,
+  options?: { idempotencyKey: string; delay?: "1h" },
+) => Promise<unknown>;
 
 /**
  * How an app keeps to its transactions on every storage adapter: what it does inside one goes
@@ -148,6 +156,7 @@ export const withinTransactionContract: WithinTransactionContractFunction = ({ c
     const stops: (() => Promise<void>)[] = [];
 
     afterEach(async () => {
+      whileChecking = null;
       whileHandling = null;
       for (const stop of stops.splice(0)) await stop();
     });
@@ -237,6 +246,16 @@ export const withinTransactionContract: WithinTransactionContractFunction = ({ c
       );
       expect(handled).toBe(1);
       expect(calls).toEqual([]);
+      // Scheduled, its answer is remembered with the schedule, before any handler runs.
+      whileHandling = null;
+      whileChecking = () => clock.set(new Date(clock.now().getTime() - 1_000));
+      const later = { idempotencyKey: "k-2", delay: "1h" } as const;
+      const scheduled = await commands.sendParcel?.({ parcelId: "p-2" }, later);
+      expect(calls).toEqual([]);
+      whileChecking = null;
+      expect(scheduled).toMatchObject({ scheduled: true });
+      expect(await commands.sendParcel?.({ parcelId: "p-2" }, later)).toEqual(scheduled);
+      expect(handled).toBe(1);
     });
 
     it("seals again, in a reseal, the answers the database's key sealed, long after the key was last read", async () => {
