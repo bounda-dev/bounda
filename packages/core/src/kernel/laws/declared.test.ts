@@ -5,9 +5,9 @@ import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { createApp } from "../app.ts";
+import { keepsNothing, under } from "../test-support.ts";
 import { lawsOf } from "./declared.ts";
 import { gdpr } from "./gdpr.ts";
-import { keepsNothing, under } from "./law.test-support.ts";
 import { underLaws } from "./law.ts";
 
 const CATEGORIES = { categories: {}, automatedDecisions: {} };

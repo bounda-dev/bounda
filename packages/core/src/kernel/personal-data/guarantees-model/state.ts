@@ -62,7 +62,7 @@ export const rulesOf = ({ laws, records, contact, idle }: Declaration): Rules =>
   contracts: { retention: "6y", request: true, objection: true },
   records: {
     retention: records.retention,
-    request: records.exempt && laws.length === 1,
+    request: records.exempt && !laws.some((law) => law === "keeps-nothing"),
     objection: false,
   },
   contact: { retention: contact.retention, request: false, objection: false },

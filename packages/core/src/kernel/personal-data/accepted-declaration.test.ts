@@ -13,9 +13,8 @@ import { ForgetLedgerUnavailableError, TenantFrozenError } from "../../contracts
 import { memory } from "../../memory/index.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { gdpr } from "../laws/gdpr.ts";
-import { keepsNothing, under } from "../laws/law.test-support.ts";
 import type { Law } from "../laws/law.ts";
-import { createRecordingLogger } from "../test-support.ts";
+import { createRecordingLogger, keepsNothing, under } from "../test-support.ts";
 import {
   acceptedFieldOf,
   type CreateDeclarationAcceptanceArgs,

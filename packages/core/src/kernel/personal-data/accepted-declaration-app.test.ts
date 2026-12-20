@@ -14,9 +14,8 @@ import type { Registry } from "../../modules/registry.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { gdpr } from "../laws/gdpr.ts";
-import { keepsNothing, under } from "../laws/law.test-support.ts";
 import type { Law } from "../laws/law.ts";
-import { ledgerFor } from "../test-support.ts";
+import { keepsNothing, ledgerFor, under } from "../test-support.ts";
 
 const DAY = 86_400_000;
 const START = new Date("2026-03-01T00:00:00.000Z");

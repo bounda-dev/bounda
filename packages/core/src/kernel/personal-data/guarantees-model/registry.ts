@@ -10,7 +10,7 @@ import type { Registry } from "../../../modules/registry.ts";
 import type { FieldsArgs } from "../../../modules/view.ts";
 import { stamped } from "../../../testing/stamped.ts";
 import { gdpr } from "../../laws/gdpr.ts";
-import { keepsNothing, under } from "../../laws/law.test-support.ts";
+import { keepsNothing, under } from "../../test-support.ts";
 
 export type Category = "default" | "invoices" | "contracts" | "records" | "contact";
 
