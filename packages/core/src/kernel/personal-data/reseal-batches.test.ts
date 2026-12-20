@@ -659,16 +659,15 @@ describe("resealing a field moved to another category", () => {
     expect((await all(storage))[0]?.payload).toEqual({ nickname });
     expect((await reseal.commands(await storage.scheduler.list(), true)).resealed).toBe(0);
     expect((await storage.scheduler.get("a"))?.command.payload).toEqual({ nickname });
-    expect(
-      (
-        await reseal.letters(
-          await storage.deadLetterStore.list(),
-          Date.parse("2026-01-03T00:00:00.000Z"),
-          NO_STORED_MARKS,
-          true,
-        )
-      ).resealed,
-    ).toBe(1);
+    const letters = async () =>
+      reseal.letters(
+        await storage.deadLetterStore.list(),
+        Date.parse("2026-01-03T00:00:00.000Z"),
+        NO_STORED_MARKS,
+        true,
+      );
+    expect(await letters()).toMatchObject({ resealed: 1, left: 0 });
+    expect(await letters()).toMatchObject({ resealed: 0, left: 0 });
     const letter = await storage.deadLetterStore.get("scheduled");
     expect(letter).toMatchObject({ person: "c-1", payload: { nickname } });
     expect(letter).not.toHaveProperty("persons");

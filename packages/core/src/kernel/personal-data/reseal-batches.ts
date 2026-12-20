@@ -899,7 +899,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     transaction: StorageTransaction,
     keys: ResealKeys,
     onHeld: (held: HeldMoves) => void,
-  ): Promise<boolean | null | "held"> => {
+  ): Promise<boolean | null | "as it was"> => {
     // The plan read the letter before this transaction: what was written since, a text a redaction
     // sealed for good, is kept as it is now, never written over with what was read.
     const now = await transaction.deadLetterStore.get(letter.id);
@@ -909,7 +909,6 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     if (!payloadAsRead && !textAsRead) return null;
     let { person, errorMessage, errorStack, payload: stored, persons } = now;
     let discarded = false;
-    // Whether it writes anything but what a move that waits leaves as it is.
     let changed = false;
     let held = false;
     const before = sealedBeforeIn(transaction, () => commandOwnerOf(letterCommandOf(letter)));
@@ -970,7 +969,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       if (errorStack !== undefined) errorStack = await sealUnderAll(under, named, errorStack);
     }
     const sealedForState = textAsRead ? statePerson : null;
-    if (held && !changed && sealedForState === null) return "held";
+    // A move that waits leaves it so, and so does a value no key opens any more.
+    if (!changed && sealedForState === null) return "as it was";
     if (sealedForState !== null) {
       const { keys: under, discarded: thrownAway } = await keys.errorText(
         sealedForState,
@@ -1046,7 +1046,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           held = addHeld(held, more);
         });
         if (written === null) unwritten += 1;
-        else if (written === "held") kept += 1;
+        else if (written === "as it was") kept += 1;
         else if (written) discarded += 1;
       }
       return {
