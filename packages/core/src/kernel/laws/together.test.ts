@@ -37,30 +37,29 @@ describe("survives", () => {
       objection: true,
       tenant: false,
     });
-    expect(survives([keeping({ obliged: true })], category)).toEqual({
-      request: false,
-      objection: false,
-      tenant: true,
-    });
   });
 
-  it("outlives a forgetting only when every law keeps it, and a tenant's as soon as one requires it", () => {
-    const keeps = keeping({ request: true, objection: true, obliged: true });
-    expect(survives([keeps, keeping({})], category)).toEqual({
-      request: false,
-      objection: false,
-      tenant: true,
-    });
-    expect(survives([keeping({}), keeps], category)).toEqual({
-      request: false,
-      objection: false,
-      tenant: true,
-    });
-    expect(survives([keeps, keeps], category)).toEqual({
+  it("outlives a forgetting only when every law lets it", () => {
+    const lets = keeping({ request: true, objection: true });
+    const FORGOTTEN = { request: false, objection: false, tenant: false };
+    expect(survives([lets, keeping({})], category)).toEqual(FORGOTTEN);
+    expect(survives([keeping({}), lets], category)).toEqual(FORGOTTEN);
+    expect(survives([lets, lets], category)).toEqual({
       request: true,
       objection: true,
-      tenant: true,
+      tenant: false,
     });
+    expect(survives([keeping({ request: true }), keeping({ objection: true })], category)).toEqual(
+      FORGOTTEN,
+    );
+  });
+
+  it("outlives every forgetting as soon as one law requires it kept, whatever the others say", () => {
+    const KEPT = { request: true, objection: true, tenant: true };
+    const requires = keeping({ obliged: true });
+    expect(survives([requires], category)).toEqual(KEPT);
+    expect(survives([requires, keeping({})], category)).toEqual(KEPT);
+    expect(survives([keeping({}), requires], category)).toEqual(KEPT);
   });
 
   it("asks each law of the category itself", () => {

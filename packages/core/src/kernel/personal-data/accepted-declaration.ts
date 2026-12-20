@@ -15,6 +15,8 @@ import { ForgetLedgerUnavailableError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
+import type { PrivacyLaw } from "../../modules/law.ts";
+import { survives } from "../laws/together.ts";
 import {
   checkRecordedCategories,
   formatRetention,
@@ -494,6 +496,12 @@ export interface PersonalDataChange {
    * tenant's, which no longer asks for `despiteLegalObligations`, or none.
    */
   readonly erasedBy: readonly ("requested" | "objection" | "tenant")[];
+  /**
+   * The laws the app declares since, which the database has not accepted yet, that do not let the
+   * category outlive a forgetting on request or after an objection it outlived under the laws
+   * accepted, in the order declared; none for a change of the category's own declaration.
+   */
+  readonly laws: readonly PrivacyLaw[];
 }
 
 export interface AcceptedFieldOfFunction {
@@ -539,7 +547,7 @@ export const acceptedOf: AcceptedRuleFunction = (declaration, name) =>
 const changeOf = (
   category: PersonalCategory,
   accepted: AcceptedCategory | undefined,
-): Omit<PersonalDataChange, "moved"> | null => {
+): Omit<PersonalDataChange, "moved" | "laws"> | null => {
   if (accepted === undefined) return null;
   const declared = ruleOf(category);
   const retention =
@@ -854,13 +862,47 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
   const order = new Map(declared.map(({ name }, at) => [name, at]));
   const ownOf = (id: string): string => categories.fields.get(id)?.category as string;
 
+  const acceptedLaw = (accepted: AcceptedDeclaration | null, name: string): string | undefined =>
+    accepted?.laws !== undefined && Object.hasOwn(accepted.laws, name)
+      ? accepted.laws[name]
+      : undefined;
+
+  // Of the laws declared that the database has not accepted, those that end what the category kept
+  // under the ones it has. A database that knows of no law yet accepts them all with nothing to ask.
+  const lawsEnding = (
+    accepted: AcceptedDeclaration | null,
+    category: PersonalCategory,
+    erasedBy: PersonalDataChange["erasedBy"],
+  ): readonly PrivacyLaw[] => {
+    if (accepted?.laws === undefined) return [];
+    const known = categories.laws.filter(({ name }) => acceptedLaw(accepted, name) !== undefined);
+    const arriving = categories.laws.filter((law) => !known.includes(law));
+    const kept = survives(known, category);
+    return arriving
+      .filter((law) => {
+        const lets = law.keeps(category);
+        return (
+          (erasedBy.includes("requested") && kept.request && !lets.request) ||
+          (erasedBy.includes("objection") && kept.objection && !lets.objection)
+        );
+      })
+      .map(({ name }) => name);
+  };
+
   const ownChangesIn = (
     accepted: AcceptedDeclaration | null,
   ): ReadonlyMap<string, PersonalDataChange> =>
     new Map(
       categories.all.flatMap((category) => {
         const change = changeOf(category, acceptedOf(accepted, category.name));
-        return change === null ? [] : [[category.name, { ...change, moved: null }]];
+        return change === null
+          ? []
+          : [
+              [
+                category.name,
+                { ...change, moved: null, laws: lawsEnding(accepted, category, change.erasedBy) },
+              ],
+            ];
       }),
     );
 
@@ -873,6 +915,13 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       string,
       { readonly change: Omit<PersonalDataChange, "moved">; readonly from: string; ids: string[] }
     >();
+    const ending = (
+      category: PersonalCategory,
+      change: Omit<PersonalDataChange, "moved" | "laws">,
+    ) => ({
+      ...change,
+      laws: lawsEnding(accepted, category, change.erasedBy),
+    });
     for (const [id, { category: to }] of fields) {
       const field = acceptedFieldOf(accepted, id);
       const category = categories.of(to);
@@ -882,7 +931,8 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         if (change === null) continue;
         const pair = JSON.stringify([to, from]);
         const known = moves.get(pair);
-        if (known === undefined) moves.set(pair, { change, from, ids: [id] });
+        if (known === undefined)
+          moves.set(pair, { change: ending(category, change), from, ids: [id] });
         else known.ids.push(id);
       }
     }
@@ -909,7 +959,36 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     ...movesIn(accepted).map(({ change }) => change),
   ];
 
-  // Replaces the rules and fields `next` gives, leaving every other as it is.
+  // The laws the database accepts once it holds `accepted`: those it had and the code still
+  // declares, and of the others each one that ends nothing still waiting. One the code no longer
+  // declares goes with nothing to ask, as what it alone required kept waits by its category.
+  const lawsOver = (accepted: AcceptedDeclaration): Readonly<Record<string, string>> => {
+    const at = clock.now().toISOString();
+    const ending = new Set(changesIn(accepted).flatMap(({ laws }) => laws));
+    return Object.fromEntries(
+      categories.laws.flatMap(({ name }) => {
+        const since = acceptedLaw(accepted, name);
+        if (since !== undefined) return [[name, since]];
+        return ending.has(name) ? [] : [[name, at]];
+      }),
+    );
+  };
+
+  const sameLaws = (
+    known: AcceptedDeclaration["laws"],
+    laws: Readonly<Record<string, string>>,
+  ): boolean =>
+    known !== undefined &&
+    Object.keys(known).length === Object.keys(laws).length &&
+    Object.entries(laws).every(([name, at]) => Object.hasOwn(known, name) && known[name] === at);
+
+  // Whether the database accepted every law declared and no other.
+  const underDeclared = (accepted: AcceptedDeclaration | null): boolean =>
+    Object.keys(accepted?.laws ?? {}).length === categories.laws.length &&
+    categories.laws.every(({ name }) => acceptedLaw(accepted, name) !== undefined);
+
+  // Replaces the rules and fields `next` gives, leaving every other as it is, and the laws by what
+  // then waits.
   const replace = async (
     next: (
       transaction: StorageTransaction,
@@ -923,15 +1002,23 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       const accepted = (await transaction.acceptedDeclaration.get()) ?? { categories: {} };
       const replaced = await next(transaction, accepted);
       const moved = Object.keys(replaced.fields).length > 0;
-      if (Object.keys(replaced.categories).length === 0 && !moved) return;
-      if (Object.values(replaced.fields).some(({ brought }) => brought !== undefined)) {
-        await walkAll(transaction.checkpointStore);
-      }
-      await transaction.acceptedDeclaration.put({
+      const taken: AcceptedDeclaration = {
         ...accepted,
         categories: { ...accepted.categories, ...replaced.categories },
         ...(moved ? { fields: { ...accepted.fields, ...replaced.fields } } : {}),
-      });
+      };
+      const laws = lawsOver(taken);
+      if (
+        Object.keys(replaced.categories).length === 0 &&
+        !moved &&
+        sameLaws(accepted.laws, laws)
+      ) {
+        return;
+      }
+      if (Object.values(replaced.fields).some(({ brought }) => brought !== undefined)) {
+        await walkAll(transaction.checkpointStore);
+      }
+      await transaction.acceptedDeclaration.put({ ...taken, laws });
     });
 
   // What the database holds and the ledger does not: never in the way of a start, whose next tries
@@ -987,7 +1074,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         ([id, { category }]) =>
           !solelyIn(sinceFields.get(id) ?? acceptedFieldOf(current, id), category),
       );
-    if (since.size > 0 || sinceFields.size > 0 || differs) {
+    if (since.size > 0 || sinceFields.size > 0 || differs || !underDeclared(current)) {
       await replace(async ({ personalKeys, eventStore, scheduler }, accepted) => {
         // Another instance may have taken it meanwhile, and gone on from there.
         const taking = held.latest > latestOf(accepted);

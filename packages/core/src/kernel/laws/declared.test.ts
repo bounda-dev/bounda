@@ -6,6 +6,8 @@ import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { createApp } from "../app.ts";
 import { lawsOf } from "./declared.ts";
+import { gdpr } from "./gdpr.ts";
+import { keepsNothing, under } from "./law.test-support.ts";
 import { underLaws } from "./law.ts";
 
 const CATEGORIES = { categories: {}, automatedDecisions: {} };
@@ -28,6 +30,46 @@ describe("lawsOf", () => {
   it("is what the file declares, each telling what it is asked by its name", () => {
     const laws = lawsOf({ laws: ["gdpr"] } as Pick<PersonalDataModule, "laws">);
     expect(underLaws(laws, ({ record }) => record)).toEqual({ gdpr: "30" });
+  });
+});
+
+describe("a law Bounda's own tests bring", () => {
+  it("is taken by its name, in the order declared, beside those Bounda admits", () => {
+    expect(lawsOf(under(CATEGORIES, [keepsNothing, gdpr]))).toEqual([keepsNothing, gdpr]);
+    expect(lawsOf(under(CATEGORIES, [gdpr]))).toEqual([gdpr]);
+  });
+
+  it("is refused named twice, and where the module does not bring it", () => {
+    const twice = {
+      ...under(CATEGORIES, [keepsNothing]),
+      laws: ["keeps-nothing", "keeps-nothing"],
+    };
+    expect(() => lawsOf(twice as unknown as PersonalDataModule)).toThrow(
+      new ConfigurationError('bounda.personal-data.ts: laws names "keeps-nothing" twice'),
+    );
+    expect(() =>
+      lawsOf({ laws: ["gdpr", "keeps-nothing"] } as unknown as PersonalDataModule),
+    ).toThrow(
+      new ConfigurationError(
+        'bounda.personal-data.ts: laws names "keeps-nothing", which Bounda does not admit; it admits "gdpr"',
+      ),
+    );
+  });
+
+  it("puts an app under it", async () => {
+    const app = await createApp({
+      registry: {
+        personalData: under(CATEGORIES, [gdpr, keepsNothing]),
+        aggregates: {},
+        readModels: {},
+      } as unknown as Registry,
+      config: { storage: memory() },
+    });
+    expect(Object.keys((await app.exportPersonalData("ana")).laws)).toEqual([
+      "gdpr",
+      "keeps-nothing",
+    ]);
+    await app.stop();
   });
 });
 

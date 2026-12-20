@@ -227,6 +227,7 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
         retention: { accepted: "10y", declared: "30d" },
         erasedBy: [],
         moved: null,
+        laws: [],
       },
     ]);
     await again.app.runUntilIdle();
@@ -421,6 +422,7 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
         retention: { accepted: null, declared: "30d" },
         erasedBy: [],
         moved: null,
+        laws: [],
       },
     ]);
     await pass(31);
@@ -506,6 +508,7 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
         retention: null,
         erasedBy: ["requested", "objection", "tenant"],
         moved: null,
+        laws: [],
       },
     ];
     expect(await app.personalDataChanges()).toEqual(waiting);
