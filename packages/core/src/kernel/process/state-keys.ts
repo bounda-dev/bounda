@@ -8,7 +8,7 @@ import type { SealedUnder } from "../personal-data/process-state.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 import { sealingKeySource } from "../read-model/sealing.ts";
 import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
-import { fieldsGiving, type ReadValue, writtenKey } from "../read-model/written-key.ts";
+import { givenAgain, type ReadValue, writtenKey } from "../read-model/written-key.ts";
 import { sameValueText } from "../shared/value-search.ts";
 
 // What a step decided a state on: the lifecycle event that carried the state it was handed, and the
@@ -82,24 +82,16 @@ export const stateKeys: StateKeysFunction = ({ state, keys, eventStore, inForce,
       onKept({ person, fingerprint: heldFingerprint(key), retained: true });
       return { key, category: of };
     };
-    const same = carried.filter(
-      ({ key, value: was }) => key.retained && sameValueText(was) === text,
+    // Left as it was, unless the person gives it again. In the category it was read in, as the
+    // backfill that moves it to the field's new one moves it as it was kept.
+    const left = carried.find(
+      (read) => read.field === field && read.key.retained && sameValueText(read.value) === text,
     );
-    // Whether the person gives it again: in a field of that category, as that the event says the
-    // same of something else, a country or a yes, lifts nothing.
-    const again = (of: string): boolean => {
-      const payload = theirs.filter((read) => read.category === of).map((read) => read.value);
-      return fieldsGiving({ payload }, value).length > 0;
-    };
-    // In the category it was read in, as the backfill that moves it to the field's new one moves it
-    // as it was kept, unless the person gives it again in either.
-    const left = same.find((read) => read.field === field);
-    if (left !== undefined && !again(left.category) && !again(category)) {
-      return under(await ring.inPlaceOf(person, [left]), left.category);
+    if (left !== undefined) {
+      const categories = [left.category, category];
+      const again = event === null ? [] : givenAgain({ event, person, categories, value });
+      if (again.length === 0) return under(await ring.inPlaceOf(person, [left]), left.category);
     }
-    // Nor does it lift a copy of it in another field of that category.
-    const giver =
-      same.some((read) => read.category === category) && !again(category) ? null : event;
     let fresh: PersonalKey | undefined;
     const key = await writtenKey({
       keys: {
@@ -113,7 +105,7 @@ export const stateKeys: StateKeysFunction = ({ state, keys, eventStore, inForce,
           return fresh;
         },
       },
-      handlings: [{ event: giver, reads: [...carried, ...given] }],
+      handlings: [{ event, reads: [...carried, ...given] }],
       event,
       person,
       category,

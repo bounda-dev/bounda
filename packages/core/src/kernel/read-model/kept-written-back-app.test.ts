@@ -51,15 +51,27 @@ interface Deploy {
   readonly clear?: boolean;
   // The category of the events' contract.
   readonly contractIn?: string;
+  // The category of the events' address, and of every column that keeps it unless `columnsIn` says.
+  readonly addressIn?: string;
+  readonly columnsIn?: string;
   // A second projection of `moved`, which runs after the project's own.
   readonly afterMoved?: Project;
+  // That of an event that only says something, of the person's in `contact` or of nobody's.
+  readonly onSaid?: Project;
 }
 
 const category = (name: string) => ({ category: name as never });
 
 const registryOf = (
   onMoved: Project,
-  { clear = true, contractIn = "contracts", afterMoved = async () => {} }: Deploy,
+  {
+    clear = true,
+    contractIn = "contracts",
+    addressIn = "invoices",
+    columnsIn = addressIn,
+    afterMoved = async () => {},
+    onSaid = async () => {},
+  }: Deploy,
 ) => {
   const kept = {
     basis: "legal-obligation",
@@ -71,7 +83,7 @@ const registryOf = (
   const payload = ({ z, personal, notPersonal }: EventPayloadArgs) =>
     z.object({
       rowId: notPersonal(z.string()),
-      address: personal(z.string(), category("invoices")),
+      address: personal(z.string(), category(addressIn)),
       contract: personal(z.string(), category(contractIn)),
       email: personal(z.string(), category("contact")),
     });
@@ -96,6 +108,19 @@ const registryOf = (
       }) => [events[event]?.(fields)],
     },
   });
+  const saying = (event: string) => ({
+    module: {
+      payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+        z.object({ customerId: notPersonal(z.string()), said: notPersonal(z.string()) }),
+      handler: ({
+        command,
+        events,
+      }: {
+        command: { payload: { readonly said: string } };
+        events: Record<string, (payload: unknown) => unknown>;
+      }) => [events[event]?.({ said: command.payload.said })],
+    },
+  });
   return stamped({
     personalData: {
       laws: ["gdpr"],
@@ -112,8 +137,23 @@ const registryOf = (
         events: {
           ordered: { payload, evolve: () => ({}) },
           moved: { payload, evolve: () => ({}) },
+          mailed: {
+            payload: ({ z, personal }: EventPayloadArgs) =>
+              z.object({ said: personal(z.string(), category("contact")) }),
+            evolve: () => ({}),
+          },
+          noted: {
+            payload: ({ z, notPersonal }: EventPayloadArgs) =>
+              z.object({ said: notPersonal(z.string()) }),
+            evolve: () => ({}),
+          },
         },
-        commands: { order: appending("ordered"), move: appending("moved") },
+        commands: {
+          order: appending("ordered"),
+          move: appending("moved"),
+          mail: saying("mailed"),
+          note: saying("noted"),
+        },
         policies: {},
         processes: {},
       },
@@ -124,15 +164,15 @@ const registryOf = (
           fields: ({ f }: FieldsArgs) => ({
             rowId: f.string().primaryKey().notPersonal(),
             customerId: f.string().index().person(),
-            address: f.string().optional().personal(category("invoices")),
+            address: f.string().optional().personal(category(columnsIn)),
             contract: f.string().optional().personal(category("contracts")),
             email: f.string().optional().personal(category("contact")),
             plain: f
               .string()
               .optional()
-              .personal({ ...category("invoices"), ...(clear ? { clear: true } : {}) }),
-            all: f.json().optional().personal(category("invoices")),
-            since: f.date().optional().personal(category("invoices")),
+              .personal({ ...category(columnsIn), ...(clear ? { clear: true } : {}) }),
+            all: f.json().optional().personal(category(columnsIn)),
+            since: f.date().optional().personal(category(columnsIn)),
           }),
         },
         projections: {
@@ -147,6 +187,8 @@ const registryOf = (
             },
             moved: { project: onMoved },
             afterMoved: { on: ["Moved"], project: afterMoved },
+            mailed: { project: onSaid },
+            noted: { project: onSaid },
           },
           // What a field kept in the clear asks of a read model, which a forgetting that keeps it
           // leaves alone.
@@ -194,6 +236,11 @@ const setUp = async (adapter: Adapter, project: Project, deploy: Deploy = {}) =>
       email: `${rowId}@x`,
     });
   };
+  const saying = (command: string) => async (said: string) => {
+    await commands[command]?.({ customerId: "ana", said });
+    await app.runUntilIdle();
+    clock.advance(1_000);
+  };
   const sent =
     (command: string) =>
     async (rowId: string, address: string): Promise<void> => {
@@ -213,6 +260,8 @@ const setUp = async (adapter: Adapter, project: Project, deploy: Deploy = {}) =>
     send,
     order: sent("order"),
     move: sent("move"),
+    mail: saying("mail"),
+    note: saying("note"),
     // Their events are projected in one batch.
     moveTogether: async (...moves: readonly (readonly [string, string])[]) => {
       for (const [rowId, address] of moves) await send("move", rowId, address);
@@ -487,6 +536,128 @@ describe.each(adapters)("a row kept and read by a projection, %s", (_, adapterOf
     });
   });
 });
+
+describe.each(adapters)("a kept value written back of a person who is back, %s", (_, adapterOf) => {
+  const YES = "yes";
+  const back = async (project: Project, deploy: Deploy = {}) => {
+    const world = await setUp(adapterOf(), async () => {}, { ...deploy, onSaid: project });
+    await world.order("r-1", YES);
+    await world.forget();
+    await world.order("r-3", NEW);
+    return world;
+  };
+  const given = (address: string) => ({
+    rowId: "r-3",
+    address,
+    contract: `Contract at ${address}`,
+    plain: address,
+    email: "r-3@x",
+  });
+
+  it.each<["mail" | "note", string]>([
+    ["mail", "the person's in another category"],
+    ["note", "nobody's"],
+  ])("stays restricted at an event that says the same as %s: %s", async (command) => {
+    const world = await back(async ({ table }) => {
+      const row = await rowOf(table);
+      await table.upsert(row);
+      await table.upsert({ ...row, rowId: "r-2", address: row.address?.toUpperCase() ?? null });
+    });
+    await world[command](YES);
+    const { open, kept } = await world.settled();
+    expect(open).toEqual([given(NEW)]);
+    const row = { address: YES, contract: `Contract at ${YES}`, plain: YES };
+    expect(kept).toEqual([
+      { rowId: "r-1", ...row },
+      { rowId: "r-2", ...row, address: "YES" },
+      given(NEW),
+    ]);
+  });
+
+  it("is in force as the event gives it, for one the rows read never held", async () => {
+    const said: Project = async ({ event: { aggregateId: customerId, payload }, table }) => {
+      await rowOf(table);
+      const { said: address } = payload as unknown as { readonly said: string };
+      await table.upsert({ rowId: "r-2", customerId, address });
+    };
+    const world = await back(said);
+    await world.mail(OLD);
+    expect((await world.settled()).open).toEqual([{ rowId: "r-2", address: OLD }, given(NEW)]);
+    await world.note("no");
+    expect((await world.settled()).open).toEqual([{ rowId: "r-2", address: "no" }, given(NEW)]);
+  });
+
+  it("is in force once the person gives it again in a field of its category", async () => {
+    const project = into((row) => ({ address: row.address }));
+    const world = await setUp(adapterOf(), project);
+    await world.order("r-1", YES);
+    await world.forget();
+    await world.move("r-2", ` ${YES}`);
+    expect((await world.settled()).open).toEqual([{ rowId: "r-2", address: YES }]);
+  });
+});
+
+// A move to a category that keeps less waits to be accepted, and what was kept stays meanwhile
+// under the key of the one it leaves.
+it.each(
+  adapters.flatMap(([name, adapterOf]) => [
+    { name, adapterOf, before: false, when: "since" },
+    { name, adapterOf, before: true, when: "before" },
+  ]),
+)(
+  "lifts a kept value of a category half moved only where the person gives it again in a field that moves, $when the deploy, $name",
+  async ({ adapterOf, before }) => {
+    const adapter = adapterOf();
+    const project = into((row) => ({ address: row.address }));
+    const first = await setUp(adapter, project, { clear: false });
+    await first.order("r-1", OLD);
+    await first.forget();
+    await first.order("r-3", NEW);
+    if (before) await first.move("r-2", OLD);
+    await first.app.stop();
+    const next = await setUp(adapter, project, {
+      clear: false,
+      addressIn: "contracts",
+      onSaid: project,
+    });
+    await next.app.runUntilIdle();
+    const opened = async () => (await next.settled()).open.filter(({ rowId }) => rowId === "r-2");
+    if (!before) {
+      for (const say of [next.mail, next.note]) {
+        await say(OLD);
+        expect(await opened()).toEqual([]);
+      }
+      expect((await next.read()).kept).toContainEqual({ rowId: "r-2", address: OLD });
+      await next.move("r-2", OLD);
+    }
+    expect(await opened()).toEqual([{ rowId: "r-2", address: OLD }]);
+  },
+);
+
+// Filled again under the category the columns are in now, the rows tell nothing of the one they left.
+it.each(
+  adapters.flatMap(([name, adapterOf]) => [
+    { name, adapterOf, rebuilt: false, when: "not rebuilt" },
+    { name, adapterOf, rebuilt: true, when: "rebuilt" },
+  ]),
+)(
+  "leaves restricted a kept value given again in a field left in the category its column moved from, $when, $name",
+  async ({ adapterOf, rebuilt }) => {
+    const adapter = adapterOf();
+    const project = into((row) => ({ address: row.address, plain: row.plain }));
+    const first = await setUp(adapter, project);
+    await first.order("r-1", OLD);
+    await first.forget();
+    await first.order("r-3", NEW);
+    await first.app.stop();
+    const next = await setUp(adapter, project, { columnsIn: "contracts" });
+    if (rebuilt) await next.app.rebuildReadModel("homes");
+    await next.move("r-2", OLD);
+    const { open, kept } = await next.settled();
+    expect(open.map(({ rowId }) => rowId)).toEqual(["r-3"]);
+    expect(kept).toContainEqual({ rowId: "r-2", address: OLD, plain: OLD });
+  },
+);
 
 it.each(adapters)(
   "tells apart what an event holds in force and kept in one category, however it gives it, %s",
