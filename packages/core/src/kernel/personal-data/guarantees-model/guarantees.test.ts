@@ -787,6 +787,71 @@ const PINNED: readonly Pinned[] = [
       { do: "restore" },
     ],
   },
+  {
+    name: "keeps others' data no longer for a move nobody's data waits for, restored",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      { do: "near", side: "after", nth: 1 },
+      deploy({ address: "contact" }),
+      by("file"),
+      { do: "backUp" },
+      forget(),
+      deploy({ address: "contracts" }),
+      deploy({ address: "records" }),
+      { do: "restore" },
+      by("invoice", "bo"),
+    ],
+  },
+  {
+    name: "keeps nobody's data for a move out and back of what a forgetting destroyed, restored",
+    adapters: ["sqlite"],
+    steps: [
+      deploy({ address: "contact" }),
+      by("invoice"),
+      { do: "backUp" },
+      forget(),
+      deploy({ address: "contracts" }),
+      deploy({ address: "records" }),
+      { do: "restore" },
+      by("invoice", "bo"),
+    ],
+  },
+  {
+    name: "projects again what a redaction rebuilds, applied again to a copy",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice", "bo"),
+      { do: "near", side: "before", nth: 3 },
+      by("invoice", "bo"),
+      by("invoice"),
+      deploy({ address: "contact" }),
+      { do: "accept" },
+      { do: "backUp" },
+      { do: "redact", who: "ana", nth: 0 },
+      { do: "restore" },
+      deploy({ address: "default" }),
+    ],
+  },
+  {
+    name: "destroys again what was where a deploy of the same moment as the first took it",
+    adapters: ["sqlite"],
+    steps: [
+      deploy({ address: "contact" }),
+      by("invoice"),
+      { do: "backUp" },
+      forget(),
+      { do: "restore" },
+    ],
+  },
+  {
+    name: "holds a category to what was accepted of it while a move of a deploy replaced waits",
+    steps: [
+      deploy({ records: { exempt: true, retention: "30d" } }),
+      by("file"),
+      deploy({ contact: { retention: "30d" } }, "contact"),
+    ],
+  },
 ];
 
 describe.skipIf(env("REPLAY") !== undefined)("a sequence pinned", () => {
