@@ -5,6 +5,8 @@ import {
   type SpecialCategoryKind,
 } from "../../modules/personal-data-kind.ts";
 import type { PersonalCategory } from "../personal-data/categories.ts";
+import { erasureExemptionsOf, gdprCheckCategory, gdprCheckDecision } from "./gdpr-declaration.ts";
+import { gdprKeeps, gdprObjectable, gdprPendsObjection } from "./gdpr-erasure.ts";
 import { gdprRights } from "./gdpr-rights.ts";
 import { recipientTransferOf, storeTransfer } from "./gdpr-transfer.ts";
 import type { Law } from "./law.ts";
@@ -29,11 +31,16 @@ const specialOf = ({ holds, special }: PersonalCategory): GdprSpecialCategories 
 
 export const gdpr: Law = {
   name: "gdpr",
+  checkCategory: gdprCheckCategory,
+  checkDecision: gdprCheckDecision,
+  keeps: gdprKeeps,
+  objectable: gdprObjectable,
+  pendsObjection: gdprPendsObjection,
   category: (category) => ({
     basis: category.basis,
     special: specialOf(category),
     criminal: category.criminal,
-    erasureExemptions: category.exemptions.map((exemption) => ({
+    erasureExemptions: erasureExemptionsOf(category).map((exemption) => ({
       exemption,
       article: EXEMPTION_ARTICLES[exemption],
     })),

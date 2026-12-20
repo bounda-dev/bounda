@@ -2,14 +2,15 @@ import type { ExportedRight } from "../../modules/gdpr.ts";
 import type { LegalBasis, SpecificPurpose } from "../../modules/personal-data.ts";
 import type {
   CategoryTestFunction,
+  DeclaredPersonalCategory,
   PersonalCategories,
-  PersonalCategory,
 } from "../personal-data/categories.ts";
+import { erasureExemptionsOf } from "./gdpr-declaration.ts";
 import type { RightsArgs } from "./law.ts";
 
 const onBases =
   (...bases: readonly LegalBasis[]) =>
-  ({ basis }: PersonalCategory): boolean =>
+  ({ basis }: DeclaredPersonalCategory): boolean =>
     bases.includes(basis as LegalBasis);
 
 // Consent, or special categories of data on explicit consent, which the GDPR treats alike for
@@ -19,7 +20,7 @@ const onConsent: CategoryTestFunction = (category) =>
 
 const processedFor =
   (...purposes: readonly SpecificPurpose[]) =>
-  (category: PersonalCategory): boolean =>
+  (category: DeclaredPersonalCategory): boolean =>
     category.processedFor.some((purpose) => purposes.includes(purpose));
 
 const forResearch = processedFor("scientific-or-historical-research", "statistics");
@@ -55,7 +56,7 @@ export const gdprRights: GdprRightsFunction = ({ categories, decisions }) => {
       right: "erasure",
       article: "17",
       categories: categories.all
-        .filter(({ exemptions }) => exemptions.length === 0)
+        .filter((category) => erasureExemptionsOf(category).length === 0)
         .map(({ name }) => name),
     },
     { right: "restriction", article: "18", categories: null },
