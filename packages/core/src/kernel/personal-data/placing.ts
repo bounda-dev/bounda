@@ -15,6 +15,7 @@ import {
   acceptedFieldOf,
   acceptedOf,
   categoryAt,
+  categorySince,
   keepingUnder,
   keepsAsMuch,
   leftWaiting,
@@ -573,14 +574,14 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     const tell = (record: HeldRecord, id: string, value: PlacedValue, asked: string): void => {
       const field = acceptedFieldOf(declaration, id) as AcceptedField;
       const { history, into } = value;
-      const since = categoryAt({
+      const since = categorySince({
         field: history,
         from: into,
-        written: record.timestamp,
         position: record.position,
         schemaVersion: record.schemaVersion,
+        asked,
       });
-      if (since !== undefined && since !== into && field.categories.slice(0, -1).includes(since)) {
+      if (since !== into && field.categories.slice(0, -1).includes(since)) {
         onward.set(id, (onward.get(id) ?? new Map()).set(into, since));
       } else if (waits(record, id, value, asked)) leave(id, into);
       else if (!whereaboutsOf(field).has(into)) {

@@ -214,6 +214,33 @@ export const categoryAt: CategoryAtFunction = ({
   }, start);
 };
 
+export interface CategorySinceArgs
+  extends Pick<CategoryAtArgs, "field" | "from" | "position" | "schemaVersion"> {
+  readonly asked: string;
+}
+
+export interface CategorySinceFunction {
+  (args: CategorySinceArgs): string;
+}
+
+// Where the walks since `asked` took a value of the field that was in `from` then.
+export const categorySince: CategorySinceFunction = ({
+  field,
+  from,
+  position,
+  schemaVersion,
+  asked,
+}) =>
+  placesOf(field)
+    .filter(({ acceptedAt }) => acceptedAt > asked)
+    .reduce(
+      (category, next) =>
+        !next.categories.includes(category) && walkedPast(next, position, schemaVersion)
+          ? (markedIn(next) ?? category)
+          : category,
+      from,
+    );
+
 export interface LeftWaitingArgs {
   readonly declaration: AcceptedDeclaration;
   readonly categories: PersonalCategories;

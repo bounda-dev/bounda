@@ -522,5 +522,91 @@ describe("a copy from before the moves the database made since, on SQLite (node:
       expect((await waiting(before)).scheduled).not.toContain("archive");
       expect(await restored.exports("the addr")).toBe(false);
     });
+
+    // What an order, a scheduled command and a dead letter hold of the address, once the days of
+    // the category it was accepted in ended it and it moved on, in the database or the copy.
+    const ended = async (by: "offers" | "receipts", last: Shape) => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      const shapeIn = (category: Category): Shape => ({
+        fields: { address: category },
+        reminding: category,
+      });
+      let live = await deploy(adapter, shapeIn("archive"));
+      await live.order();
+      await remind(live, "1s");
+      for (let tries = 0; (await waiting(adapter)).letters.length === 0 && tries < 9; tries += 1) {
+        await live.pass(1);
+      }
+      await remind(live, "900d");
+      const before = copy();
+      await live.app.stop();
+      live = await deploy(adapter, shapeIn(by));
+      await live.pass(0.01);
+      await live.app.acceptPersonalDataChanges();
+      await live.pass(0.01);
+      await live.pass(by === "offers" ? 31 : 400);
+      await live.app.stop();
+      const holds = async (database: Adapter) => {
+        const deployed = await deploy(database, { ...shapeIn("census"), ...last });
+        await deployed.pass(0.01);
+        await deployed.app.acceptPersonalDataChanges();
+        await deployed.pass(0.01);
+        const held = { ...(await deployed.held()), ...(await waiting(database)) };
+        const read = await deployed.exports("the addr");
+        await deployed.app.stop();
+        return { ...held, read };
+      };
+      return { live: await holds(adapter), copy: await holds(before) };
+    };
+
+    it.each(["offers", "receipts"] as const)(
+      "ends again what the days of %s ended, where none of them was yet",
+      async (by) => {
+        const { live, copy } = await ended(by, { fields: { address: "census" } });
+        expect(live).toEqual({ address: null, scheduled: [], letters: [], read: false });
+        expect(copy).toEqual(live);
+      },
+    );
+
+    it("keeps what the days of that category, longer since, would not end now", async () => {
+      const { live, copy } = await ended("offers", {
+        fields: { address: "census" },
+        as: { offers: "archive" },
+      });
+      expect(live).toMatchObject({ address: null, read: false });
+      expect(copy).toEqual({
+        address: "census",
+        scheduled: ["census"],
+        letters: ["census"],
+        read: true,
+      });
+    });
+  });
+
+  // No entry of the ledger tells that the walk let it go: the copy keeps what a law keeps, no
+  // longer than that law says.
+  it("keeps what a forgetting kept and a move since let go in the database", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const shapeIn = (category: Category): Shape => ({ fields: { address: category } });
+    let live = await deploy(adapter, shapeIn("archive"));
+    await live.order();
+    const before = copy();
+    await live.forget("c-1");
+    for (const category of ["offers", "archive"] as const) {
+      await live.app.stop();
+      live = await deploy(adapter, shapeIn(category));
+      await live.pass(0.01);
+      await live.app.acceptPersonalDataChanges();
+      await live.pass(0.01);
+    }
+    expect(await live.held()).toEqual({ address: null });
+    await live.app.stop();
+    const restored = await deploy(before, shapeIn("archive"));
+    await restored.pass(0.01);
+    expect(await restored.held()).toEqual({ address: "archive" });
+    await restored.pass(3653);
+    expect(await restored.held()).toEqual({ address: null });
   });
 });
