@@ -4,10 +4,13 @@ import type {
   EventPayloadArgs,
   PayloadArgs,
 } from "../../../modules/payload.ts";
+import type { PersonalDataModule } from "../../../modules/personal-data.ts";
 import type { ProcessStateArgs } from "../../../modules/process.ts";
 import type { Registry } from "../../../modules/registry.ts";
 import type { FieldsArgs } from "../../../modules/view.ts";
 import { stamped } from "../../../testing/stamped.ts";
+import { gdpr } from "../../laws/gdpr.ts";
+import { keepsNothing, under } from "../../laws/law.test-support.ts";
 
 export type Category = "default" | "invoices" | "contracts" | "records" | "contact";
 
@@ -15,9 +18,12 @@ export type Category = "default" | "invoices" | "contracts" | "records" | "conta
  * What a deploy declares. `invoices` and `contracts` are kept by law for 6 years in every one, and
  * nothing is in `contracts` until a deploy moves the address there; `records`, kept past
  * a request under an exemption an objection ends, or under none; `contact`, on consent; and the
- * invoice's address is marked in the category named, or in none yet.
+ * invoice's address is marked in the category named, or in none yet. The app is under the GDPR
+ * alone, or also under a law that requires nothing kept and lets nothing outlive a forgetting:
+ * what the GDPR requires stays kept under both, and what it only lets be kept does not.
  */
 export interface Declaration {
+  readonly laws: Laws;
   readonly records: { readonly exempt: boolean; readonly retention: "6y" | "30d" };
   readonly contact: { readonly retention: "1y" | "30d" };
   // How long the app keeps a person nobody names, `null` for ever.
@@ -27,7 +33,14 @@ export interface Declaration {
   readonly follows: "erasure-exemption" | null;
 }
 
+export const GDPR_ALONE = ["gdpr"] as const;
+export const BOTH = ["gdpr", "keeps-nothing"] as const;
+export type Laws = typeof GDPR_ALONE | typeof BOTH;
+
+const LAWS = { gdpr, "keeps-nothing": keepsNothing };
+
 export const FIRST: Declaration = {
+  laws: GDPR_ALONE,
   records: { exempt: true, retention: "6y" },
   contact: { retention: "1y" },
   idle: null,
@@ -129,7 +142,7 @@ const appending = (event: string, fields: readonly string[]) => ({
  * `stepped` the one each step of the process was.
  */
 export const registryOf = (
-  { records, contact, address, follows }: Declaration,
+  { laws, records, contact, address, follows }: Declaration,
   heard: (state: unknown) => void,
   stepped: (state: unknown) => void,
 ): Registry => {
@@ -148,31 +161,33 @@ export const registryOf = (
           .optional()
           .personal({ category: category as never });
   return stamped({
-    personalData: {
-      laws: ["gdpr"],
-      automatedDecisions: {},
-      categories: {
-        invoices: {
-          basis: "legal-obligation",
-          retention: "6y",
-          holds: ["government-ids", ADDRESS],
-          ...said,
+    personalData: under(
+      {
+        automatedDecisions: {},
+        categories: {
+          invoices: {
+            basis: "legal-obligation",
+            retention: "6y",
+            holds: ["government-ids", ADDRESS],
+            ...said,
+          },
+          contracts: { basis: "legal-obligation", retention: "6y", holds: [ADDRESS], ...said },
+          records: {
+            basis: records.exempt ? "public-task" : "contract",
+            retention: records.retention,
+            holds: [ADDRESS],
+            ...said,
+          },
+          contact: {
+            basis: "consent",
+            retention: contact.retention,
+            holds: [ADDRESS],
+            ...said,
+          },
         },
-        contracts: { basis: "legal-obligation", retention: "6y", holds: [ADDRESS], ...said },
-        records: {
-          basis: records.exempt ? "public-task" : "contract",
-          retention: records.retention,
-          holds: [ADDRESS],
-          ...said,
-        },
-        contact: {
-          basis: "consent",
-          retention: contact.retention,
-          holds: [ADDRESS],
-          ...said,
-        },
-      },
-    },
+      } as unknown as PersonalDataModule,
+      laws.map((name) => LAWS[name]),
+    ),
     aggregates: {
       customer: {
         stateFingerprint: `address in ${address}`,

@@ -2,7 +2,7 @@ import { appendFileSync } from "node:fs";
 import fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
 import { silentLogger } from "../../../contracts/logger.ts";
-import { type Category, type Declaration, FIRST } from "./registry.ts";
+import { BOTH, type Category, type Declaration, FIRST, GDPR_ALONE } from "./registry.ts";
 import { type Outcome, runSequence } from "./sequence.ts";
 import type { Defect, Person, Step } from "./state.ts";
 import { ADAPTERS, type AdapterName, createWorld } from "./world.ts";
@@ -62,6 +62,7 @@ const CHANGE = fc.oneof(
   },
   { weight: 1, arbitrary: fc.record({ idle: fc.constantFrom("3y", null) }) },
   { weight: 1, arbitrary: fc.record({ follows: fc.constantFrom("erasure-exemption", null) }) },
+  { weight: 2, arbitrary: fc.record({ laws: fc.constantFrom(GDPR_ALONE, BOTH) }) },
 );
 
 const STEP: fc.Arbitrary<Step> = fc.oneof(
@@ -365,6 +366,38 @@ const PINNED: readonly Pinned[] = [
       wait(31),
       { do: "accept" },
       wait(31),
+    ],
+  },
+  {
+    name: "destroys nothing a law the app comes under does not let it keep until that is accepted",
+    steps: [by("file"), forget(), deploy({ laws: BOTH }), forget(), { do: "accept" }, by("file")],
+  },
+  {
+    name: "keeps under both laws what one of them requires, whatever the other lets",
+    steps: [by("invoice"), deploy({ laws: BOTH }), { do: "accept" }, forget(), wait(400)],
+  },
+  {
+    name: "keeps again, with nothing to accept, what the law the app is no longer under ended",
+    steps: [
+      by("file"),
+      deploy({ laws: BOTH }),
+      { do: "accept" },
+      deploy({ laws: GDPR_ALONE }),
+      forget(),
+      by("file"),
+    ],
+  },
+  {
+    name: "ends again in a copy from before a law was accepted what that law ended",
+    adapters: ["sqlite"],
+    steps: [
+      by("file"),
+      forget(),
+      { do: "backUp" },
+      deploy({ laws: BOTH }),
+      { do: "accept" },
+      { do: "restore" },
+      by("file"),
     ],
   },
   {
