@@ -161,34 +161,48 @@ const movedTo = (
   return { address, since, before: [...(known?.before ?? []), ...(place ? [place] : [])] };
 };
 
-// Each category the address may be in, with the one it counts as there for what was accepted of it.
-type Held = ReadonlyMap<Category, Category>;
+// Each category the address may be in, with where it has to be taken first, and the one it counts as
+// there for what was accepted of it.
+type Held = ReadonlyMap<Category, { readonly there: Category; readonly as: Category }>;
 
-// The same once the code marked the address in another place and nothing was moved yet.
-const movedOn = (held: Held, address: readonly Category[]): Held =>
+const heldIn = (address: readonly Category[], into = address): Held =>
   new Map(
-    [...held].map(([name, as]) => {
-      if (address.includes(name)) return [name, name];
-      return [name, address.includes(as) ? as : (address.at(-1) as Category)];
-    }),
+    address.map((name) => [
+      name,
+      { there: name, as: into.includes(name) ? name : (into.at(-1) as Category) },
+    ]),
   );
 
-const heldIn = (address: readonly Category[]): Held => new Map(address.map((name) => [name, name]));
+const everyPlace = (accepted: Accepted | null): readonly Place[] =>
+  [...(accepted?.before ?? []), placeIn(accepted)].filter((place) => place !== null);
 
-// Where the address is in a database that may be a copy: in those it left, as none of the moves the
-// ledger has since went through it.
+// Where the moves since took an address that was in `from`, but for those that waited.
+const takenBy = (places: readonly Place[], since: number, from: Category): Category =>
+  places
+    .filter((place) => place.since > since)
+    .reduce(
+      (category, { address }) =>
+        address.includes(category) ? category : (address.at(-1) as Category),
+      from,
+    );
+
+// Where the address is in a database that may be a copy: in those it left, each with where the
+// database it was taken from had brought it since.
 const heldBy = (accepted: Accepted | null, ledger: Accepted | null): Held => {
-  const places = [...(ledger?.before ?? []), placeIn(ledger)].filter((place) => place !== null);
+  const places = everyPlace(ledger);
   const from = placeIn(accepted) ?? places[0];
   if (from === undefined) return new Map();
-  return places
-    .filter(({ since }) => since > from.since)
-    .reduce((held, { address }) => movedOn(held, address), heldIn(from.address));
+  return new Map(
+    from.address.map((name) => {
+      const there = takenBy(places, from.since, name);
+      return [name, { there, as: there }];
+    }),
+  );
 };
 
 // What a start accepts by itself: what keeps as much or more, and what no data is held of. A move
 // is judged by everywhere the address may be, in `held`, and by where the deploy it replaces, which
-// did none of its work, had it marked, in `over`.
+// did none of its work, had it marked, in `over`. What a copy holds is judged where it was brought.
 const settle = (
   draft: Draft,
   held = heldBy(draft.db.accepted, draft.ledgerAccepted),
@@ -204,7 +218,9 @@ const settle = (
   // What the address may have in each, and what it may have on its way there, accepted or waiting.
   const marked = over ?? (placeIn(behind) ?? placeIn(db.accepted))?.address.at(-1);
   const bound = new Set(
-    [...held].flatMap(([name, as]) => (sealed(name) ? [as, ...(marked === own ? [own] : [])] : [])),
+    [...held].flatMap(([name, { as }]) =>
+      sealed(name) ? [as, ...(marked === own ? [own] : [])] : [],
+    ),
   );
   const holds = (name: Category): boolean => sealed(name) || bound.has(name);
   const rules = Object.fromEntries(
@@ -218,10 +234,12 @@ const settle = (
     own === null
       ? (behind?.address ?? null)
       : [
-          ...[...held].flatMap(([name, as]) =>
-            name !== own && sealed(name) && asks(name) && asks(as) ? [name] : [],
-          ),
-          own,
+          ...new Set([
+            ...[...held].flatMap(([name, { there, as }]) =>
+              there !== own && sealed(name) && asks(there) && asks(as) ? [there] : [],
+            ),
+            own,
+          ]),
         ];
   // A move the ledger says waited and that has nothing to wait for in the copy was accepted by
   // nobody.
@@ -588,6 +606,35 @@ const rebuildHistories = (draft: Draft): void => {
   );
 };
 
+// Takes the addresses where a move that waits had them, from where they were at `since`.
+const bring = (draft: Draft, values: readonly Value[], since: number): void => {
+  const { accepted } = draft.db;
+  const waiting = accepted?.address?.slice(0, -1) ?? [];
+  for (const value of values) {
+    if (value.field !== "address" || value.redacted) continue;
+    const from = keyOf(draft, value.under);
+    if (from === undefined) continue;
+    const there = takenBy(accepted?.before ?? [], since, from.category);
+    if (there === from.category || !waiting.includes(there)) continue;
+    value.under =
+      from.keptBy === null ? given(draft, value.person, there).id : keptAs(draft, from, there).id;
+  }
+};
+
+// Applies a forgetting of the ledger again to the person's addresses where they were when it was
+// asked for, each going on from there.
+const forgetAgain = (draft: Draft, asked: Forget & { readonly at: number }, named = true): void => {
+  const { person, at } = asked;
+  const placed = place(draft, person, at);
+  forget(draft, named ? { ...asked, named: [...(asked.named ?? []), ...placed] } : asked);
+  const { values } = draft.db;
+  bring(
+    draft,
+    values.filter((value) => value.person === person && value.at <= at),
+    at,
+  );
+};
+
 const reconcile = (draft: Draft): void => {
   const { db, ledger } = draft;
   const expired = new Set<Person>();
@@ -602,20 +649,17 @@ const reconcile = (draft: Draft): void => {
               value.at <= at && coversKey(draft, asked, { ...from, category: into }),
           );
           if (covers(draft, asked).length > 0 || reached) {
-            const placed = place(draft, person, at);
-            forget(draft, { ...asked, named: [...keys, ...placed] });
+            forgetAgain(draft, asked);
           }
         } else if (only === null) {
           if (idle(draft, person, at)) {
-            const placed = place(draft, person, at);
-            forget(draft, { ...asked, named: [...keys, ...placed] });
+            forgetAgain(draft, asked);
             expired.add(person);
           }
         } else {
           const due = db.keys.filter((key) => keys.includes(key.id) && ended(draft, key, at));
           if (due.length > 0) {
-            place(draft, person, at);
-            forget(draft, { ...asked, keys: due.map(({ id }) => id) });
+            forgetAgain(draft, { ...asked, keys: due.map(({ id }) => id) }, false);
             expired.add(person);
           }
         }
@@ -652,11 +696,13 @@ const replaced = (draft: Draft, address: Category): Held => {
   draft.db.accepted = { ...was, rules, ruled };
   draft.ledgerAccepted = draft.db.accepted;
   const places = next ?? [];
-  return new Map([...movedOn(heldIn(was.address ?? []), places), ...heldIn(places)]);
+  return new Map([...heldIn(was.address ?? [], places), ...heldIn(places)]);
 };
 
 const start = (draft: Draft, held?: Held, over?: Category): void => {
+  const since = draft.db.accepted?.since;
   settle(draft, held, over);
+  if (since !== undefined) bring(draft, draft.db.values, since);
   reconcile(draft);
   converge(draft);
 };

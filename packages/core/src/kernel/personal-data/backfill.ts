@@ -7,6 +7,7 @@ import type {
 } from "../../adapter/storage/event-store.ts";
 import type { Hold } from "../../adapter/storage/hold.ts";
 import { isReleasedBy } from "../../adapter/storage/hold.ts";
+import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { ErrorText } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { SchemaAheadError } from "../../contracts/errors.ts";
@@ -19,14 +20,15 @@ import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { createLease, LEASE_MS, type Lease } from "../shared/lease.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
-import { walkedFields } from "./accepted-declaration.ts";
+import { acceptedFieldOf, walkedFields } from "./accepted-declaration.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { latestOf } from "./declaration-ledger.ts";
-import { eventOwner } from "./field-categories.ts";
+import { COMMAND_FIELDS, eventOwner } from "./field-categories.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { addHeld, type HeldMoves } from "./held-moves.ts";
 import { createPause, holdAfter } from "./hold.ts";
+import type { ValuePlacing } from "./placing.ts";
 import { heldBackPositions } from "./redaction-waits.ts";
 import {
   addSealed,
@@ -185,6 +187,7 @@ export interface CreatePersonalDataBackfillArgs {
   // the clear are rebuilt for: this instance's reads of them wait for it at once.
   readonly sealedForGood?: () => void;
   readonly categories?: PersonalCategories;
+  readonly placing?: Pick<ValuePlacing, "bring"> | undefined;
 }
 
 export interface CreatePersonalDataBackfillFunction {
@@ -250,6 +253,25 @@ export const walkedThrough: WalkedThroughFunction = (checkpoints, marks) => {
   if (walkedSince(marks, at(rows.started), listed)) return 0;
   const left = [at(rows.rewrite), at(rows.waiting)].filter((position) => position > 0);
   return Math.min(at(rows.position), ...left.map((position) => position - 1));
+};
+
+export interface WalkedStoresFunction {
+  (
+    checkpoints: readonly { readonly subscriber: string; readonly position: number }[],
+    marks: string,
+  ): boolean;
+}
+
+// Whether the stores of commands and dead letters are as `marks` say, as `walkedThrough` tells it
+// of the events.
+export const walkedStores: WalkedStoresFunction = (checkpoints, marks) => {
+  const listed = backfillRowsOf(checkpoints);
+  const rows = rowsOf(marks);
+  const at = (row: string): number =>
+    listed.find(({ subscriber }) => subscriber === row)?.position ?? 0;
+  return (
+    at(rows.stores) > 0 && at(rows.waiting) === 0 && !walkedSince(marks, at(rows.started), listed)
+  );
 };
 
 export interface WalkBegunFunction {
@@ -389,6 +411,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   settle,
   sealedForGood,
   categories,
+  placing,
 }) => {
   const { checkpointStore } = storage;
   const rows = rowsOf(marks);
@@ -711,9 +734,11 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
 
   // Once the database accepted anything since it left values where they were, the walk goes back
   // to the first and goes through the stores again: an operator may have accepted their move.
-  const comeBack = async (reached: number): Promise<number | "moved"> => {
+  const comeBack = async (
+    reached: number,
+    declaration: AcceptedDeclaration | null,
+  ): Promise<number | "moved"> => {
     const waiting = await checkpointStore.get(rows.waiting);
-    const declaration = await storage.acceptedDeclaration.get();
     if (waiting === 0 || !(await acceptedSince(storage, declaration))) return reached;
     const back = Math.min(reached, waiting - 1);
     if (!(await checkpointStore.compareAndSet(rows.position, reached, back))) return "moved";
@@ -735,6 +760,13 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     );
   };
 
+  // Whether the database, restored, holds values of such fields yet to be taken where the one it
+  // was taken from had brought them.
+  const bringing = (declaration: AcceptedDeclaration | null, ids = ""): boolean =>
+    [...(categories?.fields.keys() ?? [])].some(
+      (id) => id.startsWith(ids) && acceptedFieldOf(declaration, id)?.brought !== undefined,
+    );
+
   // Resolves to how many events it walked past, `moved` when another instance moved the position
   // first. An event left in an older shape, since `rewrite` is off, a waiting redaction holds it
   // back or its upcasts throw on it, is noted to walk again from, and sealed as stored. An event
@@ -745,11 +777,19 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     rewrite: boolean,
     heldBack: ReadonlySet<number>,
     fresh: AggregatesRuntime,
+    bring: boolean,
   ): Promise<number | "moved"> => {
-    const { events, unreadable } = await storage.eventStore.readReadable({
-      afterPosition: position,
-      limit: batchSize,
-    });
+    const read = () =>
+      storage.eventStore.readReadable({ afterPosition: position, limit: batchSize });
+    let { events, unreadable } = await read();
+    const end = events.at(-1)?.position;
+    if (end !== undefined && bring) {
+      await placing?.bring(new Set(events.flatMap(({ person }) => person ?? [])), {
+        after: position,
+        through: end,
+      });
+      ({ events, unreadable } = await read());
+    }
     const last = events.at(-1)?.position;
     walkedHere = position;
     if (last === undefined) {
@@ -839,14 +879,26 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     started: number,
     others: boolean,
     fresh: AggregatesRuntime,
+    bring: boolean,
   ): Promise<number | null> => {
+    const brought = async <Row extends Pick<ScheduledCommand, "persons">>(
+      list: () => Promise<readonly Row[]>,
+    ): Promise<readonly Row[]> => {
+      const listed = await list();
+      if (!bring || listed.length === 0) return listed;
+      const persons = listed.flatMap(({ persons: named = [] }) =>
+        named.map(({ person }) => person),
+      );
+      await placing?.bring(new Set(persons), null);
+      return list();
+    };
     const commands = await sealPages(
-      (page) => storage.scheduler.list(page),
+      (page) => brought(() => storage.scheduler.list(page)),
       (entries) => reseal.commands(entries, !others),
     );
     if (commands === null) return null;
     const letters = await sealPages(
-      (page) => storage.deadLetterStore.list(page),
+      (page) => brought(() => storage.deadLetterStore.list(page)),
       (page) => reseal.letters(page, started, fresh.storedMarks, !others),
     );
     if (letters === null) return null;
@@ -979,17 +1031,24 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     }
     const walkedThrough = await checkpointStore.get(rows.position);
     if (walkBack !== null && walkBack.through !== walkedThrough) await abandon();
-    const reached = await comeBack(walkedThrough);
+    const declaration = await storage.acceptedDeclaration.get();
+    const reached = await comeBack(walkedThrough, declaration);
     if (reached === "moved") return 0;
     const position = others ? reached : await rewind(reached, heldBack);
     if (position === "moved") return 0;
-    const walked = await walk(position, !others, heldBack, fresh);
+    const walked = await walk(position, !others, heldBack, fresh, bringing(declaration));
     if (walked === "moved") return 0;
     if (walked >= batchSize) return walked;
     await walkedBack();
     let stored = 0;
     if ((await checkpointStore.get(rows.stores)) === 0) {
-      const sealed = await sealStores(at, started, others, fresh);
+      const sealed = await sealStores(
+        at,
+        started,
+        others,
+        fresh,
+        bringing(declaration, COMMAND_FIELDS),
+      );
       if (sealed === null) return walked;
       stored = sealed;
       if (!others) report();

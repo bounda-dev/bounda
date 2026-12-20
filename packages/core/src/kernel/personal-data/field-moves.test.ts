@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AcceptedField } from "../../adapter/storage/accepted-declaration-store.ts";
-import { renamedThrough } from "./field-moves.ts";
+import { broughtIn, inPlace, movedTo, renamedThrough } from "./field-moves.ts";
 
 const day = (at: number): string => new Date(Date.UTC(2026, 2, 1 + at)).toISOString();
 
@@ -57,6 +57,38 @@ describe("where a value stored under another name was", () => {
     ).toEqual(["contact@0", "offers@1", "books@3"]);
   });
 
+  it("was walked as far as either name tells, as a copy from before that walk knows less of one", () => {
+    const walkedIn = (former: number, latter: number): number | undefined => {
+      const name = field(["contact", 0], ["archive", 1]);
+      const taken = field(["contact", 0], ["archive", 1], ["invoices", 2, "renamed"]);
+      const [first, second] = taken.before as readonly AcceptedField[];
+      const through = renamedThrough(
+        [
+          { ...name, walked: former },
+          {
+            ...taken,
+            before: [first as AcceptedField, { ...(second as AcceptedField), walked: latter }],
+          },
+        ],
+        day(0),
+      );
+      return through?.before?.[1]?.walked;
+    };
+    expect(walkedIn(0, 4)).toBe(4);
+    expect(walkedIn(4, 2)).toBe(4);
+  });
+
+  it("keeps when the code first marked a name another tells the walk of further", () => {
+    const taking = field(["news", 0], ["receipts", 1, "renamed"]);
+    const [news, receipts] = [...(taking.before ?? []), field(["receipts", 1, "renamed"])];
+    const later = field(["invoices", 2, "renamed"]);
+    const through = renamedThrough(
+      [taking, { ...later, before: [news, { ...receipts, walked: 3 }] as AcceptedField[] }],
+      day(0),
+    );
+    expect(through?.before?.[1]).toMatchObject({ walked: 3, renamed: day(1) });
+  });
+
   it("is told by nothing for a name nothing is known of, nor one the code marked all along", () => {
     const taken = field(["contact", 0], ["invoices", 2, "renamed"]);
     expect(placesOf([field(["contact", 0]), undefined, taken])).toBe(null);
@@ -76,5 +108,96 @@ describe("where a value stored under another name was", () => {
     const taken = field(["news", 0], ["contact", 1, "renamed"]);
     expect(placesOf([back, taken], day(2))).toEqual(["news@0", "contact@1"]);
     expect(placesOf([back, taken], day(3))).toBe(null);
+  });
+});
+
+describe("where the database a copy was taken from had brought what the copy holds", () => {
+  const inCopy: AcceptedField = { categories: ["contact"], acceptedAt: day(0), walked: 4 };
+  const ledger = (...places: readonly Partial<AcceptedField>[]): AcceptedField => {
+    const all = places.map((place, at) => ({ categories: [], acceptedAt: day(at), ...place }));
+    const last = all.at(-1) as AcceptedField;
+    return { ...last, before: all.slice(0, -1) };
+  };
+  // The copy holds the events up to the position 5.
+  const brought = (...places: readonly Partial<AcceptedField>[]) =>
+    Object.fromEntries(broughtIn(inCopy, ledger(inCopy, ...places), 5));
+
+  it("is where each move a walk began for took it, and no further", () => {
+    expect(
+      brought({ categories: ["invoices"], walked: 9 }, { categories: ["books"], walked: 5 }),
+    ).toEqual({ contact: [{ there: "books", as: "books" }] });
+    expect(brought({ categories: ["invoices"], walked: 9 }, { categories: ["books"] })).toEqual({
+      contact: [{ there: "invoices", as: "books" }],
+    });
+    expect(brought({ categories: ["invoices"], walked: 0 })).toEqual({
+      contact: [{ there: "contact", as: "invoices" }],
+    });
+  });
+
+  it("is where it was while it waits, and where a move left unanswered found it", () => {
+    expect(brought({ categories: ["contact", "offers"], walked: 9 })).toEqual({
+      contact: [{ there: "contact", as: "contact" }],
+    });
+    expect(brought({ categories: ["offers"], walked: 9, unanswered: true })).toEqual({
+      contact: [{ there: "contact", as: "contact" }],
+    });
+  });
+
+  it("is where it was as well where a walk left some events of the copy behind", () => {
+    const books = { there: "books", as: "books" };
+    expect(brought({ categories: ["invoices"], walked: 4 })).toEqual({
+      contact: [
+        { there: "contact", as: "invoices" },
+        { there: "invoices", as: "invoices" },
+      ],
+    });
+    expect(
+      brought({ categories: ["invoices"], walked: 4 }, { categories: ["books"], walked: 9 }),
+    ).toEqual({ contact: [books] });
+    const skipped = { first: 2, last: 2, version: 1 };
+    expect(brought({ categories: ["books"], walked: 9, skipped })).toEqual({
+      contact: [{ there: "contact", as: "books" }, books],
+    });
+  });
+
+  it("is where it was in a copy that holds no event, until a walk went there", () => {
+    const of = (walked: number) =>
+      broughtIn(inCopy, ledger({ ...inCopy, walked: 0 }, { categories: ["books"], walked }), 0);
+    expect(of(0).get("contact")).toEqual([{ there: "contact", as: "books" }]);
+    expect(of(1).get("contact")).toEqual([{ there: "books", as: "books" }]);
+  });
+
+  it("goes by where the walk the copy was taken in left each value, as it may have gone on", () => {
+    const between: AcceptedField = {
+      categories: ["invoices"],
+      acceptedAt: day(1),
+      walked: 2,
+      behind: { contact: "invoices" },
+    };
+    const { behind: __, ...place } = between;
+    expect(
+      Object.fromEntries(
+        broughtIn(
+          between,
+          ledger(
+            inCopy,
+            { ...place, walked: 6 },
+            { categories: ["invoices", "offers"], walked: 9 },
+          ),
+          5,
+        ),
+      ),
+    ).toEqual({
+      contact: [{ there: "invoices", as: "invoices" }],
+      invoices: [{ there: "invoices", as: "invoices" }],
+    });
+  });
+
+  it("is told of where the field is alone, not of where it moves on to, nor of where it was", () => {
+    const place: AcceptedField = { categories: ["invoices", "offers"], acceptedAt: day(2) };
+    const told: AcceptedField = { ...place, brought: { contact: ["invoices"] } };
+    expect(movedTo(told, ["books"], day(3))).toEqual(movedTo(place, ["books"], day(3)));
+    const held = new Map([["contact", "invoices"]]);
+    expect(inPlace(told, held)).toEqual(inPlace(place, held));
   });
 });

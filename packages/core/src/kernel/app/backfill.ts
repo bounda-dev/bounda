@@ -76,6 +76,7 @@ export interface CreateBackfillArgs {
   readonly written: GuardedStorage;
   readonly wrapping: PersonalKeyWrapping;
   readonly recordsActivity: boolean;
+  readonly placing: CreatePersonalDataBackfillArgs["placing"];
   readonly config: ResolvedConfig;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -100,6 +101,7 @@ export const createBackfill: CreateBackfillFunction = ({
   written,
   wrapping,
   recordsActivity,
+  placing,
   config,
   clock,
   logger,
@@ -126,6 +128,7 @@ export const createBackfill: CreateBackfillFunction = ({
         errorText,
         sealedForGood: () => settledScrubs.sealed(),
         categories,
+        placing,
         ...(reconciliation === undefined
           ? {}
           : {

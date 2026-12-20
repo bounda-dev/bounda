@@ -4,7 +4,7 @@ import type {
   AcceptedCategory,
   AcceptedField,
 } from "../../adapter/storage/accepted-declaration-store.ts";
-import { pendingEvent, testMetadata } from "../../adapter/testing/fixtures.ts";
+import { pendingEvent, testDeadLetter, testMetadata } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
@@ -28,6 +28,7 @@ const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: 
 const EVENT = "event:customer.Ordered:address";
 const STATE = "process:shipping:address";
 const WARRANTY = "event:customer.Ordered:site";
+const REMIND = "command:customer.Remind:address";
 
 const categories = buildPersonalCategories({
   module: {
@@ -44,10 +45,16 @@ const categories = buildPersonalCategories({
     [EVENT, { name: "customer.Ordered.address", category: "audits" }],
     [STATE, { name: "shipping.address", category: "audits" }],
     [WARRANTY, { name: "customer.Ordered.site", category: "warranties" }],
+    [REMIND, { name: "customer.Remind.address", category: "audits" }],
   ]),
 });
 
 const personal = { person: null, fields: ["address"], categories: { address: "audits" } };
+
+const commandOf = (type: string, marks: typeof personal | null) => ({
+  aggregate: { name: "customer", identity: "customer" },
+  command: { type, identity: type, personal: marks, schemaVersion: 2 },
+});
 
 const aggregatesOf = (ordered: object): AggregatesRuntime =>
   ({
@@ -62,6 +69,10 @@ const aggregatesOf = (ordered: object): AggregatesRuntime =>
         eventsByType: { Ordered: ordered },
       },
     },
+    commandLineage: new Map([
+      ["Remind", commandOf("Remind", personal)],
+      ["Ping", commandOf("Ping", null)],
+    ]),
     storedMarks: NO_STORED_MARKS,
     retiredAggregates: [],
   }) as unknown as AggregatesRuntime;
@@ -587,6 +598,65 @@ describe("a forgetting applied again", () => {
     expect(await placed()).toEqual(["audits"]);
   });
 
+  it.each([
+    [undefined, ["audits"]],
+    [{ orders: ["orders"] }, ["orders", "audits"]],
+  ])(
+    "tells where the walk of a move since took what it puts back, beside what is told: %j",
+    async (brought, told) => {
+      const { placing, sealedIn, write, placed, storage } = await opened({
+        categories: ["audits", "orders"],
+        acceptedAt: day(12),
+        before: [
+          { categories: ["orders"], acceptedAt: day(0) },
+          { categories: ["audits"], acceptedAt: day(10), walked: 9 },
+        ],
+        ...(brought === undefined ? {} : { brought }),
+      });
+      const audits = await newStoredKey();
+      await storage.personalKeys.add("c-1", "audits", audits);
+      await write(day(1), await sealedIn("audits", audits));
+      await storage.transact((transaction) => placing.asOf(transaction, again(5)));
+      expect(await placed()).toEqual(["orders"]);
+      const declaration = await storage.acceptedDeclaration.get();
+      expect(declaration?.fields?.[EVENT]?.brought).toEqual({ orders: told });
+    },
+  );
+
+  it("takes what was written since where the walk of a move had brought it, though its field is asked back", async () => {
+    const { placing, sealedIn, write, placed, storage } = await opened({
+      categories: ["audits", "orders"],
+      acceptedAt: day(12),
+      before: [
+        { categories: ["orders"], acceptedAt: day(0) },
+        { categories: ["audits"], acceptedAt: day(10), walked: 9 },
+      ],
+      brought: { orders: ["audits"] },
+    });
+    await write(day(6), await sealedIn("orders"));
+    await storage.transact((transaction) => placing.asOf(transaction, again(5)));
+    expect(await placed()).toEqual(["audits"]);
+  });
+
+  it("tells nothing brought of what no walk took on since, its field back where it was then", async () => {
+    const { placing, sealedIn, write, placed, storage } = await opened({
+      categories: ["orders", "warranties", "audits"],
+      acceptedAt: day(12),
+      before: [
+        { categories: ["orders"], acceptedAt: day(0) },
+        { categories: ["warranties"], acceptedAt: day(2), walked: 9 },
+        { categories: ["orders"], acceptedAt: day(4) },
+      ],
+    });
+    const warranties = await newStoredKey();
+    await storage.personalKeys.add("c-1", "warranties", warranties);
+    await write(day(1), await sealedIn("warranties", warranties));
+    await storage.transact((transaction) => placing.asOf(transaction, again(5)));
+    expect(await placed()).toEqual(["orders"]);
+    const declaration = await storage.acceptedDeclaration.get();
+    expect(declaration?.fields?.[EVENT]?.brought).toBeUndefined();
+  });
+
   it("reached what was written by then in a category it covers, under a key still held", async () => {
     const { placing, sealedIn, write, storage } = await opened();
     const reaches = (asked: string, category: string): Promise<boolean> =>
@@ -601,6 +671,111 @@ describe("a forgetting applied again", () => {
     expect(await reaches(day(3), "orders")).toBe(false);
     await write(day(13), await sealedIn("orders"));
     expect(await reaches(day(3), "orders")).toBe(false);
+  });
+
+  describe("to what waits in the stores of commands", () => {
+    const stores = async () => {
+      const { storage, placing, sealedIn } = await opened();
+      const reaches = (asked: string): Promise<boolean> =>
+        placing.reaches(storage, "c-1", asked, ({ category }) => category === "orders");
+      const declare = (field: AcceptedField): Promise<void> =>
+        storage.transact((transaction) =>
+          transaction.acceptedDeclaration.put({
+            categories: {},
+            fields: { [EVENT]: MOVED, [REMIND]: field },
+          }),
+        );
+      await declare(MOVED);
+      const persons = async (payload: unknown) => {
+        const { $personal } = (payload as { readonly address: Enveloped }).address;
+        return [{ person: "c-1", fingerprint: $personal.key }];
+      };
+      const schedule = async (type: string, payload: object, schemaVersion = 2): Promise<void> => {
+        await storage.scheduler.schedule({
+          dedupeKey: `${type}:${schemaVersion}`,
+          command: { type, aggregateId: "c-1", payload },
+          executeAt: new Date(day(90)),
+          scheduledAt: new Date(day(1)),
+          schemaVersion,
+          persons: await persons(payload),
+          context: { correlationId: "c", causationId: "c", depth: 0 },
+        });
+      };
+      const file = async (kind: "policy" | "scheduled", payload: object): Promise<void> => {
+        await storage.deadLetterStore.add({
+          ...testDeadLetter(kind),
+          kind,
+          eventType: "Remind",
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          person: "c-1",
+          schemaVersion: 2,
+          firstFailedAt: day(1),
+          payload,
+          persons: await persons(payload),
+        });
+      };
+      const categoryOf = (payload: unknown): string =>
+        (payload as { readonly address: Enveloped }).address.$personal.category;
+      const placed = async () => ({
+        scheduled: Object.fromEntries(
+          (await storage.scheduler.list()).map(({ dedupeKey, command }) => [
+            dedupeKey,
+            categoryOf(command.payload),
+          ]),
+        ),
+        letters: Object.fromEntries(
+          (await storage.deadLetterStore.list()).map(({ id, payload }) => [
+            id,
+            categoryOf(payload),
+          ]),
+        ),
+      });
+      return { placing, sealedIn, reaches, declare, schedule, file, placed };
+    };
+
+    it("reached a command scheduled by then, and the dead letter of one", async () => {
+      const scheduled = await stores();
+      expect(await scheduled.reaches(day(5))).toBe(false);
+      await scheduled.schedule("Remind", await scheduled.sealedIn("orders"));
+      expect(await scheduled.reaches(day(5))).toBe(true);
+      expect(await scheduled.reaches(day(0))).toBe(false);
+
+      const filed = await stores();
+      await filed.file("scheduled", await filed.sealedIn("orders"));
+      expect(await filed.reaches(day(5))).toBe(true);
+      const { before: _, ...still } = MOVED;
+      await filed.declare(still);
+      expect(await filed.reaches(day(5))).toBe(false);
+    });
+
+    it("takes no account of one that marks nothing, that the code removed or that newer code stored, nor of a policy's letter", async () => {
+      const { placing, sealedIn, reaches, schedule, file, placed } = await stores();
+      await schedule("Ping", await sealedIn("orders"));
+      await schedule("Removed", await sealedIn("orders"));
+      await schedule("Remind", await sealedIn("orders"), 3);
+      await file("policy", await sealedIn("orders"));
+      expect(await reaches(day(5))).toBe(false);
+      await schedule("Remind", await sealedIn("orders"));
+      await file("scheduled", await sealedIn("orders"));
+      await placing.now("c-1", () => true);
+      expect(await placed()).toEqual({
+        scheduled: {
+          "Ping:2": "orders",
+          "Removed:2": "orders",
+          "Remind:3": "orders",
+          "Remind:2": "audits",
+        },
+        letters: { policy: "orders", scheduled: "audits" },
+      });
+    });
+  });
+
+  it("reached nothing of a person who holds no key", async () => {
+    const { placing, sealedIn, write, storage, orders } = await opened();
+    await write(day(1), await sealedIn("orders"));
+    await storage.personalKeys.remove("c-1", orders.fingerprint);
+    expect(await placing.reaches(storage, "c-1", day(12), () => true)).toBe(false);
   });
 
   it("reached nothing of a field that never moved", async () => {

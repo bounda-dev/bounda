@@ -6,6 +6,7 @@ import type {
   AcceptedField,
   AcceptedFieldPlace,
 } from "../../adapter/storage/accepted-declaration-store.ts";
+import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import { fenceError, isFenceError } from "../../adapter/storage/tenant-fence.ts";
 import type { Clock } from "../../contracts/clock.ts";
@@ -16,6 +17,7 @@ import type { Logger } from "../../contracts/logger.ts";
 import type { PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
 import type { ErasureExemption } from "../../modules/personal-data.ts";
 import {
+  checkRecordedCategories,
   formatRetention,
   objectable,
   type PersonalCategories,
@@ -27,7 +29,10 @@ import {
   type ReadDeclarationLedgerArgs,
   readDeclarationLedger,
 } from "./declaration-ledger.ts";
+import { COMMAND_FIELDS, STORED_AT } from "./field-categories.ts";
 import {
+  type Brought,
+  broughtIn,
   inPlace,
   markedIn,
   movedOn,
@@ -174,7 +179,6 @@ export const categoryAt: CategoryAtFunction = ({
   reached = anywhere,
 }) => {
   const place = fieldPlace(field, asked);
-  if (place.categories.slice(0, -1).includes(from)) return from;
   const places = [...(field.before ?? []), field];
   const known = places.slice(0, places.indexOf(place) + 1);
   const first = Math.max(
@@ -198,6 +202,9 @@ export const categoryAt: CategoryAtFunction = ({
       : origin.categories[0];
   // Found where one of those moves went, it got there, as by a forgetting of its person.
   const told = from !== start && !taken;
+  // One that was never anywhere else by then was there, but where a walk since took it on: a copy
+  // from before it holds it there yet.
+  if (from !== start && place.categories.slice(0, -1).includes(from)) return from;
   return known.slice(first + 1).reduce((category, next) => {
     if (category === undefined || next.categories.includes(category)) return category;
     const into = markedIn(next);
@@ -206,6 +213,33 @@ export const categoryAt: CategoryAtFunction = ({
     return put || there || walkedPast(next, position, schemaVersion) ? into : category;
   }, start);
 };
+
+export interface CategorySinceArgs
+  extends Pick<CategoryAtArgs, "field" | "from" | "position" | "schemaVersion"> {
+  readonly asked: string;
+}
+
+export interface CategorySinceFunction {
+  (args: CategorySinceArgs): string;
+}
+
+// Where the walks since `asked` took a value of the field that was in `from` then.
+export const categorySince: CategorySinceFunction = ({
+  field,
+  from,
+  position,
+  schemaVersion,
+  asked,
+}) =>
+  placesOf(field)
+    .filter(({ acceptedAt }) => acceptedAt > asked)
+    .reduce(
+      (category, next) =>
+        !next.categories.includes(category) && walkedPast(next, position, schemaVersion)
+          ? (markedIn(next) ?? category)
+          : category,
+      from,
+    );
 
 export interface LeftWaitingArgs {
   readonly declaration: AcceptedDeclaration;
@@ -611,7 +645,7 @@ export interface WalkedFieldsFunction {
 
 // The declaration once the walk brought the values of the fields that moved as far as `through`,
 // `null` when that changes nothing of it: at the end, none is left where its field was, but for
-// what waits there for some other field's move.
+// what waits there for some other field's move. A command's are brought last, so only the end tells.
 export const walkedFields: WalkedFieldsFunction = ({
   declaration,
   categories,
@@ -625,12 +659,18 @@ export const walkedFields: WalkedFieldsFunction = ({
   const moves = waitingMovesOf(declaration, categories);
   for (const [id, { category }] of categories.fields) {
     const field = acceptedFieldOf(declaration, id);
-    if (field?.behind === undefined || markedIn(field) !== category) continue;
-    const { behind, ahead, skipped, ...place } = field;
+    if (field === undefined || markedIn(field) !== category) continue;
+    if (field.behind === undefined && field.brought === undefined) continue;
+    const { behind = {}, brought, ahead, skipped, ...place } = field;
+    const bringing = ended ? undefined : brought;
     const left = Object.entries(behind).filter(
       ([name]) => !ended || moves.has(JSON.stringify([name, category])),
     );
-    const far = Math.max(field.walked ?? 0, through);
+    const command = id.startsWith(COMMAND_FIELDS);
+    const far = Math.max(
+      field.walked ?? 0,
+      command ? (ended ? Math.max(through, STORED_AT) : 0) : through,
+    );
     const over = skippedBy(
       field,
       { from, through, waiting },
@@ -640,12 +680,13 @@ export const walkedFields: WalkedFieldsFunction = ({
       left.length === Object.keys(behind).length &&
       far === (field.walked ?? 0) &&
       JSON.stringify(over) === JSON.stringify(skipped);
-    if (stands && ahead === undefined) continue;
+    if (stands && ahead === undefined && bringing === brought) continue;
     walked[id] = {
       ...place,
       ...(far === 0 ? {} : { walked: far }),
       ...(over === undefined ? {} : { skipped: over }),
       ...(left.length === 0 ? {} : { behind: Object.fromEntries(left) }),
+      ...(bringing === undefined ? {} : { brought: bringing }),
     };
   }
   return declaration === null || Object.keys(walked).length === 0
@@ -759,6 +800,11 @@ export interface CreateDeclarationAcceptanceArgs extends ReadDeclarationLedgerAr
    * The keys this instance made that no event it stored was sealed under yet.
    */
   readonly newKeys: Pick<NewKeys, "storedIn">;
+  /**
+   * Has the walk go through every value again, as those a copy restored holds are yet to be brought
+   * where the database it was taken from had them.
+   */
+  readonly walkAll: (checkpoints: CheckpointStore) => Promise<void>;
   readonly clock: Pick<Clock, "now">;
   readonly logger: Logger;
 }
@@ -773,6 +819,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
   ledger,
   formers,
   newKeys,
+  walkAll,
   clock,
   logger,
 }) => {
@@ -855,6 +902,9 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       const replaced = await next(transaction, accepted);
       const moved = Object.keys(replaced.fields).length > 0;
       if (Object.keys(replaced.categories).length === 0 && !moved) return;
+      if (Object.values(replaced.fields).some(({ brought }) => brought !== undefined)) {
+        await walkAll(transaction.checkpointStore);
+      }
       await transaction.acceptedDeclaration.put({
         ...accepted,
         categories: { ...accepted.categories, ...replaced.categories },
@@ -929,7 +979,8 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         const holding = await personalKeys.categories();
         // Inactivity past the app's own retention forgets a person as a whole, one who holds no
         // key too, whom any event may name.
-        const anyEvent = (await eventStore.lastPosition()) > 0;
+        const last = await eventStore.lastPosition();
+        const anyEvent = last > 0;
         const sealed = (name: string): boolean =>
           name === DEFAULT_PERSONAL_CATEGORY ? anyEvent : holding.includes(name);
         const placedOf = fields.map(([id, { category: own }]) => {
@@ -948,7 +999,16 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
                 ? new Map()
                 : whereaboutsOf(placed)
               : whereaboutsIn(former, inLedger);
-          return { id, own, inCopy, inLedger, placed, values };
+          const brought: ReadonlyMap<string, readonly Brought[]> =
+            inLedger === undefined
+              ? new Map(
+                  Object.entries(placed?.brought ?? {}).map(([name, theirs]) => [
+                    name,
+                    theirs.map((there) => ({ there, as: there })),
+                  ]),
+                )
+              : broughtIn(former, inLedger, last);
+          return { id, own, inCopy, inLedger, placed, values, brought };
         });
         // A category holds what is on its way there too: what a move that no walk followed yet took,
         // and what waits to go where the code still marks it.
@@ -975,7 +1035,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         // keeps as much, they move with nothing to accept.
         const ruleIn = (name: string): AcceptedCategory | undefined =>
           replaced.get(name) ?? acceptedOf(accepted, name);
-        for (const { id, own, inCopy, inLedger, placed, values } of placedOf) {
+        for (const { id, own, inCopy, inLedger, placed, values, brought } of placedOf) {
           if (placed === undefined) {
             replacedFields.set(id, { categories: [own], acceptedAt });
             continue;
@@ -983,23 +1043,42 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           const category = categories.of(own);
           const asks = (name: string): boolean =>
             category !== undefined && changeOf(category, ruleIn(name)) !== null;
-          // Judged by where they may be, and by what was accepted of them there since.
-          const others = [...values]
-            .filter(([name, as]) => name !== own && sealed(name) && asks(name) && asks(as))
-            .map(([name]) => name);
-          const next = [...others, own];
+          // Judged by where they may be, where the database a copy was taken from had brought them
+          // in one, and by what was accepted of them there since.
+          const asking = [...values].flatMap(([name, counted]) => {
+            const waiting = (brought.get(name) ?? [{ there: name, as: counted }])
+              .filter(
+                ({ there, as }) =>
+                  there !== own && asks(there) && asks(there === name ? counted : as),
+              )
+              .map(({ there }) => there);
+            return sealed(name) && waiting.length > 0 ? [[name, waiting] as const] : [];
+          });
+          const next = [...new Set([...asking.flatMap(([, waiting]) => waiting), own])];
+          const apart = asking.filter(([name, waiting]) => waiting.some((there) => there !== name));
+          // As the database itself does, which recorded it once its walk brought them there.
+          checkRecordedCategories({
+            categories,
+            recorded: [],
+            unread: [...new Set(apart.flatMap(([, waiting]) => waiting))],
+          });
+          const bringing = (field: AcceptedField): AcceptedField =>
+            apart.length === 0 ? field : { ...field, brought: Object.fromEntries(apart) };
           const renamed =
             inCopy === undefined && inLedger === undefined ? { renamed: acceptedAt } : {};
           if (!sameCategories(placed.categories, next)) {
             // A move that waited and has nothing to wait for in the copy was accepted by nobody.
             const unanswered = inLedger !== undefined && markedIn(placed) === own;
-            replacedFields.set(id, {
-              ...movedTo(placed, next, acceptedAt, values),
-              ...(unanswered ? { unanswered } : {}),
-              ...renamed,
-            });
+            replacedFields.set(
+              id,
+              bringing({
+                ...movedTo(placed, next, acceptedAt, values),
+                ...(unanswered ? { unanswered } : {}),
+                ...renamed,
+              }),
+            );
           } else if (placed !== inCopy) {
-            replacedFields.set(id, { ...inPlace(placed, values), ...renamed });
+            replacedFields.set(id, bringing({ ...inPlace(placed, values), ...renamed }));
           }
         }
         for (const [id, listed] of taking ? sinceFields : []) {

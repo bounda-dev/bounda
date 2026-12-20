@@ -22,6 +22,7 @@ import { type LogFields, type Logger, silentLogger } from "../../contracts/logge
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
+import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import {
@@ -46,6 +47,7 @@ import {
   applyEntryAgain,
   coverageOf,
   createForgetLedgerReconciliation,
+  dueKeysOf,
   FORGET_LEDGER_ATTEMPTS,
   FORGET_LEDGER_CURSOR,
   FORGET_LEDGER_GRACE_MS,
@@ -1970,6 +1972,49 @@ describe("coverageOf", () => {
     });
     expect(coverageOf({ categories: ["gone"] }, NO_CATEGORIES, KEEPING)).toBeNull();
     expect(coverageOf({ categories: [] }, NO_CATEGORIES, KEEPING)).toBeNull();
+  });
+});
+
+describe("dueKeysOf", () => {
+  it("takes one the retention made, whose keys are gone, for what it reached under a key whose days it would end now", async () => {
+    const storage = await memory().createStorage();
+    for (const category of ["old", "new"]) {
+      await storage.personalKeys.add("c-1", category, testPersonalKey(category));
+    }
+    const offers = {
+      basis: "consent",
+      retention: "7d",
+      purposes: ["Make offers"],
+      holds: ["identifiers"],
+      sources: ["data-subject"],
+    };
+    const categories = buildPersonalCategories({
+      module: {
+        laws: ["gdpr"],
+        automatedDecisions: {},
+        categories: { offers },
+      } as unknown as PersonalDataModule,
+      retention: null,
+    });
+    const dueWith = (reachedUnder: string) =>
+      dueKeysOf({
+        entry: {
+          ...entry("c-1", "e-1", at(1)),
+          categories: ["offers"],
+          reason: "retention",
+          fingerprints: ["gone"],
+        },
+        categories,
+        retentionDue: async (_, __, ___, keys) =>
+          keys?.every(({ key }) => key.fingerprint === testPersonalKey("old").fingerprint) ?? false,
+        clock: createFixedClock(NOW),
+        reaches: async (stores, person, _, covers) =>
+          (await stores.personalKeys.list(person)).some(
+            (key) => key.category === reachedUnder && covers({ ...key, category: "offers" }),
+          ),
+      })(storage);
+    expect(await dueWith("old")).toEqual([]);
+    expect(await dueWith("new")).toBeNull();
   });
 });
 
