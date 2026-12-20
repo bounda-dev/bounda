@@ -39,7 +39,8 @@ export type Upcast = (payload: Held) => Held;
 // What a deploy declares of the event `Ordered`: its fields, each in a category, and how upcasts
 // make them of those it had before; and a category declared as another.
 export interface Shape {
-  readonly fields: Readonly<Record<string, Category>>;
+  // `null` for one not personal.
+  readonly fields: Readonly<Record<string, Category | null>>;
   readonly upcast?: Upcast | readonly Upcast[];
   readonly as?: Readonly<Partial<Record<Category, Category>>>;
   // The one no field is marked in any more, deleted from the file or retired there.
@@ -48,7 +49,9 @@ export interface Shape {
   // Whether a read model copies the address of each order, in `contact` wherever the event's is.
   readonly copied?: boolean;
   // The category of the address a command `remind` takes, which nobody handles.
-  readonly reminding?: Category;
+  readonly reminding?: Category | null;
+  // The category of the address a process keeps of each order in its state.
+  readonly noting?: Category | null;
 }
 
 export interface Copy {
@@ -83,6 +86,14 @@ const copies = {
   queries: { copies: { handler: ({ table }: { table: Table<Copy> }) => table.findMany() } },
 };
 
+const markedIn = (
+  { z, personal, notPersonal }: Pick<EventPayloadArgs, "z" | "personal" | "notPersonal">,
+  category: Category | null,
+) =>
+  category === null
+    ? notPersonal(z.string())
+    : personal(z.string(), { category: category as never });
+
 export const registryOf = ({
   fields,
   upcast,
@@ -91,6 +102,7 @@ export const registryOf = ({
   retired,
   copied = false,
   reminding,
+  noting,
 }: Shape): Registry =>
   stamped({
     personalData: {
@@ -116,12 +128,12 @@ export const registryOf = ({
         state: { initialState: {} },
         events: {
           ordered: {
-            payload: ({ z, personal }: EventPayloadArgs) =>
-              z.object(
+            payload: (args: EventPayloadArgs) =>
+              args.z.object(
                 Object.fromEntries(
                   Object.entries(fields).map(([field, category]) => [
                     field,
-                    personal(z.string(), { category: category as never }),
+                    markedIn(args, category),
                   ]),
                 ),
               ),
@@ -146,10 +158,10 @@ export const registryOf = ({
             : {
                 remind: {
                   module: {
-                    payload: ({ z, personal, notPersonal }: CommandPayloadArgs) =>
-                      z.object({
-                        customerId: notPersonal(z.string()),
-                        address: personal(z.string(), { category: reminding as never }),
+                    payload: (args: CommandPayloadArgs) =>
+                      args.z.object({
+                        customerId: args.notPersonal(args.z.string()),
+                        address: markedIn(args, reminding),
                       }),
                     handler: () => {
                       throw new Error("nobody reminds");
@@ -159,7 +171,23 @@ export const registryOf = ({
               }),
         },
         policies: {},
-        processes: {},
+        processes:
+          noting === undefined
+            ? {}
+            : {
+                notes: {
+                  module: {
+                    config: ({ events }: { events: { customer: Record<string, string> } }) => ({
+                      startedBy: [events.customer.Ordered],
+                    }),
+                    state: (args: EventPayloadArgs) =>
+                      args.z.object({ address: markedIn(args, noting).nullable().default(null) }),
+                  },
+                  handlers: {
+                    customer: { ordered: { handler: () => ({ address: "the addr" }) } },
+                  },
+                },
+              },
       },
     },
     readModels: copied ? { copies } : {},

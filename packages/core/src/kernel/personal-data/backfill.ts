@@ -20,7 +20,7 @@ import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { createLease, LEASE_MS, type Lease } from "../shared/lease.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
-import { walkedFields } from "./accepted-declaration.ts";
+import { clearAt, walkedFields } from "./accepted-declaration.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { latestOf } from "./declaration-ledger.ts";
@@ -32,6 +32,7 @@ import type { ValuePlacing } from "./placing.ts";
 import { heldBackPositions } from "./redaction-waits.ts";
 import {
   addSealed,
+  type ClearPlaces,
   createResealBatches,
   NOTHING_SEALED,
   type ResealBatches,
@@ -758,12 +759,23 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     );
   };
 
-  // Whether the database, restored, holds values of such fields yet to be taken where the one it
-  // was taken from had brought them.
-  const bringing = async (ids = ""): Promise<boolean> =>
-    Object.entries((await storage.acceptedDeclaration.get())?.fields ?? {}).some(
-      ([id, { brought }]) => brought !== undefined && id.startsWith(ids),
+  // In a database restored, where the one it was taken from had brought the values in the clear of
+  // such fields, `null` when nothing is yet to be taken anywhere.
+  const bringing = async (ids = ""): Promise<ClearPlaces | null> => {
+    const declaration = await storage.acceptedDeclaration.get();
+    const fields = new Map(
+      Object.entries(declaration?.fields ?? {}).filter(
+        ([id, { brought }]) => brought !== undefined && id.startsWith(ids),
+      ),
     );
+    if (fields.size === 0) return null;
+    return (id, written, position) => {
+      const field = fields.get(id);
+      const there = field === undefined ? undefined : clearAt(field, written, position);
+      const waits = field?.categories.slice(0, -1) ?? [];
+      return there !== undefined && waits.includes(there) ? there : undefined;
+    };
+  };
 
   // Resolves to how many events it walked past, `moved` when another instance moved the position
   // first. An event left in an older shape, since `rewrite` is off, a waiting redaction holds it
@@ -780,7 +792,15 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       storage.eventStore.readReadable({ afterPosition: position, limit: batchSize });
     let { events, unreadable } = await read();
     const end = events.at(-1)?.position;
-    if (end !== undefined && (await bringing())) {
+    const clear = end === undefined ? null : await bringing();
+    let brought = NOTHING_SEALED;
+    if (end !== undefined && clear !== null) {
+      brought = {
+        ...(await reseal.events(events, false, fresh.storedMarks, clear)),
+        // The batch tells them again.
+        unsealable: 0,
+        unsealableTypes: new Set(),
+      };
       await placing?.bring(new Set(events.flatMap(({ person }) => person ?? [])), {
         after: position,
         through: end,
@@ -815,7 +835,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
           .filter(({ error }) => !metNewerCode(error))
           .map(({ event }) => event);
         return addSealed(
-          current,
+          addSealed(brought, current),
           await reseal.events([...kept, ...asStored], false, fresh.storedMarks),
         );
       },
@@ -879,10 +899,18 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   ): Promise<number | null> => {
     const bring = await bringing(COMMAND_FIELDS);
     const brought = async <Row extends Pick<ScheduledCommand, "persons">>(
+      stored: "scheduledCommands" | "deadLetters",
       list: () => Promise<readonly Row[]>,
+      seal: (rows: readonly Row[], clear: ClearPlaces) => Promise<Sealed>,
     ): Promise<readonly Row[]> => {
       const listed = await list();
-      if (!bring || listed.length === 0) return listed;
+      if (bring === null || listed.length === 0) return listed;
+      const { resealed, discarded } = await seal(listed, bring);
+      tally = {
+        ...tally,
+        discarded: tally.discarded + discarded,
+        [stored]: tally[stored] + resealed,
+      };
       const persons = listed.flatMap(({ persons: named = [] }) =>
         named.map(({ person }) => person),
       );
@@ -890,12 +918,22 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       return list();
     };
     const commands = await sealPages(
-      (page) => brought(() => storage.scheduler.list(page)),
+      (page) =>
+        brought(
+          "scheduledCommands",
+          () => storage.scheduler.list(page),
+          (entries, clear) => reseal.commands(entries, false, clear),
+        ),
       (entries) => reseal.commands(entries, !others),
     );
     if (commands === null) return null;
     const letters = await sealPages(
-      (page) => brought(() => storage.deadLetterStore.list(page)),
+      (page) =>
+        brought(
+          "deadLetters",
+          () => storage.deadLetterStore.list(page),
+          (read, clear) => reseal.letters(read, started, fresh.storedMarks, false, clear),
+        ),
       (page) => reseal.letters(page, started, fresh.storedMarks, !others),
     );
     if (letters === null) return null;

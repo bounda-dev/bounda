@@ -679,6 +679,28 @@ const openMoved = async (
   return { fields: opened, sealing };
 };
 
+/**
+ * In a copy restored, the category the database it was taken from had brought what the copy holds
+ * in the clear of a field to, `undefined` for the one the field is marked in. A plan given it seals
+ * the values of those fields alone, and moves none.
+ */
+export interface ClearInFunction {
+  (field: string): string | undefined;
+}
+
+const markedWhere = (marks: PersonalMarks, clearIn: ClearInFunction | undefined): PersonalMarks => {
+  if (clearIn === undefined) return marks;
+  const there = marks.fields.flatMap((field) => {
+    const category = clearIn(field);
+    return category === undefined ? [] : [[field, category] as const];
+  });
+  return {
+    ...marks,
+    fields: there.map(([field]) => field),
+    categories: { ...marks.categories, ...Object.fromEntries(there) },
+  };
+};
+
 export interface PlanPayloadResealArgs {
   readonly marks: PersonalMarks | null;
   readonly payload: unknown;
@@ -686,6 +708,7 @@ export interface PlanPayloadResealArgs {
    * The id of the aggregate, which names the person when the marks name no field.
    */
   readonly aggregateId: string;
+  readonly clearIn?: ClearInFunction | undefined;
 }
 
 export interface PlanPayloadResealFunction {
@@ -697,13 +720,19 @@ export interface PlanPayloadResealFunction {
  * that hold a value in the clear, sealed as `sealCommandPayload` seals them, and those sealed under
  * another category than the field's, sealed anew under their own.
  */
-export const planPayloadReseal: PlanPayloadResealFunction = ({ marks, payload, aggregateId }) => {
-  if (marks === null || !isRecord(payload)) return null;
+export const planPayloadReseal: PlanPayloadResealFunction = ({
+  marks: declared,
+  payload,
+  aggregateId,
+  clearIn,
+}) => {
+  if (declared === null || !isRecord(payload)) return null;
+  const marks = markedWhere(declared, clearIn);
   const clear = marks.fields.filter(
     (field) => payload[field] !== undefined && !isSealed(payload[field]),
   );
   const person = marks.person === null ? aggregateId : personNamedBy(payload[marks.person]);
-  const moved = movedFields(marks, payload, person);
+  const moved = clearIn === undefined ? movedFields(marks, payload, person) : [];
   if (clear.length === 0 && moved.length === 0) return null;
   if (person === null) return "unsealable";
   return {
@@ -720,6 +749,7 @@ export interface PlanEventResealArgs {
   readonly event: StoredEvent;
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
+  readonly clearIn?: ClearInFunction | undefined;
 }
 
 export interface PlanEventResealFunction {
@@ -779,8 +809,14 @@ const withElsewhere = <Value>(
  * it, as `retiredMarksOf` reads them, and what it holds sealed stays as it is: no schema says
  * which category is its own any more.
  */
-export const planEventReseal: PlanEventResealFunction = ({ event, aggregates, processes }) => {
+export const planEventReseal: PlanEventResealFunction = ({
+  event,
+  aggregates,
+  processes,
+  clearIn,
+}) => {
   const retired = isRetiredType(aggregates, event.aggregateType, event.type);
+  if (retired && clearIn !== undefined) return null;
   const retiredMarks = (): RetiredMarks =>
     retiredMarksOf({
       sets: aggregates.storedMarks.of(event.aggregateType, event.type),
@@ -791,13 +827,15 @@ export const planEventReseal: PlanEventResealFunction = ({ event, aggregates, pr
   if (process !== null) {
     const state = lifecycleStateOf(event.payload);
     if (state === null) return null;
-    const { marks, elsewhere } = retired
+    const { marks: declared, elsewhere } = retired
       ? retiredMarks()
       : { marks: processes.byName[process]?.personal ?? null, elsewhere: [] };
-    if (marks === null) return elsewhere.length > 0 ? "unsealable" : null;
+    if (declared === null) return elsewhere.length > 0 ? "unsealable" : null;
+    const marks = markedWhere(declared, clearIn);
     const clear = marks.fields.filter(
       (field) => holdsValue(state[field]) && !isSealed(state[field]),
     );
+    if (clear.length === 0 && clearIn !== undefined) return null;
     const person = statePersonOf({ marks, state, instanceId: event.aggregateId });
     const plan = planned(
       event,
@@ -814,20 +852,22 @@ export const planEventReseal: PlanEventResealFunction = ({ event, aggregates, pr
           key: async (_person, category, field) => ({ key: await keyOf(field), category }),
         }),
       }),
-      !retired,
+      !retired && clearIn === undefined,
     );
     return withElsewhere(plan, elsewhere);
   }
   const aggregate = aggregates.byName[event.aggregateType];
-  const { marks, elsewhere } = retired
+  const { marks: declared, elsewhere } = retired
     ? retiredMarks()
     : { marks: aggregate?.eventsByType[event.type]?.personal ?? null, elsewhere: [] };
   const { payload } = event;
   if (!isRecord(payload)) return null;
-  if (marks === null) return elsewhere.length > 0 ? "unsealable" : null;
+  if (declared === null) return elsewhere.length > 0 ? "unsealable" : null;
+  const marks = markedWhere(declared, clearIn);
   const clear = marks.fields.filter(
     (field) => payload[field] !== undefined && !isSealed(payload[field]),
   );
+  if (clear.length === 0 && clearIn !== undefined) return null;
   const person = marks.person === null ? event.aggregateId : personNamedBy(payload[marks.person]);
   const plan = planned(
     event,
@@ -836,7 +876,7 @@ export const planEventReseal: PlanEventResealFunction = ({ event, aggregates, pr
     clear,
     person,
     (named, opened, sealing, keyOf) => sealFields(opened, sealing, named, keyOf),
-    !retired,
+    !retired && clearIn === undefined,
   );
   return withElsewhere(plan, elsewhere);
 };
