@@ -215,6 +215,8 @@ export type {
   AutomatedDecision,
   AutomatedDecisionGround,
   AutomatedDecisions,
+  AutomatedDecisionsUnder,
+  CategoriesUnder,
   CriminalDataAuthority,
   CriminalOffenceData,
   DeclaredErasureExemption,

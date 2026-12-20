@@ -76,6 +76,7 @@ const DECLARED = {
   restAlone: `{ basis: { otherwise: "contract" }, ${PLAIN} }`,
   conditionAlone: `{ ${HEALTH}, special: { condition: "legal-claims" } }`,
   conditionUnanswered: `{ ${HEALTH}, special: { gdpr: { condition: "legal-claims" } } }`,
+  conditionBoth: `{ ${HEALTH}, special: { condition: "explicit-consent", gdpr: { condition: "legal-claims" }, second: { condition: "fraud-prevention" } } }`,
   authorisedWithout: `{ ${RECORDS}, criminal: { gdpr: { authority: "law" }, second: { authority: "law" } } }`,
 } as const;
 
@@ -241,6 +242,12 @@ describe("what the compiler says, where it is declared, of a value under two law
       `Property 'second' is missing in type '{ gdpr: { condition: "legal-claims"; }; }' but required in type ${EACH("special")}.`,
     ],
     [
+      "a condition given alone beside one per law",
+      "conditionBoth",
+      "condition",
+      `Object literal may only specify known properties, and 'condition' does not exist in type ${EACH("special")}.`,
+    ],
+    [
       "an authority under a law that has no such notion",
       "authorisedWithout",
       "second",
@@ -274,6 +281,7 @@ describe("what the compiler says, where it is declared, of a value under two law
         "restAlone",
         "conditionAlone",
         "conditionUnanswered",
+        "conditionBoth",
         "authorisedWithout",
         "groundAlone",
         "groundUnanswered",

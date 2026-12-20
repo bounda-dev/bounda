@@ -20,7 +20,9 @@ export type Category = "default" | "invoices" | "contracts" | "records" | "conta
  * a request under an exemption an objection ends, or under none; `contact`, on consent; and the
  * invoice's address is marked in the category named, or in none yet. The app is under the GDPR
  * alone, or also under a law that requires nothing kept and lets nothing outlive a forgetting:
- * what the GDPR requires stays kept under both, and what it only lets be kept does not.
+ * what the GDPR requires stays kept under both, and what it only lets be kept does not. Under both,
+ * `invoices` and `contracts` give each law its own basis, one by each law's name and the other with
+ * `otherwise`; under the GDPR alone, one gives it alone and the other under the law's name.
  */
 export interface Declaration {
   readonly laws: Laws;
@@ -160,18 +162,30 @@ export const registryOf = (
           .string()
           .optional()
           .personal({ category: category as never });
+  // What the GDPR requires kept the other law reads as a contract, each under its own name, so
+  // that a law reading another's value shows in what a forgetting keeps.
+  const both = laws.length > 1;
   return stamped({
     personalData: under(
       {
         automatedDecisions: {},
         categories: {
           invoices: {
-            basis: "legal-obligation",
+            basis: both
+              ? { gdpr: "legal-obligation", "keeps-nothing": "contract" }
+              : "legal-obligation",
             retention: "6y",
             holds: ["government-ids", ADDRESS],
             ...said,
           },
-          contracts: { basis: "legal-obligation", retention: "6y", holds: [ADDRESS], ...said },
+          contracts: {
+            basis: both
+              ? { gdpr: "legal-obligation", otherwise: "contract" }
+              : { gdpr: "legal-obligation" },
+            retention: "6y",
+            holds: [ADDRESS],
+            ...said,
+          },
           records: {
             basis: records.exempt ? "public-task" : "contract",
             retention: records.retention,

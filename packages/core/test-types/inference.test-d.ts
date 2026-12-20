@@ -12,11 +12,13 @@ import type {
   AutomatedDecision,
   AutomatedDecisionGround,
   AutomatedDecisions,
+  AutomatedDecisionsUnder,
   BoundaApp,
   BoundaClient,
   CallOutcome,
   CancelledCommand,
   CatchUpReadModelsArgs,
+  CategoriesUnder,
   CategoryRetentionStatus,
   CausationContext,
   CheckActorFunction,
@@ -1325,9 +1327,27 @@ describe("personal data", () => {
     expectTypeOf<
       typeof import("./fixtures/order-app/bounda.personal-data.ts").laws
     >().toEqualTypeOf<["gdpr"]>();
-    expectTypeOf<PersonalData.Categories>().toEqualTypeOf<PersonalDataCategories>();
-    expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<AutomatedDecisions>();
-    expectTypeOf<PersonalDataCategory["basis"]>().toEqualTypeOf<LegalBasis>();
+    // By the laws the declaration names: what those admit, alone or under each law's name.
+    expectTypeOf<PersonalData.Categories>().toEqualTypeOf<CategoriesUnder<["gdpr"]>>();
+    expectTypeOf<PersonalData.Categories[string]>().toExtend<PersonalDataCategories[string]>();
+    expectTypeOf<PersonalDataCategories[string]>().toExtend<PersonalData.Categories[string]>();
+    expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<
+      AutomatedDecisionsUnder<["gdpr"]>
+    >();
+    // Under laws whose type does not say which they are, what any list of laws admits.
+    expectTypeOf<CategoriesUnder<PrivacyLaw[]>>().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<CategoriesUnder<unknown>>().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<AutomatedDecisionsUnder<PrivacyLaw[]>>().toEqualTypeOf<AutomatedDecisions>();
+    expectTypeOf<AutomatedDecisionsUnder<unknown>>().toEqualTypeOf<AutomatedDecisions>();
+    expectTypeOf<
+      AutomatedDecisionsUnder<["gdpr"], "profile">[string]["categories"]
+    >().toEqualTypeOf<readonly ["profile", ..."profile"[]]>();
+    expectTypeOf<PersonalDataCategory["basis"]>().toEqualTypeOf<
+      LegalBasis | { readonly gdpr: LegalBasis }
+    >();
+    expectTypeOf<PersonalDataCategory<["gdpr"]>["basis"]>().toEqualTypeOf<
+      PersonalDataCategory["basis"]
+    >();
     expectTypeOf<PersonalDataCategory["retention"]>().toEqualTypeOf<RetentionInput>();
     expectTypeOf<PersonalDataCategory["purposes"]>().toEqualTypeOf<
       readonly [string, ...string[]]
@@ -1336,17 +1356,22 @@ describe("personal data", () => {
       readonly [PersonalDataSource, ...PersonalDataSource[]]
     >();
     expectTypeOf<PersonalDataCategory["holds"][number]>().toEqualTypeOf<PersonalDataKind>();
-    expectTypeOf<PersonalDataCategory["special"]>().toEqualTypeOf<
-      SpecialCategoryData | undefined
+    // Alone, or under the law's name.
+    expectTypeOf<SpecialCategoryData>().toExtend<PersonalDataCategory["special"]>();
+    expectTypeOf<{ readonly gdpr: SpecialCategoryData }>().toExtend<
+      PersonalDataCategory["special"]
     >();
-    expectTypeOf<PersonalDataCategory["criminal"]>().toEqualTypeOf<
-      CriminalOffenceData | undefined
+    expectTypeOf<undefined>().toExtend<PersonalDataCategory["special"]>();
+    expectTypeOf<CriminalOffenceData>().toExtend<PersonalDataCategory["criminal"]>();
+    expectTypeOf<{ readonly gdpr: CriminalOffenceData }>().toExtend<
+      PersonalDataCategory["criminal"]
     >();
+    expectTypeOf<undefined>().toExtend<PersonalDataCategory["criminal"]>();
     expectTypeOf<PersonalDataCategory["processedFor"]>().toEqualTypeOf<
       readonly [SpecificPurpose, ...SpecificPurpose[]] | undefined
     >();
     expectTypeOf<PersonalDataCategory["erasureExemption"]>().toEqualTypeOf<
-      DeclaredErasureExemption | undefined
+      DeclaredErasureExemption | { readonly gdpr: DeclaredErasureExemption } | undefined
     >();
     expectTypeOf<PersonalDataCategory["retired"]>().toEqualTypeOf<true | undefined>();
     expectTypeOf<
@@ -1442,7 +1467,6 @@ describe("personal data", () => {
       | "derived"
       | { readonly kind: "third-party" | "public"; readonly name: string }
     >();
-    expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<AutomatedDecisions>();
     expectTypeOf<AutomatedDecisions>().toEqualTypeOf<Readonly<Record<string, AutomatedDecision>>>();
     // The app's categories, so a decision's keep their names and an undeclared one is refused.
     expectTypeOf<AutomatedDecision>().toEqualTypeOf<{
@@ -1451,7 +1475,7 @@ describe("personal data", () => {
       readonly significance: string;
       readonly consequences: string;
       readonly profiling: boolean;
-      readonly ground: AutomatedDecisionGround;
+      readonly ground: AutomatedDecisionGround | { readonly gdpr: AutomatedDecisionGround };
       readonly measures?: string;
     }>();
     expectTypeOf<AutomatedDecision<"profile">["categories"]>().toEqualTypeOf<

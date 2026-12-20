@@ -706,6 +706,110 @@ describe("what does not compile", () => {
     void checks;
   });
 
+  it("a value under a law's name that the law does not admit, or under a name the app is not under", () => {
+    type Expect<Check extends true> = Check;
+    const said = {
+      retention: "1y",
+      purposes: ["Serve them"],
+      holds: ["identifiers"],
+      sources: ["data-subject"],
+    } as const;
+    const named = {
+      orders: { ...said, basis: { gdpr: "legal-obligation" } },
+      care: {
+        ...said,
+        basis: { gdpr: "contract" },
+        holds: ["health"],
+        special: { gdpr: { condition: "health-or-social-care" } },
+      },
+      whim: {
+        ...said,
+        // @ts-expect-error a basis the law does not name, under its name
+        basis: { gdpr: "whim" },
+      },
+      rest: {
+        ...said,
+        // @ts-expect-error otherwise, where it would answer for no law
+        basis: { gdpr: "contract", otherwise: "contract" },
+      },
+      other: {
+        ...said,
+        // @ts-expect-error a law the app is not under
+        basis: { gdpr: "contract", other: "contract" },
+      },
+      both: {
+        ...said,
+        basis: "contract",
+        holds: ["health"],
+        // @ts-expect-error a condition alone beside one under the law's name
+        special: { condition: "explicit-consent", gdpr: { condition: "explicit-consent" } },
+      },
+    } satisfies PersonalData.Categories;
+    const decisions = {
+      scoring: {
+        categories: ["delivery"],
+        logic: "A score",
+        significance: "Credit",
+        consequences: "None",
+        profiling: true,
+        ground: { gdpr: "contract" },
+      },
+      ungrounded: {
+        categories: ["delivery"],
+        logic: "A score",
+        significance: "Credit",
+        consequences: "None",
+        profiling: true,
+        // @ts-expect-error a ground the law does not name, under its name
+        ground: { gdpr: "whim" },
+      },
+    } satisfies PersonalData.AutomatedDecisions;
+    void [named, decisions];
+    // What the law checks of a category, it checks of the value under its name.
+    interface Care {
+      readonly basis: { readonly gdpr: "legal-obligation" };
+      readonly retention: "1y";
+      readonly purposes: readonly ["Treat them"];
+      readonly holds: readonly ["health"];
+      readonly sources: readonly ["data-subject"];
+      readonly special: { readonly gdpr: { readonly condition: "legal-claims" } };
+    }
+    type Declaring<Category, Decisions = Readonly<Record<string, never>>> = {
+      readonly laws: readonly ["gdpr"];
+      readonly categories: { readonly care: Category };
+      readonly automatedDecisions: Decisions;
+    };
+    interface Triage {
+      readonly categories: readonly ["care"];
+      readonly logic: "A score";
+      readonly significance: "How soon";
+      readonly consequences: "Later";
+      readonly profiling: true;
+      readonly ground: { readonly gdpr: "contract" };
+      readonly measures: "A nurse reviews it";
+    }
+    type Consented = Omit<Care, "special"> & {
+      readonly special: { readonly gdpr: { readonly condition: "explicit-consent" } };
+    };
+    type Complete = Expect<DeclaresPersonalData<Declaring<Care>>>;
+    // @ts-expect-error special data kept past a forgetting on consent a withdrawal ends
+    type Kept = Expect<DeclaresPersonalData<Declaring<Consented>>>;
+    // @ts-expect-error a decision on special data article 22(4) does not allow
+    type Unallowed = Expect<DeclaresPersonalData<Declaring<Care, { readonly triage: Triage }>>>;
+    expectTypeOf<DeclaresPersonalData<Declaring<Consented>>>().toEqualTypeOf<
+      DeclaresPersonalData<
+        Declaring<
+          Omit<Consented, "basis" | "special"> & {
+            readonly basis: "legal-obligation";
+            readonly special: { readonly condition: "explicit-consent" };
+          }
+        >
+      >
+    >();
+    const checks: [Complete?, Kept?, Unallowed?] = [];
+    void checks;
+  });
+
   it("purposes and erasure exemptions that articles 17(3), 21 and 89(1) do not allow", () => {
     type Expect<Check extends true> = Check;
     const said = {

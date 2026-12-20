@@ -73,6 +73,8 @@ their layout.
   its `on` as the generator read it, or by its file's name without one. `never` when there is none;
 - `PersonalData` (`Laws`, `Categories`, `AutomatedDecisions`) and `Audit` (`OnPersonalDataAccess`,
   `OnHostRejection`), each when its [file at the root](/reference/conventions/root/) exists.
+  `Categories` and `AutomatedDecisions` take what the laws the file exports as `laws` admit, [alone
+  or one per law](/personal-data/categories/#a-value-per-law).
 
 ### The types of a module
 

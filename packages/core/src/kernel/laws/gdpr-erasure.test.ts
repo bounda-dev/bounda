@@ -44,7 +44,7 @@ const built = buildPersonalCategories({
   } as unknown as PersonalDataModule,
 });
 
-const each = <Told>(tell: (typeof gdpr)["keeps" | "objectable" | "pendsObjection"]) =>
+const each = <Told>(tell: (typeof gdpr)["keeps" | "ends" | "objectable" | "pendsObjection"]) =>
   Object.fromEntries(built.all.map((category) => [category.name, tell(category)])) as Record<
     string,
     Told
@@ -108,5 +108,39 @@ describe("what the GDPR says of a forgetting", () => {
       disputed: kept,
       screened: kept,
     });
+  });
+
+  it("has a category end on consent, on special data on explicit consent, and for direct marketing", () => {
+    const consent = "it is on consent, which a withdrawal ends";
+    const marketing = "it is processed for direct-marketing, which an objection stops at once";
+    expect(each(gdpr.ends)).toEqual({
+      default: null,
+      consented: consent,
+      contracted: null,
+      obliged: null,
+      tasked: null,
+      interested: null,
+      marketed: consent,
+      pitched: marketing,
+      studied: null,
+      archived: null,
+      surveyed: null,
+      claimed: null,
+      disputed: null,
+      screened: null,
+    });
+    const { of } = buildPersonalCategories({
+      retention: null,
+      module: {
+        laws: ["gdpr"],
+        automatedDecisions: {},
+        categories: {
+          agreed: { basis: "contract", ...health, special: { condition: "explicit-consent" } },
+        },
+      } as unknown as PersonalDataModule,
+    });
+    expect(gdpr.ends(of("agreed") ?? built.default)).toBe(
+      "its special categories of data rest on explicit-consent, which a withdrawal ends",
+    );
   });
 });
