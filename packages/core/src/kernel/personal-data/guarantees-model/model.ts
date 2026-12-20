@@ -152,7 +152,9 @@ const movedTo = (
   if (known !== null && address?.join() === place?.address.join()) {
     return { address, since: known.since, before: known.before };
   }
-  return { address, since: now, before: [...(known?.before ?? []), ...(place ? [place] : [])] };
+  // Past the last, as the app dates it, though both fell at one moment.
+  const since = Math.max(now, (place?.since ?? 0) + 1);
+  return { address, since, before: [...(known?.before ?? []), ...(place ? [place] : [])] };
 };
 
 // Each category the address may be in, with the one it counts as there for what was accepted of it.
@@ -181,8 +183,13 @@ const heldBy = (accepted: Accepted | null, ledger: Accepted | null): Held => {
 };
 
 // What a start accepts by itself: what keeps as much or more, and what no data is held of. A move
-// is judged by everywhere the address may be, in `held`.
-const settle = (draft: Draft, held = heldBy(draft.db.accepted, draft.ledgerAccepted)): void => {
+// is judged by everywhere the address may be, in `held`, and by where the deploy it replaces, which
+// did none of its work, had it marked, in `over`.
+const settle = (
+  draft: Draft,
+  held = heldBy(draft.db.accepted, draft.ledgerAccepted),
+  over?: Category,
+): void => {
   const { db, ledgerAccepted } = draft;
   const declared = rulesOf(draft.declared);
   const own = draft.declared.address;
@@ -191,7 +198,7 @@ const settle = (draft: Draft, held = heldBy(draft.db.accepted, draft.ledgerAccep
   const sealed = (name: Category): boolean =>
     name === "default" ? db.order > 0 : db.keys.some((key) => key.category === name);
   // What the address may have in each, and what it may have on its way there, accepted or waiting.
-  const marked = (placeIn(behind) ?? placeIn(db.accepted))?.address.at(-1);
+  const marked = over ?? (placeIn(behind) ?? placeIn(db.accepted))?.address.at(-1);
   const bound = new Set(
     [...held].flatMap(([name, as]) => (sealed(name) ? [as, ...(marked === own ? [own] : [])] : [])),
   );
@@ -494,11 +501,13 @@ const placesOf = (draft: Draft, person: Person, at?: number): readonly Placed[] 
   });
 };
 
-// Whether nobody accepted an address leaving `from`, where it was at `at`, for where it is now: a
-// move since goes to a category that keeps less, with no acceptance of it.
+// Whether nobody accepted an address leaving `from`, where it was at `at`, for where it is now: that
+// keeps less, and so does where a move since goes, with no acceptance of it.
 const leftWaiting = (draft: Draft, from: Category, at: number): boolean => {
   const accepted = draft.db.accepted as Accepted;
   const declared = rulesOf(draft.declared);
+  const own = draft.declared.address;
+  if (own !== null && !keepsLess(declared[own], accepted.rules[from])) return false;
   let category = from;
   let place = placeAt(accepted, at) as Place;
   for (const next of [...accepted.before, placeIn(accepted) as Place]) {
@@ -610,6 +619,8 @@ const reconcile = (draft: Draft): void => {
       }
       case "redaction":
         redact(draft, entry.text);
+        // It rebuilds the read models, in the copy restored too.
+        project(draft);
         break;
       case "restriction":
         db.order += 1;
@@ -640,8 +651,8 @@ const replaced = (draft: Draft, address: Category): Held => {
   return new Map([...movedOn(heldIn(was.address ?? []), places), ...heldIn(places)]);
 };
 
-const start = (draft: Draft, held?: Held): void => {
-  settle(draft, held);
+const start = (draft: Draft, held?: Held, over?: Category): void => {
+  settle(draft, held, over);
   reconcile(draft);
   converge(draft);
 };
@@ -894,7 +905,7 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
       case "deploy": {
         const held = step.over === undefined ? undefined : replaced(draft, step.over);
         draft.declared = { ...draft.declared, ...step.change };
-        start(draft, held);
+        start(draft, held, step.over);
         break;
       }
       case "accept": {

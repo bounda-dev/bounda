@@ -4,12 +4,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import type { Table } from "../../adapter/storage/table.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestKeys } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
@@ -28,6 +30,7 @@ const CATEGORIES = {
   receipts: { basis: "legal-obligation", retention: "1y", ...said },
   contact: { basis: "consent", retention: "30d", ...said },
   offers: { basis: "consent", retention: "7d", ...said },
+  census: { basis: "public-task", retention: "6y", ...said },
 } as const;
 
 type Category = keyof typeof CATEGORIES;
@@ -41,9 +44,43 @@ interface Shape {
   readonly fields: Readonly<Record<string, Category>>;
   readonly upcast?: Upcast | readonly Upcast[];
   readonly as?: Readonly<Partial<Record<Category, Category>>>;
+  // Whether a read model copies the address of each order, in `contact` wherever the event's is.
+  readonly copied?: boolean;
 }
 
-const registryOf = ({ fields, upcast, as = {} }: Shape): Registry =>
+interface Copy {
+  readonly orderId: string;
+  readonly customerId: string;
+  readonly address?: string | null;
+}
+
+const copies = {
+  view: {
+    fields: ({ f }: FieldsArgs) => ({
+      orderId: f.string().primaryKey().notPersonal(),
+      customerId: f.string().person(),
+      address: f
+        .string()
+        .optional()
+        .personal({ category: "contact" as never }),
+    }),
+  },
+  projections: {
+    customer: {
+      ordered: {
+        project: ({ event, table }: { event: StoredEvent; table: Table<Copy> }) =>
+          table.upsert({
+            orderId: event.id,
+            customerId: event.aggregateId,
+            address: (event.payload as Pick<Copy, "address">).address ?? null,
+          }),
+      },
+    },
+  },
+  queries: { copies: { handler: ({ table }: { table: Table<Copy> }) => table.findMany() } },
+};
+
+const registryOf = ({ fields, upcast, as = {}, copied = false }: Shape): Registry =>
   stamped({
     personalData: {
       laws: ["gdpr"],
@@ -90,7 +127,7 @@ const registryOf = ({ fields, upcast, as = {} }: Shape): Registry =>
         processes: {},
       },
     },
-    readModels: {},
+    readModels: copied ? { copies } : {},
   } as unknown as Registry);
 
 const address = (category: Category): Shape => ({ fields: { address: category } });
@@ -115,9 +152,11 @@ afterEach(async () => {
 let starts = 0;
 
 // One deployment: a clock, a forget ledger and keys, whichever database its deploys run on.
-const deployment = (store: Adapter = memory()) => {
-  const clock = runningClock();
-  const keys = createTestKeys();
+const deployment = (
+  store: Adapter = memory(),
+  clock: FixedClock = runningClock(),
+  keys: Partial<ReturnType<typeof createTestKeys>> = createTestKeys(),
+) => {
   return async (adapter: Adapter, shape: Shape, ledger: Adapter = store) => {
     starts += 1;
     const app = await createApp({
@@ -156,8 +195,12 @@ const deployment = (store: Adapter = memory()) => {
         clock.set(new Date(clock.now().getTime() + days * DAY));
         await app.runUntilIdle();
       },
+      // The person as a whole when it names no category.
       forget: (customer: string, ...categories: readonly Category[]) =>
-        app.forget(customer, { categories: categories as never }),
+        app.forget(
+          customer,
+          categories.length === 0 ? undefined : { categories: categories as never },
+        ),
       redact: async (...fields: readonly string[]) => {
         const { id, aggregateType, aggregateId, type } = await ordered();
         return app.redact("c-1", {
@@ -592,6 +635,64 @@ describe.each(adapters)("a field moved before its values followed, on %s", (_nam
   });
 });
 
+describe.each(adapters)(
+  "a database behind the forget ledger, its field moved since, on %s",
+  (_name, adapterOf) => {
+    // The database that went on and one as a copy of it from before, both with the order of `c-1`
+    // under the last of some deploys. A key store of theirs would take them for two databases.
+    const both = async (clock: FixedClock, ...shapes: readonly Shape[]) => {
+      const deploy = deployment(memory(), clock, {});
+      const [live, behind] = [adapterOf(), adapterOf()];
+      for (const shape of shapes) {
+        for (const adapter of [live, behind]) await (await deploy(adapter, shape)).app.stop();
+      }
+      clock.advance(1000);
+      for (const adapter of [live, behind]) {
+        const { order, app } = await deploy(adapter, shapes.at(-1) as Shape);
+        await order();
+        await app.stop();
+      }
+      return { deploy, live, behind };
+    };
+
+    it("goes on keeping what the category holds of others for its own retention, as it has nothing to accept", async () => {
+      const moved = (to: Category): Shape => ({ fields: { email: "contact", address: to } });
+      const { deploy, live, behind } = await both(runningClock(), moved("contact"));
+      const first = await deploy(live, moved("contact"));
+      await first.forget("c-1");
+      await first.app.stop();
+      // What each keeps for less than the one before it has nobody's data to ask about.
+      for (const category of ["books", "census"] as const) {
+        const next = await deploy(live, moved(category));
+        await next.pass();
+        await next.app.stop();
+      }
+      const restored = await deploy(behind, moved("census"));
+      await restored.pass();
+      expect(await restored.held()).toEqual({ email: null, address: null });
+      await restored.order("c-2");
+      await restored.pass(29);
+      expect(await restored.held("c-2")).toEqual({ email: "contact", address: "census" });
+      expect(await restored.app.personalDataChanges()).toEqual([]);
+      await restored.pass(2);
+      expect(await restored.held("c-2")).toEqual({ email: null, address: "census" });
+    });
+
+    it("destroys what was where the field went, though it left the one before the moment it was first accepted", async () => {
+      const { deploy, live, behind } = await both(
+        createFixedClock(new Date("2026-03-01T00:00:00.000Z")),
+        address("invoices"),
+        address("contact"),
+      );
+      const first = await deploy(live, address("contact"));
+      await first.forget("c-1");
+      expect(await first.held()).toEqual({ address: null });
+      const restored = await deploy(behind, address("contact"));
+      expect(await restored.held()).toEqual({ address: null });
+    });
+  },
+);
+
 describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", () => {
   // Databases in files, which a copy is taken of as a backup takes it.
   const files = () => {
@@ -947,6 +1048,56 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
     expect(await restored.asked()).toEqual(["books->contact"]);
     await restored.pass(31);
     expect(await restored.held()).toEqual({ address: "books" });
+  });
+
+  it("shows again in a read model, as the database does, what a redaction applied again rebuilds it with", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const moved = (to: Category): Shape => ({
+      fields: { email: "contact", address: to },
+      copied: true,
+    });
+    // The address each order of `c-1` shows, the first one's first.
+    const shown = async ({ app }: Awaited<ReturnType<typeof deploy>>) =>
+      (
+        (await (
+          app.queries as unknown as Record<string, () => Promise<readonly Copy[]>>
+        ).copies?.()) ?? []
+      )
+        .filter(({ customerId }) => customerId === "c-1")
+        .sort((one, other) => one.orderId.localeCompare(other.orderId))
+        .map(({ address: held }) => held);
+    const first = await deploy(adapter, moved("invoices"));
+    await first.order();
+    await first.pass(31);
+    // The copy went with `contact`, its column's category, and the event's value is in force.
+    expect(await first.held()).toEqual({ email: null, address: "invoices" });
+    expect(await shown(first)).toEqual([null]);
+    await first.order();
+    await first.order("c-2");
+    await first.app.stop();
+    const second = await deploy(adapter, moved("contact"));
+    await second.app.acceptPersonalDataChanges();
+    await second.pass(0.01);
+    expect(await second.held()).toEqual({ email: null, address: "contact" });
+    expect(await shown(second)).toEqual([null, "the address"]);
+    const before = copy();
+    const { id, aggregateType, aggregateId, type } = await second.ordered("c-2");
+    await second.app.redact("c-2", {
+      events: [{ id, aggregateType, aggregateId, type, fields: ["email"] }] as never,
+    });
+    await second.pass(0.01);
+    expect(await shown(second)).toEqual(["the address", "the address"]);
+    await second.app.stop();
+
+    const restored = await deploy(before, moved("contact"));
+    await restored.pass(0.01);
+    expect(await shown(restored)).toEqual(["the address", "the address"]);
+    // It goes with the category, as any other copy does.
+    await restored.forget("c-1", "contact");
+    await restored.pass(0.01);
+    expect(await restored.held()).toEqual({ email: null, address: null });
+    expect(await shown(restored)).toEqual([null, null]);
   });
 
   it("applies a redaction the forget ledger holds once the move of what it would take along is accepted", async () => {
