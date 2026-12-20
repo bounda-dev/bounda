@@ -114,7 +114,9 @@ retention's included, first moves the values of the person it reaches, those an 
 shape holds under a name an [upcast](/guides/changing-events/) changes too. A value an upcast makes
 several fields of goes to the category that keeps it most of those the forgetting does not reach; the
 fields it does reach read as forgotten once the worker seals each in its own category, and one whose
-move waits for you waits on. One the [forget
+move waits for you waits on. While any of them waits, the event keeps the whole value there, so a
+field that was forgotten, or whose own retention ended, can still be read until you accept the move,
+or until that category's retention ends: 6 years, if an invoice keeps the other. One the [forget
 ledger](/personal-data/forget-ledger/) applies again after a restore goes by where the field was when it was
 asked for, under the name it had then: what it destroyed before the move is destroyed again, and
 what had moved by then stays. A field renamed to a name another value had in an older shape, as two
