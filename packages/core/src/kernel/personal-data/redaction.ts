@@ -79,6 +79,7 @@ import {
   shapeHolding,
   sourcesOf,
 } from "./older-shapes.ts";
+import type { RetentionDueFunction } from "./reconciliation.ts";
 import { appliedParts, blockedRowOf } from "./redaction-parts.ts";
 import { redactionReach, targetUnderCurrentName, unsealedFor } from "./redaction-targets.ts";
 import { dropWaitsRows, holdsBack, waitsRowOf } from "./redaction-waits.ts";
@@ -202,6 +203,8 @@ export interface RedactWithinArgs {
   readonly rewrites: RewritesFunction;
   // By which a move of a value waits; none does without, as in a store no app runs on.
   readonly categories?: PersonalCategories | undefined;
+  // By which a value past its days where it was ends with them rather than moving; none does without.
+  readonly due?: RetentionDueFunction | undefined;
 }
 
 // Fields of an event sealed beside those a target names, which this code cannot tell apart from
@@ -1474,7 +1477,11 @@ export const redactWithin: RedactWithinFunction = async (args) => {
       aggregates: args.aggregates,
     }),
   };
-  const resealKeys = createResealKeys({ transaction, keys: args.keys });
+  const resealKeys = createResealKeys({
+    transaction,
+    keys: args.keys,
+    ...(args.due === undefined ? {} : { due: args.due }),
+  });
   const reading = {
     open: resealKeys.open,
     rewriting: rewritingIn(transaction, resealKeys, args),

@@ -37,6 +37,7 @@ import {
 import { fieldCategory } from "./marks.ts";
 import { fedFrom, namesThrough } from "./older-shapes.ts";
 import { lifecycleStateOf } from "./process-state.ts";
+import type { RetentionDueFunction } from "./reconciliation.ts";
 import { personsAfter } from "./reseal-batches.ts";
 import {
   type ChosenKey,
@@ -448,6 +449,7 @@ export interface CreateValuePlacingArgs extends PlacedValuesArgs {
   readonly clock: Clock;
   // Told once a transaction sealed values for good, as the backfill tells it.
   readonly sealedForGood: () => void;
+  readonly retentionDue: RetentionDueFunction;
 }
 
 export interface CreateValuePlacingFunction {
@@ -509,6 +511,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
   batchSize,
   clock,
   sealedForGood,
+  retentionDue,
   ...declared
 }) => {
   // What one transaction puts in place of the person, until `finish` tells what it came to.
@@ -532,7 +535,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       again !== undefined || sparing(value, into) || sparing(value, categoryOf(value));
     const held = wrapping.over(transaction.personalKeys);
     const open = openHeld(held, person, listed);
-    const keys = createResealKeys({ transaction, keys: held });
+    const keys = createResealKeys({ transaction, keys: held, due: retentionDue });
     const ownKey = async ({ own, kept }: Again, category: string): Promise<PersonalKey> => {
       const key = own.get(category) ?? (await held.createKept(person, category, await kept()));
       own.set(category, key);

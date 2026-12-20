@@ -53,6 +53,8 @@ export interface Shape {
   readonly reminding?: Category | null;
   // The category of the address a process keeps of each order in its state.
   readonly noting?: Category | null;
+  // The one an obligation of law keeps through a forgetting the person asks for.
+  readonly exempt?: Category;
 }
 
 export interface Copy {
@@ -104,6 +106,7 @@ export const registryOf = ({
   copied = false,
   reminding,
   noting,
+  exempt,
 }: Shape): Registry =>
   stamped({
     personalData: {
@@ -119,6 +122,7 @@ export const registryOf = ({
               {
                 ...(other === undefined ? declared : CATEGORIES[other]),
                 ...(name === retired ? { retired: true } : {}),
+                ...(name === exempt ? { exemptions: ["legal-obligation"] } : {}),
               },
             ];
           }),
