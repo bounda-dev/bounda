@@ -29,7 +29,7 @@ const isValueOf = (given: unknown, value: unknown): boolean =>
     Object.values(given).some((element) => isValueOf(element, value)));
 
 export interface FieldsGivingFunction {
-  (event: StoredEvent, value: unknown): readonly unknown[];
+  (event: Pick<StoredEvent, "payload">, value: unknown): readonly unknown[];
 }
 
 // The fields of the event that give the value: those equal to it as JSON, or, with none, those that

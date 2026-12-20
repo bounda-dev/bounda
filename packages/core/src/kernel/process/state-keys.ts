@@ -18,7 +18,8 @@ export interface DecidedOn {
   readonly event: StoredEvent | null;
 }
 
-// By the state itself, which goes as it is from the handler that returned it to the append.
+// By the state itself, which goes as it is from the handler that returned it, or from the load when
+// no handler ran, to the append.
 const decisions = new WeakMap<object, DecidedOn>();
 
 export interface DecideFunction {
@@ -68,7 +69,8 @@ export const stateKeys: StateKeysFunction = ({ state, keys, eventStore, inForce,
   const ring = createSealingKeyRing({ keys: source, fetching: true });
   return async (person, category, field) => {
     const carried = readsIn(carrier, person);
-    const given = readsIn(event, person).filter(({ key }) => key.retained);
+    const theirs = readsIn(event, person);
+    const given = theirs.filter(({ key }) => key.retained);
     const current = async (): Promise<SealedUnder> => ({
       key: await inForce(person, category),
       category,
@@ -80,17 +82,15 @@ export const stateKeys: StateKeysFunction = ({ state, keys, eventStore, inForce,
       onKept({ person, fingerprint: heldFingerprint(key), retained: true });
       return { key, category: of };
     };
-    // Left as it was by a step that runs before the backfill moves it to the field's new category,
-    // which then moves it as it was kept.
-    const unmoved = carried.find(
-      (read) =>
-        read.field === field &&
-        read.key.retained &&
-        read.category !== category &&
-        sameValueText(read.value) === text,
+    // Left as it was, unless the person gives it again: that the event says the same of something
+    // else, a country or a yes, lifts nothing. In the category it was read in, as the backfill that
+    // moves it to the field's new one moves it as it was kept.
+    const left = carried.find(
+      (read) => read.field === field && read.key.retained && sameValueText(read.value) === text,
     );
-    if (unmoved !== undefined && (event === null || fieldsGiving(event, value).length === 0)) {
-      return under(await ring.inPlaceOf(person, [unmoved]), unmoved.category);
+    const again = fieldsGiving({ payload: theirs.map((read) => read.value) }, value).length > 0;
+    if (left !== undefined && !again) {
+      return under(await ring.inPlaceOf(person, [left]), left.category);
     }
     let fresh: PersonalKey | undefined;
     const key = await writtenKey({

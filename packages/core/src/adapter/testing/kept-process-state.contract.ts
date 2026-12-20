@@ -32,6 +32,8 @@ type How =
   // Copies the first tax id, or the last, to a field of another category.
   | "copyFirst"
   | "copyLast"
+  // Throws.
+  | "fail"
   // Sets a field of that category to a text of its own.
   | "fresh"
   // Sets a deadline, whose step leaves the rest as it was.
@@ -59,15 +61,17 @@ interface Deploy {
   readonly joined: boolean;
   // Whether its state marks them in a category that keeps less, as no law asks for it.
   readonly moved: boolean;
+  // Whether it handles what the customer asks for.
+  readonly asked: boolean;
 }
 
-const FIRST: Deploy = { exempt: true, joined: false, moved: false };
+const FIRST: Deploy = { exempt: true, joined: false, moved: false, asked: true };
 
 const invoices = { category: "invoices" as never };
 const contact = { category: "contact" as never };
 
 const registryFor = (
-  { exempt, joined, moved }: Deploy,
+  { exempt, joined, moved, asked: asks }: Deploy,
   heard: (state: Step["state"]) => void,
 ): Registry => {
   const kept = {
@@ -103,6 +107,8 @@ const registryFor = (
         return { mail: state.first };
       case "copyLast":
         return { mail: state.last };
+      case "fail":
+        throw new Error("The step failed");
       case "fresh":
         return { mail: "fresh" };
       case "schedule":
@@ -179,7 +185,7 @@ const registryFor = (
                     return joined ? {} : { first: state.first ?? taxId, last: taxId };
                   },
                 },
-                asked: { handler: asked },
+                ...(asks ? { asked: { handler: asked } } : {}),
               },
             },
             deadlines: {
@@ -214,7 +220,10 @@ const worldOf = async (storage: Adapter) => {
       }),
       config: {
         storage,
-        runtime: { personalData: { keyWrapper, tenantKeys, forgetLedger: { store: ledger } } },
+        runtime: {
+          personalData: { keyWrapper, tenantKeys, forgetLedger: { store: ledger } },
+          processes: { retry: { strategy: "none" } },
+        },
       },
       ids: createSequentialIdGenerator({ prefix: `kept-${deploys}` }),
       clock,
@@ -271,6 +280,10 @@ const worldOf = async (storage: Adapter) => {
         .map(({ category }) => category)
         .sort(),
     letters: () => app().deadLetters.list(),
+    retry: async () => {
+      for (const { id } of await app().deadLetters.list()) await app().deadLetters.retry(id);
+      await settled();
+    },
     stop: async () => {
       for (const one of apps) await one.stop();
     },
@@ -351,6 +364,29 @@ const CASES: readonly Case[] = [
     exempt: OLD,
     none: {},
     inForce: [],
+  },
+  {
+    name: "by a step whose event says the same of something that is nobody's",
+    given: async ({ order, forget, ask }) => {
+      await order("count");
+      await forget();
+      await ask("count");
+    },
+    exempt: { first: "count", last: "count" },
+    none: {},
+    inForce: [],
+  },
+  {
+    name: "but for what the person gave again",
+    given: async ({ order, forget, ask }) => {
+      await order("old");
+      await forget();
+      await order("old");
+      await ask("count");
+    },
+    exempt: OLD,
+    none: OLD,
+    inForce: ["invoices"],
   },
   {
     name: "with what a step makes of it",
@@ -444,6 +480,19 @@ export const keptProcessStateContract: KeptProcessStateContractFunction = ({ cre
       await world.deploy({ moved: true, exempt: false });
       expect(await world.ask("nothing")).toEqual({ last: "new" });
       expect(await world.letters()).toEqual([]);
+    });
+
+    it("keeps it through the events of a failed instance that no handler takes any more", async () => {
+      const world = await open();
+      await keptThen("fail", "count")(world);
+      expect(await world.letters()).toHaveLength(1);
+      await world.deploy({ asked: false });
+      await world.retry();
+      expect(await world.inForce()).toEqual([]);
+      await world.deploy({});
+      expect(await world.ask("nothing")).toEqual(OLD);
+      await world.deploy({ exempt: false });
+      expect(await world.ask("nothing")).toEqual({});
     });
 
     it("leaves nothing of it once its retention ends, whatever wrote it since", async () => {
