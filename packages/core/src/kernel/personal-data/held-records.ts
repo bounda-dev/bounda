@@ -14,7 +14,7 @@ import { processOfStream } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { olderCommandShapeOf } from "./command-shapes.ts";
-import { commandOwner, eventOwner } from "./field-categories.ts";
+import { commandOwner, eventOwner, STORED_AT } from "./field-categories.ts";
 import type { PersonalMarks } from "./marks.ts";
 import { type OlderShape, olderShapeOf } from "./older-shapes.ts";
 import { lifecycleStateOf } from "./process-state.ts";
@@ -43,10 +43,6 @@ export interface HeldRecord {
   readonly stored?: boolean;
   written(sealed: Held): unknown;
 }
-
-// A stored command counts as brought on by any walk that began: one brings them last, but until it
-// does, what a forgetting reaches of them is placed first, as an event the walk has yet to read.
-const STORED_AT = 1;
 
 interface EventRecordFunction {
   (declared: PlacedValuesArgs, event: StoredEvent): HeldRecord | null;

@@ -656,7 +656,16 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
             (category) => !field.categories.includes(category),
           );
           const put = [...(behind.get(id) ?? [])].map((category) => [category, own]);
-          const bring = onward.get(id);
+          const bring = [...(onward.get(id) ?? [])].map(([into, since]) => [
+            into,
+            [
+              ...new Set([
+                ...(field.brought?.[into] ??
+                  (field.categories.slice(0, -1).includes(into) ? [into] : [])),
+                since,
+              ]),
+            ],
+          ]);
           return [
             id,
             {
@@ -665,7 +674,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
               ...(put.length === 0
                 ? {}
                 : { behind: { ...Object.fromEntries(put), ...field.behind } }),
-              ...(bring === undefined
+              ...(bring.length === 0
                 ? {}
                 : { brought: { ...field.brought, ...Object.fromEntries(bring) } }),
             },

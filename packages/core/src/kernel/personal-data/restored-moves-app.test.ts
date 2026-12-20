@@ -140,6 +140,131 @@ describe("a copy from before the moves the database made since, on SQLite (node:
     expect(second).toEqual(live);
   });
 
+  describe("from before a move the database walked only half way", () => {
+    // What each order is in, and what is asked, on the database and on a copy of it restored, the
+    // first order having been walked to `archive` and the second left where it was.
+    const halfWay = async (
+      on: "the database" | "the copy",
+      taken: "before the move" | "half way",
+      then: (live: Deployed) => Promise<unknown>,
+    ) => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      const shapeIn = (category: Category): Shape => ({
+        fields: { email: "contact", address: category },
+      });
+      const first = await deploy(adapter, shapeIn("contact"));
+      await first.order("c-1");
+      await first.order("c-2");
+      await first.pass(0.01);
+      const { position } = await first.ordered("c-1");
+      let copied = copy("before");
+      await first.app.stop();
+      const stopping = await deploy(stoppingPast(adapter, position), shapeIn("archive"));
+      await stopping.pass(0.01).catch(() => {});
+      expect(await stopping.held("c-1")).toMatchObject({ address: "archive" });
+      expect(await stopping.held("c-2")).toMatchObject({ address: "contact" });
+      if (taken === "half way") copied = copy("half-way");
+      await stopping.app.stop();
+      const live = await deploy(adapter, shapeIn("offers"));
+      await live.pass(0.01);
+      await then(live);
+      await live.app.stop();
+      const restored = await deploy(on === "the copy" ? copied : adapter, shapeIn("offers"));
+      await restored.pass(0.01);
+      return restored;
+    };
+
+    it.each([
+      ["before the move", "nothing", async () => undefined],
+      ["half way", "nothing", async () => undefined],
+      [
+        "before the move",
+        "the second forgotten",
+        (live: Deployed) => live.forget("c-2", "contact"),
+      ],
+      ["before the move", "the first forgotten", (live: Deployed) => live.forget("c-1", "contact")],
+      ["half way", "the first forgotten", (live: Deployed) => live.forget("c-1")],
+    ] as const)(
+      "holds and asks what the database does, taken %s, %s since",
+      async (taken, _, then) => {
+        const live = await halfWay("the database", taken, then);
+        expect((await seen(live)).orders[0]).toMatchObject({ address: "archive", read: true });
+        const restored = await halfWay("the copy", taken, then);
+        expect(await followed(restored)).toEqual(await followed(live));
+      },
+    );
+
+    it("ends only what it had left in the category whose days end", async () => {
+      const late = (live: Deployed) => live.pass(31);
+      const [live, restored] = [
+        await halfWay("the database", "before the move", late),
+        await halfWay("the copy", "before the move", late),
+      ];
+      const { orders } = await seen(live);
+      expect(orders).toMatchObject([{ address: "archive", read: true }, { address: null }]);
+      expect((await seen(restored)).orders).toEqual(orders);
+    });
+  });
+
+  it.each(["nothing", "the first category", "the person"] as const)(
+    "holds what the database does of one that went, came back and left again, %s forgotten then",
+    async (forgets) => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      const shapeIn = (category: Category): Shape => ({
+        fields: { email: "contact", address: category },
+      });
+      let live = await deploy(adapter, shapeIn("contact"));
+      await live.order();
+      const before = copy();
+      for (const category of ["receipts", "contact", "offers"] as const) {
+        await live.app.stop();
+        live = await deploy(adapter, shapeIn(category));
+        await live.pass(0.01);
+      }
+      if (forgets !== "nothing") {
+        await live.forget("c-1", ...(forgets === "the person" ? [] : (["contact"] as const)));
+        await live.pass(0.01);
+      }
+      const held = await live.held();
+      expect(held).toMatchObject({ address: "receipts" });
+      expect(await live.exports("the addr")).toBe(true);
+      await live.app.stop();
+      const restored = await deploy(before, shapeIn("offers"));
+      await restored.pass(0.01);
+      expect(await restored.held()).toEqual(held);
+      expect(await restored.exports("the addr")).toBe(true);
+    },
+  );
+
+  it("takes a value renamed since where the database had walked it under its former name", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const named: Case = {
+      path: ["contact", "archive", "invoices"],
+      renamedIn: 2,
+      forgets: "nothing",
+      late: 0,
+    };
+    const first = await deploy(adapter, shapeAt(named, 0));
+    await first.order();
+    await first.app.stop();
+    const second = await deploy(adapter, shapeAt(named, 1));
+    const before = copy();
+    await second.pass(0.01);
+    await second.app.stop();
+    // Its event stays in the shape it was stored in until the move is accepted.
+    const waiting = { email: "contact", addr: "archive" };
+    for (const database of [adapter, before]) {
+      const deployed = await deploy(database, shapeAt(named, 2));
+      await deployed.pass(0.01);
+      expect(await deployed.held()).toEqual(waiting);
+      expect(await deployed.asked()).toEqual(["archive->invoices"]);
+      await deployed.app.stop();
+    }
+  });
+
   describe("until the walk has gone through it", () => {
     const history: Case = {
       path: ["contact", "archive", "offers"],
@@ -165,11 +290,11 @@ describe("a copy from before the moves the database made since, on SQLite (node:
     ])("goes on from where a start left it, %s", async (_, another) => {
       const { deploy, before, last } = await told(history);
       const first = await deploy(before, last);
-      expect(await bringing(before)).toEqual({ contact: "archive" });
+      expect(await bringing(before)).toEqual({ contact: ["archive"] });
       expect(await first.asked()).toEqual(["archive->offers"]);
       await first.app.stop();
       const second = await (another ? deploy(before, last, memory()) : deploy(before, last));
-      expect(await bringing(before)).toEqual({ contact: "archive" });
+      expect(await bringing(before)).toEqual({ contact: ["archive"] });
       await second.pass(0.01);
       expect(await bringing(before)).toBeUndefined();
       expect(await seen(second)).toEqual(waiting);
@@ -187,7 +312,7 @@ describe("a copy from before the moves the database made since, on SQLite (node:
       await stopping.pass(0.01).catch(() => {});
       expect(await stopping.held("c-1")).toMatchObject({ address: "archive" });
       expect(await stopping.held("c-2")).toMatchObject({ address: "contact" });
-      expect(await bringing(before)).toEqual({ contact: "archive" });
+      expect(await bringing(before)).toEqual({ contact: ["archive"] });
       await stopping.app.stop();
       const again = await deploy(before, last);
       await again.pass(0.01);
@@ -318,6 +443,60 @@ describe("a copy from before the moves the database made since, on SQLite (node:
         expect(await restored.asked()).toEqual(asked);
       },
     );
+
+    it.each(["nothing", "contact"] as const)(
+      "leaves them where a walk that stopped short of them did, %s forgotten since",
+      async (forgotten) => {
+        const { adapter, copy } = files();
+        const deploy = deployment();
+        const shapeIn = (category: Category): Shape => ({
+          fields: { address: category },
+          reminding: category,
+        });
+        const first = await deploy(adapter, shapeIn("contact"));
+        await first.order("c-1");
+        await first.order("c-2");
+        await remind(first, "900d");
+        const { position } = await first.ordered("c-1");
+        const before = copy();
+        await first.app.stop();
+        const stopping = await deploy(stoppingPast(adapter, position), shapeIn("archive"));
+        await stopping.pass(0.01).catch(() => {});
+        await stopping.app.stop();
+        const live = await deploy(adapter, shapeIn("offers"));
+        await live.pass(0.01);
+        expect(await waiting(adapter)).toEqual({ scheduled: ["contact"], letters: [] });
+        if (forgotten === "contact") await live.forget("c-1", "contact");
+        await live.pass(0.01);
+        const held = await waiting(adapter);
+        const asked = await live.asked();
+        await live.app.stop();
+        const restored = await deploy(before, shapeIn("offers"));
+        await restored.pass(0.01);
+        expect(await waiting(before)).toEqual(held);
+        expect(await restored.asked()).toEqual(asked);
+        expect(await restored.held("c-1")).toEqual({ address: "archive" });
+      },
+    );
+
+    it("brings on one of a database that holds no event", async () => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      const first = await deploy(adapter, reminding("contact"));
+      await remind(first, "900d");
+      const before = copy();
+      for (const category of ["archive", "offers"] as const) {
+        const live = await deploy(adapter, reminding(category));
+        await live.pass(0.01);
+        await live.app.stop();
+      }
+      const restored = await deploy(before, reminding("offers"));
+      await restored.pass(0.01);
+      for (const database of [adapter, before]) {
+        expect(await waiting(database)).toEqual({ scheduled: ["archive"], letters: [] });
+      }
+      expect(await restored.asked()).toEqual(["archive->offers"]);
+    });
 
     it("forgets again one it moved before it read the ledger that tells so", async () => {
       const { adapter, copy } = files();

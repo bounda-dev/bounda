@@ -105,38 +105,64 @@ export const whereaboutsIn: WhereaboutsInFunction = (inCopy, inLedger) => {
     .reduce(movedOn, whereaboutsOf(from));
 };
 
-// Where the walks of the database a copy was taken from had brought what the copy holds in a
-// category, and what it counts as there.
+// One category the walks of the database a copy was taken from had some of what the copy holds in
+// another in, and what it counts as there.
 export interface Brought {
   readonly there: string;
   readonly as: string;
 }
 
 export interface BroughtInFunction {
-  (inCopy: AcceptedField | undefined, inLedger: AcceptedField): ReadonlyMap<string, Brought>;
+  (
+    inCopy: AcceptedField | undefined,
+    inLedger: AcceptedField,
+    // The position of the last event the copy holds.
+    last: number,
+  ): ReadonlyMap<string, readonly Brought[]>;
 }
 
 const takenBy = (category: string, { categories, unanswered }: AcceptedFieldPlace): string =>
   unanswered || categories.includes(category) ? category : (markedIn({ categories }) ?? category);
 
 // By each category the copy may hold values in: a place whose walk began took them where it goes,
-// the one the copy was taken in included, as that walk may have gone on since.
-export const broughtIn: BroughtInFunction = (inCopy, inLedger) => {
+// the one the copy was taken in included, as that walk may have gone on since. One that left some
+// events of the copy behind has them where they were as well.
+export const broughtIn: BroughtInFunction = (inCopy, inLedger, last) => {
   const places = placesOf(inLedger);
   const from = inCopy ?? (places[0] as AcceptedFieldPlace);
   const since = places.filter(({ acceptedAt }) => acceptedAt >= from.acceptedAt);
   return new Map(
-    [...whereaboutsOf(from)].map(([name, counted]) => [
-      name,
-      since.reduce<Brought>(
-        ({ there, as }, place) => ({
-          there: (place.walked ?? 0) > 0 ? takenBy(there, place) : there,
-          as: takenBy(as, place),
-        }),
-        { there: name, as: counted },
-      ),
-    ]),
+    [...whereaboutsOf(from)].map(([name, counted]) => {
+      let held: ReadonlyMap<string, string> = new Map([[name, counted]]);
+      for (const place of since) {
+        const { walked = 0, skipped } = place;
+        const stay = walked === 0 || walked < last || skipped !== undefined;
+        held = new Map(
+          [...held].flatMap(([there, as]) => {
+            const counts = takenBy(as, place);
+            return [
+              ...(stay ? [[there, counts] as const] : []),
+              ...(walked > 0 ? [[takenBy(there, place), counts] as const] : []),
+            ];
+          }),
+        );
+      }
+      return [name, [...held].map(([there, as]) => ({ there, as }))];
+    }),
   );
+};
+
+// The place with as far as either tells its walk went: of a name the code dropped, a copy from
+// before that walk knows only how far its own did, and the name that took it over what the database
+// had walked by then.
+const furtherIn = (
+  places: readonly AcceptedFieldPlace[],
+  place: AcceptedFieldPlace,
+): AcceptedFieldPlace => {
+  const same = places.find(({ acceptedAt }) => acceptedAt === place.acceptedAt);
+  if (same === undefined || (same.walked ?? 0) <= (place.walked ?? 0)) return place;
+  const { categories, renamed } = place;
+  return { ...same, categories, ...(renamed === undefined ? {} : { renamed }) };
 };
 
 export interface RenamedThroughFunction {
@@ -166,7 +192,7 @@ export const renamedThrough: RenamedThroughFunction = ([first, ...rest], written
     // It was where the name before it was, not where any the code dropped with that one might be.
     const { renamed: _, ...place } = taken;
     known = [
-      ...known.filter(({ acceptedAt }) => acceptedAt < from),
+      ...known.filter(({ acceptedAt }) => acceptedAt < from).map((each) => furtherIn(places, each)),
       { ...place, acceptedAt: from },
       ...places.slice(at + 1),
     ];

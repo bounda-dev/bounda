@@ -20,6 +20,10 @@ const ofProcess = ({ identity }: { readonly identity: string }): string => `proc
 // What the ids of every command's fields start with.
 export const COMMAND_FIELDS = "command:";
 
+// The position a stored command is judged by, as it has none: that of the first event, so a walk
+// that ended brought it on.
+export const STORED_AT = 1;
+
 export interface CommandOwnerFunction {
   (of: CommandOf): string;
 }
