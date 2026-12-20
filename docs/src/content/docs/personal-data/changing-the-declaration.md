@@ -22,6 +22,8 @@ by category:
 | A shorter retention, such as `6y` to `30d` | waits |
 | An [exemption](/personal-data/categories/) dropped, such as `legal-obligation` to `contract`, that keeps the category past a forgetting, an [objection](/personal-data/forgetting/#after-an-objection) or [the tenant's](/personal-data/forgetting-a-tenant/) | waits |
 | Keeps longer in one way and for less in another | the longer part is accepted by the start, and the rest waits |
+| A law added to [`laws`](/personal-data/categories/#the-laws-the-app-is-under) that does not let a category outlive a forgetting it outlived | waits, the law with it |
+| A law added that ends nothing kept, or one removed | accepted by the start; what the law removed alone required kept waits by its category |
 
 Months against days are compared by their shortest and longest, so `1mo` to `30d` waits too. A start
 that leaves something waiting logs a warning that names the categories, and
@@ -47,7 +49,7 @@ them too:
 const waiting = await app.personalDataChanges();
 // [{ category: "invoices", acceptedAt: "2026-03-01T00:00:00.000Z",
 //    retention: { accepted: "6y", declared: "30d" },
-//    erasedBy: ["requested", "objection", "tenant"], moved: null }]
+//    erasedBy: ["requested", "objection", "tenant"], moved: null, laws: [] }]
 const { changes, behind } = await app.previewPersonalDataChanges();
 // [{ ...waiting[0], persons: 12, restricted: 2,
 //    recipients: [{ port: "customer.billing", persons: 9 }] }]
@@ -87,6 +89,13 @@ await app.as("ops-ana").acceptPersonalDataChanges();
   field in, so a field [moved to a category](#changing-a-category) that keeps less waits as a change
   of its own, listed under the category it moves to with `moved: { from, fields }`, and `moved:
   null` for a change of the category itself.
+- **The laws are part of it.** The database also keeps the [laws](/personal-data/categories/#the-laws-the-app-is-under)
+  it accepted the app under, each with when. A law added that does not let a category outlive a
+  forgetting on request, or after an objection, that it outlived under the laws accepted waits with
+  that category: the change names it in `laws`, `bounda personal-data changes` lists the change under
+  `+` and the law's name, and accepting the change accepts the law. `laws` is empty for a change of
+  the category's own declaration. A copy restored holds the laws it had accepted and takes the
+  others as it starts: what they ended is in the forget ledger with the rest, and is not asked again.
 - **What people are told follows what is kept.** The [export](/personal-data/exporting/) describes
   each category as the code declares it, and its `keptUntil` and `restrictedUntil` say when the
   runtime forgets what it holds, under both.

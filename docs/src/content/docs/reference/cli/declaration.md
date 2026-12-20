@@ -145,7 +145,11 @@ It lists:
 - an erasure exemption dropped;
 - a `legal-obligation` basis left;
 - a field [moved to a category](/personal-data/changing-the-declaration/#changing-a-category) that
-  keeps less.
+  keeps less;
+- first, under `+` and the name of each law added to
+  [`laws`](/personal-data/categories/#the-laws-the-app-is-under) that the database has not accepted,
+  after a line `kept data that <law> does not let you keep`, the categories that law ends the keeping
+  of.
 
 Under each comes how many persons' data goes now, how many of them each recipient is told of, and how
 many more are [restricted](/personal-data/restricting/), whose data goes once the restriction is
