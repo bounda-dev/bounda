@@ -36,10 +36,8 @@ interface CustomerRow {
 
 type Events = Record<string, (payload?: unknown) => unknown>;
 
-// What a test has a command do while its payload is checked and while its handler runs, as a wall
-// clock that steps meanwhile.
-let whileChecking: (() => void) | null = null;
-let whileHandling: (() => void) | null = null;
+// How many times a command's handler ran.
+let handled = 0;
 
 const customer = {
   stateFingerprint: "within-transaction-contract",
@@ -82,12 +80,9 @@ const parcel = {
     sendParcel: {
       module: {
         payload: ({ z, notPersonal }: CommandPayloadArgs) =>
-          z.object({ parcelId: notPersonal(z.string()) }).refine(() => {
-            whileChecking?.();
-            return true;
-          }),
+          z.object({ parcelId: notPersonal(z.string()) }),
         handler: ({ events }: { events: Events }) => {
-          whileHandling?.();
+          handled += 1;
           return [events.parcelSent?.({})];
         },
       },
@@ -148,19 +143,18 @@ type Send = (
  * How an app keeps to its transactions on every storage adapter: what it does inside one goes
  * through that transaction's stores, never through the same database outside it, where a database
  * with a single connection would have the call wait for the transaction that waits for it. Each
- * case moves the clock to where the app once read the database again from inside a transaction: a
- * projection into a read model with an indexed personal field, a command remembering an answer
- * that names nobody, a reseal sealing those answers again, and the retention's forgetting an
- * instance applies again from the forget ledger. Call it inside a `describe` of the adapter's test
- * file.
+ * case goes where the app once read the database again from inside a transaction, the clock moving
+ * as the transaction's work begins: a projection into a read model with an indexed personal field,
+ * a command remembering an answer that names nobody, a reseal sealing those answers again, and the
+ * retention's forgetting an instance applies again from the forget ledger. Call it inside a
+ * `describe` of the adapter's test file.
  */
 export const withinTransactionContract: WithinTransactionContractFunction = ({ create }) => {
   describe("within transaction contract", () => {
     const stops: (() => Promise<void>)[] = [];
 
     afterEach(async () => {
-      whileChecking = null;
-      whileHandling = null;
+      handled = 0;
       for (const stop of stops.splice(0)) await stop();
     });
 
@@ -168,15 +162,24 @@ export const withinTransactionContract: WithinTransactionContractFunction = ({ c
       readonly config: Config;
       readonly calls: readonly string[];
       readonly ledger: Adapter;
+      /**
+       * What the clock does as the work of each transaction of the storage begins, after whatever
+       * its caller read before it: a key read again inside would be due.
+       */
+      entering(step: (() => void) | null): void;
     }
 
     const world = async (retention?: "1h"): Promise<World> => {
       const [storage, keys] = await Promise.all([create(), create()]);
       const ledger = memory();
-      const { adapter, calls } = witnessed(storage);
+      let moving: (() => void) | null = null;
+      const { adapter, calls } = witnessed(storage, () => moving?.());
       return {
         calls,
         ledger,
+        entering: (step) => {
+          moving = step;
+        },
         config: {
           storage: adapter,
           runtime: {
@@ -206,6 +209,9 @@ export const withinTransactionContract: WithinTransactionContractFunction = ({ c
       return app;
     };
 
+    const past = (clock: FixedClock) => () => clock.advance(UNWRAPPED_KEY_TTL_MS);
+    const back = (clock: FixedClock) => () => clock.set(new Date(clock.now().getTime() - 1_000));
+
     const commandsOf = (app: BoundaApp<Registry>) =>
       app.commands as unknown as Record<string, Send>;
 
@@ -216,19 +222,22 @@ export const withinTransactionContract: WithinTransactionContractFunction = ({ c
 
     it("projects into a read model with an indexed personal field once the database's key is due to be read again, and with the clock set back", async () => {
       const clock = createFixedClock(START);
-      const { config, calls } = await world();
+      const { config, calls, entering } = await world();
       const app = await start(config, clock);
       const commands = commandsOf(app);
       await commands.registerCustomer?.({ customerId: "c-1", email: "c-1@example.com" });
       await app.runUntilIdle();
       clock.advance(UNWRAPPED_KEY_TTL_MS);
+      entering(past(clock));
       await commands.registerCustomer?.({ customerId: "c-2", email: "c-2@example.com" });
       await app.runUntilIdle();
       expect(calls).toEqual([]);
-      clock.set(new Date(clock.now().getTime() - 1_000));
+      back(clock)();
+      entering(back(clock));
       await commands.registerCustomer?.({ customerId: "c-3", email: "c-3@example.com" });
       await app.runUntilIdle();
       expect(calls).toEqual([]);
+      entering(null);
       for (const customerId of ["c-1", "c-2", "c-3"]) {
         expect(await byEmail(app, `${customerId}@example.com`)).toEqual({
           customerId,
@@ -237,29 +246,22 @@ export const withinTransactionContract: WithinTransactionContractFunction = ({ c
       }
     });
 
-    it("remembers a command's answer that names nobody though the clock steps back while the command runs, and answers with it again", async () => {
+    it("remembers a command's answer that names nobody though the clock moves while the command runs, and answers with it again", async () => {
       const clock = createFixedClock(START);
-      const { config, calls } = await world();
+      const { config, calls, entering } = await world();
       const commands = commandsOf(await start(config, clock, parcels));
-      let handled = 0;
-      whileHandling = () => {
-        handled += 1;
-        clock.set(new Date(clock.now().getTime() - 1_000));
-      };
+      entering(past(clock));
       const answer = await commands.sendParcel?.({ parcelId: "p-1" }, { idempotencyKey: "k-1" });
       expect(calls).toEqual([]);
       expect(await commands.sendParcel?.({ parcelId: "p-1" }, { idempotencyKey: "k-1" })).toEqual(
         answer,
       );
-      expect(handled).toBe(1);
       expect(calls).toEqual([]);
       // Scheduled, its answer is remembered with the schedule, before any handler runs.
-      whileHandling = null;
-      whileChecking = () => clock.set(new Date(clock.now().getTime() - 1_000));
+      entering(back(clock));
       const later = { idempotencyKey: "k-2", delay: "1h" } as const;
       const scheduled = await commands.sendParcel?.({ parcelId: "p-2" }, later);
       expect(calls).toEqual([]);
-      whileChecking = null;
       expect(scheduled).toMatchObject({ scheduled: true });
       expect(await commands.sendParcel?.({ parcelId: "p-2" }, later)).toEqual(scheduled);
       expect(handled).toBe(1);
@@ -267,11 +269,12 @@ export const withinTransactionContract: WithinTransactionContractFunction = ({ c
 
     it("seals again, in a reseal, the answers the database's key sealed, long after the key was last read", async () => {
       const clock = createFixedClock(START);
-      const { config, calls } = await world();
+      const { config, calls, entering } = await world();
       const app = await start(config, clock, parcels);
       const commands = commandsOf(app);
       const answer = await commands.sendParcel?.({ parcelId: "p-1" }, { idempotencyKey: "k-1" });
       await app.rotateTenantKey({ reseal: true });
+      entering(back(clock));
       // Its answers sealed again, the reseal waits for the last of them to expire.
       const answersSealed = async () => {
         const rotation = (await app.status()).keyRotation;
@@ -287,6 +290,7 @@ export const withinTransactionContract: WithinTransactionContractFunction = ({ c
         answer,
       );
       expect(calls).toEqual([]);
+      expect(handled).toBe(1);
     });
 
     it("applies again, as an instance starts, the retention's forgetting its forget ledger holds and its store lost", async () => {

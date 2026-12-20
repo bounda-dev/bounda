@@ -15,6 +15,7 @@ import { readPart } from "../test-support.ts";
 import { epochMark, epochNumber } from "./blind-index.ts";
 import { isSealed } from "./crypto.ts";
 import { RESEAL_SWITCH_MS } from "./reseal.ts";
+import { UNWRAPPED_KEY_TTL_MS } from "./wrapped-keys.ts";
 
 interface CustomerRow {
   readonly customerId: string;
@@ -262,7 +263,18 @@ const setUp = async (adapter: Adapter, batchSize?: number) => {
     clock.advance(RESEAL_SWITCH_MS);
     await app.runUntilIdle();
   };
-  return { app, clock, adapter, logged, queries, register, emailOf, keyFingerprints, reseal };
+  return {
+    app,
+    clock,
+    adapter,
+    logged,
+    commands,
+    queries,
+    register,
+    emailOf,
+    keyFingerprints,
+    reseal,
+  };
 };
 
 // The memory adapter hands out the stores the app writes, which a test can make fail.
@@ -520,6 +532,56 @@ describe.each(adapters)("a reseal of the tenant's personal data, %s", (_, adapte
     expect(await queries.byEmail?.({ email: "bob@example.com" })).toMatchObject({
       customerId: "bob",
     });
+  });
+
+  it("has an instance that only projects learn of the key another instance's reseal put in force: it marks the table as under the previous one until the reseal rebuilds it, and indexes under the new one after", async () => {
+    const adapter = adapterOf();
+    const projecting = await setUp(adapter);
+    const resealing = await setUp(adapter);
+    const advance = (ms: number) => {
+      projecting.clock.advance(ms);
+      resealing.clock.advance(ms);
+    };
+    // The projecting instance sends nothing and asks nothing: only its projection reads the
+    // database's key.
+    const register = async (customerId: string) => {
+      await resealing.commands.registerCustomer?.({
+        customerId,
+        email: `${customerId}@example.com`,
+        plan: "pro",
+      });
+      await projecting.app.runUntilIdle();
+    };
+    const found = async (customerId: string) =>
+      resealing.queries.byEmail?.({ email: `${customerId}@example.com` });
+    await register("ana");
+    const before = (await adapter.inspect())
+      .find(({ store }) => store === "indexKeys")
+      ?.rows.find(({ scope }) => scope === "app");
+    await resealing.app.rotateTenantKey({ reseal: true });
+    await resealing.app.runUntilIdle();
+    expect(readPart((await resealing.app.status()).keyRotation)?.reseal).toMatchObject({
+      step: "replacing",
+    });
+
+    advance(UNWRAPPED_KEY_TTL_MS);
+    await register("bob");
+    const stores = await adapter.createStorage();
+    expect(await stores.checkpointStore.get(epochMark("customers"))).toBe(
+      await epochNumber(String(before?.fingerprint)),
+    );
+    expect(await found("bob")).toMatchObject({ customerId: "bob" });
+
+    advance(RESEAL_SWITCH_MS);
+    await resealing.app.runUntilIdle();
+    expect(readPart((await resealing.app.status()).keyRotation)?.reseal).toMatchObject({
+      step: "complete",
+    });
+    // The previous key destroyed, a search matches the key in force alone.
+    await register("cy");
+    for (const customerId of ["ana", "bob", "cy"]) {
+      expect(await found(customerId)).toMatchObject({ customerId });
+    }
   });
 
   it("serves every read while the keys are replaced, and refuses another rotation and the retirement meanwhile", async () => {

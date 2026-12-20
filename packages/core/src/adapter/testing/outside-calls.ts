@@ -11,7 +11,11 @@ export interface Witnessed {
 }
 
 export interface WitnessedFunction {
-  (adapter: Adapter): Witnessed;
+  /**
+   * `entering` runs as the work of each transaction begins, so a test can move its clock between
+   * what the caller read before the transaction and what it does inside.
+   */
+  (adapter: Adapter, entering?: () => void): Witnessed;
 }
 
 interface Transaction {
@@ -42,7 +46,7 @@ const isWork = (value: unknown): value is Work => typeof value === "function";
  * transaction, which waits for the call: the app stops there for good. Here it throws instead, on
  * any adapter, with the call's name.
  */
-export const witnessed: WitnessedFunction = (adapter) => {
+export const witnessed: WitnessedFunction = (adapter, entering) => {
   const database = {};
   const calls: string[] = [];
 
@@ -60,7 +64,10 @@ export const witnessed: WitnessedFunction = (adapter) => {
     async (given) => {
       const transaction: Transaction = { database, open: true };
       try {
-        return await running.run([...(running.getStore() ?? []), transaction], () => work(given));
+        return await running.run([...(running.getStore() ?? []), transaction], () => {
+          entering?.();
+          return work(given);
+        });
       } finally {
         // What the work started and did not wait for is no longer part of it.
         transaction.open = false;

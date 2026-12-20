@@ -97,6 +97,17 @@ describe("witnessed", () => {
     expect(calls).toEqual(["adapter.rebuildReadModel().table.count"]);
   });
 
+  it("runs what it is given as the work of each transaction begins, after what its caller did before", async () => {
+    const order: string[] = [];
+    const { adapter } = witnessed(memory(), () => order.push("entering"));
+    const storage = await adapter.createStorage();
+    order.push("before");
+    await storage.transact(async () => {
+      order.push("work");
+    });
+    expect(order).toEqual(["before", "entering", "work"]);
+  });
+
   it("hands on what is no port as it is", async () => {
     const plain = memory();
     const { adapter } = witnessed(plain);
