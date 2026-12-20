@@ -337,11 +337,15 @@ const linksOf = (
   return links;
 };
 
-const keepingUnder = (
-  declaration: AcceptedDeclaration | null,
-  categories: PersonalCategories,
-  asked?: string,
-): Keeping => {
+export interface KeepingUnderFunction {
+  (
+    declaration: AcceptedDeclaration | null,
+    categories: PersonalCategories,
+    asked?: string,
+  ): Keeping;
+}
+
+export const keepingUnder: KeepingUnderFunction = (declaration, categories, asked) => {
   const accepted = new Map(Object.entries(declaration?.categories ?? {}));
   const links = linksOf(declaration, categories, asked);
   const ownRulesOf = (name: string): readonly CategoryRule[] =>

@@ -576,6 +576,18 @@ describe.each([
     );
 
     it.each([
+      ["first", { street: "invoices", city: "receipts" }],
+      ["last", { street: "receipts", city: "invoices" }],
+    ] as const)(
+      "keeps one that gives two fields the forgetting reaches neither of where it is kept for longer, the %s",
+      async (_which, fields) => {
+        const live = await deployed({ fields: { addr: "contact" } }, { fields, upcast: split });
+        await live.forget("c-1", "contact");
+        expect(await live.held()).toEqual({ addr: "invoices" });
+      },
+    );
+
+    it.each([
       [
         { street: "invoices", city: "contact" },
         "invoices",
@@ -629,6 +641,66 @@ describe.each([
       expect(await live.held()).toEqual({ street: "books", city: null });
       expect(await live.exports("the addr, street")).toBe(true);
       expect(await live.exports("the addr, city")).toBe(false);
+    });
+
+    // `invoices` keeps the whole value for the part the law keeps there.
+    describe("the part of one kept for another field, readable while a move waits", () => {
+      const ended = async () => {
+        const live = await deployed(
+          { fields: { addr: "receipts" } },
+          { fields: { street: "invoices", city: "contact" }, upcast: parts },
+        );
+        // The worker leaves it where the move waits, and no one forgets it: the year ends.
+        await live.pass(0.01);
+        await live.pass(400);
+        return live;
+      };
+      const forgotten = async () => {
+        const adapter = open();
+        const deploy = deployment();
+        const first = await deploy(adapter, { fields: { addr: "contact" } });
+        await first.order();
+        await first.app.stop();
+        const fields = { street: "invoices", city: "contact" } as const;
+        const second = await deploy(adapter, { fields, upcast: parts });
+        await second.forget("c-1", "contact");
+        await second.app.stop();
+        const live = await deploy(adapter, {
+          fields: { ...fields, street: "receipts" },
+          upcast: parts,
+        });
+        await live.pass(400);
+        return live;
+      };
+
+      it.each([
+        ["its own, past its retention", ended, "receipts->contact", "invoices"],
+        ["the other's, once forgotten", forgotten, "invoices->receipts", null],
+      ] as const)(
+        "is destroyed as the move is accepted: %s",
+        async (_which, kept, asks, street) => {
+          const live = await kept();
+          expect(await live.held()).toEqual({ addr: "invoices" });
+          expect(await live.asked()).toContain(asks);
+          expect(await live.exports("the addr, city")).toBe(true);
+          await live.app.acceptPersonalDataChanges();
+          await live.pass(0.01);
+          expect(await live.held()).toMatchObject({ city: null });
+          expect(await live.exports("the addr, city")).toBe(false);
+          await live.pass(0.001);
+          expect(await live.held()).toEqual({ street, city: null });
+        },
+      );
+
+      it.each([
+        ["its own, past its retention", ended],
+        ["the other's, once forgotten", forgotten],
+      ] as const)("ends with the other when nobody accepts it: %s", async (_which, kept) => {
+        const live = await kept();
+        await live.pass(6 * 366 - 400);
+        expect(await live.held()).toEqual({ addr: null });
+        expect(await live.exports("the addr, city")).toBe(false);
+      });
     });
 
     it("destroys the part of one kept for another field, though its field moved again before the worker got there", async () => {
