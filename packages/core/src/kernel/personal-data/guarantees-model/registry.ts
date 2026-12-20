@@ -197,10 +197,10 @@ export const registryOf = (
             evolve,
           },
           // Names the customer and holds nothing of theirs: their activity, which a retention
-          // counts from.
+          // counts from. `said` is text of nobody's that may read as a value of theirs.
           customerVisited: {
-            payload: ({ z, person }: EventPayloadArgs) =>
-              z.object({ customerId: person(z.string()) }),
+            payload: ({ z, person, notPersonal }: EventPayloadArgs) =>
+              z.object({ customerId: person(z.string()), said: notPersonal(z.string()) }),
             evolve: ({ state }: Folding) => state,
           },
         },
@@ -211,9 +211,9 @@ export const registryOf = (
           visit: {
             module: {
               payload: ({ z, notPersonal }: CommandPayloadArgs) =>
-                z.object({ customerId: notPersonal(z.string()) }),
-              handler: ({ command, events }: Handling) => [
-                events.customerVisited?.({ customerId: command.payload.customerId }),
+                z.object({ customerId: notPersonal(z.string()), said: notPersonal(z.string()) }),
+              handler: ({ command: { payload }, events }: Handling) => [
+                events.customerVisited?.({ customerId: payload.customerId, said: payload.said }),
               ],
             },
           },

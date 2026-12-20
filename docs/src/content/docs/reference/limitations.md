@@ -282,16 +282,30 @@ A [restriction](/personal-data/restricting/) leaves a person's rows out of what 
     drops what it answers, so `SELECT *` with `matching: []` shows the blind index, the key and the sealed
     text of what was kept: name in `matching` every sealed field it selects.
 
-It also covers more than it has to in one case. A field [moved to another
+It also covers more than it has to in two cases. A field [moved to another
 category](/personal-data/changing-the-declaration/#changing-a-category) can leave an event with a value
 in force and one a forgetting kept in the same category. What a projection makes while it handles that
 event of a value it read in force, as `` `Lives at ${row.address}` ``, or copies to that category from
 another, is restricted as the kept one is, since nothing tells which of the two it comes from. Written
 back as it was read, the value stays in force.
 
-And it covers less than it might in another. A command a policy or a process dispatches on a
-[basis](/personal-data/restricting/#processing-restricted-data-anyway), or the app does, may record again
-a value a forgetting kept. The event is the app's own act: nothing tells that value from one the person has
+The other is a person who is back and gives the value a forgetting kept, in an event's field of one
+category, to a projection or a process that reads it in another. Only a field of the same category
+[gives it again](/personal-data/read-models/#written-back-by-a-projection), so there it stays
+restricted, and goes when the retention of the kept one ends. A different value is in force. A field no
+longer marked personal gives nothing again either. Nor does, in a read model, one left in the category
+its column moved from: a rebuild fills the rows under the new category, and nothing in them tells the old
+one. The state of a process, which no rebuild fills, keeps the category each value was kept in, and there
+a field of either gives it again.
+
+And it covers less than it might in two others. One is a copy in another category: a projection or a
+process that reads a kept value and writes it in a field of another category, at an event that gives the
+same text in any field, writes what the event gives. Nothing tells which of the two it wrote, and
+leaving it out could lose what the person has just given.
+
+The other is a command. One that a policy, a process or the app dispatches on a
+[basis](/personal-data/restricting/#processing-restricted-data-anyway) may record again a value a
+forgetting kept. The event is the app's own act: nothing tells that value from one the person has
 just given, so it is in force, with a retention of its own, and the event says the basis in
 `metadata.restrictionBasis`. Record only what that basis needs.
 

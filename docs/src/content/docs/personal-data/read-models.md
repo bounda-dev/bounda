@@ -236,11 +236,17 @@ writes, by the first of these that holds:
 
 | The value written is | It goes |
 | --- | --- |
-| The event's: equal to a field of its payload or to a whole element of one, such as `address.city`, or the same text trimmed or in another case | Under the key the event gives, so what a person who is back gives reads as any other, also when it is the same as before |
+| The event's: equal to a field of its payload or to a whole element of one, such as `address.city`, or the same text trimmed or in another case | Under the key the event gives, so what a person who is back gives reads as any other. A kept value read in the column's category is an exception: only the same person's field of that category gives it again |
 | Equal to one read in the column's category | Under the key that one was read under, the one in force when it was read under both |
 | Equal to one read in another category | Under the key the event gives, if it was in force there; if it was kept, as the forgetting left the column's category: restricted when it kept that one too, forgotten when it did not |
 | Anything else, a kept value of the column's category having been read | Under that kept key, as it may derive from it; of several, the one whose retention ends first |
 | Anything else | Under the key the event gives; of an event that [holds both](#what-a-forgetting-kept) in the category, the kept one ([a limit](/reference/limitations/#restricted-rows)) |
+
+A country or a yes is often the same text in two fields that have nothing to do with each other. So an
+event that says `Spain` in a field of another category, or in one that is not personal, leaves
+restricted the `Spain` a forgetting kept. Keep a column in the category of the event's field it copies:
+in another one, what a person who is back gives [stays restricted](/reference/limitations/#restricted-rows)
+if it is the same as before.
 
 So composing or transforming what the event gives, as `` `Lives at ${event.payload.address}` `` does, in
 a projection that read a kept value of that category, restricts the result. It does not lift by
