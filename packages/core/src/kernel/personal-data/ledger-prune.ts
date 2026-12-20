@@ -308,7 +308,6 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
   const retentionDue = appRetentionDue({
     categories: rules.categories,
     batchSize: rules.batchSize,
-    checkpoints: storage.checkpointStore,
   });
   const due = dueKeysOf({
     entry,

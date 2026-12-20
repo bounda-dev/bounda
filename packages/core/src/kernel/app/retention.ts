@@ -84,7 +84,6 @@ export const createRetention: CreateRetentionFunction = ({
   const retentionDue = appRetentionDue({
     categories: personalCategories,
     batchSize: config.runtime.dispatcher.batchSize,
-    checkpoints: written.checkpointStore,
   });
   return { recordsActivity, retention, retentionDue };
 };

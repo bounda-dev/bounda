@@ -18,7 +18,7 @@ import {
   createCheckpointedSubscriber,
   PartialBatchError,
 } from "../dispatch/delivery.ts";
-import type { BlindIndexer } from "../personal-data/blind-index.ts";
+import type { BlindIndexer, DatabaseIndexer } from "../personal-data/blind-index.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
 import { noteReads } from "../personal-data/reads.ts";
 import type { ProjectionRuntime, ReadModelRuntime } from "../read-model/build-read-models.ts";
@@ -286,6 +286,8 @@ interface ProjectionClaim extends CheckpointClaim {
   >;
   readonly keys: SealingKeys;
   readonly redacted: RedactedValues;
+  // Under the database's keys as read before the transaction opened.
+  readonly indexer: BlindIndexer | null;
 }
 
 /**
@@ -293,7 +295,7 @@ interface ProjectionClaim extends CheckpointClaim {
  */
 export interface SealingSource {
   readonly keys: SealingKeySource;
-  readonly indexer: BlindIndexer | null;
+  readonly indexer: DatabaseIndexer | null;
   /**
    * Where the old values a redaction kept are read, by its event's id.
    */
@@ -419,8 +421,10 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
           keys: sealing.keys,
           events,
           redactions: sealing.redactions,
-          run: (keys, redacted) =>
-            storage.transact({
+          run: async (keys, redacted) => {
+            // Before the transaction opens: nothing inside it waits for the store to be read.
+            const indexer = layout.indexed ? ((await sealing.indexer?.held()) ?? null) : null;
+            return storage.transact({
               subscriber: name,
               wait,
               work: (transaction) =>
@@ -438,10 +442,12 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
                   transaction,
                   keys,
                   redacted,
+                  indexer,
                 }),
-            }),
+            });
+          },
         }),
-      process: async (events, { transaction, keys, redacted }) => {
+      process: async (events, { transaction, keys, redacted, indexer }) => {
         // The checkpoint stands at the start: the batch is the first the table holds.
         const filledFrom = startedAt();
         if (filledFrom !== null) {
@@ -456,15 +462,13 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
           sealing: {
             layout,
             keys,
-            indexer: layout.indexed
-              ? await tableIndexer({
-                  indexer: sealing.indexer,
-                  readModel: readModel.name,
-                  checkpoints: transaction.checkpointStore,
-                  table: transaction.table,
-                  writes: true,
-                })
-              : null,
+            indexer: await tableIndexer({
+              indexer,
+              readModel: readModel.name,
+              checkpoints: transaction.checkpointStore,
+              table: transaction.table,
+              writes: true,
+            }),
             redacted,
           },
           logger,

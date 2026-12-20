@@ -222,6 +222,7 @@ const setup = async (from: Registry = registry) => {
         await crypto.subtle.importKey("raw", new Uint8Array(32), "HKDF", false, ["deriveKey"]),
       ),
       lookups: async (key) => [key],
+      held: () => Promise.reject(new Error("not asked")),
     },
   });
   const table = (name: string): Table => {

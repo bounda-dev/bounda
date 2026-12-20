@@ -7,8 +7,9 @@ import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import { openTestTenantKeys, testMaster } from "../test-support.ts";
 import { epochMark, epochNumber, indexedText, openDatabaseKey } from "./blind-index.ts";
 import { fingerprintOf, generateWrappableKey, toBase64, withRawKey } from "./crypto.ts";
+import { RESEAL_SWITCH_MS } from "./reseal.ts";
 import type { TenantKeys } from "./tenant-keys.ts";
-import { createPersonalKeyWrapping } from "./wrapped-keys.ts";
+import { createPersonalKeyWrapping, UNWRAPPED_KEY_TTL_MS } from "./wrapped-keys.ts";
 
 const wrappingUnder = (tenantKeys: TenantKeys) =>
   createPersonalKeyWrapping({ tenantKeys, master: testMaster, clock: createFixedClock() });
@@ -255,6 +256,76 @@ describe("openDatabaseKey", () => {
     await opened.indexer.index(args);
     expect(get).toHaveBeenCalled();
     vi.restoreAllMocks();
+  });
+
+  it("hands out the keys as read now, which read the store again when due and never after: what a transaction takes before it opens", async () => {
+    const store = createMemoryIndexKeyStore();
+    const clock = createFixedClock();
+    const wrapping = wrappingUnder(await openTestTenantKeys());
+    const opened = await openDatabaseKey({ store, wrapping, clock, ttlMs: 1_000 });
+    const readAt = clock.now().getTime();
+    const args = { readModel: "customers", field: "email", type: "string" as const, value: "a@x" };
+    const before = await opened.indexer.index(args);
+    const sealedBefore = await opened.atRest.seal("state");
+    const [lookup] = await opened.atRest.lookups("k-1");
+    const from = (await store.get()) as NonNullable<Awaited<ReturnType<typeof store.get>>>;
+    const to = (await wrapping.generate()).stored;
+    await store.supersede(from, to, await wrapping.wrapped(from), clock.now());
+    // Taken within the time what was read stands for, they are the keys of before the reseal.
+    clock.advance(999);
+    const indexer = await opened.indexer.held();
+    const atRest = await opened.atRest.held();
+    const reads = [vi.spyOn(store, "get"), vi.spyOn(store, "previous")];
+    // However long the transaction that took them waits and lasts, and though the clock goes back.
+    for (const moved of [1, 3_600_000, -7_200_000]) {
+      clock.set(new Date(clock.now().getTime() + moved));
+      expect(indexer.epoch).toBe(from.fingerprint);
+      expect(await indexer.index(args)).toBe(before);
+      expect(await indexer.indexAll(args)).toEqual([before]);
+      expect((await indexer.pinned()).epoch).toBe(from.fingerprint);
+      expect((await indexer.forTable({} as never)).epoch).toBe(from.fingerprint);
+      expect(await atRest.open(await atRest.seal("next"))).toBe("next");
+      expect(await atRest.open(sealedBefore)).toBe("state");
+      expect(await atRest.lookup("k-1")).toBe(lookup);
+      expect(await atRest.lookups("k-1")).toEqual([lookup]);
+    }
+    for (const read of reads) expect(read).not.toHaveBeenCalled();
+    // Taken once that time has passed, they are read again: the reseal's, the previous one kept.
+    clock.set(new Date(readAt + 1_000));
+    const indexerAfter = await opened.indexer.held();
+    for (const read of reads) expect(read).toHaveBeenCalledTimes(1);
+    const atRestAfter = await opened.atRest.held();
+    for (const read of reads) expect(read).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
+    const after = await indexerAfter.index(args);
+    expect(indexerAfter.epoch).toBe(to.fingerprint);
+    expect(after).not.toBe(before);
+    expect(await indexerAfter.indexAll(args)).toEqual([after, before]);
+    expect(await atRestAfter.open(sealedBefore)).toBe("state");
+    expect(await atRestAfter.lookups("k-1")).toEqual([await atRestAfter.lookup("k-1"), lookup]);
+    // A table under the previous key by its mark is written under it by what was held, too.
+    const marks = new Map<string, number>([
+      [epochMark("customers"), await epochNumber(from.fingerprint)],
+    ]);
+    const table = {
+      readModel: "customers",
+      checkpoints: {
+        get: async (name: string) => marks.get(name) ?? 0,
+        set: async (name: string, value: number) => {
+          marks.set(name, value);
+        },
+      },
+      isEmpty: async () => false,
+      writes: true,
+    };
+    expect(await (await indexerAfter.forTable(table)).index(args)).toBe(before);
+    // What the earlier transaction holds is as it took it.
+    expect(await indexer.index(args)).toBe(before);
+    await expect(atRest.open(await atRestAfter.seal("later"))).rejects.toThrow();
+  });
+
+  it("leaves a transaction that took the keys as old as they may be a whole key cache's time to end before a reseal seals again", () => {
+    expect(RESEAL_SWITCH_MS - UNWRAPPED_KEY_TTL_MS).toBeGreaterThanOrEqual(UNWRAPPED_KEY_TTL_MS);
   });
 
   it("names a database key's epoch by a positive number, and a read model's mark after it", async () => {

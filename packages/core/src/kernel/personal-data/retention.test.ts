@@ -1790,7 +1790,6 @@ describe("the retention and the forget ledger", () => {
     const due = retentionDueOf({
       categories: categoriesOf(30 * DAY),
       batchSize: 2,
-      checkpoints: storage.checkpointStore,
     });
     const isDue = (person: string) => due(storage, person, clock.now(), null);
     for (const person of ["c-1", "c-2", "c-3", "c-4"]) await touch(person);
@@ -1810,6 +1809,25 @@ describe("the retention and the forget ledger", () => {
     expect(await isDue("c-3")).toBe(false);
     await storage.persons.record({ person: "c-4", position: 99, forgottenAt: day(30) });
     expect(await isDue("c-4")).toBe(false);
+  });
+
+  it("reads how far its records reach on the stores it is given, as those of the transaction it is asked in", async () => {
+    const { record, touch, advance, clock, storage } = await setUp();
+    const due = retentionDueOf({ categories: categoriesOf(30 * DAY), batchSize: 2 });
+    await touch("c-1");
+    await record();
+    advance(30);
+    await touch("c-1");
+    expect(await due(storage, "c-1", clock.now(), null)).toBe(false);
+    expect(
+      await storage.transact((transaction) => due(transaction, "c-1", clock.now(), null)),
+    ).toBe(false);
+    // Stores whose records reach past that activity, whatever the storage's own say.
+    const reaching = {
+      ...storage,
+      checkpointStore: { ...storage.checkpointStore, get: async () => Number.MAX_SAFE_INTEGER },
+    };
+    expect(await due(reaching, "c-1", clock.now(), null)).toBe(true);
   });
 
   it("says keys are due as their category's retention would forget them now, every one of them", async () => {
@@ -1858,7 +1876,6 @@ describe("the retention and the forget ledger", () => {
         },
       }),
       batchSize: 2,
-      checkpoints: storage.checkpointStore,
     });
     await storage.personalKeys.add("c-1", "profile", testPersonalKey("1"));
     await storage.personalKeys.add("c-1", "invoices", testPersonalKey("2"));
@@ -2119,7 +2136,6 @@ describe("the retention and the forget ledger", () => {
     const due = retentionDueOf({
       categories: categoriesOf(DAY),
       batchSize: 2,
-      checkpoints: storage.checkpointStore,
     });
     expect(await due(storage, "c-5", new Date(clock.now().getTime() + 2 * DAY), null)).toBe(false);
   });
