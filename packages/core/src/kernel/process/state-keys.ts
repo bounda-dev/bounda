@@ -92,9 +92,9 @@ export const stateKeys: StateKeysFunction = ({ state, keys, eventStore, inForce,
       return fieldsGiving({ payload }, value).length > 0;
     };
     // In the category it was read in, as the backfill that moves it to the field's new one moves it
-    // as it was kept.
+    // as it was kept, unless the person gives it again in either.
     const left = same.find((read) => read.field === field);
-    if (left !== undefined && !again(left.category)) {
+    if (left !== undefined && !again(left.category) && !again(category)) {
       return under(await ring.inPlaceOf(person, [left]), left.category);
     }
     // Nor does it lift a copy of it in another field of that category.

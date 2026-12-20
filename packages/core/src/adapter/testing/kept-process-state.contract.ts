@@ -395,7 +395,7 @@ const CASES: readonly Case[] = [
     inForce: [],
   },
   {
-    name: "and copied at no deadline to a category the forgetting destroyed",
+    name: "by a deadline that copies it to a category the forgetting destroyed, where it leaves none",
     given: async (world) => {
       await keptThen("scheduleCopyFirst")(world);
       await world.pass(1);

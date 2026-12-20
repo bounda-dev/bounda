@@ -322,6 +322,12 @@ describe("stateKeys", () => {
     );
   });
 
+  it("puts it in force when the person gives it again in the category it waits to move to", async () => {
+    const world = await keptState();
+    const on = { carrier: world.carrier, event: await given(world, { mail: "Spain" }) };
+    expect(await world.sealedUnder(on, "first", "Spain", "contact")).toBe("contact in force");
+  });
+
   // Sealed under a key gone or replaced meanwhile, as by a reseal that went past the stream, it
   // would be lost before its retention ends.
   it("has the append refused once the kept key it seals under is gone", async () => {
