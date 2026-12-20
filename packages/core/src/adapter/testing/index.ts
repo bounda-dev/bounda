@@ -56,6 +56,11 @@ export type {
 } from "./inspection.contract.ts";
 export { inspectionContract } from "./inspection.contract.ts";
 export type {
+  KeptProcessStateContractArgs,
+  KeptProcessStateContractFunction,
+} from "./kept-process-state.contract.ts";
+export { keptProcessStateContract } from "./kept-process-state.contract.ts";
+export type {
   KeptValuesContractArgs,
   KeptValuesContractFunction,
   KeptValuesTarget,

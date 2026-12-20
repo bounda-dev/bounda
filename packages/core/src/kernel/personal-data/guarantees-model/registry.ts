@@ -4,6 +4,7 @@ import type {
   EventPayloadArgs,
   PayloadArgs,
 } from "../../../modules/payload.ts";
+import type { ProcessStateArgs } from "../../../modules/process.ts";
 import type { Registry } from "../../../modules/registry.ts";
 import type { FieldsArgs } from "../../../modules/view.ts";
 import { stamped } from "../../../testing/stamped.ts";
@@ -22,6 +23,8 @@ export interface Declaration {
   // How long the app keeps a person nobody names, `null` for ever.
   readonly idle: "3y" | null;
   readonly address: Category | null;
+  // What the process reads what a forgetting kept on, `null` for no basis.
+  readonly follows: "erasure-exemption" | null;
 }
 
 export const FIRST: Declaration = {
@@ -29,6 +32,7 @@ export const FIRST: Declaration = {
   contact: { retention: "1y" },
   idle: null,
   address: "records",
+  follows: "erasure-exemption",
 };
 
 interface EntryRow {
@@ -62,6 +66,18 @@ interface Handling {
   readonly command: { readonly payload: Readonly<Record<string, string>> };
   readonly state: { readonly read: readonly unknown[] };
   readonly events: Readonly<Record<string, (payload: unknown) => unknown>>;
+}
+
+// The tax ids of the customer's first invoice and of their last.
+interface Followed {
+  readonly first: string | null;
+  readonly last: string | null;
+  readonly steps: number;
+}
+
+interface Following {
+  readonly state: Followed;
+  readonly event: { readonly payload: { readonly taxId?: string | null } };
 }
 
 interface Projecting<Row extends object> {
@@ -109,11 +125,13 @@ const appending = (event: string, fields: readonly string[]) => ({
 });
 
 /**
- * The app under test as a deploy declares it. `heard` is told the state `peek` was given.
+ * The app under test as a deploy declares it. `heard` is told the state `peek` was given, and
+ * `stepped` the one each step of the process was.
  */
 export const registryOf = (
-  { records, contact, address }: Declaration,
+  { records, contact, address, follows }: Declaration,
   heard: (state: unknown) => void,
+  stepped: (state: unknown) => void,
 ): Registry => {
   const personal = (category: Category | null) => (args: EventPayloadArgs | CommandPayloadArgs) => {
     const { z } = args;
@@ -225,7 +243,51 @@ export const registryOf = (
           },
         },
         policies: {},
-        processes: {},
+        // Follows each customer from their first invoice on, and writes its state whole at each
+        // invoice and each visit.
+        processes: {
+          following: {
+            module: {
+              config: ({
+                events,
+              }: {
+                readonly events: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+              }) => ({
+                startedBy: [events.customer?.InvoiceIssued],
+                timeout: "36500d",
+              }),
+              state: ({ z, personal: marked, notPersonal }: ProcessStateArgs) => {
+                const taxId = () =>
+                  marked(z.string(), { category: "invoices" as never })
+                    .nullable()
+                    .default(null);
+                return z.object({
+                  first: taxId(),
+                  last: taxId(),
+                  steps: notPersonal(z.number()).default(0),
+                });
+              },
+              ...(follows === null ? {} : { restricted: follows }),
+            },
+            handlers: {
+              customer: {
+                invoiceIssued: {
+                  handler: ({ state, event }: Following) => {
+                    stepped(state);
+                    const { taxId = null } = event.payload;
+                    return { first: state.first ?? taxId, last: taxId, steps: state.steps + 1 };
+                  },
+                },
+                customerVisited: {
+                  handler: ({ state }: Following) => {
+                    stepped(state);
+                    return { steps: state.steps + 1 };
+                  },
+                },
+              },
+            },
+          },
+        },
       },
     },
     readModels: {

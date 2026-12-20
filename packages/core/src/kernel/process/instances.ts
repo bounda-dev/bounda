@@ -17,6 +17,7 @@ import {
   type ProcessInstance,
   processAggregateType,
 } from "./lifecycle.ts";
+import { decided } from "./state-keys.ts";
 
 /**
  * The streams `process:<aggregate>.<process>:<instanceId>`, appended at the version the instance
@@ -90,15 +91,20 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
       (event) => (event.payload as { readonly state?: object }).state !== undefined,
     );
     const unread = carrier === undefined ? undefined : unreadOf(carrier);
-    const instance: Viewed = {
-      ...folded,
-      ...(unread === undefined
+    const loaded =
+      unread === undefined
         ? loadedState(process, folded.state, instanceId)
         : {
             state: folded.state,
             refused: { error: unread.error, unread: { person: carrier?.person ?? null } },
-          }),
+          };
+    const instance: Viewed = {
+      ...folded,
+      ...loaded,
+      // For a step that runs no handler and hands it on as it is.
+      state: decided(loaded.state, { carrier: carrier ?? null, event: null }),
       persons: opened,
+      carrier: carrier ?? null,
       [VIEW]: view,
     };
     return instance;

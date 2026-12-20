@@ -12,7 +12,7 @@ import { ADAPTERS, type AdapterName, createWorld } from "./world.ts";
 //   - what a forgetting destroyed is read by nothing again: no event, read model, snapshot, command
 //     stored, dead letter nor export, after a restore too;
 //   - nothing is destroyed that the database accepted to keep, until the change is accepted;
-//   - what a forgetting kept is read only by a query that names a basis.
+//   - what a forgetting kept is read only by a query, or a process, that names a basis.
 //
 // `model.ts` says what must still be read after each step, `world.ts` takes the step on the app and
 // reads it, `registry.ts` is the app, and `sequence.ts` compares the two.
@@ -61,6 +61,7 @@ const CHANGE = fc.oneof(
     }),
   },
   { weight: 1, arbitrary: fc.record({ idle: fc.constantFrom("3y", null) }) },
+  { weight: 1, arbitrary: fc.record({ follows: fc.constantFrom("erasure-exemption", null) }) },
 );
 
 const STEP: fc.Arbitrary<Step> = fc.oneof(
@@ -544,6 +545,18 @@ const PINNED: readonly Pinned[] = [
       deploy({ address: "invoices" }),
       { do: "rebuild", readModel: "accounts" },
     ],
+  },
+  {
+    name: "what a process writes back of what was kept ends with it, and gives nobody a new key",
+    steps: [by("invoice"), forget(), by("visit"), wait(400), by("visit"), wait(1900)],
+  },
+  {
+    name: "a process writes back what it read as it was, kept beside what was given since",
+    steps: [by("invoice"), forget(), wait(400), by("invoice"), by("visit"), wait(1900)],
+  },
+  {
+    name: "a process that no longer names a basis reads nothing kept of its state",
+    steps: [by("invoice"), forget(), by("visit"), deploy({ follows: null }), by("visit")],
   },
   {
     name: "what a forgetting kept moves back, kept as it was",

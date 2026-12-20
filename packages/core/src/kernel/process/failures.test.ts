@@ -112,6 +112,7 @@ const instance = (overrides: Partial<ProcessInstance> = {}): ProcessInstance => 
   followUps: new Set(),
   failure: { eventId: "e-1", letterId: "letter-1" },
   persons: [],
+  carrier: null,
   ...overrides,
 });
 

@@ -108,6 +108,8 @@ export interface ExpectedRows {
 export interface Expected {
   // Opened by the export, and by a query on any basis.
   readonly held: ReadonlySet<string>;
+  // Handed to the process by the last step.
+  readonly handed: readonly string[];
   // Opened by a command, which no basis was named for.
   readonly inForce: ReadonlySet<string>;
   // The read models' copies of what its event no longer opens, kept in the category of the column
@@ -137,7 +139,7 @@ export interface Expected {
 /**
  * @param into - The defects whose promise is expected kept all the same.
  */
-export const expectedOf = ({ db }: State, into: readonly Defect[] = []): Expected => {
+export const expectedOf = ({ db, handed }: State, into: readonly Defect[] = []): Expected => {
   const read = db.values.filter((value) => !value.redacted);
   const opened = read.filter((value) => opens({ db }, value));
   const texts = (values: readonly Value[]) => new Set(values.map(({ text }) => text));
@@ -218,7 +220,13 @@ export const expectedOf = ({ db }: State, into: readonly Defect[] = []): Expecte
     };
   };
   return {
-    held: texts(opened.filter(({ under }) => under !== "clear")),
+    held: new Set([
+      ...texts(opened.filter(({ under }) => under !== "clear")),
+      ...db.followed
+        .filter(({ under }) => db.keys.some(({ id }) => id === under))
+        .map(({ text }) => text),
+    ]),
+    handed,
     inForce: texts(opened.filter((value) => !value.kept)),
     stale: new Set([
       ...texts(read.filter((value) => !opened.includes(value) && copyKey(value) !== undefined)),

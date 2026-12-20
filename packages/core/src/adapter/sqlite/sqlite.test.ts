@@ -33,6 +33,7 @@ import {
   idempotencyStoreContract,
   inboxLedgerContract,
   inspectionContract,
+  keptProcessStateContract,
   keptValuesContract,
   latestSchemaContract,
   pendingEvent,
@@ -250,6 +251,7 @@ describe("the SQLite stores on node:sqlite", () => {
     locking: "single-writer",
   });
   restrictedReadsContract({ create: async () => nodeSqlite().adapter });
+  keptProcessStateContract({ create: async () => nodeSqlite().adapter });
   keptValuesContract({
     create: async () => ({
       storage: nodeSqlite().adapter,
