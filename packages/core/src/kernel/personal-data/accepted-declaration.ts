@@ -473,6 +473,26 @@ const changeOf = (
       };
 };
 
+export interface KeepsAsMuchArgs {
+  readonly declaration: AcceptedDeclaration | null;
+  readonly categories: PersonalCategories;
+  readonly from: string;
+  readonly into: string;
+}
+
+export interface KeepsAsMuchFunction {
+  (args: KeepsAsMuchArgs): boolean;
+}
+
+// Whether what is in `from` would be kept as much in `into`.
+export const keepsAsMuch: KeepsAsMuchFunction = ({ declaration, categories, from, into }) => {
+  const category = categories.of(into);
+  return (
+    from === into ||
+    (category !== undefined && changeOf(category, acceptedOf(declaration, from)) === null)
+  );
+};
+
 export interface WaitingMovesOfFunction {
   (declaration: AcceptedDeclaration | null, categories: PersonalCategories): ReadonlySet<string>;
 }

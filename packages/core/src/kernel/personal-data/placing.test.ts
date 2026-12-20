@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
-import type { AcceptedField } from "../../adapter/storage/accepted-declaration-store.ts";
+import type {
+  AcceptedCategory,
+  AcceptedField,
+} from "../../adapter/storage/accepted-declaration-store.ts";
 import { pendingEvent, testMetadata } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { memory } from "../../memory/index.ts";
@@ -24,6 +27,7 @@ const day = (count: number): string =>
 const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
 const EVENT = "event:customer.Ordered:address";
 const STATE = "process:shipping:address";
+const WARRANTY = "event:customer.Ordered:site";
 
 const categories = buildPersonalCategories({
   module: {
@@ -32,32 +36,37 @@ const categories = buildPersonalCategories({
     categories: {
       orders: { basis: "contract", retention: "1y", ...said },
       audits: { basis: "legal-obligation", retention: "6y", ...said },
+      warranties: { basis: "contract", retention: "10y", ...said },
     },
   } as unknown as PersonalDataModule,
   retention: null,
   fields: new Map([
     [EVENT, { name: "customer.Ordered.address", category: "audits" }],
     [STATE, { name: "shipping.address", category: "audits" }],
+    [WARRANTY, { name: "customer.Ordered.site", category: "warranties" }],
   ]),
 });
 
 const personal = { person: null, fields: ["address"], categories: { address: "audits" } };
 
-const aggregates = {
-  byName: {
-    customer: {
-      name: "customer",
-      identity: "customer",
-      snapshot: {},
-      retired: new Set(),
-      retiredProcesses: new Set(),
-      lineage: new Map([["Ordered", { type: "Ordered", retired: false, identity: "Ordered" }]]),
-      eventsByType: { Ordered: { personal, schemaVersion: 1 } },
+const aggregatesOf = (ordered: object): AggregatesRuntime =>
+  ({
+    byName: {
+      customer: {
+        name: "customer",
+        identity: "customer",
+        snapshot: {},
+        retired: new Set(),
+        retiredProcesses: new Set(),
+        lineage: new Map([["Ordered", { type: "Ordered", retired: false, identity: "Ordered" }]]),
+        eventsByType: { Ordered: ordered },
+      },
     },
-  },
-  storedMarks: NO_STORED_MARKS,
-  retiredAggregates: [],
-} as unknown as AggregatesRuntime;
+    storedMarks: NO_STORED_MARKS,
+    retiredAggregates: [],
+  }) as unknown as AggregatesRuntime;
+
+const AGGREGATES = aggregatesOf({ personal, schemaVersion: 1 });
 
 const processes = {
   byName: { shipping: { name: "shipping", identity: "shipping", personal } },
@@ -75,7 +84,10 @@ interface Enveloped {
 }
 
 // `guarded` as an app reads, which refuses what newer code wrote.
-const opened = async (field: AcceptedField = MOVED, { guarded = false } = {}) => {
+const opened = async (
+  field: AcceptedField = MOVED,
+  { guarded = false, aggregates = AGGREGATES } = {},
+) => {
   const stored = await memory().createStorage();
   const storage: Storage = {
     ...stored,
@@ -265,6 +277,37 @@ describe("before a forgetting asked for now", () => {
     await placing.now("c-1", () => true);
     expect(await placed()).toEqual(["letters"]);
   });
+
+  it.each([[["address", "site"]], [["site", "address"]]])(
+    "puts what gives %s past a forgetting before for longer",
+    async (fields) => {
+      const { placing, sealedIn, write, storage, events } = await opened(MOVED, {
+        aggregates: aggregatesOf({
+          personal: { person: null, fields, categories: { address: "audits", site: "warranties" } },
+          schemaVersion: 2,
+          upcasts: [({ address }: { address: unknown }) => ({ address, site: address })],
+        }),
+      });
+      const keptFor = (years: number, survives: boolean): AcceptedCategory => ({
+        retention: { months: years * 12, ms: 0 },
+        survivesRequest: survives,
+        survivesObjection: survives,
+        survivesTenant: survives,
+        acceptedAt: day(0),
+      });
+      await storage.transact((transaction) =>
+        transaction.acceptedDeclaration.put({
+          categories: { audits: keptFor(6, true), warranties: keptFor(10, false) },
+          fields: { [EVENT]: MOVED, [WARRANTY]: { ...MOVED, categories: ["warranties"] } },
+        }),
+      );
+      await write(day(1), await sealedIn("orders"));
+      await placing.now("c-1", () => true);
+      expect((await events())[0]?.payload).toMatchObject({
+        address: { $personal: { category: "audits" } },
+      });
+    },
+  );
 
   it("notes that its marks walk once it put something, so the walk of any others begins again", async () => {
     const { placing, sealedIn, write, storage } = await opened();

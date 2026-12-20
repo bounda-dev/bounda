@@ -211,6 +211,9 @@ const deployment = (
         (await app.personalDataChanges()).map(
           ({ moved, category }) => `${moved?.from}->${category}`,
         ),
+      // Whether an export of the customer's data gives the text.
+      exports: async (text: string, customer = "c-1"): Promise<boolean> =>
+        JSON.stringify(await app.exportPersonalData(customer)).includes(text),
       // The category each field of the customer's first order is in, `null` once no key opens it.
       held: async (customer = "c-1"): Promise<Readonly<Record<string, string | null>>> => {
         const { payload } = await ordered(customer);
@@ -751,6 +754,93 @@ describe.each(adapters)(
   },
 );
 
+// Before the worker gets to the event, which still holds each value under the name it had.
+describe.each([
+  ["memory", () => memory()],
+  ["SQLite (node:sqlite)", () => createNodeSqliteAdapter().adapter],
+] as const)(
+  "forgetting a category right after a deploy moved a value out of it, on %s",
+  (_, open) => {
+    const deployed = async (from: Shape, to: Shape) => {
+      const adapter = open();
+      const deploy = deployment();
+      const first = await deploy(adapter, from);
+      await first.order();
+      await first.pass(0.01);
+      await first.app.stop();
+      return deploy(adapter, to);
+    };
+
+    it.each([
+      ["as it is", (addr: unknown) => addr],
+      ["made over", (addr: unknown) => String(addr ?? "").toUpperCase()],
+    ])("keeps one an upcast renames %s", async (_made, made) => {
+      const live = await deployed(
+        { fields: { addr: "contact" } },
+        { fields: { address: "invoices" }, upcast: ({ addr }) => ({ address: made(addr) }) },
+      );
+      await live.forget("c-1", "contact");
+      await live.pass(31);
+      expect(await live.held()).toEqual({ address: "invoices" });
+      expect(await live.exports(made("the addr") as string)).toBe(true);
+    });
+
+    const split: Upcast = ({ addr }) => ({ street: addr, city: addr });
+
+    it.each([
+      ["first", { street: "invoices", city: "contact" }, { street: "invoices", city: null }],
+      ["last", { street: "contact", city: "invoices" }, { street: null, city: "invoices" }],
+      [
+        "first, the other moved too",
+        { street: "invoices", city: "offers" },
+        { street: "invoices", city: null },
+      ],
+      [
+        "last, the other moved too",
+        { street: "offers", city: "invoices" },
+        { street: null, city: "invoices" },
+      ],
+    ] as const)(
+      "keeps one that gives two fields in the one that keeps it more, the %s",
+      async (_which, fields, held) => {
+        const live = await deployed({ fields: { addr: "contact" } }, { fields, upcast: split });
+        await live.forget("c-1", "contact", "offers");
+        await live.pass(31);
+        expect(await live.held()).toEqual(held);
+        expect(await live.exports("the addr")).toBe(true);
+      },
+    );
+
+    it("keeps the two an upcast makes one of", async () => {
+      const live = await deployed(
+        { fields: { first: "contact", last: "contact" } },
+        {
+          fields: { name: "invoices" },
+          upcast: ({ first, last }) => ({ name: `${first}, ${last}` }),
+        },
+      );
+      await live.forget("c-1", "contact");
+      await live.pass(31);
+      expect(await live.held()).toEqual({ name: "invoices" });
+      expect(await live.exports("the first, the last")).toBe(true);
+    });
+
+    it("keeps none of one only the field that stayed gives", async () => {
+      const live = await deployed(
+        { fields: { addr: "contact", email: "contact" } },
+        {
+          fields: { address: "invoices", email: "contact" },
+          upcast: ({ addr, ...rest }) => ({ ...rest, address: addr }),
+        },
+      );
+      await live.forget("c-1", "contact");
+      await live.pass();
+      expect(await live.held()).toEqual({ address: "invoices", email: null });
+      expect(await live.exports("the email")).toBe(false);
+    });
+  },
+);
+
 describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", () => {
   // Databases in files, which a copy is taken of as a backup takes it.
   const files = () => {
@@ -1106,6 +1196,68 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
     expect(await restored.asked()).toEqual(["books->contact"]);
     await restored.pass(31);
     expect(await restored.held()).toEqual({ address: "books" });
+  });
+
+  describe("once its field was renamed as it moved to what the law keeps", () => {
+    const taxed = { tax: "books" } as const;
+    const before: Shape = { fields: { ...taxed, addr: "contact" } };
+    const after: Shape = {
+      fields: { ...taxed, address: "invoices" },
+      upcast: ({ addr, ...rest }) => ({ ...rest, address: addr }),
+    };
+
+    it.each([
+      ["nobody was forgotten", null],
+      ["the person was forgotten", []],
+      ["the category it left was forgotten", ["contact"]],
+    ] as const)(
+      "keeps the value past what the category it left kept it, when %s",
+      async (_, forgotten) => {
+        const { adapter, copy } = files();
+        const deploy = deployment();
+        const first = await deploy(adapter, before);
+        await first.order();
+        await first.pass(0.01);
+        const taken = copy();
+        await first.app.stop();
+        const live = await deploy(adapter, after);
+        await live.pass(0.01);
+        if (forgotten !== null) await live.forget("c-1", ...forgotten);
+        await live.pass(31);
+        expect(await live.held()).toEqual({ tax: "books", address: "invoices" });
+        expect(await live.exports("the addr")).toBe(true);
+        await live.app.stop();
+        const restored = await deploy(taken, after);
+        await restored.pass();
+        expect(await restored.held()).toEqual({ tax: "books", address: "invoices" });
+        expect(await restored.exports("the addr")).toBe(true);
+        expect(await restored.asked()).toEqual([]);
+      },
+    );
+  });
+
+  it("forgets in the field that stayed what it also gives one that moved, as the database does", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const first = await deploy(adapter, { fields: { email: "contact", addr: "contact" } });
+    await first.order();
+    await first.pass(0.01);
+    const before = copy();
+    await first.app.stop();
+    const billed: Shape = {
+      fields: { email: "contact", billing: "invoices" },
+      upcast: ({ email, addr }) => ({ email, billing: `${addr}, ${email}` }),
+    };
+    const live = await deploy(adapter, billed);
+    await live.forget("c-1", "contact");
+    await live.pass(0.01);
+    expect(await live.held()).toEqual({ email: null, billing: "invoices" });
+    expect(await live.exports("the addr, the email")).toBe(true);
+    await live.app.stop();
+    const restored = await deploy(before, billed);
+    await restored.pass(0.01);
+    expect(await restored.held()).toEqual({ email: null, billing: "invoices" });
+    expect(await restored.exports("the addr, the email")).toBe(true);
   });
 
   it("shows again in a read model, as the database does, what a redaction applied again rebuilds it with", async () => {
