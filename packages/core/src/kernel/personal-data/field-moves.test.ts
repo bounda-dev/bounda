@@ -78,6 +78,17 @@ describe("where a value stored under another name was", () => {
     expect(walkedIn(4, 2)).toBe(4);
   });
 
+  it("keeps when the code first marked a name another tells the walk of further", () => {
+    const taking = field(["news", 0], ["receipts", 1, "renamed"]);
+    const [news, receipts] = [...(taking.before ?? []), field(["receipts", 1, "renamed"])];
+    const later = field(["invoices", 2, "renamed"]);
+    const through = renamedThrough(
+      [taking, { ...later, before: [news, { ...receipts, walked: 3 }] as AcceptedField[] }],
+      day(0),
+    );
+    expect(through?.before?.[1]).toMatchObject({ walked: 3, renamed: day(1) });
+  });
+
   it("is told by nothing for a name nothing is known of, nor one the code marked all along", () => {
     const taken = field(["contact", 0], ["invoices", 2, "renamed"]);
     expect(placesOf([field(["contact", 0]), undefined, taken])).toBe(null);

@@ -965,6 +965,24 @@ describe("a field moved to another category", () => {
     expect(where({ categories: ["a"], acceptedAt: days(2).now }, "a", 1, 3)).toBe("a");
   });
 
+  it("is told by the ledger to a restored copy whose code dropped it, with nothing of it elsewhere once it was back", async () => {
+    const { storage, ledger } = await opened(["orders", "audits"]);
+    await at(marking("orders"), { storage, ledger }).settle();
+    const restore = await copyOf({ storage });
+    await at(marking("audits", "2y"), { storage, ledger }, days(1)).settle();
+    await at(marking("orders"), { storage, ledger }, days(2)).settle();
+    await restore();
+    await at(declaring(), { storage, ledger }, days(3)).settle();
+    expect(await fieldOf({ storage })).toEqual({
+      categories: ["audits", "orders"],
+      acceptedAt: days(2).now,
+      before: [
+        { categories: ["orders"], acceptedAt: START },
+        { categories: ["audits"], acceptedAt: days(1).now },
+      ],
+    });
+  });
+
   it("waits for nothing in a restored copy that holds it only where it is, and tells no move as accepted", async () => {
     const { storage, ledger } = await opened(["orders", "audits"]);
     await at(marking("orders"), { storage, ledger }).settle();
