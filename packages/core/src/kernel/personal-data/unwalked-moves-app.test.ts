@@ -678,6 +678,64 @@ describe.each(adapters)(
       expect(await restored.held("c-2")).toEqual({ email: null, address: "census" });
     });
 
+    // Out to what the law keeps longer and back, the way back not accepted, and the person forgotten
+    // while the field was in one of them.
+    const outAndBack = async (asked: "before" | "out" | "back") => {
+      const { deploy, live, behind } = await both(runningClock(), address("receipts"));
+      for (const [at, category] of [
+        ["before", "receipts"],
+        ["out", "books"],
+        ["back", "receipts"],
+      ] as const) {
+        const next = await deploy(live, address(category));
+        await next.pass(0.01);
+        if (asked === at) await next.forget("c-1");
+        await next.app.stop();
+      }
+      return { deploy, live, behind };
+    };
+
+    it.each(["before", "out", "back"] as const)(
+      "keeps where it waits what a forgetting kept, asked %s, until the way back is accepted",
+      async (asked) => {
+        const { deploy, live } = await outAndBack(asked);
+        for (const days of [31, 400]) {
+          const waiting = await deploy(live, address("receipts"));
+          await waiting.pass(days);
+          expect(await waiting.held()).toEqual({ address: "books" });
+          expect(await waiting.asked()).toEqual(["books->receipts"]);
+          await waiting.app.stop();
+        }
+        const last = await deploy(live, address("receipts"));
+        await last.app.acceptPersonalDataChanges();
+        await last.pass();
+        expect(await last.held()).toEqual({ address: null });
+        expect(await last.asked()).toEqual([]);
+      },
+    );
+
+    it.each(["out", "back"] as const)(
+      "waits in a copy from before too, where a forgetting asked %s found the values",
+      async (asked) => {
+        const { deploy, behind } = await outAndBack(asked);
+        const restored = await deploy(behind, address("receipts"));
+        await restored.pass(400);
+        expect(await restored.held()).toEqual({ address: "books" });
+        expect(await restored.asked()).toEqual(["books->receipts"]);
+        await restored.app.acceptPersonalDataChanges();
+        await restored.pass();
+        expect(await restored.held()).toEqual({ address: null });
+      },
+    );
+
+    it("waits for nothing in a copy whose values a forgetting found where the field is again", async () => {
+      const { deploy, behind } = await outAndBack("before");
+      const restored = await deploy(behind, address("receipts"));
+      await restored.pass(31);
+      expect(await restored.held()).toEqual({ address: "receipts" });
+      expect(await restored.asked()).toEqual([]);
+    });
+
     it("destroys what was where the field went, though it left the one before the moment it was first accepted", async () => {
       const { deploy, live, behind } = await both(
         createFixedClock(new Date("2026-03-01T00:00:00.000Z")),
