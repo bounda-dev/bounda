@@ -69,7 +69,7 @@ import {
 import { openTextWith, textPersons } from "./errors.ts";
 import { eventOwner } from "./field-categories.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
-import { rewriteWaitsFor, sealedBeforeIn, type WaitingMove } from "./held-moves.ts";
+import { rewriteWaitsFor, sealedBeforeIn, type WaitingMove, writtenAt } from "./held-moves.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import {
   changedBy,
@@ -1401,7 +1401,7 @@ const rewritingIn = (
     const opened = await plan.opened(keys.open);
     const chosen = await chosenFor(
       opened.sealing,
-      sealedBeforeIn(transaction, () => eventOwner(declared, event)),
+      sealedBeforeIn(transaction, () => eventOwner(declared, event), writtenAt(event)),
       (category, before) => keys.event(plan.person, category, event.position, before),
     );
     return opened.seal(keyOfChosen(chosen));

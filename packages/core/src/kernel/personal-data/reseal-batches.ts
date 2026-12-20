@@ -49,6 +49,8 @@ import {
   heldAt,
   rewriteWaitsFor,
   sealedBeforeIn,
+  storedAt,
+  writtenAt,
 } from "./held-moves.ts";
 import { fieldCategory } from "./marks.ts";
 import { personOfEvent } from "./persons.ts";
@@ -59,6 +61,7 @@ import {
   type ClearInFunction,
   type ClearWasFunction,
   createResealKeys,
+  dropEndedElsewhere,
   type FieldToSeal,
   type OpenedReseal,
   type OpenSealedFunction,
@@ -450,17 +453,16 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     let sealed = NOTHING_SEALED;
     for (const [person, { items, others }] of byPerson) {
       await outside.heldAllOf([person, ...others]);
-      const committed = await storage.transact((transaction) =>
-        work(
-          items,
+      const committed = await storage.transact(async (transaction) => {
+        const keys = createResealKeys({
           transaction,
-          createResealKeys({
-            transaction,
-            keys: wrapping.over(transaction.personalKeys),
-            ...(due === undefined ? {} : { due }),
-          }),
-        ),
-      );
+          keys: wrapping.over(transaction.personalKeys),
+          ...(due === undefined ? {} : { due }),
+        });
+        const done = await work(items, transaction, keys);
+        await dropEndedElsewhere(transaction, keys);
+        return done;
+      });
       if (committed.discardedTypes.size > 0) sealedForGood?.();
       sealed = addSealed(sealed, committed);
     }
@@ -589,7 +591,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         }
         const chosen = await chosenFor(
           opened.sealing,
-          sealedBeforeIn(transaction, () => eventOwner({ aggregates, processes }, event)),
+          sealedBeforeIn(
+            transaction,
+            () => eventOwner({ aggregates, processes }, event),
+            writtenAt(event),
+          ),
           (category, before, was) => keys.event(plan.person, category, event.position, before, was),
         );
         resealed.push({
@@ -757,7 +763,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         if (opened === null) continue;
         const chosen = await chosenFor(
           opened.sealing,
-          sealedBeforeIn(transaction, () => commandOwnerOf(scheduledCommandOf(entry))),
+          sealedBeforeIn(
+            transaction,
+            () => commandOwnerOf(scheduledCommandOf(entry)),
+            storedAt(scheduledCommandOf(entry)),
+          ),
           (category, before, was) =>
             keys.payload(plan.person, category, entry.scheduledAt ?? null, before, was),
         );
@@ -791,7 +801,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           continue;
         }
         resealed += 1;
-        const before = sealedBeforeIn(transaction, () => commandOwnerOf(scheduledCommandOf(entry)));
+        const before = sealedBeforeIn(
+          transaction,
+          () => commandOwnerOf(scheduledCommandOf(entry)),
+          storedAt(scheduledCommandOf(entry)),
+        );
         const written = await rewriteCommand(plan, async (value) =>
           keys.payload(
             value.person,
@@ -976,7 +990,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     let discarded = false;
     let changed = false;
     let held = false;
-    const before = sealedBeforeIn(transaction, () => commandOwnerOf(letterCommandOf(letter)));
+    const before = sealedBeforeIn(
+      transaction,
+      () => commandOwnerOf(letterCommandOf(letter)),
+      storedAt(letterCommandOf(letter)),
+    );
     const rewriting =
       payloadAsRead &&
       rewrite !== null &&

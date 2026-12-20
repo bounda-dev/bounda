@@ -1115,7 +1115,12 @@ describe("a field moved to another category", () => {
       before: [{ categories: ["orders"], acceptedAt: START }],
       behind: { orders: "audits" },
     });
-    expect(fields?.[ADDRESS]).toEqual({ ...address, behind: { orders: "books" } });
+    // Its walk judges them where the database's had taken them.
+    expect(fields?.[ADDRESS]).toEqual({
+      ...address,
+      behind: { orders: "books" },
+      brought: { orders: ["orders"] },
+    });
   });
 
   it("is told nothing of by a ledger that holds no declaration, nor with none", async () => {

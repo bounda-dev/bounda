@@ -42,6 +42,7 @@ import { personsAfter } from "./reseal-batches.ts";
 import {
   type ChosenKey,
   createResealKeys,
+  dropEndedElsewhere,
   type FieldToSeal,
   type OpenSealedFunction,
   openSealedWith,
@@ -591,6 +592,14 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         behind.set(id, (behind.get(id) ?? new Set()).add(into));
       }
     };
+    const endedThere = async (
+      keys: ResealKeys,
+      sealed: SealedBefore | undefined,
+      category: string,
+    ): Promise<ChosenKey | null> =>
+      sealed?.had === undefined || sealed.had(category) === category
+        ? null
+        : keys.overdue(person, category, sealed);
     const put: PlacingIn["put"] = async (record, keyFor) => {
       const placed = await placedIn(declared, {
         declaration,
@@ -603,7 +612,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         keeps,
       });
       if (placed === null) return null;
-      const before = sealedBeforeIn(transaction, () => placed.owner);
+      const before = sealedBeforeIn(transaction, () => placed.owner, record);
       const then = again !== undefined && record.timestamp <= again.asked ? again : undefined;
       const sealed: Record<string, unknown> = {};
       const sealing: FieldToSeal[] = [];
@@ -629,6 +638,25 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         const given = then?.since.get(into);
         const under = value.value.$personal.key;
         const there = into === categoryOf(value.value);
+        // Back where the database had it before a walk took it elsewhere: whether that walk would
+        // have ended it with its keys there, had it reached it, as it did.
+        const ended =
+          there && own && then === undefined
+            ? await endedThere(keys, await before({ field, category: into, from: [under] }), into)
+            : null;
+        if (ended !== null) {
+          const opened = await open(value.value);
+          if (opened === null) continue;
+          sealed[stored] = await seal({
+            key: ended.key,
+            person,
+            category: into,
+            value: opened.value,
+          });
+          sealing.push({ field: stored, category: into, from: [under] });
+          thrownAway = true;
+          continue;
+        }
         if (there && (given === undefined || given !== under)) {
           if (then !== undefined) named.add(under);
           continue;
@@ -668,6 +696,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       return { payload: placed.written(sealed), sealing, discarded: thrownAway };
     };
     const finish = async (): Promise<PlacedSoFar> => {
+      await dropEndedElsewhere(transaction, keys);
       if (discarded.size > 0) {
         await recordSealedForGood({
           checkpoints: transaction.checkpointStore,
