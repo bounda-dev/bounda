@@ -99,3 +99,45 @@ export const whereaboutsIn: WhereaboutsInFunction = (inCopy, inLedger) => {
     .filter(({ acceptedAt }) => acceptedAt > from.acceptedAt)
     .reduce(movedOn, whereaboutsOf(from));
 };
+
+export interface RenamedThroughFunction {
+  (
+    names: readonly { readonly field: AcceptedField | undefined; readonly marked: boolean }[],
+  ): AcceptedField | null;
+}
+
+const markedAlike = (one: AcceptedFieldPlace, other: AcceptedFieldPlace): boolean =>
+  markedIn(one) === markedIn(other);
+
+// Where a value stored in an older shape was: in the places of the name it was stored under until
+// the next one took it over, and so on to the one it has now. `names` are those, the first one
+// first, `marked` telling which the code still marks, for another value then. `null` where nothing
+// tells when a name took it over.
+export const renamedThrough: RenamedThroughFunction = ([first, ...rest]) => {
+  if (first?.field === undefined) return null;
+  let known = placesOf(first.field);
+  let left = first;
+  for (const next of rest) {
+    if (next.field === undefined) continue;
+    const places = placesOf(next.field);
+    const last = known.at(-1) as AcceptedFieldPlace;
+    const taken = places.find(({ renamed }) => renamed)?.acceptedAt;
+    const together = known
+      .slice(1)
+      .findLast(({ acceptedAt }) => places.some((place) => place.acceptedAt === acceptedAt));
+    const from = taken ?? (left.marked ? together?.acceptedAt : undefined);
+    if (from === undefined && left.marked) return null;
+    const since = places.filter(({ acceptedAt }) =>
+      from === undefined ? acceptedAt > last.acceptedAt : acceptedAt >= from,
+    );
+    if (since.length === 0 && !markedAlike(last, next.field)) return null;
+    known = [
+      ...known.filter(({ acceptedAt }) => from === undefined || acceptedAt < from),
+      ...since,
+    ];
+    left = next;
+  }
+  const before = known.slice(0, -1);
+  const now = known.at(-1) as AcceptedFieldPlace;
+  return before.length === 0 ? now : { ...now, before };
+};

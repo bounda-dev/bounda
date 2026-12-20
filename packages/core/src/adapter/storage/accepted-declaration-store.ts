@@ -60,6 +60,11 @@ export interface AcceptedFieldPlace {
    * field waits no more there, though nobody accepted its move.
    */
   readonly unanswered?: true;
+  /**
+   * Set where the code first marked the field: the places before are those of the fields it may
+   * have been renamed from.
+   */
+  readonly renamed?: true;
 }
 
 /**

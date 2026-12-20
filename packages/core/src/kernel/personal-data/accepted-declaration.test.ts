@@ -997,8 +997,8 @@ describe("a field moved to another category", () => {
     const { ledger } = await opened();
     const places = [
       { categories: ["orders"], acceptedAt: START },
-      { categories: ["audits"], acceptedAt: days(1).now, walked: 4 },
-    ];
+      { categories: ["audits"], acceptedAt: days(1).now, walked: 4, renamed: true },
+    ] as const;
     const field = {
       categories: ["orders"],
       acceptedAt: days(2).now,

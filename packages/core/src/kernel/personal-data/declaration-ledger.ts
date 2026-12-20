@@ -40,6 +40,9 @@ const aheadAt = (at: number, field: string, place: number, nth: number): string 
 // Whether it is one that left a move unanswered.
 const unansweredAt = (at: number, field: string, place: number): string =>
   `${CHANGES}:${at}:unanswered:${field}:${place}`;
+// Whether it is the first the field was in under its name.
+const renamedAt = (at: number, field: string, place: number): string =>
+  `${CHANGES}:${at}:renamed:${field}:${place}`;
 const named = (category: string): number => Number.parseInt(digest(category).slice(0, 12), 16);
 
 const WITHOUT_END = 0;
@@ -197,9 +200,10 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
         field: string,
         nth: number,
       ): Promise<AcceptedFieldPlace> => {
-        const [[walked], [unanswered]] = await Promise.all([
+        const [[walked], [unanswered], [renamed]] = await Promise.all([
           store.readMark(walkedAt(latest, field, nth)),
           store.readMark(unansweredAt(latest, field, nth)),
+          store.readMark(renamedAt(latest, field, nth)),
         ]);
         const [first, last, version] =
           walked === undefined
@@ -223,6 +227,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
             : { skipped: { first: first.value, last: last.value, version: version.value } }),
           ...(ahead.length === 0 ? {} : { ahead }),
           ...(unanswered === undefined ? {} : { unanswered: true }),
+          ...(renamed === undefined ? {} : { renamed: true }),
         };
       };
       for (const field of fields) {
@@ -269,7 +274,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
           await place(earlier, (nth) => placeAt(at, field, index, nth));
         }
         for (const [index, each] of [...before, accepted].entries()) {
-          const { walked, skipped, ahead = [], unanswered, acceptedAt } = each;
+          const { walked, skipped, ahead = [], unanswered, renamed, acceptedAt } = each;
           if (walked !== undefined) {
             await ledger.raiseMark(walkedAt(at, field, index), {
               value: walked,
@@ -292,6 +297,12 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
           }
           if (unanswered === true) {
             await ledger.raiseMark(unansweredAt(at, field, index), {
+              value: 1,
+              raisedAt: acceptedAt,
+            });
+          }
+          if (renamed === true) {
+            await ledger.raiseMark(renamedAt(at, field, index), {
               value: 1,
               raisedAt: acceptedAt,
             });

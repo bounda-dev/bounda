@@ -23,6 +23,7 @@ import {
   fedBy,
   fedEnvelopes,
   fedFrom,
+  namesThrough,
   olderShapeOf,
   redactedFeeds,
   shapeHolding,
@@ -246,6 +247,52 @@ describe("fedFrom", () => {
         ["country", ["street"]],
       ]),
     );
+  });
+});
+
+describe("namesThrough", () => {
+  const names = (stored1: string, field: string, ...upcasts: readonly Upcast[]) => {
+    const payload = { addr: "Main", note: "x" };
+    const shape = olderShapeOf({
+      event: stored(payload),
+      aggregates: aggregatesOf(registryOf(...upcasts)),
+    });
+    if (shape === null) throw new Error("not older");
+    return namesThrough({ shape, payload, stored: stored1, field });
+  };
+
+  it("tells the name a value had in each shape, once where it kept it", () => {
+    expect(
+      names(
+        "addr",
+        "address",
+        ({ addr, note }) => ({ street: addr, note }),
+        ({ street, note }) => ({ street, remark: note }),
+        ({ street, remark }) => ({ address: street, remark }),
+      ),
+    ).toEqual(["addr", "street", "address"]);
+  });
+
+  it("follows the one of those a value was split in that gives the field", () => {
+    expect(
+      names(
+        "addr",
+        "town",
+        ({ addr }) => ({ street: addr, city: addr }),
+        ({ street, city }) => ({ address: street, town: city }),
+      ),
+    ).toEqual(["addr", "city", "town"]);
+  });
+
+  it("leaves out a shape the upcasts do not tell of", () => {
+    expect(
+      names(
+        "addr",
+        "address",
+        ({ addr, note }) => ({ street: String(addr).slice(0), note }),
+        ({ note }) => ({ address: note }),
+      ),
+    ).toEqual(["addr", "address"]);
   });
 });
 

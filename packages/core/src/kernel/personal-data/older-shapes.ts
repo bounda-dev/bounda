@@ -457,6 +457,33 @@ export const fedFrom: FedFromFunction = ({ shape, payload, fields }) => {
   return feeding;
 };
 
+export interface NamesThroughArgs {
+  readonly shape: OlderShape;
+  // The stored payload as the upcasts read it.
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly stored: string;
+  // The field of the current shape its value gives.
+  readonly field: string;
+}
+
+export interface NamesThroughFunction {
+  (args: NamesThroughArgs): readonly string[];
+}
+
+// The names the value stored in `stored` has in each shape up to the current one's `field`, but
+// where the upcasts do not tell.
+export const namesThrough: NamesThroughFunction = ({ shape, payload, stored, field }) => {
+  const between = (shape.shapesOf(payload) ?? []).slice(1, -1);
+  const names = between.flatMap((_, index) => {
+    const at = index + 1;
+    const given = changedBy({ shape, payload, at, nulled: new Set([stored]) });
+    return given
+      .filter((name) => fedBy({ shape, payload, at, field: name })?.includes(field))
+      .slice(0, 1);
+  });
+  return [stored, ...names, field].filter((name, at, all) => name !== all[at - 1]);
+};
+
 export interface CopiedFromFunction {
   (
     value: unknown,

@@ -404,6 +404,7 @@ const again = (asked: number, fingerprints?: readonly string[]) => ({
   fingerprints,
   covers: () => true,
   reached: () => true,
+  kept: () => false,
 });
 
 describe("a forgetting applied again", () => {

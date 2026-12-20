@@ -119,6 +119,12 @@ export const fieldPlace: FieldPlaceFunction = (field, asked) => {
   return before.findLast(({ acceptedAt }) => acceptedAt <= asked) ?? before[0] ?? field;
 };
 
+// Whether the code marked the field under its name by then.
+const namedAt = (field: AcceptedField, asked: string): boolean => {
+  const named = placesOf(field).find(({ renamed }) => renamed);
+  return named === undefined || named.acceptedAt <= asked;
+};
+
 export interface CategoryAtArgs {
   readonly field: AcceptedField;
   // The category a value of it is sealed in, and when and at which position it was written.
@@ -268,6 +274,18 @@ export const leftWaiting: LeftWaitingFunction = ({
   return field.categories.slice(0, -1).includes(category);
 };
 
+// The fields of the same event, command or process the code no longer marks.
+const leftBeside = (
+  declaration: AcceptedDeclaration | null,
+  categories: PersonalCategories,
+  id: string,
+): readonly AcceptedField[] => {
+  const owner = id.slice(0, id.lastIndexOf(":") + 1);
+  return Object.entries(declaration?.fields ?? {})
+    .filter(([other]) => other.startsWith(owner) && !categories.fields.has(other))
+    .map(([, field]) => field);
+};
+
 // The categories a field the code marks may still have values in, but the one it marks it in: a
 // move the database has yet to accept leaves them there, kept as long as that one keeps them too,
 // so they go only once both let them. A field the code does not mark, as of a retired type, moves
@@ -278,14 +296,24 @@ const linksOf = (
   asked?: string,
 ): ReadonlyMap<string, ReadonlySet<string>> => {
   const links = new Map<string, Set<string>>();
+  const link = (place: AcceptedFieldPlace, own: string | undefined): void => {
+    if (own === undefined) return;
+    for (const other of place.categories) {
+      if (other !== own) links.set(other, (links.get(other) ?? new Set()).add(own));
+    }
+  };
   for (const [id, { category }] of categories.fields) {
     const field = acceptedFieldOf(declaration, id);
     if (field === undefined) continue;
     const place = fieldPlace(field, asked);
-    const own = asked === undefined ? category : markedIn(place);
-    if (own === undefined) continue;
-    for (const other of place.categories) {
-      if (other !== own) links.set(other, (links.get(other) ?? new Set()).add(own));
+    if (asked === undefined) link(place, category);
+    // Each name it may have had then waited on its own.
+    else if (namedAt(field, asked)) link(place, markedIn(place));
+    else {
+      for (const former of leftBeside(declaration, categories, id)) {
+        const then = fieldPlace(former, asked);
+        link(then, markedIn(then));
+      }
     }
   }
   return links;
@@ -643,10 +671,7 @@ const inheritedOf = (
   categories: PersonalCategories,
   id: string,
 ): AcceptedField | undefined => {
-  const owner = id.slice(0, id.lastIndexOf(":") + 1);
-  const left = Object.entries(declaration?.fields ?? {})
-    .filter(([other]) => other.startsWith(owner) && !categories.fields.has(other))
-    .map(([, field]) => field);
+  const left = leftBeside(declaration, categories, id);
   const [first] = left;
   if (first === undefined) return undefined;
   const { behind: _, ...field } = first;
@@ -944,8 +969,12 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           if (!sameCategories(placed.categories, next)) {
             // A move that waited and has nothing to wait for in the copy was accepted by nobody.
             const unanswered = inLedger !== undefined && markedIn(placed) === own;
-            const field = movedTo(placed, next, acceptedAt, values);
-            replacedFields.set(id, unanswered ? { ...field, unanswered } : field);
+            const renamed = inCopy === undefined && inLedger === undefined;
+            replacedFields.set(id, {
+              ...movedTo(placed, next, acceptedAt, values),
+              ...(unanswered ? { unanswered } : {}),
+              ...(renamed ? { renamed } : {}),
+            });
           } else if (placed !== inCopy) {
             replacedFields.set(id, inPlace(placed, values));
           }

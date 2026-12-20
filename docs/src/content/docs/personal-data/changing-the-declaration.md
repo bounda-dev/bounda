@@ -113,9 +113,10 @@ value, and forgetting the new one does, even before the worker gets to it: a for
 retention's included, first moves the values of the person it reaches, those an event in an older
 shape holds under a name an [upcast](/guides/changing-events/) changes too. A value an upcast makes
 several fields of goes to the category that keeps it most of those the forgetting does not reach; the
-fields it does reach read as forgotten once the worker seals each in its own category. One the [forget
+fields it does reach read as forgotten once the worker seals each in its own category, and one whose
+move waits for you waits on. One the [forget
 ledger](/personal-data/forget-ledger/) applies again after a restore goes by where the field was when it was
-asked for: what it destroyed before the move is destroyed again, and what had moved by then stays. What
+asked for, under the name it had then: what it destroyed before the move is destroyed again, and what had moved by then stays. What
 one keeps in a category the field left since for one that keeps less waits there for you, as before
 the restore, unless you had accepted that move.
 

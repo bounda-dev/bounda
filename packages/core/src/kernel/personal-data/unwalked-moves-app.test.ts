@@ -827,6 +827,29 @@ describe.each([
       expect(await live.held()).toEqual(held);
     });
 
+    // The law keeps it in `books`, for the operator to answer whether it goes to `contact`.
+    it.each([
+      ["books", "invoices"],
+      ["contact", "books"],
+    ] as const)(
+      "moves none it also gives a field whose move waits, as %s is forgotten",
+      async (forgotten, category) => {
+        const live = await deployed(
+          { fields: { addr: "books" } },
+          { fields: { street: "invoices", city: "contact" }, upcast: split },
+        );
+        await live.forget("c-1", forgotten);
+        await live.pass(31);
+        expect(await live.held()).toEqual({ addr: category });
+        expect(await live.exports("the addr")).toBe(true);
+        expect(await live.asked()).toContain("books->contact");
+        await live.app.acceptPersonalDataChanges();
+        await live.pass(0.01);
+        expect(await live.asked()).toEqual([]);
+        expect(await live.held()).toMatchObject({ street: "invoices" });
+      },
+    );
+
     it("keeps the two an upcast makes one of", async () => {
       const live = await deployed(
         { fields: { first: "contact", last: "contact" } },
@@ -1251,6 +1274,99 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
       },
     );
   });
+
+  // Each of the first deploy's fields by the one it is renamed to.
+  const renaming =
+    (names: Readonly<Record<string, string>>): Upcast =>
+    (payload) =>
+      Object.fromEntries(
+        Object.entries(payload).map(([field, value]) => [names[field] ?? field, value]),
+      );
+  const tookItsName = renaming({ address: "contact", tax: "address" });
+  const both = renaming({ a: "x", b: "y" });
+  const swapped = renaming({ a: "b", b: "a" });
+
+  it.each<readonly [string, readonly Shape[], string, string | null]>([
+    [
+      "a name another value took",
+      [
+        { fields: { address: "contact", tax: "invoices" } },
+        { fields: { contact: "contact", address: "invoices" }, upcast: tookItsName },
+      ],
+      "the address",
+      "the tax",
+    ],
+    [
+      "one of two names that changed at once",
+      [
+        { fields: { a: "contact", b: "books" } },
+        { fields: { x: "invoices", y: "books" }, upcast: both },
+      ],
+      "the a",
+      "the b",
+    ],
+    [
+      "one of two names that changed at once, the other moved before",
+      [
+        { fields: { a: "contact", b: "offers" } },
+        { fields: { a: "contact", b: "invoices" } },
+        { fields: { x: "books", y: "invoices" }, upcast: both },
+      ],
+      "the a",
+      "the b",
+    ],
+    [
+      "a name that changed twice, as its field moved",
+      [
+        { fields: { a: "contact" } },
+        { fields: { b: "receipts" }, upcast: renaming({ a: "b" }) },
+        {
+          fields: { c: "invoices" },
+          upcast: [renaming({ a: "b" }), renaming({ b: "c" })],
+        },
+      ],
+      "the a",
+      null,
+    ],
+    [
+      "two names swapped as both moved",
+      [
+        { fields: { a: "contact", b: "books" } },
+        { fields: { a: "invoices", b: "receipts" }, upcast: swapped },
+      ],
+      "the a",
+      "the b",
+    ],
+  ])(
+    "forgets again under its own name what was forgotten before the deploy: %s",
+    async (_, shapes, text, beside) => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      const [one, ...others] = shapes as [Shape, ...Shape[]];
+      const first = await deploy(adapter, one);
+      await first.order();
+      await first.pass(0.01);
+      const before = copy();
+      await first.forget("c-1", "contact");
+      await first.pass(0.01);
+      let live = first;
+      for (const shape of others) {
+        await live.app.stop();
+        live = await deploy(adapter, shape);
+        await live.pass(0.01);
+      }
+      const held = await live.held();
+      expect(await live.exports(text)).toBe(false);
+      await live.app.stop();
+      const restored = await deploy(before, others.at(-1) as Shape);
+      await restored.pass(0.01);
+      expect(await restored.exports(text)).toBe(false);
+      await restored.pass(31);
+      expect(await restored.held()).toEqual(held);
+      expect(await restored.exports(text)).toBe(false);
+      if (beside !== null) expect(await restored.exports(beside)).toBe(true);
+    },
+  );
 
   it("forgets in the field that stayed what it also gives one that moved, as the database does", async () => {
     const { adapter, copy } = files();
