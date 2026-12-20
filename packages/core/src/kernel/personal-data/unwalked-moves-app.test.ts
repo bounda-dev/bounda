@@ -850,6 +850,56 @@ describe.each([
       },
     );
 
+    const parts: Upcast = ({ addr }) => ({ street: `${addr}, street`, city: `${addr}, city` });
+
+    it("destroys the part of one kept for another field, though it waits for what else the deploy dropped", async () => {
+      const live = await deployed(
+        { fields: { name: "books", addr: "contact" } },
+        { fields: { street: "books", city: "contact" }, upcast: parts },
+      );
+      await live.forget("c-1", "contact");
+      await live.pass(0.01);
+      expect(await live.asked()).toContain("books->contact");
+      await live.app.acceptPersonalDataChanges();
+      await live.pass(0.01);
+      expect(await live.held()).toEqual({ street: "books", city: null });
+      expect(await live.exports("the addr, street")).toBe(true);
+      expect(await live.exports("the addr, city")).toBe(false);
+    });
+
+    it("destroys the part of one kept for another field, though its field moved again before the worker got there", async () => {
+      const adapter = open();
+      const deploy = deployment();
+      const first = await deploy(adapter, { fields: { addr: "contact" } });
+      await first.order();
+      await first.app.stop();
+      const second = await deploy(adapter, {
+        fields: { street: "books", city: "contact" },
+        upcast: parts,
+      });
+      await second.forget("c-1", "contact");
+      await second.app.stop();
+      const live = await deploy(adapter, {
+        fields: { street: "books", city: "books" },
+        upcast: parts,
+      });
+      await live.pass(0.01);
+      expect(await live.held()).toEqual({ street: "books", city: null });
+      expect(await live.exports("the addr, city")).toBe(false);
+    });
+
+    it("destroys at an objection the part of one kept for another field", async () => {
+      const live = await deployed(
+        { fields: { addr: "census" } },
+        { fields: { street: "books", city: "census" }, upcast: parts },
+      );
+      await live.app.forget("c-1", { objection: true });
+      await live.pass(0.01);
+      expect(await live.held()).toEqual({ street: "books", city: null });
+      expect(await live.exports("the addr, street")).toBe(true);
+      expect(await live.exports("the addr, city")).toBe(false);
+    });
+
     it("keeps one the code before the deploy still writes once the deploy moved it", async () => {
       const adapter = open();
       const deploy = deployment();
@@ -864,6 +914,22 @@ describe.each([
       await live.pass(31);
       expect(await live.held()).toEqual({ address: "invoices" });
       expect(await live.exports("the addr")).toBe(true);
+    });
+
+    it("destroys one the code before the deploy still writes where the deploy keeps it for less", async () => {
+      const adapter = open();
+      const deploy = deployment();
+      const before = await deploy(adapter, { fields: { addr: "receipts" } });
+      const live = await deploy(adapter, {
+        fields: { address: "contact" },
+        upcast: ({ addr }) => ({ address: addr }),
+      });
+      await before.order();
+      await before.app.stop();
+      await live.forget("c-1", "receipts");
+      await live.pass(0.01);
+      expect(await live.held()).toEqual({ address: null });
+      expect(await live.exports("the addr")).toBe(false);
     });
 
     it("takes none past a move that waits when its name was another value's", async () => {
@@ -1266,6 +1332,61 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
     expect(await restored.asked()).toEqual(["books->contact"]);
     await restored.pass(31);
     expect(await restored.held()).toEqual({ address: "books" });
+  });
+
+  it("destroys the part of a value kept for another field, though its field moved since", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const upcast: Upcast = ({ addr }) => ({ street: `${addr}, street`, city: `${addr}, city` });
+    const first = await deploy(adapter, { fields: { addr: "contact" } });
+    await first.order();
+    const taken = copy();
+    await first.app.stop();
+    const split = await deploy(adapter, { fields: { street: "books", city: "contact" }, upcast });
+    await split.forget("c-1", "contact");
+    await split.pass(0.01);
+    expect(await split.held()).toEqual({ street: "books", city: null });
+    await split.app.stop();
+    const restored = await deploy(taken, { fields: { street: "books", city: "books" }, upcast });
+    await restored.pass(0.01);
+    expect(await restored.held()).toEqual({ street: "books", city: null });
+    expect(await restored.exports("the addr, street")).toBe(true);
+    expect(await restored.exports("the addr, city")).toBe(false);
+  });
+
+  it("destroys a value renamed twice, whatever else those deploys dropped", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const upcast: readonly Upcast[] = [
+      ({ addr }) => ({ address: addr }),
+      (payload) => ({ street: payload.address }),
+      ({ street }) => ({ home: street }),
+    ];
+    const first = await deploy(adapter, { fields: { addr: "contact", name: "books" } });
+    await first.order("c-2");
+    await first.app.stop();
+    const second = await deploy(adapter, {
+      fields: { address: "contact" },
+      upcast: upcast.slice(0, 1),
+    });
+    await second.order();
+    await second.app.stop();
+    const third = await deploy(adapter, {
+      fields: { street: "contact" },
+      upcast: upcast.slice(0, 2),
+    });
+    await third.pass(0.01);
+    expect(await third.held()).toEqual({ street: "contact" });
+    await third.app.stop();
+    const last: Shape = { fields: { home: "contact" }, upcast };
+    const live = await deploy(adapter, last);
+    const taken = copy();
+    await live.forget("c-1", "contact");
+    await live.app.stop();
+    const restored = await deploy(taken, last);
+    await restored.pass(0.01);
+    expect(await restored.held()).toEqual({ home: null });
+    expect(await restored.exports("the address")).toBe(false);
   });
 
   describe("once its field was renamed as it moved to what the law keeps", () => {

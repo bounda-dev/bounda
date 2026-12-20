@@ -17,8 +17,8 @@ const field = (...places: readonly Place[]): AcceptedField => {
   return all.length === 1 ? last : { ...last, before: all.slice(0, -1) };
 };
 
-const placesOf = (names: readonly (AcceptedField | undefined)[]) => {
-  const through = renamedThrough(names);
+const placesOf = (names: readonly (AcceptedField | undefined)[], written = day(0)) => {
+  const through = renamedThrough(names, written);
   return (
     through &&
     [...(through.before ?? []), through].map(
@@ -69,5 +69,12 @@ describe("where a value stored under another name was", () => {
     expect(placesOf([field(["contact", 1]), taken])).toEqual(["contact@1", "invoices@2"]);
     expect(placesOf([field(["contact", 2]), taken])).toBe(null);
     expect(placesOf([field(["contact", 0], ["offers", 2, "renamed"]), taken])).toBe(null);
+  });
+
+  it("is told by nothing once the code had its name again by when it was written", () => {
+    const back = field(["news", 0], ["invoices", 3]);
+    const taken = field(["news", 0], ["contact", 1, "renamed"]);
+    expect(placesOf([back, taken], day(2))).toEqual(["news@0", "contact@1"]);
+    expect(placesOf([back, taken], day(3))).toBe(null);
   });
 });

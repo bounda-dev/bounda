@@ -10,7 +10,7 @@ import {
 import type { PersonalCategories } from "./categories.ts";
 import { categoryOf, isSealed } from "./crypto.ts";
 import { latestOf } from "./declaration-ledger.ts";
-import { markedIn } from "./field-moves.ts";
+import { markedIn, placesOf, renamedThrough } from "./field-moves.ts";
 import type { FieldToSeal, OpenSealedFunction, SealedBefore } from "./resealing.ts";
 
 // Values a reseal left where they are, as their move waits: `position`, the first event that holds
@@ -81,21 +81,65 @@ export interface SealedBeforeInFunction {
   ): (sealing: FieldToSeal) => Promise<SealedBefore | undefined>;
 }
 
+// Where a value was at `asked`, by the names it went by: where the first was, and from then on where
+// each move took it, but where it waited. A name that only counts as where every one the code dropped
+// with it was says nothing: it was then in `from`, that of its key, since the first place that had
+// it. `undefined` where nothing tells, as past a move that waits from elsewhere alone.
+const wasIn = (
+  declaration: AcceptedDeclaration | null,
+  owner: string,
+  { names, written }: NonNullable<FieldToSeal["split"]>,
+): SealedBefore["was"] => {
+  const through = renamedThrough(
+    names.map((name) => acceptedFieldOf(declaration, `${owner}:${name}`)),
+    written,
+  );
+  if (through === null) return undefined;
+  const all = placesOf(through);
+  const shared = all.some(({ renamed }) => renamed !== undefined && written < renamed);
+  return (from, asked) => {
+    const places = all.filter(({ acceptedAt }) => acceptedAt <= asked);
+    const first = shared
+      ? places.findIndex(({ categories }) => categories.includes(from))
+      : Math.max(
+          places.findLastIndex(({ acceptedAt }) => acceptedAt <= written),
+          0,
+        );
+    const origin = places[first];
+    const category = places
+      .slice(first + 1)
+      .reduce<string | undefined>(
+        (there, { categories }) =>
+          there === undefined || categories.includes(there)
+            ? there
+            : categories.length === 1
+              ? categories[0]
+              : undefined,
+        origin && (origin.categories.includes(from) ? from : markedIn(origin)),
+      );
+    if (category === undefined) return undefined;
+    const rule = acceptedOf(declaration, category);
+    return { category, ...(rule === undefined ? {} : { rule }) };
+  };
+};
+
 // What each value to seal again was sealed under, `undefined` for one written in the clear, with
 // when the database accepted its field where the code marks it, `null` while it is accepted
 // elsewhere, as by newer code running beside, and what of that category: by the id the fields of
 // its event, command or process share, as `eventOwner` gives it.
 export const sealedBeforeIn: SealedBeforeInFunction =
   (transaction, owner) =>
-  async ({ field, category, from }) => {
+  async ({ field, category, from, split }) => {
     if (from.length === 0) return undefined;
     const of = owner();
     const declaration = await declarationOf(transaction);
     const rule = acceptedOf(declaration, category);
+    const was = of === null || split === undefined ? undefined : wasIn(declaration, of, split);
     return {
       from,
       acceptedAt: of === null ? null : fieldAcceptedAt(declaration, `${of}:${field}`, category),
       ...(rule === undefined ? {} : { rule }),
+      ...(was === undefined ? {} : { was }),
     };
   };
 

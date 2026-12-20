@@ -182,12 +182,22 @@ export const categoryAt: CategoryAtFunction = ({
     0,
   );
   const origin = known[first] as AcceptedFieldPlace;
+  // Taken there by the walk of where the field is now, it says nothing of where it was before.
+  const taken = markedIn(field) === from && walkedPast(field, position, schemaVersion);
+  // Nor does where every name the code dropped with the field was, of which was this one's: what is
+  // still in one of those categories was there.
+  const shared =
+    !taken &&
+    places.slice(first + 1).some(({ renamed }) => renamed !== undefined) &&
+    origin.categories.includes(from);
   // Written before anything is known of the field, it was in what a move that waited left, if any.
-  const start = origin.acceptedAt <= written ? markedIn(origin) : origin.categories[0];
-  // Found where one of those moves went, it got there, as by a forgetting of its person, unless the
-  // walk of where the field is now is what took it.
-  const told =
-    from !== start && !(markedIn(field) === from && walkedPast(field, position, schemaVersion));
+  const start = shared
+    ? from
+    : origin.acceptedAt <= written
+      ? markedIn(origin)
+      : origin.categories[0];
+  // Found where one of those moves went, it got there, as by a forgetting of its person.
+  const told = from !== start && !taken;
   return known.slice(first + 1).reduce((category, next) => {
     if (category === undefined || next.categories.includes(category)) return category;
     const into = markedIn(next);

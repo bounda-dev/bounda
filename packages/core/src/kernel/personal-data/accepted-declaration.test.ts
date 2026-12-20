@@ -937,6 +937,16 @@ describe("a field moved to another category", () => {
     const back = field([1, "a"], [2, "b"], [3, "a", "c"], [4, "b"]);
     expect(where({ ...back, walked: 6 }, "b", 1, 3, 6)).toBe("a");
     expect(where(back, "b", 1, 3, 6)).toBe("c");
+    // A name the code renamed another to counts as where every one it dropped then was: what is still
+    // in one of those was there, unless the walk of where the field is now took it.
+    const renamed: AcceptedField = {
+      ...field([2, "b", "a"]),
+      renamed: days(2).now,
+      before: [{ categories: ["a", "b"], acceptedAt: days(1).now }],
+    };
+    expect([1, 3].map((asked) => where(renamed, "a", 1, asked, 6))).toEqual(["a", "a"]);
+    expect([1, 3].map((asked) => where(renamed, "b", 1, asked, 6))).toEqual(["b", "b"]);
+    expect(where({ ...renamed, walked: 6 }, "a", 1, 3, 6)).toBe("b");
     // Left alone by a forgetting that reached nothing where it was nor where the field was.
     const left = (...reached: readonly string[]) =>
       categoryAt({

@@ -229,7 +229,7 @@ const placedIn = async (
   if (!marks.fields.some(moved)) return null;
   const at = asked !== undefined && event.timestamp <= asked ? asked : undefined;
   const historyOf = (names: readonly string[] | null): AcceptedField | null =>
-    names && renamedThrough(names.map(acceptedOfField));
+    names && renamedThrough(names.map(acceptedOfField), event.timestamp);
   const belongsIn = (field: string, value: SealedValue, accepted: AcceptedField): string => {
     const from = categoryOf(value);
     if (acceptedOfField(field)?.before === undefined) return from;
@@ -238,7 +238,10 @@ const placedIn = async (
       at === undefined &&
       (accepted.categories.includes(from) ||
         // The walk holds there what some other field's move waits to take where this one is.
-        waitingMovesOf(declaration, categories).has(JSON.stringify([from, marked])));
+        waitingMovesOf(declaration, categories).has(JSON.stringify([from, marked])) ||
+        // The code before the deploy still wrote it there, and nobody accepted that it leaves.
+        (event.timestamp > accepted.acceptedAt &&
+          !keepsAsMuch({ declaration, categories, from, into: marked })));
     const then = stays
       ? from
       : categoryAt({
