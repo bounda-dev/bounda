@@ -932,20 +932,23 @@ describe("createResealKeys", () => {
         return key;
       },
       // Resolves to its position.
-      forget: async (payload: object): Promise<number> => {
+      forget: async (payload: object, timestamp?: string): Promise<number> => {
         version += 1;
         const { events } = await storage.eventStore.append({
           aggregateType: BOUNDA_AGGREGATE,
           aggregateId: person,
           expectedVersion: version - 1,
           events: [
-            forgotten(person, version, {
-              whole: false,
-              categories: [],
-              retained: [],
-              expired: [],
-              ...payload,
-            }),
+            {
+              ...forgotten(person, version, {
+                whole: false,
+                categories: [],
+                retained: [],
+                expired: [],
+                ...payload,
+              }),
+              ...(timestamp === undefined ? {} : { timestamp }),
+            },
           ],
         });
         return events[0]?.position ?? 0;
@@ -1263,6 +1266,57 @@ describe("createResealKeys", () => {
     }
     expect(await reseal().event("di", "invoices", keeping)).toMatchObject({ discarded: true });
     expect(await storage.personalKeys.get("di", "invoices")).toBeNull();
+  });
+
+  describe("for a value in the clear that a database took to another category since", () => {
+    const day = (of: number): string => `2026-01-0${of}T00:00:00.000Z`;
+    const until =
+      (left: string) =>
+      (asked: string): string =>
+        asked < left ? "profile" : "invoices";
+
+    // What each of an event and a payload written then is sealed under, `was` telling where it was.
+    const chosen = async (
+      { reseal }: Awaited<ReturnType<typeof forgettings>>,
+      position: number,
+      at: string | null,
+      was?: (asked: string) => string | undefined,
+    ) => [
+      (await reseal().event("eve", "invoices", position, undefined, was)).discarded,
+      (await reseal().payload("eve", "invoices", at, undefined, was)).discarded,
+    ];
+
+    it("discards a key when a forgetting since it was written forgot it where it was then", async () => {
+      const person = await forgettings("eve");
+      const position = await person.forget({ categories: ["profile"] }, day(3));
+      expect(await chosen(person, position - 1, day(1), until(day(4)))).toEqual([true, true]);
+      expect(await chosen(person, position - 1, null, until(day(4)))).toEqual([true, true]);
+    });
+
+    it("keeps it when that came before it was written, or once it had left, or nothing tells", async () => {
+      const person = await forgettings("eve");
+      const position = await person.forget({ categories: ["profile"] }, day(3));
+      expect(await chosen(person, position, day(4), until(day(5)))).toEqual([false, false]);
+      expect(await chosen(person, position - 1, day(1), until(day(2)))).toEqual([false, false]);
+      expect(await chosen(person, position - 1, day(1), () => undefined)).toEqual([false, false]);
+      expect(await chosen(person, position - 1, day(1))).toEqual([false, false]);
+    });
+
+    it("keeps it when that kept what it found there", async () => {
+      const person = await forgettings("eve");
+      const position = await person.forget({ retained: ["profile"] }, day(3));
+      expect(await chosen(person, position - 1, day(1), until(day(4)))).toEqual([false, false]);
+    });
+
+    it("goes by the first forgetting of the category once it is there, as any value", async () => {
+      const { reseal, keep, forget } = await forgettings("eve");
+      const kept = await keep("invoices");
+      const position = await forget({ retained: ["invoices"], fingerprints: [kept.fingerprint] });
+      await forget({ categories: ["invoices"] });
+      expect(
+        await reseal().event("eve", "invoices", position - 1, undefined, () => "invoices"),
+      ).toMatchObject({ discarded: false, key: { fingerprint: kept.fingerprint } });
+    });
   });
 
   it("discards a key for what an event held of a category declared after the person was forgotten as a whole", async () => {

@@ -56,6 +56,7 @@ import { lifecycleStateOf, statePersonOf } from "./process-state.ts";
 import {
   type ChosenKey,
   type ClearInFunction,
+  type ClearWasFunction,
   createResealKeys,
   type FieldToSeal,
   type OpenedReseal,
@@ -123,12 +124,12 @@ export const addSealed: AddSealedFunction = (a, b) => ({
 
 /**
  * In a copy restored, the category the database it was taken from has what the copy holds in the
- * clear of a field in, by its id and when it was written, `undefined` for the one the field is
- * marked in. A batch given it seals those values alone, there, whatever shape they are stored in,
- * and leaves the rest to the one that follows.
+ * clear of a field in, or had it in at `asked`, by its id and when it was written, `undefined` for
+ * the one the field is marked in. A batch given it seals those values alone, there, whatever shape
+ * they are stored in, and leaves the rest to the one that follows.
  */
 export interface ClearPlaces {
-  (id: string, written: string, position: number): string | undefined;
+  (id: string, written: string, position: number, asked?: string): string | undefined;
 }
 
 const clearInOf = (
@@ -137,7 +138,9 @@ const clearInOf = (
   written: string,
   position: number,
 ): ClearInFunction | undefined =>
-  clear === undefined ? undefined : (field) => clear(`${owner()}:${field}`, written, position);
+  clear === undefined
+    ? undefined
+    : (field, asked) => clear(`${owner()}:${field}`, written, position, asked);
 
 export interface ResealBatches {
   /**
@@ -276,7 +279,11 @@ export interface ChosenForFunction {
   (
     sealing: readonly FieldToSeal[],
     before: (sealing: FieldToSeal) => Promise<SealedBefore | undefined>,
-    choose: (category: string, before: SealedBefore | undefined) => Promise<ChosenKey>,
+    choose: (
+      category: string,
+      before: SealedBefore | undefined,
+      was: ClearWasFunction | undefined,
+    ) => Promise<ChosenKey>,
   ): Promise<Chosen>;
 }
 
@@ -285,7 +292,7 @@ export const chosenFor: ChosenForFunction = async (sealing, before, choose) => {
   const keys = new Map<string, PersonalKey>();
   let discarded = false;
   for (const value of sealing) {
-    const chosen = await choose(value.category, await before(value));
+    const chosen = await choose(value.category, await before(value), value.was);
     keys.set(value.field, chosen.key);
     discarded ||= chosen.discarded;
   }
@@ -576,7 +583,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const chosen = await chosenFor(
           opened.sealing,
           sealedBeforeIn(transaction, () => eventOwner({ aggregates, processes }, event)),
-          (category, before) => keys.event(plan.person, category, event.position, before),
+          (category, before, was) => keys.event(plan.person, category, event.position, before, was),
         );
         resealed.push({
           event,
@@ -744,8 +751,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const chosen = await chosenFor(
           opened.sealing,
           sealedBeforeIn(transaction, () => commandOwnerOf(scheduledCommandOf(entry))),
-          (category, before) =>
-            keys.payload(plan.person, category, entry.scheduledAt ?? null, before),
+          (category, before, was) =>
+            keys.payload(plan.person, category, entry.scheduledAt ?? null, before, was),
         );
         if (chosen.discarded) discarded += 1;
         const payload = await opened.seal(keyOfChosen(chosen));
@@ -994,8 +1001,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       held ||= holding.held();
       if (opened !== null) {
         changed = true;
-        const chosen = await chosenFor(opened.sealing, before, (category, sealed) =>
-          keys.payload(payload.person, category, letter.firstFailedAt, sealed),
+        const chosen = await chosenFor(opened.sealing, before, (category, sealed, was) =>
+          keys.payload(payload.person, category, letter.firstFailedAt, sealed, was),
         );
         discarded ||= chosen.discarded;
         const sealed = await opened.seal(keyOfChosen(chosen));

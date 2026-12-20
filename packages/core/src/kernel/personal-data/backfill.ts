@@ -771,9 +771,10 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       }),
     );
     if (fields.size === 0) return null;
-    return (id, written, position) => {
+    return (id, written, position, asked) => {
       const field = fields.get(id);
-      const there = field === undefined ? undefined : clearAt(field, written, position);
+      const there = field === undefined ? undefined : clearAt(field, written, position, asked);
+      if (asked !== undefined) return there;
       const waits = field?.categories.slice(0, -1) ?? [];
       return there !== undefined && waits.includes(there) ? there : undefined;
     };

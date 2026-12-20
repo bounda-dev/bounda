@@ -216,19 +216,21 @@ export const categoryAt: CategoryAtFunction = ({
 };
 
 export interface ClearAtFunction {
-  (field: AcceptedField, written: string, position: number): string | undefined;
+  (field: AcceptedField, written: string, position: number, asked?: string): string | undefined;
 }
 
 // Where the database a copy was taken from has what the copy holds of the field in the clear,
 // `written` at `position` before the code marked it: where the first place since took it, which
-// never tells how far its walk went, and those after it where theirs got to it. `undefined` when the
-// field is nowhere since.
-export const clearAt: ClearAtFunction = (field, written, position) =>
+// never tells how far its walk went, and those after it where theirs got to it, as of `asked`, now
+// when left out, or where that first one took it when it came later. `undefined` when the field is
+// nowhere since.
+export const clearAt: ClearAtFunction = (field, written, position, asked) =>
   placesOf(field)
     .filter(({ acceptedAt }) => acceptedAt > written)
     .reduce<string | undefined>((there, place) => {
       if (there === undefined) return markedIn(place);
-      return walkedPast(place, position) ? takenBy(there, place) : there;
+      const by = asked === undefined || place.acceptedAt <= asked;
+      return by && walkedPast(place, position) ? takenBy(there, place) : there;
     }, undefined);
 
 // The field as the ledger has it, for a copy that knows nothing of it: the ledger never tells how

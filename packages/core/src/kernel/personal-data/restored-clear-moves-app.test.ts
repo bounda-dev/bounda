@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { isSealed } from "./crypto.ts";
-import { type Category, deployment, files, type Shape } from "./moves.test-support.ts";
+import {
+  type Category,
+  deployment,
+  files,
+  type Shape,
+  stoppingPast,
+} from "./moves.test-support.ts";
 
 // What a copy from before the code marked a field holds of it, against the database it was taken
 // from, which sealed it where each deploy since marked it.
@@ -19,9 +25,10 @@ const everywhere = (category: Place): Shape => ({
 // category, `gone` once no key opens it.
 const holding = async (adapter: Adapter) => {
   const { eventStore, scheduler, deadLetterStore, personalKeys } = await adapter.createStorage();
-  const keys = new Set((await personalKeys.list("c-1")).map(({ key }) => key.fingerprint));
-  const placesOf = (held: readonly unknown[]): readonly string[] =>
-    held.flatMap((each) => {
+  const held = [...(await personalKeys.list("c-1")), ...(await personalKeys.list("c-2"))];
+  const keys = new Set(held.map(({ key }) => key.fingerprint));
+  const placesOf = (stored: readonly unknown[]): readonly string[] =>
+    stored.flatMap((each) => {
       const { address = null } = (each ?? {}) as { readonly address?: unknown };
       if (address === null) return [];
       if (!isSealed(address)) return ["in the clear"];
@@ -293,6 +300,77 @@ describe("a copy that holds in the clear what the database marked since, on SQLi
       expect(await restored.exports("the addr")).toBe(read);
     },
   );
+
+  // The database as `contact` ended for both persons, the copy taken then and never marked.
+  const endedBefore = async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const unmarked = await deploy(adapter, everywhere(null));
+    await unmarked.order("c-1");
+    await unmarked.order("c-2");
+    await remind(unmarked, "1s");
+    for (let tries = 0; (await holding(adapter)).letters.length === 0 && tries < 9; tries += 1) {
+      await unmarked.pass(1);
+    }
+    await remind(unmarked, "9000d");
+    await unmarked.pass(31);
+    await unmarked.pass(0.01);
+    await unmarked.app.stop();
+    const before = copy();
+    const marked = await deploy(adapter, everywhere("contact"));
+    await marked.pass(0.01);
+    expect((await holding(adapter)).events).toEqual(["gone", "gone"]);
+    return { deploy, adapter, before, marked };
+  };
+
+  const ended = { email: null, address: null };
+
+  it("throws away what the database did as it first marked it, in a category forgotten by then, and took on since", async () => {
+    const { deploy, adapter, before, marked } = await endedBefore();
+    await marked.pass(31);
+    await marked.app.stop();
+    const moved = await deploy(adapter, everywhere("census"));
+    await moved.pass(0.01);
+    await moved.app.acceptPersonalDataChanges();
+    await moved.forget("c-1");
+    await moved.pass(31);
+    await moved.app.stop();
+    const restored = await deploy(before, everywhere("contact"));
+    await restored.pass(0.01);
+    expect(await holding(before)).toEqual({
+      events: ["gone", "gone"],
+      states: ["gone"],
+      scheduled: ["gone"],
+      letters: ["gone"],
+    });
+    await restored.forget("c-1", "contact");
+    await restored.pass(0.01);
+    expect(await restored.held("c-1")).toEqual(ended);
+    expect(await restored.held("c-2")).toEqual(ended);
+  });
+
+  it("throws it away though the walk of the copy stops half way", async () => {
+    const { deploy, adapter, before, marked } = await endedBefore();
+    const { position } = await marked.ordered("c-1");
+    await marked.app.stop();
+    const moved = await deploy(adapter, everywhere("archive"));
+    await moved.pass(0.01);
+    await moved.app.stop();
+    const stopped = await deploy(stoppingPast(before, position), everywhere("offers"));
+    await stopped.pass(0.01).catch(() => {});
+    await stopped.forget("c-1", "offers");
+    expect(await stopped.held("c-1")).toEqual(ended);
+    await expect(stopped.held("c-2")).rejects.toThrow("address is in the clear");
+    await stopped.app.stop();
+    const restored = await deploy(before, everywhere("offers"));
+    await restored.pass(0.01);
+    expect(await holding(before)).toMatchObject({
+      events: ["gone", "gone"],
+      states: ["gone"],
+      scheduled: ["gone"],
+    });
+    expect(await restored.held("c-2")).toEqual(ended);
+  });
 
   // Sealed for good, each is under a key no store keeps in the category it was marked in first.
   it.each([

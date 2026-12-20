@@ -808,6 +808,24 @@ describe("where a database had what its copy holds in the clear", () => {
     expect(clearAt(field, day(1), 5)).toBe("archive");
     expect(clearAt(field, day(1), 6)).toBe("invoices");
   });
+
+  it("was, at a time, where the last walk by then had taken it, and where the first did before any", () => {
+    const field = {
+      categories: ["offers"],
+      acceptedAt: day(4),
+      walked: 5,
+      before: [first, { categories: ["archive"], acceptedAt: day(3), walked: 5 }],
+    };
+    const was = (asked: string) => clearAt(field, day(1), 5, asked);
+    expect([1, 2, 3, 4, 5].map((of) => was(day(of)))).toEqual([
+      "invoices",
+      "invoices",
+      "archive",
+      "offers",
+      "offers",
+    ]);
+    expect(clearAt(field, day(1), 6, day(5))).toBe("invoices");
+  });
 });
 
 describe("a field moved to another category", () => {
