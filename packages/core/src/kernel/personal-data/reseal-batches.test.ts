@@ -779,6 +779,19 @@ describe("resealing a retired type's events", () => {
     expect(isSealed(fieldOf(imported?.payload, "phone"))).toBe(true);
   });
 
+  it("leaves them to the batch that follows while it brings a copy's values where its database had them", async () => {
+    const { storage, append, reseal, read } = await retired({ CustomerImported: [byAggregate] });
+    await append(event("customer", "c-1", 1, "CustomerImported", { email: "ada@example.com" }));
+    const marks = await read();
+    const before = await all(storage);
+    expect(await reseal.events(before, false, marks, () => "profile")).toMatchObject({
+      resealed: 0,
+      unsealable: 0,
+    });
+    expect(await all(storage)).toEqual(before);
+    expect(await reseal.events(before, false, marks)).toMatchObject({ resealed: 1 });
+  });
+
   it("leaves every event of a person as it is, counting them left, once the sets of any of their retired types changed since they were read", async () => {
     const { storage, append, reseal, read } = await retired({
       CustomerImported: [byAggregate],

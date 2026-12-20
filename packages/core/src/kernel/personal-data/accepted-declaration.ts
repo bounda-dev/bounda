@@ -1025,12 +1025,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
                   ]),
                 )
               : broughtIn(former, inLedger, last);
-          const clear =
-            unsealed && placed !== undefined
-              ? takenInTheClear(placed).filter(
-                  (there) => former === undefined || former.categories.includes(there),
-                )
-              : [];
+          const clear = unsealed && placed !== undefined ? takenInTheClear(placed) : [];
           return { id, own, inCopy, inLedger, placed, values, brought, unsealed, clear };
         });
         // A category holds what is on its way there too: what a move that no walk followed yet took,
