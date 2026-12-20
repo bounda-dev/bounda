@@ -3,6 +3,7 @@ import type {
   AcceptedDeclaration,
   AcceptedField,
 } from "../../adapter/storage/accepted-declaration-store.ts";
+import type { ResealedEvent } from "../../adapter/storage/event-store.ts";
 import type { HeldPersonalKey, RetainKeyArgs } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -14,6 +15,7 @@ import {
   acceptedFieldOf,
   acceptedOf,
   categoryAt,
+  categorySince,
   keepingUnder,
   keepsAsMuch,
   leftWaiting,
@@ -572,14 +574,14 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     const tell = (record: HeldRecord, id: string, value: PlacedValue, asked: string): void => {
       const field = acceptedFieldOf(declaration, id) as AcceptedField;
       const { history, into } = value;
-      const since = categoryAt({
+      const since = categorySince({
         field: history,
         from: into,
-        written: record.timestamp,
         position: record.position,
         schemaVersion: record.schemaVersion,
+        asked,
       });
-      if (since !== undefined && since !== into && field.categories.slice(0, -1).includes(since)) {
+      if (since !== into && field.categories.slice(0, -1).includes(since)) {
         onward.set(id, (onward.get(id) ?? new Map()).set(into, since));
       } else if (waits(record, id, value, asked)) leave(id, into);
       else if (!whereaboutsOf(field).has(into)) {
@@ -727,6 +729,8 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     const events = await transaction.eventStore.readByPerson(
       keepingUnread({ person, afterPosition: after, limit: batchSize }),
     );
+    const resealed: ResealedEvent[] = [];
+    const streams = new Map<string, Pick<StoredEvent, "aggregateType" | "aggregateId">>();
     for (const event of events) {
       const record = eventRecord(declared, event);
       const placed =
@@ -737,13 +741,14 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       if (placed === null) continue;
       const { aggregateType, aggregateId, type } = event;
       if (placed.discarded) placing.discarded.add(`${aggregateType}.${type}`);
-      await transaction.eventStore.reseal([
-        { position: event.position, payload: placed.payload, person: event.person },
-      ]);
-      // It holds the value under the key it left.
-      if ((declared.aggregates.byName[aggregateType]?.snapshot ?? null) !== null) {
-        await transaction.snapshotStore.remove({ aggregateType, aggregateId });
-      }
+      resealed.push({ position: event.position, payload: placed.payload, person: event.person });
+      streams.set(JSON.stringify([aggregateType, aggregateId]), { aggregateType, aggregateId });
+    }
+    if (resealed.length > 0) await transaction.eventStore.reseal(resealed);
+    // They hold the values under the keys those left.
+    for (const { aggregateType, aggregateId } of streams.values()) {
+      if ((declared.aggregates.byName[aggregateType]?.snapshot ?? null) === null) continue;
+      await transaction.snapshotStore.remove({ aggregateType, aggregateId });
     }
     return { ...(await placing.finish()), next: events[batchSize - 1]?.position ?? null };
   };
@@ -859,7 +864,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     bring: async (persons, between) => {
       const by = { covers: () => true, reason: undefined };
       for (const person of persons) {
-        await unwrap(person);
+        await wrapping.over(storage.personalKeys).heldAll(person);
         if (between === null) await storesOf(person, by);
         else await eventsOf(person, between.after, by, between.through);
       }

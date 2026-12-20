@@ -15,6 +15,7 @@ import {
   redactedIn,
   retainedHidden,
 } from "../personal-data/event-store.ts";
+import type { PersonalMarks } from "../personal-data/marks.ts";
 import { fedEnvelopes, redactedFeeds, undeclaredIn } from "../personal-data/older-shapes.ts";
 import { handedOutPayload } from "../personal-data/redaction-targets.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
@@ -207,6 +208,12 @@ const feedsOf = (shape: ShapeRuntime, from: number): Feeds => {
   };
 };
 
+interface RewrittenAs {
+  readonly feeds?: Feeds;
+  // What the code marks of the type the event is read as.
+  readonly marks?: PersonalMarks | null;
+}
+
 // What `change` makes of an event read, and of its variant that reads what a forgetting kept as
 // `null`, each carrying what the personal-data store knew of the event, by the fields `feeds` tells
 // in its new shape, and what it was read from. Each field a redaction sealed for good gives reads
@@ -214,7 +221,7 @@ const feedsOf = (shape: ShapeRuntime, from: number): Feeds => {
 const rewritten = (
   event: StoredEvent,
   change: (held: StoredEvent) => StoredEvent,
-  feeds?: Feeds,
+  { feeds, marks }: RewrittenAs = {},
 ): StoredEvent => {
   const changed = change(event);
   if (changed === event) return event;
@@ -231,7 +238,14 @@ const rewritten = (
   for (const each of [read, readHidden]) if (each !== undefined) readAs(each, event);
   // Told only when asked, as an export asks: most reads never do.
   const envelopes = feeds === undefined ? undefined : () => feeds.envelopes(event, changed);
-  return carryOpening({ from: event, to: read, hidden: readHidden, redacted: named, envelopes });
+  return carryOpening({
+    from: event,
+    to: read,
+    hidden: readHidden,
+    redacted: named,
+    envelopes,
+    marks,
+  });
 };
 
 const guarded = ({
@@ -286,10 +300,10 @@ const guarded = ({
               metadata: { ...held.metadata, schemaVersion: state.schemaVersion },
             };
           },
-          feedsOf(state, from),
+          { feeds: feedsOf(state, from) },
         );
       }
-      if (from === known) return rewritten(event, named);
+      if (from === known) return rewritten(event, named, { marks: runtime.personal });
       return rewritten(
         event,
         (held) => ({
@@ -297,7 +311,7 @@ const guarded = ({
           payload: upcastPayload(runtime.upcasts, from, held.payload, contextOf(held)),
           metadata: { ...held.metadata, schemaVersion: runtime.schemaVersion },
         }),
-        feedsOf(runtime, from),
+        { feeds: feedsOf(runtime, from), marks: runtime.personal },
       );
     };
     try {

@@ -623,6 +623,40 @@ describe("a forgetting applied again", () => {
     },
   );
 
+  it("takes what was written since where the walk of a move had brought it, though its field is asked back", async () => {
+    const { placing, sealedIn, write, placed, storage } = await opened({
+      categories: ["audits", "orders"],
+      acceptedAt: day(12),
+      before: [
+        { categories: ["orders"], acceptedAt: day(0) },
+        { categories: ["audits"], acceptedAt: day(10), walked: 9 },
+      ],
+      brought: { orders: ["audits"] },
+    });
+    await write(day(6), await sealedIn("orders"));
+    await storage.transact((transaction) => placing.asOf(transaction, again(5)));
+    expect(await placed()).toEqual(["audits"]);
+  });
+
+  it("tells nothing brought of what no walk took on since, its field back where it was then", async () => {
+    const { placing, sealedIn, write, placed, storage } = await opened({
+      categories: ["orders", "warranties", "audits"],
+      acceptedAt: day(12),
+      before: [
+        { categories: ["orders"], acceptedAt: day(0) },
+        { categories: ["warranties"], acceptedAt: day(2), walked: 9 },
+        { categories: ["orders"], acceptedAt: day(4) },
+      ],
+    });
+    const warranties = await newStoredKey();
+    await storage.personalKeys.add("c-1", "warranties", warranties);
+    await write(day(1), await sealedIn("warranties", warranties));
+    await storage.transact((transaction) => placing.asOf(transaction, again(5)));
+    expect(await placed()).toEqual(["orders"]);
+    const declaration = await storage.acceptedDeclaration.get();
+    expect(declaration?.fields?.[EVENT]?.brought).toBeUndefined();
+  });
+
   it("reached what was written by then in a category it covers, under a key still held", async () => {
     const { placing, sealedIn, write, storage } = await opened();
     const reaches = (asked: string, category: string): Promise<boolean> =>

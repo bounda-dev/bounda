@@ -522,5 +522,230 @@ describe("a copy from before the moves the database made since, on SQLite (node:
       expect((await waiting(before)).scheduled).not.toContain("archive");
       expect(await restored.exports("the addr")).toBe(false);
     });
+
+    // What an order, a scheduled command and a dead letter hold of the address, once the days of
+    // the category it was accepted in ended it and it moved on, in the database or the copy.
+    const ended = async (by: "offers" | "receipts", last: Shape) => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      const shapeIn = (category: Category): Shape => ({
+        fields: { address: category },
+        reminding: category,
+      });
+      let live = await deploy(adapter, shapeIn("archive"));
+      await live.order();
+      await remind(live, "1s");
+      for (let tries = 0; (await waiting(adapter)).letters.length === 0 && tries < 9; tries += 1) {
+        await live.pass(1);
+      }
+      await remind(live, "900d");
+      const before = copy();
+      await live.app.stop();
+      live = await deploy(adapter, shapeIn(by));
+      await live.pass(0.01);
+      await live.app.acceptPersonalDataChanges();
+      await live.pass(0.01);
+      await live.pass(by === "offers" ? 31 : 400);
+      await live.app.stop();
+      const holds = async (database: Adapter) => {
+        const deployed = await deploy(database, { ...shapeIn("census"), ...last });
+        await deployed.pass(0.01);
+        await deployed.app.acceptPersonalDataChanges();
+        await deployed.pass(0.01);
+        const held = { ...(await deployed.held()), ...(await waiting(database)) };
+        const read = await deployed.exports("the addr");
+        await deployed.app.stop();
+        return { ...held, read };
+      };
+      return { live: await holds(adapter), copy: await holds(before) };
+    };
+
+    it.each(["offers", "receipts"] as const)(
+      "ends again what the days of %s ended, where none of them was yet",
+      async (by) => {
+        const { live, copy } = await ended(by, { fields: { address: "census" } });
+        expect(live).toEqual({ address: null, scheduled: [], letters: [], read: false });
+        expect(copy).toEqual(live);
+      },
+    );
+
+    it("keeps what the days of that category, longer since, would not end now", async () => {
+      const { live, copy } = await ended("offers", {
+        fields: { address: "census" },
+        as: { offers: "archive" },
+      });
+      expect(live).toMatchObject({ address: null, read: false });
+      expect(copy).toEqual({
+        address: "census",
+        scheduled: ["census"],
+        letters: ["census"],
+        read: true,
+      });
+    });
+  });
+
+  describe("restored once the days of a category, or a forgetting, ended what it holds elsewhere", () => {
+    type Step =
+      | Partial<Record<"to" | "half" | "email", Category>>
+      | { readonly days: number }
+      | { readonly forget: Category; readonly objection?: true }
+      | "accept"
+      | "copied";
+    // Where the database and the copy hold each order's values and the command that waits, once the
+    // steps were taken and the copy, taken among them, restored.
+    const restoredAfter = async (from: Shape["fields"], steps: readonly Step[]) => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      let shape: Shape = { fields: from, reminding: from.address as Category };
+      let live = await deploy(adapter, shape);
+      await live.order("c-1");
+      await live.order("c-2");
+      const commands = live.app.commands as unknown as Record<
+        string,
+        (payload: object, options: object) => Promise<unknown>
+      >;
+      await commands.remind?.({ customerId: "c-1", address: "the addr" }, { delay: "3000d" });
+      await live.pass(0.01);
+      const { position } = await live.ordered("c-1");
+      let before: Adapter | undefined;
+      for (const step of steps) {
+        if (step === "copied") before = copy();
+        else if (step === "accept") {
+          await live.app.acceptPersonalDataChanges();
+          await live.pass(0.01);
+        } else if ("days" in step) await live.pass(step.days);
+        else if ("forget" in step) {
+          const { forget, objection = false } = step;
+          await live.app.forget("c-1", { categories: [forget] as never, objection });
+          await live.pass(0.01);
+        } else {
+          const { address, email } = shape.fields;
+          const to = (step.to ?? step.half ?? address) as Category;
+          const mail = step.email ?? email;
+          shape = {
+            fields: { address: to, ...(mail === undefined ? {} : { email: mail }) },
+            reminding: to,
+          };
+          await live.app.stop();
+          live = await deploy(step.half ? stoppingPast(adapter, position) : adapter, shape);
+          await live.pass(0.01).catch(() => {});
+        }
+      }
+      await live.app.stop();
+      const holds = async (database: Adapter) => {
+        const deployed = await deploy(database, shape);
+        await deployed.pass(0.01);
+        const { scheduler, personalKeys } = await database.createStorage();
+        const keys = await personalKeys.list("c-1");
+        const scheduled = (await scheduler.list({ limit: 10 })).map(({ command }) => {
+          const { address: held } = command.payload as { readonly address: unknown };
+          if (!isSealed(held)) throw new Error("in the clear");
+          const { key, category } = held.$personal;
+          return keys.some((each) => each.key.fingerprint === key) ? category : null;
+        });
+        const of = async (person: string) => Object.values(await deployed.held(person));
+        const held = [...(await of("c-1")), ...(await of("c-2")), ...scheduled];
+        await deployed.app.stop();
+        return held;
+      };
+      return { live: await holds(adapter), copy: await holds(before as Adapter) };
+    };
+
+    it.each<readonly [Shape["fields"], readonly Step[]]>([
+      [
+        { address: "archive" },
+        ["copied", { to: "offers" }, "accept", { days: 31 }, { to: "census" }, "accept"],
+      ],
+      [
+        { address: "census" },
+        [{ to: "offers" }, "copied", "accept", { days: 400 }, { to: "archive" }, "accept"],
+      ],
+      [
+        { address: "archive" },
+        [{ to: "offers" }, "copied", "accept", { days: 8 }, { to: "contact" }, "accept"],
+      ],
+      [
+        { address: "census" },
+        [
+          { to: "offers" },
+          "copied",
+          "accept",
+          { forget: "contact" },
+          { days: 31 },
+          { to: "census" },
+        ],
+      ],
+      [
+        { address: "contact" },
+        [
+          { to: "archive" },
+          { days: 8 },
+          { to: "offers" },
+          "copied",
+          "accept",
+          { forget: "offers" },
+          { to: "archive" },
+          { days: 16 },
+        ],
+      ],
+      [
+        { address: "census", email: "census" },
+        [
+          { to: "archive" },
+          { days: 400 },
+          { to: "contact" },
+          { forget: "census" },
+          { email: "offers" },
+          "copied",
+          "accept",
+          { days: 31 },
+        ],
+      ],
+    ])("ends it in the copy too, from %j through %j", async (from, steps) => {
+      const { live, copy } = await restoredAfter(from, steps);
+      expect(live.filter((category) => category !== null)).toEqual([]);
+      expect(copy).toEqual(live);
+    });
+
+    it("leaves what an objection did not reach where the database has it, its field back there since", async () => {
+      const { live, copy } = await restoredAfter({ address: "archive" }, [
+        { to: "census" },
+        "accept",
+        "copied",
+        { half: "archive" },
+        { forget: "census", objection: true },
+        { days: 8 },
+        { to: "contact" },
+        { days: 31 },
+      ]);
+      expect(live).toEqual(["archive", "census", "archive"]);
+      expect(copy).toEqual(live);
+    });
+  });
+
+  // The walk throws it away as it takes it to a category that keeps less, and no entry of the
+  // ledger tells so: without one for what a walk destroys, the copy keeps it as its law says.
+  it("keeps what a forgetting kept and a move since let go in the database", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const shapeIn = (category: Category): Shape => ({ fields: { address: category } });
+    let live = await deploy(adapter, shapeIn("archive"));
+    await live.order();
+    const before = copy();
+    await live.forget("c-1");
+    for (const category of ["offers", "archive"] as const) {
+      await live.app.stop();
+      live = await deploy(adapter, shapeIn(category));
+      await live.pass(0.01);
+      await live.app.acceptPersonalDataChanges();
+      await live.pass(0.01);
+    }
+    expect(await live.held()).toEqual({ address: null });
+    await live.app.stop();
+    const restored = await deploy(before, shapeIn("archive"));
+    await restored.pass(0.01);
+    expect(await restored.held()).toEqual({ address: "archive" });
+    await restored.pass(3653);
+    expect(await restored.held()).toEqual({ address: null });
   });
 });

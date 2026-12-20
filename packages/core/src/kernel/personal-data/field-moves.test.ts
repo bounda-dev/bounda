@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AcceptedField } from "../../adapter/storage/accepted-declaration-store.ts";
-import { broughtIn, renamedThrough } from "./field-moves.ts";
+import { broughtIn, inPlace, movedTo, renamedThrough } from "./field-moves.ts";
 
 const day = (at: number): string => new Date(Date.UTC(2026, 2, 1 + at)).toISOString();
 
@@ -191,5 +191,13 @@ describe("where the database a copy was taken from had brought what the copy hol
       contact: [{ there: "invoices", as: "invoices" }],
       invoices: [{ there: "invoices", as: "invoices" }],
     });
+  });
+
+  it("is told of where the field is alone, not of where it moves on to, nor of where it was", () => {
+    const place: AcceptedField = { categories: ["invoices", "offers"], acceptedAt: day(2) };
+    const told: AcceptedField = { ...place, brought: { contact: ["invoices"] } };
+    expect(movedTo(told, ["books"], day(3))).toEqual(movedTo(place, ["books"], day(3)));
+    const held = new Map([["contact", "invoices"]]);
+    expect(inPlace(told, held)).toEqual(inPlace(place, held));
   });
 });

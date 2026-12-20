@@ -29,6 +29,7 @@ import {
   envelopesIn,
   hidingRetained,
   keysHolding,
+  openedFieldsOf,
   openedUnder,
   redactedIn,
   retainedHidden,
@@ -728,6 +729,95 @@ describe("withPersonalData", () => {
       iban: { person: "c-1", category: "invoices" },
     });
   });
+
+  it.each<[string, string, object, string]>([
+    ["as it was written", "customerBilled", {}, "iban"],
+    ["through a new name of its type", "customerCharged", { formerly: ["CustomerBilled"] }, "iban"],
+    [
+      "through an upcast that renames it",
+      "customerBilled",
+      {
+        upcasts: [({ iban, ...rest }: { readonly iban: string }) => ({ ...rest, account: iban })],
+      },
+      "account",
+    ],
+    [
+      "through a new name of its type and an upcast that renames it",
+      "customerCharged",
+      {
+        formerly: ["CustomerBilled"],
+        upcasts: [({ iban, ...rest }: { readonly iban: string }) => ({ ...rest, account: iban })],
+      },
+      "account",
+    ],
+  ])(
+    "tells the category a field opened was sealed under and the one it is in since, %s",
+    async (_, type, upcast, field) => {
+      const storage = await memory().createStorage();
+      const opening = (of: Registry) => {
+        const aggregates = buildAggregates({ registry: of, ports: {} });
+        const sealing = withPersonalData({
+          eventStore: storage.eventStore,
+          aggregates,
+          processes: { byName: {} },
+          keys: keysOver(storage.personalKeys),
+        });
+        return withUpcasting({ eventStore: sealing, aggregates, stored: storedTypesOf([]) });
+      };
+      const stream = { aggregateType: "customer", aggregateId: "c-1" };
+      await opening(registry).append({
+        ...stream,
+        expectedVersion: 0,
+        events: [
+          pendingEvent({
+            ...stream,
+            version: 1,
+            type: "CustomerBilled",
+            payload: { name: "Ana", iban: "ES00" },
+          }),
+        ],
+      });
+      const since = opening({
+        aggregates: {
+          customer: {
+            ...registry.aggregates.customer,
+            events: {
+              [type]: {
+                payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+                  z.object({
+                    name: notPersonal(z.string()),
+                    [field]: personal(z.string(), { category: "contracts" }),
+                  }),
+                evolve: () => ({}),
+              },
+            },
+            upcasts: { [type]: upcast },
+          },
+        },
+        readModels: {},
+      } as unknown as Registry);
+      const told = async () => {
+        const [event] = await since.readAll({ afterPosition: 0, limit: 1 });
+        return [event, withoutRetained(event as StoredEvent)].map((each) =>
+          openedFieldsOf(each as StoredEvent)
+            .map((one) => [one.field, one.category, one.declared])
+            .sort(([one], [other]) => (one === "name" ? -1 : other === "name" ? 1 : 0)),
+        );
+      };
+      const fields = [
+        ["name", "profile", null],
+        [field, "invoices", "contracts"],
+      ];
+      expect(await told()).toEqual([fields, fields]);
+      // What a forgetting kept is in no field of the copy that hides it.
+      const profile = await storage.personalKeys.get("c-1", "profile");
+      await storage.personalKeys.retain("c-1", profile?.fingerprint ?? "", {
+        since: "2026-02-01T00:00:00.000Z",
+        lastActiveAt: "2026-01-01T00:00:00.000Z",
+      });
+      expect(await told()).toEqual([fields, fields.slice(1)]);
+    },
+  );
 
   it("names the person a retired type's fields were sealed for, as it hands the event out, and nobody once they are forgotten", async () => {
     const storage = await memory().createStorage();

@@ -282,7 +282,7 @@ export interface DueKeysOfFunction {
 // forgetting is not due: it covers no category the app has, the stores hold its event, the person
 // holds no such key, or, for one the retention made, the retention would not forget them now. None
 // when all it reached is under the key of a category its field had left by then, as in a copy from
-// before the move.
+// before the move, which the retention judges as if that key were of the category it covers.
 export const dueKeysOf: DueKeysOfFunction =
   ({ entry, categories, retentionDue, clock, reaches }) =>
   async (stores) => {
@@ -300,20 +300,34 @@ export const dueKeysOf: DueKeysOfFunction =
     }
     const held = await stores.personalKeys.list(personId);
     const covered = namedKeysOf(coverage, held, fingerprints);
-    if (covered.length === 0) {
-      // What the retention made, its sweep makes again.
-      if (reason === "retention" || asked === undefined || reaches === undefined) return null;
-      const reached = await reaches(
-        stores,
-        personId,
-        asked,
-        (key) => coveredBy(coverage.scope, [key], coverage.ends).length > 0,
-      );
-      return reached ? covered : null;
+    const { scope, ends } = coverage;
+    const isDue = (keys: readonly HeldPersonalKey[]): Promise<boolean> =>
+      retentionDue(stores, personId, clock.now(), scope.kind === "whole" ? null : keys, asked);
+    if (covered.length > 0) {
+      return reason !== "retention" || (await isDue(covered)) ? covered : null;
     }
-    if (reason !== "retention") return covered;
-    const keys = coverage.scope.kind === "whole" ? null : covered;
-    return (await retentionDue(stores, personId, clock.now(), keys, asked)) ? covered : null;
+    if (asked === undefined || reaches === undefined) return null;
+    const takes = (key: HeldPersonalKey): boolean => coveredBy(scope, [key], ends).length > 0;
+    const pair = ({ key, category }: HeldPersonalKey): string =>
+      JSON.stringify([key.fingerprint, category]);
+    // Each key beside the category whose days would have ended what it seals.
+    const ended = new Set<string>();
+    if (reason === "retention") {
+      for (const key of held) {
+        for (const { name } of categories.all) {
+          const there = { ...key, category: name };
+          if (takes(there) && (await isDue([there]))) ended.add(pair(there));
+        }
+      }
+      if (ended.size === 0) return null;
+    }
+    const reached = await reaches(
+      stores,
+      personId,
+      asked,
+      (key) => takes(key) && (reason !== "retention" || ended.has(pair(key))),
+    );
+    return reached ? covered : null;
   };
 
 export interface DatabaseStand {
@@ -399,10 +413,9 @@ export const forgetAgain: ForgetAgainFunction = async ({
   const placing = intentions.placing();
   const dueKeys = dueKeysOf({ entry, categories, retentionDue, clock, reaches: placing?.reaches });
   // A category's retention destroys the keys it found due, whatever their category's basis.
+  const byKeys = reason === "retention" && asScope.kind !== "whole";
   const scopeOf = (covered: readonly HeldPersonalKey[]): ForgetScope =>
-    reason === "retention" && asScope.kind !== "whole"
-      ? { kind: "keys", fingerprints: covered.map(({ key }) => key.fingerprint) }
-      : asScope;
+    byKeys ? { kind: "keys", fingerprints: covered.map(({ key }) => key.fingerprint) } : asScope;
   const due = await dueKeys(storage);
   if (due === null) return null;
   // Who asked for it, over who commits it again.
@@ -442,18 +455,26 @@ export const forgetAgain: ForgetAgainFunction = async ({
         placed = undefined;
         const covered = await dueKeys(transaction);
         if (covered === null) return null;
-        const scope = scopeOf(covered);
+        let scope = scopeOf(covered);
         if (complete) {
           const then = await keepingOf(transaction, categories, forgottenAt);
           placed = await placing?.asOf(transaction, {
             personId,
             asked: forgottenAt,
             fingerprints,
-            covers: (key) => coveredBy(scope, [key]).length > 0,
+            covers: (key) => coveredBy(asScope, [key]).length > 0,
             reached: (key) => coveredBy(asScope, [key], then.ends(reason)).length > 0,
             kept: (category) =>
               asScope.kind !== "keys" && then.keeps(category, reason ?? "requested"),
           });
+          const { keys = [] } = placed ?? {};
+          if (byKeys && keys.length > 0) {
+            const held = await transaction.personalKeys.list(personId);
+            scope = scopeOf([
+              ...covered,
+              ...coveredBy(asScope, held).filter(({ key }) => keys.includes(key.fingerprint)),
+            ]);
+          }
         }
         return forgetWithin({
           transaction,
