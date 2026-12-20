@@ -811,6 +811,22 @@ describe.each([
       },
     );
 
+    it.each([
+      [
+        { street: "invoices", city: "contact" },
+        "invoices",
+        { street: "invoices", city: "contact" },
+      ],
+      [{ street: "offers", city: "contact" }, "offers", { street: null, city: "contact" }],
+      [{ street: "contact", city: "offers" }, "contact", { street: null, city: "offers" }],
+    ] as const)("of %j, forgets %s alone", async (fields, forgotten, held) => {
+      const live = await deployed({ fields: { addr: "books" } }, { fields, upcast: split });
+      await live.app.acceptPersonalDataChanges();
+      await live.forget("c-1", forgotten);
+      await live.pass(0.01);
+      expect(await live.held()).toEqual(held);
+    });
+
     it("keeps the two an upcast makes one of", async () => {
       const live = await deployed(
         { fields: { first: "contact", last: "contact" } },

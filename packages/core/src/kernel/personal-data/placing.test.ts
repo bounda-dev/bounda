@@ -309,6 +309,33 @@ describe("before a forgetting asked for now", () => {
     },
   );
 
+  it.each([
+    ["another person holds", true],
+    ["nobody holds a key of any more", false],
+  ])("puts what its upcast gives only beside a value %s", async (_, theirs) => {
+    const { placing, sealedIn, write, storage, events } = await opened(MOVED, {
+      aggregates: aggregatesOf({
+        personal,
+        schemaVersion: 2,
+        upcasts: [
+          ({ address, partner }: { address: unknown; partner: unknown }) => ({
+            partner,
+            address: partner ? address : null,
+          }),
+        ],
+      }),
+    });
+    const other = await newStoredKey();
+    if (theirs) await storage.personalKeys.add("c-2", "orders", other);
+    const { address: partner } = await sealedIn("orders", other, "c-2");
+    await write(day(1), { ...(await sealedIn("orders")), partner });
+    await placing.now("c-1", () => true);
+    expect((await events())[0]?.payload).toMatchObject({
+      address: { $personal: { category: "audits" } },
+      partner,
+    });
+  });
+
   it("notes that its marks walk once it put something, so the walk of any others begins again", async () => {
     const { placing, sealedIn, write, storage } = await opened();
     const startedOf = (marks: string) =>
