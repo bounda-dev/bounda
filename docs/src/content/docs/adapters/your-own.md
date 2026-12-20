@@ -39,6 +39,7 @@ deadLetterStoreContract({ create: openStorage });
 | What uses the whole adapter: exports, the access log, retention and inspection | `personalDataExportContract`, `tenantExportContract`, `accessLogContract`, `deadLetterRetentionContract`, `subscriberFailureRetentionContract`, `inspectionContract` |
 | A tenant key store and a forget ledger, if it has them | `tenantKeyStoreContract`, `forgetLedgerContract` |
 | A restored backup | `restoreContract` ([how to run it](/guides/after-a-restore/#for-adapter-authors)) |
+| That the app, inside a transaction, reaches the database through it alone | `withinTransactionContract` |
 
 ## What every write respects
 

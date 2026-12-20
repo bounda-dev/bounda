@@ -1,5 +1,4 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
-import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { Hold } from "../../adapter/storage/hold.ts";
 import { isReleasedBy } from "../../adapter/storage/hold.ts";
@@ -122,10 +121,6 @@ const isIdle = (row: StoredPerson | null): row is StoredPerson =>
 export interface RetentionDueArgs {
   readonly categories: PersonalCategories;
   readonly batchSize: number;
-  /**
-   * Where the retention subscriber keeps how far its records reach.
-   */
-  readonly checkpoints: CheckpointStore;
 }
 
 export interface RetentionDueOfFunction {
@@ -146,7 +141,7 @@ const isPast = (
  * forgets them.
  */
 export const retentionDueOf: RetentionDueOfFunction =
-  ({ categories, batchSize, checkpoints }) =>
+  ({ categories, batchSize }) =>
   async (stores, personId, now, keys, asked) => {
     const keeping = await keepingOf(stores, categories, asked);
     const isDue = async (): Promise<boolean> => {
@@ -161,7 +156,9 @@ export const retentionDueOf: RetentionDueOfFunction =
       );
     };
     if (!(await isDue())) return false;
-    const through = await checkpoints.get(RETENTION_SUBSCRIBER);
+    // How far the retention subscriber's records reach, read on the stores given as the rest is: in
+    // a transaction, a read of its database made outside it would wait for the transaction.
+    const through = await stores.checkpointStore.get(RETENTION_SUBSCRIBER);
     return rowIsCurrent(
       stores.eventStore,
       personId,

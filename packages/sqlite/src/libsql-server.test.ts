@@ -9,6 +9,7 @@ import {
   readModelTransactionContract,
   replaySqliteSchemas,
   tenantFenceContract,
+  withinTransactionContract,
 } from "@bounda-dev/core/adapter/testing";
 import { createClient } from "@libsql/client";
 import { afterAll, describe, expect, it } from "vitest";
@@ -63,6 +64,7 @@ describe.skipIf(server === null)("sqlite adapter on a libSQL server", () => {
   readModelTransactionContract({ create: async () => fresh(), locking: "single-writer" });
   readModelRebuildContract({ create: async () => fresh() });
   tenantFenceContract({ create: async () => fresh() });
+  withinTransactionContract({ create: async () => fresh() });
 
   it("creates a new database's tables in a few requests, however many migrations shaped them", async () => {
     const adapter = sqlite({ url: counted, tablePrefix: "requests_" });

@@ -1154,7 +1154,6 @@ const createWorld = (
       const due = appRetentionDue({
         categories: rules.categories,
         batchSize: rules.batchSize,
-        checkpoints: storage.checkpointStore,
       });
       return await due(storage, personId, new Date(now), null);
     } finally {

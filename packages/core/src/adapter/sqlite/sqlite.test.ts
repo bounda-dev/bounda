@@ -56,6 +56,7 @@ import {
   tenantFenceContract,
   tenantKeyStoreContract,
   viewContract,
+  withinTransactionContract,
 } from "../testing/index.ts";
 import { createSqliteEventStore } from "./event-store.ts";
 import { createSqliteAdapter } from "./index.ts";
@@ -177,6 +178,7 @@ describe("the SQLite stores on node:sqlite", () => {
   deadLetterRetentionContract({ create: async () => nodeSqlite().adapter });
   subscriberFailureRetentionContract({ create: async () => nodeSqlite().adapter });
   accessLogContract({ create: async () => nodeSqlite().adapter });
+  withinTransactionContract({ create: async () => nodeSqlite().adapter });
   checkpointStoreContract({ create: async () => (await storage()).checkpointStore });
   inboxLedgerContract({ create: async () => (await storage()).inboxLedger });
   deadLetterStoreContract({ create: storage });

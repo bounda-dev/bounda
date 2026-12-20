@@ -48,6 +48,7 @@ import type { AggregateRuntime, AggregatesRuntime, CommandRuntime } from "../agg
 import type { AppStorage } from "../events/app-event-store.ts";
 import { type RecordAccess, recorded } from "../personal-data/access.ts";
 import { openAnswer, sealAnswer } from "../personal-data/answers.ts";
+import type { HeldSealer } from "../personal-data/blind-index.ts";
 import { type SealedPayload, sealCommandPayload } from "../personal-data/commands.ts";
 import { createEarlierAnswers, type EarlierAnswers } from "../personal-data/earlier-answers.ts";
 import { hidingRetained } from "../personal-data/event-store.ts";
@@ -600,9 +601,12 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
     commands.add(1, { [ATTRIBUTES.commandType]: type, [ATTRIBUTES.outcome]: outcome });
   };
 
-  const filingsOf = async (key: string): Promise<Pick<Idempotency, "filed" | "filings">> => {
-    if (storage.atRest === null) return { filed: key, filings: [key] };
-    const filings = await storage.atRest.lookups(key);
+  const filingsOf = async (
+    key: string,
+    atRest: HeldSealer | null,
+  ): Promise<Pick<Idempotency, "filed" | "filings">> => {
+    if (atRest === null) return { filed: key, filings: [key] };
+    const filings = await atRest.lookups(key);
     return { filed: filings[0] ?? key, filings };
   };
 
@@ -633,12 +637,16 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
       options.idempotencyKey === undefined
         ? undefined
         : checkIdempotencyKey(type, options.idempotencyKey);
+    // Under the database's keys as read now: the answer is sealed inside a transaction, which
+    // waits for no read of the store made outside it.
+    const atRest =
+      key === undefined || storage.atRest === null ? null : await storage.atRest.held();
     const idempotency: Idempotency | undefined =
       key === undefined
         ? undefined
         : {
             key,
-            ...(await filingsOf(key)),
+            ...(await filingsOf(key, atRest)),
             fingerprint: await fingerprintOf({
               identity: runtime.identity,
               payload,
@@ -718,7 +726,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
     ): Promise<PutIdempotencyRecordArgs> => {
       const sealed = await sealAnswer({
         keys,
-        atRest: storage.atRest,
+        atRest,
         answer: { key, fingerprint, outcome, marks },
         person,
         marks: runtime.personal,

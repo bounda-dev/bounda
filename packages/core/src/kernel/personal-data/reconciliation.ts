@@ -164,7 +164,10 @@ export interface ForgetAgainEntry {
  */
 export interface RetentionDueFunction {
   (
-    stores: Pick<StorageTransaction, "persons" | "eventStore" | "acceptedDeclaration">,
+    stores: Pick<
+      StorageTransaction,
+      "persons" | "eventStore" | "acceptedDeclaration" | "checkpointStore"
+    >,
     personId: string,
     now: Date,
     keys: readonly HeldPersonalKey[] | null,
@@ -178,7 +181,12 @@ export const NEVER_DUE: RetentionDueFunction = async () => false;
 export interface ForgetAgainArgs {
   readonly storage: Pick<
     Storage,
-    "transact" | "eventStore" | "personalKeys" | "persons" | "acceptedDeclaration"
+    | "transact"
+    | "eventStore"
+    | "personalKeys"
+    | "persons"
+    | "acceptedDeclaration"
+    | "checkpointStore"
   >;
   readonly intentions: ForgetIntentions;
   readonly ids: IdGenerator;
@@ -255,7 +263,7 @@ export interface DueKeysOfArgs {
 
 type DueStores = Pick<
   StorageTransaction,
-  "eventStore" | "personalKeys" | "persons" | "acceptedDeclaration"
+  "eventStore" | "personalKeys" | "persons" | "acceptedDeclaration" | "checkpointStore"
 >;
 
 export interface DueKeysOfFunction {

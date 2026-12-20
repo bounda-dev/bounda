@@ -10,7 +10,7 @@ import type { Logger } from "../../contracts/logger.ts";
 import { freshMark } from "../read-model/seal-marks.ts";
 import { createLease, LEASE_MS } from "../shared/lease.ts";
 import type { RecordAccess } from "./access.ts";
-import { isSealedAtRest } from "./at-rest.ts";
+import { type AtRestSealer, isSealedAtRest } from "./at-rest.ts";
 import { type DatabaseKey, epochNumber } from "./blind-index.ts";
 import { isSealed } from "./crypto.ts";
 import { createPause } from "./hold.ts";
@@ -454,17 +454,18 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
   // `null` for one sealed under a key the database no longer holds, which no command reads again.
   const answerOf = async (
     rekeying: Rekeying,
+    atRest: AtRestSealer | null,
     answer: StoredAnswer,
   ): Promise<StoredAnswer | null> => {
     if (isSealedAtRest(answer)) {
-      if (databaseKey === null) return answer;
+      if (atRest === null) return answer;
       let text: string;
       try {
-        text = await databaseKey.atRest.open(answer);
+        text = await atRest.open(answer);
       } catch {
         return null;
       }
-      return databaseKey.atRest.seal(text);
+      return atRest.seal(text);
     }
     return isSealed(answer) ? rekeying.sealed(answer) : answer;
   };
@@ -472,6 +473,7 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
   const rewriteAnswers = async (
     transaction: StorageTransaction,
     rekeying: Rekeying,
+    atRest: AtRestSealer | null,
     records: readonly IdempotencyRecord[],
     now: Date,
   ): Promise<number> => {
@@ -479,7 +481,7 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
     for (const { key } of records) {
       const current = await transaction.idempotencyStore.get({ key, now });
       if (current === null || current.answer === null) continue;
-      const answer = await answerOf(rekeying, current.answer);
+      const answer = await answerOf(rekeying, atRest, current.answer);
       if (answer === null) {
         await transaction.idempotencyStore.erase({ key, now });
         resealed += 1;
@@ -528,8 +530,11 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
       await checkpoints.set(ROWS.answersUntil, until);
     }
     await warm(batch.flatMap(({ answer }) => (answer === null ? [] : named(answer))));
+    // Under the database's keys as read before the transaction opens, which waits for no read of
+    // the store made outside it.
+    const atRest = databaseKey === null ? null : await databaseKey.atRest.held();
     const resealed = await storage.transact((transaction) =>
-      rewriteAnswers(transaction, rekeyingIn(transaction), batch, now),
+      rewriteAnswers(transaction, rekeyingIn(transaction), atRest, batch, now),
     );
     await checkpoints.set(`${ANSWERS_AFTER}${next.key}`, 1);
     for (const row of rows) await checkpoints.remove(row);
