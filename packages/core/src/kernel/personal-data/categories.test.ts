@@ -4,6 +4,7 @@ import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { PERSONAL_DATA_KINDS } from "../../modules/personal-data-kind.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import {
   buildPersonalCategories,
   checkAppliedCategories,
@@ -14,8 +15,10 @@ import {
   formatRetention,
   isDefaultCategory,
   type PersonalCategory,
-  pendsObjection,
 } from "./categories.ts";
+
+const FORGOTTEN = { request: false, objection: false, tenant: false };
+const KEPT = { request: true, objection: true, tenant: true };
 
 // Without decisions given, a module that declares none.
 const module = (categories: unknown, ...decisions: unknown[]): PersonalDataModule =>
@@ -67,6 +70,9 @@ describe("buildPersonalCategories", () => {
       special: null,
       criminal: null,
       processedFor: [],
+      erasureExemption: null,
+      objectable: false,
+      pendsObjection: false,
     };
     expect(categories.all).toEqual([
       {
@@ -79,24 +85,27 @@ describe("buildPersonalCategories", () => {
         special: null,
         criminal: null,
         processedFor: [],
-        exemptions: [],
+        erasureExemption: null,
         retired: false,
+        survives: FORGOTTEN,
+        objectable: false,
+        pendsObjection: true,
       },
       {
         name: "profile",
         basis: "contract",
         retention: { months: 0, ms: 2_592_000_000 },
         ...said,
-        exemptions: [],
         retired: false,
+        survives: FORGOTTEN,
       },
       {
         name: "invoices",
         basis: "legal-obligation",
         retention: { months: 72, ms: 0 },
         ...said,
-        exemptions: ["legal-obligation"],
         retired: false,
+        survives: KEPT,
       },
     ]);
     expect(categories.decisions).toEqual([]);
@@ -119,8 +128,11 @@ describe("buildPersonalCategories", () => {
         special: null,
         criminal: null,
         processedFor: [],
-        exemptions: [],
+        erasureExemption: null,
         retired: false,
+        survives: FORGOTTEN,
+        objectable: false,
+        pendsObjection: true,
       },
     ]);
     expect(categories.declared).toEqual([]);
@@ -461,7 +473,10 @@ describe("buildPersonalCategories", () => {
       retention: null,
     });
     const exemptions = Object.fromEntries(
-      built.declared.map(({ name, exemptions: held }) => [name, held]),
+      built.declared.map((category) => [
+        category.name,
+        gdpr.category(category).erasureExemptions.map(({ exemption }) => exemption),
+      ]),
     );
     expect(exemptions).toEqual({
       served: [],
@@ -722,7 +737,7 @@ describe("buildPersonalCategories", () => {
     ).toBe(
       'bounda.personal-data.ts: category "a_b" must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"',
     );
-    expect(refusal({ "a-1": null })).toContain("must name its basis");
+    expect(refusal({ "a-1": null })).toContain("must give its retention");
     expect(
       refusal({
         profile: {
@@ -788,7 +803,7 @@ describe("buildPersonalCategories", () => {
   });
 });
 
-describe("pendsObjection", () => {
+describe("a category held while an objection is weighed", () => {
   const built = buildPersonalCategories({
     retention: null,
     module: {
@@ -806,12 +821,13 @@ describe("pendsObjection", () => {
     },
   });
 
-  it("holds the default category, and no category that declares neither a basis nor a ground an objection weighs", () => {
+  it("is the default category, and no category that declares neither a basis nor a ground an objection weighs", () => {
     const profile = built.of("profile") as PersonalCategory;
     expect(isDefaultCategory(built.default)).toBe(true);
-    expect(pendsObjection(built.default)).toBe(true);
+    expect(built.default.pendsObjection).toBe(true);
     expect(isDefaultCategory({ ...profile, basis: null })).toBe(false);
-    expect(pendsObjection({ ...profile, basis: null })).toBe(false);
+    expect(profile.pendsObjection).toBe(false);
+    expect(gdpr.pendsObjection({ ...profile, basis: null })).toBe(false);
   });
 });
 
@@ -938,8 +954,11 @@ describe("a retired category", () => {
       special: null,
       criminal: null,
       processedFor: [],
-      exemptions: ["legal-obligation"],
+      erasureExemption: null,
       retired: true,
+      survives: KEPT,
+      objectable: false,
+      pendsObjection: false,
     });
     expect(categories.declared.map(({ name, retired }) => [name, retired])).toEqual([
       ["profile", false],

@@ -164,7 +164,7 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
       const keeping = await keepingOf(written, personalCategories);
       const byLaw = categories.filter(keeping.survivesTenant);
       const held = byLaw.filter(
-        (category) => personalCategories.of(category)?.basis === "legal-obligation",
+        (category) => personalCategories.of(category)?.survives.tenant === true,
       );
       if (held.length > 0 && !despiteLegalObligations) {
         throw runtimeText(

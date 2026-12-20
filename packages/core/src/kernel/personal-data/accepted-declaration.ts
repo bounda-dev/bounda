@@ -15,11 +15,9 @@ import { ForgetLedgerUnavailableError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
-import type { ErasureExemption } from "../../modules/personal-data.ts";
 import {
   checkRecordedCategories,
   formatRetention,
-  objectable,
   type PersonalCategories,
   type PersonalCategory,
 } from "./categories.ts";
@@ -49,22 +47,12 @@ import type { NewKeys } from "./new-keys.ts";
 
 type CategoryRule = Omit<AcceptedCategory, "acceptedAt">;
 
-// What an upheld objection leaves to keep: data an obligation of law requires, and what legal
-// claims need, which article 21(1) spares; the other exemptions rest on the very processing the
-// person objected to.
-const SURVIVE_OBJECTION: readonly ErasureExemption[] = ["legal-obligation", "legal-claims"];
-
-const ruleOf = (category: PersonalCategory): CategoryRule => ({
+const ruleOf = ({ retention, survives }: PersonalCategory): CategoryRule => ({
   // Whole, as the forget ledger keeps it: `"1.1d"` is no whole number of milliseconds.
-  retention:
-    category.retention === null
-      ? null
-      : { ...category.retention, ms: Math.ceil(category.retention.ms) },
-  survivesRequest: category.exemptions.length > 0,
-  survivesObjection: objectable(category)
-    ? category.exemptions.some((exemption) => SURVIVE_OBJECTION.includes(exemption))
-    : category.exemptions.length > 0,
-  survivesTenant: category.basis === "legal-obligation",
+  retention: retention === null ? null : { ...retention, ms: Math.ceil(retention.ms) },
+  survivesRequest: survives.request,
+  survivesObjection: survives.objection,
+  survivesTenant: survives.tenant,
 });
 
 /**
@@ -420,7 +408,7 @@ export const keepingUnder: KeepingUnderFunction = (declaration, categories, aske
       return (
         reason === "objection" &&
         category !== undefined &&
-        objectable(category) &&
+        category.objectable &&
         !keeps(name, reason)
       );
     },
