@@ -112,16 +112,19 @@ export const writtenKey: WrittenKeyFunction = async ({
   const asEvent = () => keys.forWrite(person, category, handlings.at(-1)?.event ?? event, value);
   if (person === null) return asEvent();
   const reads = handlings.flatMap((one) => one.reads.filter((read) => read.person === person));
-  // Kept as the person's keys say it, for a value in the clear: see below.
-  const read = await Promise.all(
-    reads
-      .filter(
-        (one) =>
-          one.category === category && fieldsGiving({ payload: [one.value] }, value).length > 0,
-      )
-      .map(({ key }) => keys.forOpen(person, key.fingerprint)),
+  // Whether a kept value read in the category gives it too. Kept as the person's keys say it, for a
+  // value in the clear: see below. Each key is asked for once, as a projection may read many rows.
+  const here = reads.filter((read) => read.category === category);
+  const keptKeys = new Set<string>();
+  for (const fingerprint of new Set(here.map(({ key }) => key.fingerprint))) {
+    const key = await keys.forOpen(person, fingerprint);
+    if (key === null || key.retained) keptKeys.add(fingerprint);
+  }
+  const onlyAgain = here.some(
+    (read) =>
+      keptKeys.has(read.key.fingerprint) &&
+      fieldsGiving({ payload: [read.value] }, value).length > 0,
   );
-  const onlyAgain = read.some((key) => key === null || key.retained);
   for (const { event: giver } of handlings.toReversed()) {
     if (giver === null) continue;
     const fields = onlyAgain
@@ -137,11 +140,13 @@ export const writtenKey: WrittenKeyFunction = async ({
   const kept = reads.filter(({ key }) => key.retained);
   const text = sameValueText(value);
   const equal = reads.filter((read) => sameValueText(read.value) === text);
-  const here = equal.filter((read) => read.category === category);
-  if (here.length > 0) {
+  const equalHere = equal.filter((read) => read.category === category);
+  if (equalHere.length > 0) {
     // A value in the clear was read under the key its row names, which the runtime marks as kept
     // only once the read model projects the forgetting: the person's keys say it from before.
-    const held = await Promise.all(here.map(({ key }) => keys.forOpen(person, key.fingerprint)));
+    const held = await Promise.all(
+      equalHere.map(({ key }) => keys.forOpen(person, key.fingerprint)),
+    );
     const under = held.filter((key) => key !== null);
     return under.some((key) => !key.retained)
       ? keys.forWrite(person, category, null)
