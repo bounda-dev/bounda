@@ -14,6 +14,7 @@ import { memory } from "../../memory/index.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import {
+  acceptedFieldOf,
   type CreateDeclarationAcceptanceArgs,
   categoryAt,
   createDeclarationAcceptance,
@@ -979,6 +980,61 @@ describe("a field moved to another category", () => {
       acceptedAt: days(3).now,
       unanswered: true,
     });
+  });
+
+  it("takes over from the name the code dropped last, and tells a copy where that one went, as far as it was walked", async () => {
+    const ADDR = "event:customer.ordered:addr";
+    const ADDRESS = "event:customer.ordered:address";
+    const law = { basis: "legal-obligation", retention: "6y", ...said };
+    const over = (id: string, category: string): PersonalCategories =>
+      buildPersonalCategories({
+        module: {
+          laws: ["gdpr"],
+          automatedDecisions: {},
+          categories: {
+            orders: { basis: "contract", retention: "1y", ...said },
+            audits: law,
+            books: law,
+          },
+        } as unknown as PersonalDataModule,
+        retention: null,
+        fields: new Map([[id, { name: "customer.ordered.address", category }]]),
+      });
+    const { storage, ledger } = await opened(["orders", "audits"]);
+    await at(over(ADDR, "orders"), { storage, ledger }).settle();
+    const restore = await copyOf({ storage });
+    await at(over(ADDR, "audits"), { storage, ledger }, days(1)).settle();
+    await storage.transact(async (transaction) => {
+      const accepted = await transaction.acceptedDeclaration.get();
+      const { behind: _, ...addr } = acceptedFieldOf(accepted, ADDR) as AcceptedField;
+      await transaction.acceptedDeclaration.put({
+        categories: accepted?.categories ?? {},
+        fields: { [ADDR]: { ...addr, walked: 1 } },
+      });
+    });
+    await at(over(ADDRESS, "books"), { storage, ledger }, days(2)).settle();
+    const went = {
+      categories: ["audits"],
+      acceptedAt: days(1).now,
+      walked: 1,
+    };
+    const address = {
+      categories: ["books"],
+      acceptedAt: days(2).now,
+      renamed: true,
+      before: [{ categories: ["orders"], acceptedAt: START }, went],
+      behind: { audits: "books" },
+    };
+    expect((await storage.acceptedDeclaration.get())?.fields?.[ADDRESS]).toEqual(address);
+    await restore();
+    await at(over(ADDRESS, "books"), { storage, ledger }, days(3)).settle();
+    const { fields } = (await storage.acceptedDeclaration.get()) ?? {};
+    expect(fields?.[ADDR]).toEqual({
+      ...went,
+      before: [{ categories: ["orders"], acceptedAt: START }],
+      behind: { orders: "audits" },
+    });
+    expect(fields?.[ADDRESS]).toEqual({ ...address, behind: { orders: "books" } });
   });
 
   it("is told nothing of by a ledger that holds no declaration, nor with none", async () => {

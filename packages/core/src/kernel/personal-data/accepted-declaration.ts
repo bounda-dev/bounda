@@ -989,10 +989,10 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           const inCopy = acceptedFieldOf(accepted, id) as AcceptedField;
           const listed = sinceFields.get(id);
           if (listed === undefined || listed.acceptedAt === inCopy.acceptedAt) continue;
-          replacedFields.set(
-            id,
-            inPlace(withEarlier(listed, inCopy), whereaboutsIn(inCopy, listed)),
-          );
+          const went = withEarlier(listed, inCopy);
+          const { behind } = inPlace(went, whereaboutsIn(inCopy, listed));
+          // It moves no more, so how far the walk went there stays told.
+          replacedFields.set(id, { ...went, ...(behind === undefined ? {} : { behind }) });
         }
         return {
           categories: Object.fromEntries(replaced),
