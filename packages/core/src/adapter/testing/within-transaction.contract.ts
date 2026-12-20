@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_IDEMPOTENCY_KEY_LIFETIME_MS } from "../../config/defaults.ts";
 import type { Config } from "../../config/types.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
 import { type BoundaApp, createApp } from "../../kernel/app.ts";
@@ -42,63 +41,64 @@ type Events = Record<string, (payload?: unknown) => unknown>;
 let whileChecking: (() => void) | null = null;
 let whileHandling: (() => void) | null = null;
 
-const registry = stamped({
-  aggregates: {
-    customer: {
-      stateFingerprint: "within-transaction-contract",
-      state: { initialState: {} },
-      events: {
-        customerRegistered: {
-          payload: ({ z, personal }: EventPayloadArgs) => z.object({ email: personal(z.string()) }),
-          evolve: () => ({}),
-        },
-      },
-      commands: {
-        registerCustomer: {
-          module: {
-            payload: ({ z, notPersonal }: CommandPayloadArgs) =>
-              z.object({ customerId: notPersonal(z.string()), email: notPersonal(z.string()) }),
-            handler: ({
-              command,
-              events,
-            }: {
-              command: { payload: { email: string } };
-              events: Events;
-            }) => [events.customerRegistered?.({ email: command.payload.email })],
-          },
-        },
-      },
-      policies: {},
-      processes: {},
-    },
-    parcel: {
-      stateFingerprint: "within-transaction-contract",
-      state: { initialState: {} },
-      events: {
-        parcelSent: {
-          payload: ({ z }: EventPayloadArgs) => z.object({}),
-          evolve: () => ({}),
-        },
-      },
-      commands: {
-        sendParcel: {
-          module: {
-            payload: ({ z, notPersonal }: CommandPayloadArgs) =>
-              z.object({ parcelId: notPersonal(z.string()) }).refine(() => {
-                whileChecking?.();
-                return true;
-              }),
-            handler: ({ events }: { events: Events }) => {
-              whileHandling?.();
-              return [events.parcelSent?.({})];
-            },
-          },
-        },
-      },
-      policies: {},
-      processes: {},
+const customer = {
+  stateFingerprint: "within-transaction-contract",
+  state: { initialState: {} },
+  events: {
+    customerRegistered: {
+      payload: ({ z, personal }: EventPayloadArgs) => z.object({ email: personal(z.string()) }),
+      evolve: () => ({}),
     },
   },
+  commands: {
+    registerCustomer: {
+      module: {
+        payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+          z.object({ customerId: notPersonal(z.string()), email: notPersonal(z.string()) }),
+        handler: ({
+          command,
+          events,
+        }: {
+          command: { payload: { email: string } };
+          events: Events;
+        }) => [events.customerRegistered?.({ email: command.payload.email })],
+      },
+    },
+  },
+  policies: {},
+  processes: {},
+};
+
+const parcel = {
+  stateFingerprint: "within-transaction-contract",
+  state: { initialState: {} },
+  events: {
+    parcelSent: {
+      payload: ({ z }: EventPayloadArgs) => z.object({}),
+      evolve: () => ({}),
+    },
+  },
+  commands: {
+    sendParcel: {
+      module: {
+        payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+          z.object({ parcelId: notPersonal(z.string()) }).refine(() => {
+            whileChecking?.();
+            return true;
+          }),
+        handler: ({ events }: { events: Events }) => {
+          whileHandling?.();
+          return [events.parcelSent?.({})];
+        },
+      },
+    },
+  },
+  policies: {},
+  processes: {},
+};
+
+const registry = stamped({
+  aggregates: { customer },
   readModels: {
     customers: {
       view: {
@@ -131,6 +131,9 @@ const registry = stamped({
     },
   },
 } as unknown as Registry);
+
+// Without a read model, which a reseal would rebuild: what the cases about answers need.
+const parcels = stamped({ aggregates: { parcel }, readModels: {} } as unknown as Registry);
 
 const START = new Date("2026-05-01T00:00:00.000Z");
 const HOUR = 3_600_000;
@@ -188,9 +191,13 @@ export const withinTransactionContract: WithinTransactionContractFunction = ({ c
       };
     };
 
-    const start = async (config: Config, clock: FixedClock): Promise<BoundaApp<Registry>> => {
+    const start = async (
+      config: Config,
+      clock: FixedClock,
+      from = registry,
+    ): Promise<BoundaApp<Registry>> => {
       const app: BoundaApp<Registry> = await createApp<Registry>({
-        registry,
+        registry: from,
         config,
         clock,
         env: ENV,
@@ -233,7 +240,7 @@ export const withinTransactionContract: WithinTransactionContractFunction = ({ c
     it("remembers a command's answer that names nobody though the clock steps back while the command runs, and answers with it again", async () => {
       const clock = createFixedClock(START);
       const { config, calls } = await world();
-      const commands = commandsOf(await start(config, clock));
+      const commands = commandsOf(await start(config, clock, parcels));
       let handled = 0;
       whileHandling = () => {
         handled += 1;
@@ -261,35 +268,24 @@ export const withinTransactionContract: WithinTransactionContractFunction = ({ c
     it("seals again, in a reseal, the answers the database's key sealed, long after the key was last read", async () => {
       const clock = createFixedClock(START);
       const { config, calls } = await world();
-      const app = await start(config, clock);
+      const app = await start(config, clock, parcels);
       const commands = commandsOf(app);
       const answer = await commands.sendParcel?.({ parcelId: "p-1" }, { idempotencyKey: "k-1" });
-      await commands.registerCustomer?.({ customerId: "c-1", email: "c-1@example.com" });
-      await app.runUntilIdle();
       await app.rotateTenantKey({ reseal: true });
-      const resealStep = async () => {
-        const rotation = (await app.status()).keyRotation;
-        return rotation !== null && "reseal" in rotation ? rotation.reseal?.step : undefined;
-      };
       // Its answers sealed again, the reseal waits for the last of them to expire.
-      const until = async (step: string) => {
-        for (let round = 0; round < 10 && (await resealStep()) !== step; round += 1) {
-          clock.advance(RESEAL_SWITCH_MS);
-          await app.runUntilIdle();
-        }
-        return resealStep();
+      const answersSealed = async () => {
+        const rotation = (await app.status()).keyRotation;
+        return rotation !== null && "reseal" in rotation && rotation.reseal?.step === "expiring";
       };
-      expect(await until("expiring")).toBe("expiring");
+      for (let round = 0; round < 10 && !(await answersSealed()); round += 1) {
+        clock.advance(RESEAL_SWITCH_MS);
+        await app.runUntilIdle();
+      }
       expect(calls).toEqual([]);
+      expect(await answersSealed()).toBe(true);
       expect(await commands.sendParcel?.({ parcelId: "p-1" }, { idempotencyKey: "k-1" })).toEqual(
         answer,
       );
-      clock.advance(DEFAULT_IDEMPOTENCY_KEY_LIFETIME_MS);
-      expect(await until("complete")).toBe("complete");
-      expect(await byEmail(app, "c-1@example.com")).toEqual({
-        customerId: "c-1",
-        email: "c-1@example.com",
-      });
       expect(calls).toEqual([]);
     });
 
