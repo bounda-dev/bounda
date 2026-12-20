@@ -659,16 +659,15 @@ describe("resealing a field moved to another category", () => {
     expect((await all(storage))[0]?.payload).toEqual({ nickname });
     expect((await reseal.commands(await storage.scheduler.list(), true)).resealed).toBe(0);
     expect((await storage.scheduler.get("a"))?.command.payload).toEqual({ nickname });
-    expect(
-      (
-        await reseal.letters(
-          await storage.deadLetterStore.list(),
-          Date.parse("2026-01-03T00:00:00.000Z"),
-          NO_STORED_MARKS,
-          true,
-        )
-      ).resealed,
-    ).toBe(1);
+    const letters = async () =>
+      reseal.letters(
+        await storage.deadLetterStore.list(),
+        Date.parse("2026-01-03T00:00:00.000Z"),
+        NO_STORED_MARKS,
+        true,
+      );
+    expect(await letters()).toMatchObject({ resealed: 1, left: 0 });
+    expect(await letters()).toMatchObject({ resealed: 0, left: 0 });
     const letter = await storage.deadLetterStore.get("scheduled");
     expect(letter).toMatchObject({ person: "c-1", payload: { nickname } });
     expect(letter).not.toHaveProperty("persons");
@@ -778,6 +777,19 @@ describe("resealing a retired type's events", () => {
     const [imported] = await all(storage);
     expect(fieldOf(imported?.payload, "email")).toBe("ada@example.com");
     expect(isSealed(fieldOf(imported?.payload, "phone"))).toBe(true);
+  });
+
+  it("leaves them to the batch that follows while it brings a copy's values where its database had them", async () => {
+    const { storage, append, reseal, read } = await retired({ CustomerImported: [byAggregate] });
+    await append(event("customer", "c-1", 1, "CustomerImported", { email: "ada@example.com" }));
+    const marks = await read();
+    const before = await all(storage);
+    expect(await reseal.events(before, false, marks, () => "profile")).toMatchObject({
+      resealed: 0,
+      unsealable: 0,
+    });
+    expect(await all(storage)).toEqual(before);
+    expect(await reseal.events(before, false, marks)).toMatchObject({ resealed: 1 });
   });
 
   it("leaves every event of a person as it is, counting them left, once the sets of any of their retired types changed since they were read", async () => {

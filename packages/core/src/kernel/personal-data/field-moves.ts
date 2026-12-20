@@ -121,7 +121,10 @@ export interface BroughtInFunction {
   ): ReadonlyMap<string, readonly Brought[]>;
 }
 
-const takenBy = (category: string, { categories, unanswered }: AcceptedFieldPlace): string =>
+export const takenBy = (
+  category: string,
+  { categories, unanswered }: AcceptedFieldPlace,
+): string =>
   unanswered || categories.includes(category) ? category : (markedIn({ categories }) as string);
 
 // By each category the copy may hold values in: a place whose walk began took them where it goes,

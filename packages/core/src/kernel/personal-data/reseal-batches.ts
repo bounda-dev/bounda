@@ -40,7 +40,7 @@ import { isSealed, type PersonalKey } from "./crypto.ts";
 import { isEarlierAnswer } from "./earlier-answers.ts";
 import { sealUnderAll } from "./errors.ts";
 import { envelopesIn } from "./event-store.ts";
-import { commandOwner, eventOwner } from "./field-categories.ts";
+import { commandOwner, eventOwner, STORED_AT } from "./field-categories.ts";
 import {
   addHeld,
   createHoldingOpen,
@@ -55,6 +55,8 @@ import { personOfEvent } from "./persons.ts";
 import { lifecycleStateOf, statePersonOf } from "./process-state.ts";
 import {
   type ChosenKey,
+  type ClearInFunction,
+  type ClearWasFunction,
   createResealKeys,
   type FieldToSeal,
   type OpenedReseal,
@@ -120,6 +122,26 @@ export const addSealed: AddSealedFunction = (a, b) => ({
   held: addHeld(a.held, b.held),
 });
 
+/**
+ * In a copy restored, the category the database it was taken from has what the copy holds in the
+ * clear of a field in, or had it in at `asked`, by its id and when it was written, `undefined` for
+ * the one the field is marked in. A batch given it seals those values alone, there, whatever shape
+ * they are stored in, and leaves the rest to the one that follows.
+ */
+export interface ClearPlaces {
+  (id: string, written: string, position: number, asked?: string): string | undefined;
+}
+
+const clearInOf = (
+  clear: ClearPlaces | undefined,
+  owner: () => string | null,
+  written: string,
+  position: number,
+): ClearInFunction | undefined =>
+  clear === undefined
+    ? undefined
+    : (field, asked) => clear(`${owner()}:${field}`, written, position, asked);
+
 export interface ResealBatches {
   /**
    * Seals in place what the events, as the store holds them, keep in the clear of fields marked
@@ -129,14 +151,23 @@ export interface ResealBatches {
    * An event written again since it was read, or of a retired type whose sets the store holds
    * otherwise by the time its person's transaction opens, is left as it is now.
    */
-  events(events: readonly StoredEvent[], rewrite: boolean, marks: StoredMarks): Promise<Sealed>;
+  events(
+    events: readonly StoredEvent[],
+    rewrite: boolean,
+    marks: StoredMarks,
+    clear?: ClearPlaces,
+  ): Promise<Sealed>;
   /**
    * The same for the payloads of scheduled commands; with `rewrite`, first writes in its current
    * shape, sealed, each one of a marked command stored in an older one, as `planCommandRewrite`
    * says, and leaves it, counted as left, when it says the command stays as stored. Without it, and for one
    * newer code stored, an entry in another shape than its command's is left as it is.
    */
-  commands(entries: readonly ScheduledCommand[], rewrite: boolean): Promise<Sealed>;
+  commands(
+    entries: readonly ScheduledCommand[],
+    rewrite: boolean,
+    clear?: ClearPlaces,
+  ): Promise<Sealed>;
   /**
    * The same for dead letters: a scheduled letter's payload, as `commands` with `rewrite`, and its
    * error text, and the error text of a policy or process letter that failed before `started`, in
@@ -147,6 +178,7 @@ export interface ResealBatches {
     started: number,
     marks: StoredMarks,
     rewrite: boolean,
+    clear?: ClearPlaces,
   ): Promise<Sealed>;
   /**
    * Erases each remembered answer sealed under other marks than these, or that no key opens any
@@ -247,7 +279,11 @@ export interface ChosenForFunction {
   (
     sealing: readonly FieldToSeal[],
     before: (sealing: FieldToSeal) => Promise<SealedBefore | undefined>,
-    choose: (category: string, before: SealedBefore | undefined) => Promise<ChosenKey>,
+    choose: (
+      category: string,
+      before: SealedBefore | undefined,
+      was: ClearWasFunction | undefined,
+    ) => Promise<ChosenKey>,
   ): Promise<Chosen>;
 }
 
@@ -256,7 +292,7 @@ export const chosenFor: ChosenForFunction = async (sealing, before, choose) => {
   const keys = new Map<string, PersonalKey>();
   let discarded = false;
   for (const value of sealing) {
-    const chosen = await choose(value.category, await before(value));
+    const chosen = await choose(value.category, await before(value), value.was);
     keys.set(value.field, chosen.key);
     discarded ||= chosen.discarded;
   }
@@ -450,6 +486,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     batch: readonly StoredEvent[],
     rewrite: boolean,
     marks: StoredMarks,
+    clear?: ClearPlaces,
   ): Promise<Sealed> => {
     const marked = { ...aggregates, storedMarks: marks };
     const owned: Owned<{
@@ -467,7 +504,19 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         unread.push({ event, error });
         continue;
       }
-      const plan = upcast ?? planEventReseal({ event, aggregates: marked, processes });
+      const plan =
+        upcast ??
+        planEventReseal({
+          event,
+          aggregates: marked,
+          processes,
+          clearIn: clearInOf(
+            clear,
+            () => eventOwner({ aggregates, processes }, event),
+            event.timestamp,
+            event.position,
+          ),
+        });
       if (plan === "unsealable") nameless.push(event);
       else if (plan !== null && "bare" in plan) {
         bare.push({
@@ -534,7 +583,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const chosen = await chosenFor(
           opened.sealing,
           sealedBeforeIn(transaction, () => eventOwner({ aggregates, processes }, event)),
-          (category, before) => keys.event(plan.person, category, event.position, before),
+          (category, before, was) => keys.event(plan.person, category, event.position, before, was),
         );
         resealed.push({
           event,
@@ -645,6 +694,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   const commands = async (
     entries: readonly ScheduledCommand[],
     rewrite: boolean,
+    clear?: ClearPlaces,
   ): Promise<Sealed> => {
     const owned: Owned<{ entry: ScheduledCommand; plan: ResealPlan<Record<string, unknown>> }>[] =
       [];
@@ -654,7 +704,10 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     let left = 0;
     for (const entry of entries) {
       const stored = scheduledCommandOf(entry);
-      const rewritten = await rewritePlan(stored, entry.command.payload, keyOf, rewrite);
+      const rewritten =
+        clear === undefined
+          ? await rewritePlan(stored, entry.command.payload, keyOf, rewrite)
+          : "other";
       if (rewritten === "unsealable") nameless.push(entry);
       else if (rewritten !== null && rewritten !== "other" && "left" in rewritten) {
         left += 1;
@@ -674,6 +727,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         marks: aggregates.commandLineage.get(stored.type)?.command.personal ?? null,
         payload: entry.command.payload,
         aggregateId: entry.command.aggregateId,
+        clearIn: clearInOf(clear, () => commandOwnerOf(stored), stored.timestamp, STORED_AT),
       });
       if (plan === "unsealable") nameless.push(entry);
       else if (plan !== null) owned.push({ person: plan.person, item: { entry, plan } });
@@ -697,8 +751,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const chosen = await chosenFor(
           opened.sealing,
           sealedBeforeIn(transaction, () => commandOwnerOf(scheduledCommandOf(entry))),
-          (category, before) =>
-            keys.payload(plan.person, category, entry.scheduledAt ?? null, before),
+          (category, before, was) =>
+            keys.payload(plan.person, category, entry.scheduledAt ?? null, before, was),
         );
         if (chosen.discarded) discarded += 1;
         const payload = await opened.seal(keyOfChosen(chosen));
@@ -855,10 +909,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     marked: AggregatesRuntime,
     keyOf: KeyOfFunction,
     rewrite: boolean,
+    clear?: ClearPlaces,
   ): Promise<LetterPlan | "unsealable" | LeftCommand | null> => {
     const stored = letterCommandOf(letter);
     const rewritten =
-      letter.kind === "scheduled"
+      letter.kind === "scheduled" && clear === undefined
         ? await rewritePlan(stored, letter.payload, keyOf, rewrite)
         : "other";
     if (rewritten === null || rewritten === "unsealable") return rewritten;
@@ -872,6 +927,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
                 : null,
             payload: letter.payload,
             aggregateId: letter.aggregateId,
+            clearIn: clearInOf(clear, () => commandOwnerOf(stored), stored.timestamp, STORED_AT),
           })
         : null;
     if (payload === "unsealable") return "unsealable";
@@ -901,7 +957,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     transaction: StorageTransaction,
     keys: ResealKeys,
     onHeld: (held: HeldMoves) => void,
-  ): Promise<boolean | null | "held"> => {
+  ): Promise<boolean | null | "as it was"> => {
     // The plan read the letter before this transaction: what was written since, a text a redaction
     // sealed for good, is kept as it is now, never written over with what was read.
     const now = await transaction.deadLetterStore.get(letter.id);
@@ -911,7 +967,6 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     if (!payloadAsRead && !textAsRead) return null;
     let { person, errorMessage, errorStack, payload: stored, persons } = now;
     let discarded = false;
-    // Whether it writes anything but what a move that waits leaves as it is.
     let changed = false;
     let held = false;
     const before = sealedBeforeIn(transaction, () => commandOwnerOf(letterCommandOf(letter)));
@@ -946,8 +1001,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       held ||= holding.held();
       if (opened !== null) {
         changed = true;
-        const chosen = await chosenFor(opened.sealing, before, (category, sealed) =>
-          keys.payload(payload.person, category, letter.firstFailedAt, sealed),
+        const chosen = await chosenFor(opened.sealing, before, (category, sealed, was) =>
+          keys.payload(payload.person, category, letter.firstFailedAt, sealed, was),
         );
         discarded ||= chosen.discarded;
         const sealed = await opened.seal(keyOfChosen(chosen));
@@ -972,7 +1027,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       if (errorStack !== undefined) errorStack = await sealUnderAll(under, named, errorStack);
     }
     const sealedForState = textAsRead ? statePerson : null;
-    if (held && !changed && sealedForState === null) return "held";
+    // A move that waits leaves it so, and so does a value no key opens any more.
+    if (!changed && sealedForState === null) return "as it was";
     if (sealedForState !== null) {
       const { keys: under, discarded: thrownAway } = await keys.errorText(
         sealedForState,
@@ -1005,6 +1061,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     started: number,
     marks: StoredMarks,
     rewrite: boolean,
+    clear?: ClearPlaces,
   ): Promise<Sealed> => {
     const marked = { ...aggregates, storedMarks: marks };
     const owned: Owned<LetterPlan>[] = [];
@@ -1012,7 +1069,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const keyOf = sealedKeys(outside);
     let left = 0;
     const plans = await Promise.all(
-      batch.map((letter) => planLetter(letter, started, marked, keyOf, rewrite)),
+      batch.map((letter) => planLetter(letter, started, marked, keyOf, rewrite, clear)),
     );
     plans.forEach((plan, index) => {
       const letter = batch[index] as StoredDeadLetter;
@@ -1048,7 +1105,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           held = addHeld(held, more);
         });
         if (written === null) unwritten += 1;
-        else if (written === "held") kept += 1;
+        else if (written === "as it was") kept += 1;
         else if (written) discarded += 1;
       }
       return {

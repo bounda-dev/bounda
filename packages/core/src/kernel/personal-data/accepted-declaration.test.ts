@@ -17,6 +17,7 @@ import {
   acceptedFieldOf,
   type CreateDeclarationAcceptanceArgs,
   categoryAt,
+  clearAt,
   createDeclarationAcceptance,
   fieldPlace,
   keepingOf,
@@ -773,6 +774,57 @@ describe("keepingOf", () => {
     const app = await keepingOf(storage, declaring({ app: "30d" }));
     expect(app.endOf(DEFAULT_PERSONAL_CATEGORY, start)).toBe(Number.POSITIVE_INFINITY);
     expect(app.startOf(DEFAULT_PERSONAL_CATEGORY, start)).toBeNull();
+  });
+});
+
+describe("where a database had what its copy holds in the clear", () => {
+  const day = (of: number): string => `2026-03-0${of}T00:00:00.000Z`;
+  const first = { categories: ["invoices"], acceptedAt: day(2) };
+
+  it("is where the code marked the field first since, while what came after waits", () => {
+    const field = { categories: ["invoices", "offers"], acceptedAt: day(4), before: [first] };
+    expect(clearAt(field, day(1), 3)).toBe("invoices");
+    expect(clearAt(field, day(3), 3)).toBe("offers");
+  });
+
+  it("is nowhere when the code marked the field nowhere else since", () => {
+    const field = { categories: ["offers"], acceptedAt: day(4), before: [first] };
+    expect(clearAt(field, day(4), 3)).toBeUndefined();
+    expect(clearAt(field, day(5), 3)).toBeUndefined();
+  });
+
+  it("is where the first place took it when no walk is told of after a move", () => {
+    const moved = { categories: ["archive"], acceptedAt: day(3) };
+    expect(clearAt({ ...moved, before: [first] }, day(1), 9)).toBe("invoices");
+    expect(clearAt({ ...moved, before: [first] }, day(2), 9)).toBe("archive");
+  });
+
+  it("is where a walk got to it, and where it was past there, while a move since waits for it", () => {
+    const field = {
+      categories: ["invoices", "archive", "offers"],
+      acceptedAt: day(4),
+      before: [first, { categories: ["archive"], acceptedAt: day(3), walked: 5 }],
+    };
+    expect(clearAt(field, day(1), 5)).toBe("archive");
+    expect(clearAt(field, day(1), 6)).toBe("invoices");
+  });
+
+  it("was, at a time, where the last walk by then had taken it, and where the first did before any", () => {
+    const field = {
+      categories: ["offers"],
+      acceptedAt: day(4),
+      walked: 5,
+      before: [first, { categories: ["archive"], acceptedAt: day(3), walked: 5 }],
+    };
+    const was = (asked: string) => clearAt(field, day(1), 5, asked);
+    expect([1, 2, 3, 4, 5].map((of) => was(day(of)))).toEqual([
+      "invoices",
+      "invoices",
+      "archive",
+      "offers",
+      "offers",
+    ]);
+    expect(clearAt(field, day(1), 6, day(5))).toBe("invoices");
   });
 });
 

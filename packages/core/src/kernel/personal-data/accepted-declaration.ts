@@ -38,6 +38,7 @@ import {
   movedOn,
   movedTo,
   placesOf,
+  takenBy,
   type Whereabouts,
   whereaboutsIn,
   whereaboutsOf,
@@ -213,6 +214,31 @@ export const categoryAt: CategoryAtFunction = ({
     return put || there || walkedPast(next, position, schemaVersion) ? into : category;
   }, start);
 };
+
+export interface ClearAtFunction {
+  (field: AcceptedField, written: string, position: number, asked?: string): string | undefined;
+}
+
+// Where the database a copy was taken from has what the copy holds of the field in the clear,
+// `written` at `position` before the code marked it: where the first place since took it, which
+// never tells how far its walk went, and those after it where theirs got to it, as of `asked`, now
+// when left out, or where that first one took it when it came later. `undefined` when the field is
+// nowhere since.
+export const clearAt: ClearAtFunction = (field, written, position, asked) =>
+  placesOf(field)
+    .filter(({ acceptedAt }) => acceptedAt > written)
+    .reduce<string | undefined>((there, place) => {
+      if (there === undefined) return markedIn(place);
+      const by = asked === undefined || place.acceptedAt <= asked;
+      return by && walkedPast(place, position) ? takenBy(there, place) : there;
+    }, undefined);
+
+// The field as the ledger has it, for a copy that knows nothing of it: the ledger never tells how
+// far the walk went where the field is, so all the copy holds counts as walked there.
+const walkedThere = ({ skipped: _, ...field }: AcceptedField, last: number): AcceptedField => ({
+  ...field,
+  walked: Math.max(last, STORED_AT),
+});
 
 export interface CategorySinceArgs
   extends Pick<CategoryAtArgs, "field" | "from" | "position" | "schemaVersion"> {
@@ -790,6 +816,14 @@ export interface DeclarationAcceptance {
   accept(changing?: () => void): Promise<readonly PersonalDataChange[]>;
 }
 
+// The categories of the field where the database a copy was taken from may have what the copy holds
+// of it in the clear, written before the code marked it at all.
+const takenInTheClear = (field: AcceptedField): readonly string[] => {
+  const positions = [1, ...placesOf(field).map(({ walked = 0 }) => walked + 1)];
+  const there = new Set(positions.map((position) => clearAt(field, "", position)));
+  return field.categories.filter((category) => there.has(category));
+};
+
 export interface CreateDeclarationAcceptanceArgs extends ReadDeclarationLedgerArgs {
   /**
    * The database as the adapter opened it.
@@ -966,7 +1000,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           !solelyIn(sinceFields.get(id) ?? acceptedFieldOf(current, id), category),
       );
     if (since.size > 0 || sinceFields.size > 0 || differs) {
-      await replace(async ({ personalKeys, eventStore }, accepted) => {
+      await replace(async ({ personalKeys, eventStore, scheduler }, accepted) => {
         // Another instance may have taken it meanwhile, and gone on from there.
         const taking = held.latest > latestOf(accepted);
         const replaced = new Map(taking ? since : []);
@@ -981,6 +1015,8 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         // key too, whom any event may name.
         const last = await eventStore.lastPosition();
         const anyEvent = last > 0;
+        // No dead letter is filed without an event beside it or before it.
+        const holdsAny = anyEvent || (taking && (await scheduler.list({ limit: 1 })).length > 0);
         const sealed = (name: string): boolean =>
           name === DEFAULT_PERSONAL_CATEGORY ? anyEvent : holding.includes(name);
         const placedOf = fields.map(([id, { category: own }]) => {
@@ -992,7 +1028,14 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
             listed === undefined || listed.acceptedAt === inCopy?.acceptedAt
               ? undefined
               : withEarlier(listed, inCopy);
-          const placed = inLedger ?? former;
+          // A copy that knows nothing of the field has in the clear what it holds of it, until its
+          // walk ends, whatever deploys come before that.
+          const unsealed =
+            former === undefined
+              ? holdsAny && inLedger !== undefined
+              : inCopy?.brought !== undefined && Object.keys(inCopy.brought).length === 0;
+          const placed =
+            unsealed && inLedger !== undefined ? walkedThere(inLedger, last) : (inLedger ?? former);
           const values: Whereabouts =
             inLedger === undefined
               ? placed === undefined
@@ -1008,7 +1051,8 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
                   ]),
                 )
               : broughtIn(former, inLedger, last);
-          return { id, own, inCopy, inLedger, placed, values, brought };
+          const clear = unsealed && placed !== undefined ? takenInTheClear(placed) : [];
+          return { id, own, inCopy, inLedger, placed, values, brought, unsealed, clear };
         });
         // A category holds what is on its way there too: what a move that no walk followed yet took,
         // and what waits to go where the code still marks it.
@@ -1035,7 +1079,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         // keeps as much, they move with nothing to accept.
         const ruleIn = (name: string): AcceptedCategory | undefined =>
           replaced.get(name) ?? acceptedOf(accepted, name);
-        for (const { id, own, inCopy, inLedger, placed, values, brought } of placedOf) {
+        for (const { id, own, inCopy, inLedger, placed, values, brought, ...held } of placedOf) {
           if (placed === undefined) {
             replacedFields.set(id, { categories: [own], acceptedAt });
             continue;
@@ -1054,16 +1098,20 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
               .map(({ there }) => there);
             return sealed(name) && waiting.length > 0 ? [[name, waiting] as const] : [];
           });
-          const next = [...new Set([...asking.flatMap(([, waiting]) => waiting), own])];
+          // What it holds in the clear waits where the database has it.
+          const clear = held.clear.filter((there) => there !== own && asks(there));
+          const next = [...new Set([...clear, ...asking.flatMap(([, waiting]) => waiting), own])];
           const apart = asking.filter(([name, waiting]) => waiting.some((there) => there !== name));
           // As the database itself does, which recorded it once its walk brought them there.
           checkRecordedCategories({
             categories,
             recorded: [],
-            unread: [...new Set(apart.flatMap(([, waiting]) => waiting))],
+            unread: [...new Set([...clear, ...apart.flatMap(([, waiting]) => waiting)])],
           });
           const bringing = (field: AcceptedField): AcceptedField =>
-            apart.length === 0 ? field : { ...field, brought: Object.fromEntries(apart) };
+            apart.length === 0 && !held.unsealed
+              ? field
+              : { ...field, brought: Object.fromEntries(apart) };
           const renamed =
             inCopy === undefined && inLedger === undefined ? { renamed: acceptedAt } : {};
           if (!sameCategories(placed.categories, next)) {
@@ -1078,7 +1126,15 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
               }),
             );
           } else if (placed !== inCopy) {
-            replacedFields.set(id, bringing({ ...inPlace(placed, values), ...renamed }));
+            const { walked } = held.unsealed ? placed : {};
+            replacedFields.set(
+              id,
+              bringing({
+                ...inPlace(placed, values),
+                ...(walked === undefined ? {} : { walked }),
+                ...renamed,
+              }),
+            );
           }
         }
         for (const [id, listed] of taking ? sinceFields : []) {
