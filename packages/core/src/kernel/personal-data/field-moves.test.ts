@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AcceptedField } from "../../adapter/storage/accepted-declaration-store.ts";
-import { renamedThrough } from "./field-moves.ts";
+import { broughtIn, renamedThrough } from "./field-moves.ts";
 
 const day = (at: number): string => new Date(Date.UTC(2026, 2, 1 + at)).toISOString();
 
@@ -76,5 +76,58 @@ describe("where a value stored under another name was", () => {
     const taken = field(["news", 0], ["contact", 1, "renamed"]);
     expect(placesOf([back, taken], day(2))).toEqual(["news@0", "contact@1"]);
     expect(placesOf([back, taken], day(3))).toBe(null);
+  });
+});
+
+describe("where the database a copy was taken from had brought what the copy holds", () => {
+  const inCopy: AcceptedField = { categories: ["contact"], acceptedAt: day(0), walked: 4 };
+  const ledger = (...places: readonly Partial<AcceptedField>[]): AcceptedField => {
+    const all = places.map((place, at) => ({ categories: [], acceptedAt: day(at), ...place }));
+    const last = all.at(-1) as AcceptedField;
+    return { ...last, before: all.slice(0, -1) };
+  };
+  const brought = (...places: readonly Partial<AcceptedField>[]) =>
+    Object.fromEntries(broughtIn(inCopy, ledger(inCopy, ...places)));
+
+  it("is where each move a walk began for took it, and no further", () => {
+    expect(
+      brought({ categories: ["invoices"], walked: 9 }, { categories: ["books"], walked: 1 }),
+    ).toEqual({ contact: { there: "books", as: "books" } });
+    expect(brought({ categories: ["invoices"], walked: 9 }, { categories: ["books"] })).toEqual({
+      contact: { there: "invoices", as: "books" },
+    });
+    expect(brought({ categories: ["invoices"], walked: 0 })).toEqual({
+      contact: { there: "contact", as: "invoices" },
+    });
+  });
+
+  it("is where it was while it waits, and where a move left unanswered found it", () => {
+    expect(brought({ categories: ["contact", "offers"], walked: 9 })).toEqual({
+      contact: { there: "contact", as: "contact" },
+    });
+    expect(brought({ categories: ["offers"], walked: 9, unanswered: true })).toEqual({
+      contact: { there: "contact", as: "contact" },
+    });
+  });
+
+  it("goes by where the walk the copy was taken in left each value, as it may have gone on", () => {
+    const between: AcceptedField = {
+      categories: ["invoices"],
+      acceptedAt: day(1),
+      walked: 2,
+      behind: { contact: "invoices" },
+    };
+    const { behind: __, ...place } = between;
+    expect(
+      Object.fromEntries(
+        broughtIn(
+          between,
+          ledger(inCopy, place, { categories: ["invoices", "offers"], walked: 9 }),
+        ),
+      ),
+    ).toEqual({
+      contact: { there: "invoices", as: "invoices" },
+      invoices: { there: "invoices", as: "invoices" },
+    });
   });
 });

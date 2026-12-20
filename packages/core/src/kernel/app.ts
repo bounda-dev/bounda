@@ -92,6 +92,7 @@ import {
 } from "./personal-data/accepted-declaration.ts";
 import { createAccessLog } from "./personal-data/access.ts";
 import type { AppliedAgain, ApplyAgainOptions } from "./personal-data/applied-again.ts";
+import { walkAgain } from "./personal-data/backfill.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
 import {
   type PersonalDataChangesPreview,
@@ -1345,6 +1346,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       ledger: forgetLedger?.store ?? null,
       ...(formerLedgers === null ? {} : { formers: () => formerLedgers.opened() }),
       newKeys,
+      walkAll: async (checkpoints) => {
+        if (walked !== null) await walkAgain(checkpoints, walked, 1);
+      },
       clock,
       logger,
     });
@@ -1720,6 +1724,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       written,
       wrapping,
       recordsActivity,
+      placing,
       config,
       clock,
       logger,

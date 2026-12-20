@@ -110,8 +110,9 @@ retention goes on from when the person was last active.
 
 Once the database takes the field in its new category, forgetting the old one no longer reaches the
 value, and forgetting the new one does, even before the worker gets to it: a forgetting, the
-retention's included, first moves the values of the person it reaches, those an event in an older
-shape holds under a name an [upcast](/guides/changing-events/) changes too. A value an upcast makes
+retention's included, first moves the values of the person it reaches, those a scheduled command or
+a dead letter holds, and those an event in an older shape holds under a name an
+[upcast](/guides/changing-events/) changes, too. A value an upcast makes
 several fields of goes to the category that keeps it most of those the forgetting does not reach; the
 fields it does reach read as forgotten once the worker seals each in its own category, and one whose
 move waits for you waits on. One the [forget
@@ -155,7 +156,9 @@ declared to keep less than the database accepted; nothing is destroyed for it un
   `invoices` to `books`, and then to `contact`, it waits for what is still in `invoices` too, and
   lists one change for each. A category stops counting once a walk begun after the field left it
   reaches the end, with no event left in an older shape for another move that waits. A copy restored
-  from before both moves asks the same, unless you had accepted them.
+  from before both moves ends up where the database did: it first takes each value, those of
+  scheduled commands and dead letters included, where the worker had brought it by then, as the
+  forget ledger tells, and asks what the database asked, so what you had accepted is not asked again.
 - **A category is held to what it declared before while values are on their way there.** Declare a shorter
   retention for `books` before the worker has brought it the values of `invoices`, or while their
   move waits, and it waits as a change of its own, for what `books` holds already too. The database
@@ -256,7 +259,8 @@ bounda.personal-data.ts neither declares nor retires categories the store has re
 An app refuses the same way a category that an entry of the [forget
 ledger](/personal-data/forget-ledger/#what-the-runtime-does-with-it) names and the database has yet to read: the ledger is kept
 outside the database, so a forgetting or a restriction newer code recorded there before its commit,
-or one a restore took back, would record its category only once the reconciliation applies it. The
+or one a restore took back, would record its category only once the reconciliation applies it. So does a copy of
+values the database had brought to a category while a move out of it [waits](#changing-a-category). The
 message names them apart, `categories the forget ledger names in entries the database has yet to
 read: "marketing"`. Every start reads those entries, so it reads the ledger twice; when it cannot,
 it checks once its reconciliation has read the ledger, or, for a frozen tenant, at the thaw.

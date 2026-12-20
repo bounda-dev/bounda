@@ -7,11 +7,7 @@ import type { HeldPersonalKey, RetainKeyArgs } from "../../adapter/storage/perso
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
-import { isRetiredType } from "../aggregate/build-aggregates.ts";
-import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { keepingUnread, unreadOf } from "../aggregate/upcasting.ts";
-import type { ProcessesRuntime } from "../process/build-processes.ts";
-import { processOfStream } from "../process/lifecycle.ts";
+import { keepingUnread } from "../aggregate/upcasting.ts";
 import { recordSealedForGood } from "../read-model/settled-scrubs.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import {
@@ -24,16 +20,31 @@ import {
   waitingMovesOf,
 } from "./accepted-declaration.ts";
 import { lastActivity } from "./activity.ts";
-import { walkAgain, walkBegun, walkedThrough } from "./backfill.ts";
-import type { PersonalCategories } from "./categories.ts";
+import { walkAgain, walkBegun, walkedStores, walkedThrough } from "./backfill.ts";
 import { categoryOf, isSealed, type PersonalKey, type SealedValue, seal } from "./crypto.ts";
-import { eventOwner } from "./field-categories.ts";
+import { COMMAND_FIELDS } from "./field-categories.ts";
 import { markedIn, renamedThrough, whereaboutsOf } from "./field-moves.ts";
 import { sealedBeforeIn } from "./held-moves.ts";
-import { fieldCategory, type PersonalMarks } from "./marks.ts";
-import { fedFrom, namesThrough, olderShapeOf } from "./older-shapes.ts";
+import {
+  eventRecord,
+  type HeldRecord,
+  letterRecord,
+  type PlacedValuesArgs,
+  scheduledRecord,
+} from "./held-records.ts";
+import { fieldCategory } from "./marks.ts";
+import { fedFrom, namesThrough } from "./older-shapes.ts";
 import { lifecycleStateOf } from "./process-state.ts";
-import { createResealKeys, type OpenSealedFunction, openSealedWith } from "./resealing.ts";
+import { personsAfter } from "./reseal-batches.ts";
+import {
+  type ChosenKey,
+  createResealKeys,
+  type FieldToSeal,
+  type OpenSealedFunction,
+  openSealedWith,
+  type ResealKeys,
+  type SealedBefore,
+} from "./resealing.ts";
 import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
 
 /**
@@ -53,6 +64,15 @@ export interface ValuePlacing {
     personId: string,
     covers: (key: HeldPersonalKey) => boolean,
     reason?: PersonalDataForgottenReason,
+  ): Promise<void>;
+  /**
+   * In a copy restored, takes the values of the persons' events between the two positions where the
+   * database it was taken from had brought them, and with `null` those of what they scheduled, for
+   * the walk to go on from there.
+   */
+  bring(
+    persons: Iterable<string>,
+    between: { readonly after: number; readonly through: number } | null,
   ): Promise<void>;
   /**
    * Unwraps the person's keys, so the transaction `asOf` runs in waits for no remote key service.
@@ -88,7 +108,10 @@ export interface PlacedAsOf {
   committed(): void;
 }
 
-type PlacedStores = Pick<StorageTransaction, "acceptedDeclaration" | "eventStore" | "personalKeys">;
+type PlacedStores = Pick<
+  StorageTransaction,
+  "acceptedDeclaration" | "eventStore" | "personalKeys" | "scheduler" | "deadLetterStore"
+>;
 
 export interface ReachesFunction {
   (
@@ -114,16 +137,10 @@ interface PlacedValue {
   readonly beside?: readonly PlacedValue[];
 }
 
-interface PlacedEvent {
+interface PlacedRecord {
   readonly owner: string;
   readonly values: readonly PlacedValue[];
   written(sealed: Readonly<Record<string, unknown>>): unknown;
-}
-
-export interface PlacedValuesArgs {
-  readonly categories: PersonalCategories;
-  readonly aggregates: AggregatesRuntime;
-  readonly processes: Pick<ProcessesRuntime, "byName">;
 }
 
 interface FieldOfValue {
@@ -134,30 +151,22 @@ interface FieldOfValue {
   readonly names?: readonly string[] | null;
 }
 
-type Held = Readonly<Record<string, unknown>>;
-
 interface FieldsOfValuesArgs {
-  readonly aggregates: AggregatesRuntime;
-  readonly event: StoredEvent;
-  readonly held: Held;
-  readonly marks: PersonalMarks;
+  readonly record: HeldRecord;
   readonly person: string;
   readonly open: OpenSealedFunction | null;
 }
 
-// The marked fields each value the event holds of the person gives once upcast. The one of its
+// The marked fields each value the record holds of the person gives once upcast. The one of its
 // name in the current shape, where the upcasts cannot read it, and where they take it nowhere. With
 // no key to `open` them with, nothing tells, so each may give any.
 const fieldsOfValues = async ({
-  aggregates,
-  event,
-  held,
-  marks,
+  record: { marks, held, older },
   person,
   open,
 }: FieldsOfValuesArgs): Promise<readonly FieldOfValue[]> => {
   const named = marks.fields.map((field) => ({ stored: field, field }));
-  const shape = olderShapeOf({ event, aggregates });
+  const shape = older();
   if (shape === null) return named;
   const payload: Record<string, unknown> = { ...held };
   const theirs: string[] = [];
@@ -190,7 +199,7 @@ interface CoversValueFunction {
 interface PlacedInArgs {
   readonly declaration: AcceptedDeclaration | null;
   readonly person: string;
-  readonly event: StoredEvent;
+  readonly record: HeldRecord;
   readonly asked: string | undefined;
   readonly reached?: CoversValueFunction | undefined;
   // `null` where no key is at hand, as in a prune.
@@ -202,61 +211,47 @@ interface PlacedInArgs {
   readonly keeps?: (category: string) => boolean;
 }
 
-// The person's values an event holds of fields that moved, and where each belongs: where its field
+// The person's values a record holds of fields that moved, and where each belongs: where its field
 // was at `asked` for what was written by then, and where it is now for the rest.
 const placedIn = async (
-  { categories, aggregates, processes }: PlacedValuesArgs,
-  { declaration, person, event, asked, reached, open, sparing, keeps }: PlacedInArgs,
-): Promise<PlacedEvent | null> => {
-  const owner = eventOwner({ aggregates, processes }, event);
-  // Newer code has where the values of what it wrote are.
-  if (
-    owner === null ||
-    unreadOf(event) !== undefined ||
-    isRetiredType(aggregates, event.aggregateType, event.type)
-  ) {
-    return null;
-  }
-  const process = processOfStream(event.aggregateType);
-  const marks =
-    process === null
-      ? aggregates.byName[event.aggregateType]?.eventsByType[event.type]?.personal
-      : processes.byName[process]?.personal;
-  const held = process === null ? event.payload : lifecycleStateOf(event.payload);
-  if (marks === undefined || marks === null || !isRecord(held)) return null;
+  { categories }: Pick<PlacedValuesArgs, "categories">,
+  { declaration, person, record, asked, reached, open, sparing, keeps }: PlacedInArgs,
+): Promise<PlacedRecord | null> => {
+  const { owner, marks, held, timestamp, position, schemaVersion } = record;
   const acceptedOfField = (field: string) => acceptedFieldOf(declaration, `${owner}:${field}`);
   const moved = (field: string): boolean => acceptedOfField(field)?.before !== undefined;
   if (!marks.fields.some(moved)) return null;
-  const at = asked !== undefined && event.timestamp <= asked ? asked : undefined;
+  const at = asked !== undefined && timestamp <= asked ? asked : undefined;
   const historyOf = (names: readonly string[] | null): AcceptedField | null =>
-    names && renamedThrough(names.map(acceptedOfField), event.timestamp);
+    names && renamedThrough(names.map(acceptedOfField), timestamp);
   const belongsIn = (field: string, value: SealedValue, accepted: AcceptedField): string => {
     const from = categoryOf(value);
     if (acceptedOfField(field)?.before === undefined) return from;
     const marked = fieldCategory(marks, field);
     const stays =
       at === undefined &&
+      acceptedOfField(field)?.brought?.[from] === undefined &&
       (accepted.categories.includes(from) ||
         // The walk holds there what some other field's move waits to take where this one is.
         waitingMovesOf(declaration, categories).has(JSON.stringify([from, marked])) ||
         // The code before the deploy still wrote it there, and nobody accepted that it leaves.
-        (event.timestamp > accepted.acceptedAt &&
+        (timestamp > accepted.acceptedAt &&
           !keepsAsMuch({ declaration, categories, from, into: marked })));
     const then = stays
       ? from
       : categoryAt({
           field: accepted,
           from,
-          written: event.timestamp,
-          position: event.position,
-          schemaVersion: event.metadata.schemaVersion,
+          written: timestamp,
+          position,
+          schemaVersion,
           asked: at,
           reached: reached && ((category) => reached(value, category)),
         });
     // A category the code no longer declares is no place to seal in.
     return then === from || (then !== undefined && categories.of(then)) ? then : marked;
   };
-  const fields = await fieldsOfValues({ aggregates, event, held, marks, person, open });
+  const fields = await fieldsOfValues({ record, person, open });
   // Where nothing tells the names one went by, each is taken by the one it is stored under.
   const told = fields.every(
     ({ names }) =>
@@ -315,18 +310,13 @@ const placedIn = async (
   };
   const values = [...byStored.values()].flatMap(placeOf).filter(({ field }) => moved(field));
   if (values.length === 0) return null;
-  return {
-    owner,
-    values,
-    written: (sealed) =>
-      process === null
-        ? { ...held, ...sealed }
-        : { ...(event.payload as object), state: { ...held, ...sealed } },
-  };
+  return { owner, values, written: record.written };
 };
 
-const hasMoved = (declaration: AcceptedDeclaration | null): boolean =>
-  Object.values(declaration?.fields ?? {}).some(({ before }) => before !== undefined);
+const hasMoved = (declaration: AcceptedDeclaration | null, ids = ""): boolean =>
+  Object.entries(declaration?.fields ?? {}).some(
+    ([id, { before }]) => before !== undefined && id.startsWith(ids),
+  );
 
 export interface CreateReachesArgs extends PlacedValuesArgs {
   readonly batchSize: number;
@@ -350,52 +340,76 @@ export const createReaches: CreateReachesFunction =
       (await stores.personalKeys.list(person)).map((key) => [key.key.fingerprint, key]),
     );
     const open = wrapping === undefined ? null : openSealedWith(wrapping.over(stores.personalKeys));
-    for (let after = 0; held.size > 0; ) {
-      const events = await stores.eventStore.readByPerson(
+    const reached = async (record: HeldRecord | null): Promise<boolean> => {
+      if (record === null || record.timestamp > asked) return false;
+      // One it found where the field no longer was, it moved to where it was.
+      let found = false;
+      const covered = ({ $personal }: SealedValue, category: string): boolean => {
+        const key = held.get($personal.key);
+        return key !== undefined && covers({ ...key, category });
+      };
+      const placed = await placedIn(declared, {
+        declaration,
+        person,
+        record,
+        asked,
+        open,
+        reached: (value, category) => {
+          const reaches = covered(value, category);
+          found ||= reaches;
+          return reaches;
+        },
+      });
+      return found || (placed?.values.some(({ value, into }) => covered(value, into)) ?? false);
+    };
+    if (held.size === 0) return false;
+    for (let after: number | null = 0; after !== null; ) {
+      const events: readonly StoredEvent[] = await stores.eventStore.readByPerson(
         keepingUnread({ person, afterPosition: after, limit: batchSize }),
       );
       for (const event of events) {
-        if (event.timestamp > asked) continue;
-        // One it found where the field no longer was, it moved to where it was.
-        let found = false;
-        const placed = await placedIn(declared, {
-          declaration,
-          person,
-          event,
-          asked,
-          open,
-          reached: ({ $personal }, category) => {
-            const key = held.get($personal.key);
-            const reached = key !== undefined && covers({ ...key, category });
-            found ||= reached;
-            return reached;
-          },
-        });
-        if (
-          found ||
-          placed?.values.some(({ value, into }) => {
-            const key = held.get(value.$personal.key);
-            return key !== undefined && covers({ ...key, category: into });
-          })
-        ) {
-          return true;
-        }
+        if (await reached(eventRecord(declared, event))) return true;
       }
-      const last = events[batchSize - 1];
-      if (last === undefined) return false;
-      after = last.position;
+      after = events[batchSize - 1]?.position ?? null;
+    }
+    if (!hasMoved(declaration, COMMAND_FIELDS)) return false;
+    for (const entry of await stores.scheduler.listByPerson({ person })) {
+      if (await reached(scheduledRecord(declared, entry))) return true;
+    }
+    for (const letter of await stores.deadLetterStore.listByPerson({ person })) {
+      if (await reached(letterRecord(declared, letter))) return true;
     }
     return false;
   };
 
-// What placing one page of the person's events came to.
-interface PlacedPage {
-  // Where the next one starts, `null` past the last.
-  readonly next: number | null;
+// What one transaction that placed values of the person came to.
+interface PlacedSoFar {
   // The keys of what was written by then and is now where its field was.
   readonly named: readonly string[];
   // Whether it sealed a value for good.
   readonly discarded: boolean;
+}
+
+interface PlacedPage<Position> extends PlacedSoFar {
+  // Where the next one starts, `null` past the last.
+  readonly next: Position | null;
+}
+
+interface PutRecord {
+  readonly payload: unknown;
+  readonly sealing: readonly FieldToSeal[];
+  readonly discarded: boolean;
+}
+
+interface PlacingIn {
+  // What the record holds once its values are in place, `null` when they were.
+  put(
+    record: HeldRecord,
+    keyFor: (keys: ResealKeys, category: string, before?: SealedBefore) => Promise<ChosenKey>,
+  ): Promise<PutRecord | null>;
+  // The event types a value was sealed for good in.
+  readonly discarded: Set<string>;
+  finish(): Promise<PlacedSoFar>;
 }
 
 export interface CreateValuePlacingArgs extends PlacedValuesArgs {
@@ -472,13 +486,13 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
   sealedForGood,
   ...declared
 }) => {
-  const place = async (
+  // What one transaction puts in place of the person, until `finish` tells what it came to.
+  const placingIn = async (
     transaction: StorageTransaction,
     person: string,
-    after: number,
     // What a forgetting asked for now covers, or what one applied again puts in place.
     by: AskedNow | Again,
-  ): Promise<PlacedPage> => {
+  ): Promise<PlacingIn> => {
     const again = "asked" in by ? by : undefined;
     const sparing =
       "asked" in by
@@ -492,9 +506,6 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     // Where it is or where it belongs.
     const reached = ({ value, into }: PlacedValue): boolean =>
       again !== undefined || sparing(value, into) || sparing(value, categoryOf(value));
-    const events = await transaction.eventStore.readByPerson(
-      keepingUnread({ person, afterPosition: after, limit: batchSize }),
-    );
     const declaration = await transaction.acceptedDeclaration.get();
     const held = wrapping.over(transaction.personalKeys);
     const keys = createResealKeys({ transaction, keys: held });
@@ -505,81 +516,104 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     };
     const named = new Set<string>();
     const discarded = new Set<string>();
+    let sealedAny = false;
     let away = Number.POSITIVE_INFINITY;
+    let storesAway = false;
     let moved = false;
     // The categories nobody accepted some field's values leaving, by the field.
     const left = new Map<string, Set<string>>();
     // Those it puts them back in though nothing waits there, until the walk.
     const behind = new Map<string, Set<string>>();
-    for (const event of events) {
+    // Those a move that waits has them past, with where it has them.
+    const onward = new Map<string, Map<string, string>>();
+    const leave = (id: string, category: string): void => {
+      const { categories } = acceptedFieldOf(declaration, id) as AcceptedField;
+      left.set(id, (left.get(id) ?? new Set(categories)).add(category));
+    };
+    const waits = (
+      { position, schemaVersion }: HeldRecord,
+      id: string,
+      { history, into }: PlacedValue,
+      asked: string | undefined,
+    ): boolean =>
+      asked === undefined
+        ? (acceptedFieldOf(declaration, id)?.categories.slice(0, -1).includes(into) ?? false)
+        : leftWaiting({
+            declaration: declaration as AcceptedDeclaration,
+            categories: declared.categories,
+            field: history,
+            from: into,
+            position,
+            schemaVersion,
+            asked,
+          });
+    const tell = (record: HeldRecord, id: string, value: PlacedValue, asked: string): void => {
+      const field = acceptedFieldOf(declaration, id) as AcceptedField;
+      const { history, into } = value;
+      const since = categoryAt({
+        field: history,
+        from: into,
+        written: record.timestamp,
+        position: record.position,
+        schemaVersion: record.schemaVersion,
+      });
+      if (since !== undefined && since !== into && field.categories.slice(0, -1).includes(since)) {
+        onward.set(id, (onward.get(id) ?? new Map()).set(into, since));
+      } else if (waits(record, id, value, asked)) leave(id, into);
+      else if (!whereaboutsOf(field).has(into)) {
+        behind.set(id, (behind.get(id) ?? new Set()).add(into));
+      }
+    };
+    const put: PlacingIn["put"] = async (record, keyFor) => {
       const placed = await placedIn(declared, {
         declaration,
         person,
-        event,
+        record,
         asked: again?.asked,
         reached: again?.reached,
         open: keys.open,
         sparing,
         keeps,
       });
-      if (placed === null) continue;
+      if (placed === null) return null;
       const before = sealedBeforeIn(transaction, () => placed.owner);
-      const then = again !== undefined && event.timestamp <= again.asked ? again : undefined;
+      const then = again !== undefined && record.timestamp <= again.asked ? again : undefined;
       const sealed: Record<string, unknown> = {};
-      const acceptedIn = ({ field }: PlacedValue): AcceptedField =>
-        acceptedFieldOf(declaration, `${placed.owner}:${field}`) as AcceptedField;
-      const waits = (one: PlacedValue): boolean =>
-        then === undefined
-          ? acceptedIn(one).categories.slice(0, -1).includes(one.into)
-          : leftWaiting({
-              declaration: declaration as AcceptedDeclaration,
-              categories: declared.categories,
-              field: one.history,
-              from: one.into,
-              position: event.position,
-              schemaVersion: event.metadata.schemaVersion,
-              asked: then.asked,
-            });
-      const leave = (one: PlacedValue, category: string): void => {
-        const id = `${placed.owner}:${one.field}`;
-        left.set(id, (left.get(id) ?? new Set(acceptedIn(one).categories)).add(category));
-      };
-      for (const one of placed.values.filter(reached)) {
-        const { field, stored, value, into, own, beside = [] } = one;
-        if (then !== undefined && !own) {
-          if (waits(one)) leave(one, into);
-          else if (!whereaboutsOf(acceptedIn(one)).has(into)) {
-            const id = `${placed.owner}:${field}`;
-            behind.set(id, (behind.get(id) ?? new Set()).add(into));
-          }
-        }
+      const sealing: FieldToSeal[] = [];
+      let thrownAway = false;
+      const idOf = ({ field }: PlacedValue): string => `${placed.owner}:${field}`;
+      for (const value of placed.values.filter(reached)) {
+        const { field, stored, into, own, beside = [] } = value;
+        if (then !== undefined && !own) tell(record, idOf(value), value, then.asked);
         // What else it gives waits for its operator there as well, unless the forgetting destroys it.
-        for (const other of beside) {
-          const marked = markedIn(acceptedIn(other)) as string;
+        for (const other of into === categoryOf(value.value) ? [] : beside) {
+          const { categories } = acceptedFieldOf(declaration, idOf(other)) as AcceptedField;
           const asks = !keepsAsMuch({
             declaration,
             categories: declared.categories,
             from: into,
-            into: marked,
+            into: markedIn({ categories }) as string,
           });
-          const destroyed = sparing(value, other.into) && !keeps(other.into);
-          if (into !== categoryOf(value) && asks && !destroyed && waits(other)) leave(other, into);
+          const destroyed = sparing(value.value, other.into) && !keeps(other.into);
+          if (asks && !destroyed && waits(record, idOf(other), other, then?.asked)) {
+            leave(idOf(other), into);
+          }
         }
         const given = then?.since.get(into);
-        const there = into === categoryOf(value);
-        if (there && (given === undefined || given !== value.$personal.key)) {
-          if (then !== undefined) named.add(value.$personal.key);
+        const under = value.value.$personal.key;
+        const there = into === categoryOf(value.value);
+        if (there && (given === undefined || given !== under)) {
+          if (then !== undefined) named.add(under);
           continue;
         }
-        const opened = await keys.open(value);
+        const opened = await keys.open(value.value);
         if (opened === null) continue;
-        const from = [value.$personal.key];
+        const from = [under];
         const followed = there
           ? null
-          : await keys.event(
-              person,
+          : await keyFor(
+              keys,
               into,
-              event.position,
               own ? await before({ field, category: into, from }) : { from, acceptedAt: null },
             );
         const apart =
@@ -594,61 +628,134 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
           category: into,
           value: opened.value,
         });
+        sealing.push({ field: stored, category: into, from });
         if (then !== undefined) named.add(chosen.key.fingerprint);
-        if (chosen.discarded) discarded.add(`${event.aggregateType}.${event.type}`);
-        if (!own) away = Math.min(away, event.position);
+        thrownAway ||= chosen.discarded;
+        if (own) continue;
+        if (record.stored) storesAway = true;
+        else away = Math.min(away, record.position);
       }
-      if (Object.keys(sealed).length === 0) continue;
+      if (sealing.length === 0) return null;
       moved = true;
+      sealedAny ||= thrownAway;
+      return { payload: placed.written(sealed), sealing, discarded: thrownAway };
+    };
+    const finish = async (): Promise<PlacedSoFar> => {
+      if (discarded.size > 0) {
+        await recordSealedForGood({
+          checkpoints: transaction.checkpointStore,
+          types: [...discarded],
+        });
+      }
+      if (left.size + behind.size + onward.size > 0 && declaration !== null) {
+        const ids = new Set([...left.keys(), ...behind.keys(), ...onward.keys()]);
+        const placed = [...ids].map((id) => {
+          const field = acceptedFieldOf(declaration, id) as AcceptedField;
+          const own = markedIn(field) as string;
+          const held = [...(left.get(id) ?? [])].filter(
+            (category) => !field.categories.includes(category),
+          );
+          const put = [...(behind.get(id) ?? [])].map((category) => [category, own]);
+          const bring = onward.get(id);
+          return [
+            id,
+            {
+              ...field,
+              categories: [...held, ...field.categories],
+              ...(put.length === 0
+                ? {}
+                : { behind: { ...Object.fromEntries(put), ...field.behind } }),
+              ...(bring === undefined
+                ? {}
+                : { brought: { ...field.brought, ...Object.fromEntries(bring) } }),
+            },
+          ] as const;
+        });
+        await transaction.acceptedDeclaration.put({
+          ...declaration,
+          fields: { ...declaration.fields, ...Object.fromEntries(placed) },
+        });
+      }
+      if (moved) await walkBegun(transaction.checkpointStore, marks, clock.now().getTime());
+      // The walk brings to where the field is now what was put where it was then.
+      if (away !== Number.POSITIVE_INFINITY || storesAway) {
+        await walkAgain(transaction.checkpointStore, marks, away);
+      }
+      return { named: [...named], discarded: sealedAny };
+    };
+    return { put, finish, discarded };
+  };
+
+  const placeEvents = async (
+    transaction: StorageTransaction,
+    person: string,
+    after: number,
+    by: AskedNow | Again,
+  ): Promise<PlacedPage<number>> => {
+    const placing = await placingIn(transaction, person, by);
+    const events = await transaction.eventStore.readByPerson(
+      keepingUnread({ person, afterPosition: after, limit: batchSize }),
+    );
+    for (const event of events) {
+      const record = eventRecord(declared, event);
+      const placed =
+        record &&
+        (await placing.put(record, (keys, category, before) =>
+          keys.event(person, category, event.position, before),
+        ));
+      if (placed === null) continue;
+      const { aggregateType, aggregateId, type } = event;
+      if (placed.discarded) placing.discarded.add(`${aggregateType}.${type}`);
       await transaction.eventStore.reseal([
-        { position: event.position, payload: placed.written(sealed), person: event.person },
+        { position: event.position, payload: placed.payload, person: event.person },
       ]);
       // It holds the value under the key it left.
-      const { aggregateType, aggregateId } = event;
       if ((declared.aggregates.byName[aggregateType]?.snapshot ?? null) !== null) {
         await transaction.snapshotStore.remove({ aggregateType, aggregateId });
       }
     }
-    if (discarded.size > 0) {
-      await recordSealedForGood({
-        checkpoints: transaction.checkpointStore,
-        types: [...discarded],
+    return { ...(await placing.finish()), next: events[batchSize - 1]?.position ?? null };
+  };
+
+  // The commands scheduled that hold a value of the person, and the dead letters of those.
+  const placeStores = async (
+    transaction: StorageTransaction,
+    person: string,
+    by: AskedNow | Again,
+  ): Promise<PlacedSoFar> => {
+    const placing = await placingIn(transaction, person, by);
+    for (const entry of await transaction.scheduler.listByPerson({ person })) {
+      const record = scheduledRecord(declared, entry);
+      const placed =
+        record &&
+        (await placing.put(record, (keys, category, before) =>
+          keys.payload(person, category, entry.scheduledAt ?? null, before),
+        ));
+      if (placed === null) continue;
+      const sealed = placed.payload as Readonly<Record<string, unknown>>;
+      await transaction.scheduler.reseal({
+        dedupeKey: entry.dedupeKey,
+        from: entry.command.payload,
+        payload: sealed,
+        persons: personsAfter(entry.persons, person, sealed, placed.sealing),
       });
     }
-    if (left.size + behind.size > 0 && declaration !== null) {
-      const placed = [...new Set([...left.keys(), ...behind.keys()])].map((id) => {
-        const field = acceptedFieldOf(declaration, id) as AcceptedField;
-        const own = markedIn(field) as string;
-        const held = [...(left.get(id) ?? [])].filter(
-          (category) => !field.categories.includes(category),
-        );
-        const put = [...(behind.get(id) ?? [])].map((category) => [category, own]);
-        return [
-          id,
-          {
-            ...field,
-            categories: [...held, ...field.categories],
-            ...(put.length === 0
-              ? {}
-              : { behind: { ...Object.fromEntries(put), ...field.behind } }),
-          },
-        ] as const;
-      });
-      await transaction.acceptedDeclaration.put({
-        ...declaration,
-        fields: { ...declaration.fields, ...Object.fromEntries(placed) },
+    for (const letter of await transaction.deadLetterStore.listByPerson({ person })) {
+      const record = letterRecord(declared, letter);
+      const placed =
+        record &&
+        (await placing.put(record, (keys, category, before) =>
+          keys.payload(person, category, letter.firstFailedAt, before),
+        ));
+      if (placed === null) continue;
+      const sealed = placed.payload as Readonly<Record<string, unknown>>;
+      await transaction.deadLetterStore.reseal(letter.id, {
+        ...letter,
+        payload: sealed,
+        persons: personsAfter(letter.persons, person, sealed, placed.sealing),
       });
     }
-    if (moved) await walkBegun(transaction.checkpointStore, marks, clock.now().getTime());
-    // The walk brings to where the field is now what was put where it was then.
-    if (away !== Number.POSITIVE_INFINITY) {
-      await walkAgain(transaction.checkpointStore, marks, away);
-    }
-    return {
-      next: events[batchSize - 1]?.position ?? null,
-      named: [...named],
-      discarded: discarded.size > 0,
-    };
+    return placing.finish();
   };
 
   // Of the keys in force a forgetting does not name, those given to the person after it: one that
@@ -683,20 +790,47 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     await wrapping.over(storage.personalKeys).heldAll(person);
   };
 
+  const told = ({ discarded }: PlacedSoFar): void => {
+    if (discarded) sealedForGood();
+  };
+  const eventsOf = async (
+    person: string,
+    from: number,
+    by: AskedNow,
+    through = Number.POSITIVE_INFINITY,
+  ): Promise<void> => {
+    for (let after: number | null = from; after !== null && after < through; ) {
+      const since: number = after;
+      const page = await storage.transact((transaction) =>
+        placeEvents(transaction, person, since, by),
+      );
+      told(page);
+      after = page.next;
+    }
+  };
+  const storesOf = async (person: string, by: AskedNow): Promise<void> =>
+    told(await storage.transact((transaction) => placeStores(transaction, person, by)));
+
   return {
     reaches: createReaches({ ...declared, batchSize, wrapping }),
     now: async (person, covers, reason) => {
-      if (!hasMoved(await storage.acceptedDeclaration.get())) return;
+      const declaration = await storage.acceptedDeclaration.get();
+      if (!hasMoved(declaration)) return;
       await unwrap(person);
+      const checkpoints = await storage.checkpointStore.list();
       // What the walk went past is where its field is.
-      let after: number | null = walkedThrough(await storage.checkpointStore.list(), marks);
-      while (after !== null) {
-        const from: number = after;
-        const page = await storage.transact((transaction) =>
-          place(transaction, person, from, { covers, reason }),
-        );
-        if (page.discarded) sealedForGood();
-        after = page.next;
+      const by = { covers, reason };
+      await eventsOf(person, walkedThrough(checkpoints, marks), by);
+      if (hasMoved(declaration, COMMAND_FIELDS) && !walkedStores(checkpoints, marks)) {
+        await storesOf(person, by);
+      }
+    },
+    bring: async (persons, between) => {
+      const by = { covers: () => true, reason: undefined };
+      for (const person of persons) {
+        await unwrap(person);
+        if (between === null) await storesOf(person, by);
+        else await eventsOf(person, between.after, by, between.through);
       }
     },
     unwrap,
@@ -735,10 +869,15 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         }),
       };
       for (let after: number | null = 0; after !== null; ) {
-        const page = await place(transaction, personId, after, again);
+        const page = await placeEvents(transaction, personId, after, again);
         keys.push(...page.named);
         discarded ||= page.discarded;
         after = page.next;
+      }
+      if (hasMoved(await transaction.acceptedDeclaration.get(), COMMAND_FIELDS)) {
+        const stores = await placeStores(transaction, personId, again);
+        keys.push(...stores.named);
+        discarded ||= stores.discarded;
       }
       return {
         keys,

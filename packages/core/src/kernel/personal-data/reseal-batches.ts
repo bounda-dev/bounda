@@ -273,14 +273,18 @@ export const keyOfChosen: KeyOfChosenFunction =
   (field) =>
     keys.get(field) as PersonalKey;
 
+export interface PersonsAfterFunction {
+  (
+    persons: readonly KeyedPerson[] | undefined,
+    person: string,
+    payload: Readonly<Record<string, unknown>>,
+    sealing: readonly FieldToSeal[],
+  ): readonly KeyedPerson[];
+}
+
 // Whom a resealed payload names: who it named before, and the person under the keys its values
 // are sealed under now, but for a key a moved value left that none of its values is under any more.
-const personsAfter = (
-  persons: readonly KeyedPerson[] | undefined,
-  person: string,
-  payload: Readonly<Record<string, unknown>>,
-  sealing: readonly FieldToSeal[],
-): readonly KeyedPerson[] => {
+export const personsAfter: PersonsAfterFunction = (persons, person, payload, sealing) => {
   const sealedUnder = Object.values(payload)
     .filter(isSealed)
     .filter(({ $personal }) => $personal.person === person)

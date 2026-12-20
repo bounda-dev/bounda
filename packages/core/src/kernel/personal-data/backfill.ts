@@ -7,6 +7,7 @@ import type {
 } from "../../adapter/storage/event-store.ts";
 import type { Hold } from "../../adapter/storage/hold.ts";
 import { isReleasedBy } from "../../adapter/storage/hold.ts";
+import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { ErrorText } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { SchemaAheadError } from "../../contracts/errors.ts";
@@ -23,10 +24,11 @@ import { walkedFields } from "./accepted-declaration.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { latestOf } from "./declaration-ledger.ts";
-import { eventOwner } from "./field-categories.ts";
+import { COMMAND_FIELDS, eventOwner } from "./field-categories.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { addHeld, type HeldMoves } from "./held-moves.ts";
 import { createPause, holdAfter } from "./hold.ts";
+import type { ValuePlacing } from "./placing.ts";
 import { heldBackPositions } from "./redaction-waits.ts";
 import {
   addSealed,
@@ -185,6 +187,7 @@ export interface CreatePersonalDataBackfillArgs {
   // the clear are rebuilt for: this instance's reads of them wait for it at once.
   readonly sealedForGood?: () => void;
   readonly categories?: PersonalCategories;
+  readonly placing?: Pick<ValuePlacing, "bring"> | undefined;
 }
 
 export interface CreatePersonalDataBackfillFunction {
@@ -250,6 +253,25 @@ export const walkedThrough: WalkedThroughFunction = (checkpoints, marks) => {
   if (walkedSince(marks, at(rows.started), listed)) return 0;
   const left = [at(rows.rewrite), at(rows.waiting)].filter((position) => position > 0);
   return Math.min(at(rows.position), ...left.map((position) => position - 1));
+};
+
+export interface WalkedStoresFunction {
+  (
+    checkpoints: readonly { readonly subscriber: string; readonly position: number }[],
+    marks: string,
+  ): boolean;
+}
+
+// Whether the stores of commands and dead letters are as `marks` say, as `walkedThrough` tells it
+// of the events.
+export const walkedStores: WalkedStoresFunction = (checkpoints, marks) => {
+  const listed = backfillRowsOf(checkpoints);
+  const rows = rowsOf(marks);
+  const at = (row: string): number =>
+    listed.find(({ subscriber }) => subscriber === row)?.position ?? 0;
+  return (
+    at(rows.stores) > 0 && at(rows.waiting) === 0 && !walkedSince(marks, at(rows.started), listed)
+  );
 };
 
 export interface WalkBegunFunction {
@@ -389,6 +411,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   settle,
   sealedForGood,
   categories,
+  placing,
 }) => {
   const { checkpointStore } = storage;
   const rows = rowsOf(marks);
@@ -735,6 +758,13 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     );
   };
 
+  // Whether the database, restored, holds values of such fields yet to be taken where the one it
+  // was taken from had brought them.
+  const bringing = async (ids = ""): Promise<boolean> =>
+    Object.entries((await storage.acceptedDeclaration.get())?.fields ?? {}).some(
+      ([id, { brought }]) => brought !== undefined && id.startsWith(ids),
+    );
+
   // Resolves to how many events it walked past, `moved` when another instance moved the position
   // first. An event left in an older shape, since `rewrite` is off, a waiting redaction holds it
   // back or its upcasts throw on it, is noted to walk again from, and sealed as stored. An event
@@ -746,10 +776,17 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     heldBack: ReadonlySet<number>,
     fresh: AggregatesRuntime,
   ): Promise<number | "moved"> => {
-    const { events, unreadable } = await storage.eventStore.readReadable({
-      afterPosition: position,
-      limit: batchSize,
-    });
+    const read = () =>
+      storage.eventStore.readReadable({ afterPosition: position, limit: batchSize });
+    let { events, unreadable } = await read();
+    const end = events.at(-1)?.position;
+    if (end !== undefined && (await bringing())) {
+      await placing?.bring(new Set(events.flatMap(({ person }) => person ?? [])), {
+        after: position,
+        through: end,
+      });
+      ({ events, unreadable } = await read());
+    }
     const last = events.at(-1)?.position;
     walkedHere = position;
     if (last === undefined) {
@@ -840,13 +877,25 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     others: boolean,
     fresh: AggregatesRuntime,
   ): Promise<number | null> => {
+    const bring = await bringing(COMMAND_FIELDS);
+    const brought = async <Row extends Pick<ScheduledCommand, "persons">>(
+      list: () => Promise<readonly Row[]>,
+    ): Promise<readonly Row[]> => {
+      const listed = await list();
+      if (!bring || listed.length === 0) return listed;
+      const persons = listed.flatMap(({ persons: named = [] }) =>
+        named.map(({ person }) => person),
+      );
+      await placing?.bring(new Set(persons), null);
+      return list();
+    };
     const commands = await sealPages(
-      (page) => storage.scheduler.list(page),
+      (page) => brought(() => storage.scheduler.list(page)),
       (entries) => reseal.commands(entries, !others),
     );
     if (commands === null) return null;
     const letters = await sealPages(
-      (page) => storage.deadLetterStore.list(page),
+      (page) => brought(() => storage.deadLetterStore.list(page)),
       (page) => reseal.letters(page, started, fresh.storedMarks, !others),
     );
     if (letters === null) return null;

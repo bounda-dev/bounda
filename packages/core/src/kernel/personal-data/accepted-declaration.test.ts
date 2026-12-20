@@ -83,6 +83,7 @@ const at = (
   }: Partial<CreateDeclarationAcceptanceArgs> & { readonly now?: string } = {},
 ) =>
   createDeclarationAcceptance({
+    walkAll: async () => undefined,
     storage,
     ledger,
     categories,

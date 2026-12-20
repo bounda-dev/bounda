@@ -1,0 +1,317 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach } from "vitest";
+import type { Adapter } from "../../adapter/adapter.ts";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import type { Table } from "../../adapter/storage/table.ts";
+import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
+import { createSequentialIdGenerator } from "../../contracts/ids.ts";
+import { memory } from "../../memory/index.ts";
+import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
+import type { Registry } from "../../modules/registry.ts";
+import type { FieldsArgs } from "../../modules/view.ts";
+import { createTestKeys } from "../../testing/index.ts";
+import { stamped } from "../../testing/stamped.ts";
+import { createApp } from "../app.ts";
+import { isSealed } from "./crypto.ts";
+
+export const DAY = 86_400_000;
+
+const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
+
+export const CATEGORIES = {
+  invoices: { basis: "legal-obligation", retention: "6y", ...said },
+  books: { basis: "legal-obligation", retention: "6y", ...said },
+  receipts: { basis: "legal-obligation", retention: "1y", ...said },
+  contact: { basis: "consent", retention: "30d", ...said },
+  offers: { basis: "consent", retention: "7d", ...said },
+  archive: { basis: "legal-obligation", retention: "10y", ...said },
+  census: { basis: "public-task", retention: "6y", ...said },
+} as const;
+
+export type Category = keyof typeof CATEGORIES;
+export type Held = Readonly<Record<string, unknown>>;
+
+export type Upcast = (payload: Held) => Held;
+
+// What a deploy declares of the event `Ordered`: its fields, each in a category, and how upcasts
+// make them of those it had before; and a category declared as another.
+export interface Shape {
+  readonly fields: Readonly<Record<string, Category>>;
+  readonly upcast?: Upcast | readonly Upcast[];
+  readonly as?: Readonly<Partial<Record<Category, Category>>>;
+  // The one no field is marked in any more, deleted from the file or retired there.
+  readonly dropped?: Category;
+  readonly retired?: Category;
+  // Whether a read model copies the address of each order, in `contact` wherever the event's is.
+  readonly copied?: boolean;
+  // The category of the address a command `remind` takes, which nobody handles.
+  readonly reminding?: Category;
+}
+
+export interface Copy {
+  readonly orderId: string;
+  readonly customerId: string;
+  readonly address?: string | null;
+}
+
+const copies = {
+  view: {
+    fields: ({ f }: FieldsArgs) => ({
+      orderId: f.string().primaryKey().notPersonal(),
+      customerId: f.string().person(),
+      address: f
+        .string()
+        .optional()
+        .personal({ category: "contact" as never }),
+    }),
+  },
+  projections: {
+    customer: {
+      ordered: {
+        project: ({ event, table }: { event: StoredEvent; table: Table<Copy> }) =>
+          table.upsert({
+            orderId: event.id,
+            customerId: event.aggregateId,
+            address: (event.payload as Pick<Copy, "address">).address ?? null,
+          }),
+      },
+    },
+  },
+  queries: { copies: { handler: ({ table }: { table: Table<Copy> }) => table.findMany() } },
+};
+
+export const registryOf = ({
+  fields,
+  upcast,
+  as = {},
+  dropped,
+  retired,
+  copied = false,
+  reminding,
+}: Shape): Registry =>
+  stamped({
+    personalData: {
+      laws: ["gdpr"],
+      automatedDecisions: {},
+      categories: Object.fromEntries(
+        Object.entries(CATEGORIES)
+          .filter(([name]) => name !== dropped)
+          .map(([name, declared]) => {
+            const other = as[name as Category];
+            return [
+              name,
+              {
+                ...(other === undefined ? declared : CATEGORIES[other]),
+                ...(name === retired ? { retired: true } : {}),
+              },
+            ];
+          }),
+      ),
+    },
+    aggregates: {
+      customer: {
+        state: { initialState: {} },
+        events: {
+          ordered: {
+            payload: ({ z, personal }: EventPayloadArgs) =>
+              z.object(
+                Object.fromEntries(
+                  Object.entries(fields).map(([field, category]) => [
+                    field,
+                    personal(z.string(), { category: category as never }),
+                  ]),
+                ),
+              ),
+            evolve: () => ({}),
+          },
+        },
+        ...(upcast === undefined ? {} : { upcasts: { ordered: { upcasts: [upcast].flat() } } }),
+        commands: {
+          order: {
+            module: {
+              payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+                z.object({ customerId: notPersonal(z.string()) }),
+              handler: ({ events }: { events: Record<string, (payload: unknown) => unknown> }) => [
+                events.ordered?.(
+                  Object.fromEntries(Object.keys(fields).map((field) => [field, `the ${field}`])),
+                ),
+              ],
+            },
+          },
+          ...(reminding === undefined
+            ? {}
+            : {
+                remind: {
+                  module: {
+                    payload: ({ z, personal, notPersonal }: CommandPayloadArgs) =>
+                      z.object({
+                        customerId: notPersonal(z.string()),
+                        address: personal(z.string(), { category: reminding as never }),
+                      }),
+                    handler: () => {
+                      throw new Error("nobody reminds");
+                    },
+                  },
+                },
+              }),
+        },
+        policies: {},
+        processes: {},
+      },
+    },
+    readModels: copied ? { copies } : {},
+  } as unknown as Registry);
+
+export const address = (category: Category): Shape => ({ fields: { address: category } });
+
+// One that runs while the app works, as outside a test.
+export const runningClock = (): FixedClock => {
+  const clock = createFixedClock(new Date("2026-03-01T00:00:00.000Z"));
+  const still = clock.now;
+  clock.now = () => {
+    clock.advance(1);
+    return still();
+  };
+  return clock;
+};
+
+export const cleanups: (() => void | Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+let starts = 0;
+
+// One deployment: a clock, a forget ledger and keys, whichever database its deploys run on.
+export const deployment = (
+  store: Adapter = memory(),
+  clock: FixedClock = runningClock(),
+  keys: Partial<ReturnType<typeof createTestKeys>> = createTestKeys(),
+) => {
+  return async (adapter: Adapter, shape: Shape, ledger: Adapter = store) => {
+    starts += 1;
+    const app = await createApp({
+      registry: registryOf(shape),
+      config: {
+        storage: adapter,
+        runtime: {
+          dispatcher: { batchSize: 1 },
+          personalData: { ...keys, forgetLedger: { store: ledger } },
+        },
+      },
+      ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
+      clock,
+    });
+    cleanups.push(() => app.stop());
+    const ordered = async (customer = "c-1"): Promise<StoredEvent> => {
+      const events = await (await adapter.createStorage()).eventStore.readAll({
+        afterPosition: 0,
+        limit: 1000,
+      });
+      const found = events.find(
+        ({ type, aggregateId }) => type === "Ordered" && aggregateId === customer,
+      );
+      if (found === undefined) throw new Error(`${customer} ordered nothing`);
+      return found;
+    };
+    return {
+      app,
+      ordered,
+      order: async (customerId = "c-1"): Promise<void> => {
+        await (
+          app.commands as unknown as Record<string, (payload: object) => Promise<unknown>>
+        ).order?.({ customerId });
+      },
+      pass: async (days = 1): Promise<void> => {
+        clock.set(new Date(clock.now().getTime() + days * DAY));
+        await app.runUntilIdle();
+      },
+      // The person as a whole when it names no category.
+      forget: (customer: string, ...categories: readonly Category[]) =>
+        app.forget(
+          customer,
+          categories.length === 0 ? undefined : { categories: categories as never },
+        ),
+      redact: async (...fields: readonly string[]) => {
+        const { id, aggregateType, aggregateId, type } = await ordered();
+        return app.redact("c-1", {
+          events: [{ id, aggregateType, aggregateId, type, fields }] as never,
+        });
+      },
+      asked: async (): Promise<readonly string[]> =>
+        (await app.personalDataChanges()).map(
+          ({ moved, category }) => `${moved?.from}->${category}`,
+        ),
+      // Whether an export of the customer's data gives the text.
+      exports: async (text: string, customer = "c-1"): Promise<boolean> =>
+        JSON.stringify(await app.exportPersonalData(customer)).includes(text),
+      // The category each field of the customer's first order is in, `null` once no key opens it.
+      held: async (customer = "c-1"): Promise<Readonly<Record<string, string | null>>> => {
+        const { payload } = await ordered(customer);
+        const held = await (await adapter.createStorage()).personalKeys.list(customer);
+        return Object.fromEntries(
+          Object.entries(payload as Held).map(([field, value]) => {
+            if (!isSealed(value)) throw new Error(`${field} is in the clear`);
+            const { key, category } = value.$personal;
+            return [
+              field,
+              held.some((each) => each.key.fingerprint === key) ? (category ?? "default") : null,
+            ];
+          }),
+        );
+      },
+    };
+  };
+};
+
+// A database whose walk stops for good past a position.
+export const stoppingPast = (adapter: Adapter, position: number): Adapter => ({
+  ...adapter,
+  createStorage: async (...args) => {
+    const opened = await adapter.createStorage(...args);
+    return {
+      ...opened,
+      transact: (work) =>
+        opened.transact((transaction) =>
+          work({
+            ...transaction,
+            eventStore: {
+              ...transaction.eventStore,
+              reseal: (events) =>
+                events.some((event) => event.position > position)
+                  ? Promise.reject(new Error("the process stopped"))
+                  : transaction.eventStore.reseal(events),
+            },
+          }),
+        ),
+    };
+  },
+});
+
+// Databases in files, which a copy is taken of as a backup takes it.
+export const files = () => {
+  const directory = mkdtempSync(join(tmpdir(), "bounda-unwalked-moves-"));
+  const databases: { readonly close: () => void }[] = [];
+  // Windows removes no file that is open.
+  cleanups.push(() => {
+    for (const database of databases) database.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const open = (name: string) => {
+    const { adapter, db } = createNodeSqliteAdapter(join(directory, name));
+    databases.push(db);
+    return { adapter, db };
+  };
+  const live = open("live.db");
+  return {
+    adapter: live.adapter,
+    copy: (name = "copy"): Adapter => {
+      live.db.exec(`VACUUM INTO '${join(directory, `${name}.db`)}'`);
+      return open(`${name}.db`).adapter;
+    },
+  };
+};

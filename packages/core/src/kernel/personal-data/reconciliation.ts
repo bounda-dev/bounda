@@ -186,6 +186,8 @@ export interface ForgetAgainArgs {
     | "personalKeys"
     | "persons"
     | "acceptedDeclaration"
+    | "scheduler"
+    | "deadLetterStore"
     | "checkpointStore"
   >;
   readonly intentions: ForgetIntentions;
@@ -263,7 +265,13 @@ export interface DueKeysOfArgs {
 
 type DueStores = Pick<
   StorageTransaction,
-  "eventStore" | "personalKeys" | "persons" | "acceptedDeclaration" | "checkpointStore"
+  | "eventStore"
+  | "personalKeys"
+  | "persons"
+  | "acceptedDeclaration"
+  | "checkpointStore"
+  | "scheduler"
+  | "deadLetterStore"
 >;
 
 export interface DueKeysOfFunction {

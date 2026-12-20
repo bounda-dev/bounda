@@ -96,6 +96,8 @@ export type AppliedStorage = Pick<
   | "personalKeys"
   | "persons"
   | "acceptedDeclaration"
+  | "scheduler"
+  | "deadLetterStore"
 >;
 
 // What the app decides an entry with, as its reconciliation does: its categories, what its

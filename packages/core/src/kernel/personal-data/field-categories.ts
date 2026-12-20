@@ -17,13 +17,16 @@ const ofEvent = (aggregate: AggregateRuntime, type: string): string =>
 
 const ofProcess = ({ identity }: { readonly identity: string }): string => `process:${identity}`;
 
+// What the ids of every command's fields start with.
+export const COMMAND_FIELDS = "command:";
+
 export interface CommandOwnerFunction {
   (of: CommandOf): string;
 }
 
 // What the ids of a command's fields start with, before `:<field>`.
 export const commandOwner: CommandOwnerFunction = ({ aggregate, command }) =>
-  `command:${aggregate.identity}.${command.identity}`;
+  `${COMMAND_FIELDS}${aggregate.identity}.${command.identity}`;
 
 export interface EventOwnerArgs {
   readonly aggregates: Pick<AggregatesRuntime, "byName">;

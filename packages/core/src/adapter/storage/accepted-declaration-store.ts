@@ -72,6 +72,11 @@ export interface AcceptedFieldPlace {
  */
 export interface AcceptedField extends AcceptedFieldPlace {
   /**
+   * In a copy restored, until a walk brings its values on: by each category it holds some in, the
+   * one the database it was taken from had brought them to, which they are judged by.
+   */
+  readonly brought?: Readonly<Record<string, string>>;
+  /**
    * Every place before this one, oldest first: a forgetting applied again goes by where the field
    * was when it was asked for. Left out of a field that was never anywhere else.
    */
