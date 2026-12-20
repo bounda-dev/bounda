@@ -13,7 +13,7 @@ import { createEphemeralKeys } from "../ephemeral-keys.ts";
 import { HELD_RECHECK_MS } from "../held-text.ts";
 import type { Searched } from "./expected.ts";
 import { type Declaration, registryOf } from "./registry.ts";
-import type { Basis, ReadModel, Step, Value, Written } from "./state.ts";
+import type { Basis, Person, ReadModel, Step, Value, Written } from "./state.ts";
 
 // The app the model is checked against: what a step does to it, and what each way of reading it
 // answers.
@@ -179,6 +179,7 @@ export const createWorld = async (
     });
   };
   let app = await start();
+  const firstTaxIds = new Map<Person, string>();
   let stuckAt: string | null = null;
 
   const command = async (
@@ -212,9 +213,18 @@ export const createWorld = async (
     switch (step.do) {
       case "register":
       case "invoice":
-      case "file":
-      case "visit":
+      case "file": {
+        if (texts.taxId !== undefined && !firstTaxIds.has(step.who)) {
+          firstTaxIds.set(step.who, texts.taxId);
+        }
         return command(step.do, { customerId: step.who, ...texts });
+      }
+      // Says the person's first tax id in capitals: the app takes it for the same text, which is
+      // nobody's there and gives nothing again, and no check for a value of the person's.
+      case "visit": {
+        const said = firstTaxIds.get(step.who)?.toUpperCase() ?? "";
+        return command("visit", { customerId: step.who, said });
+      }
       case "remind":
         return command("remind", { customerId: step.who, ...texts }, { delay: "12h" });
       case "forget":

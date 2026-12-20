@@ -113,6 +113,10 @@ export interface FedEnvelopes {
 // The fields each event handed out held sealed, by the event, or what tells them.
 const envelopes = new WeakMap<StoredEvent, Envelopes | (() => FedEnvelopes)>();
 
+// What the code marks today of the type of each event handed out that held fields sealed, by the
+// event.
+const marked = new WeakMap<StoredEvent, PersonalMarks>();
+
 const fedIn = (event: StoredEvent): FedEnvelopes => {
   const held = envelopes.get(event);
   return typeof held === "function" ? held() : { envelopes: held ?? {}, givers: {}, shared: {} };
@@ -180,6 +184,11 @@ export interface OpenedField {
   readonly field: string;
   readonly person: string;
   readonly category: string;
+  /**
+   * The category its field is in today, another one until what it holds has moved; `null` for a
+   * field no longer marked.
+   */
+  readonly declared: string | null;
   readonly value: unknown;
   readonly key: { readonly fingerprint: string; readonly retained: boolean };
 }
@@ -195,14 +204,16 @@ export interface OpenedFieldsOfFunction {
 export const openedFieldsOf: OpenedFieldsOfFunction = (event) => {
   const { envelopes: fed, givers } = fedIn(event);
   const holder = holderOf(event) ?? {};
+  const marks = marked.get(event);
   const kept = openedUnder(event).filter(({ retained }) => retained === true);
   return Object.entries(fed).flatMap(([field, own]) => {
     const value = holder[field];
     if (value === undefined || value === null) return [];
+    const declared = marks?.fields.includes(field) ? fieldCategory(marks, field) : null;
     return (givers[field] ?? [own]).flatMap(({ person, category, key: fingerprint }) => {
       if (fingerprint === undefined) return [];
       const retained = kept.some((one) => one.person === person && one.fingerprint === fingerprint);
-      return [{ field, person, category, value, key: { fingerprint, retained } }];
+      return [{ field, person, category, declared, value, key: { fingerprint, retained } }];
     });
   });
 };
@@ -242,6 +253,8 @@ export interface CarryOpeningArgs {
   readonly redacted?: readonly string[] | undefined;
   // What tells `from`'s envelopes by the fields of the copy; `from`'s as they are when absent.
   readonly envelopes?: (() => FedEnvelopes) | undefined;
+  // What the code marks of the copy's fields; what it marks of `from`'s when absent.
+  readonly marks?: PersonalMarks | null | undefined;
 }
 
 export interface CarryOpeningFunction {
@@ -264,12 +277,15 @@ export const carryOpening: CarryOpeningFunction = ({
   hidden,
   redacted = redactedIn(from),
   envelopes: tell,
+  marks = marked.get(from),
 }) => {
   const fed = tell === undefined ? (envelopes.get(from) ?? {}) : toldOnce(tell);
   openings.set(to, openedUnder(from));
   sealedForGood.set(to, redacted);
   envelopes.set(to, fed);
+  if (marks) marked.set(to, marks);
   if (hidden !== undefined) {
+    if (marks) marked.set(hidden, marks);
     sealedForGood.set(hidden, redacted);
     envelopes.set(hidden, fed);
     openings.set(
@@ -451,6 +467,8 @@ export const withPersonalData: WithPersonalDataFunction = ({
     openings.set(result, [...read.values()]);
     sealedForGood.set(result, redacted);
     envelopes.set(result, sealed);
+    const marks = marksOf(event);
+    if (marks !== null) marked.set(result, marks);
     if (kept.length > 0) {
       const hidden = {
         ...event,
@@ -458,6 +476,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
       };
       sealedForGood.set(hidden, redacted);
       envelopes.set(hidden, sealed);
+      if (marks !== null) marked.set(hidden, marks);
       openings.set(
         hidden,
         [...read.values()].filter(({ retained }) => retained !== true),

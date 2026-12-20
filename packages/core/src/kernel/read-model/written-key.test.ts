@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { PersonalKey } from "../personal-data/crypto.ts";
+import { carryOpening } from "../personal-data/event-store.ts";
 import { fieldsGiving, type ReadValue, type WrittenKeyArgs, writtenKey } from "./written-key.ts";
 
 const event = (payload: unknown, position = 7): StoredEvent => ({
@@ -36,6 +37,31 @@ const read = (
   value,
   key: of,
 });
+
+// An event whose fields opened as the person's of the category, or as nobody's.
+const gives = (
+  payload: object,
+  category: string | null,
+  person = "ana",
+  position = 7,
+  declared = category,
+): StoredEvent => {
+  const plain = event(payload, position);
+  if (category === null) return plain;
+  const fields = Object.keys(payload).map((field) => [field, { person, category, key: "new" }]);
+  return carryOpening({
+    from: plain,
+    to: { ...plain },
+    envelopes: () => ({ envelopes: Object.fromEntries(fields), givers: {}, shared: {} }),
+    marks: {
+      person: null,
+      fields: Object.keys(payload),
+      categories: Object.fromEntries(
+        Object.keys(payload).map((field) => [field, declared]),
+      ) as never,
+    },
+  });
+};
 
 const KEPT = key("kept", true);
 const OLDER = key("older", true);
@@ -125,11 +151,71 @@ describe("writtenKey", () => {
     expect(await written(new Date(Number.NaN), reads)).toBe("in place of kept");
   });
 
-  it("is the key the event gives for what the event gives, also when the row read held the same", async () => {
+  it("is the key the event gives for what the event gives, whatever else was read", async () => {
     const payload = { taxId: "T-1" };
-    expect(await written("T-1", [read("T-0", KEPT)], { payload })).toBe("invoices of event 7");
-    expect(await written("T-1", [read("T-1", KEPT)], { payload })).toBe("invoices of event 7");
-    expect(await written(" t-1", [read("T-1", KEPT)], { payload })).toBe("invoices of event 7");
+    for (const reads of [
+      [read("T-0", KEPT)],
+      [read("T-1", IN_FORCE)],
+      [read("T-1", KEPT, "contact")],
+      [read("T-1", KEPT, "invoices", "bo")],
+    ]) {
+      expect(await written("T-1", reads, { payload })).toBe("invoices of event 7");
+    }
+  });
+
+  it("leaves kept a value read of the category that the event gives in no field of it", async () => {
+    const reads = [read("T-1", KEPT)];
+    for (const [payload, category, person] of [
+      [{ said: "T-1" }, null, "ana"],
+      [{ mail: "T-1" }, "contact", "ana"],
+      [{ taxId: "T-1" }, "invoices", "bo"],
+    ] as const) {
+      const giving = gives(payload, category, person);
+      const args = { event: giving, handlings: [{ event: giving, reads }] };
+      expect(await written("T-1", reads, args)).toBe("in place of kept");
+      // In another letter case it is no value read, and may come of the kept one all the same.
+      expect(await written("t-1 ", reads, args)).toBe("in place of kept");
+      expect(
+        await written("T-1", reads, {
+          ...args,
+          handlings: [{ event: giving, reads: [...reads, read("T-1", IN_FORCE)] }],
+        }),
+      ).toBe("invoices in force");
+    }
+    // One whose key is gone, read in the clear, is not given again either.
+    const giving = gives({ said: "T-2" }, null);
+    const gone = [{ event: giving, reads: [read("T-2", key("gone"))] }];
+    expect(await written("T-2", [], { event: giving, handlings: gone })).toBe("in place of ");
+  });
+
+  it("is the key the event gives for a kept value the person gives again in a field of its category", async () => {
+    const reads = [read("T-1", KEPT)];
+    const giving = gives({ taxId: "T-1" }, "invoices");
+    const args = { event: giving, handlings: [{ event: giving, reads }] };
+    expect(await written("T-1", [], args)).toBe("invoices of event 7");
+    expect(await written(" t-1", [], args)).toBe("invoices of event 7");
+  });
+
+  it("takes a field that moves to the category, or from it, for one of it until what it holds has moved", async () => {
+    const reads = [read("T-1", KEPT)];
+    const of = async (category: string, declared: string) => {
+      const giving = gives({ taxId: "T-1" }, category, "ana", 7, declared);
+      return written("T-1", [], { event: giving, handlings: [{ event: giving, reads }] });
+    };
+    expect(await of("contracts", "invoices")).toBe("invoices of event 7");
+    expect(await of("invoices", "contracts")).toBe("invoices of event 7");
+    expect(await of("contracts", "contact")).toBe("in place of kept");
+  });
+
+  it("takes a kept value for that of the last of several events that gives it again in its category", async () => {
+    const reads = [read("T-1", KEPT)];
+    const handlings = [
+      { event: gives({ taxId: "T-1" }, "invoices", "ana", 3), reads: [] },
+      { event: gives({ said: "T-1" }, null, "ana", 5), reads },
+    ];
+    expect(await written("T-1", [], { handlings, event: event({}, 9) })).toBe(
+      "invoices of event 3",
+    );
   });
 
   it("asks the event's key for the field that gives the value, the kept one of fields under different keys", async () => {

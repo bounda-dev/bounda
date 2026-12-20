@@ -1,5 +1,6 @@
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { PersonalKey } from "../personal-data/crypto.ts";
+import { openedFieldsOf } from "../personal-data/event-store.ts";
 import { sameValueText } from "../shared/value-search.ts";
 import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
 
@@ -42,6 +43,36 @@ export const fieldsGiving: FieldsGivingFunction = ({ payload }, value) => {
   return equal.length > 0 ? equal : fields.filter((field) => isValueOf(field, value));
 };
 
+export interface GivenAgainArgs {
+  readonly event: StoredEvent;
+  readonly person: string;
+  readonly categories: readonly string[];
+  readonly value: unknown;
+}
+
+export interface GivenAgainFunction {
+  (args: GivenAgainArgs): readonly unknown[];
+}
+
+// The fields of the event in which the person gives again a value a forgetting kept: those of its
+// category alone, also while what they hold waits to move to it, as that the event says the same of
+// something else, a country or a yes, lifts nothing.
+export const givenAgain: GivenAgainFunction = ({ event, person, categories, value }) =>
+  fieldsGiving(
+    {
+      payload: openedFieldsOf(event)
+        .filter(
+          (field) =>
+            field.person === person &&
+            [field.category, field.declared].some(
+              (category) => category !== null && categories.includes(category),
+            ),
+        )
+        .map((field) => field.value),
+    },
+    value,
+  );
+
 export interface WrittenKeyArgs {
   readonly keys: Pick<SealingKeys, "forWrite" | "forCopy" | "forOpen" | "inPlaceOf">;
   // The handlings the value may come from: the one that writes it, or, for one written through
@@ -63,7 +94,8 @@ export interface WrittenKeyFunction {
 // write it back, where the key the event gives would take it out of its restriction, and an event
 // that holds both in a category would restrict one read in force. So where the value comes from
 // decides, the first of these that holds, or else the event:
-// 1. the event gives it: the key of the field that does, also when a row read held the same;
+// 1. the event gives it: the key of the field that does, also when a row read held the same, but for
+//    a kept value read in the category, which only a field of that category gives again;
 // 2. it was read in the category: the key it was read under, the one in force if under both;
 // 3. it was read in another category: the key the event gives if in force there, or else what the
 //    forgetting that kept it did to the category written;
@@ -79,16 +111,31 @@ export const writtenKey: WrittenKeyFunction = async ({
   // What the last of them wrote, of several.
   const asEvent = () => keys.forWrite(person, category, handlings.at(-1)?.event ?? event, value);
   if (person === null) return asEvent();
+  const reads = handlings.flatMap((one) => one.reads.filter((read) => read.person === person));
+  // Whether a kept value read in the category gives it too. As the person's keys say it, for a
+  // value in the clear: see below.
+  const keptHere = async (): Promise<boolean> => {
+    const holding = reads.filter(
+      (read) =>
+        read.category === category && fieldsGiving({ payload: [read.value] }, value).length > 0,
+    );
+    const held = await Promise.all(holding.map(({ key }) => keys.forOpen(person, key.fingerprint)));
+    return held.some((key) => key === null || key.retained);
+  };
+  let onlyAgain: boolean | undefined;
   for (const { event: giver } of handlings.toReversed()) {
     if (giver === null) continue;
+    let fields = fieldsGiving(giver, value);
+    if (fields.length === 0) continue;
+    onlyAgain ??= await keptHere();
+    if (onlyAgain) fields = givenAgain({ event: giver, person, categories: [category], value });
     const given = await Promise.all(
-      fieldsGiving(giver, value).map((field) => keys.forWrite(person, category, giver, field)),
+      fields.map((field) => keys.forWrite(person, category, giver, field)),
     );
     // Of fields under different keys, the kept one, as what they give may be either's.
     const key = given.find(({ retained }) => retained) ?? given[0];
     if (key !== undefined) return key;
   }
-  const reads = handlings.flatMap((one) => one.reads.filter((read) => read.person === person));
   const kept = reads.filter(({ key }) => key.retained);
   const text = sameValueText(value);
   const equal = reads.filter((read) => sameValueText(read.value) === text);
