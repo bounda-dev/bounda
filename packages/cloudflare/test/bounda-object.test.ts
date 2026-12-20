@@ -661,6 +661,7 @@ describe("a Bounda Durable Object", () => {
         retention: null,
         erasedBy: ["requested"],
         moved: null,
+        laws: [],
       },
     ];
     expect(await store.personalDataChanges()).toEqual(waiting);

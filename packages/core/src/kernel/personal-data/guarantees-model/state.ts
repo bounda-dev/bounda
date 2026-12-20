@@ -55,11 +55,16 @@ export const CATEGORIES: readonly Category[] = [
   "contact",
 ];
 
-export const rulesOf = ({ records, contact, idle }: Declaration): Rules => ({
+// Under both laws, what the GDPR requires kept stays so, and what it only lets be kept does not.
+export const rulesOf = ({ laws, records, contact, idle }: Declaration): Rules => ({
   default: { retention: idle, request: false, objection: false },
   invoices: { retention: "6y", request: true, objection: true },
   contracts: { retention: "6y", request: true, objection: true },
-  records: { retention: records.retention, request: records.exempt, objection: false },
+  records: {
+    retention: records.retention,
+    request: records.exempt && !laws.some((law) => law === "keeps-nothing"),
+    objection: false,
+  },
   contact: { retention: contact.retention, request: false, objection: false },
 });
 

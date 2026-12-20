@@ -10,6 +10,19 @@ const BY_NAME: Readonly<Record<PrivacyLaw, Law>> = { gdpr };
 const isPrivacyLaw = (name: unknown): name is PrivacyLaw =>
   PRIVACY_LAWS.includes(name as PrivacyLaw);
 
+// The laws a module of Bounda's own tests is under beside those Bounda admits. Held here by the
+// module and never read off it, so nothing an app hands over names a law of its own: such a law
+// would answer for nothing Bounda checked.
+const beside = new WeakMap<object, ReadonlyMap<string, Law>>();
+
+export interface BringLawsFunction {
+  (module: object, laws: readonly Law[]): void;
+}
+
+export const bringLaws: BringLawsFunction = (module, laws) => {
+  beside.set(module, new Map(laws.map((law) => [law.name, law])));
+};
+
 export interface LawsOfFunction {
   (module: Pick<PersonalDataModule, "laws"> | undefined): readonly Law[];
 }
@@ -26,8 +39,10 @@ export const lawsOf: LawsOfFunction = (module) => {
       `bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of ${describeNames(PRIVACY_LAWS)}`,
     );
   }
+  const brought = beside.get(module);
   return laws.map((name: unknown, index) => {
-    if (!isPrivacyLaw(name)) {
+    const law = brought?.get(name as string) ?? (isPrivacyLaw(name) ? BY_NAME[name] : undefined);
+    if (law === undefined) {
       throw new ConfigurationError(
         `bounda.personal-data.ts: laws names ${JSON.stringify(name)}, which Bounda does not admit; it admits ${describeNames(PRIVACY_LAWS)}`,
       );
@@ -35,6 +50,6 @@ export const lawsOf: LawsOfFunction = (module) => {
     if (laws.indexOf(name) !== index) {
       throw new ConfigurationError(`bounda.personal-data.ts: laws names "${name}" twice`);
     }
-    return BY_NAME[name];
+    return law;
   });
 };

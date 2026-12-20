@@ -9,10 +9,13 @@ import { memory } from "../../memory/index.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
 import type { PersonalDataForgottenPayload } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
+import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
-import { ledgerFor } from "../test-support.ts";
+import { gdpr } from "../laws/gdpr.ts";
+import type { Law } from "../laws/law.ts";
+import { keepsNothing, ledgerFor, under } from "../test-support.ts";
 
 const DAY = 86_400_000;
 const START = new Date("2026-03-01T00:00:00.000Z");
@@ -23,6 +26,8 @@ const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: 
 interface Deploy {
   readonly orders: Readonly<Record<string, unknown>>;
   readonly retention?: RetentionInput;
+  // The laws the app is under, the GDPR alone without them.
+  readonly laws?: readonly Law[];
 }
 
 const BY_LAW: Deploy = { orders: { basis: "legal-obligation", retention: "6y" } };
@@ -30,13 +35,15 @@ const BY_CONTRACT: Deploy = { orders: { basis: "contract", retention: "6y" } };
 const LONGER: Deploy = { orders: { basis: "legal-obligation", retention: "10y" } };
 const SHORTER: Deploy = { orders: { basis: "legal-obligation", retention: "30d" } };
 
-const registryOf = ({ orders }: Deploy): Registry =>
+const registryOf = ({ orders, laws = [gdpr] }: Deploy): Registry =>
   stamped({
-    personalData: {
-      laws: ["gdpr"],
-      automatedDecisions: {},
-      categories: { orders: { ...orders, ...said } },
-    },
+    personalData: under(
+      {
+        automatedDecisions: {},
+        categories: { orders: { ...orders, ...said } },
+      } as unknown as PersonalDataModule,
+      laws,
+    ),
     aggregates: {
       customer: {
         state: { initialState: {} },
@@ -227,6 +234,7 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
         retention: { accepted: "10y", declared: "30d" },
         erasedBy: [],
         moved: null,
+        laws: [],
       },
     ]);
     await again.app.runUntilIdle();
@@ -421,6 +429,7 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
         retention: { accepted: null, declared: "30d" },
         erasedBy: [],
         moved: null,
+        laws: [],
       },
     ]);
     await pass(31);
@@ -476,7 +485,9 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
     expect(await app.personalDataChanges()).toMatchObject([
       { retention: null, erasedBy: ["tenant"] },
     ]);
-    await expect(app.forgetTenant(app.tenant)).rejects.toThrow(/despiteLegalObligations/);
+    await expect(app.forgetTenant(app.tenant)).rejects.toThrow(
+      /keeps under the personal data declaration its database accepted, though not under this code's \(orders\)/,
+    );
   });
 
   it("forgets the tenant while a category that no law ever kept waits", async () => {
@@ -506,6 +517,7 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
         retention: null,
         erasedBy: ["requested", "objection", "tenant"],
         moved: null,
+        laws: [],
       },
     ];
     expect(await app.personalDataChanges()).toEqual(waiting);
@@ -519,6 +531,78 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
       ["acceptPersonalDataChanges", "dpo", "ok", { categories: ["orders"] }],
       ["acceptPersonalDataChanges", null, "ok", { categories: [] }],
     ]);
+  });
+
+  it("destroys what a law the app comes under does not let it keep only once that is accepted, naming the law", async () => {
+    const official: Deploy = { orders: { basis: "public-task", retention: "6y" } };
+    const { adapter, app, pass } = await redeployed(
+      official,
+      { ...official, laws: [gdpr, keepsNothing] },
+      async ({ app: old }) => {
+        await old.forget("c-1");
+      },
+    );
+    const lawsIn = async () =>
+      (await (await adapter.createStorage()).acceptedDeclaration.get())?.laws;
+    const waiting = {
+      category: "orders",
+      acceptedAt: START.toISOString(),
+      retention: null,
+      erasedBy: ["requested"],
+      moved: null,
+      laws: ["keeps-nothing"],
+    };
+    expect(await app.personalDataChanges()).toEqual([waiting]);
+    expect((await app.previewPersonalDataChanges()).changes).toEqual([
+      { ...waiting, persons: 1, restricted: 0, recipients: [] },
+    ]);
+    expect(await lawsIn()).toEqual({ gdpr: START.toISOString() });
+    await pass(1);
+    expect(await heldBy(adapter)).toEqual(["orders"]);
+
+    expect(await app.acceptPersonalDataChanges()).toEqual([waiting]);
+    await app.runUntilIdle();
+    expect(await heldBy(adapter)).toEqual([]);
+    expect(await lawsIn()).toEqual({
+      gdpr: START.toISOString(),
+      "keeps-nothing": new Date(START.getTime() + DAY).toISOString(),
+    });
+  });
+
+  it("keeps under two laws what one of them requires, the tenant's forgetting asked for it too", async () => {
+    const { adapter, app } = await redeployed(BY_LAW, { ...BY_LAW, laws: [keepsNothing, gdpr] });
+    expect(await app.personalDataChanges()).toEqual([]);
+    await app.forget("c-1");
+    await app.runUntilIdle();
+    expect(await heldBy(adapter)).toEqual(["orders"]);
+    await expect(app.forgetTenant(app.tenant)).rejects.toThrow(
+      /hold keys a legal obligation keeps \(orders\): hand the data back first/,
+    );
+  });
+
+  it("ends after an upheld objection what one of two laws does not let outlive it", async () => {
+    // Under the GDPR it outlives a forgetting on request, and an objection the app upholds ends it.
+    const official: Deploy = { orders: { basis: "public-task", retention: "6y" } };
+    // A law that lets everything outlive both.
+    const lets: Law = {
+      ...keepsNothing,
+      name: "lets" as Law["name"],
+      keeps: () => ({ obliged: false, request: true, objection: true }),
+    };
+    const forgotten = async (
+      laws: readonly Law[],
+      options?: { readonly objection: true },
+    ): Promise<readonly string[]> => {
+      const adapter = adapterOf();
+      const { app, order } = await started(adapter, { ...official, laws });
+      await order("c-1");
+      await app.forget("c-1", options);
+      await app.runUntilIdle();
+      return heldBy(adapter);
+    };
+    expect(await forgotten([lets, gdpr])).toEqual(["orders"]);
+    expect(await forgotten([lets, gdpr], { objection: true })).toEqual([]);
+    expect(await forgotten([gdpr, lets], { objection: true })).toEqual([]);
   });
 
   it("asks again once an instance of the earlier code starts after it was accepted", async () => {

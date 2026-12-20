@@ -58,3 +58,30 @@ export const formatPreview: FormatPreviewFunction = ({ persons, restricted, reci
       : [`that of ${counted(restricted, "restricted person")} once their restriction is lifted`]),
   ].join("; ");
 };
+
+export interface FormatPersonalDataChangesFunction {
+  (changes: readonly (PersonalDataChange | PersonalDataChangePreview)[]): readonly string[];
+}
+
+/**
+ * The lines `bounda personal-data changes` lists the changes in, each with what accepting it
+ * destroys under it once counted: first, under every law the database has not accepted yet, what
+ * that law does not let the app keep, then the changes no such law brings.
+ */
+export const formatPersonalDataChanges: FormatPersonalDataChangesFunction = (changes) => {
+  const told = (change: PersonalDataChange | PersonalDataChangePreview, indent: string) => [
+    `${indent}${formatPersonalDataChange(change)}`,
+    ...("persons" in change ? [`${indent}  ${formatPreview(change)}`] : []),
+  ];
+  const laws = [...new Set(changes.flatMap((change) => change.laws))];
+  return [
+    ...laws.flatMap((law) => [
+      `+ ${law}`,
+      `  kept data that ${law} does not let you keep`,
+      ...changes
+        .filter((change) => change.laws.includes(law))
+        .flatMap((change) => told(change, "    ")),
+    ]),
+    ...changes.filter((change) => change.laws.length === 0).flatMap((change) => told(change, "")),
+  ];
+};

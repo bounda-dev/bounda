@@ -5,7 +5,9 @@ import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { createApp } from "../app.ts";
+import { keepsNothing, under } from "../test-support.ts";
 import { lawsOf } from "./declared.ts";
+import { gdpr } from "./gdpr.ts";
 import { underLaws } from "./law.ts";
 
 const CATEGORIES = { categories: {}, automatedDecisions: {} };
@@ -28,6 +30,52 @@ describe("lawsOf", () => {
   it("is what the file declares, each telling what it is asked by its name", () => {
     const laws = lawsOf({ laws: ["gdpr"] } as Pick<PersonalDataModule, "laws">);
     expect(underLaws(laws, ({ record }) => record)).toEqual({ gdpr: "30" });
+  });
+});
+
+describe("a law Bounda's own tests bring", () => {
+  it("is taken by its name, in the order declared, beside those Bounda admits", () => {
+    expect(lawsOf(under(CATEGORIES, [keepsNothing, gdpr]))).toEqual([keepsNothing, gdpr]);
+    expect(lawsOf(under(CATEGORIES, [gdpr]))).toEqual([gdpr]);
+  });
+
+  it("is refused named twice", () => {
+    expect(() => lawsOf(under(CATEGORIES, [keepsNothing, keepsNothing]))).toThrow(
+      new ConfigurationError('bounda.personal-data.ts: laws names "keeps-nothing" twice'),
+    );
+  });
+
+  it("is refused where the module does not bring it: named alone, in a copy, or by a module answering for any key", () => {
+    const refused = new ConfigurationError(
+      'bounda.personal-data.ts: laws names "keeps-nothing", which Bounda does not admit; it admits "gdpr"',
+    );
+    const brought = under(CATEGORIES, [gdpr, keepsNothing]);
+    const answering = new Proxy(brought, {
+      get: (module, key) =>
+        typeof key === "symbol" ? { "keeps-nothing": keepsNothing } : Reflect.get(module, key),
+      has: () => true,
+    });
+    expect(() =>
+      lawsOf({ laws: ["gdpr", "keeps-nothing"] } as unknown as PersonalDataModule),
+    ).toThrow(refused);
+    expect(() => lawsOf({ ...brought })).toThrow(refused);
+    expect(() => lawsOf(answering)).toThrow(refused);
+  });
+
+  it("puts an app under it", async () => {
+    const app = await createApp({
+      registry: {
+        personalData: under(CATEGORIES, [gdpr, keepsNothing]),
+        aggregates: {},
+        readModels: {},
+      } as unknown as Registry,
+      config: { storage: memory() },
+    });
+    expect(Object.keys((await app.exportPersonalData("ana")).laws)).toEqual([
+      "gdpr",
+      "keeps-nothing",
+    ]);
+    await app.stop();
   });
 });
 

@@ -79,6 +79,7 @@ const status: AppStatus = {
       retention: { accepted: "10y", declared: "6y" },
       erasedBy: ["objection"],
       moved: null,
+      laws: [],
     },
     {
       category: "default",
@@ -86,6 +87,7 @@ const status: AppStatus = {
       retention: { accepted: null, declared: "30d" },
       erasedBy: [],
       moved: null,
+      laws: [],
     },
   ],
   deadLetterRetention: { retentionMs: 90_000, nextDueAt: null, held: 0, withoutHandler: 0 },
