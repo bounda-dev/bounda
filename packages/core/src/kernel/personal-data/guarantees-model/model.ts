@@ -173,6 +173,9 @@ const heldIn = (address: readonly Category[], into = address): Held =>
     ]),
   );
 
+const waitsIn = ({ db: { accepted } }: Draft, category: Category): boolean =>
+  accepted?.address?.slice(0, -1).includes(category) === true;
+
 const everyPlace = (accepted: Accepted | null): readonly Place[] =>
   [...(accepted?.before ?? []), placeIn(accepted)].filter((place) => place !== null);
 
@@ -544,6 +547,13 @@ const leftWaiting = (draft: Draft, from: Category, at: number): boolean => {
   return place.address.slice(0, -1).includes(category);
 };
 
+// Where a move that waits had taken an address in `from` at `since`, `null` when it waits nowhere else.
+const broughtTo = (draft: Draft, from: Category, since: number): Category | null => {
+  const { accepted } = draft.db;
+  const there = takenBy(accepted?.before ?? [], since, from);
+  return there !== from && waitsIn(draft, there) ? there : null;
+};
+
 // Puts the person's addresses there, before a forgetting, resolving to the keys of those written by
 // `at`, which an entry reached whatever keys it names.
 const place = (draft: Draft, person: Person, at?: number): readonly number[] => {
@@ -555,12 +565,13 @@ const place = (draft: Draft, person: Person, at?: number): readonly number[] => 
       value.at <= at &&
       into !== draft.declared.address &&
       accepted?.address?.includes(into) === false &&
+      broughtTo(draft, into, at) === null &&
       leftWaiting(draft, into, at)
     ) {
       draft.db.accepted = { ...accepted, address: [into, ...accepted.address] };
     }
     if (into === from.category) continue;
-    if (into === draft.declared.address) move(draft, [value]);
+    if (into === draft.declared.address && !waitsIn(draft, from.category)) move(draft, [value]);
     else {
       value.under =
         from.keptBy === null ? given(draft, person, into).id : keptAs(draft, from, into).id;
@@ -608,25 +619,26 @@ const rebuildHistories = (draft: Draft): void => {
 
 // Takes the addresses where a move that waits had them, from where they were at `since`.
 const bring = (draft: Draft, values: readonly Value[], since: number): void => {
-  const { accepted } = draft.db;
-  const waiting = accepted?.address?.slice(0, -1) ?? [];
   for (const value of values) {
     if (value.field !== "address" || value.redacted) continue;
     const from = keyOf(draft, value.under);
     if (from === undefined) continue;
-    const there = takenBy(accepted?.before ?? [], since, from.category);
-    if (there === from.category || !waiting.includes(there)) continue;
+    const there = broughtTo(draft, from.category, since);
+    if (there === null) continue;
     value.under =
       from.keptBy === null ? given(draft, value.person, there).id : keptAs(draft, from, there).id;
   }
 };
 
 // Applies a forgetting of the ledger again to the person's addresses where they were when it was
-// asked for, each going on from there.
-const forgetAgain = (draft: Draft, asked: Forget & { readonly at: number }, named = true): void => {
-  const { person, at } = asked;
+// asked for, each going on from there. One of the retention of a category, which gives `keys`, also
+// ends those that were in it.
+const forgetAgain = (draft: Draft, asked: Forget & { readonly at: number }): void => {
+  const { person, only, keys, at } = asked;
   const placed = place(draft, person, at);
-  forget(draft, named ? { ...asked, named: [...(asked.named ?? []), ...placed] } : asked);
+  const named = [...(asked.named ?? []), ...placed];
+  const left = placed.filter((id) => only?.includes(keyOf(draft, id)?.category as Category));
+  forget(draft, { ...asked, named, ...(keys && { keys: [...keys, ...left] }) });
   const { values } = draft.db;
   bring(
     draft,
@@ -643,12 +655,14 @@ const reconcile = (draft: Draft): void => {
       case "forgetting": {
         const { person, only, reason, keys, at } = entry;
         const asked = { person, only, reason, named: keys, at };
+        // Whether it reached an address where it was then, under the key of where the copy has it.
+        const reached = (takes: (key: Key) => boolean = () => true): boolean =>
+          placesOf(draft, person, at).some(({ value, from, into }) => {
+            const there = { ...from, category: into };
+            return value.at <= at && coversKey(draft, asked, there) && takes(there);
+          });
         if (reason !== "retention") {
-          const reached = placesOf(draft, person, at).some(
-            ({ value, from, into }) =>
-              value.at <= at && coversKey(draft, asked, { ...from, category: into }),
-          );
-          if (covers(draft, asked).length > 0 || reached) {
+          if (covers(draft, asked).length > 0 || reached()) {
             forgetAgain(draft, asked);
           }
         } else if (only === null) {
@@ -658,8 +672,8 @@ const reconcile = (draft: Draft): void => {
           }
         } else {
           const due = db.keys.filter((key) => keys.includes(key.id) && ended(draft, key, at));
-          if (due.length > 0) {
-            forgetAgain(draft, { ...asked, keys: due.map(({ id }) => id) }, false);
+          if (due.length > 0 || reached((key) => ended(draft, key, at))) {
+            forgetAgain(draft, { ...asked, keys: due.map(({ id }) => id) });
             expired.add(person);
           }
         }
@@ -702,8 +716,8 @@ const replaced = (draft: Draft, address: Category): Held => {
 const start = (draft: Draft, held?: Held, over?: Category): void => {
   const since = draft.db.accepted?.since;
   settle(draft, held, over);
-  if (since !== undefined) bring(draft, draft.db.values, since);
   reconcile(draft);
+  if (since !== undefined) bring(draft, draft.db.values, since);
   converge(draft);
 };
 
