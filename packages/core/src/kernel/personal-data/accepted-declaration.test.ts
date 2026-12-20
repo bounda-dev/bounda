@@ -1657,6 +1657,13 @@ describe("the laws it is under", () => {
     expect(await at(claimed([gdpr, afterObjection]), database).changes()).toMatchObject([
       { erasedBy: ["objection"], laws: ["after-objection"] },
     ]);
+    // And so where it replaces every law accepted.
+    expect(await at(claimed([onRequest]), database).changes()).toMatchObject([
+      { erasedBy: ["requested"], laws: ["on-request"] },
+    ]);
+    expect(await at(claimed([afterObjection]), database).changes()).toMatchObject([
+      { erasedBy: ["objection"], laws: ["after-objection"] },
+    ]);
   });
 
   it("names none for a retention that shortens alone, whatever a law declared with it would end", async () => {
@@ -1682,6 +1689,23 @@ describe("the laws it is under", () => {
     await acceptance.settle();
     expect(await acceptance.changes()).toMatchObject([{ erasedBy: ["requested"], laws: [] }]);
     expect(await lawsIn(database)).toEqual({ gdpr: START, "keeps-nothing": LATER });
+  });
+
+  it("names none for what a law declared again ends, accepted as it was: it waits by its category", async () => {
+    const database = await opened();
+    await at(declaring(kept), database).settle();
+    const under = declaring({ ...kept, laws: both });
+    await at(under, database, { now: LATER }).settle();
+    await at(under, database, { now: LATER }).accept();
+    // The code before the law keeps the category again, which a start takes in.
+    await at(declaring(kept), database, days(40)).settle();
+    const again = at(under, database, days(60));
+    await again.settle();
+    expect(await again.changes()).toMatchObject([
+      { category: "orders", erasedBy: ["requested"], laws: [] },
+    ]);
+    expect(await lawsIn(database)).toEqual({ gdpr: START, "keeps-nothing": LATER });
+    expect((await keepingOf(database.storage, under)).outliving).toEqual(["orders"]);
   });
 
   it("names none for what a law no longer declared alone required kept, which waits by its category", async () => {
