@@ -93,6 +93,7 @@ const ORDERS = `${SAID}; holds: ["identifiers"]`;
 // What `.bounda/types.ts` checks of whole declarations, each on a line of its own.
 const CHECKED = {
   agreed: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: "legal-obligation"; second: "agreement" }; ${ORDERS} } } }`,
+  noneGiven: `{ ${UNDER}; readonly categories: { orders: { basis: "contract"; ${ORDERS}; special: undefined } } }`,
   normAlone: `{ ${UNDER}; readonly categories: { orders: { basis: "legal-obligation"; ${ORDERS} } } }`,
   unanswered: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: "legal-obligation" }; ${ORDERS} } } }`,
   conditionAlone: `{ ${UNDER}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "legal-claims" } } } }`,
@@ -342,9 +343,27 @@ describe("what .bounda/types.ts says of a declaration under two laws, by the nam
     ]);
   });
 
+  it("leaves a value given as undefined to what refuses a category that gives it so", () => {
+    expect(errors.get("checked.ts")?.get("noneGiven")).toEqual([
+      {
+        at: "DeclaresPersonalData",
+        says: expect.stringMatching(
+          /^Type '"bounda\.personal-data\.ts declares a category without/,
+        ),
+      },
+    ]);
+  });
+
   it("says nothing of one whose laws agree", () => {
     expect([...(errors.get("checked.ts")?.keys() ?? [])].sort()).toEqual(
-      ["normAlone", "unanswered", "conditionAlone", "contradicted", "groundAlone"].sort(),
+      [
+        "noneGiven",
+        "normAlone",
+        "unanswered",
+        "conditionAlone",
+        "contradicted",
+        "groundAlone",
+      ].sort(),
     );
   });
 });

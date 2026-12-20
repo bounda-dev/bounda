@@ -698,7 +698,9 @@ type PerLawFaultsOf<
   Fields extends LawField,
 > = {
   [Field in Fields]: Declared extends { readonly [Key in Field]: infer Value }
-    ? PerLawFault<At, Field, Value, Laws>
+    ? [Value] extends [undefined]
+      ? never
+      : PerLawFault<At, Field, Value, Laws>
     : never;
 }[Fields];
 
