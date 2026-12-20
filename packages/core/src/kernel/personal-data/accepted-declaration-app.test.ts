@@ -485,7 +485,9 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
     expect(await app.personalDataChanges()).toMatchObject([
       { retention: null, erasedBy: ["tenant"] },
     ]);
-    await expect(app.forgetTenant(app.tenant)).rejects.toThrow(/despiteLegalObligations/);
+    await expect(app.forgetTenant(app.tenant)).rejects.toThrow(
+      /keeps under the personal data declaration its database accepted, though not under this code's \(orders\)/,
+    );
   });
 
   it("forgets the tenant while a category that no law ever kept waits", async () => {
@@ -573,7 +575,9 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
     await app.forget("c-1");
     await app.runUntilIdle();
     expect(await heldBy(adapter)).toEqual(["orders"]);
-    await expect(app.forgetTenant(app.tenant)).rejects.toThrow(/despiteLegalObligations/);
+    await expect(app.forgetTenant(app.tenant)).rejects.toThrow(
+      /hold keys a legal obligation keeps \(orders\): hand the data back first/,
+    );
   });
 
   it("asks again once an instance of the earlier code starts after it was accepted", async () => {

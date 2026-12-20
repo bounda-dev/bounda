@@ -39,21 +39,27 @@ describe("a law Bounda's own tests bring", () => {
     expect(lawsOf(under(CATEGORIES, [gdpr]))).toEqual([gdpr]);
   });
 
-  it("is refused named twice, and where the module does not bring it", () => {
-    const twice = {
-      ...under(CATEGORIES, [keepsNothing]),
-      laws: ["keeps-nothing", "keeps-nothing"],
-    };
-    expect(() => lawsOf(twice as unknown as PersonalDataModule)).toThrow(
+  it("is refused named twice", () => {
+    expect(() => lawsOf(under(CATEGORIES, [keepsNothing, keepsNothing]))).toThrow(
       new ConfigurationError('bounda.personal-data.ts: laws names "keeps-nothing" twice'),
     );
+  });
+
+  it("is refused where the module does not bring it: named alone, in a copy, or by a module answering for any key", () => {
+    const refused = new ConfigurationError(
+      'bounda.personal-data.ts: laws names "keeps-nothing", which Bounda does not admit; it admits "gdpr"',
+    );
+    const brought = under(CATEGORIES, [gdpr, keepsNothing]);
+    const answering = new Proxy(brought, {
+      get: (module, key) =>
+        typeof key === "symbol" ? { "keeps-nothing": keepsNothing } : Reflect.get(module, key),
+      has: () => true,
+    });
     expect(() =>
       lawsOf({ laws: ["gdpr", "keeps-nothing"] } as unknown as PersonalDataModule),
-    ).toThrow(
-      new ConfigurationError(
-        'bounda.personal-data.ts: laws names "keeps-nothing", which Bounda does not admit; it admits "gdpr"',
-      ),
-    );
+    ).toThrow(refused);
+    expect(() => lawsOf({ ...brought })).toThrow(refused);
+    expect(() => lawsOf(answering)).toThrow(refused);
   });
 
   it("puts an app under it", async () => {

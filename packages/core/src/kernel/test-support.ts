@@ -29,7 +29,7 @@ import type { AggregatesRuntime } from "./aggregate/runtime.ts";
 import type { GuardedEventStore } from "./aggregate/upcasting.ts";
 import { createCommandPipeline } from "./command/pipeline.ts";
 import type { AppStorage } from "./events/app-event-store.ts";
-import { BESIDE } from "./laws/declared.ts";
+import { bringLaws } from "./laws/declared.ts";
 import { gdpr } from "./laws/gdpr.ts";
 import type { Law } from "./laws/law.ts";
 import type { RecordAccess } from "./personal-data/access.ts";
@@ -1014,11 +1014,13 @@ export interface UnderFunction {
   (module: Omit<PersonalDataModule, "laws">, laws: readonly Law[]): PersonalDataModule;
 }
 
-// The module as an app under these laws would export it, in their order, bringing those Bounda
-// does not admit.
-export const under: UnderFunction = (module, laws) =>
-  ({
+// The module as an app under these laws would export it, in their order, those Bounda does not
+// admit brought beside it.
+export const under: UnderFunction = (module, laws) => {
+  const declared = {
     ...module,
     laws: laws.map(({ name }) => name),
-    [BESIDE]: Object.fromEntries(laws.map((law) => [law.name, law])),
-  }) as unknown as PersonalDataModule;
+  } as unknown as PersonalDataModule;
+  bringLaws(declared, laws);
+  return declared;
+};
