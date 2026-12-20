@@ -457,6 +457,45 @@ export const fedFrom: FedFromFunction = ({ shape, payload, fields }) => {
   return feeding;
 };
 
+export interface NamesThroughArgs {
+  readonly shape: OlderShape;
+  // The stored payload as the upcasts read it.
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly stored: string;
+  // The field of the current shape its value gives.
+  readonly field: string;
+}
+
+export interface NamesThroughFunction {
+  (args: NamesThroughArgs): readonly string[] | null;
+}
+
+// The names the value stored in `stored` has in each shape up to the current one's `field`. `null`
+// where the upcasts do not tell, or one of those names was another value's before it was this one's.
+export const namesThrough: NamesThroughFunction = ({ shape, payload, stored, field }) => {
+  const shapes = shape.shapesOf(payload);
+  if (shapes === null) return null;
+  const last = shapes.length - 1;
+  const given = shapes.map((_, at) =>
+    at === 0 ? [stored] : changedBy({ shape, payload, at, nulled: new Set([stored]) }),
+  );
+  const names = given.map((all, at) =>
+    at === last
+      ? field
+      : all.find((name) => fedBy({ shape, payload, at, field: name })?.includes(field)),
+  );
+  const told = names.every(
+    (name, at) =>
+      name !== undefined &&
+      shapes
+        .slice(0, at)
+        .every(
+          (held, earlier) => !isRecord(held) || !(name in held) || given[earlier]?.includes(name),
+        ),
+  );
+  return told ? (names as string[]).filter((name, at) => name !== names[at - 1]) : null;
+};
+
 export interface CopiedFromFunction {
   (
     value: unknown,

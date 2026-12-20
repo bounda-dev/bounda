@@ -99,3 +99,41 @@ export const whereaboutsIn: WhereaboutsInFunction = (inCopy, inLedger) => {
     .filter(({ acceptedAt }) => acceptedAt > from.acceptedAt)
     .reduce(movedOn, whereaboutsOf(from));
 };
+
+export interface RenamedThroughFunction {
+  (names: readonly (AcceptedField | undefined)[], written: string): AcceptedField | null;
+}
+
+// Where a value stored in an older shape was: in the places of the name it was stored under until
+// the next one took it over, and so on to the one it has now, `names` being those, the first one
+// first. `null` where nothing tells when a name took it over, or it did before the one it took it
+// from was there, as one that was another value's by then, or that one was somewhere else by when
+// the value was `written`, as one the code had again.
+export const renamedThrough: RenamedThroughFunction = ([first, ...rest], written) => {
+  if (first === undefined) return null;
+  let known = placesOf(first);
+  let there =
+    known.findLast(({ renamed }) => renamed !== undefined)?.renamed ?? known[0]?.acceptedAt;
+  for (const next of rest) {
+    const places = next === undefined ? [] : placesOf(next);
+    const at = places.findLastIndex(({ renamed }) => renamed !== undefined);
+    const taken = places[at];
+    const from = taken?.renamed;
+    if (taken === undefined || from === undefined || there === undefined || from <= there) {
+      return null;
+    }
+    const back = known.some(({ acceptedAt }) => acceptedAt > from && acceptedAt <= written);
+    if (back) return null;
+    // It was where the name before it was, not where any the code dropped with that one might be.
+    const { renamed: _, ...place } = taken;
+    known = [
+      ...known.filter(({ acceptedAt }) => acceptedAt < from),
+      { ...place, acceptedAt: from },
+      ...places.slice(at + 1),
+    ];
+    there = from;
+  }
+  const before = known.slice(0, -1);
+  const now = known.at(-1) as AcceptedFieldPlace;
+  return before.length === 0 ? now : { ...now, before };
+};

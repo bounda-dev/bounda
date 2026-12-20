@@ -119,6 +119,12 @@ export const fieldPlace: FieldPlaceFunction = (field, asked) => {
   return before.findLast(({ acceptedAt }) => acceptedAt <= asked) ?? before[0] ?? field;
 };
 
+// Whether the code marked the field under its name by then.
+const namedAt = (field: AcceptedField, asked: string): boolean => {
+  const named = placesOf(field).findLast(({ renamed }) => renamed !== undefined)?.renamed;
+  return named === undefined || named <= asked;
+};
+
 export interface CategoryAtArgs {
   readonly field: AcceptedField;
   // The category a value of it is sealed in, and when and at which position it was written.
@@ -176,12 +182,22 @@ export const categoryAt: CategoryAtFunction = ({
     0,
   );
   const origin = known[first] as AcceptedFieldPlace;
+  // Taken there by the walk of where the field is now, it says nothing of where it was before.
+  const taken = markedIn(field) === from && walkedPast(field, position, schemaVersion);
+  // Nor does where every name the code dropped with the field was, of which was this one's: what is
+  // still in one of those categories was there.
+  const shared =
+    !taken &&
+    places.slice(first + 1).some(({ renamed }) => renamed !== undefined) &&
+    origin.categories.includes(from);
   // Written before anything is known of the field, it was in what a move that waited left, if any.
-  const start = origin.acceptedAt <= written ? markedIn(origin) : origin.categories[0];
-  // Found where one of those moves went, it got there, as by a forgetting of its person, unless the
-  // walk of where the field is now is what took it.
-  const told =
-    from !== start && !(markedIn(field) === from && walkedPast(field, position, schemaVersion));
+  const start = shared
+    ? from
+    : origin.acceptedAt <= written
+      ? markedIn(origin)
+      : origin.categories[0];
+  // Found where one of those moves went, it got there, as by a forgetting of its person.
+  const told = from !== start && !taken;
   return known.slice(first + 1).reduce((category, next) => {
     if (category === undefined || next.categories.includes(category)) return category;
     const into = markedIn(next);
@@ -268,6 +284,18 @@ export const leftWaiting: LeftWaitingFunction = ({
   return field.categories.slice(0, -1).includes(category);
 };
 
+// The fields of the same event, command or process the code no longer marks.
+const leftBeside = (
+  declaration: AcceptedDeclaration | null,
+  categories: PersonalCategories,
+  id: string,
+): readonly AcceptedField[] => {
+  const owner = id.slice(0, id.lastIndexOf(":") + 1);
+  return Object.entries(declaration?.fields ?? {})
+    .filter(([other]) => other.startsWith(owner) && !categories.fields.has(other))
+    .map(([, field]) => field);
+};
+
 // The categories a field the code marks may still have values in, but the one it marks it in: a
 // move the database has yet to accept leaves them there, kept as long as that one keeps them too,
 // so they go only once both let them. A field the code does not mark, as of a retired type, moves
@@ -278,24 +306,39 @@ const linksOf = (
   asked?: string,
 ): ReadonlyMap<string, ReadonlySet<string>> => {
   const links = new Map<string, Set<string>>();
+  const link = (place: AcceptedFieldPlace, own: string | undefined): void => {
+    if (own === undefined) return;
+    for (const other of place.categories) {
+      if (other !== own) links.set(other, (links.get(other) ?? new Set()).add(own));
+    }
+  };
   for (const [id, { category }] of categories.fields) {
     const field = acceptedFieldOf(declaration, id);
     if (field === undefined) continue;
     const place = fieldPlace(field, asked);
-    const own = asked === undefined ? category : markedIn(place);
-    if (own === undefined) continue;
-    for (const other of place.categories) {
-      if (other !== own) links.set(other, (links.get(other) ?? new Set()).add(own));
+    if (asked === undefined) link(place, category);
+    // Each name it may have had then waited on its own.
+    else if (namedAt(field, asked)) link(place, markedIn(place));
+    else {
+      for (const former of leftBeside(declaration, categories, id)) {
+        if (!namedAt(former, asked)) continue;
+        const then = fieldPlace(former, asked);
+        link(then, markedIn(then));
+      }
     }
   }
   return links;
 };
 
-const keepingUnder = (
-  declaration: AcceptedDeclaration | null,
-  categories: PersonalCategories,
-  asked?: string,
-): Keeping => {
+export interface KeepingUnderFunction {
+  (
+    declaration: AcceptedDeclaration | null,
+    categories: PersonalCategories,
+    asked?: string,
+  ): Keeping;
+}
+
+export const keepingUnder: KeepingUnderFunction = (declaration, categories, asked) => {
   const accepted = new Map(Object.entries(declaration?.categories ?? {}));
   const links = linksOf(declaration, categories, asked);
   const ownRulesOf = (name: string): readonly CategoryRule[] =>
@@ -473,6 +516,26 @@ const changeOf = (
       };
 };
 
+export interface KeepsAsMuchArgs {
+  readonly declaration: AcceptedDeclaration | null;
+  readonly categories: PersonalCategories;
+  readonly from: string;
+  readonly into: string;
+}
+
+export interface KeepsAsMuchFunction {
+  (args: KeepsAsMuchArgs): boolean;
+}
+
+// Whether what is in `from` would be kept as much in `into`.
+export const keepsAsMuch: KeepsAsMuchFunction = ({ declaration, categories, from, into }) => {
+  const category = categories.of(into);
+  return (
+    from === into ||
+    (category !== undefined && changeOf(category, acceptedOf(declaration, from)) === null)
+  );
+};
+
 export interface WaitingMovesOfFunction {
   (declaration: AcceptedDeclaration | null, categories: PersonalCategories): ReadonlySet<string>;
 }
@@ -623,10 +686,7 @@ const inheritedOf = (
   categories: PersonalCategories,
   id: string,
 ): AcceptedField | undefined => {
-  const owner = id.slice(0, id.lastIndexOf(":") + 1);
-  const left = Object.entries(declaration?.fields ?? {})
-    .filter(([other]) => other.startsWith(owner) && !categories.fields.has(other))
-    .map(([, field]) => field);
+  const left = leftBeside(declaration, categories, id);
   const [first] = left;
   if (first === undefined) return undefined;
   const { behind: _, ...field } = first;
@@ -831,10 +891,17 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     const since: ReadonlyMap<string, AcceptedCategory> = behind
       ? await fromLedger(() => held.rules(known))
       : new Map();
+    // With where each name the code no longer marks went, as what the copy holds may be under it.
     const sinceFields: ReadonlyMap<string, AcceptedField> = behind
-      ? await fromLedger(() =>
+      ? await fromLedger(async () =>
           held.fields(
-            fields.map(([id]) => id),
+            [
+              ...new Set([
+                ...fields.map(([id]) => id),
+                ...Object.keys(current?.fields ?? {}),
+                ...(await held.renamed()),
+              ]),
+            ],
             known,
           ),
         )
@@ -921,14 +988,27 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
             .filter(([name, as]) => name !== own && sealed(name) && asks(name) && asks(as))
             .map(([name]) => name);
           const next = [...others, own];
+          const renamed =
+            inCopy === undefined && inLedger === undefined ? { renamed: acceptedAt } : {};
           if (!sameCategories(placed.categories, next)) {
             // A move that waited and has nothing to wait for in the copy was accepted by nobody.
             const unanswered = inLedger !== undefined && markedIn(placed) === own;
-            const field = movedTo(placed, next, acceptedAt, values);
-            replacedFields.set(id, unanswered ? { ...field, unanswered } : field);
+            replacedFields.set(id, {
+              ...movedTo(placed, next, acceptedAt, values),
+              ...(unanswered ? { unanswered } : {}),
+              ...renamed,
+            });
           } else if (placed !== inCopy) {
-            replacedFields.set(id, inPlace(placed, values));
+            replacedFields.set(id, { ...inPlace(placed, values), ...renamed });
           }
+        }
+        for (const [id, listed] of taking ? sinceFields : []) {
+          const inCopy = acceptedFieldOf(accepted, id);
+          if (categories.fields.has(id) || listed.acceptedAt === inCopy?.acceptedAt) continue;
+          const went = withEarlier(listed, inCopy);
+          const { behind } = inPlace(went, whereaboutsIn(inCopy, listed));
+          // It moves no more, so how far the walk went there stays told.
+          replacedFields.set(id, { ...went, ...(behind === undefined ? {} : { behind }) });
         }
         return {
           categories: Object.fromEntries(replaced),

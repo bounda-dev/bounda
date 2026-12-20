@@ -14,6 +14,7 @@ import { memory } from "../../memory/index.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import {
+  acceptedFieldOf,
   type CreateDeclarationAcceptanceArgs,
   categoryAt,
   createDeclarationAcceptance,
@@ -936,6 +937,16 @@ describe("a field moved to another category", () => {
     const back = field([1, "a"], [2, "b"], [3, "a", "c"], [4, "b"]);
     expect(where({ ...back, walked: 6 }, "b", 1, 3, 6)).toBe("a");
     expect(where(back, "b", 1, 3, 6)).toBe("c");
+    // A name the code renamed another to counts as where every one it dropped then was: what is still
+    // in one of those was there, unless the walk of where the field is now took it.
+    const renamed: AcceptedField = {
+      ...field([2, "b", "a"]),
+      renamed: days(2).now,
+      before: [{ categories: ["a", "b"], acceptedAt: days(1).now }],
+    };
+    expect([1, 3].map((asked) => where(renamed, "a", 1, asked, 6))).toEqual(["a", "a"]);
+    expect([1, 3].map((asked) => where(renamed, "b", 1, asked, 6))).toEqual(["b", "b"]);
+    expect(where({ ...renamed, walked: 6 }, "a", 1, 3, 6)).toBe("b");
     // Left alone by a forgetting that reached nothing where it was nor where the field was.
     const left = (...reached: readonly string[]) =>
       categoryAt({
@@ -981,6 +992,61 @@ describe("a field moved to another category", () => {
     });
   });
 
+  it("takes over from the name the code dropped last, and tells a copy where that one went, as far as it was walked", async () => {
+    const ADDR = "event:customer.ordered:addr";
+    const ADDRESS = "event:customer.ordered:address";
+    const law = { basis: "legal-obligation", retention: "6y", ...said };
+    const over = (id: string, category: string): PersonalCategories =>
+      buildPersonalCategories({
+        module: {
+          laws: ["gdpr"],
+          automatedDecisions: {},
+          categories: {
+            orders: { basis: "contract", retention: "1y", ...said },
+            audits: law,
+            books: law,
+          },
+        } as unknown as PersonalDataModule,
+        retention: null,
+        fields: new Map([[id, { name: "customer.ordered.address", category }]]),
+      });
+    const { storage, ledger } = await opened(["orders", "audits"]);
+    await at(over(ADDR, "orders"), { storage, ledger }).settle();
+    const restore = await copyOf({ storage });
+    await at(over(ADDR, "audits"), { storage, ledger }, days(1)).settle();
+    await storage.transact(async (transaction) => {
+      const accepted = await transaction.acceptedDeclaration.get();
+      const { behind: _, ...addr } = acceptedFieldOf(accepted, ADDR) as AcceptedField;
+      await transaction.acceptedDeclaration.put({
+        categories: accepted?.categories ?? {},
+        fields: { [ADDR]: { ...addr, walked: 1 } },
+      });
+    });
+    await at(over(ADDRESS, "books"), { storage, ledger }, days(2)).settle();
+    const went = {
+      categories: ["audits"],
+      acceptedAt: days(1).now,
+      walked: 1,
+    };
+    const address = {
+      categories: ["books"],
+      acceptedAt: days(2).now,
+      renamed: days(2).now,
+      before: [{ categories: ["orders"], acceptedAt: START }, went],
+      behind: { audits: "books" },
+    };
+    expect((await storage.acceptedDeclaration.get())?.fields?.[ADDRESS]).toEqual(address);
+    await restore();
+    await at(over(ADDRESS, "books"), { storage, ledger }, days(3)).settle();
+    const { fields } = (await storage.acceptedDeclaration.get()) ?? {};
+    expect(fields?.[ADDR]).toEqual({
+      ...went,
+      before: [{ categories: ["orders"], acceptedAt: START }],
+      behind: { orders: "audits" },
+    });
+    expect(fields?.[ADDRESS]).toEqual({ ...address, behind: { orders: "books" } });
+  });
+
   it("is told nothing of by a ledger that holds no declaration, nor with none", async () => {
     const { ledger } = await opened();
     for (const read of [
@@ -989,6 +1055,7 @@ describe("a field moved to another category", () => {
     ]) {
       expect([...(await read.rules(["orders"]))]).toEqual([]);
       expect([...(await read.fields([FIELD], ["orders"]))]).toEqual([]);
+      expect(await read.renamed()).toEqual([]);
     }
     expect([...waitingMovesOf(null, marking("orders"))]).toEqual([]);
   });
@@ -997,8 +1064,8 @@ describe("a field moved to another category", () => {
     const { ledger } = await opened();
     const places = [
       { categories: ["orders"], acceptedAt: START },
-      { categories: ["audits"], acceptedAt: days(1).now, walked: 4 },
-    ];
+      { categories: ["audits"], acceptedAt: days(1).now, walked: 4, renamed: START },
+    ] as const;
     const field = {
       categories: ["orders"],
       acceptedAt: days(2).now,
@@ -1009,10 +1076,15 @@ describe("a field moved to another category", () => {
     };
     await (await readDeclarationLedger({ ledger })).record({
       categories: {},
-      fields: { [FIELD]: field },
+      fields: {
+        [FIELD]: field,
+        "event:customer.ordered:since": { categories: ["orders"], acceptedAt: START },
+        "process:envío:señas": { categories: ["orders"], acceptedAt: START, renamed: START },
+      },
     });
     const read = await readDeclarationLedger({ ledger });
     expect((await read.fields([FIELD], ["orders", "audits"])).get(FIELD)).toEqual(field);
+    expect(await read.renamed()).toEqual([FIELD, "process:envío:señas"]);
   });
 
   it("has yet to be accepted where a value would go that nobody accepted leaving where it was", () => {

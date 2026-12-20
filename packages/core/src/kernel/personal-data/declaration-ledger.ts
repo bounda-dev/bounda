@@ -6,6 +6,7 @@ import type {
 } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import { digest } from "../read-model/fingerprint.ts";
+import { placesOf } from "./field-moves.ts";
 
 type Rule = Omit<AcceptedCategory, "acceptedAt">;
 
@@ -40,6 +41,31 @@ const aheadAt = (at: number, field: string, place: number, nth: number): string 
 // Whether it is one that left a move unanswered.
 const unansweredAt = (at: number, field: string, place: number): string =>
   `${CHANGES}:${at}:unanswered:${field}:${place}`;
+// When the code first marked the field, where it was then.
+const renamedAt = (at: number, field: string, place: number): string =>
+  `${CHANGES}:${at}:renamed:${field}:${place}`;
+// The fields it was so for, numbered from `0`, as a copy from before knows none of their names:
+// each in as many marks as its name takes, some bytes in each.
+const nameAt = (at: number, index: number, nth: number): string =>
+  `${CHANGES}:${at}:name:${index}:${nth}`;
+const NAME_BYTES = 6;
+const spelled = (name: string): readonly number[] => {
+  const bytes = [...new TextEncoder().encode(name)];
+  return Array.from({ length: Math.ceil(bytes.length / NAME_BYTES) }, (_, nth) =>
+    // Past a leading one, so as not to lose a zero.
+    bytes
+      .slice(nth * NAME_BYTES, (nth + 1) * NAME_BYTES)
+      .reduce((value, byte) => value * 256 + byte, 1),
+  );
+};
+const spelledIn = (marks: readonly number[]): string => {
+  const bytes = marks.flatMap((mark) => {
+    const few: number[] = [];
+    for (let left = mark; left > 1; left = Math.floor(left / 256)) few.unshift(left % 256);
+    return few;
+  });
+  return new TextDecoder().decode(new Uint8Array(bytes));
+};
 const named = (category: string): number => Number.parseInt(digest(category).slice(0, 12), 16);
 
 const WITHOUT_END = 0;
@@ -108,6 +134,10 @@ export interface DeclarationLedger {
     known: readonly string[],
   ): Promise<ReadonlyMap<string, AcceptedField>>;
   /**
+   * The fields the code began to mark in place of others, in the latest declaration they hold.
+   */
+  renamed(): Promise<readonly string[]>;
+  /**
    * Records the declaration in the ledger in force, whole or not at all, unless it holds one as
    * late.
    */
@@ -174,6 +204,20 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       }
       return rules;
     },
+    renamed: async () => {
+      const names: string[] = [];
+      if (store === null || latest === 0) return names;
+      for (;;) {
+        const marks: number[] = [];
+        for (;;) {
+          const [mark] = await store.readMark(nameAt(latest, names.length, marks.length));
+          if (mark === undefined) break;
+          marks.push(mark.value);
+        }
+        if (marks.length === 0) return names;
+        names.push(spelledIn(marks));
+      }
+    },
     fields: async (fields, known) => {
       const read = new Map<string, AcceptedField>();
       if (store === null || latest === 0) return read;
@@ -197,9 +241,10 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
         field: string,
         nth: number,
       ): Promise<AcceptedFieldPlace> => {
-        const [[walked], [unanswered]] = await Promise.all([
+        const [[walked], [unanswered], [renamed]] = await Promise.all([
           store.readMark(walkedAt(latest, field, nth)),
           store.readMark(unansweredAt(latest, field, nth)),
+          store.readMark(renamedAt(latest, field, nth)),
         ]);
         const [first, last, version] =
           walked === undefined
@@ -223,6 +268,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
             : { skipped: { first: first.value, last: last.value, version: version.value } }),
           ...(ahead.length === 0 ? {} : { ahead }),
           ...(unanswered === undefined ? {} : { unanswered: true }),
+          ...(renamed === undefined ? {} : { renamed: renamed.raisedAt }),
         };
       };
       for (const field of fields) {
@@ -269,7 +315,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
           await place(earlier, (nth) => placeAt(at, field, index, nth));
         }
         for (const [index, each] of [...before, accepted].entries()) {
-          const { walked, skipped, ahead = [], unanswered, acceptedAt } = each;
+          const { walked, skipped, ahead = [], unanswered, renamed, acceptedAt } = each;
           if (walked !== undefined) {
             await ledger.raiseMark(walkedAt(at, field, index), {
               value: walked,
@@ -296,6 +342,17 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
               raisedAt: acceptedAt,
             });
           }
+          if (renamed !== undefined) {
+            await ledger.raiseMark(renamedAt(at, field, index), { value: 1, raisedAt: renamed });
+          }
+        }
+      }
+      const renamed = Object.entries(declaration.fields ?? {}).filter(([, field]) =>
+        placesOf(field).some((place) => place.renamed !== undefined),
+      );
+      for (const [index, [field]] of renamed.entries()) {
+        for (const [nth, value] of spelled(field).entries()) {
+          await ledger.raiseMark(nameAt(at, index, nth), { value, raisedAt });
         }
       }
       await ledger.raiseMark(CHANGES, { value: at, raisedAt });

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
-import type { AcceptedField } from "../../adapter/storage/accepted-declaration-store.ts";
+import type {
+  AcceptedCategory,
+  AcceptedField,
+} from "../../adapter/storage/accepted-declaration-store.ts";
 import { pendingEvent, testMetadata } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { memory } from "../../memory/index.ts";
@@ -24,6 +27,7 @@ const day = (count: number): string =>
 const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
 const EVENT = "event:customer.Ordered:address";
 const STATE = "process:shipping:address";
+const WARRANTY = "event:customer.Ordered:site";
 
 const categories = buildPersonalCategories({
   module: {
@@ -32,32 +36,37 @@ const categories = buildPersonalCategories({
     categories: {
       orders: { basis: "contract", retention: "1y", ...said },
       audits: { basis: "legal-obligation", retention: "6y", ...said },
+      warranties: { basis: "contract", retention: "10y", ...said },
     },
   } as unknown as PersonalDataModule,
   retention: null,
   fields: new Map([
     [EVENT, { name: "customer.Ordered.address", category: "audits" }],
     [STATE, { name: "shipping.address", category: "audits" }],
+    [WARRANTY, { name: "customer.Ordered.site", category: "warranties" }],
   ]),
 });
 
 const personal = { person: null, fields: ["address"], categories: { address: "audits" } };
 
-const aggregates = {
-  byName: {
-    customer: {
-      name: "customer",
-      identity: "customer",
-      snapshot: {},
-      retired: new Set(),
-      retiredProcesses: new Set(),
-      lineage: new Map([["Ordered", { type: "Ordered", retired: false, identity: "Ordered" }]]),
-      eventsByType: { Ordered: { personal, schemaVersion: 1 } },
+const aggregatesOf = (ordered: object): AggregatesRuntime =>
+  ({
+    byName: {
+      customer: {
+        name: "customer",
+        identity: "customer",
+        snapshot: {},
+        retired: new Set(),
+        retiredProcesses: new Set(),
+        lineage: new Map([["Ordered", { type: "Ordered", retired: false, identity: "Ordered" }]]),
+        eventsByType: { Ordered: ordered },
+      },
     },
-  },
-  storedMarks: NO_STORED_MARKS,
-  retiredAggregates: [],
-} as unknown as AggregatesRuntime;
+    storedMarks: NO_STORED_MARKS,
+    retiredAggregates: [],
+  }) as unknown as AggregatesRuntime;
+
+const AGGREGATES = aggregatesOf({ personal, schemaVersion: 1 });
 
 const processes = {
   byName: { shipping: { name: "shipping", identity: "shipping", personal } },
@@ -75,24 +84,29 @@ interface Enveloped {
 }
 
 // `guarded` as an app reads, which refuses what newer code wrote.
-const opened = async (field: AcceptedField = MOVED, { guarded = false } = {}) => {
+const opened = async (
+  field: AcceptedField = MOVED,
+  { guarded = false, aggregates = AGGREGATES } = {},
+) => {
   const stored = await memory().createStorage();
+  let keyReads = 0;
   const storage: Storage = {
     ...stored,
     transact: (work) =>
-      stored.transact((transaction) =>
-        work(
-          guarded
-            ? {
-                ...transaction,
-                eventStore: withReadGuard({
-                  eventStore: transaction.eventStore,
-                  aggregates,
-                  stored: storedTypesOf([]),
-                }),
-              }
-            : transaction,
-        ),
+      stored.transact(({ personalKeys, eventStore, ...transaction }) =>
+        work({
+          ...transaction,
+          personalKeys: {
+            ...personalKeys,
+            find: (...asked) => {
+              keyReads += 1;
+              return personalKeys.find(...asked);
+            },
+          },
+          eventStore: guarded
+            ? withReadGuard({ eventStore, aggregates, stored: storedTypesOf([]) })
+            : eventStore,
+        }),
       ),
   };
   await storage.transact((transaction) =>
@@ -164,7 +178,17 @@ const opened = async (field: AcceptedField = MOVED, { guarded = false } = {}) =>
       return [held.has(value.$personal.key) ? value.$personal.category : "gone"];
     });
   };
-  return { storage, orders, placing, told, sealedIn, write, events, placed };
+  return {
+    storage,
+    orders,
+    placing,
+    told,
+    sealedIn,
+    write,
+    events,
+    placed,
+    keyReads: () => keyReads,
+  };
 };
 
 const walked = async (storage: Storage, position: number): Promise<void> => {
@@ -266,6 +290,156 @@ describe("before a forgetting asked for now", () => {
     expect(await placed()).toEqual(["letters"]);
   });
 
+  it.each([[["address", "site"]], [["site", "address"]]])(
+    "puts what gives %s past a forgetting before for longer",
+    async (fields) => {
+      const { placing, sealedIn, write, storage, events } = await opened(MOVED, {
+        aggregates: aggregatesOf({
+          personal: { person: null, fields, categories: { address: "audits", site: "warranties" } },
+          schemaVersion: 2,
+          upcasts: [({ address }: { address: unknown }) => ({ address, site: address })],
+        }),
+      });
+      const keptFor = (years: number, survives: boolean): AcceptedCategory => ({
+        retention: { months: years * 12, ms: 0 },
+        survivesRequest: survives,
+        survivesObjection: survives,
+        survivesTenant: survives,
+        acceptedAt: day(0),
+      });
+      await storage.transact((transaction) =>
+        transaction.acceptedDeclaration.put({
+          categories: { audits: keptFor(6, true), warranties: keptFor(10, false) },
+          fields: { [EVENT]: MOVED, [WARRANTY]: { ...MOVED, categories: ["warranties"] } },
+        }),
+      );
+      await write(day(1), await sealedIn("orders"));
+      await placing.now("c-1", () => true);
+      expect((await events())[0]?.payload).toMatchObject({
+        address: { $personal: { category: "audits" } },
+      });
+    },
+  );
+
+  it("has what else the value gives wait where it goes, when its own move waits", async () => {
+    const { placing, sealedIn, write, storage, events } = await opened(MOVED, {
+      aggregates: aggregatesOf({
+        personal: {
+          person: null,
+          fields: ["address", "site"],
+          categories: { address: "audits", site: "orders" },
+        },
+        schemaVersion: 2,
+        upcasts: [({ address }: { address: unknown }) => ({ address, site: address })],
+      }),
+    });
+    const keptFor = (years: number, survives: boolean): AcceptedCategory => ({
+      retention: { months: years * 12, ms: 0 },
+      survivesRequest: survives,
+      survivesObjection: survives,
+      survivesTenant: survives,
+      acceptedAt: day(0),
+    });
+    const letters = await newStoredKey();
+    await storage.personalKeys.add("c-1", "letters", letters);
+    const before = { categories: ["letters"], acceptedAt: day(0) };
+    await storage.transact((transaction) =>
+      transaction.acceptedDeclaration.put({
+        categories: {
+          audits: keptFor(6, true),
+          warranties: keptFor(10, false),
+          orders: keptFor(1, false),
+        },
+        fields: {
+          [EVENT]: { ...MOVED, before: [before] },
+          [WARRANTY]: {
+            categories: ["warranties", "orders"],
+            acceptedAt: day(12),
+            before: [
+              before,
+              { categories: ["warranties"], acceptedAt: day(10), renamed: day(10), walked: 9 },
+            ],
+          },
+        },
+      }),
+    );
+    await write(day(1), await sealedIn("letters", letters));
+    await placing.now("c-1", ({ category }) => category === "letters");
+    expect((await events())[0]?.payload).toMatchObject({
+      address: { $personal: { category: "audits" } },
+    });
+    const declaration = await storage.acceptedDeclaration.get();
+    expect(declaration?.fields?.[WARRANTY]?.categories).toEqual(["audits", "warranties", "orders"]);
+  });
+
+  it.each([
+    [
+      "holds something in the clear beside it",
+      ({ address }: { address: unknown }) => ({ address }),
+    ],
+    [
+      "its upcast throws on, by the name it is stored under",
+      () => {
+        throw new Error("the upcast reads no such value");
+      },
+    ],
+  ])("puts the value of one in an older shape that %s", async (_, upcast) => {
+    const { placing, sealedIn, write, events } = await opened(MOVED, {
+      aggregates: aggregatesOf({ personal, schemaVersion: 2, upcasts: [upcast] }),
+    });
+    await write(day(1), { ...(await sealedIn("orders")), floor: 3 });
+    await placing.now("c-1", () => true);
+    expect((await events())[0]?.payload).toMatchObject({
+      address: { $personal: { category: "audits" } },
+      floor: 3,
+    });
+  });
+
+  it.each([
+    ["another person holds", true],
+    ["nobody holds a key of any more", false],
+  ])("puts what its upcast gives only beside a value %s", async (_, theirs) => {
+    const { placing, sealedIn, write, storage, events } = await opened(MOVED, {
+      aggregates: aggregatesOf({
+        personal,
+        schemaVersion: 2,
+        upcasts: [
+          ({ address, partner }: { address: unknown; partner: unknown }) => ({
+            partner,
+            address: partner ? address : null,
+          }),
+        ],
+      }),
+    });
+    const other = await newStoredKey();
+    if (theirs) await storage.personalKeys.add("c-2", "orders", other);
+    const { address: partner } = await sealedIn("orders", other, "c-2");
+    await write(day(1), { ...(await sealedIn("orders")), partner });
+    await placing.now("c-1", () => true);
+    expect((await events())[0]?.payload).toMatchObject({
+      address: { $personal: { category: "audits" } },
+      partner,
+    });
+  });
+
+  it("reads the person's keys no more often for more events in an older shape", async () => {
+    const readsFor = async (events: number): Promise<number> => {
+      const { placing, sealedIn, write, placed, keyReads } = await opened(MOVED, {
+        aggregates: aggregatesOf({
+          personal,
+          schemaVersion: 2,
+          upcasts: [({ address }: { address: unknown }) => ({ address })],
+        }),
+      });
+      for (let at = 1; at <= events; at += 1) await write(day(at), await sealedIn("orders"));
+      const before = keyReads();
+      await placing.now("c-1", () => true);
+      expect(await placed()).toEqual(Array.from({ length: events }, () => "audits"));
+      return keyReads() - before;
+    };
+    expect(await readsFor(2)).toBe(await readsFor(1));
+  });
+
   it("notes that its marks walk once it put something, so the walk of any others begins again", async () => {
     const { placing, sealedIn, write, storage } = await opened();
     const startedOf = (marks: string) =>
@@ -334,6 +508,7 @@ const again = (asked: number, fingerprints?: readonly string[]) => ({
   fingerprints,
   covers: () => true,
   reached: () => true,
+  kept: () => false,
 });
 
 describe("a forgetting applied again", () => {

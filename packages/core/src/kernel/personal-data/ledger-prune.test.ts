@@ -892,6 +892,60 @@ describe("pruning intentions nothing applies, with no app running", () => {
     }
   });
 
+  // A prune opens no value, so nothing tells which field one stored in an older shape gives.
+  it("keeps a forgetting's intention that may have reached, where any field was then, a value stored in an older shape", async () => {
+    const stored = {
+      aggregateType: "customer",
+      aggregateId: "p-1",
+      type: "CustomerRegistered",
+      position: 1,
+      timestamp: at(10),
+      person: "p-1",
+      payload: {
+        mail: { $personal: { person: "p-1", category: "default", key: "f-2", iv: "", data: "" } },
+      },
+      metadata: { schemaVersion: 1 },
+    } as unknown as StoredEvent;
+    const { customer } = RULES.aggregates.byName;
+    const shouted = ({ mail }: { readonly mail: string }) => ({ email: mail.toUpperCase() });
+    const rules = {
+      ...RULES,
+      aggregates: {
+        ...RULES.aggregates,
+        byName: {
+          customer: {
+            ...customer,
+            identity: "customer",
+            eventsByType: {
+              CustomerRegistered: {
+                personal: { person: null, fields: ["email"], categories: {} },
+                schemaVersion: 2,
+                upcasts: [shouted],
+              },
+            },
+          },
+        },
+      },
+    } as unknown as ReconciliationRules;
+    for (const [category, expected] of [
+      ["contact", KEPT],
+      ["default", REMOVED],
+    ] as const) {
+      const accepted: AcceptedDeclaration = {
+        categories: {},
+        fields: {
+          "event:customer.CustomerRegistered:email": {
+            categories: ["default"],
+            acceptedAt: at(2),
+            before: [{ categories: [category], acceptedAt: at(20) }],
+          },
+        },
+      };
+      const args = { keys: [key("f-2")], stored: [stored], accepted };
+      expect(await pruneIntention({ categories: ["contact"] }, args, rules)).toEqual(expected);
+    }
+  });
+
   it("keeps a forgetting's intention that names a category only newer code declares, which only that code can tell applied", async () => {
     const newer: ReconciliationRules = {
       ...RULES,

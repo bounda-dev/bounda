@@ -443,6 +443,8 @@ export const forgetAgain: ForgetAgainFunction = async ({
             fingerprints,
             covers: (key) => coveredBy(scope, [key]).length > 0,
             reached: (key) => coveredBy(asScope, [key], then.ends(reason)).length > 0,
+            kept: (category) =>
+              asScope.kind !== "keys" && then.keeps(category, reason ?? "requested"),
           });
         }
         return forgetWithin({

@@ -45,6 +45,7 @@ import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import {
   copiedFrom,
   fedFrom,
+  namesThrough,
   olderShapeThrough,
   type RedactedFeeds,
   redactedFeeds,
@@ -216,6 +217,15 @@ export interface SealedBefore {
    * forgotten all the same.
    */
   readonly rule?: AcceptedCategory;
+  /**
+   * For a value that gives another field too, and so was sealed for one of them alone: where this
+   * field had it at a time, by the category of its key, with what was accepted of that one. What a
+   * forgetting forgot there is forgotten in this field, though the other kept the value.
+   */
+  readonly was?: (
+    from: string,
+    asked: string,
+  ) => { readonly category: string; readonly rule?: AcceptedCategory } | undefined;
 }
 
 /**
@@ -300,7 +310,7 @@ export const openSealedWith: OpenSealedWithFunction = (keys) => async (sealed) =
 
 // Whether the category the value goes to kept what the forgetting reached when it was asked for.
 const spared = (
-  { rule }: SealedBefore,
+  { rule }: Pick<SealedBefore, "rule">,
   { payload, timestamp }: Pick<Forgetting, "payload" | "timestamp">,
 ): boolean => {
   if (rule === undefined || rule.acceptedAt > timestamp) return false;
@@ -448,8 +458,19 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
       ),
     );
     const held = found.filter((one) => one !== null);
+    const [opened] = held;
     // Forgotten since it was opened, outside this transaction.
-    if (held.length === 0) return thrownAway(person);
+    if (opened === undefined) return thrownAway(person);
+    const { was } = before;
+    if (was !== undefined) {
+      const forgotten = (await forgettingsOf(person)).some((one) => {
+        const there = written(one) ? was(opened.category, one.timestamp) : undefined;
+        return (
+          there !== undefined && coverOf(one, there.category) === "forgot" && !spared(there, one)
+        );
+      });
+      if (forgotten) return thrownAway(person);
+    }
     const reaching =
       acceptedAt === null || held.every((one) => one.category === category)
         ? []
@@ -545,6 +566,11 @@ export interface FieldToSeal {
   readonly field: string;
   readonly category: string;
   readonly from: readonly string[];
+  /**
+   * For a value that gives another marked field too, the names it went by up to this one, and when
+   * it was written.
+   */
+  readonly split?: { readonly names: readonly string[]; readonly written: string };
 }
 
 /**
@@ -1010,30 +1036,34 @@ const upcastPlanOf = (event: StoredEvent, rewrite: UpcastRewrite, person: string
         (field) => isRecord(current) && sealable(current[field]) && !gone.includes(field),
       );
       // What each value is made of, which it follows: a redaction's feeds are gone, not followed.
+      const older = olderShapeThrough(
+        runtime.upcasts.slice(event.metadata.schemaVersion - 1),
+        contextOf(event),
+      );
+      const payload = all?.fields ?? {};
       const feeding =
         all === null || pending.length === 0
           ? new Map<string, readonly string[]>()
-          : fedFrom({
-              shape: olderShapeThrough(
-                runtime.upcasts.slice(event.metadata.schemaVersion - 1),
-                contextOf(event),
-              ),
-              payload: all.fields,
-              fields: [...all.from.keys()],
-            });
-      const sealing = pending.map((field) => ({
-        field,
-        category: fieldCategory(sealed, field),
-        from: [
-          ...new Set(
-            copiedFrom(
-              isRecord(current) ? current[field] : undefined,
-              feeding.get(field) ?? [],
-              all?.fields ?? {},
-            ).map((stored) => all?.from.get(stored) as string),
-          ),
-        ],
-      }));
+          : fedFrom({ shape: older, payload, fields: [...all.from.keys()] });
+      const sealing = pending.map((field): FieldToSeal => {
+        const made = copiedFrom(
+          isRecord(current) ? current[field] : undefined,
+          feeding.get(field) ?? [],
+          payload,
+        );
+        const [stored] = made;
+        const splits =
+          stored !== undefined &&
+          made.length === 1 &&
+          marks.fields.some((other) => other !== field && feeding.get(other)?.includes(stored));
+        const names = splits ? namesThrough({ shape: older, payload, stored, field }) : null;
+        return {
+          field,
+          category: fieldCategory(sealed, field),
+          from: [...new Set(made.map((one) => all?.from.get(one) as string))],
+          ...(names === null ? {} : { split: { names, written: event.timestamp } }),
+        };
+      });
       return {
         sealing,
         ...(feeds.guessed && gone.length > 0 ? { guessed: gone } : {}),

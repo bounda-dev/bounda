@@ -110,11 +110,20 @@ retention goes on from when the person was last active.
 
 Once the database takes the field in its new category, forgetting the old one no longer reaches the
 value, and forgetting the new one does, even before the worker gets to it: a forgetting, the
-retention's included, first moves the values of the person it reaches. One the [forget
+retention's included, first moves the values of the person it reaches, those an event in an older
+shape holds under a name an [upcast](/guides/changing-events/) changes too. A value an upcast makes
+several fields of goes to the category that keeps it most of those the forgetting does not reach; the
+fields it does reach read as forgotten once the worker seals each in its own category, and one whose
+move waits for you waits on. While any of them waits, the event keeps the whole value there, so a
+field that was forgotten, or whose own retention ended, can still be read until you accept the move,
+or until that category's retention ends: 6 years, if an invoice keeps the other. One the [forget
 ledger](/personal-data/forget-ledger/) applies again after a restore goes by where the field was when it was
-asked for: what it destroyed before the move is destroyed again, and what had moved by then stays. What
-one keeps in a category the field left since for one that keeps less waits there for you, as before
-the restore, unless you had accepted that move.
+asked for, under the name it had then: what it destroyed before the move is destroyed again, and
+what had moved by then stays. A field renamed to a name another value had in an older shape, as two
+that swap theirs, is found by the name it is stored under, so let the worker rewrite its events before
+you move it: until then, forgetting the old category takes it along. What one keeps in a category the
+field left since for one that keeps less waits there for you, as before the restore, unless you had
+accepted that move.
 
 A [remembered answer](/personal-data/forgetting/#remembered-answers) sealed under the earlier
 marks, which may quote it, is erased, and a snapshot of its stream is dropped and folded again. A
