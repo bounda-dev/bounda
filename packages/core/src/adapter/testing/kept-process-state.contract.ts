@@ -36,8 +36,10 @@ type How =
   | "fail"
   // Sets a field of that category to a text of its own.
   | "fresh"
-  // Sets a deadline, whose step leaves the rest as it was.
+  // Sets a deadline, whose step leaves the rest as it was, or does one of the above.
   | "schedule"
+  | "scheduleCompose"
+  | "scheduleCopyFirst"
   // Dispatches a command that records the first tax id again.
   | "record";
 
@@ -45,7 +47,7 @@ type How =
 type Handed = Partial<Record<"first" | "last" | "made" | "mail" | "both", string>>;
 
 interface Step {
-  readonly state: Handed & { readonly steps: number };
+  readonly state: Handed & { readonly steps: number; readonly atDue: string | null };
   readonly event: {
     readonly aggregateId: string;
     readonly payload: Readonly<Record<string, string>>;
@@ -63,15 +65,23 @@ interface Deploy {
   readonly moved: boolean;
   // Whether it handles what the customer asks for.
   readonly asked: boolean;
+  // How long after its start an instance times out, which no handler of it takes.
+  readonly timeout: "36500d" | "30d";
 }
 
-const FIRST: Deploy = { exempt: true, joined: false, moved: false, asked: true };
+const FIRST: Deploy = {
+  exempt: true,
+  joined: false,
+  moved: false,
+  asked: true,
+  timeout: "36500d",
+};
 
 const invoices = { category: "invoices" as never };
 const contact = { category: "contact" as never };
 
 const registryFor = (
-  { exempt, joined, moved, asked: asks }: Deploy,
+  { exempt, joined, moved, asked: asks, timeout }: Deploy,
   heard: (state: Step["state"]) => void,
 ): Registry => {
   const kept = {
@@ -94,6 +104,8 @@ const registryFor = (
       }) => [events[event]?.({ [field]: command.payload[field] })],
     },
   });
+  const made = ({ first }: Handed) => ({ made: `Tax id ${first}` });
+  const copied = ({ first }: Handed) => ({ mail: first });
   const asked = async ({ state, event, after, commands }: Step): Promise<object | undefined> => {
     heard(state);
     switch (event.payload.how as How) {
@@ -102,9 +114,9 @@ const registryFor = (
       case "count":
         return { steps: state.steps + 1 };
       case "compose":
-        return { made: `Tax id ${state.first}` };
+        return made(state);
       case "copyFirst":
-        return { mail: state.first };
+        return copied(state);
       case "copyLast":
         return { mail: state.last };
       case "fail":
@@ -113,6 +125,10 @@ const registryFor = (
         return { mail: "fresh" };
       case "schedule":
         return { due: after("1h") };
+      case "scheduleCompose":
+        return { due: after("1h"), atDue: "compose" };
+      case "scheduleCopyFirst":
+        return { due: after("1h"), atDue: "copyFirst" };
       case "record":
         await commands.order?.({ customerId: event.aggregateId, taxId: state.first });
         return undefined;
@@ -139,15 +155,24 @@ const registryFor = (
               z.object({ how: notPersonal(z.string()) }),
             evolve: () => ({}),
           },
+          mailed: {
+            payload: ({ z, personal }: EventPayloadArgs) =>
+              z.object({ mail: personal(z.string(), contact) }),
+            evolve: () => ({}),
+          },
         },
-        commands: { order: appending("ordered", "taxId"), ask: appending("asked", "how") },
+        commands: {
+          order: appending("ordered", "taxId"),
+          ask: appending("asked", "how"),
+          mail: appending("mailed", "mail"),
+        },
         policies: {},
         processes: {
           following: {
             module: {
               config: ({ events }: { events: Record<string, Record<string, string>> }) => ({
                 startedBy: [events.customer?.Ordered],
-                timeout: "36500d",
+                timeout,
               }),
               state: ({ z, personal, notPersonal, deadline }: ProcessStateArgs) => {
                 const marked = (category: typeof invoices) =>
@@ -159,6 +184,7 @@ const registryFor = (
                     : { first: marked(taxIds), last: marked(taxIds), made: marked(taxIds) }),
                   mail: marked(contact),
                   steps: notPersonal(z.number()).default(0),
+                  atDue: notPersonal(z.string()).nullable().default(null),
                   due: deadline(),
                 });
               },
@@ -186,13 +212,18 @@ const registryFor = (
                   },
                 },
                 ...(asks ? { asked: { handler: asked } } : {}),
+                mailed: { handler: ({ state }: Step) => ({ steps: state.steps + 1 }) },
               },
             },
             deadlines: {
               due: {
                 handler: ({ state }: Step) => {
                   heard(state);
-                  return { due: null };
+                  return {
+                    due: null,
+                    ...(state.atDue === "compose" ? made(state) : {}),
+                    ...(state.atDue === "copyFirst" ? copied(state) : {}),
+                  };
                 },
               },
             },
@@ -238,13 +269,18 @@ const worldOf = async (storage: Adapter) => {
   const order = async (taxId: string): Promise<void> => {
     await app().commands.order?.({ customerId: "ana", taxId });
   };
+  const mail = async (address: string): Promise<void> => {
+    await app().commands.mail?.({ customerId: "ana", mail: address });
+    await settled();
+  };
   const ask = async (how: How): Promise<Handed> => {
     handed = null;
     await app().commands.ask?.({ customerId: "ana", how });
     await settled();
-    const { steps: _, ...state } = (handed ?? {}) as Step["state"];
     return Object.fromEntries(
-      Object.entries(state).filter(([field, value]) => field !== "due" && value !== null),
+      Object.entries(handed ?? {}).filter(
+        ([field, value]) => !["steps", "atDue", "due"].includes(field) && value !== null,
+      ),
     );
   };
   return {
@@ -253,6 +289,7 @@ const worldOf = async (storage: Adapter) => {
       await order(taxId);
       await settled();
     },
+    mail,
     ask,
     forget: async (categories?: readonly string[]) => {
       await app().forget("ana", categories === undefined ? {} : ({ categories } as never));
@@ -348,6 +385,26 @@ const CASES: readonly Case[] = [
     inForce: [],
   },
   {
+    name: "with what a step makes of it at a deadline",
+    given: async (world) => {
+      await keptThen("scheduleCompose")(world);
+      await world.pass(1);
+    },
+    exempt: { ...OLD, made: "Tax id old" },
+    none: {},
+    inForce: [],
+  },
+  {
+    name: "and copied at no deadline to a category the forgetting destroyed",
+    given: async (world) => {
+      await keptThen("scheduleCopyFirst")(world);
+      await world.pass(1);
+    },
+    exempt: OLD,
+    none: {},
+    inForce: [],
+  },
+  {
     name: "by the step that handles what the person gave on their return, which is in force",
     given: backThen("count"),
     exempt: BACK,
@@ -375,6 +432,17 @@ const CASES: readonly Case[] = [
     exempt: { first: "count", last: "count" },
     none: {},
     inForce: [],
+  },
+  {
+    name: "by a step whose event gives the same text of the person in another category",
+    given: async ({ order, forget, mail }) => {
+      await order("Spain");
+      await forget();
+      await mail("Spain");
+    },
+    exempt: { first: "Spain", last: "Spain" },
+    none: {},
+    inForce: ["contact"],
   },
   {
     name: "but for what the person gave again",
@@ -493,6 +561,17 @@ export const keptProcessStateContract: KeptProcessStateContractFunction = ({ cre
       expect(await world.ask("nothing")).toEqual(OLD);
       await world.deploy({ exempt: false });
       expect(await world.ask("nothing")).toEqual({});
+    });
+
+    it("keeps it as the instance times out, which no handler takes", async () => {
+      const world = await open();
+      await world.deploy({ timeout: "30d" });
+      await keptThen("count")(world);
+      const before = await world.exported();
+      await world.pass(31);
+      expect((await world.exported()).length).toBeGreaterThan(before.length);
+      expect(await world.inForce()).toEqual([]);
+      expect(await world.letters()).toEqual([]);
     });
 
     it("leaves nothing of it once its retention ends, whatever wrote it since", async () => {

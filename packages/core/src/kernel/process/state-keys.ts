@@ -82,30 +82,38 @@ export const stateKeys: StateKeysFunction = ({ state, keys, eventStore, inForce,
       onKept({ person, fingerprint: heldFingerprint(key), retained: true });
       return { key, category: of };
     };
-    // Left as it was, unless the person gives it again: that the event says the same of something
-    // else, a country or a yes, lifts nothing. In the category it was read in, as the backfill that
-    // moves it to the field's new one moves it as it was kept.
-    const left = carried.find(
-      (read) => read.field === field && read.key.retained && sameValueText(read.value) === text,
+    const same = carried.filter(
+      ({ key, value: was }) => key.retained && sameValueText(was) === text,
     );
-    const again = fieldsGiving({ payload: theirs.map((read) => read.value) }, value).length > 0;
-    if (left !== undefined && !again) {
+    // Whether the person gives it again: in a field of that category, as that the event says the
+    // same of something else, a country or a yes, lifts nothing.
+    const again = (of: string): boolean => {
+      const payload = theirs.filter((read) => read.category === of).map((read) => read.value);
+      return fieldsGiving({ payload }, value).length > 0;
+    };
+    // In the category it was read in, as the backfill that moves it to the field's new one moves it
+    // as it was kept.
+    const left = same.find((read) => read.field === field);
+    if (left !== undefined && !again(left.category)) {
       return under(await ring.inPlaceOf(person, [left]), left.category);
     }
+    // Nor does it lift a copy of it in another field of that category.
+    const giver =
+      same.some((read) => read.category === category) && !again(category) ? null : event;
     let fresh: PersonalKey | undefined;
     const key = await writtenKey({
       keys: {
         ...ring,
-        forWrite: async (whose, of, giver, held) => {
+        forWrite: async (whose, of, from, held) => {
           const heldText = sameValueText(held);
-          if (giver !== null && given.some((read) => sameValueText(read.value) === heldText)) {
-            return ring.forWrite(whose, of, giver, held);
+          if (from !== null && given.some((read) => sameValueText(read.value) === heldText)) {
+            return ring.forWrite(whose, of, from, held);
           }
           fresh ??= (await current()).key;
           return fresh;
         },
       },
-      handlings: [{ event, reads: [...carried, ...given] }],
+      handlings: [{ event: giver, reads: [...carried, ...given] }],
       event,
       person,
       category,
