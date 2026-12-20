@@ -224,8 +224,8 @@ const countedAs = (
         .get(category) as string);
 };
 
-// Whether a value that was in `from` at `asked` has yet to be accepted where the field is now: some
-// move since then goes to a category that keeps less, and nobody accepted it. An acceptance is a
+// Whether a value that was in `from` at `asked` has yet to be accepted where the field is now: that
+// keeps less, and so does where some move since then goes, which nobody accepted. An acceptance is a
 // place where the field no longer waits, after one where it did.
 export const leftWaiting: LeftWaitingFunction = ({
   declaration,
@@ -236,6 +236,10 @@ export const leftWaiting: LeftWaitingFunction = ({
   schemaVersion,
   asked,
 }) => {
+  const marked = markedIn(field);
+  const own = marked === undefined ? undefined : categories.of(marked);
+  // Whatever it was moved through, it goes from here to what keeps it as much: nothing is asked.
+  if (own !== undefined && changeOf(own, acceptedOf(declaration, from)) === null) return false;
   const places = placesOf(field);
   let category = from;
   let place = fieldPlace(field, asked);

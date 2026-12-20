@@ -44,6 +44,18 @@ export interface PinnedIndexer extends BlindIndexer {
 }
 
 /**
+ * The database's indexer, which reads its store again when due.
+ */
+export interface DatabaseIndexer extends BlindIndexer {
+  /**
+   * This indexer under the keys the store has now, read again when due, and never after: what a
+   * transaction takes before it opens, since a read of its database made outside it would wait,
+   * on a single connection, for the transaction that waits for it.
+   */
+  held(): Promise<BlindIndexer>;
+}
+
+/**
  * A read model's table, as `forTable` tells which key its rows are indexed under: the epoch mark
  * its database keeps, `epochMark(readModel)`, set by the rebuild that wrote the table, or else
  * the key in force for an empty table and the previous one for any other, which `forTable` marks
@@ -120,7 +132,7 @@ const deriveHmacKey = (base: CryptoKey): Promise<CryptoKey> =>
   );
 
 export interface DatabaseKey {
-  readonly indexer: BlindIndexer;
+  readonly indexer: DatabaseIndexer;
   readonly atRest: DatabaseSealer;
   /**
    * Reads the database's keys again now, and opens one this instance did not know.
@@ -132,11 +144,21 @@ export interface DatabaseKey {
  * What the database's keys seal at rest with: under the key in force, opened under the previous
  * one too while it is kept, and keys filed under the HMAC of the key in force, found under either.
  */
-export interface DatabaseSealer extends AtRestSealer {
+export interface HeldSealer extends AtRestSealer {
   /**
    * Every place a key may be filed under: under the key in force first.
    */
   lookups(key: string): Promise<readonly string[]>;
+}
+
+/**
+ * The database's sealer, which reads its store again when due.
+ */
+export interface DatabaseSealer extends HeldSealer {
+  /**
+   * This sealer under the keys the store has now, as `DatabaseIndexer.held`.
+   */
+  held(): Promise<HeldSealer>;
 }
 
 export interface OpenDatabaseKeyArgs {
@@ -202,7 +224,8 @@ const unlessFrozen = (error: unknown): false => {
 // tenant keys created is replaced by a new one: the indexes it computed are computed anew, by the
 // read models' settling, since the derivation changed with it. A reseal puts another in force and
 // keeps this one as the previous: every call reads the store again once `ttlMs` has passed since
-// it last did, so each instance seals under the new key within it.
+// it last did, so each instance seals under the new key within it. No call may come from inside a
+// transaction of the store's database: `held` is what one takes before it opens.
 export const openDatabaseKey: OpenDatabaseKeyFunction = async ({
   store,
   wrapping,
@@ -259,18 +282,10 @@ export const openDatabaseKey: OpenDatabaseKeyFunction = async ({
     pinned: async () => fixed(key),
     indexAll: async (args) => [await indexWith(key, args)],
   });
-  const indexer: BlindIndexer = {
-    get epoch() {
-      return current.fingerprint;
-    },
-    index: async (args) => {
-      await fresh();
-      return indexWith(current, args);
-    },
+  const heldIndexer = (inForce: OpenedKey, before: OpenedKey | null): BlindIndexer => ({
+    epoch: inForce.fingerprint,
+    index: (args) => indexWith(inForce, args),
     forTable: async ({ readModel, checkpoints, isEmpty, writes }) => {
-      await fresh();
-      const inForce = current;
-      const before = previous;
       if (before === null) return fixed(inForce);
       const mark = await checkpoints.get(epochMark(readModel));
       if (mark === inForce.number) return fixed(inForce);
@@ -280,48 +295,55 @@ export const openDatabaseKey: OpenDatabaseKeyFunction = async ({
       if (writes) await checkpoints.set(epochMark(readModel), under.number);
       return fixed(under);
     },
-    pinned: async () => {
-      await fresh();
-      return fixed(current);
-    },
-    indexAll: async (args) => {
-      await fresh();
-      const before = previous;
-      return [
-        await indexWith(current, args),
-        ...(before === null ? [] : [await indexWith(before, args)]),
-      ];
-    },
-  };
-  const atRest: DatabaseSealer = {
-    seal: async (text) => {
-      await fresh();
-      return current.atRest.seal(text);
-    },
+    pinned: async () => fixed(inForce),
+    indexAll: async (args) => [
+      await indexWith(inForce, args),
+      ...(before === null ? [] : [await indexWith(before, args)]),
+    ],
+  });
+  const heldSealer = (inForce: OpenedKey, before: OpenedKey | null): HeldSealer => ({
+    seal: (text) => inForce.atRest.seal(text),
     // A record sealed under the previous key fails to open under the key in force: GCM's tag says
     // which opens it.
     open: async (sealed) => {
-      await fresh();
-      const before = previous;
       try {
-        return await current.atRest.open(sealed);
+        return await inForce.atRest.open(sealed);
       } catch (error) {
         if (before === null) throw error;
         return before.atRest.open(sealed);
       }
     },
-    lookup: async (key) => {
-      await fresh();
-      return current.atRest.lookup(key);
+    lookup: (key) => inForce.atRest.lookup(key),
+    lookups: async (key) => [
+      await inForce.atRest.lookup(key),
+      ...(before === null ? [] : [await before.atRest.lookup(key)]),
+    ],
+  });
+  // Both keys are taken at once, with no wait between them and the read that made them current.
+  const indexerNow = async (): Promise<BlindIndexer> => {
+    await fresh();
+    return heldIndexer(current, previous);
+  };
+  const sealerNow = async (): Promise<HeldSealer> => {
+    await fresh();
+    return heldSealer(current, previous);
+  };
+  const indexer: DatabaseIndexer = {
+    get epoch() {
+      return current.fingerprint;
     },
-    lookups: async (key) => {
-      await fresh();
-      const before = previous;
-      return [
-        await current.atRest.lookup(key),
-        ...(before === null ? [] : [await before.atRest.lookup(key)]),
-      ];
-    },
+    index: async (args) => (await indexerNow()).index(args),
+    forTable: async (table) => (await indexerNow()).forTable(table),
+    pinned: async () => (await indexerNow()).pinned(),
+    indexAll: async (args) => (await indexerNow()).indexAll(args),
+    held: indexerNow,
+  };
+  const atRest: DatabaseSealer = {
+    seal: async (text) => (await sealerNow()).seal(text),
+    open: async (sealed) => (await sealerNow()).open(sealed),
+    lookup: async (key) => (await sealerNow()).lookup(key),
+    lookups: async (key) => (await sealerNow()).lookups(key),
+    held: sealerNow,
   };
   return { indexer, atRest, refresh };
 };

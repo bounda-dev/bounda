@@ -50,6 +50,7 @@ import {
   tenantFenceContract,
   tenantKeyStoreContract,
   viewContract,
+  withinTransactionContract,
 } from "@bounda-dev/core/adapter/testing";
 import { createTestApp } from "@bounda-dev/core/testing";
 import { type Client, createClient, type ResultSet } from "@libsql/client";
@@ -73,6 +74,7 @@ describe("sqlite adapter in memory", () => {
   deadLetterRetentionContract({ create: async () => sqlite({ memory: true }) });
   subscriberFailureRetentionContract({ create: async () => sqlite({ memory: true }) });
   accessLogContract({ create: async () => sqlite({ memory: true }) });
+  withinTransactionContract({ create: async () => sqlite({ memory: true }) });
   checkpointStoreContract({ create: async () => (await openStorage()).checkpointStore });
   inboxLedgerContract({ create: async () => (await openStorage()).inboxLedger });
   deadLetterStoreContract({ create: openStorage });
@@ -249,6 +251,7 @@ describe("sqlite adapter on a file", () => {
 
   eventStoreContract({ create: openFile });
   schedulerContract({ create: async () => (await openFile()).scheduler });
+  withinTransactionContract({ create: async () => sqlite({ path: freshPath() }) });
   storageSchemaContract({
     create: async () => {
       const path = freshPath();

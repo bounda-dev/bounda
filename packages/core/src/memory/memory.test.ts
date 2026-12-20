@@ -36,6 +36,7 @@ import {
   tenantFenceContract,
   tenantKeyStoreContract,
   viewContract,
+  withinTransactionContract,
 } from "../adapter/testing/index.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
 import { silentLogger } from "../contracts/logger.ts";
@@ -66,6 +67,7 @@ describe("memory adapter", () => {
   acceptedDeclarationStoreContract({ create: storage });
   deadLetterRetentionContract({ create: async () => memory() });
   accessLogContract({ create: async () => memory() });
+  withinTransactionContract({ create: async () => memory() });
   subscriberFailureRetentionContract({ create: async () => memory() });
   forgetLedgerContract({
     create: async () => {

@@ -1057,13 +1057,15 @@ describe("a field moved to another category", () => {
     expect(left(["audits", "orders"], ["orders"])).toBe(false);
     expect(left(["audits"], ["audits", "letters"], ["orders"])).toBe(true);
     expect(left(["orders"], ["audits"])).toBe(false);
-    expect(left(["orders"], ["audits"], ["orders"])).toBe(true);
-    expect(left(["orders"], ["audits"], ["audits", "orders"])).toBe(true);
-    // The walk never brought it there to be left.
-    expect(leftAt(6, ["orders"], ["audits"], ["audits", "orders"])).toBe(false);
+    // Where it ends keeps it as much as where it was, whatever lies between.
+    expect(left(["orders"], ["audits"], ["orders"])).toBe(false);
+    expect(left(["notes"], ["audits"], ["audits", "orders"])).toBe(false);
+    // The walk took it past what was accepted of where it was, or never brought it there.
+    expect(left(["audits"], ["letters"], ["audits", "orders"], ["orders"])).toBe(true);
+    expect(leftAt(6, ["audits"], ["letters"], ["audits", "orders"], ["orders"])).toBe(false);
     expect(leftAt(6, ["audits"], ["letters"], ["orders"])).toBe(true);
-    const skipping = { categories: ["audits"], skipped: { first: 5, last: 5, version: 1 } };
-    const back = { categories: ["audits", "orders"], acceptedAt: days(2).now };
+    const skipping = { categories: ["letters"], skipped: { first: 5, last: 5, version: 1 } };
+    const back = { categories: ["orders"], acceptedAt: days(3).now };
     const skipped = (schemaVersion: number): boolean =>
       leftWaiting({
         declaration,
@@ -1071,11 +1073,12 @@ describe("a field moved to another category", () => {
         field: {
           ...back,
           before: [
-            { categories: ["orders"], acceptedAt: START },
+            { categories: ["audits"], acceptedAt: START },
             { ...skipping, acceptedAt: days(1).now, walked: 5 },
+            { categories: ["audits", "orders"], acceptedAt: days(2).now },
           ],
         },
-        from: "orders",
+        from: "audits",
         position: 5,
         schemaVersion,
         asked: START,

@@ -53,6 +53,7 @@ import {
   tenantFenceContract,
   tenantKeyStoreContract,
   viewContract,
+  withinTransactionContract,
 } from "@bounda-dev/core/adapter/testing";
 import {
   createTestApp,
@@ -214,6 +215,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
   deadLetterRetentionContract({ create: async () => fresh() });
   subscriberFailureRetentionContract({ create: async () => fresh() });
   accessLogContract({ create: async () => fresh() });
+  withinTransactionContract({ create: async () => fresh() });
   checkpointStoreContract({ create: async () => (await openStorage()).checkpointStore });
   inboxLedgerContract({ create: async () => (await openStorage()).inboxLedger });
   deadLetterStoreContract({ create: openStorage });

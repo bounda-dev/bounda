@@ -172,3 +172,8 @@ export type {
   TenantKeyStoreContractFunction,
 } from "./tenant-keys.contract.ts";
 export { tenancyContract, tenantKeyStoreContract } from "./tenant-keys.contract.ts";
+export type {
+  WithinTransactionContractArgs,
+  WithinTransactionContractFunction,
+} from "./within-transaction.contract.ts";
+export { withinTransactionContract } from "./within-transaction.contract.ts";

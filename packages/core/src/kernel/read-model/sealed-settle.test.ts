@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
-import type { BlindIndexer } from "../personal-data/blind-index.ts";
+import type { DatabaseIndexer } from "../personal-data/blind-index.ts";
 import { createDisposableKey, type PersonalKey, seal } from "../personal-data/crypto.ts";
 import { eachPerson } from "../test-support.ts";
 import { parseEnvelope, sealedLayoutOf } from "./sealed-rows.ts";
@@ -26,12 +26,13 @@ const fields: FieldsRecord = {
   plan: f.string().optional(),
 };
 
-const indexer: BlindIndexer = {
+const indexer: DatabaseIndexer = {
   epoch: "epoch-1",
   index: async ({ field, value }) => `${field}=${JSON.stringify(value)}`,
   forTable: async () => indexer,
   pinned: async () => ({ ...indexer, number: 1 }),
   indexAll: async (args) => [await indexer.index(args)],
+  held: async () => indexer,
 };
 
 interface Keys {
@@ -382,12 +383,13 @@ describe("settleReadModels", () => {
   });
 
   it("gives an indexer only to read models with a blind index, and refuses one without keys", async () => {
-    const indexer: BlindIndexer = {
+    const indexer: DatabaseIndexer = {
       epoch: "e",
       index: () => Promise.reject(new Error("not asked")),
       forTable: () => Promise.reject(new Error("not asked")),
       pinned: () => Promise.reject(new Error("not asked")),
       indexAll: () => Promise.reject(new Error("not asked")),
+      held: () => Promise.reject(new Error("not asked")),
     };
     const atRest = {
       seal: () => Promise.reject(new Error("not asked")),
