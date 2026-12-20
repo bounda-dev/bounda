@@ -30,6 +30,7 @@ const ACCEPTED: AcceptedDeclaration = {
       acceptedAt: "2026-01-02T00:00:00.000Z",
     },
   },
+  laws: { gdpr: "2026-01-01T00:00:00.000Z" },
 };
 
 /**
@@ -61,7 +62,7 @@ export const acceptedDeclarationStoreContract: AcceptedDeclarationStoreContractF
 
     it("gives back what newer code put and this code does not know", () =>
       opened(async (storage) => {
-        const newer = { ...ACCEPTED, laws: { tax: "2026-01-01" } };
+        const newer = { ...ACCEPTED, tenants: { acme: "2026-01-01" } };
         await storage.transact((transaction) => transaction.acceptedDeclaration.put(newer));
         expect(await storage.acceptedDeclaration.get()).toEqual(newer);
       }));

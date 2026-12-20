@@ -101,6 +101,12 @@ export interface AcceptedDeclaration {
    * declaration put before fields were.
    */
   readonly fields?: Readonly<Record<string, AcceptedField>>;
+  /**
+   * The privacy laws the database accepted the app under, by name, each with when it first did as
+   * an ISO timestamp. One the code no longer declares stays; absent from a declaration put before
+   * laws were.
+   */
+  readonly laws?: Readonly<Record<string, string>>;
 }
 
 /**

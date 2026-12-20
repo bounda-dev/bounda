@@ -168,6 +168,14 @@ processing](/personal-data/processing-record/), [`recipientsOf`](/personal-data/
 The [record of processing](/personal-data/processing-record/) can be drawn for one of them:
 `bounda personal-data inventory --law gdpr`.
 
+Under several laws, what a [forgetting](/personal-data/forgetting/) keeps is what they say together. A
+category one of them requires kept, as the GDPR does on `legal-obligation`, is kept whatever the
+others say. Any other is kept only when every law the app is under lets it be: one that says nothing
+of it lets nothing. A forgetting [after an objection](/personal-data/forgetting/#after-an-objection)
+follows the same rule, and [`forgetTenant`](/personal-data/forgetting-a-tenant/) asks for
+`despiteLegalObligations` while one law requires a category kept. So a law added to `laws` can end
+what a category kept, and the database [waits for you to accept it](/personal-data/changing-the-declaration/).
+
 ## What a category holds
 
 `holds` lists the kinds of personal data a category contains, every one that applies. It says what
