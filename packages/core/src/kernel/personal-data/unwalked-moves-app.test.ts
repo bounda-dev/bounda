@@ -1368,6 +1368,42 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
     },
   );
 
+  it.each<readonly [string, Shape, Shape]>([
+    [
+      "its field moved and was then renamed",
+      { fields: { a: "receipts" } },
+      { fields: { x: "invoices" }, upcast: renaming({ a: "x" }) },
+    ],
+    [
+      "its field was renamed twice as it moved",
+      { fields: { b: "receipts" }, upcast: renaming({ a: "b" }) },
+      { fields: { x: "invoices" }, upcast: [renaming({ a: "b" }), renaming({ b: "x" })] },
+    ],
+  ])(
+    "keeps what was out of the category when that was forgotten, once %s",
+    async (_, then, now) => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      const first = await deploy(adapter, { fields: { a: "contact" } });
+      await first.order();
+      await first.pass(0.01);
+      const before = copy();
+      await first.app.stop();
+      const second = await deploy(adapter, then);
+      await second.pass(0.01);
+      await second.forget("c-1", "contact");
+      await second.app.stop();
+      const live = await deploy(adapter, now);
+      await live.pass(0.01);
+      expect(await live.held()).toEqual({ x: "invoices" });
+      await live.app.stop();
+      const restored = await deploy(before, now);
+      await restored.pass(0.01);
+      expect(await restored.held()).toEqual({ x: "invoices" });
+      expect(await restored.exports("the a")).toBe(true);
+    },
+  );
+
   it("forgets in the field that stayed what it also gives one that moved, as the database does", async () => {
     const { adapter, copy } = files();
     const deploy = deployment();

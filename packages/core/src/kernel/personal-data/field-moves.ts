@@ -117,11 +117,18 @@ export const renamedThrough: RenamedThroughFunction = ([first, ...rest]) => {
   if (first?.field === undefined) return null;
   let known = placesOf(first.field);
   let left = first;
+  let missed = false;
   for (const next of rest) {
-    if (next.field === undefined) continue;
+    if (next.field === undefined) {
+      missed = true;
+      continue;
+    }
     const places = placesOf(next.field);
     const last = known.at(-1) as AcceptedFieldPlace;
-    const taken = places.findLast(({ renamed }) => renamed)?.acceptedAt;
+    // A copy may know nothing of a name between, whose places the field took over with those before.
+    const followed =
+      missed && !left.marked && places.some(({ acceptedAt }) => acceptedAt === last.acceptedAt);
+    const taken = followed ? undefined : places.findLast(({ renamed }) => renamed)?.acceptedAt;
     const together = known
       .slice(1)
       .findLast(({ acceptedAt }) => places.some((place) => place.acceptedAt === acceptedAt));
@@ -136,6 +143,7 @@ export const renamedThrough: RenamedThroughFunction = ([first, ...rest]) => {
       ...since,
     ];
     left = next;
+    missed = false;
   }
   const before = known.slice(0, -1);
   const now = known.at(-1) as AcceptedFieldPlace;

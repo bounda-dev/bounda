@@ -663,6 +663,10 @@ export const walkedAhead: WalkedAheadFunction = (declaration, moved) => {
     : { ...declaration, fields: { ...declaration.fields, ...told } };
 };
 
+// The one taken in last.
+const lastOf = (left: readonly AcceptedField[]): AcceptedField | undefined =>
+  left.toSorted((one, other) => codePointOrder(other.acceptedAt, one.acceptedAt))[0];
+
 // Where the database accepted the values of a field it knows nothing of: in those of the fields of
 // the same event, command or process the code no longer marks, which an upcast may have renamed it
 // from.
@@ -672,9 +676,9 @@ const inheritedOf = (
   id: string,
 ): AcceptedField | undefined => {
   const left = leftBeside(declaration, categories, id);
-  const [first] = left;
-  if (first === undefined) return undefined;
-  const { behind: _, ...field } = first;
+  const last = lastOf(left);
+  if (last === undefined) return undefined;
+  const { behind: _, ...field } = last;
   const behind = Object.assign({}, ...left.map((each) => each.behind));
   return {
     ...field,
@@ -768,6 +772,8 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
   }));
   const fields = [...categories.fields];
   const order = new Map(declared.map(({ name }, at) => [name, at]));
+  const formerIdsIn = (accepted: AcceptedDeclaration | null): readonly string[] =>
+    Object.keys(accepted?.fields ?? {}).filter((id) => !categories.fields.has(id));
   const ownOf = (id: string): string => categories.fields.get(id)?.category as string;
 
   const ownChangesIn = (
@@ -878,10 +884,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       : new Map();
     const sinceFields: ReadonlyMap<string, AcceptedField> = behind
       ? await fromLedger(() =>
-          held.fields(
-            fields.map(([id]) => id),
-            known,
-          ),
+          held.fields([...new Set([...fields.map(([id]) => id), ...formerIdsIn(current)])], known),
         )
       : new Map();
     const differs =
@@ -970,14 +973,26 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
             // A move that waited and has nothing to wait for in the copy was accepted by nobody.
             const unanswered = inLedger !== undefined && markedIn(placed) === own;
             const renamed = inCopy === undefined && inLedger === undefined;
+            // What the one it takes over from waited for, not what any of them did.
+            const from = renamed ? lastOf(leftBeside(accepted, categories, id)) : placed;
             replacedFields.set(id, {
-              ...movedTo(placed, next, acceptedAt, values),
+              ...movedTo(from ?? placed, next, acceptedAt, values),
               ...(unanswered ? { unanswered } : {}),
               ...(renamed ? { renamed } : {}),
             });
           } else if (placed !== inCopy) {
             replacedFields.set(id, inPlace(placed, values));
           }
+        }
+        // Where a name the code no longer marks went since the copy: what is stored under it was there.
+        for (const id of taking ? formerIdsIn(accepted) : []) {
+          const inCopy = acceptedFieldOf(accepted, id) as AcceptedField;
+          const listed = sinceFields.get(id);
+          if (listed === undefined || listed.acceptedAt === inCopy.acceptedAt) continue;
+          replacedFields.set(
+            id,
+            inPlace(withEarlier(listed, inCopy), whereaboutsIn(inCopy, listed)),
+          );
         }
         return {
           categories: Object.fromEntries(replaced),

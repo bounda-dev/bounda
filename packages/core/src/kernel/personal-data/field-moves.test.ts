@@ -86,6 +86,16 @@ describe("where a value stored under another name was", () => {
     expect(placesOf([{ field: undefined, marked: false }, kept(["contact", 0])])).toBe(null);
   });
 
+  it("goes where the field tells a name nothing is known of was, when it went on from there", () => {
+    expect(
+      placesOf([
+        gone(["contact", 0]),
+        { field: undefined, marked: false },
+        kept(["contact", 0], ["receipts", 1, "renamed"], ["invoices", 2, "renamed"]),
+      ]),
+    ).toEqual(["contact@0", "receipts@1", "invoices@2"]);
+  });
+
   it("changes hands when two names that stay moved at once", () => {
     expect(
       placesOf([kept(["contact", 0], ["invoices", 1]), kept(["books", 0], ["offers", 1])]),
