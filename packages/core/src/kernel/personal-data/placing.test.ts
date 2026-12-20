@@ -89,22 +89,24 @@ const opened = async (
   { guarded = false, aggregates = AGGREGATES } = {},
 ) => {
   const stored = await memory().createStorage();
+  let keyReads = 0;
   const storage: Storage = {
     ...stored,
     transact: (work) =>
-      stored.transact((transaction) =>
-        work(
-          guarded
-            ? {
-                ...transaction,
-                eventStore: withReadGuard({
-                  eventStore: transaction.eventStore,
-                  aggregates,
-                  stored: storedTypesOf([]),
-                }),
-              }
-            : transaction,
-        ),
+      stored.transact(({ personalKeys, eventStore, ...transaction }) =>
+        work({
+          ...transaction,
+          personalKeys: {
+            ...personalKeys,
+            find: (...asked) => {
+              keyReads += 1;
+              return personalKeys.find(...asked);
+            },
+          },
+          eventStore: guarded
+            ? withReadGuard({ eventStore, aggregates, stored: storedTypesOf([]) })
+            : eventStore,
+        }),
       ),
   };
   await storage.transact((transaction) =>
@@ -176,7 +178,17 @@ const opened = async (
       return [held.has(value.$personal.key) ? value.$personal.category : "gone"];
     });
   };
-  return { storage, orders, placing, told, sealedIn, write, events, placed };
+  return {
+    storage,
+    orders,
+    placing,
+    told,
+    sealedIn,
+    write,
+    events,
+    placed,
+    keyReads: () => keyReads,
+  };
 };
 
 const walked = async (storage: Storage, position: number): Promise<void> => {
@@ -408,6 +420,24 @@ describe("before a forgetting asked for now", () => {
       address: { $personal: { category: "audits" } },
       partner,
     });
+  });
+
+  it("reads the person's keys no more often for more events in an older shape", async () => {
+    const readsFor = async (events: number): Promise<number> => {
+      const { placing, sealedIn, write, placed, keyReads } = await opened(MOVED, {
+        aggregates: aggregatesOf({
+          personal,
+          schemaVersion: 2,
+          upcasts: [({ address }: { address: unknown }) => ({ address })],
+        }),
+      });
+      for (let at = 1; at <= events; at += 1) await write(day(at), await sealedIn("orders"));
+      const before = keyReads();
+      await placing.now("c-1", () => true);
+      expect(await placed()).toEqual(Array.from({ length: events }, () => "audits"));
+      return keyReads() - before;
+    };
+    expect(await readsFor(2)).toBe(await readsFor(1));
   });
 
   it("notes that its marks walk once it put something, so the walk of any others begins again", async () => {

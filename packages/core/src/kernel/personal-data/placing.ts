@@ -18,7 +18,7 @@ import {
   acceptedFieldOf,
   acceptedOf,
   categoryAt,
-  keepingOf,
+  keepingUnder,
   keepsAsMuch,
   leftWaiting,
   waitingMovesOf,
@@ -34,7 +34,7 @@ import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { fedFrom, namesThrough, olderShapeOf } from "./older-shapes.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import { createResealKeys, type OpenSealedFunction, openSealedWith } from "./resealing.ts";
-import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
+import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
 
 /**
  * Puts a person's values where their fields were accepted to be when a forgetting was asked for,
@@ -125,6 +125,27 @@ export interface PlacedValuesArgs {
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
 }
+
+interface OpenHeldFunction {
+  (
+    keys: Pick<PersonalKeys, "open" | "opened">,
+    person: string,
+    held: readonly HeldPersonalKey[],
+  ): OpenSealedFunction;
+}
+
+// Opens a value of the person under one of the keys listed, without reading it from the store
+// again for each value, and one of anybody else under theirs.
+const openHeld: OpenHeldFunction = (keys, person, held) => {
+  const listed = new Map(held.map(({ key }) => [key.fingerprint, key]));
+  return openSealedWith({
+    opened: async (of, fingerprint) => {
+      if (of !== person) return keys.opened(of, fingerprint);
+      const key = listed.get(fingerprint);
+      return key === undefined ? null : keys.open(person, key);
+    },
+  });
+};
 
 interface FieldOfValue {
   readonly stored: string;
@@ -346,10 +367,10 @@ export const createReaches: CreateReachesFunction =
   async (stores, person, asked, covers) => {
     const declaration = await stores.acceptedDeclaration.get();
     if (!hasMoved(declaration)) return false;
-    const held = new Map(
-      (await stores.personalKeys.list(person)).map((key) => [key.key.fingerprint, key]),
-    );
-    const open = wrapping === undefined ? null : openSealedWith(wrapping.over(stores.personalKeys));
+    const listed = await stores.personalKeys.list(person);
+    const held = new Map(listed.map((key) => [key.key.fingerprint, key]));
+    const open =
+      wrapping === undefined ? null : openHeld(wrapping.over(stores.personalKeys), person, listed);
     for (let after = 0; held.size > 0; ) {
       const events = await stores.eventStore.readByPerson(
         keepingUnread({ person, afterPosition: after, limit: batchSize }),
@@ -428,6 +449,8 @@ interface Again {
   // Whether it reached the value when it was asked for, had it been in the category.
   readonly reached: CoversValueFunction;
   readonly keeps: (category: string) => boolean;
+  // The keys of the person it found.
+  readonly held: readonly HeldPersonalKey[];
 }
 
 // A forgetting asked for now.
@@ -480,11 +503,10 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     by: AskedNow | Again,
   ): Promise<PlacedPage> => {
     const again = "asked" in by ? by : undefined;
-    const sparing =
-      "asked" in by
-        ? by.reached
-        : coveredNow(await transaction.personalKeys.list(person), by.covers);
-    const keeping = await keepingOf(transaction, declared.categories);
+    const listed = "asked" in by ? by.held : await transaction.personalKeys.list(person);
+    const sparing = "asked" in by ? by.reached : coveredNow(listed, by.covers);
+    const declaration = await transaction.acceptedDeclaration.get();
+    const keeping = keepingUnder(declaration, declared.categories);
     const keeps = (category: string): boolean =>
       "asked" in by
         ? by.keeps(category)
@@ -495,8 +517,8 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     const events = await transaction.eventStore.readByPerson(
       keepingUnread({ person, afterPosition: after, limit: batchSize }),
     );
-    const declaration = await transaction.acceptedDeclaration.get();
     const held = wrapping.over(transaction.personalKeys);
+    const open = openHeld(held, person, listed);
     const keys = createResealKeys({ transaction, keys: held });
     const ownKey = async ({ own, kept }: Again, category: string): Promise<PersonalKey> => {
       const key = own.get(category) ?? (await held.createKept(person, category, await kept()));
@@ -518,7 +540,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         event,
         asked: again?.asked,
         reached: again?.reached,
-        open: keys.open,
+        open,
         sparing,
         keeps,
       });
@@ -571,7 +593,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
           if (then !== undefined) named.add(value.$personal.key);
           continue;
         }
-        const opened = await keys.open(value);
+        const opened = await open(value);
         if (opened === null) continue;
         const from = [value.$personal.key];
         const followed = there
@@ -718,6 +740,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         asked,
         since: await givenSince(transaction, personId, asked, given),
         own: new Map(),
+        held,
         reached: ({ $personal }, category) => {
           const key = byFingerprint.get($personal.key);
           return key !== undefined && reached({ ...key, category });
