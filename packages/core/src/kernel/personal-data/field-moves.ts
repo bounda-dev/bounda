@@ -121,7 +121,7 @@ export const renamedThrough: RenamedThroughFunction = ([first, ...rest]) => {
     if (next.field === undefined) continue;
     const places = placesOf(next.field);
     const last = known.at(-1) as AcceptedFieldPlace;
-    const taken = places.find(({ renamed }) => renamed)?.acceptedAt;
+    const taken = places.findLast(({ renamed }) => renamed)?.acceptedAt;
     const together = known
       .slice(1)
       .findLast(({ acceptedAt }) => places.some((place) => place.acceptedAt === acceptedAt));

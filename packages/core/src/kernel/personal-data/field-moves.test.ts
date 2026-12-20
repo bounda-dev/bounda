@@ -41,6 +41,15 @@ describe("where a value stored under another name was", () => {
     ).toEqual(["news@0", "contact@1", "invoices@2"]);
   });
 
+  it("is taken over last by the field's own name, which the one before it took as well", () => {
+    expect(
+      placesOf([
+        gone(["offers", 0], ["contact", 2]),
+        kept(["news", 0], ["receipts", 1, "renamed"], ["invoices", 3, "renamed"]),
+      ]),
+    ).toEqual(["offers@0", "contact@2", "invoices@3"]);
+  });
+
   it("ends where a name went on for another value", () => {
     expect(
       placesOf([

@@ -121,7 +121,7 @@ export const fieldPlace: FieldPlaceFunction = (field, asked) => {
 
 // Whether the code marked the field under its name by then.
 const namedAt = (field: AcceptedField, asked: string): boolean => {
-  const named = placesOf(field).find(({ renamed }) => renamed);
+  const named = placesOf(field).findLast(({ renamed }) => renamed);
   return named === undefined || named.acceptedAt <= asked;
 };
 
