@@ -12,13 +12,12 @@ import type {
   AutomatedDecision,
   AutomatedDecisionGround,
   AutomatedDecisions,
-  AutomatedDecisionsUnder,
+  AutomatedDecisionsOf,
   BoundaApp,
   BoundaClient,
   CallOutcome,
   CancelledCommand,
   CatchUpReadModelsArgs,
-  CategoriesUnder,
   CategoryRetentionStatus,
   CausationContext,
   CheckActorFunction,
@@ -124,6 +123,7 @@ import type {
   PersonalDataAccess,
   PersonalDataBackfillLag,
   PersonalDataCategories,
+  PersonalDataCategoriesOf,
   PersonalDataCategory,
   PersonalDataExport,
   PersonalDataExportHeader,
@@ -1328,19 +1328,30 @@ describe("personal data", () => {
       typeof import("./fixtures/order-app/bounda.personal-data.ts").laws
     >().toEqualTypeOf<["gdpr"]>();
     // By the laws the declaration names: what those admit, alone or under each law's name.
-    expectTypeOf<PersonalData.Categories>().toEqualTypeOf<CategoriesUnder<["gdpr"]>>();
+    type Declared = typeof import("./fixtures/order-app/bounda.personal-data.ts");
+    expectTypeOf<PersonalData.Categories>().toEqualTypeOf<PersonalDataCategoriesOf<Declared>>();
     expectTypeOf<PersonalData.Categories[string]>().toExtend<PersonalDataCategories[string]>();
     expectTypeOf<PersonalDataCategories[string]>().toExtend<PersonalData.Categories[string]>();
-    expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<
-      AutomatedDecisionsUnder<["gdpr"]>
-    >();
-    // Under laws whose type does not say which they are, what any list of laws admits.
-    expectTypeOf<CategoriesUnder<PrivacyLaw[]>>().toEqualTypeOf<PersonalDataCategories>();
-    expectTypeOf<CategoriesUnder<unknown>>().toEqualTypeOf<PersonalDataCategories>();
-    expectTypeOf<AutomatedDecisionsUnder<PrivacyLaw[]>>().toEqualTypeOf<AutomatedDecisions>();
-    expectTypeOf<AutomatedDecisionsUnder<unknown>>().toEqualTypeOf<AutomatedDecisions>();
+    expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<AutomatedDecisionsOf<Declared>>();
+    // For a module without laws, or with laws whose type does not say which they are, what any
+    // list of laws admits: `PersonalDataDeclaration` is what says so.
     expectTypeOf<
-      AutomatedDecisionsUnder<["gdpr"], "profile">[string]["categories"]
+      PersonalDataCategoriesOf<{ readonly other: true }>
+    >().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<
+      PersonalDataCategoriesOf<{ readonly laws: PrivacyLaw[] }>
+    >().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<
+      PersonalDataCategoriesOf<{ readonly laws: string[] }>
+    >().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<
+      AutomatedDecisionsOf<{ readonly other: true }>
+    >().toEqualTypeOf<AutomatedDecisions>();
+    expectTypeOf<
+      AutomatedDecisionsOf<{ readonly laws: PrivacyLaw[] }>
+    >().toEqualTypeOf<AutomatedDecisions>();
+    expectTypeOf<
+      AutomatedDecisionsOf<{ readonly laws: ["gdpr"] }, "profile">[string]["categories"]
     >().toEqualTypeOf<readonly ["profile", ..."profile"[]]>();
     expectTypeOf<PersonalDataCategory["basis"]>().toEqualTypeOf<
       LegalBasis | { readonly gdpr: LegalBasis }

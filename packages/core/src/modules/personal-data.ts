@@ -339,12 +339,9 @@ export type AutomatedDecisions<
   Laws extends readonly PrivacyLaw[] = PersonalDataLaws,
 > = Readonly<Record<string, AutomatedDecision<Category, Laws>>>;
 
-/**
- * `AutomatedDecisions` under the laws `bounda.personal-data.ts` exports as `laws`, which is what
- * the generator's `PersonalData.AutomatedDecisions` is: `ground` takes what those laws admit. Under
- * laws whose type does not say which they are, what any list of laws admits.
- */
-export type AutomatedDecisionsUnder<
+// `AutomatedDecisions` under those laws; under laws whose type does not say which they are, or
+// under what is no list of laws, what any list of laws admits.
+type AutomatedDecisionsUnder<
   Laws,
   Category extends string = PersonalCategoryName,
 > = Laws extends readonly PrivacyLaw[]
@@ -360,17 +357,33 @@ export type AutomatedDecisionsUnder<
  */
 export type PersonalDataCategories = Readonly<Record<string, PersonalDataCategory | NoCategory>>;
 
-/**
- * `PersonalDataCategories` under the laws `bounda.personal-data.ts` exports as `laws`, which is
- * what the generator's `PersonalData.Categories` is: `basis`, `special`, `criminal` and
- * `erasureExemption` take what those laws admit, alone or one per law. Under laws whose type does
- * not say which they are, what any list of laws admits.
- */
-export type CategoriesUnder<Laws> = Laws extends readonly PrivacyLaw[]
+// As `AutomatedDecisionsUnder`, of the categories.
+type CategoriesUnder<Laws> = Laws extends readonly PrivacyLaw[]
   ? number extends Laws["length"]
     ? PersonalDataCategories
     : Readonly<Record<string, PersonalDataCategory<Laws> | NoCategory>>
   : PersonalDataCategories;
+
+// What the module exports as `laws`, whatever it is.
+type ExportedLaws<Module> = Module extends { readonly laws: infer Laws } ? Laws : unknown;
+
+/**
+ * `PersonalDataCategories` for the module `bounda.personal-data.ts` is, which is what the
+ * generator's `PersonalData.Categories` is: `basis`, `special`, `criminal` and `erasureExemption`
+ * take what the laws it exports as `laws` admit, alone or one per law. For a module that exports no
+ * laws, or laws whose type does not say which they are, what any list of laws admits.
+ */
+export type PersonalDataCategoriesOf<Module> = CategoriesUnder<ExportedLaws<Module>>;
+
+/**
+ * `AutomatedDecisions` for the module `bounda.personal-data.ts` is, which is what the generator's
+ * `PersonalData.AutomatedDecisions` is: `ground` takes what the laws it exports as `laws` admit,
+ * alone or one per law, as `PersonalDataCategoriesOf` says of a category.
+ */
+export type AutomatedDecisionsOf<
+  Module,
+  Category extends string = PersonalCategoryName,
+> = AutomatedDecisionsUnder<ExportedLaws<Module>, Category>;
 
 /**
  * `bounda.personal-data.ts`.

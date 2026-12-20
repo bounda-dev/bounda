@@ -42,8 +42,8 @@ import type * as core from "@bounda-dev/core";
 import type { PersonalDataLaws } from "@bounda-dev/core/law";
 export declare namespace PersonalData {
   type Laws = PersonalDataLaws;
-  type Categories = core.CategoriesUnder<(typeof import("./declared.ts"))["laws"]>;
-  type AutomatedDecisions = core.AutomatedDecisionsUnder<(typeof import("./declared.ts"))["laws"], string>;
+  type Categories = core.PersonalDataCategoriesOf<typeof import("./declared.ts")>;
+  type AutomatedDecisions = core.AutomatedDecisionsOf<typeof import("./declared.ts")>;
 }
 `;
 
@@ -119,6 +119,21 @@ const FILES = {
     "export const automatedDecisions = {",
     ...Object.entries(DECISIONS).map(([name, decision]) => `  ${name}: ${decision},`),
     "} satisfies PersonalData.AutomatedDecisions;",
+  ],
+  // A declaration that exports no laws, and the contracts and the check generated for it.
+  "lawless.ts": [
+    'import type { Lawless } from "./lawlesscheck.ts";',
+    `export const categories = { orders: ${DECLARED.shared} } satisfies Lawless.Categories;`,
+    "export const automatedDecisions = {} satisfies Lawless.AutomatedDecisions;",
+  ],
+  "lawlesscheck.ts": [
+    'import type * as core from "@bounda-dev/core";',
+    "type Expect<Check extends true> = Check;",
+    "export declare namespace Lawless {",
+    '  type Categories = core.PersonalDataCategoriesOf<typeof import("./lawless.ts")>;',
+    '  type AutomatedDecisions = core.AutomatedDecisionsOf<typeof import("./lawless.ts")>;',
+    "}",
+    'export type lawless = Expect<core.DeclaresPersonalData<typeof import("./lawless.ts")>>;',
   ],
   "checked.ts": [
     'import type { DeclaresPersonalData } from "@bounda-dev/core";',
@@ -287,7 +302,7 @@ describe("what the compiler says, where it is declared, of a value under two law
         "groundUnanswered",
       ].sort(),
     );
-    expect([...errors.keys()].sort()).toEqual(["checked.ts", "declared.ts"]);
+    expect([...errors.keys()].sort()).toEqual(["checked.ts", "declared.ts", "lawlesscheck.ts"]);
   });
 });
 
@@ -331,5 +346,18 @@ describe("what .bounda/types.ts says of a declaration under two laws, by the nam
     expect([...(errors.get("checked.ts")?.keys() ?? [])].sort()).toEqual(
       ["normAlone", "unanswered", "conditionAlone", "contradicted", "groundAlone"].sort(),
     );
+  });
+});
+
+describe("what .bounda/types.ts says of a declaration that exports no laws", () => {
+  it("is that it must export them, and nothing of the contracts it types the file by", () => {
+    expect(errors.get("lawless.ts")).toBeUndefined();
+    expect([...(errors.get("lawlesscheck.ts")?.keys() ?? [])]).toEqual(["lawless"]);
+    expect(errors.get("lawlesscheck.ts")?.get("lawless")).toEqual([
+      {
+        at: "core",
+        says: `Type '${JSON.stringify('bounda.personal-data.ts must export laws, the privacy laws the app is under, ["gdpr"]: gdpr is the only one Bounda admits')}' does not satisfy the constraint 'true'.`,
+      },
+    ]);
   });
 });

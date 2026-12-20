@@ -428,11 +428,11 @@ const emitRootContracts = (model: ProjectModel, path: string): readonly string[]
           ["Laws", "core.PersonalDataLaws"],
           [
             "Categories",
-            `core.CategoriesUnder<(${typeofImport(path, model.personalData.path)})["laws"]>`,
+            `core.PersonalDataCategoriesOf<${typeofImport(path, model.personalData.path)}>`,
           ],
           [
             "AutomatedDecisions",
-            `core.AutomatedDecisionsUnder<(${typeofImport(path, model.personalData.path)})["laws"]>`,
+            `core.AutomatedDecisionsOf<${typeofImport(path, model.personalData.path)}>`,
           ],
         ]),
       ]),
