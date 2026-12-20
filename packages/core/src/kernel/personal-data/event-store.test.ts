@@ -741,6 +741,15 @@ describe("withPersonalData", () => {
       },
       "account",
     ],
+    [
+      "through a new name of its type and an upcast that renames it",
+      "customerCharged",
+      {
+        formerly: ["CustomerBilled"],
+        upcasts: [({ iban, ...rest }: { readonly iban: string }) => ({ ...rest, account: iban })],
+      },
+      "account",
+    ],
   ])(
     "tells the category a field opened was sealed under and the one it is in since, %s",
     async (_, type, upcast, field) => {

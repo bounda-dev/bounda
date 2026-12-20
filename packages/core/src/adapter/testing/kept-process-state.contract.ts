@@ -550,6 +550,23 @@ export const keptProcessStateContract: KeptProcessStateContractFunction = ({ cre
       expect(await world.letters()).toEqual([]);
     });
 
+    it.each([
+      { move: "waits", accepted: false },
+      { move: "is accepted", accepted: true },
+    ])(
+      "puts in force what the person gives again in the category its field leaves, once the move $move",
+      async ({ accepted }) => {
+        const world = await open();
+        await backThen()(world);
+        await world.deploy({ moved: true });
+        if (accepted) await world.accept();
+        await world.order("old");
+        await world.order("newer");
+        await world.deploy({ moved: true, exempt: false });
+        expect(await world.ask("nothing")).toEqual({ first: "old", last: "newer" });
+      },
+    );
+
     it("keeps it through the events of a failed instance that no handler takes any more", async () => {
       const world = await open();
       await keptThen("fail", "count")(world);

@@ -292,7 +292,11 @@ back as it was read, the value stays in force.
 The other is a person who is back and gives the value a forgetting kept, in an event's field of one
 category, to a projection or a process that reads it in another. Only a field of the same category
 [gives it again](/personal-data/read-models/#written-back-by-a-projection), so there it stays
-restricted, and goes when the retention of the kept one ends. A different value is in force.
+restricted, and goes when the retention of the kept one ends. A different value is in force. A field no
+longer marked personal gives nothing again either. Nor does, in a read model, one left in the category
+its column moved from: a rebuild fills the rows under the new category, and nothing in them tells the old
+one. The state of a process, which no rebuild fills, keeps the category each value was kept in, and there
+a field of either gives it again.
 
 And it covers less than it might in two others. One is a copy in another category: a projection or a
 process that reads a kept value and writes it in a field of another category, at an event that gives the

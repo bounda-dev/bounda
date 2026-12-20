@@ -112,23 +112,21 @@ export const writtenKey: WrittenKeyFunction = async ({
   const asEvent = () => keys.forWrite(person, category, handlings.at(-1)?.event ?? event, value);
   if (person === null) return asEvent();
   const reads = handlings.flatMap((one) => one.reads.filter((read) => read.person === person));
-  // Whether a kept value read in the category gives it too. As the person's keys say it, for a
-  // value in the clear: see below.
-  const keptHere = async (): Promise<boolean> => {
-    const holding = reads.filter(
-      (read) =>
-        read.category === category && fieldsGiving({ payload: [read.value] }, value).length > 0,
-    );
-    const held = await Promise.all(holding.map(({ key }) => keys.forOpen(person, key.fingerprint)));
-    return held.some((key) => key === null || key.retained);
-  };
-  let onlyAgain: boolean | undefined;
+  // Kept as the person's keys say it, for a value in the clear: see below.
+  const read = await Promise.all(
+    reads
+      .filter(
+        (one) =>
+          one.category === category && fieldsGiving({ payload: [one.value] }, value).length > 0,
+      )
+      .map(({ key }) => keys.forOpen(person, key.fingerprint)),
+  );
+  const onlyAgain = read.some((key) => key === null || key.retained);
   for (const { event: giver } of handlings.toReversed()) {
     if (giver === null) continue;
-    let fields = fieldsGiving(giver, value);
-    if (fields.length === 0) continue;
-    onlyAgain ??= await keptHere();
-    if (onlyAgain) fields = givenAgain({ event: giver, person, categories: [category], value });
+    const fields = onlyAgain
+      ? givenAgain({ event: giver, person, categories: [category], value })
+      : fieldsGiving(giver, value);
     const given = await Promise.all(
       fields.map((field) => keys.forWrite(person, category, giver, field)),
     );

@@ -51,8 +51,9 @@ interface Deploy {
   readonly clear?: boolean;
   // The category of the events' contract.
   readonly contractIn?: string;
-  // The category of the events' address, and of every column that keeps it.
+  // The category of the events' address, and of every column that keeps it unless `columnsIn` says.
   readonly addressIn?: string;
+  readonly columnsIn?: string;
   // A second projection of `moved`, which runs after the project's own.
   readonly afterMoved?: Project;
   // That of an event that only says something, of the person's in `contact` or of nobody's.
@@ -67,6 +68,7 @@ const registryOf = (
     clear = true,
     contractIn = "contracts",
     addressIn = "invoices",
+    columnsIn = addressIn,
     afterMoved = async () => {},
     onSaid = async () => {},
   }: Deploy,
@@ -162,15 +164,15 @@ const registryOf = (
           fields: ({ f }: FieldsArgs) => ({
             rowId: f.string().primaryKey().notPersonal(),
             customerId: f.string().index().person(),
-            address: f.string().optional().personal(category(addressIn)),
+            address: f.string().optional().personal(category(columnsIn)),
             contract: f.string().optional().personal(category("contracts")),
             email: f.string().optional().personal(category("contact")),
             plain: f
               .string()
               .optional()
-              .personal({ ...category(addressIn), ...(clear ? { clear: true } : {}) }),
-            all: f.json().optional().personal(category(addressIn)),
-            since: f.date().optional().personal(category(addressIn)),
+              .personal({ ...category(columnsIn), ...(clear ? { clear: true } : {}) }),
+            all: f.json().optional().personal(category(columnsIn)),
+            since: f.date().optional().personal(category(columnsIn)),
           }),
         },
         projections: {
@@ -629,6 +631,31 @@ it.each(
       await next.move("r-2", OLD);
     }
     expect(await opened()).toEqual([{ rowId: "r-2", address: OLD }]);
+  },
+);
+
+// Filled again under the category the columns are in now, the rows tell nothing of the one they left.
+it.each(
+  adapters.flatMap(([name, adapterOf]) => [
+    { name, adapterOf, rebuilt: false, when: "not rebuilt" },
+    { name, adapterOf, rebuilt: true, when: "rebuilt" },
+  ]),
+)(
+  "leaves restricted a kept value given again in a field left in the category its column moved from, $when, $name",
+  async ({ adapterOf, rebuilt }) => {
+    const adapter = adapterOf();
+    const project = into((row) => ({ address: row.address, plain: row.plain }));
+    const first = await setUp(adapter, project);
+    await first.order("r-1", OLD);
+    await first.forget();
+    await first.order("r-3", NEW);
+    await first.app.stop();
+    const next = await setUp(adapter, project, { columnsIn: "contracts" });
+    if (rebuilt) await next.app.rebuildReadModel("homes");
+    await next.move("r-2", OLD);
+    const { open, kept } = await next.settled();
+    expect(open.map(({ rowId }) => rowId)).toEqual(["r-3"]);
+    expect(kept).toContainEqual({ rowId: "r-2", address: OLD, plain: OLD });
   },
 );
 
