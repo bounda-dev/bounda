@@ -11,6 +11,7 @@ import { type BoundaApp, createApp } from "../../app.ts";
 import { BACKFILL_FOLLOW_INTERVAL_MS } from "../backfill.ts";
 import { createEphemeralKeys } from "../ephemeral-keys.ts";
 import { HELD_RECHECK_MS } from "../held-text.ts";
+import type { Searched } from "./expected.ts";
 import { type Declaration, registryOf } from "./registry.ts";
 import type { Basis, ReadModel, Step, Value, Written } from "./state.ts";
 
@@ -92,9 +93,9 @@ export interface World {
   exported(person: string): Promise<unknown>;
   rows(readModel: ReadModel, basis: Basis): Promise<readonly Readonly<Record<string, unknown>>[]>;
   /**
-   * The entries a search by an email finds, on a basis that reads them all.
+   * The entries a search by a value finds.
    */
-  byEmail(email: string): Promise<readonly unknown[]>;
+  search(by: Searched, text: string, basis: Basis): Promise<readonly unknown[]>;
   /**
    * The state a command is given, or `null` when it is refused.
    */
@@ -312,7 +313,8 @@ export const createWorld = async (
     },
     exported: (person) => app.exportPersonalData(person),
     rows: (readModel, basis) => query(readModel, undefined, basis),
-    byEmail: (email) => query("entriesByEmail", { email }, "legal-claims"),
+    search: (by, text, basis) =>
+      query(by === "email" ? "entriesByEmail" : "entriesByTaxId", { [by]: text }, basis),
     state: async (person) => {
       heard = null;
       await command("peek", { customerId: person });

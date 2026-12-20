@@ -1,5 +1,4 @@
 import type { ReadModelTransaction } from "../../adapter/adapter.ts";
-import { RETAINED_KEY_PREFIX } from "../../adapter/storage/sealed-fields.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import type { FieldType } from "../../modules/view.ts";
 import { type PersonalKey, seal, unseal } from "../personal-data/crypto.ts";
@@ -7,6 +6,7 @@ import { digest } from "./fingerprint.ts";
 import {
   fingerprintIn,
   indexOf,
+  keyTextOf,
   parseEnvelope,
   type SealingContext,
   sealedValues,
@@ -106,16 +106,16 @@ export const settledPatch: SettledPatchFunction = async ({ context, stored, rein
       patch[field.field] = JSON.stringify(
         await seal({ key, person: "", category: field.category, value: clear }),
       );
-      patch[field.keyField] = key.fingerprint;
+      patch[field.keyField] = keyTextOf(null);
       if (field.indexField !== null) patch[field.indexField] = null;
       continue;
     }
     if (envelope === null) {
       if (stored[field.keyField] === undefined || stored[field.keyField] === null) {
         const key = await keys.forWrite(owner, field.category, null);
-        patch[field.keyField] = key.retained
-          ? `${RETAINED_KEY_PREFIX}${key.fingerprint}`
-          : key.fingerprint;
+        patch[field.keyField] = keyTextOf(
+          owner === null ? null : await keys.forOpen(owner, key.fingerprint),
+        );
       }
       continue;
     }
@@ -128,8 +128,8 @@ export const settledPatch: SettledPatchFunction = async ({ context, stored, rein
     const key = await keys.forOpen(sealedFor, fingerprint);
     const opened = key === null ? null : await unseal({ key, sealed: envelope });
     if (missingKey) {
-      patch[field.keyField] =
-        key?.retained === true ? `${RETAINED_KEY_PREFIX}${fingerprint}` : fingerprint;
+      patch[field.keyField] = keyTextOf(key);
+      if (key === null && field.indexField !== null) patch[field.indexField] = null;
     }
     if (field.sealed) {
       if (missingIndex && field.indexField !== null && opened !== null) {

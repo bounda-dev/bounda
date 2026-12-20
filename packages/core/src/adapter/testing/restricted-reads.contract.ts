@@ -166,6 +166,46 @@ export const restrictedReadsContract: RestrictedReadsContractFunction = ({
       expect(await orders.restricted.among(["dan"], "unrestricted")).toEqual(new Set());
     });
 
+    it("takes the index of a kept value for none of several, as `ne` asks while a reseal moves the table", async () => {
+      const people = await adapter.createReadModel<Record<string, unknown>>({
+        name: "people",
+        fields: storedFields({
+          readModel: "people",
+          fields: {
+            personId: f.string().primaryKey().person(),
+            email: f.string().optional().index().personal({ category: "profile" }),
+            phone: f.string().optional().personal({ category: "marketing" }),
+          },
+        }),
+        logger: silentLogger,
+      });
+      const inForce = { phone: "sealed", phone__key: "f-1" };
+      await people.table.upsert({
+        ...inForce,
+        personId: "ana",
+        email: "sealed",
+        email__key: KEPT,
+        email__index: "i-1",
+      });
+      await people.table.upsert({
+        ...inForce,
+        personId: "bo",
+        email: "sealed",
+        email__key: "f-1",
+        email__index: "i-1",
+      });
+      await people.table.upsert({ ...inForce, personId: "cy" });
+      const other = async (table: typeof people.table) =>
+        (
+          await table.findMany({
+            where: { email__index: { nin: ["i-1", "i-2"] } } as never,
+            orderBy: { field: "personId", direction: "asc" },
+          })
+        ).map((row) => row.personId);
+      expect(await other(people.restricted.unrestricted)).toEqual(["ana", "cy"]);
+      expect(await other(people.restricted.retained)).toEqual(["cy"]);
+    });
+
     it("leaves out of a read model without personal fields only the persons restricted as a whole", async () => {
       await write(async (store) => {
         await store.request("ana", [{ ground: "legal-claims", categories: null }]);

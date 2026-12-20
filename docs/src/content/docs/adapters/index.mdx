@@ -143,7 +143,8 @@ export const repository: Query.RepositoryFunction = ({ customerId, client }) =>
 - **`client.unrestricted()`** leaves out the rows of persons whose processing is restricted. A read model with
   a field marked `.person()` requires it in every statement
   ([restricted rows](/guides/read-models/#restricted-rows)). It binds no parameter, so it fits either
-  engine's placeholders.
+  engine's placeholders. `client.unrestricted("o", { matching: ["email"] })` also reads the rows that
+  hold [a value a forgetting kept](/personal-data/read-models/#in-sql-you-write) beside one in force.
 - **A sealed column** comes back opened through `client.get` and `client.all`, and as text through
   `client.raw`.
 - **To match a sealed column**, compare its blind index column to `await client.blindIndex(field, value)`.

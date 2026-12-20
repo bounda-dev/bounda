@@ -35,7 +35,7 @@ deadLetterStoreContract({ create: openStorage });
 | Each store | `eventStoreContract`, `snapshotStoreContract`, `checkpointStoreContract`, `inboxLedgerContract`, `schedulerContract`, `idempotencyStoreContract`, `deadLetterStoreContract`, `subscriberFailureStoreContract`, `personStoreContract`, `personalKeyStoreContract`, `recipientStoreContract`, `acceptedDeclarationStoreContract` |
 | Transactions across them, and the tenant's fence | `storageTransactionContract`, `tenancyContract`, `tenantFenceContract` |
 | The tables, and their upgrades | `storageSchemaContract`, `latestSchemaContract` |
-| Read models | `tableContract`, `viewContract`, `readModelTransactionContract`, `readModelRebuildContract`, `restrictedReadsContract`, `restrictedSqlContract` |
+| Read models | `tableContract`, `viewContract`, `readModelTransactionContract`, `readModelRebuildContract`, `restrictedReadsContract`, `restrictedSqlContract`, `keptValuesContract` |
 | What uses the whole adapter: exports, the access log, retention and inspection | `personalDataExportContract`, `tenantExportContract`, `accessLogContract`, `deadLetterRetentionContract`, `subscriberFailureRetentionContract`, `inspectionContract` |
 | A tenant key store and a forget ledger, if it has them | `tenantKeyStoreContract`, `forgetLedgerContract` |
 | A restored backup | `restoreContract` ([how to run it](/guides/after-a-restore/#for-adapter-authors)) |

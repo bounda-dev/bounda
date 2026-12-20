@@ -227,15 +227,16 @@ const sorted = (rows: readonly Readonly<Record<string, unknown>>[], stale: Reado
     .sort();
 
 const checkRebuilt = async (world: World, expected: Expected, say: Say): Promise<void> => {
-  const { stale, regained, lost, emails, short } = expected;
+  const { stale, regained, lost, short } = expected;
   const apart = new Set([...stale, ...regained, ...lost]);
+  await checkSearches(world, expected, say);
   for (const readModel of READ_MODELS) {
     const read = () => Promise.all(BASES.map((basis) => world.rows(readModel, basis)));
     const id = readModel === "entries" ? "entryId" : "customerId";
     const live = await read();
     await world.rebuild(readModel);
     const rebuilt = await read();
-    // A row that holds such a copy is hidden with it, and shown once a rebuild leaves it out, or
+    // A row that holds such a copy is shown for it, and left out once a rebuild leaves it out, or
     // the other way round.
     const copied = new Set(
       [...live, ...rebuilt]
@@ -256,10 +257,22 @@ const checkRebuilt = async (world: World, expected: Expected, say: Say): Promise
         say(`${readModel} rebuilt is, on ${basis ?? "no basis"}, ${is}, and was ${was}`);
     }
   }
-  for (const { text, held } of emails) {
-    const found = valuesIn(await world.byEmail(text));
-    if (found.has(text) !== held || (!held && found.size > 0)) {
-      say(`a search by ${text} finds ${found.size === 0 ? "nothing" : [...found].join(", ")}`);
+  await checkSearches(world, expected, say);
+};
+
+// A search finds what its query reads, and tells nothing of the rest: not even that a row has it.
+const checkSearches = async (world: World, expected: Expected, say: Say): Promise<void> => {
+  for (const basis of BASES) {
+    const { must, may } = expected.rows("entries", basis);
+    for (const { by, text } of expected.searched) {
+      if (may.includes(text)) continue;
+      const read = must.includes(text);
+      const found = valuesIn(await world.search(by, text, basis));
+      if (found.has(text) !== read || (!read && found.size > 0)) {
+        say(
+          `a search by ${text} on ${basis ?? "no basis"} finds ${found.size === 0 ? "nothing" : [...found].join(", ")}`,
+        );
+      }
     }
   }
 };

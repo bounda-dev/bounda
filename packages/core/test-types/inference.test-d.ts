@@ -196,6 +196,7 @@ import type {
   RowOf,
   ScheduledDispatch,
   SchemaStatus,
+  SealedField,
   SetFilter,
   SpecialCategoryCondition,
   SpecialCategoryData,
@@ -220,6 +221,7 @@ import type {
   UnreadableStatus,
   UnreadableSubscriberLag,
   UnrestrictAccess,
+  UnrestrictedOptions,
   UnrestrictOptions,
   Where,
   WithholdingReason,
@@ -2286,6 +2288,10 @@ describe("read models", () => {
     >();
     expectTypeOf<OrderableField<Customer, Types>>().toEqualTypeOf<"customerId" | "joined">();
     expectTypeOf<LookupField<Customer, Types>>().toEqualTypeOf<"email">();
+    expectTypeOf<SealedField<Customer, Types>>().toEqualTypeOf<"email" | "note">();
+    expectTypeOf<UnrestrictedOptions<Customer, Types>["matching"]>().toEqualTypeOf<
+      readonly ("email" | "note")[]
+    >();
     expectTypeOf<FieldFilter<string | null, "lookup">>().toEqualTypeOf<
       string | null | SetFilter<string>
     >();
@@ -2304,6 +2310,9 @@ describe("read models", () => {
       expectTypeOf(await client.blindIndexes("email", "ana@example.com")).toEqualTypeOf<
         readonly string[]
       >();
+      client.unrestricted("c", { matching: ["email", "note"] });
+      // @ts-expect-error a field in the clear is not sealed, so a statement names none of it
+      client.unrestricted("c", { matching: ["joined"] });
       // @ts-expect-error nor every index of one
       await client.blindIndexes("note", "x");
       // @ts-expect-error a blind index matches by equality, never by a range

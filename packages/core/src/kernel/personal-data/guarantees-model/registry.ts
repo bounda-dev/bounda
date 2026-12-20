@@ -74,7 +74,7 @@ interface Projecting<Row extends object> {
 }
 
 interface Querying<Row extends object> {
-  readonly query: { readonly payload: { readonly email: string } };
+  readonly query: { readonly payload: Readonly<Record<string, string>> };
   readonly table: Table<Row>;
 }
 
@@ -242,7 +242,11 @@ export const registryOf = (
               .optional()
               .index()
               .personal({ category: "contact" as never }),
-            taxId: column(f, "invoices"),
+            taxId: f
+              .string()
+              .optional()
+              .index()
+              .personal({ category: "invoices" as never }),
             address: column(f, "contact"),
             note: column(f, "records"),
           }),
@@ -255,7 +259,12 @@ export const registryOf = (
           entriesByEmail: {
             payload: ({ z }: PayloadArgs) => z.object({ email: z.string() }),
             handler: ({ query, table }: Querying<EntryRow>) =>
-              table.findMany({ where: { email: query.payload.email } }),
+              table.findMany({ where: { email: query.payload.email as string } }),
+          },
+          entriesByTaxId: {
+            payload: ({ z }: PayloadArgs) => z.object({ taxId: z.string() }),
+            handler: ({ query, table }: Querying<EntryRow>) =>
+              table.findMany({ where: { taxId: query.payload.taxId as string } }),
           },
         },
       },

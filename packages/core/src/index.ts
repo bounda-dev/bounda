@@ -14,10 +14,12 @@ export type {
   OrderableField,
   RangeFilter,
   ReadClient,
+  SealedField,
   SetFilter,
   StoredReadClient,
   Table,
   TableOrder,
+  UnrestrictedOptions,
   Where,
 } from "./adapter/storage/table.ts";
 export * from "./contracts/index.ts";

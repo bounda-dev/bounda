@@ -5,7 +5,8 @@ import {
   type RestrictedReads,
   restrictedFieldsOf,
 } from "../storage/restricted-persons.ts";
-import { RETAINED_KEY_PREFIX } from "../storage/sealed-fields.ts";
+import { FORGOTTEN_KEY, keyFieldOf, RETAINED_KEY_PREFIX } from "../storage/sealed-fields.ts";
+import type { Table } from "../storage/table.ts";
 import type { SqlDialect } from "./dialect.ts";
 import { quoteIdentifier } from "./identifiers.ts";
 import { WHOLE_PERSON } from "./person-store.ts";
@@ -127,36 +128,40 @@ export interface RetainedRowsConditionArgs {
    * The key columns of the row, qualified and quoted.
    */
   readonly keys: readonly string[];
-  readonly dialect: Pick<SqlDialect, "placeholder">;
+  /**
+   * Those of the fields kept in the clear.
+   */
+  readonly clear: readonly string[];
+  readonly dialect: Pick<SqlDialect, "literal">;
 }
 
 export interface RetainedRowsConditionFunction {
-  (args: RetainedRowsConditionArgs): SqlCondition;
+  (args: RetainedRowsConditionArgs): string;
 }
-
-const retainedSql = (keys: readonly string[], pattern: (index: number) => string): string =>
-  keys.map((key, index) => `(${key} IS NULL OR ${key} NOT LIKE ${pattern(index)})`).join(" AND ");
 
 const RETAINED_PATTERN = `${RETAINED_KEY_PREFIX}%`;
 
-/**
- * True for a row with no value under a key a forgetting kept under an erasure exemption.
- */
-export const retainedRowsCondition: RetainedRowsConditionFunction = ({ keys, dialect }) => {
-  return (offset) => ({
-    sql: retainedSql(keys, (index) => dialect.placeholder(offset + index + 1)),
-    params: keys.map(() => RETAINED_PATTERN),
-  });
-};
+const noneRetained = (keys: readonly string[], { literal }: Pick<SqlDialect, "literal">): string =>
+  keys
+    .map((key) => `(${key} IS NULL OR ${key} NOT LIKE ${literal(RETAINED_PATTERN)})`)
+    .join(" AND ");
 
-const both =
-  (first: SqlCondition, second: SqlCondition | null): SqlCondition =>
-  (offset) => {
-    const one = first(offset);
-    if (second === null) return one;
-    const other = second(offset + one.params.length);
-    return { sql: `${one.sql} AND ${other.sql}`, params: [...one.params, ...other.params] };
-  };
+/**
+ * True for a row a query on no basis reads, for what forgettings kept under an erasure exemption:
+ * one with no value under a key they kept, or with one under a key in force and none of those kept
+ * in the clear. It binds no parameter.
+ */
+export const retainedRowsCondition: RetainedRowsConditionFunction = ({ keys, clear, dialect }) => {
+  const inForce = keys
+    .map(
+      (key) =>
+        `(${key} <> ${dialect.literal(FORGOTTEN_KEY)} AND ${key} NOT LIKE ${dialect.literal(RETAINED_PATTERN)})`,
+    )
+    .join(" OR ");
+  const mixed =
+    clear.length === 0 ? `(${inForce})` : `(${noneRetained(clear, dialect)} AND (${inForce}))`;
+  return `((${noneRetained(keys, dialect)}) OR ${mixed})`;
+};
 
 export interface CreateSqlRestrictedReadsArgs {
   readonly readModel: string;
@@ -194,7 +199,7 @@ export const createSqlRestrictedReads: CreateSqlRestrictedReadsFunction = <Row e
   restrictedPersons,
 }: CreateSqlRestrictedReadsArgs): RestrictedReads<Row> => {
   const restricted = restrictedFieldsOf(fields);
-  const tableOf = (reads?: SqlCondition) =>
+  const tableOf = (reads?: SqlCondition, kept?: Readonly<Record<string, string>>) =>
     createSqlTable<Row>({
       readModel,
       table,
@@ -202,6 +207,7 @@ export const createSqlRestrictedReads: CreateSqlRestrictedReadsFunction = <Row e
       dialect,
       executor,
       ...(reads ? { reads } : {}),
+      ...(kept ? { kept } : {}),
     });
   const plain = tableOf();
   const columns = columnsOf({ readModel, fields, dialect });
@@ -217,17 +223,30 @@ export const createSqlRestrictedReads: CreateSqlRestrictedReadsFunction = <Row e
           categories: restricted.categories,
           dialect,
         });
-  const retained =
-    restricted === null || restricted.keyFields.length === 0
-      ? null
-      : retainedRowsCondition({ keys: restricted.keyFields.map(qualified), dialect });
+  const unrestricted = (): Table<Row> => {
+    if (restricted === null || requested === null) return plain;
+    if (restricted.keyFields.length === 0) return tableOf(requested);
+    const retained = retainedRowsCondition({
+      keys: restricted.keyFields.map(qualified),
+      clear: restricted.clearKeyFields.map(qualified),
+      dialect,
+    });
+    const kept = Object.entries(restricted.keyFieldByIndex).map(([index, key]) => [
+      index,
+      `(${qualified(key)} IS NOT NULL AND ${qualified(key)} LIKE ${dialect.literal(RETAINED_PATTERN)})`,
+    ]);
+    return tableOf((offset) => {
+      const { sql, params } = requested(offset);
+      return { sql: `${sql} AND ${retained}`, params };
+    }, Object.fromEntries(kept));
+  };
   const tables = {
-    unrestricted: requested === null ? plain : tableOf(both(requested, retained)),
+    unrestricted: unrestricted(),
     retained: requested === null ? plain : tableOf(requested),
   };
   return {
     ...tables,
-    condition: (view, alias) => {
+    condition: (view, alias, matching) => {
       // Unquoted, an alias reads as the copy's name, in either engine, whatever its case.
       if (alias !== undefined && `"${alias.toLowerCase()}"` === restrictedPersons) {
         throw new ConfigurationError(
@@ -244,10 +263,15 @@ export const createSqlRestrictedReads: CreateSqlRestrictedReadsFunction = <Row e
         requestedCategories(restricted.categories).map(dialect.literal),
       );
       if (view === "retained" || restricted.keyFields.length === 0) return `(${requestedPart})`;
-      const retainedPart = retainedSql(restricted.keyFields.map(on), () =>
-        dialect.literal(RETAINED_PATTERN),
-      );
-      return `(${requestedPart} AND ${retainedPart})`;
+      const keys = restricted.keyFields.map(on);
+      if (matching === undefined) return `(${requestedPart} AND ${noneRetained(keys, dialect)})`;
+      const read = retainedRowsCondition({
+        keys,
+        clear: restricted.clearKeyFields.map(on),
+        dialect,
+      });
+      const matched = matching.map((field) => on(keyFieldOf(field)));
+      return `(${[requestedPart, read, ...(matched.length === 0 ? [] : [noneRetained(matched, dialect)])].join(" AND ")})`;
     },
     among: async (persons, view) => {
       const found = new Set<string>();

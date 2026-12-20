@@ -33,10 +33,10 @@ export interface MemoryTable<Row> extends Table<Row> {
   readonly key: string;
   readonly columns: readonly ColumnDefinition[];
   /**
-   * The table, its reads leaving out the rows `keep` refuses before a page is cut or counted, as a
-   * condition in SQL would; its writes are the table's.
+   * The table, its reads matching each row as `seen` gives it and leaving out those it gives `null`
+   * for before a page is cut or counted, as a condition in SQL would; its writes are the table's.
    */
-  keeping(keep: (row: Readonly<Record<string, unknown>>) => boolean): Table<Row>;
+  seenAs(seen: (row: Stored) => Stored | null): Table<Row>;
   unsettled(args: UnsettledRowsArgs): Promise<readonly Row[]>;
 }
 
@@ -156,13 +156,23 @@ export const createMemoryTable: CreateMemoryTableFunction = <Row extends object>
     );
   }
 
+  const matching = (
+    where: Where<Row> | undefined,
+    seen: (stored: Stored) => Stored | null,
+  ): Stored[] => {
+    const matches = matcher(where);
+    return [...rows.values()].filter((stored) => {
+      const read = seen(stored);
+      return read !== null && matches(read);
+    });
+  };
+
   const select = (
     args: FindManyArgs<Row> = {},
-    keep: (stored: Stored) => boolean = () => true,
+    seen: (stored: Stored) => Stored | null = (stored) => stored,
   ): Row[] => {
     assertPage(args);
-    const matches = matcher(args.where);
-    const selected = [...rows.values()].filter((stored) => matches(stored) && keep(stored));
+    const selected = matching(args.where, seen);
     if (args.orderBy !== undefined) {
       const { field, direction } = args.orderBy;
       const column = columnFor({ field, columns });
@@ -245,14 +255,11 @@ export const createMemoryTable: CreateMemoryTableFunction = <Row extends object>
         for (const [key, row] of saved) rows.set(key, row);
       };
     },
-    keeping: (keep) => ({
+    seenAs: (seen) => ({
       ...table,
-      findOne: async (where) => select({ where, limit: 1 }, keep)[0] ?? null,
-      findMany: async (args) => select(args, keep),
-      count: async (where) => {
-        const matches = matcher(where);
-        return [...rows.values()].filter((stored) => matches(stored) && keep(stored)).length;
-      },
+      findOne: async (where) => select({ where, limit: 1 }, seen)[0] ?? null,
+      findMany: async (args) => select(args, seen),
+      count: async (where) => matching(where, seen).length,
     }),
   };
   return table;

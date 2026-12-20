@@ -28,6 +28,14 @@ export type LookupField<Row, Types extends FieldTypes<Row> = FieldTypesOfRow<Row
   string;
 
 /**
+ * The fields sealed at rest, with a blind index or without.
+ */
+export type SealedField<Row, Types extends FieldTypes<Row> = FieldTypesOfRow<Row>> = {
+  [Field in keyof Row]-?: Types[Field] extends "sealed" | "lookup" ? Field : never;
+}[keyof Row] &
+  string;
+
+/**
  * What a field that has an order can be filtered by, besides a value: above (`gt`, `gte`), below
  * (`lt`, `lte`), not equal (`ne`) or one of (`in`). Operators on one field all hold. An operand
  * left `undefined` adds no condition, but one of them must have a value. A range leaves out rows
@@ -146,6 +154,19 @@ export interface StoredReadClient<Row, Raw = unknown> {
 }
 
 /**
+ * What `ReadClient.unrestricted` takes besides the alias.
+ */
+export interface UnrestrictedOptions<Row, Types extends FieldTypes<Row> = FieldTypesOfRow<Row>> {
+  /**
+   * Every field sealed at rest the statement mentions, its `__index` and `__key` columns included,
+   * but to select the field itself under its own name or through `*`. A column under another name,
+   * or inside an expression, is a mention, and so is any column selected through `raw`, by `*` too:
+   * nothing filters what the driver answers. `[]` is for a statement that mentions none otherwise.
+   */
+  readonly matching: readonly SealedField<Row, Types>[];
+}
+
+/**
  * The client a query's `repository` and a projection receive. `get` and `all` run SQL against the
  * read model's storage and type the rows from the view definition, with the fields sealed at rest
  * opened. `raw` exposes the underlying driver, which reads those fields as ciphertext and never
@@ -184,10 +205,20 @@ export interface ReadClient<
    * statement aliases it, a plain SQL identifier; without it, the table's own name. It binds no
    * parameter. In a query of a read model with a field marked `.person()`, `get` and `all` throw
    * `ConfigurationError` for a statement without it; in a projection, which reads every row, it is
-   * always true. Throws `ConfigurationError` for an alias that is not a plain SQL identifier, and
-   * in a query on the in-memory adapter, which runs no SQL.
+   * always true.
+   *
+   * On no basis it leaves out every row that holds a value a forgetting kept under an erasure
+   * exemption, even beside values in force, as the statement sees what is stored and would match by
+   * the kept one. With `matching`, it lets through the rows `table` reads, the kept values `null`,
+   * but those whose kept value is in a field `matching` names. A field mentioned and not named may
+   * tell of its kept value, as its blind index does; a row `get` or `all` would answer with the key
+   * or the sealed text of a kept value under another name is left out all the same.
+   *
+   * Throws `ConfigurationError` for an alias that is not a plain SQL identifier, for a field in
+   * `matching` that is not sealed at rest, and in a query on the in-memory adapter, which runs no
+   * SQL.
    */
-  unrestricted(alias?: string): string;
+  unrestricted(alias?: string, options?: UnrestrictedOptions<Row, Types>): string;
   /**
    * Says whose personal data a read through `raw` returned, which Bounda cannot see: the run then
    * counts as having opened their data of `categories`, the categories of the fields the read model

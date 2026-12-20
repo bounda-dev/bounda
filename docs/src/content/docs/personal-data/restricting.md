@@ -188,8 +188,8 @@ query.
 
 - A command, a policy or a process step reads a field opened under a key a forgetting kept as
   `null`, as if it were forgotten. Those keys are never lifted, so nothing waits for them.
-- A query leaves out [every row holding such a
-  value](/personal-data/read-models/#what-a-forgetting-kept), unless it reads on
+- A query reads such a value as `null`, and leaves its row out [when it holds no personal value in
+  force](/personal-data/read-models/#what-a-forgetting-kept), unless it reads on
   `erasure-exemption`.
 
 ## Processing restricted data anyway

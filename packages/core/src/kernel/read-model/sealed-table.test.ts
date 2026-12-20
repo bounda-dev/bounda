@@ -282,6 +282,37 @@ describe("sealedClient", () => {
     await client.get("SELECT 2 WHERE <table>");
     expect(ran).toEqual(["SELECT 1 WHERE <o>", "SELECT 2 WHERE <table>"]);
   });
+
+  it("tells what the conditions a statement holds match by, none told when one of them does not say it", async () => {
+    const { context } = await setUp();
+    const told: unknown[] = [];
+    const client = sealedClient({
+      context,
+      client: { get: async () => ({}), all: async () => [], raw: null },
+      read: async (_, matching) => {
+        told.push(matching);
+        return [];
+      },
+      unrestricted: (alias, matching) => `<${alias}:${matching?.join() ?? "all"}>`,
+      fenced: true,
+    });
+    const plain = client.unrestricted("a");
+    const none = client.unrestricted("b", { matching: [] });
+    const email = client.unrestricted("c", { matching: ["email" as never] });
+    const note = client.unrestricted("d", { matching: ["note" as never] });
+    await client.all(plain);
+    await client.all(none);
+    await client.get(`${none} ${email} ${note}`);
+    await client.get(`${email} ${plain}`);
+    expect(told).toEqual([null, [], ["email", "note"], null]);
+    for (const field of ["plan", "nope"]) {
+      expect(() =>
+        client.unrestricted("o", { matching: ["email" as never, field as never] }),
+      ).toThrow(
+        `Read model "customers": client.unrestricted names "${field}" in matching, which is not a field of it sealed at rest: name those marked .personal() without clear`,
+      );
+    }
+  });
 });
 
 describe("applyForgetting", () => {

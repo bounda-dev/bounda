@@ -26,6 +26,7 @@ import {
   idempotencyStoreContract,
   inboxLedgerContract,
   inspectionContract,
+  keptValuesContract,
   latestSchemaContract,
   pendingEvent,
   personalDataExportContract,
@@ -111,6 +112,12 @@ describe("sqlite adapter in memory, under concurrent use", () => {
     locking: "single-writer",
   });
   restrictedReadsContract({ create: async () => sqlite({ memory: true }) });
+  keptValuesContract({
+    create: async () => ({
+      storage: sqlite({ memory: true }),
+      table: (readModel) => tableNameFor({ prefix: DEFAULT_TABLE_PREFIX, readModel }),
+    }),
+  });
   restrictedSqlContract({
     create: async () => ({
       storage: sqlite({ memory: true }),

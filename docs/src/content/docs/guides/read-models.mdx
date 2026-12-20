@@ -208,8 +208,9 @@ refuses to start.
 A query never reads the rows of a person whose processing is
 [restricted](/personal-data/restricting/): those whose field marked `.person()`
 names someone restricted as a whole, or restricted in a category a field marked `.personal()`
-holds, and those holding a value under a key a forgetting kept under an erasure exemption. `table` leaves them out
-in its own statement, so `findMany` with a `limit` fills the page with the others and `count`
+holds. Nor does it read what a forgetting kept under an erasure exemption: the value reads as `null`,
+and a row with [no personal value in force](/personal-data/read-models/#what-a-forgetting-kept) beside
+it is left out too. `table` leaves them out in its own statement, so `findMany` with a `limit` fills the page with the others and `count`
 counts the others. SQL you write does the same with `client.unrestricted()` in its `WHERE`:
 
 ```ts
@@ -233,7 +234,9 @@ count persons it may not read. A row of a restricted person that a statement let
 as one that puts the condition beside an `OR` does, is still dropped from what it answers. A sealed
 value names its person, so your SQL need not select the person field; a row it answers with a
 field kept in the clear and without the one marked `.person()` cannot be told apart, and the query
-rejects with `ConfigurationError`: select the person field too. What a query reads through
+rejects with `ConfigurationError`: select the person field too. A row that holds a kept value beside
+one in force is left out of your SQL until the statement [names what it matches
+by](/personal-data/read-models/#in-sql-you-write). What a query reads through
 `client.raw`, the driver itself, nobody filters but the SQL you give it, `client.unrestricted()`
 included, and nobody opens: a sealed field comes out as ciphertext. Whose personal data a raw read
 returned, the query says with

@@ -94,10 +94,13 @@ Hand-written SQL compares the index column to what `client.blindIndex(field, val
 ```ts
 export const repository = async ({ client, email }: Query.RepositoryArgs) =>
   client.get(
-    `SELECT * FROM "bounda_rm_customer_directory" WHERE ${client.unrestricted()} AND "email__index" = ?`,
+    `SELECT * FROM "bounda_rm_customer_directory" AS c
+     WHERE ${client.unrestricted("c", { matching: ["email"] })} AND c."email__index" = ?`,
     [await client.blindIndex("email", email)],
   );
 ```
+
+`matching` names the sealed fields the statement mentions ([why](#in-sql-you-write)).
 
 While a [reseal](/personal-data/rotating-keys/#recovering-from-a-full-compromise) moves the table under the database's new key,
 a value has two indexes, one under each key, and the table holds one of them. `where` matches both;
@@ -173,18 +176,57 @@ without `clear`, found by equality through its blind index, never sorted or filt
 
 A category an exemption of article 17(3) keeps past `forget(person)` is restricted until its
 retention ends (see [Categories](/personal-data/categories/)). The runtime marks the key field of each value written
-under the key it kept, so a query leaves those rows out but on the `erasure-exemption` basis or one
-of article 18(2), and the export marks those fields restricted. A person who comes back gets a new key: what
-is written of them from then on goes under it and reads as any other row, while the rows from before
-stay out of sight. When the kept key's retention ends the key goes, and the old values read as
-`null`, while the new ones still read: the key, not the text, tells them apart.
+under the key it kept, and the export marks those fields restricted. A person who comes back gets a
+new key: what is written of them from then on goes under it and reads as any other value. When the
+kept key's retention ends the key goes, and the old values read as `null`, while the new ones still
+read: the key, not the text, tells them apart.
+
+Until then, a query on the `erasure-exemption` basis or one of article 18(2) reads the kept values.
+One on no basis never does, and whether it reads the rest of the row depends on what the row holds:
+
+| Beside the kept value, the row holds | A query on no basis |
+| --- | --- |
+| A personal value in force: the email of a person who is back, or one of a category not forgotten | Reads the row, the kept value as `null` |
+| No other personal value, or only forgotten ones | Leaves the row out |
+| Anything, when the kept value is [in the clear](#in-the-clear) | Leaves the row out. Seal the column, unless SQL has to sort it or filter it by range |
+| Anything, when the person asked for a [restriction](/personal-data/restricting/) that covers it | Leaves the row out |
+
+A filter sees what the query reads: `where: { email }` does not find a row by an email that was kept,
+and `where: { email: null }` finds it. A kept value still holds its place in a `.unique()` column, so
+no other row takes it until its retention ends.
+
+**Writing to an old row brings it back.** A projection that sets the new email of a person who is back
+on every row of theirs returns the orders the law keeps to lists, counts and totals, with their
+columns that are not personal, such as a date and an amount. To keep those out of sight, do not write
+to those rows, or mark those columns `.personal()` in the category that is kept, so they read as
+`null` too.
 
 An event can hold both at once in one category, once a field [moved](/personal-data/changing-the-declaration/#changing-a-category)
 there already kept. Each value [the event gives](#written-back-by-a-projection) then follows the field that holds it, and one
 a projection makes out of them, or one both hold alike, counts as kept.
 
-A row that holds both, what a forgetting kept in one column and what the person has given since in
-another, is left out whole of a query on no basis, until the retention of the kept one ends.
+### In SQL you write
+
+Your SQL sees what is stored, so it would match a row by the value that was kept. `client.unrestricted()`
+therefore leaves out every row that holds one, whatever else is in it, and a page, a count or a total
+of the statement lacks rows that `table` reads. To read them, name in `matching` every sealed field the
+statement mentions, its `__index` and `__key` columns included. Only selecting the field itself, under
+its own name or through `*`, needs no name; a column under another name or inside an expression does.
+Through `client.raw` every sealed field it selects does, by `*` too, since nothing filters what the
+driver answers. `[]` is for a statement that mentions none otherwise:
+
+```ts
+// app/read/customer-orders/queries/spent.ts
+export const repository = ({ client }: Query.RepositoryArgs) =>
+  client.get(
+    `SELECT SUM(o.total) AS spent FROM bounda_rm_customer_orders AS o
+     WHERE ${client.unrestricted("o", { matching: [] })}`,
+  );
+```
+
+It then reads the rows `table` does, except those whose kept value is in a field you name. A field
+you mention and do not name may tell of its kept value
+([what is not covered](/reference/limitations/#restricted-rows)).
 
 ### Written back by a projection
 
@@ -220,12 +262,15 @@ export const project = async ({ event, table }: Projection.Args) => {
 ```
 
 A column has one key. One that gathers values, a list of every address in a `f.json()`, goes whole
-under the kept key once it holds a kept value, and reads as `null`, what was given since with it,
-when that key's retention ends; a rebuild brings back what the events still give. Keep one row per
-element instead, and each goes by its own key.
+under the kept key once it holds a kept value. A query on no basis reads the column as `null`, what
+was given since with it, and still reads the rest of the row. So does every query once that key's
+retention ends, and a rebuild then brings back what the events still give. Keep one row per element
+instead, and each goes by its own key.
 
 Version 0.7.0 and earlier wrote a kept value back under the key in force: those rows, and what is
-copied from them, are read on no basis until the read model is [rebuilt](/guides/rebuilding/).
+copied from them, are read on no basis until the read model is [rebuilt](/guides/rebuilding/). They
+also marked as in force what was written in a category already forgotten: until then too, a count on
+no basis includes a row that holds such a value beside a kept one, though no query reads it.
 
 ## Written around the runtime
 

@@ -61,7 +61,7 @@ describe("sealedLayoutOf", () => {
 });
 
 describe("sealedValues and openRow", () => {
-  it("seals a whole row, a blank required field as null with its key, a blank optional one as nothing, and opens it back typed", async () => {
+  it("seals a whole row, a blank required field as null with no key in force, a blank optional one as nothing, and opens it back typed", async () => {
     const { keys, keyOf } = keysOf();
     const context = { layout, keys, indexer: null, event: () => null };
     const stored = await sealedValues({
@@ -72,7 +72,7 @@ describe("sealedValues and openRow", () => {
     });
     const key = await keyOf("ana");
     expect(stored).toMatchObject({
-      email__key: key.fingerprint,
+      email__key: "forgotten",
       born: null,
       born__key: null,
       phone: "555",
@@ -146,9 +146,27 @@ describe("sealedValues and openRow", () => {
     const hidden = await openRow({ context, stored, hideRetained: true });
     expect(hidden.row.email).toBeNull();
     expect(hidden.row.phone).toBe("1");
+    expect(hidden.inForce).toBe(false);
+    // Its key field names the kept key as it was before, until the forgetting is projected.
+    expect(
+      await openRow({
+        context,
+        stored: { id: "r", customerId: "bo", phone: "1", phone__key: bo.fingerprint },
+        hideRetained: true,
+      }),
+    ).toMatchObject({ retained: true, retainedFields: ["phone"], inForce: false });
+    // And one under a key gone since is no more in force than a sealed one is.
+    expect(
+      await openRow({
+        context,
+        stored: { id: "r", customerId: "ana", phone: "1", phone__key: "gone" },
+        hideRetained: true,
+      }),
+    ).toMatchObject({ retained: false, inForce: false });
+    const ana = await keyOf("ana");
     const unmarked = await openRow({
       context,
-      stored: { id: "r", customerId: "ana", phone: "1", phone__key: "k" },
+      stored: { id: "r", customerId: "ana", phone: "1", phone__key: ana.fingerprint },
       hideRetained: true,
     });
     expect(unmarked).toEqual({
@@ -156,6 +174,7 @@ describe("sealedValues and openRow", () => {
       persons: ["ana"],
       retained: false,
       retainedFields: [],
+      inForce: true,
     });
     const withoutPerson = await openRow({
       context,

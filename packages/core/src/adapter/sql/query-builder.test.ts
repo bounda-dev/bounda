@@ -70,6 +70,24 @@ describe("buildWhere", () => {
     ).toEqual({ sql: ' WHERE "paid" IS NOT ? AND "paid_at" < ?', params: [1, at.toISOString()] });
   });
 
+  it("takes a value whose condition of being kept holds for none, in each operator", () => {
+    const kept = { customerId: "KEPT" };
+    const sqlOf = (value: unknown) =>
+      buildWhere({ where: { customerId: value }, columns: lite, dialect: sqliteDialect, kept }).sql;
+    expect(sqlOf("c")).toBe(' WHERE ("customer_id" = ? AND NOT KEPT)');
+    expect(sqlOf(null)).toBe(' WHERE ("customer_id" IS NULL OR KEPT)');
+    expect(sqlOf({ ne: "c" })).toBe(' WHERE ("customer_id" IS NOT ? OR KEPT)');
+    expect(sqlOf({ ne: null })).toBe(' WHERE ("customer_id" IS NOT NULL AND NOT KEPT)');
+    expect(sqlOf({ in: ["c"] })).toBe(' WHERE ("customer_id" IN (?) AND NOT KEPT)');
+    expect(sqlOf({ nin: ["c"] })).toBe(
+      ' WHERE (("customer_id" IS NULL OR "customer_id" NOT IN (?)) OR KEPT)',
+    );
+    expect(sqlOf({ gt: "c" })).toBe(' WHERE ("customer_id" > ? AND NOT KEPT)');
+    expect(
+      buildWhere({ where: { orderId: "o" }, columns: lite, dialect: sqliteDialect, kept }).sql,
+    ).toBe(' WHERE "order_id" = ?');
+  });
+
   it("refuses an unknown operator, a null operand and an `in` without an array", () => {
     const where = (value: unknown) => () =>
       buildWhere({ where: { customerId: value }, columns: pg, dialect: postgresqlDialect });

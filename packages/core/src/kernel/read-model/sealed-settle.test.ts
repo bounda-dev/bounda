@@ -153,7 +153,7 @@ describe("settledPatch", () => {
       email__key: `retained:${bo.fingerprint}`,
       email__index: 'email="bo@x"',
     });
-    expect(await settle("cy", cy)).toEqual({ email__key: cy.fingerprint });
+    expect(await settle("cy", cy)).toEqual({ email__key: "forgotten", email__index: null });
     expect(
       await settledPatch({
         context: contextOf(keys),
@@ -202,7 +202,7 @@ describe("settledPatch", () => {
           email__key: cy.fingerprint,
         },
       }),
-    ).toEqual({ joined: null, joined__key: cy.fingerprint, phone__key: cy.fingerprint });
+    ).toEqual({ joined: null, joined__key: "forgotten", phone__key: "forgotten" });
   });
 
   it("gives a value in the clear of a field kept in the clear the key of its person, marked when a forgetting kept it", async () => {
