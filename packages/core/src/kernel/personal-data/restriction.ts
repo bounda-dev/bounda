@@ -35,7 +35,6 @@ import {
   checkCategoryNames,
   type PersonalCategories,
   type PersonalCategory,
-  pendsObjection,
   type StoredCategoryName,
 } from "./categories.ts";
 import type { AskedRestriction, ChangeBeforeLift, ForgetIntentions } from "./intention.ts";
@@ -717,7 +716,7 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
   // Every name is the app's: `checkCategoryNames` refused any other.
   if (ground === "objection-pending") {
     const unweighed = (categories ?? known.declared.map(({ name }) => name)).filter(
-      (category) => !pendsObjection(known.of(category) as PersonalCategory),
+      (category) => !(known.of(category) as PersonalCategory).pendsObjection,
     );
     if (unweighed.length > 0) {
       throw new ValidationError(

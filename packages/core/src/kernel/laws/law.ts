@@ -8,6 +8,8 @@ import type {
   GdprWithholding,
 } from "../../modules/gdpr.ts";
 import type { PrivacyLaw } from "../../modules/law.ts";
+import type { SpecificPurpose } from "../../modules/personal-data.ts";
+import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import type {
   CountryCode,
   GdprRecipient,
@@ -17,6 +19,7 @@ import type {
 } from "../../modules/recipient.ts";
 import type {
   DeclaredDecision,
+  DeclaredPersonalCategory,
   PersonalCategories,
   PersonalCategory,
 } from "../personal-data/categories.ts";
@@ -42,12 +45,59 @@ export interface RightsArgs {
   readonly decisions: readonly DeclaredDecision[];
 }
 
+export interface CheckCategoryArgs {
+  // What `bounda.personal-data.ts` writes of the category where a law has a say, unchecked.
+  readonly written: {
+    readonly basis: unknown;
+    readonly special: unknown;
+    readonly criminal: unknown;
+    readonly erasureExemption: unknown;
+  };
+  readonly holds: readonly PersonalDataKind[];
+  readonly processedFor: readonly SpecificPurpose[];
+  // The category, as a message names it.
+  readonly at: string;
+}
+
+export interface CheckDecisionArgs {
+  // What `bounda.personal-data.ts` writes as the decision's ground, unchecked.
+  readonly ground: unknown;
+  readonly measures: string | undefined;
+  // Those it decides on, in the order the app declares them.
+  readonly categories: readonly DeclaredPersonalCategory[];
+  // The decision, as a message names it.
+  readonly at: string;
+}
+
 /**
- * What a privacy law says of what the exports, the record of processing and the recipients' lists
- * tell: the one place that knows its articles, its bases and its territory for them.
+ * What a law says of keeping a category once its person is forgotten.
+ */
+export interface KeptUnderLaw {
+  // Whether the law itself requires keeping it, which forgetting a tenant spares.
+  readonly obliged: boolean;
+  // Whether it outlives a forgetting on request, and one after an objection the app upheld.
+  readonly request: boolean;
+  readonly objection: boolean;
+}
+
+/**
+ * What a privacy law says of personal data: the one place that knows its articles, its bases, what
+ * it admits in a declaration, what it keeps past a forgetting and its territory.
  */
 export interface Law {
   readonly name: PrivacyLaw;
+  /**
+   * Throws `ConfigurationError` for what the law does not admit of a category, which the types
+   * would have refused.
+   */
+  readonly checkCategory: (args: CheckCategoryArgs) => void;
+  // As `checkCategory`, of an automated decision.
+  readonly checkDecision: (args: CheckDecisionArgs) => void;
+  readonly keeps: (category: DeclaredPersonalCategory) => KeptUnderLaw;
+  // Whether an objection the law gives the person reaches the category.
+  readonly objectable: (category: DeclaredPersonalCategory) => boolean;
+  // Whether such an objection is weighed for it, so that it can be held while it is.
+  readonly pendsObjection: (category: DeclaredPersonalCategory) => boolean;
   readonly category: (category: PersonalCategory) => GdprCategory;
   readonly decision: (decision: DeclaredDecision) => GdprAutomatedDecision;
   readonly recipient: (recipient: DeclaredReceiver) => GdprRecipient;

@@ -4,35 +4,23 @@ import { describeNames } from "../../config/ports.ts";
 import { parseRetention, type Retention } from "../../contracts/duration.ts";
 import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
 import {
-  AUTOMATED_DECISION_GROUNDS,
   type AutomatedDecision,
-  CRIMINAL_DATA_AUTHORITIES,
   type CriminalOffenceData,
-  DECIDABLE_CONDITIONS,
   type DeclaredErasureExemption,
-  ERASURE_EXEMPTIONS,
-  type ErasureExemption,
-  LEGAL_BASES,
   type LegalBasis,
   type PersonalCategoryName,
   type PersonalDataModule,
   type PersonalDataSource,
   type RetiredPersonalCategoryName,
-  SPECIAL_CATEGORY_CONDITIONS,
   SPECIFIC_PURPOSES,
-  type SpecialCategoryCondition,
   type SpecialCategoryData,
   type SpecificPurpose,
 } from "../../modules/personal-data.ts";
-import {
-  CRIMINAL_DATA_KINDS,
-  type PersonalDataKind,
-  SPECIAL_CATEGORY_KINDS,
-} from "../../modules/personal-data-kind.ts";
+import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { lawsOf } from "../laws/declared.ts";
-import { researched } from "../laws/gdpr-rights.ts";
 import type { Law } from "../laws/law.ts";
+import { objectable, pendsObjection, type Survival, survives } from "../laws/together.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import type { DeclaredField } from "./field-categories.ts";
 import { holdsOf } from "./kinds.ts";
@@ -44,11 +32,11 @@ import { categoriesOfEntry } from "./named-categories.ts";
 export type StoredCategoryName = PersonalCategoryName | RetiredPersonalCategoryName;
 
 /**
- * A category as the runtime uses it: its basis, `null` for the default category, which declares
- * none, and its retention, `null` when nothing forgets it for inactivity, as the default category
- * without `runtime.personalData.retention`.
+ * A category as `bounda.personal-data.ts` declares it: its basis, `null` for the default category,
+ * which declares none, and its retention, `null` when nothing forgets it for inactivity, as the
+ * default category without `runtime.personalData.retention`.
  */
-export interface PersonalCategory {
+export interface DeclaredPersonalCategory {
   readonly name: string;
   readonly basis: LegalBasis | null;
   readonly retention: Retention | null;
@@ -75,15 +63,31 @@ export interface PersonalCategory {
    */
   readonly processedFor: readonly SpecificPurpose[];
   /**
-   * The exemptions of article 17(3) that keep it past a forgetting, in the article's order; none
-   * for the default category and any on `consent`.
+   * The exemption from erasure it claims itself; `null` for none, as the default category.
    */
-  readonly exemptions: readonly ErasureExemption[];
+  readonly erasureExemption: DeclaredErasureExemption | null;
   /**
    * Whether `bounda.personal-data.ts` retired it: no field is marked in it any more, and what was
    * marked in it before stays under its retention and exemptions.
    */
   readonly retired: boolean;
+}
+
+/**
+ * A category as the runtime uses it: what it declares, and what the laws the app is under say of
+ * it together.
+ */
+export interface PersonalCategory extends DeclaredPersonalCategory {
+  readonly survives: Survival;
+  /**
+   * Whether an objection some law gives the person reaches it.
+   */
+  readonly objectable: boolean;
+  /**
+   * Whether it can be held while an objection is weighed: one some law weighs it for, or the
+   * default category, which may be held whatever it declares.
+   */
+  readonly pendsObjection: boolean;
 }
 
 /**
@@ -164,64 +168,6 @@ const isSource = (source: unknown): source is PersonalDataSource =>
 const listOf = <Item>(value: unknown, is: (item: unknown) => item is Item): Item[] | null =>
   Array.isArray(value) && value.length > 0 && value.every(is) ? [...value] : null;
 
-interface GroundArgs {
-  // What the category gives as its `special` or its `criminal`.
-  readonly given: unknown;
-  readonly holds: readonly PersonalDataKind[];
-  readonly at: string;
-}
-
-const heldAmong = (
-  holds: readonly PersonalDataKind[],
-  kinds: readonly PersonalDataKind[],
-): readonly PersonalDataKind[] => holds.filter((kind) => kinds.includes(kind));
-
-const specialOf = ({ given, holds, at }: GroundArgs): SpecialCategoryData | null => {
-  const held = heldAmong(holds, SPECIAL_CATEGORY_KINDS);
-  if (held.length === 0) {
-    if (given === undefined) return null;
-    throw new ConfigurationError(
-      `${at} gives special, while its holds names no special category of data (article 9): leave special out, or add to holds what it contains, at least one of ${describeNames(SPECIAL_CATEGORY_KINDS)}`,
-    );
-  }
-  const condition = isRecord(given) ? given.condition : undefined;
-  if (!SPECIAL_CATEGORY_CONDITIONS.includes(condition as SpecialCategoryCondition)) {
-    throw new ConfigurationError(
-      `${at} holds ${describeNames(held)}, special categories of data (article 9), and must name in special: { condition } the condition of article 9(2) it processes them on, one of ${describeNames(SPECIAL_CATEGORY_CONDITIONS)}`,
-    );
-  }
-  return { condition: condition as SpecialCategoryCondition };
-};
-
-const criminalOf = ({ given, holds, at }: GroundArgs): CriminalOffenceData | null => {
-  const held = heldAmong(holds, CRIMINAL_DATA_KINDS);
-  if (held.length === 0) {
-    if (given === undefined) return null;
-    throw new ConfigurationError(
-      `${at} gives criminal, while its holds names no ${describeNames(CRIMINAL_DATA_KINDS)} (article 10): leave criminal out, or add them to holds`,
-    );
-  }
-  const authority = isRecord(given) ? given.authority : undefined;
-  if (!CRIMINAL_DATA_AUTHORITIES.includes(authority as CriminalOffenceData["authority"])) {
-    throw new ConfigurationError(
-      `${at} holds ${describeNames(held)} and must name in criminal: { authority } the authority of article 10 it processes them under, one of ${describeNames(CRIMINAL_DATA_AUTHORITIES)}`,
-    );
-  }
-  return { authority: authority as CriminalOffenceData["authority"] };
-};
-
-const ARCHIVAL: readonly SpecificPurpose[] = SPECIFIC_PURPOSES.filter(
-  (purpose) => purpose !== "direct-marketing",
-);
-
-const DECLARED_EXEMPTIONS: readonly DeclaredErasureExemption[] = [
-  "public-health",
-  "archiving-research-or-statistics",
-];
-
-const serves = (processedFor: readonly SpecificPurpose[], purposes: readonly SpecificPurpose[]) =>
-  processedFor.some((purpose) => purposes.includes(purpose));
-
 const processedForOf = (processedFor: unknown, at: string): SpecificPurpose[] => {
   if (processedFor === undefined) return [];
   const purposes = listOf(processedFor, (purpose): purpose is SpecificPurpose =>
@@ -235,68 +181,10 @@ const processedForOf = (processedFor: unknown, at: string): SpecificPurpose[] =>
   return purposes;
 };
 
-interface ExemptionArgs {
-  readonly basis: LegalBasis;
-  readonly special: SpecialCategoryData | null;
-  readonly processedFor: readonly SpecificPurpose[];
-  readonly declared: unknown;
-  readonly at: string;
-}
-
-const declaredExemptionOf = ({
-  basis,
-  special,
-  processedFor,
-  declared,
-  at,
-}: ExemptionArgs): DeclaredErasureExemption | null => {
-  if (declared === undefined) return null;
-  if (!DECLARED_EXEMPTIONS.includes(declared as DeclaredErasureExemption)) {
-    throw new ConfigurationError(
-      `${at} must name as its erasureExemption one of ${describeNames(DECLARED_EXEMPTIONS)}`,
-    );
-  }
-  if (basis === "consent") {
-    throw new ConfigurationError(
-      `${at} is on consent, which a withdrawal leaves without a basis to keep it on, and cannot claim an erasureExemption`,
-    );
-  }
-  if (
-    declared === "public-health" &&
-    special?.condition !== "health-or-social-care" &&
-    special?.condition !== "public-health"
-  ) {
-    throw new ConfigurationError(
-      `${at} claims public-health (article 17(3)(c)), which needs special categories of data on health-or-social-care or public-health`,
-    );
-  }
-  if (declared === "archiving-research-or-statistics" && !serves(processedFor, ARCHIVAL)) {
-    throw new ConfigurationError(
-      `${at} claims archiving-research-or-statistics (article 17(3)(d)), which needs one of ${describeNames(ARCHIVAL)} in processedFor`,
-    );
-  }
-  return declared as DeclaredErasureExemption;
-};
-
-// What article 17(3) spares from erasure, as the declaration shows it: its basis (b), its
-// condition of article 9(2) where it states the necessity itself (c, e), and what it claims (c,
-// d). Nothing on consent, whose withdrawal leaves no basis to keep it on (article 17(1)(b)).
-const exemptionsOf = (
-  { basis, special }: Pick<ExemptionArgs, "basis" | "special">,
-  declared: DeclaredErasureExemption | null,
-): ErasureExemption[] => {
-  if (basis === "consent") return [];
-  const held = new Set<ErasureExemption>();
-  if (basis === "legal-obligation" || basis === "public-task") held.add(basis);
-  if (special?.condition === "public-health" || declared === "public-health") {
-    held.add("public-health");
-  }
-  if (declared === "archiving-research-or-statistics") held.add(declared);
-  if (special?.condition === "legal-claims") held.add("legal-claims");
-  return ERASURE_EXEMPTIONS.filter((exemption) => held.has(exemption));
-};
-
-const declaredIn = (module: PersonalDataModule | undefined): PersonalCategory[] => {
+const declaredIn = (
+  module: PersonalDataModule | undefined,
+  laws: readonly Law[],
+): DeclaredPersonalCategory[] => {
   if (module === undefined) return [];
   const { categories } = module;
   if (typeof categories !== "object" || categories === null || Array.isArray(categories)) {
@@ -314,14 +202,9 @@ const declaredIn = (module: PersonalDataModule | undefined): PersonalCategory[] 
         `${at} must start with a letter and hold only letters, digits, "-" and "_"`,
       );
     }
-    if (!LEGAL_BASES.includes(category?.basis)) {
-      throw new ConfigurationError(
-        `${at} must name its basis, one of ${describeNames(LEGAL_BASES)}`,
-      );
-    }
     let retention: Retention;
     try {
-      retention = parseRetention(category.retention);
+      retention = parseRetention(category?.retention);
     } catch {
       throw new ConfigurationError(
         `${at} must give its retention as a duration, such as "30d", milliseconds, or whole months or years, such as "6y"`,
@@ -343,39 +226,19 @@ const declaredIn = (module: PersonalDataModule | undefined): PersonalCategory[] 
       );
     }
     const holds = holdsOf({ named: category.holds, at });
-    const special = specialOf({ given: category.special, holds, at });
-    const criminal = criminalOf({ given: category.criminal, holds, at });
     const processedFor = processedForOf(category.processedFor, at);
-    if (
-      special?.condition === "archiving-research-or-statistics" &&
-      !serves(processedFor, ARCHIVAL)
-    ) {
-      throw new ConfigurationError(
-        `${at} holds special categories of data on archiving-research-or-statistics and must name the purpose of article 89(1) it serves in processedFor, one of ${describeNames(ARCHIVAL)}`,
-      );
-    }
-    const { basis } = category;
-    const declared = declaredExemptionOf({
-      basis,
-      special,
-      processedFor,
-      declared: category.erasureExemption,
-      at,
-    });
-    const exemptions = exemptionsOf({ basis, special }, declared);
     const { retired } = category;
     if (retired !== undefined && retired !== true) {
       throw new ConfigurationError(`${at} must give retired as true, or leave it out`);
     }
-    if (exemptions.length > 0 && special?.condition === "explicit-consent") {
-      throw new ConfigurationError(
-        `${at} is kept past a forgetting (${exemptions.join(", ")}), and cannot rest its special categories of data on explicit-consent, which a withdrawal ends`,
-      );
-    }
-    if (exemptions.length > 0 && processedFor.includes("direct-marketing")) {
-      throw new ConfigurationError(
-        `${at} is kept past a forgetting (${exemptions.join(", ")}), and cannot be processed for direct-marketing, which an objection stops at once (article 21(3))`,
-      );
+    const { basis, special, criminal, erasureExemption } = category;
+    for (const law of laws) {
+      law.checkCategory({
+        written: { basis, special, criminal, erasureExemption },
+        holds,
+        processedFor,
+        at,
+      });
     }
     return {
       name,
@@ -384,10 +247,10 @@ const declaredIn = (module: PersonalDataModule | undefined): PersonalCategory[] 
       purposes,
       sources,
       holds,
-      special,
-      criminal,
+      special: special === undefined ? null : { condition: special.condition },
+      criminal: criminal === undefined ? null : { authority: criminal.authority },
       processedFor,
-      exemptions,
+      erasureExemption: erasureExemption ?? null,
       retired: retired === true,
     };
   });
@@ -395,6 +258,7 @@ const declaredIn = (module: PersonalDataModule | undefined): PersonalCategory[] 
 
 const decisionsIn = (
   module: PersonalDataModule | undefined,
+  laws: readonly Law[],
   known: ReadonlyMap<string, PersonalCategory>,
 ): DeclaredDecision[] => {
   if (module === undefined) return [];
@@ -433,29 +297,14 @@ const decisionsIn = (
     if (typeof decision.profiling !== "boolean") {
       throw new ConfigurationError(`${at} must say whether it profiles the person`);
     }
-    if (!AUTOMATED_DECISION_GROUNDS.includes(decision.ground)) {
-      throw new ConfigurationError(
-        `${at} must name its ground, one of ${describeNames(AUTOMATED_DECISION_GROUNDS)}`,
-      );
-    }
     const { measures } = decision;
     if (measures !== undefined && !isText(measures)) {
       throw new ConfigurationError(`${at} must give its measures in words for the person`);
     }
     const categories: [string, ...string[]] = [first, ...rest];
-    const special = [...known.values()].flatMap(({ name: category, special: data }) =>
-      data === null || !categories.includes(category) ? [] : [{ category, ...data }],
-    );
-    const unallowed = special.find(({ condition }) => !DECIDABLE_CONDITIONS.includes(condition));
-    if (unallowed !== undefined) {
-      throw new ConfigurationError(
-        `${at} decides on special categories of data of "${unallowed.category}", processed on "${unallowed.condition}"; article 22(4) allows it only on ${describeNames(DECIDABLE_CONDITIONS)}`,
-      );
-    }
-    if (special.length > 0 && measures === undefined) {
-      throw new ConfigurationError(
-        `${at} decides on special categories of data and must give the measures that safeguard the person, in words for them (article 22(4))`,
-      );
+    const decided = [...known.values()].filter((category) => categories.includes(category.name));
+    for (const law of laws) {
+      law.checkDecision({ ground: decision.ground, measures, categories: decided, at });
     }
     return {
       name,
@@ -481,19 +330,28 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
   fields = new Map(),
 }) => {
   const laws = lawsOf(module);
-  const declared = declaredIn(module);
+  const underLaws = (category: DeclaredPersonalCategory): PersonalCategory => ({
+    ...category,
+    survives: survives(laws, category),
+    objectable: objectable(laws, category),
+    pendsObjection: pendsObjection(laws, category),
+  });
+  const declared = declaredIn(module, laws).map(underLaws);
   const fallback: PersonalCategory = {
-    name: DEFAULT_PERSONAL_CATEGORY,
-    basis: null,
-    retention,
-    purposes: [],
-    sources: [],
-    holds: null,
-    special: null,
-    criminal: null,
-    processedFor: [],
-    exemptions: [],
-    retired: false,
+    ...underLaws({
+      name: DEFAULT_PERSONAL_CATEGORY,
+      basis: null,
+      retention,
+      purposes: [],
+      sources: [],
+      holds: null,
+      special: null,
+      criminal: null,
+      processedFor: [],
+      erasureExemption: null,
+      retired: false,
+    }),
+    pendsObjection: true,
   };
   const all = [fallback, ...declared];
   const byName = new Map(all.map((category) => [category.name, category]));
@@ -505,33 +363,17 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
     default: fallback,
     of: (name) => byName.get(name),
     ahead: (name) => atStart !== undefined && !byName.has(name) && !atStart.has(name),
-    decisions: decisionsIn(module, byName),
+    decisions: decisionsIn(module, laws, byName),
     fields,
   };
 };
 
 export interface CategoryTestFunction {
-  (category: PersonalCategory): boolean;
+  (category: DeclaredPersonalCategory): boolean;
 }
 
 export const isDefaultCategory: CategoryTestFunction = (category) =>
   category.name === DEFAULT_PERSONAL_CATEGORY;
-
-// Whether an objection of article 21 reaches the category: (1), (2) or (6).
-export const objectable: CategoryTestFunction = (category) =>
-  category.basis === "public-task" ||
-  category.basis === "legitimate-interests" ||
-  category.processedFor.includes("direct-marketing") ||
-  researched(category);
-
-// Whether an objection under article 21(1) reaches the category and is weighed for it, which is
-// what restricting it while the objection is weighed asks (article 18(1)(d)): on `public-task` or
-// `legitimate-interests`, but not for direct marketing, which nothing weighs. The default category
-// may be held whatever it declares.
-export const pendsObjection: CategoryTestFunction = (category) =>
-  isDefaultCategory(category) ||
-  ((category.basis === "public-task" || category.basis === "legitimate-interests") &&
-    !category.processedFor.includes("direct-marketing"));
 
 export interface CheckCategoryArgs {
   readonly categories: PersonalCategories;
