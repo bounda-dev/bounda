@@ -14,6 +14,7 @@ import type { Category, Declaration } from "./registry.ts";
 import {
   type Accepted,
   CATEGORIES,
+  type Copied,
   DAY_MS,
   type Database,
   type Defect,
@@ -67,6 +68,8 @@ export const initial = (declared: Declaration, now: number): State =>
         },
         accounts: {},
         histories: {},
+        follows: {},
+        followed: [],
         accepted: null,
         applied: 0,
       },
@@ -74,6 +77,7 @@ export const initial = (declared: Declaration, now: number): State =>
       ledgerAccepted: null,
       copy: null,
       nextId: 1,
+      handed: [],
     },
     now,
     start,
@@ -727,6 +731,7 @@ const stepping = (state: State, now: number, work: (draft: Draft) => void): Afte
     defects: new Set(),
     redacted: false,
   } as Draft;
+  draft.handed = [];
   remind(draft);
   work(draft);
   if (draft.redacted) rebuildHistories(draft);
@@ -734,6 +739,25 @@ const stepping = (state: State, now: number, work: (draft: Draft) => void): Afte
   remind(draft);
   const { now: _, redacted: __, defects, ...after } = draft;
   return { state: after, defects };
+};
+
+// A step of the process, at an invoice with its tax id or at a visit. It writes back what it was
+// handed as it was, kept or in force, and nothing of what it was not.
+const follow = (draft: Draft, person: Person, taxId: string | null): void => {
+  const { db, declared } = draft;
+  const before = db.follows[person];
+  if (before === undefined && taxId === null) return;
+  const handed = (copied: Copied | null = null): Copied | null => {
+    const key = keyOf(draft, copied?.under ?? null);
+    return key === undefined || (key.keptBy !== null && declared.follows === null) ? null : copied;
+  };
+  const [first, last] = [handed(before?.first), handed(before?.last)];
+  draft.handed = [first, last].flatMap((copied) => (copied === null ? [] : [copied.text]));
+  const own =
+    taxId === null ? null : { text: taxId, person, under: given(draft, person, "invoices").id };
+  const after = { first: first ?? own, last: own ?? last };
+  db.follows[person] = after;
+  db.followed.push(...[after.first, after.last].filter((copied) => copied !== null));
 };
 
 const write = (draft: Draft, step: Write, written: Written): void => {
@@ -781,6 +805,9 @@ const write = (draft: Draft, step: Write, written: Written): void => {
     }
   }
   for (const key of db.keys) if (key.person === who && key.keptBy === null) key.lastActive = now;
+  if (step.do === "invoice" || step.do === "visit") {
+    follow(draft, who, step.do === "invoice" ? (written.texts.taxId as string) : null);
+  }
 };
 
 // Whether the database accepted something the code no longer declares, which waits for `accept`.

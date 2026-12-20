@@ -90,7 +90,7 @@ describe("sealState", () => {
         person: "c-1",
         key: async (person, category) => {
           persons.push(`${person}:${category}`);
-          return key;
+          return { key, category };
         },
       });
     const sealed = await sealOnce({ customerId: "c-1", email: "a@b.c", phone: null, nudges: 2 });
@@ -116,7 +116,7 @@ describe("sealLifecycleEvent", () => {
         process: "signup.onboarding",
         marks: byField,
         event,
-        key: async () => key,
+        key: async (_, category) => ({ key, category }),
       }),
     };
   };

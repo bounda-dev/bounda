@@ -100,6 +100,10 @@ export interface World {
    * The state a command is given, or `null` when it is refused.
    */
   state(person: string): Promise<unknown>;
+  /**
+   * The states the process was handed in the last step.
+   */
+  stepped(): readonly unknown[];
   letters(): Promise<readonly unknown[]>;
   /**
    * The subscribers whose last run failed, each with why; `null` while a restriction withholds it.
@@ -142,13 +146,20 @@ export const createWorld = async (
   let copy: Copy | null = null;
   let declared = declaration;
   let heard: unknown = null;
+  let stepped: readonly unknown[] = [];
   let starts = 0;
   const start = (): Promise<BoundaApp<Registry>> => {
     starts += 1;
     return createApp({
-      registry: registryOf(declared, (state) => {
-        heard = state;
-      }),
+      registry: registryOf(
+        declared,
+        (state) => {
+          heard = state;
+        },
+        (state) => {
+          stepped = [...stepped, state];
+        },
+      ),
       config: {
         storage: adapter,
         runtime: {
@@ -307,6 +318,7 @@ export const createWorld = async (
     stuck: () => stuckAt,
     now: () => still().getTime(),
     take: async (step, texts, redacted, wait) => {
+      stepped = [];
       const taken = await taking(step, texts, redacted, wait);
       await settle(step);
       return taken;
@@ -320,6 +332,7 @@ export const createWorld = async (
       await command("peek", { customerId: person });
       return heard;
     },
+    stepped: () => stepped,
     letters: () => app.deadLetters.list(),
     failures: async () =>
       (await app.subscriberFailures.list()).map(({ subscriber, errorMessage }) => ({

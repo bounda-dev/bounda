@@ -7,6 +7,7 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { holderOf } from "../aggregate/stored-types.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
+import { stateKeys } from "../process/state-keys.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { sameValueText } from "../shared/value-search.ts";
 import {
@@ -172,6 +173,40 @@ export const keysHolding: KeysHoldingFunction = ({ event, person, value }) => {
   );
 };
 
+/**
+ * A value of an event handed out, with a key that opened it.
+ */
+export interface OpenedField {
+  readonly field: string;
+  readonly person: string;
+  readonly category: string;
+  readonly value: unknown;
+  readonly key: { readonly fingerprint: string; readonly retained: boolean };
+}
+
+export interface OpenedFieldsOfFunction {
+  (event: StoredEvent): readonly OpenedField[];
+}
+
+/**
+ * The fields `event` was handed out with opened, once for each key that opened what an upcast made
+ * one of.
+ */
+export const openedFieldsOf: OpenedFieldsOfFunction = (event) => {
+  const { envelopes: fed, givers } = fedIn(event);
+  const holder = holderOf(event) ?? {};
+  const kept = openedUnder(event).filter(({ retained }) => retained === true);
+  return Object.entries(fed).flatMap(([field, own]) => {
+    const value = holder[field];
+    if (value === undefined || value === null) return [];
+    return (givers[field] ?? [own]).flatMap(({ person, category, key: fingerprint }) => {
+      if (fingerprint === undefined) return [];
+      const retained = kept.some((one) => one.person === person && one.fingerprint === fingerprint);
+      return [{ field, person, category, value, key: { fingerprint, retained } }];
+    });
+  });
+};
+
 // Each event handed out with a field opened under a key a forgetting kept, by the event: the same
 // event with those fields `null`, as work that names no basis for them reads it.
 const hiddenRetained = new WeakMap<StoredEvent, StoredEvent>();
@@ -313,6 +348,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
     process: string,
     key: SealingKey,
     touched: Set<string>,
+    onKept: (held: KeyedPerson) => void,
   ): Promise<PendingEvent> => {
     const state = lifecycleStateOf(event.payload);
     if (state === null) return event;
@@ -323,7 +359,12 @@ export const withPersonalData: WithPersonalDataFunction = ({
     });
     const marks = processes.byName[process]?.personal ?? null;
     if (marks === null) return event;
-    const sealed = await sealLifecycleEvent({ process, marks, event, key });
+    const sealed = await sealLifecycleEvent({
+      process,
+      marks,
+      event,
+      key: stateKeys({ state, keys, eventStore, inForce: key, onKept }),
+    });
     if (sealed.person !== null) touched.add(sealed.person);
     return sealed;
   };
@@ -334,9 +375,10 @@ export const withPersonalData: WithPersonalDataFunction = ({
     event: PendingEvent,
     key: SealingKey,
     touched: Set<string>,
+    onKept: (held: KeyedPerson) => void,
   ): Promise<PendingEvent> => {
     const process = processOfStream(event.aggregateType);
-    if (process !== null) return sealedState(event, process, key, touched);
+    if (process !== null) return sealedState(event, process, key, touched, onKept);
     if (!isRecord(event.payload)) return event;
     refuseSealed({
       payload: event.payload,
@@ -488,7 +530,12 @@ export const withPersonalData: WithPersonalDataFunction = ({
         seals.set(keyedPersonId(held), held);
         return personal;
       };
-      const events = await Promise.all(args.events.map((event) => sealed(event, key, touched)));
+      const onKept = (held: KeyedPerson): void => {
+        persons.set(keyedPersonId(held), held);
+      };
+      const events = await Promise.all(
+        args.events.map((event) => sealed(event, key, touched, onKept)),
+      );
       // A basis of article 18(2) opens every restriction, so the store has none to check.
       const opens = opensRequested(basis);
       const appended = await eventStore.append({

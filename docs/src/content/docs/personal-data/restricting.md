@@ -227,6 +227,17 @@ start with `ConfigurationError`:
 export const restricted = "legal-claims";
 ```
 
+A process writes its whole state again at every step, so one that names a basis writes back what a
+forgetting kept of it. That stays restricted, until the same retention ends, and gives nobody a new
+key. The same goes for what a step makes of it, as `` `Tax id ${state.taxId}` `` in a field of the same
+category. A field of another category holds a copy of it as the forgetting left that category: `null`
+where it destroyed it. What the person has given since is in force beside it, and so is the kept value
+once they give it again, in a field of its category: the same text in a field of another, as a country
+or a yes may be, leaves it kept.
+
+A command is another matter. What it records of a value read on a basis is a new event of the app's,
+[in force with a retention of its own](/reference/limitations/#restricted-rows).
+
 **Dead letters and subscriber failures** open with the same option as a query:
 `deadLetters.list(args, { includeRestricted })`, `deadLetters.get(id, { includeRestricted })`, and
 `list` and `get` of `subscriberFailures`.

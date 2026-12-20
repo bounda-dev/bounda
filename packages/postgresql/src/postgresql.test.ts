@@ -30,6 +30,7 @@ import {
   idempotencyStoreContract,
   inboxLedgerContract,
   inspectionContract,
+  keptProcessStateContract,
   keptValuesContract,
   latestSchemaContract,
   pendingEvent,
@@ -352,6 +353,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
       return fresh();
     },
   });
+  keptProcessStateContract({ create: async () => fresh() });
   keptValuesContract({
     create: async () => {
       const storage = fresh();

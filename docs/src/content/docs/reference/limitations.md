@@ -289,6 +289,12 @@ event of a value it read in force, as `` `Lives at ${row.address}` ``, or copies
 another, is restricted as the kept one is, since nothing tells which of the two it comes from. Written
 back as it was read, the value stays in force.
 
+And it covers less than it might in another. A command a policy or a process dispatches on a
+[basis](/personal-data/restricting/#processing-restricted-data-anyway), or the app does, may record again
+a value a forgetting kept. The event is the app's own act: nothing tells that value from one the person has
+just given, so it is in force, with a retention of its own, and the event says the basis in
+`metadata.restrictionBasis`. Record only what that basis needs.
+
 ## What it does get
 
 | What | Where it is explained |

@@ -175,7 +175,12 @@ const sealedPayload = async (
     (await keys.held(person, category)) ?? (await keys.create(person, category));
   if (processOfStream(event.aggregateType) !== null) {
     const state = lifecycleStateOf(event.payload) as Readonly<Record<string, unknown>>;
-    const sealed = await sealState({ marks, state, person, key });
+    const sealed = await sealState({
+      marks,
+      state,
+      person,
+      key: async (named, category) => ({ key: await key(named, category), category }),
+    });
     return marks.fields.every((field) => sealed[field] === state[field])
       ? null
       : { ...(event.payload as object), state: sealed };

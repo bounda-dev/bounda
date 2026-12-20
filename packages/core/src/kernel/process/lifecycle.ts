@@ -133,13 +133,18 @@ export interface ProcessInstance {
    * them: what its next lifecycle events depend on, and what a failure of its step read.
    */
   readonly persons: readonly KeyedPerson[];
+  /**
+   * The lifecycle event that carried `state`, as the store handed it out: what each of its personal
+   * fields was opened under. `null` while none carries one.
+   */
+  readonly carrier: StoredEvent | null;
 }
 
 /**
  * An instance as its events say it is, before the store tells whose fields it opened and the
  * schema parses its state.
  */
-export type FoldedProcess = Omit<ProcessInstance, "persons" | "refused">;
+export type FoldedProcess = Omit<ProcessInstance, "persons" | "refused" | "carrier">;
 
 export interface CarriedStateFunction {
   (instance: Pick<ProcessInstance, "state" | "refused">): object;
