@@ -862,10 +862,9 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
   const order = new Map(declared.map(({ name }, at) => [name, at]));
   const ownOf = (id: string): string => categories.fields.get(id)?.category as string;
 
-  const acceptedLaw = (accepted: AcceptedDeclaration | null, name: string): string | undefined =>
-    accepted?.laws !== undefined && Object.hasOwn(accepted.laws, name)
-      ? accepted.laws[name]
-      : undefined;
+  // When the database accepted the law, by a name any object may have a property of.
+  const acceptedLaw = (laws: AcceptedDeclaration["laws"], name: string): string | undefined =>
+    new Map(Object.entries(laws ?? {})).get(name);
 
   // Of the laws declared that the database has not accepted, those that end what the category kept
   // under the ones it has. A database that knows of no law yet accepts them all with nothing to ask.
@@ -875,7 +874,9 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     erasedBy: PersonalDataChange["erasedBy"],
   ): readonly PrivacyLaw[] => {
     if (accepted?.laws === undefined) return [];
-    const known = categories.laws.filter(({ name }) => acceptedLaw(accepted, name) !== undefined);
+    const known = categories.laws.filter(
+      ({ name }) => acceptedLaw(accepted.laws, name) !== undefined,
+    );
     const arriving = categories.laws.filter((law) => !known.includes(law));
     const kept = survives(known, category);
     return arriving
@@ -967,7 +968,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     const ending = new Set(changesIn(accepted).flatMap(({ laws }) => laws));
     return Object.fromEntries(
       categories.laws.flatMap(({ name }) => {
-        const since = acceptedLaw(accepted, name);
+        const since = acceptedLaw(accepted.laws, name);
         if (since !== undefined) return [[name, since]];
         return ending.has(name) ? [] : [[name, at]];
       }),
@@ -980,12 +981,12 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
   ): boolean =>
     known !== undefined &&
     Object.keys(known).length === Object.keys(laws).length &&
-    Object.entries(laws).every(([name, at]) => Object.hasOwn(known, name) && known[name] === at);
+    Object.entries(laws).every(([name, at]) => acceptedLaw(known, name) === at);
 
   // Whether the database accepted every law declared and no other.
   const underDeclared = (accepted: AcceptedDeclaration | null): boolean =>
     Object.keys(accepted?.laws ?? {}).length === categories.laws.length &&
-    categories.laws.every(({ name }) => acceptedLaw(accepted, name) !== undefined);
+    categories.laws.every(({ name }) => acceptedLaw(accepted?.laws, name) !== undefined);
 
   // Replaces the rules and fields `next` gives, leaving every other as it is, and the laws by what
   // then waits.

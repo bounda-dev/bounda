@@ -1473,12 +1473,13 @@ describe("the laws it is under", () => {
     expect(await lawsIn(database)).toEqual({ gdpr: START, "keeps-nothing": LATER });
     await at(declaring({ laws: [keepsNothing] }), database, days(60)).settle();
     expect(await lawsIn(database)).toEqual({ "keeps-nothing": LATER });
+    await at(declaring(), database, days(90)).settle();
+    expect(await lawsIn(database)).toEqual({ gdpr: days(90).now });
   });
 
-  it("writes nothing at a start that finds them as declared", async () => {
-    const database = await opened();
-    await at(declaring({ laws: both }), database).settle();
-    let puts = 0;
+  // The database, telling how often the declaration was put.
+  const counting = (database: { readonly storage: Storage; readonly ledger: ForgetLedger }) => {
+    const told = { puts: 0 };
     const storage: Storage = {
       ...database.storage,
       transact: (work) =>
@@ -1488,20 +1489,27 @@ describe("the laws it is under", () => {
             acceptedDeclaration: {
               ...transaction.acceptedDeclaration,
               put: async (declaration) => {
-                puts += 1;
+                told.puts += 1;
                 await transaction.acceptedDeclaration.put(declaration);
               },
             },
           }),
         ),
     };
-    await at(declaring({ laws: both }), { ...database, storage }, { now: LATER }).settle();
-    expect(puts).toBe(0);
+    return { told, counted: { ...database, storage } };
+  };
+
+  it("writes nothing at a start that finds them as declared", async () => {
+    const database = await opened();
+    await at(declaring({ laws: both }), database).settle();
+    const { told, counted } = counting(database);
+    await at(declaring({ laws: both }), counted, { now: LATER }).settle();
+    expect(told.puts).toBe(0);
     // In another order they are the same laws.
-    await at(declaring({ laws: [keepsNothing, gdpr] }), { ...database, storage }).settle();
-    expect(puts).toBe(0);
-    await at(declaring({ laws: [gdpr] }), { ...database, storage }).settle();
-    expect(puts).toBe(1);
+    await at(declaring({ laws: [keepsNothing, gdpr] }), counted).settle();
+    expect(told.puts).toBe(0);
+    await at(declaring({ laws: [gdpr] }), counted).settle();
+    expect(told.puts).toBe(1);
   });
 
   it("holds a law that ends what a category kept until that is accepted, and names it in what waits", async () => {
@@ -1524,9 +1532,11 @@ describe("the laws it is under", () => {
     expect(
       (await keepingOf(database.storage, declaring({ ...kept, laws: both }))).outliving,
     ).toEqual(["orders"]);
-    // Another start accepts it no more than the first.
-    await at(declaring({ ...kept, laws: both }), database, days(40)).settle();
+    // Another start accepts it no more than the first, and writes nothing.
+    const { told, counted } = counting(database);
+    await at(declaring({ ...kept, laws: both }), counted, days(40)).settle();
     expect(await lawsIn(database)).toEqual({ gdpr: START });
+    expect(told.puts).toBe(0);
 
     const { now } = days(60);
     expect(await at(declaring({ ...kept, laws: both }), database, { now }).accept()).toEqual(
@@ -1590,6 +1600,22 @@ describe("the laws it is under", () => {
     expect(await at(claimed([gdpr, afterObjection]), database).changes()).toMatchObject([
       { erasedBy: ["objection"], laws: ["after-objection"] },
     ]);
+  });
+
+  it("names none for a retention that shortens alone, whatever a law declared with it would end", async () => {
+    const database = await opened();
+    await at(declaring(kept), database).settle();
+    const laws = [gdpr, keepsNothing, requiresAll];
+    const acceptance = at(declaring({ ...kept, retention: "30d", laws }), database, { now: LATER });
+    await acceptance.settle();
+    expect(await acceptance.changes()).toMatchObject([
+      { retention: { accepted: "1y", declared: "30d" }, erasedBy: [], laws: [] },
+    ]);
+    expect(await lawsIn(database)).toEqual({
+      gdpr: START,
+      "keeps-nothing": LATER,
+      "requires-all": LATER,
+    });
   });
 
   it("names none for what the category's own declaration ends, a law declared with it or not", async () => {
