@@ -6,7 +6,17 @@ import type {
   AppRetiredPersonalCategory,
 } from "../register/index.ts";
 import type { PersonalDataLaws, PrivacyLaw } from "./law.ts";
-import type { Admits, Having, LawField, Listed, PerLaw, Said } from "./per-law.ts";
+import type {
+  Admits,
+  Among,
+  Described,
+  Having,
+  Joined,
+  LawField,
+  Listed,
+  PerLaw,
+  Said,
+} from "./per-law.ts";
 import type {
   CriminalDataKind,
   PersonalDataKind,
@@ -181,9 +191,9 @@ export const ERASURE_EXEMPTIONS: readonly ErasureExemption[] = [
  */
 export type DeclaredErasureExemption = "public-health" | "archiving-research-or-statistics";
 
-// What a category declares whatever it holds, under `Laws`.
-interface DeclaredCategory<Laws extends readonly PrivacyLaw[]> {
-  readonly basis: PerLaw<Laws, "basis">;
+// What a category declares whatever it holds, each value of a law's vocabulary alone.
+interface DeclaredCategory {
+  readonly basis: LegalBasis;
   readonly retention: RetentionInput;
   /**
    * Why it is processed, in words for the person: article 15(1)(a). At least one.
@@ -193,8 +203,8 @@ interface DeclaredCategory<Laws extends readonly PrivacyLaw[]> {
    * Where it comes from: article 15(1)(g). At least one.
    */
   readonly sources: readonly [PersonalDataSource, ...PersonalDataSource[]];
-  readonly special?: PerLaw<Laws, "special">;
-  readonly criminal?: PerLaw<Laws, "criminal">;
+  readonly special?: SpecialCategoryData;
+  readonly criminal?: CriminalOffenceData;
   /**
    * The purposes among `purposes` the GDPR has rules of its own for, which decide the objections
    * the person has: at least one when given, and one of article 89(1) for special data on
@@ -207,7 +217,7 @@ interface DeclaredCategory<Laws extends readonly PrivacyLaw[]> {
    * `public-health` on special data on `health-or-social-care` or `public-health`,
    * `archiving-research-or-statistics` with a purpose of article 89(1). Never on `consent`.
    */
-  readonly erasureExemption?: PerLaw<Laws, "erasureExemption">;
+  readonly erasureExemption?: DeclaredErasureExemption;
   /**
    * Retires the category: no field, call or decision names it any more, while what was marked in
    * it before stays under its retention and exemptions, never forgotten at once, and the exports
@@ -217,6 +227,16 @@ interface DeclaredCategory<Laws extends readonly PrivacyLaw[]> {
    */
   readonly retired?: true;
 }
+
+type CategoryField = Exclude<LawField, "ground">;
+
+// `DeclaredCategory` as `bounda.personal-data.ts` gives it under `Laws`: each value of a law's
+// vocabulary alone or one per law.
+type DeclaredCategoryUnder<Laws extends readonly PrivacyLaw[]> = {
+  readonly [Key in keyof DeclaredCategory]: Key extends CategoryField
+    ? PerLaw<Laws, Key>
+    : DeclaredCategory[Key];
+};
 
 // Present, whatever it is: what it may be is `DeclaredCategory`'s to say, and a union said twice
 // makes the compiler cross its members.
@@ -275,15 +295,22 @@ interface HoldsNoSpecial {
 // The compiler explains a category it refuses by the last member, sorted by name, whose `holds` the
 // category's fits, so the names and the number of parts of each decide what its message says is
 // missing: `personal-data-errors.test.ts` pins it.
-export type PersonalDataCategory<Laws extends readonly PrivacyLaw[] = PersonalDataLaws> =
-  | (DeclaredCategory<Laws> & HoldsNeither)
-  | (DeclaredCategory<Laws> & HoldsAny & WithSpecialAndCriminal)
-  | (DeclaredCategory<Laws> & HoldsNoCriminal & WithSpecial)
-  | (DeclaredCategory<Laws> & HoldsNoSpecial & WithCriminal);
+export type PersonalDataCategory =
+  | (DeclaredCategory & HoldsNeither)
+  | (DeclaredCategory & HoldsAny & WithSpecialAndCriminal)
+  | (DeclaredCategory & HoldsNoCriminal & WithSpecial)
+  | (DeclaredCategory & HoldsNoSpecial & WithCriminal);
+
+// `PersonalDataCategory` as `bounda.personal-data.ts` gives it under `Laws`.
+type PersonalDataCategoryUnder<Laws extends readonly PrivacyLaw[]> =
+  | (DeclaredCategoryUnder<Laws> & HoldsNeither)
+  | (DeclaredCategoryUnder<Laws> & HoldsAny & WithSpecialAndCriminal)
+  | (DeclaredCategoryUnder<Laws> & HoldsNoCriminal & WithSpecial)
+  | (DeclaredCategoryUnder<Laws> & HoldsNoSpecial & WithCriminal);
 
 // Never what a category is: a `holds` of a unit type among the members is what makes the compiler
 // pick by it the one to explain a refused category by.
-type NoCategory = { readonly [Key in keyof DeclaredCategory<PersonalDataLaws>]: never } & {
+type NoCategory = { readonly [Key in keyof DeclaredCategory]: never } & {
   readonly holds: undefined;
 };
 
@@ -313,16 +340,13 @@ export const AUTOMATED_DECISION_GROUNDS: readonly AutomatedDecisionGround[] = [
  * is allowed only when that category's condition is `explicit-consent` or
  * `substantial-public-interest`, and must say its `measures` (article 22(4)).
  */
-export interface AutomatedDecision<
-  Category extends string = PersonalCategoryName,
-  Laws extends readonly PrivacyLaw[] = PersonalDataLaws,
-> {
+export interface AutomatedDecision<Category extends string = PersonalCategoryName> {
   readonly categories: readonly [Category, ...Category[]];
   readonly logic: string;
   readonly significance: string;
   readonly consequences: string;
   readonly profiling: boolean;
-  readonly ground: PerLaw<Laws, "ground">;
+  readonly ground: AutomatedDecisionGround;
   /**
    * The suitable measures that safeguard the person's rights, freedoms and legitimate interests,
    * in words for them: required on special categories of data (article 22(4)).
@@ -334,21 +358,22 @@ export interface AutomatedDecision<
  * What `bounda.personal-data.ts` exports as `automatedDecisions`: each decision by a name of the
  * app's, `{}` for an app that makes none.
  */
-export type AutomatedDecisions<
-  Category extends string = PersonalCategoryName,
-  Laws extends readonly PrivacyLaw[] = PersonalDataLaws,
-> = Readonly<Record<string, AutomatedDecision<Category, Laws>>>;
+export type AutomatedDecisions<Category extends string = PersonalCategoryName> = Readonly<
+  Record<string, AutomatedDecision<Category>>
+>;
 
-// `AutomatedDecisions` under those laws; under laws whose type does not say which they are, or
-// under what is no list of laws, what any list of laws admits.
+// `AutomatedDecision` as `bounda.personal-data.ts` gives it under `Laws`: its `ground` alone or
+// one per law.
+type AutomatedDecisionUnder<Category extends string, Laws extends readonly PrivacyLaw[]> = {
+  readonly [Key in keyof AutomatedDecision<Category>]: Key extends "ground"
+    ? PerLaw<Laws, Key>
+    : AutomatedDecision<Category>[Key];
+};
+
 type AutomatedDecisionsUnder<
-  Laws,
+  Laws extends readonly PrivacyLaw[],
   Category extends string = PersonalCategoryName,
-> = Laws extends readonly PrivacyLaw[]
-  ? number extends Laws["length"]
-    ? AutomatedDecisions<Category>
-    : AutomatedDecisions<Category, Laws>
-  : AutomatedDecisions<Category>;
+> = Readonly<Record<string, AutomatedDecisionUnder<Category, Laws>>>;
 
 /**
  * What `bounda.personal-data.ts` exports as `categories`: each category by its name, which
@@ -357,23 +382,25 @@ type AutomatedDecisionsUnder<
  */
 export type PersonalDataCategories = Readonly<Record<string, PersonalDataCategory | NoCategory>>;
 
-// As `AutomatedDecisionsUnder`, of the categories.
-type CategoriesUnder<Laws> = Laws extends readonly PrivacyLaw[]
-  ? number extends Laws["length"]
-    ? PersonalDataCategories
-    : Readonly<Record<string, PersonalDataCategory<Laws> | NoCategory>>
-  : PersonalDataCategories;
+type CategoriesUnder<Laws extends readonly PrivacyLaw[]> = Readonly<
+  Record<string, PersonalDataCategoryUnder<Laws> | NoCategory>
+>;
 
-// What the module exports as `laws`, whatever it is.
-type ExportedLaws<Module> = Module extends { readonly laws: infer Laws } ? Laws : unknown;
+// The laws the module declares, the GDPR alone where its type does not say them.
+type LawsOf<Module> = Module extends { readonly laws: infer Laws extends readonly PrivacyLaw[] }
+  ? number extends Laws["length"]
+    ? ["gdpr"]
+    : Laws
+  : ["gdpr"];
 
 /**
  * `PersonalDataCategories` for the module `bounda.personal-data.ts` is, which is what the
  * generator's `PersonalData.Categories` is: `basis`, `special`, `criminal` and `erasureExemption`
- * take what the laws it exports as `laws` admit, alone or one per law. For a module that exports no
- * laws, or laws whose type does not say which they are, what any list of laws admits.
+ * take what the laws it exports as `laws` admit, alone or one per law, under each law's name. For
+ * a module that exports no laws, or laws whose type does not say which they are, what the GDPR
+ * admits.
  */
-export type PersonalDataCategoriesOf<Module> = CategoriesUnder<ExportedLaws<Module>>;
+export type PersonalDataCategoriesOf<Module> = CategoriesUnder<LawsOf<Module>>;
 
 /**
  * `AutomatedDecisions` for the module `bounda.personal-data.ts` is, which is what the generator's
@@ -383,15 +410,15 @@ export type PersonalDataCategoriesOf<Module> = CategoriesUnder<ExportedLaws<Modu
 export type AutomatedDecisionsOf<
   Module,
   Category extends string = PersonalCategoryName,
-> = AutomatedDecisionsUnder<ExportedLaws<Module>, Category>;
+> = AutomatedDecisionsUnder<LawsOf<Module>, Category>;
 
 /**
  * `bounda.personal-data.ts`.
  */
 export interface PersonalDataModule {
   readonly laws: PersonalDataLaws;
-  readonly categories: PersonalDataCategories;
-  readonly automatedDecisions: AutomatedDecisions<string>;
+  readonly categories: CategoriesUnder<PersonalDataLaws>;
+  readonly automatedDecisions: AutomatedDecisionsUnder<PersonalDataLaws, string>;
 }
 
 /**
@@ -435,15 +462,6 @@ export interface ForgetOptions {
 type CategoriesOf<Module> = Module extends { readonly categories: infer Categories }
   ? Categories
   : never;
-
-// The laws the module declares, the GDPR alone where its type does not say them.
-type LawsOf<Module> = Module extends { readonly laws: infer Laws extends readonly PrivacyLaw[] }
-  ? number extends Laws["length"]
-    ? readonly ["gdpr"]
-    : Laws
-  : readonly ["gdpr"];
-
-type CategoryField = Exclude<LawField, "ground">;
 
 // A category as one law reads it: each value of a law's vocabulary as `Said` gives it to the law.
 type ReadBy<Category, Law extends string> = {
@@ -670,25 +688,134 @@ type Unadmitting<Law extends PrivacyLaw, Field extends LawField, Value> = Law ex
     : Law
   : never;
 
-// What a value says wrongly of the laws, where two or more have a notion of it: alone, a word one
-// of them does not admit, or one per law that leaves a law unanswered. The declaration's own types
-// refuse both where the value is, without the name of what declares it, which this gives.
+// The value as a message quotes it, when it is a word.
+type Quoted<Value> = Value extends string ? ` "${Value}"` : "";
+
+type DoNotAdmit<Laws extends readonly string[]> =
+  `${Joined<Laws>} ${Laws extends readonly [string] ? "does" : "do"} not admit`;
+
+// Given alone under two or more laws that have such a notion: a word one of them does not admit.
+type AloneFault<
+  At extends string,
+  Field extends LawField,
+  Value,
+  Has extends readonly PrivacyLaw[],
+> = Has extends readonly [PrivacyLaw]
+  ? never
+  : Among<Has, Unadmitting<Has[number], Field, Value>> extends infer Refusing extends readonly [
+        string,
+        ...string[],
+      ]
+    ? `${At} gives its ${Field}${Quoted<Value>} alone, which ${DoNotAdmit<Refusing>}: give one per law, { ${Listed<Has>} } or { ${Has[0]}: …, otherwise: … }`
+    : never;
+
+// The laws among `Law` the value names and gives nothing.
+type Unsaid<Value, Law extends PrivacyLaw> = Law extends keyof Value
+  ? undefined extends Value[Law]
+    ? Law
+    : never
+  : never;
+
+// What the value gives under a law's name that the law does not admit, each as its message says.
+type RefusedUnderName<
+  At extends string,
+  Field extends LawField,
+  Value,
+  Law extends PrivacyLaw,
+> = Law extends keyof Value
+  ? Value[Law] extends Admits<Law, Field>
+    ? never
+    : `${At} gives its ${Field}${Quoted<Value[Law]>} under ${Law}, which ${Law} does not admit`
+  : never;
+
+type RefusedOtherwise<
+  At extends string,
+  Field extends LawField,
+  Rest,
+  Unnamed extends readonly PrivacyLaw[],
+> =
+  Among<Unnamed, Unadmitting<Unnamed[number], Field, Rest>> extends infer Refusing extends
+    readonly [string, ...string[]]
+    ? `${At} gives otherwise${Quoted<Rest>} for its ${Field}, which ${DoNotAdmit<Refusing>}`
+    : never;
+
+// One message per law, each whole.
+type UnsaidFault<
+  At extends string,
+  Field extends LawField,
+  Law extends string,
+> = Law extends unknown
+  ? `${At} gives its ${Field} under ${Law} as undefined, which leaves ${Law} unanswered: give ${Law} a value`
+  : never;
+
+type NoNotionFault<
+  At extends string,
+  Field extends LawField,
+  Law extends string,
+> = Law extends unknown
+  ? `${At} gives its ${Field} for ${Law}, which has no ${Field} of its own: leave ${Law} out`
+  : never;
+
+// A key of the object that is neither `otherwise` nor a law the app is under: of `special` or
+// `criminal`, one of the value's own, which says it is given alone and per law at once.
+type StrayFault<
+  At extends string,
+  Field extends LawField,
+  Stray extends string,
+  Laws extends readonly PrivacyLaw[],
+  Has extends readonly PrivacyLaw[],
+> = Stray extends (
+  Admits<Has[number], Field> extends object
+    ? keyof Admits<Has[number], Field>
+    : never
+)
+  ? `${At} gives its ${Field} both alone, by ${Stray}, and per law: give the whole of it under each law's name, { ${Listed<Has, "{ … }">} }`
+  : `${At} gives its ${Field} for "${Stray}", which is not a law the app is under: laws names ${Described<Laws>}`;
+
+// Given one per law: what `givenEachLaw` refuses at the start, in its order and its words, and a
+// value a law does not admit.
+type PerLawFormFault<
+  At extends string,
+  Field extends LawField,
+  Value,
+  Laws extends readonly PrivacyLaw[],
+  Has extends readonly PrivacyLaw[],
+> = [Exclude<keyof Value, Laws[number] | "otherwise">] extends [never]
+  ? [Exclude<keyof Value, Has[number] | "otherwise">] extends [never]
+    ? [Unsaid<Value, Has[number]>] extends [never]
+      ? Among<Has, keyof Value> extends infer Named extends readonly [PrivacyLaw, ...PrivacyLaw[]]
+        ? Among<Has, Exclude<Has[number], keyof Value>> extends infer Unnamed extends
+            readonly PrivacyLaw[]
+          ? Value extends { readonly otherwise: infer Rest }
+            ? Unnamed extends readonly []
+              ? `${At} gives otherwise for its ${Field}, while it names every law that has one: leave otherwise out`
+              : undefined extends Rest
+                ? `${At} gives otherwise for its ${Field} as undefined, which leaves ${Joined<Unnamed>} unanswered: give otherwise a value`
+                :
+                    | RefusedUnderName<At, Field, Value, Named[number]>
+                    | RefusedOtherwise<At, Field, Rest, Unnamed>
+            : Unnamed extends readonly []
+              ? RefusedUnderName<At, Field, Value, Named[number]>
+              : `${At} gives its ${Field} under ${Joined<Named>} and leaves ${Joined<Unnamed>} unanswered: add ${Joined<Unnamed>}, or otherwise for the laws not named`
+          : never
+        : `${At} gives otherwise for its ${Field} and names no law: give the value alone`
+      : UnsaidFault<At, Field, Unsaid<Value, Has[number]>>
+    : NoNotionFault<At, Field, Exclude<keyof Value, Has[number] | "otherwise"> & string>
+  : StrayFault<At, Field, Exclude<keyof Value, Laws[number] | "otherwise"> & string, Laws, Has>;
+
+// What a value says wrongly of the laws, by the name of what declares it, which the declaration's
+// own types, refusing it where the value is, do not give. An object is one per law when it has a
+// key that is `otherwise` or a law the app is under, as at the start.
 type PerLawFault<
   At extends string,
   Field extends LawField,
   Value,
   Laws extends readonly PrivacyLaw[],
 > =
-  Having<Laws, Field> extends infer Has extends readonly [PrivacyLaw, PrivacyLaw, ...PrivacyLaw[]]
-    ? [Extract<keyof Value, Has[number] | "otherwise">] extends [never]
-      ? [Unadmitting<Has[number], Field, Value>] extends [never]
-        ? never
-        : `${At} gives its ${Field}${Value extends string ? ` "${Value}"` : ""} alone, which ${Unadmitting<Has[number], Field, Value>} does not admit: give one per law, { ${Listed<Has>} } or { ${Has[0]}: …, otherwise: … }`
-      : Value extends { readonly otherwise: unknown }
-        ? never
-        : [Exclude<Has[number], keyof Value>] extends [never]
-          ? never
-          : `${At} gives its ${Field} under ${Extract<keyof Value, string>} and leaves ${Exclude<Has[number], keyof Value>} unanswered: add ${Exclude<Has[number], keyof Value>}, or otherwise for the laws not named`
+  Having<Laws, Field> extends infer Has extends readonly [PrivacyLaw, ...PrivacyLaw[]]
+    ? [Extract<keyof Value, Laws[number] | "otherwise">] extends [never]
+      ? AloneFault<At, Field, Value, Has>
+      : PerLawFormFault<At, Field, Value, Laws, Has>
     : never;
 
 type PerLawFaultsOf<

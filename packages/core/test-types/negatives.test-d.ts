@@ -737,12 +737,11 @@ describe("what does not compile", () => {
         // @ts-expect-error a law the app is not under
         basis: { gdpr: "contract", other: "contract" },
       },
-      both: {
+      unsaid: {
         ...said,
         basis: "contract",
-        holds: ["health"],
-        // @ts-expect-error a condition alone beside one under the law's name
-        special: { condition: "explicit-consent", gdpr: { condition: "explicit-consent" } },
+        // @ts-expect-error undefined under the law's name
+        erasureExemption: { gdpr: undefined },
       },
     } satisfies PersonalData.Categories;
     const decisions = {
@@ -806,7 +805,20 @@ describe("what does not compile", () => {
         >
       >
     >();
-    const checks: [Complete?, Kept?, Unallowed?] = [];
+    // An object fits a union when each of its keys is one of some member's, so what types the
+    // declaration lets this through: the check of the whole declaration is what refuses it.
+    type Both = Omit<Care, "special"> & {
+      readonly special: {
+        readonly condition: "legal-claims";
+        readonly gdpr: { readonly condition: "legal-claims" };
+      };
+    };
+    // @ts-expect-error a condition alone beside one under the law's name
+    type Twice = Expect<DeclaresPersonalData<Declaring<Both>>>;
+    type Unsaid = Omit<Care, "special"> & { readonly special: { readonly gdpr: undefined } };
+    // @ts-expect-error undefined under the law's name
+    type Unanswered = Expect<DeclaresPersonalData<Declaring<Unsaid>>>;
+    const checks: [Complete?, Kept?, Unallowed?, Twice?, Unanswered?] = [];
     void checks;
   });
 

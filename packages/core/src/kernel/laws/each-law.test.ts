@@ -44,7 +44,6 @@ describe("givenEachLaw", () => {
       "legal-obligation",
       "contract",
     ]);
-    expect(given({ second: undefined, otherwise: "contract" })).toEqual(["contract", undefined]);
     expect(
       given({ gdpr: "consent", otherwise: "contract" }, [gdpr, second, lawSaying("fourth", {})]),
     ).toEqual(["consent", "contract", "contract"]);
@@ -95,5 +94,32 @@ describe("givenEachLaw", () => {
       `${AT} gives otherwise for its basis and names no law: give the value alone`,
     );
     expect(refusal("contract")).toBeNull();
+  });
+
+  it("refuses undefined under a law's name or otherwise, which leaves a law unanswered", () => {
+    expect(refusal({ gdpr: undefined }, [gdpr], "erasureExemption")).toBe(
+      `${AT} gives its erasureExemption under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value`,
+    );
+    expect(refusal({ gdpr: undefined }, [gdpr, third], "criminal")).toBe(
+      `${AT} gives its criminal under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value`,
+    );
+    expect(refusal({ gdpr: "contract", second: undefined })).toBe(
+      `${AT} gives its basis under second as undefined, which leaves second unanswered: give second a value`,
+    );
+    expect(refusal({ second: undefined, otherwise: "contract" })).toBe(
+      `${AT} gives its basis under second as undefined, which leaves second unanswered: give second a value`,
+    );
+    expect(
+      refusal({ gdpr: "contract", otherwise: undefined }, [gdpr, second, lawSaying("fourth", {})]),
+    ).toBe(
+      `${AT} gives otherwise for its basis as undefined, which leaves second and fourth unanswered: give otherwise a value`,
+    );
+    expect(refusal({ gdpr: undefined, otherwise: undefined })).toBe(
+      `${AT} gives its basis under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value`,
+    );
+    expect(refusal({ gdpr: "contract", second: "contract", otherwise: undefined })).toBe(
+      `${AT} gives otherwise for its basis, while it names every law that has one: leave otherwise out`,
+    );
+    expect(given({ gdpr: null, second: "contract" })).toEqual([null, "contract"]);
   });
 });

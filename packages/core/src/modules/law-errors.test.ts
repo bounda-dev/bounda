@@ -78,6 +78,9 @@ const DECLARED = {
   conditionUnanswered: `{ ${HEALTH}, special: { gdpr: { condition: "legal-claims" } } }`,
   conditionBoth: `{ ${HEALTH}, special: { condition: "explicit-consent", gdpr: { condition: "legal-claims" }, second: { condition: "fraud-prevention" } } }`,
   authorisedWithout: `{ ${RECORDS}, criminal: { gdpr: { authority: "law" }, second: { authority: "law" } } }`,
+  notALaw: `{ basis: { gdpr: "contract", contract: "contract" }, ${PLAIN} }`,
+  conditionEachInside: `{ ${HEALTH}, special: { condition: { gdpr: "legal-claims", second: "fraud-prevention" } } }`,
+  unsaid: `{ basis: { gdpr: "contract", second: undefined }, ${PLAIN} }`,
 } as const;
 
 const DECISIONS = {
@@ -99,6 +102,32 @@ const CHECKED = {
   conditionAlone: `{ ${UNDER}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "legal-claims" } } } }`,
   contradicted: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: "legal-obligation"; second: "consent" }; ${ORDERS} } } }`,
   groundAlone: `{ readonly laws: ["gdpr", "second"]; readonly categories: { shared: { basis: "contract"; ${ORDERS} } }; readonly automatedDecisions: { scoring: { categories: ["shared"]; logic: "A score"; significance: "Credit"; consequences: "None"; profiling: true; ground: "law" } } }`,
+  restContradicted: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: "legal-obligation"; otherwise: "consent" }; ${ORDERS} } } }`,
+  misspelled: `{ ${UNDER}; readonly categories: { orders: { basis: "contrat"; ${ORDERS} } } }`,
+  nothing: `{ ${UNDER}; readonly categories: { orders: { basis: null; ${ORDERS} } } }`,
+  notALaw: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: "contract"; contract: "contract" }; ${ORDERS} } } }`,
+  conditionBoth: `{ ${UNDER}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "explicit-consent"; gdpr: { condition: "legal-claims" }; second: { condition: "fraud-prevention" } } } } }`,
+  authorisedWithout: `{ ${UNDER}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["criminal-records"]; criminal: { gdpr: { authority: "law" }; second: { authority: "law" } } } } }`,
+  unsaid: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: "contract"; second: undefined }; ${ORDERS} } } }`,
+  bothUnsaid: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: undefined; second: undefined }; ${ORDERS} } } }`,
+  restAlone: `{ ${UNDER}; readonly categories: { orders: { basis: { otherwise: "contract" }; ${ORDERS} } } }`,
+  restForNone: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: "contract"; second: "contract"; otherwise: "contract" }; ${ORDERS} } } }`,
+  restUnsaid: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: "contract"; otherwise: undefined }; ${ORDERS} } } }`,
+  notAdmitted: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: "agreement"; second: "contract" }; ${ORDERS} } } }`,
+  restNotAdmitted: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: "contract"; otherwise: "legitimate-interests" }; ${ORDERS} } } }`,
+  exemptionUnsaid: `{ ${UNDER}; readonly categories: { orders: { basis: "contract"; ${ORDERS}; erasureExemption: { gdpr: undefined } } } }`,
+} as const;
+
+const UNDER_ONE = 'readonly laws: ["gdpr"]; readonly automatedDecisions: {}';
+
+// The same of declarations under the GDPR alone.
+const CHECKED_UNDER_ONE = {
+  named: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: { gdpr: "contract" }; ${ORDERS} } } }`,
+  conditionBoth: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "explicit-consent"; gdpr: { condition: "legal-claims" } } } } }`,
+  exemptionUnsaid: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${ORDERS}; erasureExemption: { gdpr: undefined } } } }`,
+  authorityUnsaid: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["criminal-records"]; criminal: { gdpr: undefined } } } }`,
+  notALaw: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: { gdpr: "contract"; second: "contract" }; ${ORDERS} } } }`,
+  notAdmitted: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: { gdpr: "agreement" }; ${ORDERS} } } }`,
 } as const;
 
 interface CompileError {
@@ -140,6 +169,14 @@ const FILES = {
     'import type { DeclaresPersonalData } from "@bounda-dev/core";',
     "type Expect<Check extends true> = Check;",
     ...Object.entries(CHECKED).map(
+      ([name, declaration]) =>
+        `export type ${name} = Expect<DeclaresPersonalData<${declaration}>>;`,
+    ),
+  ],
+  "checkedunderone.ts": [
+    'import type { DeclaresPersonalData } from "@bounda-dev/core";',
+    "type Expect<Check extends true> = Check;",
+    ...Object.entries(CHECKED_UNDER_ONE).map(
       ([name, declaration]) =>
         `export type ${name} = Expect<DeclaresPersonalData<${declaration}>>;`,
     ),
@@ -198,8 +235,11 @@ afterAll(() => rm(directory, { recursive: true, force: true }));
 
 const UNDER_BOTH = (field: string, every: string, of = "category") =>
   `'UnderSeveralLaws<["gdpr", "second"], "${field}", ${every}, "a ${of}'s ${field} is one of those, which every law admits, or one per law: { gdpr: …, second: … } or { gdpr: …, otherwise: … }">'`;
+// What the compiler says of a word inside `special` given alone, or of one per law given there.
+const WHOLE =
+  '\'AdmittedByEveryLaw<"explicit-consent", "a category\'s special alone takes the words every law admits; to give one per law, give the whole of it under each: special: { gdpr: { … }, second: { … } } or { gdpr: { … }, otherwise: { … } }">\'';
 const EACH = (field: string) =>
-  `'EachLaw<"gdpr" | "second", "${field}", "or otherwise, for the laws not named">'`;
+  `'EachLaw<"gdpr" | "second", "${field}", "a key is a law the app is under, or otherwise for the laws not named">'`;
 
 describe("what the compiler says, where it is declared, of a value under two laws", () => {
   it.each([
@@ -249,7 +289,13 @@ describe("what the compiler says, where it is declared, of a value under two law
       "a condition one law alone has, given alone",
       "conditionAlone",
       "condition",
-      "Type '\"legal-claims\"' is not assignable to type '\"explicit-consent\"'.",
+      `Type '"legal-claims"' is not assignable to type ${WHOLE}.`,
+    ],
+    [
+      "a condition per law inside special, which is given whole",
+      "conditionEachInside",
+      "condition",
+      `Type '{ gdpr: string; second: string; }' is not assignable to type ${WHOLE}.`,
     ],
     [
       "a condition that leaves a law unanswered",
@@ -258,16 +304,22 @@ describe("what the compiler says, where it is declared, of a value under two law
       `Property 'second' is missing in type '{ gdpr: { condition: "legal-claims"; }; }' but required in type ${EACH("special")}.`,
     ],
     [
-      "a condition given alone beside one per law",
-      "conditionBoth",
-      "condition",
-      `Object literal may only specify known properties, and 'condition' does not exist in type ${EACH("special")}.`,
-    ],
-    [
       "an authority under a law that has no such notion",
       "authorisedWithout",
       "second",
-      "Object literal may only specify known properties, and 'second' does not exist in type '{ readonly gdpr: CriminalOffenceData; }'.",
+      "Object literal may only specify known properties, and 'second' does not exist in type 'CriminalOffenceData | { readonly gdpr: CriminalOffenceData; }'.",
+    ],
+    [
+      "a key that is no law the app is under, beside one that is",
+      "notALaw",
+      "contract",
+      `Object literal may only specify known properties, and 'contract' does not exist in type 'AndOtherwise<"gdpr", "second", "basis"> | ${EACH("basis").slice(1)}.`,
+    ],
+    [
+      "undefined under a law's name",
+      "unsaid",
+      "basis",
+      `Property 'otherwise' is missing in type '{ gdpr: "contract"; second: undefined; }' but required in type 'AndOtherwise<"gdpr", "second", "basis">'.`,
     ],
     [
       "a decision's ground one law alone has, given alone",
@@ -297,13 +349,26 @@ describe("what the compiler says, where it is declared, of a value under two law
         "restAlone",
         "conditionAlone",
         "conditionUnanswered",
-        "conditionBoth",
+        "conditionEachInside",
         "authorisedWithout",
+        "notALaw",
+        "unsaid",
         "groundAlone",
         "groundUnanswered",
       ].sort(),
     );
-    expect([...errors.keys()].sort()).toEqual(["checked.ts", "declared.ts", "lawlesscheck.ts"]);
+    expect([...errors.keys()].sort()).toEqual([
+      "checked.ts",
+      "checkedunderone.ts",
+      "declared.ts",
+      "lawlesscheck.ts",
+    ]);
+  });
+
+  // An object fits a union when each of its keys is one of some member's, so nothing there
+  // refuses it: the generated check does, by the category's name, and the start.
+  it("says nothing of a condition given alone beside one per law", () => {
+    expect(errors.get("declared.ts")?.get("conditionBoth")).toBeUndefined();
   });
 });
 
@@ -337,9 +402,83 @@ describe("what .bounda/types.ts says of a declaration under two laws, by the nam
       "groundAlone",
       'bounda.personal-data.ts: automated decision "scoring" gives its ground "law" alone, which second does not admit: give one per law, { gdpr: …, second: … } or { gdpr: …, otherwise: … }',
     ],
+    [
+      "a category one law requires kept while otherwise has it end under another: a law reads its own name before otherwise",
+      "restContradicted",
+      'bounda.personal-data.ts: category "orders" must be kept under gdpr, while under second it is on consent, which a withdrawal ends: declare two categories',
+    ],
+    [
+      "a word no law has, given alone: every law that does not admit it",
+      "misspelled",
+      'bounda.personal-data.ts: category "orders" gives its basis "contrat" alone, which gdpr and second do not admit: give one per law, { gdpr: …, second: … } or { gdpr: …, otherwise: … }',
+    ],
+    [
+      "what is no word, given alone",
+      "nothing",
+      'bounda.personal-data.ts: category "orders" gives its basis alone, which gdpr and second do not admit: give one per law, { gdpr: …, second: … } or { gdpr: …, otherwise: … }',
+    ],
+    [
+      "a key that is no law the app is under: the laws it is under",
+      "notALaw",
+      'bounda.personal-data.ts: category "orders" gives its basis for "contract", which is not a law the app is under: laws names "gdpr", "second"',
+    ],
+    [
+      "a condition given alone beside one per law",
+      "conditionBoth",
+      'bounda.personal-data.ts: category "orders" gives its special both alone, by condition, and per law: give the whole of it under each law\'s name, { gdpr: { … }, second: { … } }',
+    ],
+    [
+      "an authority under a law that has no such notion",
+      "authorisedWithout",
+      'bounda.personal-data.ts: category "orders" gives its criminal for second, which has no criminal of its own: leave second out',
+    ],
+    [
+      "undefined under a law's name",
+      "unsaid",
+      'bounda.personal-data.ts: category "orders" gives its basis under second as undefined, which leaves second unanswered: give second a value',
+    ],
+    [
+      "undefined under the name of the one law that has such a notion",
+      "exemptionUnsaid",
+      'bounda.personal-data.ts: category "orders" gives its erasureExemption under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value',
+    ],
+    [
+      "an otherwise beside no law",
+      "restAlone",
+      'bounda.personal-data.ts: category "orders" gives otherwise for its basis and names no law: give the value alone',
+    ],
+    [
+      "an otherwise that answers for no law",
+      "restForNone",
+      'bounda.personal-data.ts: category "orders" gives otherwise for its basis, while it names every law that has one: leave otherwise out',
+    ],
+    [
+      "an otherwise that is undefined",
+      "restUnsaid",
+      'bounda.personal-data.ts: category "orders" gives otherwise for its basis as undefined, which leaves second unanswered: give otherwise a value',
+    ],
+    [
+      "a word a law does not admit under its name",
+      "notAdmitted",
+      'bounda.personal-data.ts: category "orders" gives its basis "agreement" under gdpr, which gdpr does not admit',
+    ],
+    [
+      "an otherwise a law it answers for does not admit",
+      "restNotAdmitted",
+      'bounda.personal-data.ts: category "orders" gives otherwise "legitimate-interests" for its basis, which second does not admit',
+    ],
   ])("names %s", (_, checked, message) => {
     expect(errors.get("checked.ts")?.get(checked)).toEqual([
       { at: "DeclaresPersonalData", says: refused(message) },
+    ]);
+  });
+
+  it("tells of two laws left as undefined the first, in a message that is whole", () => {
+    expect(errors.get("checked.ts")?.get("bothUnsaid")).toEqual([
+      {
+        at: "DeclaresPersonalData",
+        says: `Type '${JSON.stringify('bounda.personal-data.ts: category "orders" gives its basis under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value')}' is not assignable to type 'true'.`,
+      },
     ]);
   });
 
@@ -356,14 +495,54 @@ describe("what .bounda/types.ts says of a declaration under two laws, by the nam
 
   it("says nothing of one whose laws agree", () => {
     expect([...(errors.get("checked.ts")?.keys() ?? [])].sort()).toEqual(
-      [
-        "noneGiven",
-        "normAlone",
-        "unanswered",
-        "conditionAlone",
-        "contradicted",
-        "groundAlone",
-      ].sort(),
+      Object.keys(CHECKED)
+        .filter((checked) => checked !== "agreed")
+        .sort(),
+    );
+  });
+});
+
+describe("what .bounda/types.ts says of a declaration under one law that gives a value under its name", () => {
+  const refused = (message: string) =>
+    `Type '${JSON.stringify(message)}' does not satisfy the constraint 'true'.`;
+
+  it.each([
+    [
+      "a condition given alone beside the one under the law",
+      "conditionBoth",
+      'bounda.personal-data.ts: category "orders" gives its special both alone, by condition, and per law: give the whole of it under each law\'s name, { gdpr: { … } }',
+    ],
+    [
+      "an exemption that is undefined under the law",
+      "exemptionUnsaid",
+      'bounda.personal-data.ts: category "orders" gives its erasureExemption under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value',
+    ],
+    [
+      "an authority that is undefined under the law",
+      "authorityUnsaid",
+      'bounda.personal-data.ts: category "orders" gives its criminal under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value',
+    ],
+    [
+      "a law the app is not under",
+      "notALaw",
+      'bounda.personal-data.ts: category "orders" gives its basis for "second", which is not a law the app is under: laws names "gdpr"',
+    ],
+    [
+      "a word the law does not admit",
+      "notAdmitted",
+      'bounda.personal-data.ts: category "orders" gives its basis "agreement" under gdpr, which gdpr does not admit',
+    ],
+  ])("names %s", (_, checked, message) => {
+    expect(errors.get("checkedunderone.ts")?.get(checked)).toEqual([
+      { at: "DeclaresPersonalData", says: refused(message) },
+    ]);
+  });
+
+  it("says nothing of a value the law admits under its name", () => {
+    expect([...(errors.get("checkedunderone.ts")?.keys() ?? [])].sort()).toEqual(
+      Object.keys(CHECKED_UNDER_ONE)
+        .filter((checked) => checked !== "named")
+        .sort(),
     );
   });
 });

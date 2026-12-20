@@ -33,12 +33,31 @@ type EveryLawAdmits<Law extends PrivacyLaw, Field extends LawField> = (
   ? Value
   : never;
 
-// `special` and `criminal` are objects, as the object that gives one per law is: alone, one is
-// refused a law's name and `otherwise`, so a declaration cannot be both.
-type Alone<Law extends PrivacyLaw, Field extends LawField> =
-  EveryLawAdmits<Law, Field> extends object
-    ? EveryLawAdmits<Law, Field> & { readonly [Key in Law | "otherwise"]?: never }
-    : EveryLawAdmits<Law, Field>;
+declare const unwritable: unique symbol;
+
+// A word of `special` or `criminal` given alone under several laws. `_Says` is there to be
+// printed where the compiler refuses a word; the symbol's type, which nothing can write, keeps the
+// alias's name on a single word, which alone would be printed bare.
+type AdmittedByEveryLaw<Words, _Says extends string> = Words | typeof unwritable;
+
+// What to write, as `Write`, where the value is an object and the word refused is inside it.
+type WriteWhole<
+  Laws extends readonly PrivacyLaw[],
+  Field extends LawField,
+> = `a category's ${Field} alone takes the words every law admits; to give one per law, give the whole of it under each: ${Field}: { ${Listed<Laws, "{ … }">} } or { ${Laws[0]}: { … }, otherwise: { … } }`;
+
+// What every law of `Laws` admits as `Field`, given alone.
+type Alone<Laws extends readonly PrivacyLaw[], Field extends LawField> =
+  EveryLawAdmits<Laws[number], Field> extends infer Admitted
+    ? Admitted extends object
+      ? {
+          readonly [Key in keyof Admitted]: AdmittedByEveryLaw<
+            Admitted[Key],
+            WriteWhole<Laws, Field>
+          >;
+        }
+      : Admitted
+    : never;
 
 // Through a conditional type, which leaves the object without the alias's name: the compiler
 // prints its members.
@@ -64,7 +83,7 @@ type AndOtherwise<Law extends PrivacyLaw, Rest extends PrivacyLaw, Field extends
 type EachLaw<
   Law extends PrivacyLaw,
   Field extends LawField,
-  _Or extends string = "or otherwise, for the laws not named",
+  _Or extends string = "a key is a law the app is under, or otherwise for the laws not named",
 > = { readonly [Key in keyof Named<Law, Field>]: Named<Law, Field>[Key] };
 
 // Every way to name some of the laws and leave the rest, at least one, to `otherwise`.
@@ -84,14 +103,44 @@ type Otherwise<
       ? never
       : AndOtherwise<Law, Rest, Field>;
 
-// The laws as an object that gives one value under each would name them.
-export type Listed<Laws extends readonly string[]> = Laws extends readonly [
+// The names of `Names` that are among `Name`, in their order.
+export type Among<Names extends readonly string[], Name> = Names extends readonly [
+  infer First extends string,
+  ...infer More extends readonly string[],
+]
+  ? First extends Name
+    ? [First, ...Among<More, Name>]
+    : Among<More, Name>
+  : [];
+
+// The names as a message lists them, as the start joins them.
+export type Joined<Names extends readonly string[]> = Names extends readonly [
   infer First extends string,
   ...infer More extends readonly string[],
 ]
   ? More extends readonly []
-    ? `${First}: …`
-    : `${First}: …, ${Listed<More>}`
+    ? First
+    : `${First} and ${Joined<More>}`
+  : never;
+
+// The names quoted, as the start lists the laws the app is under.
+export type Described<Names extends readonly string[]> = Names extends readonly [
+  infer First extends string,
+  ...infer More extends readonly string[],
+]
+  ? More extends readonly []
+    ? `"${First}"`
+    : `"${First}", ${Described<More>}`
+  : never;
+
+// The laws as an object that gives one value under each would name them.
+export type Listed<
+  Laws extends readonly string[],
+  Value extends string = "…",
+> = Laws extends readonly [infer First extends string, ...infer More extends readonly string[]]
+  ? More extends readonly []
+    ? `${First}: ${Value}`
+    : `${First}: ${Value}, ${Listed<More, Value>}`
   : never;
 
 // What to write, which the compiler prints where it names the type a value is refused by.
@@ -104,7 +153,7 @@ type Write<
 type UnderSeveralLaws<
   Laws extends readonly PrivacyLaw[],
   Field extends LawField,
-  Every = Alone<Laws[number], Field>,
+  Every = Alone<Laws, Field>,
   _Says extends string = Write<Laws, Field>,
 > = Every | EachLaw<Laws[number], Field> | Otherwise<Laws, Field>;
 
@@ -116,7 +165,7 @@ type UnderSeveralLaws<
 export type PerLaw<Laws extends readonly PrivacyLaw[], Field extends LawField> =
   Having<Laws, Field> extends infer Has extends readonly PrivacyLaw[]
     ? Has extends readonly [PrivacyLaw]
-      ? Alone<Has[0], Field> | Named<Has[0], Field>
+      ? Admits<Has[0], Field> | Named<Has[0], Field>
       : UnderSeveralLaws<Has, Field>
     : never;
 

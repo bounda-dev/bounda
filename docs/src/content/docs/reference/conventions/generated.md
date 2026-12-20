@@ -74,7 +74,8 @@ their layout.
 - `PersonalData` (`Laws`, `Categories`, `AutomatedDecisions`) and `Audit` (`OnPersonalDataAccess`,
   `OnHostRejection`), each when its [file at the root](/reference/conventions/root/) exists.
   `Categories` and `AutomatedDecisions` take what the laws the file exports as `laws` admit, [alone
-  or one per law](/personal-data/categories/#a-value-per-law).
+  or one per law](/personal-data/categories/#a-value-per-law). `PersonalDataCategory` and
+  `AutomatedDecision` of `@bounda-dev/core` are each value alone.
 
 ### The types of a module
 

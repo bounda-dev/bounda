@@ -25,8 +25,9 @@ const OTHERWISE = "otherwise";
  * one `otherwise` gives for the laws not named, or the one given alone; `undefined` for a law that
  * has no notion of the field. An object is one per law when it has a key that is `otherwise` or a
  * law the app is under. Throws `ConfigurationError` for one that names a law the app is not under
- * or one that has no such notion, leaves a law unanswered, or gives an `otherwise` beside no law or
- * that answers for none, which the types would have refused.
+ * or one that has no such notion, leaves a law unanswered, by leaving it out or by giving
+ * `undefined` for it, or gives an `otherwise` beside no law or that answers for none, which the
+ * types would have refused.
  */
 export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at }) => {
   const having = laws.filter((law) => law.fields.includes(field));
@@ -48,6 +49,13 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at }) =
       `${at} gives its ${field} for ${without}, which has no ${field} of its own: leave ${without} out`,
     );
   }
+  const said = new Map(Object.entries(given));
+  const empty = names.find((name) => said.get(name) === undefined);
+  if (empty !== undefined) {
+    throw new ConfigurationError(
+      `${at} gives its ${field} under ${empty} as undefined, which leaves ${empty} unanswered: give ${empty} a value`,
+    );
+  }
   if (names.length === 0) {
     throw new ConfigurationError(
       `${at} gives otherwise for its ${field} and names no law: give the value alone`,
@@ -64,7 +72,11 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at }) =
       `${at} gives its ${field} under ${names.join(" and ")} and leaves ${unnamed.join(" and ")} unanswered: add ${unnamed.join(" and ")}, or otherwise for the laws not named`,
     );
   }
-  const said = new Map(Object.entries(given));
+  if (OTHERWISE in given && said.get(OTHERWISE) === undefined) {
+    throw new ConfigurationError(
+      `${at} gives otherwise for its ${field} as undefined, which leaves ${unnamed.join(" and ")} unanswered: give otherwise a value`,
+    );
+  }
   return (law) => {
     if (!answering.has(law.name)) return undefined;
     return said.has(law.name) ? said.get(law.name) : said.get(OTHERWISE);

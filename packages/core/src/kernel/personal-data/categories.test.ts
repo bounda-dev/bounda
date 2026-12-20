@@ -906,7 +906,7 @@ describe("a declaration under two laws", () => {
     );
     for (const field of ["special", "criminal", "erasureExemption"]) {
       expect(
-        refusal({ orders: { ...said, basis: "contract", [field]: { gdpr: undefined } } }),
+        refusal({ orders: { ...said, basis: "contract", [field]: { gdpr: { given: true } } } }),
       ).toBe(
         `${at} gives its ${field} under gdpr and leaves keeps-nothing unanswered: add keeps-nothing, or otherwise for the laws not named`,
       );
@@ -918,6 +918,36 @@ describe("a declaration under two laws", () => {
       ),
     ).toBe(
       'bounda.personal-data.ts: automated decision "scoring" gives its ground under gdpr and leaves keeps-nothing unanswered: add keeps-nothing, or otherwise for the laws not named',
+    );
+  });
+
+  it("refuses undefined under a law's name as leaving the law unanswered, under one law too", () => {
+    for (const laws of [[gdpr], [gdpr, keepsNothing]]) {
+      for (const field of ["special", "criminal", "erasureExemption"]) {
+        expect(
+          refusal(
+            { orders: { ...said, basis: "contract", [field]: { gdpr: undefined } } },
+            {},
+            laws,
+          ),
+        ).toBe(
+          `${at} gives its ${field} under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value`,
+        );
+      }
+    }
+    expect(
+      refusal({ orders: { ...said, basis: { gdpr: "contract", otherwise: undefined } } }),
+    ).toBe(
+      `${at} gives otherwise for its basis as undefined, which leaves keeps-nothing unanswered: give otherwise a value`,
+    );
+    expect(
+      refusal(
+        { news: { ...said, basis: "contract" } },
+        { scoring: { ...scoring, ground: { gdpr: undefined } } },
+        [gdpr],
+      ),
+    ).toBe(
+      'bounda.personal-data.ts: automated decision "scoring" gives its ground under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value',
     );
   });
 

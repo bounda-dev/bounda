@@ -191,6 +191,10 @@ Under one law both say the same. They part under several:
   beside them answers for the laws not named, and is refused where it would answer for none, as it
   is while `laws` names one law.
 - A law that has no notion of a field is not named in it, and reads nothing of it.
+- `special` and `criminal` go whole under a law's name, `special: { gdpr: { condition: … } }`, never
+  word by word inside them, and not alone and per law at once.
+- A law named is given a value: `undefined` under its name, or under `otherwise`, leaves it
+  unanswered, and is refused.
 
 The compiler refuses the rest where the value is written, and says what to write: the words every
 law admits, or one per law. `PersonalDataDeclaration` in `.bounda/types.ts` says the same with the
