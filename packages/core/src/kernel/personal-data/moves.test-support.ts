@@ -8,6 +8,7 @@ import type { Table } from "../../adapter/storage/table.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
+import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
@@ -219,6 +220,7 @@ export const deployment = (
   store: Adapter = memory(),
   clock: FixedClock = runningClock(),
   keys: Partial<ReturnType<typeof createTestKeys>> = createTestKeys(),
+  logger: Logger = silentLogger,
 ) => {
   return async (adapter: Adapter, shape: Shape, ledger: Adapter = store) => {
     starts += 1;
@@ -233,6 +235,7 @@ export const deployment = (
       },
       ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
       clock,
+      logger,
     });
     cleanups.push(() => app.stop());
     const ordered = async (customer = "c-1"): Promise<StoredEvent> => {

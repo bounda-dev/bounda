@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
+import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { isSealed } from "./crypto.ts";
 import { type Category, deployment, files, type Shape } from "./moves.test-support.ts";
 
@@ -41,6 +42,37 @@ const holding = async (adapter: Adapter) => {
   };
 };
 
+// A database that fails once it wrote dead letters again so many times, as a walk that never ends
+// would hold the process past any timeout.
+const writingLetters = (adapter: Adapter, limit: number) => {
+  let written = 0;
+  const limited: Adapter = {
+    ...adapter,
+    createStorage: async (...args) => {
+      const opened = await adapter.createStorage(...args);
+      return {
+        ...opened,
+        transact: (work) =>
+          opened.transact((transaction) =>
+            work({
+              ...transaction,
+              deadLetterStore: {
+                ...transaction.deadLetterStore,
+                reseal: (...letter) => {
+                  written += 1;
+                  return written > limit
+                    ? Promise.reject(new Error("the walk never ends"))
+                    : transaction.deadLetterStore.reseal(...letter);
+                },
+              },
+            }),
+          ),
+      };
+    },
+  };
+  return { limited, written: () => written };
+};
+
 const all = (place: string) => ({
   events: [place],
   states: [place],
@@ -59,9 +91,9 @@ describe("a copy that holds in the clear what the database marked since, on SQLi
   };
 
   // The database, and a copy of it taken once everything was stored where the first deploy had it.
-  const deployed = async (path: readonly Place[], copiedAt = 0) => {
+  const deployed = async (path: readonly Place[], copiedAt = 0, logger: Logger = silentLogger) => {
     const { adapter, copy } = files();
-    const deploy = deployment();
+    const deploy = deployment(undefined, undefined, undefined, logger);
     let live = await deploy(adapter, everywhere(path[0] as Place));
     await live.order();
     await remind(live, "1s");
@@ -173,6 +205,69 @@ describe("a copy that holds in the clear what the database marked since, on SQLi
     expect(await bringing(before)).toBeUndefined();
   });
 
+  it.each([
+    ["a scheduled command", "scheduled", "9000d"],
+    ["a dead letter", "letters", "1s"],
+  ] as const)("takes it there when all it holds is %s", async (_, store, delay) => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const unmarked = await deploy(adapter, everywhere(null));
+    await remind(unmarked, delay);
+    const held = async () => (await holding(adapter))[store];
+    for (let tries = 0; (await held()).length === 0 && tries < 9; tries += 1) {
+      await unmarked.pass(1);
+    }
+    await unmarked.app.stop();
+    const before = copy();
+    for (const category of ["archive", "offers"] as const) {
+      const live = await deploy(adapter, everywhere(category));
+      await live.pass(0.01);
+      await live.app.stop();
+    }
+    const restored = await deploy(before, everywhere("offers"));
+    await restored.pass(0.01);
+    expect(await holding(before)).toEqual({
+      ...{ events: [], states: [], scheduled: [], letters: [] },
+      [store]: ["archive"],
+    });
+    expect(await restored.asked()).toEqual(["archive->offers"]);
+  });
+
+  it("does not start with code that dropped the category the database had it in", async () => {
+    const { deploy, live, before } = await deployed([null, "archive", "offers"]);
+    await live.app.stop();
+    await expect(deploy(before, { ...everywhere("offers"), dropped: "archive" })).rejects.toThrow(
+      'categories the forget ledger names in entries the database has yet to read: "archive"',
+    );
+  });
+
+  it("is never taken where nothing of it would wait, a category the code may have dropped", async () => {
+    const { deploy, live, before } = await deployed([null, "offers"]);
+    await live.app.stop();
+    for (const _ of ["walks", "starts again"]) {
+      const restored = await deploy(before, { ...everywhere("contact"), dropped: "offers" });
+      await restored.pass(0.01);
+      expect(await holding(before)).toEqual(all("contact"));
+      expect(await restored.asked()).toEqual([]);
+      await restored.app.stop();
+    }
+  });
+
+  it("is counted among what the walk sealed", async () => {
+    const sealed: unknown[] = [];
+    const { deploy, live, before } = await deployed([null, "archive", "offers"], 0, {
+      ...silentLogger,
+      info: (message, fields) => {
+        if (message === "personal data written before its marks is sealed") sealed.push(fields);
+      },
+    });
+    await live.app.stop();
+    sealed.length = 0;
+    const restored = await deploy(before, everywhere("offers"));
+    await restored.pass(0.01);
+    expect(sealed).toEqual([expect.objectContaining({ events: 2, scheduledCommands: 1 })]);
+  });
+
   it("is sealed where the code marks it when nothing was marked before, which waits for nothing", async () => {
     const { deploy, live, before } = await deployed([null]);
     await live.app.stop();
@@ -211,9 +306,11 @@ describe("a copy that holds in the clear what the database marked since, on SQLi
       await live.app.stop();
       const on = path.length === 1 ? adapter : before;
       for (const category of deploys) {
-        const next = await deploy(on, everywhere(category));
+        const { limited, written } = writingLetters(on, 9);
+        const next = await deploy(limited, everywhere(category));
         await next.pass(0.01);
         expect(await holding(on)).toEqual(all("gone"));
+        expect(written()).toBeLessThan(9);
         await next.app.stop();
       }
     },

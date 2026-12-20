@@ -998,7 +998,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           !solelyIn(sinceFields.get(id) ?? acceptedFieldOf(current, id), category),
       );
     if (since.size > 0 || sinceFields.size > 0 || differs) {
-      await replace(async ({ personalKeys, eventStore, scheduler, deadLetterStore }, accepted) => {
+      await replace(async ({ personalKeys, eventStore, scheduler }, accepted) => {
         // Another instance may have taken it meanwhile, and gone on from there.
         const taking = held.latest > latestOf(accepted);
         const replaced = new Map(taking ? since : []);
@@ -1013,11 +1013,8 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         // key too, whom any event may name.
         const last = await eventStore.lastPosition();
         const anyEvent = last > 0;
-        const holdsAny =
-          anyEvent ||
-          (taking &&
-            ((await scheduler.list({ limit: 1 })).length > 0 ||
-              (await deadLetterStore.list({ limit: 1 })).length > 0));
+        // No dead letter is filed without an event beside it or before it.
+        const holdsAny = anyEvent || (taking && (await scheduler.list({ limit: 1 })).length > 0);
         const sealed = (name: string): boolean =>
           name === DEFAULT_PERSONAL_CATEGORY ? anyEvent : holding.includes(name);
         const placedOf = fields.map(([id, { category: own }]) => {
