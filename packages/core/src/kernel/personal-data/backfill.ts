@@ -1,3 +1,4 @@
+import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type {
   EventStore,
@@ -9,6 +10,7 @@ import { isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { ErrorText } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { SchemaAheadError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { lineageIdentityOf } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
@@ -17,9 +19,11 @@ import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { createLease, LEASE_MS, type Lease } from "../shared/lease.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
+import { walkedFields } from "./accepted-declaration.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { latestOf } from "./declaration-ledger.ts";
+import { eventOwner } from "./field-categories.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { addHeld, type HeldMoves } from "./held-moves.ts";
 import { createPause, holdAfter } from "./hold.ts";
@@ -272,6 +276,7 @@ export const walkBegun: WalkBegunFunction = async (checkpoints, marks, at) => {
       rows.started,
       rows.waiting,
       rows.waitingAt,
+      rows.whole,
     ]) {
       await checkpoints.remove(row);
     }
@@ -309,6 +314,7 @@ const rowsOf = (marks: string) => {
     attempts: row("attempts"),
     waiting: row("waiting"),
     waitingAt: row("waiting-at"),
+    whole: row("whole"),
   };
 };
 
@@ -406,6 +412,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // the lease since, which may have noted some, clears it.
   let notedOwn = false;
   const heldNotes = new Set<number>();
+  // Where this instance last left the walk.
+  let walkedHere = 0;
   // The walk back this instance is on, until it reaches the head again: the note as this instance
   // last wrote or read it, the first event it left since it went back, `0` for none, and the
   // position it last moved the walk to. A note or a position found otherwise means another instance
@@ -619,15 +627,85 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     else await abandon();
   };
 
-  // Notes what a reseal left where it was, as its move waits, `through` the walk's position: both
-  // rows in one transaction, the earliest of each kept.
+  // Notes what a reseal left where it was, as its move waits, `through` the walk's position: every
+  // row in one transaction, the earliest of each kept.
   const noteHeld = async (held: HeldMoves | null, through: number): Promise<void> => {
     if (held === null) return;
-    const position = Number.isFinite(held.position) ? held.position : through + 1;
+    const noting = (at: number): number => (Number.isFinite(at) ? at : through + 1);
+    const position = noting(held.position);
+    const whole = held.whole === undefined ? 0 : noting(held.whole);
     await storage.transact(async ({ checkpointStore: within }) => {
       const [noted, at] = await Promise.all([within.get(rows.waiting), within.get(rows.waitingAt)]);
       await within.set(rows.waiting, noted === 0 ? position : Math.min(noted, position));
       await within.set(rows.waitingAt, noted === 0 ? held.at : Math.min(at, held.at));
+      if (whole === 0) return;
+      const before = await within.get(rows.whole);
+      await within.set(rows.whole, before === 0 ? whole : Math.min(before, whole));
+    });
+  };
+
+  // Whether the database accepted anything since the walk left values where they were, which it has
+  // yet to go back for.
+  const acceptedSince = async (
+    { checkpointStore: stored }: Pick<GuardedStorage, "checkpointStore">,
+    declaration: AcceptedDeclaration | null,
+  ): Promise<boolean> =>
+    (await stored.get(rows.waiting)) !== 0 &&
+    latestOf(declaration) > (await stored.get(rows.waitingAt));
+
+  // Tells the declaration how far the values of the fields that moved were brought, between which
+  // events left in an older shape they may not have been, `left` those of the batch, and, with
+  // none left so, whether that is all: nothing once a move it left values for was accepted, nor
+  // once another took the walk from `stands`, as a forgetting applied again that put values back
+  // where their field was.
+  const noteWalked = async (
+    stands: number,
+    {
+      through,
+      left,
+      ended,
+    }: Readonly<{
+      through: number;
+      left: readonly StoredEvent[];
+      ended: boolean;
+    }>,
+  ): Promise<void> => {
+    if (categories === undefined) return;
+    const skipped = new Map<string, { first: number; last: number; version: number }>();
+    for (const event of left) {
+      const owner = eventOwner({ aggregates, processes }, event);
+      if (owner === null) continue;
+      const before = skipped.get(owner);
+      skipped.set(owner, {
+        first: before?.first ?? event.position,
+        last: event.position,
+        version: Math.max(before?.version ?? 0, event.metadata.schemaVersion),
+      });
+    }
+    const walked = async (
+      stores: Pick<GuardedStorage, "acceptedDeclaration" | "checkpointStore">,
+    ): Promise<AcceptedDeclaration | null> => {
+      const { acceptedDeclaration, checkpointStore: stored } = stores;
+      const declaration = await acceptedDeclaration.get();
+      if ((await stored.get(rows.position)) !== stands) return null;
+      if (await acceptedSince(stores, declaration)) return null;
+      const waiting = [await stored.get(rows.rewrite), await stored.get(rows.whole)].filter(
+        (position) => position > 0,
+      );
+      return walkedFields({
+        declaration,
+        categories,
+        from: stands,
+        through,
+        waiting: waiting.length === 0 ? 0 : Math.min(...waiting),
+        skipped,
+        ended: ended && waiting.length === 0,
+      });
+    };
+    if ((await walked(storage)) === null) return;
+    await storage.transact(async (transaction) => {
+      const declaration = await walked(transaction);
+      if (declaration !== null) await transaction.acceptedDeclaration.put(declaration);
     });
   };
 
@@ -635,13 +713,14 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // to the first and goes through the stores again: an operator may have accepted their move.
   const comeBack = async (reached: number): Promise<number | "moved"> => {
     const waiting = await checkpointStore.get(rows.waiting);
-    if (waiting === 0) return reached;
-    const accepted = latestOf(await storage.acceptedDeclaration.get());
-    if (accepted <= (await checkpointStore.get(rows.waitingAt))) return reached;
+    const declaration = await storage.acceptedDeclaration.get();
+    if (waiting === 0 || !(await acceptedSince(storage, declaration))) return reached;
     const back = Math.min(reached, waiting - 1);
     if (!(await checkpointStore.compareAndSet(rows.position, reached, back))) return "moved";
     await storage.transact(async ({ checkpointStore: within }) => {
-      for (const row of [rows.waiting, rows.waitingAt, rows.stores]) await within.remove(row);
+      for (const row of [rows.waiting, rows.waitingAt, rows.whole, rows.stores]) {
+        await within.remove(row);
+      }
     });
     caughtUp = false;
     return back;
@@ -672,6 +751,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       limit: batchSize,
     });
     const last = events.at(-1)?.position;
+    walkedHere = position;
     if (last === undefined) {
       if (unreadable !== undefined) throw unreadable.error;
       return 0;
@@ -718,7 +798,17 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     // Noted before the position moves past it: a crash between the two leaves a note, never a
     // value no walk comes back to.
     await noteHeld(sealed.held, through);
+    const older = new Set([
+      ...(sealed.held?.wholes ?? []),
+      ...kept
+        .filter((event) => needsUpcastRewrite({ event, aggregates }))
+        .map((event) => event.position),
+      ...asStored.map(({ event }) => event.position),
+    ]);
+    const leaving = events.filter((event) => older.has(event.position));
+    await noteWalked(position, { through, left: leaving, ended: false });
     if (!(await checkpointStore.compareAndSet(rows.position, position, through))) return "moved";
+    walkedHere = through;
     await walkedTo(through);
     warnOf(sealed, position, through);
     tally = {
@@ -907,6 +997,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     caughtUp = !others && (await checkpointStore.get(rows.rewrite)) === 0;
     // Not while a value waits where it was: these marks do not say where every value is.
     if (caughtUp && (await checkpointStore.get(rows.waiting)) === 0) await recordSealed(listed);
+    if (caughtUp) await noteWalked(walkedHere, { through: walkedHere, left: [], ended: true });
     restUntil = at + BACKFILL_FOLLOW_INTERVAL_MS;
     await releaseHold();
     await removeStale(at, listed);

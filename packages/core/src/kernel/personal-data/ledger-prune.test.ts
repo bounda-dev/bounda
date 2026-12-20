@@ -863,6 +863,7 @@ describe("pruning intentions nothing applies, with no app running", () => {
       payload: {
         email: { $personal: { person: "p-1", category: "default", key: "f-2", iv: "", data: "" } },
       },
+      metadata: { schemaVersion: 1 },
     } as unknown as StoredEvent;
     const { customer } = RULES.aggregates.byName;
     const rules = {

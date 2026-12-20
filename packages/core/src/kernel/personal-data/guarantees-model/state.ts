@@ -26,7 +26,8 @@ export type Step =
   // Redacts one of the person's values that can still be, the `nth` of them round.
   | { readonly do: "redact"; readonly who: Person; readonly nth: number }
   | { readonly do: "rebuild"; readonly readModel: ReadModel }
-  | { readonly do: "deploy"; readonly change: Change }
+  // After one with the address in `over`, replaced before it did any of its work.
+  | { readonly do: "deploy"; readonly change: Change; readonly over?: Category }
   | { readonly do: "accept" }
   | { readonly do: "wait"; readonly days: number }
   // Waits until a day before, or after, a retention ends: the `nth` of those to come, round.

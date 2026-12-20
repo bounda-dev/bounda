@@ -60,6 +60,7 @@ export interface Redactions {
     | "scheduler"
     | "deadLetterStore"
     | "checkpointStore"
+    | "acceptedDeclaration"
   >;
   readonly wrapping: PersonalKeyWrapping;
   readonly intentions: Pick<ForgetIntentions, "record">;
@@ -74,6 +75,7 @@ export interface Redactions {
   // from applying.
   readonly ledgered: boolean;
   readonly rewrites: RewritesFunction;
+  readonly categories?: RedactWithinArgs["categories"];
   // Told every value a redaction made unreadable, as it read before: a test's witness.
   readonly onRedacted?:
     | ((personId: string, values: readonly unknown[], key: PersonalKey) => void)
@@ -220,6 +222,7 @@ export const redactIntended: RedactIntendedFunction = async ({
             // One the ledger holds already was read there, by a reconciliation that applies it again.
             kept: !record || redactions.ledgered,
             rewrites: redactions.rewrites,
+            categories: redactions.categories,
           }),
       }),
     // What a freeze committed of the intention, as the reconciliation does.
@@ -339,10 +342,12 @@ export const redactPersonalData: RedactPersonalDataFunction = async ({
   await checkReachable({
     eventStore: redactions.storage.eventStore,
     checkpoints: redactions.storage.checkpointStore,
+    acceptedDeclaration: redactions.storage.acceptedDeclaration,
     keys: redactions.wrapping.over(redactions.storage.personalKeys),
     aggregates: redactions.aggregates,
     processes: redactions.processes,
     rewrites: redactions.rewrites,
+    categories: redactions.categories,
     personId,
     targets,
   });

@@ -1659,6 +1659,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       intentions,
       wrapping,
       forgetLedger,
+      categories: personalCategories,
       walked,
       heldAtStart: (aggregateType, type) =>
         storedTypes.some((kind) => kind.aggregateType === aggregateType && kind.type === type),

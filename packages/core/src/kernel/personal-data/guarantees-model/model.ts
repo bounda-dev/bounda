@@ -155,31 +155,60 @@ const movedTo = (
   return { address, since: now, before: [...(known?.before ?? []), ...(place ? [place] : [])] };
 };
 
-// What a start accepts by itself: what keeps as much or more, and what no data is held of.
-const settle = (draft: Draft): void => {
+// Each category the address may be in, with the one it counts as there for what was accepted of it.
+type Held = ReadonlyMap<Category, Category>;
+
+// The same once the code marked the address in another place and nothing was moved yet.
+const movedOn = (held: Held, address: readonly Category[]): Held =>
+  new Map(
+    [...held].map(([name, as]) => {
+      if (address.includes(name)) return [name, name];
+      return [name, address.includes(as) ? as : (address.at(-1) as Category)];
+    }),
+  );
+
+const heldIn = (address: readonly Category[]): Held => new Map(address.map((name) => [name, name]));
+
+// Where the address is in a database that may be a copy: in those it left, as none of the moves the
+// ledger has since went through it.
+const heldBy = (accepted: Accepted | null, ledger: Accepted | null): Held => {
+  const places = [...(ledger?.before ?? []), placeIn(ledger)].filter((place) => place !== null);
+  const from = placeIn(accepted) ?? places[0];
+  if (from === undefined) return new Map();
+  return places
+    .filter(({ since }) => since > from.since)
+    .reduce((held, { address }) => movedOn(held, address), heldIn(from.address));
+};
+
+// What a start accepts by itself: what keeps as much or more, and what no data is held of. A move
+// is judged by everywhere the address may be, in `held`.
+const settle = (draft: Draft, held = heldBy(draft.db.accepted, draft.ledgerAccepted)): void => {
   const { db, ledgerAccepted } = draft;
   const declared = rulesOf(draft.declared);
   const own = draft.declared.address;
   const behind = db.accepted === null ? null : ledgerAccepted;
   const ruled = behind?.rules ?? db.accepted?.rules;
-  const holds = (name: Category): boolean =>
+  const sealed = (name: Category): boolean =>
     name === "default" ? db.order > 0 : db.keys.some((key) => key.category === name);
+  // What the address may have in each, and what it may have on its way there, accepted or waiting.
+  const marked = (placeIn(behind) ?? placeIn(db.accepted))?.address.at(-1);
+  const bound = new Set(
+    [...held].flatMap(([name, as]) => (sealed(name) ? [as, ...(marked === own ? [own] : [])] : [])),
+  );
+  const holds = (name: Category): boolean => sealed(name) || bound.has(name);
   const rules = Object.fromEntries(
     CATEGORIES.map((name) => [
       name,
       ruled === undefined || !holds(name) ? declared[name] : widest(ruled[name], declared[name]),
     ]),
   ) as unknown as Rules;
-  // A copy that holds the address in its own category alone has no value elsewhere.
-  const inCopy = db.accepted?.address ?? null;
-  const settled = inCopy !== null && inCopy.length === 1 && inCopy[0] === own;
-  const address = (settled || behind === null ? db.accepted : behind)?.address ?? null;
+  const asks = (name: Category): boolean => own !== null && keepsLess(declared[own], rules[name]);
   const next =
     own === null
-      ? address
+      ? (behind?.address ?? null)
       : [
-          ...(address ?? []).filter(
-            (name) => name !== own && holds(name) && keepsLess(declared[own], rules[name]),
+          ...[...held].flatMap(([name, as]) =>
+            name !== own && sealed(name) && asks(name) && asks(as) ? [name] : [],
           ),
           own,
         ];
@@ -598,8 +627,21 @@ const reconcile = (draft: Draft): void => {
   }
 };
 
-const start = (draft: Draft): void => {
+// A deploy replaced before it did any of its work: it moved nothing, and what it found to ask is
+// asked again of the one that replaces it, of where the address was and where it would have been.
+const replaced = (draft: Draft, address: Category): Held => {
+  const was = draft.db.accepted as Accepted;
+  draft.declared = { ...draft.declared, address };
   settle(draft);
+  const { rules, ruled, address: next } = draft.db.accepted as Accepted;
+  draft.db.accepted = { ...was, rules, ruled };
+  draft.ledgerAccepted = draft.db.accepted;
+  const places = next ?? [];
+  return new Map([...movedOn(heldIn(was.address ?? []), places), ...heldIn(places)]);
+};
+
+const start = (draft: Draft, held?: Held): void => {
+  settle(draft, held);
   reconcile(draft);
   converge(draft);
 };
@@ -849,10 +891,12 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
         db.applied = draft.ledger.length;
         break;
       }
-      case "deploy":
+      case "deploy": {
+        const held = step.over === undefined ? undefined : replaced(draft, step.over);
         draft.declared = { ...draft.declared, ...step.change };
-        start(draft);
+        start(draft, held);
         break;
+      }
       case "accept": {
         const own = draft.declared.address;
         const accepted = db.accepted as Accepted;

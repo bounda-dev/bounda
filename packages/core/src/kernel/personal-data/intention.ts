@@ -317,7 +317,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
   return {
     intend: async ({ personId, reason, scope, ends, keys, actor }) => {
       await declarationCurrent?.();
-      await placing()?.now(personId);
+      await placing()?.now(personId, (key) => coveredBy(scope, [key], ends).length > 0);
       const eventId = ids.next();
       const forgottenAt = clock.now().toISOString();
       if (ledger === null) return { eventId, forgottenAt, reason };

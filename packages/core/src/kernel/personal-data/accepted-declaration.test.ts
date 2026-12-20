@@ -20,9 +20,13 @@ import {
   fieldPlace,
   keepingOf,
   leftWaiting,
+  waitingMovesOf,
+  walkedAhead,
+  walkedFields,
 } from "./accepted-declaration.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 import { readDeclarationLedger } from "./declaration-ledger.ts";
+import { inPlace, movedOn, movedTo, whereaboutsOf } from "./field-moves.ts";
 
 const START = "2026-03-01T00:00:00.000Z";
 const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
@@ -869,7 +873,10 @@ describe("a field moved to another category", () => {
 
     await restore();
     await at(marking("orders", "2y"), { storage, ledger }, days(3)).settle();
-    expect(await fieldOf({ storage })).toEqual(field);
+    const { behind, ...place } = field as AcceptedField;
+    expect(behind).toEqual({ audits: "orders" });
+    // The copy never held any of it there.
+    expect(await fieldOf({ storage })).toEqual(place);
   });
 
   it("was, for a forgetting, where it was accepted to be last when that was asked for", () => {
@@ -888,17 +895,25 @@ describe("a field moved to another category", () => {
   });
 
   it("had a value where it was written, then wherever a move that did not wait took it", () => {
+    // A walk went through position 5 in each place.
     const field = (...places: readonly (readonly [number, ...string[]])[]): AcceptedField => {
       const [last, ...before] = places
-        .map(([day, ...held]) => ({ categories: held, acceptedAt: days(day).now }))
+        .map(([day, ...held]) => ({ categories: held, acceptedAt: days(day).now, walked: 5 }))
         .reverse();
       return { ...(last as AcceptedField), before: before.reverse() };
     };
-    const where = (of: AcceptedField, from: string, written: number, asked?: number) =>
+    const where = (
+      of: AcceptedField,
+      from: string,
+      written: number,
+      asked?: number,
+      position = 5,
+    ) =>
       categoryAt({
         field: of,
         from,
         written: days(written).now,
+        position,
         asked: asked === undefined ? undefined : days(asked).now,
       });
     const moved = field([1, "a"], [2, "b"], [3, "b", "c"], [4, "c"]);
@@ -910,6 +925,28 @@ describe("a field moved to another category", () => {
     expect(where(moved, "b", 3, 3)).toBe("b");
     // Back where it was, out of a category it waits to leave.
     expect(where(field([1, "a"], [2, "b"], [3, "b", "a"]), "a", 1, 3)).toBe("b");
+    // Past where the walk went, it was where it had been, but for where the forgetting put it.
+    expect([2, 3, 4].map((asked) => where(moved, "a", 1, asked, 6))).toEqual(["b", "c", "c"]);
+    const undone = field([1, "a"], [2, "b"], [3, "b", "a"], [4, "b", "c"]);
+    expect([5, 6].map((position) => where(undone, "a", 1, 3, position))).toEqual(["b", "a"]);
+    // Found where a move went, it got there.
+    expect(where(undone, "b", 1, 3, 6)).toBe("b");
+    expect(where(field([1, "a"], [2, "b"], [3, "a", "b", "c"], [4, "d"]), "b", 1, 3, 6)).toBe("b");
+    // Where the walk of where the field is now took it, which says nothing of before.
+    const back = field([1, "a"], [2, "b"], [3, "a", "c"], [4, "b"]);
+    expect(where({ ...back, walked: 6 }, "b", 1, 3, 6)).toBe("a");
+    expect(where(back, "b", 1, 3, 6)).toBe("c");
+    // Left alone by a forgetting that reached nothing where it was nor where the field was.
+    const left = (...reached: readonly string[]) =>
+      categoryAt({
+        field: field([1, "a"], [2, "b"]),
+        from: "a",
+        written: days(1).now,
+        position: 6,
+        asked: days(2).now,
+        reached: (category) => reached.includes(category),
+      });
+    expect([left("a"), left("b"), left("c")]).toEqual(["b", "b", "a"]);
     // Before anything is known of it.
     expect(where(field([2, "b", "a"], [3, "c"]), "a", 1, 2)).toBe("b");
     expect(where(field([2, "a"], [3, "c"]), "a", 1, 2)).toBe("a");
@@ -931,27 +968,89 @@ describe("a field moved to another category", () => {
       before: [
         { categories: ["orders"], acceptedAt: START },
         { categories: ["audits"], acceptedAt: days(1).now },
+        { categories: ["audits", "orders"], acceptedAt: days(2).now },
       ],
+      unanswered: true,
     });
+    // As the ledger tells it to another copy.
+    await restore();
+    await at(marking("orders"), { storage, ledger }, days(4)).settle();
+    expect(await fieldOf({ storage })).toMatchObject({
+      acceptedAt: days(3).now,
+      unanswered: true,
+    });
+  });
+
+  it("is told nothing of by a ledger that holds no declaration, nor with none", async () => {
+    const { ledger } = await opened();
+    for (const read of [
+      await readDeclarationLedger({ ledger }),
+      await readDeclarationLedger({ ledger: null }),
+    ]) {
+      expect([...(await read.rules(["orders"]))]).toEqual([]);
+      expect([...(await read.fields([FIELD], ["orders"]))]).toEqual([]);
+    }
+    expect([...waitingMovesOf(null, marking("orders"))]).toEqual([]);
+  });
+
+  it("is told by the ledger with how far a walk brought it in each place", async () => {
+    const { ledger } = await opened();
+    const places = [
+      { categories: ["orders"], acceptedAt: START },
+      { categories: ["audits"], acceptedAt: days(1).now, walked: 4 },
+    ];
+    const field = {
+      categories: ["orders"],
+      acceptedAt: days(2).now,
+      walked: 7,
+      skipped: { first: 2, last: 5, version: 1 },
+      ahead: [9, 8],
+      before: places,
+    };
+    await (await readDeclarationLedger({ ledger })).record({
+      categories: {},
+      fields: { [FIELD]: field },
+    });
+    const read = await readDeclarationLedger({ ledger });
+    expect((await read.fields([FIELD], ["orders", "audits"])).get(FIELD)).toEqual(field);
   });
 
   it("has yet to be accepted where a value would go that nobody accepted leaving where it was", () => {
     const kept = { retention: null, survivesRequest: true, survivesObjection: true };
-    const declaration = {
-      categories: { audits: { ...kept, survivesTenant: true, acceptedAt: START } },
+    const gone = {
+      retention: parseRetention("1d"),
+      survivesRequest: false,
+      survivesObjection: false,
     };
-    const left = (...places: readonly (readonly string[])[]): boolean => {
+    const declaration = {
+      categories: {
+        audits: { ...kept, survivesTenant: true, acceptedAt: START },
+        letters: { ...kept, survivesTenant: true, acceptedAt: START },
+        notes: { ...gone, survivesTenant: false, acceptedAt: START },
+      },
+    };
+    const leftAt = (
+      position: number,
+      ...places: readonly (readonly string[] | Partial<AcceptedField>)[]
+    ): boolean => {
       const [last, ...before] = places
-        .map((categories, day) => ({ categories, acceptedAt: days(day).now }))
-        .reverse();
+        .map((place, day) => ({
+          ...(Array.isArray(place) ? { categories: place } : place),
+          acceptedAt: days(day).now,
+          walked: 5,
+        }))
+        .reverse() as AcceptedField[];
       return leftWaiting({
         declaration,
         categories: marking("orders"),
         field: { ...(last as AcceptedField), before: before.reverse() },
-        from: places[0]?.at(0) as string,
+        from: (places[0] as readonly string[])[0] as string,
+        position,
         asked: START,
       });
     };
+    const left = (...places: Parameters<typeof leftAt> extends [number, ...infer P] ? P : never) =>
+      leftAt(5, ...places);
     expect(left(["audits"], ["orders"])).toBe(true);
     expect(left(["audits"], ["audits", "orders"])).toBe(true);
     expect(left(["audits"], ["audits", "orders"], ["orders"])).toBe(false);
@@ -960,16 +1059,66 @@ describe("a field moved to another category", () => {
     expect(left(["orders"], ["audits"])).toBe(false);
     expect(left(["orders"], ["audits"], ["orders"])).toBe(true);
     expect(left(["orders"], ["audits"], ["audits", "orders"])).toBe(true);
+    // The walk never brought it there to be left.
+    expect(leftAt(6, ["orders"], ["audits"], ["audits", "orders"])).toBe(false);
+    expect(leftAt(6, ["audits"], ["letters"], ["orders"])).toBe(true);
+    const skipping = { categories: ["audits"], skipped: { first: 5, last: 5, version: 1 } };
+    const back = { categories: ["audits", "orders"], acceptedAt: days(2).now };
+    const skipped = (schemaVersion: number): boolean =>
+      leftWaiting({
+        declaration,
+        categories: marking("orders"),
+        field: {
+          ...back,
+          before: [
+            { categories: ["orders"], acceptedAt: START },
+            { ...skipping, acceptedAt: days(1).now, walked: 5 },
+          ],
+        },
+        from: "orders",
+        position: 5,
+        schemaVersion,
+        asked: START,
+      });
+    expect([skipped(1), skipped(2)]).toEqual([false, true]);
+    // Nor here, but what was accepted of it took it there, before it was asked for or since.
+    expect(leftAt(6, ["audits"], ["notes"], ["orders"])).toBe(false);
+    expect(leftAt(6, ["audits"], ["notes"], ["audits"], ["orders"])).toBe(true);
+    // Left there by a copy that held none, not by an operator.
+    const unanswered = { categories: ["orders"], unanswered: true } as const;
+    expect(left(["audits"], ["audits", "orders"], unanswered)).toBe(true);
     expect(left(["audits"])).toBe(false);
+    // A place that names no category, as no code declares, moves nothing.
+    expect(left(["audits"], [], ["audits", "orders"])).toBe(true);
+    expect(left(["orders"], [])).toBe(false);
+    expect([...movedOn(new Map([["audits", "letters"]]), { categories: [] })]).toEqual([
+      ["audits", "letters"],
+    ]);
     expect(
       leftWaiting({
         declaration,
         categories: marking("orders"),
         field: { categories: ["orders"], acceptedAt: START },
         from: "orders",
+        position: 1,
         asked: START,
       }),
     ).toBe(false);
+    // In a category nothing tells the field was ever in, it counts as in that one.
+    expect(
+      leftWaiting({
+        declaration,
+        categories: marking("orders"),
+        field: {
+          categories: ["orders"],
+          acceptedAt: days(1).now,
+          before: [{ categories: ["notes"], acceptedAt: START }],
+        },
+        from: "audits",
+        position: 1,
+        asked: START,
+      }),
+    ).toBe(true);
   });
 
   it("was first where the copy says, past a ledger that held only where it is, as earlier code left it", async () => {
@@ -988,6 +1137,143 @@ describe("a field moved to another category", () => {
     await at(marking("audits", "2y"), { storage, ledger: earlier }, days(2)).settle();
     expect(await fieldOf({ storage })).toEqual({ ...place, before });
     expect(before).toEqual([{ categories: ["orders"], acceptedAt: START }]);
+  });
+
+  it("tells what its walk moved past where it noted to be, until it notes more or the field moves on", () => {
+    const place = {
+      acceptedAt: days(1).now,
+      before: [{ categories: ["audits"], acceptedAt: START }],
+    };
+    const field = { categories: ["orders"], behind: { audits: "orders" }, walked: 2, ...place };
+    const told = (of: AcceptedField, into: string, ...positions: readonly number[]) =>
+      walkedAhead(
+        { categories: {}, fields: { [FIELD]: of } },
+        positions.map((position) => ({ id: FIELD, into, position })),
+      )?.fields?.[FIELD];
+    const ahead = told(field, "orders", 2, 4, 7, 4);
+    expect(ahead).toEqual({ ...field, ahead: [4, 7] });
+    expect(told(field, "audits", 4)).toBeUndefined();
+    const { behind: _, ...walked } = field;
+    expect(told(walked, "orders", 4)).toBeUndefined();
+
+    const noted = walkedFields({
+      declaration: { categories: {}, fields: { [FIELD]: ahead as AcceptedField } },
+      categories: marking("orders"),
+      from: 0,
+      through: 2,
+      waiting: 0,
+      skipped: new Map(),
+      ended: false,
+    });
+    expect(noted?.fields?.[FIELD]).toEqual(field);
+    // As a copy restored takes it, which no walk went through.
+    expect(
+      inPlace(
+        { ...(ahead as AcceptedField), skipped: { first: 1, last: 1, version: 1 } },
+        whereaboutsOf(field),
+      ),
+    ).toEqual({
+      categories: ["orders"],
+      behind: { audits: "orders" },
+      ...place,
+    });
+    const next = movedTo(ahead as AcceptedField, ["letters"], days(2).now);
+    expect(next).toEqual({
+      categories: ["letters"],
+      acceptedAt: days(2).now,
+      before: [
+        ...place.before,
+        { categories: ["orders"], acceptedAt: days(1).now, walked: 2, ahead: [4, 7] },
+      ],
+      behind: { audits: "letters", orders: "letters" },
+    });
+  });
+
+  describe("whose walk leaves events in an older shape", () => {
+    const behind = { audits: "orders" };
+    const moved: AcceptedField = {
+      categories: ["orders"],
+      acceptedAt: days(1).now,
+      before: [{ categories: ["audits"], acceptedAt: START }],
+      behind,
+    };
+    const left = (first: number, last: number, version = 1) => ({ first, last, version });
+    const walk = (
+      field: AcceptedField,
+      from: number,
+      through: number,
+      { waiting = 0, skipped }: { waiting?: number; skipped?: ReturnType<typeof left> } = {},
+      ended = false,
+    ): AcceptedField =>
+      walkedFields({
+        declaration: { categories: {}, fields: { [FIELD]: field } },
+        categories: marking("orders"),
+        from,
+        through,
+        waiting,
+        skipped: new Map([
+          ["event:other.Thing", left(1, 9)],
+          ...(skipped === undefined
+            ? []
+            : [[FIELD.slice(0, FIELD.lastIndexOf(":")), skipped] as const]),
+        ]),
+        ended,
+      })?.fields?.[FIELD] ?? field;
+    const at = (field: AcceptedField, schemaVersion?: number): readonly number[] =>
+      [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(
+        (position) =>
+          categoryAt({
+            field,
+            from: "audits",
+            written: START,
+            position,
+            ...(schemaVersion === undefined ? {} : { schemaVersion }),
+            reached: () => false,
+          }) === "orders",
+      );
+
+    it("tells as brought none of their shape between the first and the last, until it goes back", () => {
+      const one = walk(moved, 0, 3, { waiting: 2, skipped: left(2, 2) });
+      expect(one).toEqual({ ...moved, walked: 3, skipped: left(2, 2) });
+      const other = walk(one, 3, 6, { waiting: 2, skipped: left(5, 5, 2) });
+      expect(other).toEqual({ ...moved, walked: 6, skipped: left(2, 5, 2) });
+      const past = walk(other, 6, 8, { waiting: 2 });
+      expect(past).toEqual({ ...moved, walked: 8, skipped: left(2, 5, 2) });
+      expect(at(past)).toEqual([1, 6, 7, 8]);
+      expect(at(past, 2)).toEqual([1, 6, 7, 8]);
+      expect(at(past, 3)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+
+      const back = walk(past, 1, 4);
+      expect(back).toEqual({ ...moved, walked: 8, skipped: left(5, 5, 2) });
+      expect(walk(past, 1, 4, { waiting: 4, skipped: left(4, 4) })).toEqual({
+        ...moved,
+        walked: 8,
+        skipped: left(4, 5, 2),
+      });
+      expect(walk(past, 2, 3)).toEqual(past);
+      expect(walk(past, 3, 8)).toEqual({ ...moved, walked: 8, skipped: left(2, 3, 2) });
+      expect(walk(back, 4, 8)).toEqual({ ...moved, walked: 8 });
+      const { behind: _, ...place } = moved;
+      expect(walk(past, 0, 8, {}, true)).toEqual({ ...place, walked: 8 });
+    });
+
+    it("tells none up to where it goes on from, of one left before, and keeps what it told", () => {
+      expect(walk(moved, 4, 7, { waiting: 2 })).toEqual({
+        ...moved,
+        walked: 7,
+        skipped: left(2, 4, Number.MAX_SAFE_INTEGER),
+      });
+      expect(walk(moved, 4, 7, { waiting: 6, skipped: left(6, 6) })).toEqual({
+        ...moved,
+        walked: 7,
+        skipped: left(6, 6),
+      });
+      expect(walk({ ...moved, walked: 3 }, 3, 7, { waiting: 2, skipped: left(2, 5) })).toEqual({
+        ...moved,
+        walked: 7,
+        skipped: left(4, 5),
+      });
+    });
   });
 
   it("is kept by the move that waited when a forgetting was asked for alone", async () => {

@@ -80,6 +80,7 @@ const STEP: fc.Arbitrary<Step> = fc.oneof(
   stepOf(3, "redact", { who: PERSON, nth: fc.nat({ max: 7 }) }),
   stepOf(1, "rebuild", { readModel: fc.constantFrom("entries", "accounts", "histories") }),
   stepOf(4, "deploy", { change: CHANGE }),
+  stepOf(1, "deploy", { change: CHANGE, over: CATEGORY }),
   stepOf(3, "accept"),
   // Past nothing, past the shortest retentions, past those of a year and past every one.
   stepOf(3, "wait", { days: fc.constantFrom(1, 1, 31, 31, 400, 2200) }),
@@ -308,7 +309,11 @@ const forget = (only: readonly Category[] | null = null, objection = false): Ste
   only,
   objection,
 });
-const deploy = (change: Partial<Declaration>): Step => ({ do: "deploy", change });
+const deploy = (change: Partial<Declaration>, over?: Category): Step => ({
+  do: "deploy",
+  change,
+  ...(over && { over }),
+});
 const wait = (days: number): Step => ({ do: "wait", days });
 
 // Each reaches a promise by the shortest way: what a change that broke it would fail first, and
@@ -359,6 +364,45 @@ const PINNED: readonly Pinned[] = [
       wait(31),
       { do: "accept" },
       wait(31),
+    ],
+  },
+  {
+    name: "keeps a category the address may be on its way to as it was until what keeps less is accepted",
+    steps: [
+      deploy({ records: { exempt: true, retention: "6y" } }, "contact"),
+      by("remind", "bo"),
+      deploy({ records: { exempt: false, retention: "30d" } }, "records"),
+      by("invoice"),
+      wait(31),
+      { do: "accept" },
+      wait(31),
+    ],
+  },
+  {
+    name: "keeps what is on its way to a category as it was accepted, however often a deploy starts",
+    steps: [
+      deploy({ address: "contact" }, "contact"),
+      by("invoice"),
+      deploy({ records: { exempt: false, retention: "30d" } }, "records"),
+      deploy({ records: { exempt: false, retention: "30d" } }),
+      forget(["contact"]),
+      { do: "accept" },
+    ],
+  },
+  {
+    name: "goes on waiting, past a deploy, for a move that waits in the copy restored alone",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      deploy({ records: { exempt: false, retention: "30d" } }),
+      wait(400),
+      { do: "accept" },
+      deploy({ address: "contact" }),
+      deploy({ records: { exempt: true, retention: "30d" } }),
+      { do: "restore" },
+      by("file"),
+      deploy({ records: { exempt: false, retention: "30d" } }),
     ],
   },
   {
@@ -487,6 +531,17 @@ const PINNED: readonly Pinned[] = [
       forget(["records", "contact"]),
       deploy({ address: "invoices" }),
       { do: "rebuild", readModel: "entries" },
+      { do: "rebuild", readModel: "accounts" },
+    ],
+  },
+  {
+    name: "a rebuild writes back in force what it read so, an event holding both in one category",
+    steps: [
+      by("invoice"),
+      by("invoice"),
+      deploy({ address: "contracts" }),
+      forget(["contracts"]),
+      deploy({ address: "invoices" }),
       { do: "rebuild", readModel: "accounts" },
     ],
   },
@@ -698,6 +753,37 @@ const PINNED: readonly Pinned[] = [
       { do: "backUp" },
       forget(["contact"]),
       deploy({ address: "records" }),
+      { do: "restore" },
+    ],
+  },
+  {
+    name: "keeps what a law keeps of a field moved again before anything of its first move was done",
+    declaration: { ...FIRST, address: "invoices" },
+    steps: [by("invoice"), deploy({ address: "contact" }, "contracts"), wait(400)],
+  },
+  {
+    name: "keeps what a law keeps in a copy two moves behind, the last of them not accepted",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, address: "invoices" },
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      deploy({ address: "contracts" }),
+      deploy({ address: "contact" }),
+      { do: "restore" },
+      wait(400),
+    ],
+  },
+  {
+    name: "forgets again what a move undone before it was done would have kept",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, address: "contact" },
+    steps: [
+      by("invoice"),
+      by("invoice", "bo"),
+      { do: "backUp" },
+      deploy({ address: "contact" }, "invoices"),
+      forget(),
       { do: "restore" },
     ],
   },
