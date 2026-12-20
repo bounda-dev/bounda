@@ -1463,17 +1463,18 @@ describe("the laws it is under", () => {
     expect(Object.keys((await lawsIn(database)) ?? {})).toEqual(["gdpr", "keeps-nothing"]);
   });
 
-  it("accepts at once a law that ends nothing kept, and lets go of one no longer declared", async () => {
+  it("accepts at once a law that ends nothing kept, and keeps one no longer declared", async () => {
     const database = await opened();
     await at(declaring(), database).settle();
     const wider = at(declaring({ laws: both }), database, { now: LATER });
     await wider.settle();
     expect(await wider.changes()).toEqual([]);
-    expect(await lawsIn(database)).toEqual({ gdpr: START, "keeps-nothing": LATER });
+    const accepted = { gdpr: START, "keeps-nothing": LATER };
+    expect(await lawsIn(database)).toEqual(accepted);
     await at(declaring({ laws: [keepsNothing] }), database, days(60)).settle();
-    expect(await lawsIn(database)).toEqual({ "keeps-nothing": LATER });
+    expect(await lawsIn(database)).toEqual(accepted);
     await at(declaring(), database, days(90)).settle();
-    expect(await lawsIn(database)).toEqual({ gdpr: days(90).now });
+    expect(await lawsIn(database)).toEqual(accepted);
   });
 
   // The database, telling how often the declaration was put.
@@ -1507,8 +1508,65 @@ describe("the laws it is under", () => {
     // In another order they are the same laws.
     await at(declaring({ laws: [keepsNothing, gdpr] }), counted).settle();
     expect(told.puts).toBe(0);
+    // Nor does one that no longer declares a law the database accepted.
     await at(declaring({ laws: [gdpr] }), counted).settle();
-    expect(told.puts).toBe(1);
+    expect(told.puts).toBe(0);
+  });
+
+  it("dates a law once, whatever instances of the code before it start meanwhile", async () => {
+    const database = await opened();
+    await at(declaring(), database).settle();
+    await at(declaring({ laws: both }), database, { now: LATER }).settle();
+    const accepted = { gdpr: START, "keeps-nothing": LATER };
+    const { told, counted } = counting(database);
+    for (const day of [40, 50, 60]) {
+      await at(declaring(), counted, days(day)).settle();
+      expect(await lawsIn(database)).toEqual(accepted);
+      await at(declaring({ laws: both }), counted, days(day + 5)).settle();
+      expect(await lawsIn(database)).toEqual(accepted);
+    }
+    expect(told.puts).toBe(0);
+  });
+
+  it("judges laws that replace every one accepted against what the database accepted kept", async () => {
+    const database = await opened();
+    await at(declaring(kept), database).settle();
+    const replacing = declaring({ ...kept, laws: [keepsNothing] });
+    const acceptance = at(replacing, database, { now: LATER });
+    await acceptance.settle();
+    const waiting = [
+      {
+        category: "orders",
+        acceptedAt: START,
+        retention: null,
+        erasedBy: ["requested"],
+        moved: null,
+        laws: ["keeps-nothing"],
+      },
+    ];
+    expect(await acceptance.changes()).toEqual(waiting);
+    // The law accepted stays the only one, and what it kept stays kept, until the other is.
+    expect(await lawsIn(database)).toEqual({ gdpr: START });
+    expect((await keepingOf(database.storage, replacing)).outliving).toEqual(["orders"]);
+    const { told, counted } = counting(database);
+    await at(replacing, counted, days(40)).settle();
+    expect(await lawsIn(database)).toEqual({ gdpr: START });
+    expect(told.puts).toBe(0);
+
+    const { now } = days(60);
+    expect(await at(replacing, database, { now }).accept()).toEqual(waiting);
+    expect(await lawsIn(database)).toEqual({ gdpr: START, "keeps-nothing": now });
+    expect(await acceptance.changes()).toEqual([]);
+    expect((await keepingOf(database.storage, replacing)).outliving).toEqual([]);
+  });
+
+  it("accepts at once laws that replace every one accepted and end nothing it kept", async () => {
+    const database = await opened();
+    await at(declaring({ ...kept, laws: [keepsNothing] }), database).settle();
+    const acceptance = at(declaring(kept), database, { now: LATER });
+    await acceptance.settle();
+    expect(await acceptance.changes()).toEqual([]);
+    expect(await lawsIn(database)).toEqual({ "keeps-nothing": START, gdpr: LATER });
   });
 
   it("holds a law that ends what a category kept until that is accepted, and names it in what waits", async () => {
@@ -1636,7 +1694,11 @@ describe("the laws it is under", () => {
       { category: DEFAULT_PERSONAL_CATEGORY, ...ended },
       { category: "orders", ...ended },
     ]);
-    expect(await lawsIn(database)).toEqual({ gdpr: START, "keeps-nothing": LATER });
+    expect(await lawsIn(database)).toEqual({
+      gdpr: START,
+      "requires-all": START,
+      "keeps-nothing": LATER,
+    });
   });
 
   it("takes those declared with nothing to ask where the database knew of none", async () => {

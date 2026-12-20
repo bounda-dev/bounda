@@ -542,6 +542,10 @@ export const acceptedOf: AcceptedRuleFunction = (declaration, name) =>
     ? declaration.categories[name]
     : undefined;
 
+// What a change is told against where no law the database accepted is still declared: the
+// category kept what the change says it loses.
+const ACCEPTED_KEPT = { request: true, objection: true };
+
 // What the category declares against what the database accepted of it, or of the category fields
 // moved to it come from.
 const changeOf = (
@@ -867,7 +871,10 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     new Map(Object.entries(laws ?? {})).get(name);
 
   // Of the laws declared that the database has not accepted, those that end what the category kept
-  // under the ones it has. A database that knows of no law yet accepts them all with nothing to ask.
+  // under the declared ones it has. With none of those, as where the code replaces every law, each
+  // is judged against what the database accepted the category kept, which `erasedBy` is told
+  // against: never against no law, under which everything would count as kept. A database that
+  // knows of no law yet accepts them all with nothing to ask.
   const lawsEnding = (
     accepted: AcceptedDeclaration | null,
     category: PersonalCategory,
@@ -878,7 +885,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       ({ name }) => acceptedLaw(accepted.laws, name) !== undefined,
     );
     const arriving = categories.laws.filter((law) => !known.includes(law));
-    const kept = survives(known, category);
+    const kept = known.length === 0 ? ACCEPTED_KEPT : survives(known, category);
     return arriving
       .filter((law) => {
         const lets = law.keeps(category);
@@ -960,19 +967,20 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     ...movesIn(accepted).map(({ change }) => change),
   ];
 
-  // The laws the database accepts once it holds `accepted`: those it had and the code still
-  // declares, and of the others each one that ends nothing still waiting. One the code no longer
-  // declares goes with nothing to ask, as what it alone required kept waits by its category.
+  // The laws the database has accepted once it holds `accepted`: those it had, each with when it
+  // first took it, and of the others declared each one that ends nothing still waiting. One the
+  // code no longer declares stays, so that an instance still on the code before a law, or after
+  // one, neither moves its date nor makes the database ask for it again: what the app is under is
+  // what the code declares, and what such a law alone required kept waits by its category.
   const lawsOver = (accepted: AcceptedDeclaration): Readonly<Record<string, string>> => {
     const at = clock.now().toISOString();
     const ending = new Set(changesIn(accepted).flatMap(({ laws }) => laws));
-    return Object.fromEntries(
-      categories.laws.flatMap(({ name }) => {
-        const since = acceptedLaw(accepted.laws, name);
-        if (since !== undefined) return [[name, since]];
-        return ending.has(name) ? [] : [[name, at]];
-      }),
-    );
+    return Object.fromEntries([
+      ...Object.entries(accepted.laws ?? {}),
+      ...categories.laws.flatMap(({ name }): [string, string][] =>
+        acceptedLaw(accepted.laws, name) !== undefined || ending.has(name) ? [] : [[name, at]],
+      ),
+    ]);
   };
 
   const sameLaws = (
@@ -983,9 +991,8 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     Object.keys(known).length === Object.keys(laws).length &&
     Object.entries(laws).every(([name, at]) => acceptedLaw(known, name) === at);
 
-  // Whether the database accepted every law declared and no other.
+  // Whether the database accepted every law declared.
   const underDeclared = (accepted: AcceptedDeclaration | null): boolean =>
-    Object.keys(accepted?.laws ?? {}).length === categories.laws.length &&
     categories.laws.every(({ name }) => acceptedLaw(accepted?.laws, name) !== undefined);
 
   // Replaces the rules and fields `next` gives, leaving every other as it is, and the laws by what

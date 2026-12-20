@@ -62,6 +62,10 @@ describe("survives", () => {
     expect(survives([keeping({}), requires], category)).toEqual(KEPT);
   });
 
+  it("is never asked of no law, under which everything would count as kept", () => {
+    expect(() => survives([], category)).toThrow("what a forgetting keeps was asked of no law");
+  });
+
   it("asks each law of the category itself", () => {
     const asked: unknown[] = [];
     const law = saying({

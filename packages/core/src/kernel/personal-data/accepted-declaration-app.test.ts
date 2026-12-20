@@ -580,6 +580,31 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
     );
   });
 
+  it("ends after an upheld objection what one of two laws does not let outlive it", async () => {
+    // Under the GDPR it outlives a forgetting on request, and an objection the app upholds ends it.
+    const official: Deploy = { orders: { basis: "public-task", retention: "6y" } };
+    // A law that lets everything outlive both.
+    const lets: Law = {
+      ...keepsNothing,
+      name: "lets" as Law["name"],
+      keeps: () => ({ obliged: false, request: true, objection: true }),
+    };
+    const forgotten = async (
+      laws: readonly Law[],
+      options?: { readonly objection: true },
+    ): Promise<readonly string[]> => {
+      const adapter = adapterOf();
+      const { app, order } = await started(adapter, { ...official, laws });
+      await order("c-1");
+      await app.forget("c-1", options);
+      await app.runUntilIdle();
+      return heldBy(adapter);
+    };
+    expect(await forgotten([lets, gdpr])).toEqual(["orders"]);
+    expect(await forgotten([lets, gdpr], { objection: true })).toEqual([]);
+    expect(await forgotten([gdpr, lets], { objection: true })).toEqual([]);
+  });
+
   it("asks again once an instance of the earlier code starts after it was accepted", async () => {
     const { adapter, app, clock } = await redeployed(BY_LAW, BY_CONTRACT);
     await app.acceptPersonalDataChanges();

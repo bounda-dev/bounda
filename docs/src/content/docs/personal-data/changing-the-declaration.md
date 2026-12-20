@@ -23,7 +23,9 @@ by category:
 | An [exemption](/personal-data/categories/) dropped, such as `legal-obligation` to `contract`, that keeps the category past a forgetting, an [objection](/personal-data/forgetting/#after-an-objection) or [the tenant's](/personal-data/forgetting-a-tenant/) | waits |
 | Keeps longer in one way and for less in another | the longer part is accepted by the start, and the rest waits |
 | A law added to [`laws`](/personal-data/categories/#the-laws-the-app-is-under) that does not let a category outlive a forgetting it outlived | waits, the law with it |
-| A law added that ends nothing kept, or one removed | accepted by the start; what the law removed alone required kept waits by its category |
+| A law added that ends nothing kept | accepted by the start |
+| A law removed | nothing to accept; what it alone required kept waits by its category |
+| Every law replaced by others | each new one is judged against what the database accepted each category kept, and waits with what it ends |
 
 Months against days are compared by their shortest and longest, so `1mo` to `30d` waits too. A start
 that leaves something waiting logs a warning that names the categories, and
@@ -94,8 +96,12 @@ await app.as("ops-ana").acceptPersonalDataChanges();
   forgetting on request, or after an objection, that it outlived under the laws accepted waits with
   that category: the change names it in `laws`, `bounda personal-data changes` lists the change under
   `+` and the law's name, and accepting the change accepts the law. `laws` is empty for a change of
-  the category's own declaration. A copy restored holds the laws it had accepted and takes the
-  others as it starts: what they ended is in the forget ledger with the rest, and is not asked again.
+  the category's own declaration. The date of a law is when the database first accepted it and never
+  moves: a law the code no longer declares stays among those accepted, so an instance still on the
+  code before it changes nothing, and declaring it again asks nothing of the law itself. What the
+  app is under is what the code declares. A copy restored holds the laws it had accepted and takes
+  the others as it starts, at its own date: what they ended is in the forget ledger with the rest,
+  and is not asked again.
 - **What people are told follows what is kept.** The [export](/personal-data/exporting/) describes
   each category as the code declares it, and its `keptUntil` and `restrictedUntil` say when the
   runtime forgets what it holds, under both.

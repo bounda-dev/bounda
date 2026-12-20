@@ -17,6 +17,8 @@ export interface SurvivesFunction {
 }
 
 export const survives: SurvivesFunction = (laws, category) => {
+  // Under no law every law would let everything be kept: an app is always under one.
+  if (laws.length === 0) throw new Error("what a forgetting keeps was asked of no law");
   const kept = laws.map((law) => law.keeps(category));
   // What one law requires kept stays whatever the others say; what none requires stays only
   // while every one of them lets it.

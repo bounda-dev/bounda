@@ -196,8 +196,10 @@ transaction. A start reads them to tell a category the app stopped declaring fro
 ### `bounda_accepted_declaration`
 
 What the database [accepted](/personal-data/changing-the-declaration/) of the personal data declaration: how
-long each category is kept, which forgettings it outlives and since when, and the laws the app is under,
-each with when. So a declaration that keeps less destroys nothing until an operator accepts it.
+long each category is kept, which forgettings it outlives and since when, and the laws the database
+accepted, each with when it first did. A law the code declares that still waits is not among them,
+and one the code no longer declares stays. So a declaration that keeps less destroys nothing until an
+operator accepts it.
 
 ## The tenant
 
