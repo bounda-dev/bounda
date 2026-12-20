@@ -829,26 +829,57 @@ describe.each([
 
     // The law keeps it in `books`, for the operator to answer whether it goes to `contact`.
     it.each([
-      ["books", "invoices"],
-      ["contact", "books"],
+      ["books", null],
+      ["contact", "contact"],
     ] as const)(
       "moves none it also gives a field whose move waits, as %s is forgotten",
-      async (forgotten, category) => {
+      async (forgotten, city) => {
         const live = await deployed(
           { fields: { addr: "books" } },
           { fields: { street: "invoices", city: "contact" }, upcast: split },
         );
         await live.forget("c-1", forgotten);
-        await live.pass(31);
-        expect(await live.held()).toEqual({ addr: category });
+        await live.pass(0.01);
+        expect(await live.held()).toEqual({ addr: "books" });
         expect(await live.exports("the addr")).toBe(true);
         expect(await live.asked()).toContain("books->contact");
         await live.app.acceptPersonalDataChanges();
         await live.pass(0.01);
         expect(await live.asked()).toEqual([]);
-        expect(await live.held()).toMatchObject({ street: "invoices" });
+        expect(await live.held()).toEqual({ street: "invoices", city });
       },
     );
+
+    it("keeps one the code before the deploy still writes once the deploy moved it", async () => {
+      const adapter = open();
+      const deploy = deployment();
+      const before = await deploy(adapter, { fields: { addr: "contact" } });
+      const live = await deploy(adapter, {
+        fields: { address: "invoices" },
+        upcast: ({ addr }) => ({ address: addr }),
+      });
+      await before.order();
+      await before.app.stop();
+      await live.forget("c-1", "contact");
+      await live.pass(31);
+      expect(await live.held()).toEqual({ address: "invoices" });
+      expect(await live.exports("the addr")).toBe(true);
+    });
+
+    it("takes none past a move that waits when its name was another value's", async () => {
+      const live = await deployed(
+        { fields: { b: "books", c: "receipts" } },
+        { fields: { b: "contact" }, upcast: ({ c }) => ({ b: c }) },
+      );
+      await live.forget("c-1", "receipts");
+      await live.pass(0.01);
+      expect(await live.held()).toEqual({ b: "books", c: "receipts" });
+      expect(await live.asked()).toContain("books->contact");
+      await live.app.acceptPersonalDataChanges();
+      await live.pass(0.01);
+      expect(await live.held()).toEqual({ b: null });
+      expect(await live.exports("the c")).toBe(false);
+    });
 
     it("keeps the two an upcast makes one of", async () => {
       const live = await deployed(
@@ -1403,6 +1434,27 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
       expect(await restored.exports("the a")).toBe(true);
     },
   );
+
+  it("takes a value where its move waited once accepted, whatever else the deploy dropped", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const first = await deploy(adapter, { fields: { old: "offers", tax: "receipts" } });
+    await first.order();
+    const before = copy();
+    await first.app.stop();
+    const renamed: Shape = { fields: { mail: "contact" }, upcast: ({ tax }) => ({ mail: tax }) };
+    const live = await deploy(adapter, renamed);
+    await live.forget("c-1", "contact");
+    await live.app.stop();
+    const restored = await deploy(before, renamed);
+    await restored.pass(0.01);
+    expect(await restored.held()).toEqual({ old: "offers", tax: "receipts" });
+    expect(await restored.asked()).toContain("receipts->contact");
+    await restored.app.acceptPersonalDataChanges();
+    await restored.pass(0.01);
+    expect(await restored.held()).toEqual({ mail: "contact" });
+    expect(await restored.exports("the tax")).toBe(true);
+  });
 
   it("forgets in the field that stayed what it also gives one that moved, as the database does", async () => {
     const { adapter, copy } = files();

@@ -467,21 +467,32 @@ export interface NamesThroughArgs {
 }
 
 export interface NamesThroughFunction {
-  (args: NamesThroughArgs): readonly string[];
+  (args: NamesThroughArgs): readonly string[] | null;
 }
 
-// The names the value stored in `stored` has in each shape up to the current one's `field`, but
-// where the upcasts do not tell.
+// The names the value stored in `stored` has in each shape up to the current one's `field`. `null`
+// where the upcasts do not tell, or one of those names was another value's before it was this one's.
 export const namesThrough: NamesThroughFunction = ({ shape, payload, stored, field }) => {
-  const between = (shape.shapesOf(payload) ?? []).slice(1, -1);
-  const names = between.flatMap((_, index) => {
-    const at = index + 1;
-    const given = changedBy({ shape, payload, at, nulled: new Set([stored]) });
-    return given
-      .filter((name) => fedBy({ shape, payload, at, field: name })?.includes(field))
-      .slice(0, 1);
-  });
-  return [stored, ...names, field].filter((name, at, all) => name !== all[at - 1]);
+  const shapes = shape.shapesOf(payload) ?? [];
+  const last = shapes.length - 1;
+  const given = shapes.map((_, at) =>
+    at === 0 ? [stored] : changedBy({ shape, payload, at, nulled: new Set([stored]) }),
+  );
+  const names = given.map((all, at) =>
+    at === last
+      ? field
+      : all.find((name) => fedBy({ shape, payload, at, field: name })?.includes(field)),
+  );
+  const told = names.every(
+    (name, at) =>
+      name !== undefined &&
+      shapes
+        .slice(0, at)
+        .every(
+          (held, earlier) => !isRecord(held) || !(name in held) || given[earlier]?.includes(name),
+        ),
+  );
+  return told ? (names as string[]).filter((name, at) => name !== names[at - 1]) : null;
 };
 
 export interface CopiedFromFunction {

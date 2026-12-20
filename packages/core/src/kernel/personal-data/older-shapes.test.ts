@@ -284,7 +284,7 @@ describe("namesThrough", () => {
     ).toEqual(["addr", "city", "town"]);
   });
 
-  it("leaves out a shape the upcasts do not tell of", () => {
+  it("tells none where a shape in between does not tell, nor of a name another value had before", () => {
     expect(
       names(
         "addr",
@@ -292,7 +292,23 @@ describe("namesThrough", () => {
         ({ addr, note }) => ({ street: String(addr).slice(0), note }),
         ({ note }) => ({ address: note }),
       ),
-    ).toEqual(["addr", "address"]);
+    ).toBe(null);
+    expect(names("addr", "note", ({ addr }) => ({ note: addr }))).toBe(null);
+    expect(
+      names(
+        "addr",
+        "address",
+        ({ addr, note }) => ({ street: addr, address: note }),
+        ({ street }) => ({ address: street }),
+      ),
+    ).toBe(null);
+  });
+
+  it("goes on past a name another value took once this one left it", () => {
+    expect(names("addr", "address", ({ addr, note }) => ({ address: addr, addr: note }))).toEqual([
+      "addr",
+      "address",
+    ]);
   });
 });
 

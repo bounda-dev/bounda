@@ -129,8 +129,9 @@ export interface PlacedValuesArgs {
 interface FieldOfValue {
   readonly stored: string;
   readonly field: string;
-  // The names it went by, from the one it is stored under to its field's, where the upcasts tell.
-  readonly names?: readonly string[];
+  // The names it went by, from the one it is stored under to its field's, `null` where the upcasts
+  // do not tell.
+  readonly names?: readonly string[] | null;
 }
 
 type Held = Readonly<Record<string, unknown>>;
@@ -197,13 +198,15 @@ interface PlacedInArgs {
   // What the forgetting the values are placed for reaches: a value that gives several fields then
   // goes to one place. It has a place for each of them without.
   readonly sparing?: CoversValueFunction;
+  // Whether the forgetting keeps what it reaches of the category.
+  readonly keeps?: (category: string) => boolean;
 }
 
 // The person's values an event holds of fields that moved, and where each belongs: where its field
 // was at `asked` for what was written by then, and where it is now for the rest.
 const placedIn = async (
   { categories, aggregates, processes }: PlacedValuesArgs,
-  { declaration, person, event, asked, reached, open, sparing }: PlacedInArgs,
+  { declaration, person, event, asked, reached, open, sparing, keeps }: PlacedInArgs,
 ): Promise<PlacedEvent | null> => {
   const owner = eventOwner({ aggregates, processes }, event);
   // Newer code has where the values of what it wrote are.
@@ -225,10 +228,8 @@ const placedIn = async (
   const moved = (field: string): boolean => acceptedOfField(field)?.before !== undefined;
   if (!marks.fields.some(moved)) return null;
   const at = asked !== undefined && event.timestamp <= asked ? asked : undefined;
-  const historyOf = (names: readonly string[]): AcceptedField | null =>
-    renamedThrough(
-      names.map((name) => ({ field: acceptedOfField(name), marked: marks.fields.includes(name) })),
-    );
+  const historyOf = (names: readonly string[] | null): AcceptedField | null =>
+    names && renamedThrough(names.map(acceptedOfField));
   const belongsIn = (field: string, value: SealedValue, accepted: AcceptedField): string => {
     const from = categoryOf(value);
     if (acceptedOfField(field)?.before === undefined) return from;
@@ -252,18 +253,24 @@ const placedIn = async (
     // A category the code no longer declares is no place to seal in.
     return then === from || (then !== undefined && categories.of(then)) ? then : marked;
   };
-  const byStored = new Map<string, PlacedValue[]>();
   const fields = await fieldsOfValues({ aggregates, event, held, marks, person, open });
-  for (const { stored, field, names = [field] } of fields) {
+  // Where nothing tells the names one went by, each is taken by the one it is stored under.
+  const told = fields.every(
+    ({ names }) =>
+      names === undefined || (names !== null && (names.length === 1 || historyOf(names) !== null)),
+  );
+  const asStored = marks.fields.map((field): FieldOfValue => ({ stored: field, field }));
+  const byStored = new Map<string, PlacedValue[]>();
+  for (const { stored, field, names } of told ? fields : asStored) {
     const value = held[stored];
     if (!isSealed(value) || value.$personal.person !== person) continue;
     const accepted = acceptedOfField(field) ?? { categories: [categoryOf(value)], acceptedAt: "" };
-    const histories: (AcceptedField | null)[] =
-      // Where it was goes by the name it had.
-      names.length > 1 ? [historyOf(names) ?? (at === undefined ? accepted : null)] : [accepted];
     // With no key to tell which name is the value's, wherever any may have been.
-    if (open === null && stored !== field) histories.push(historyOf([stored, field]));
-    for (const history of histories) {
+    const through = open === null && stored !== field ? [stored, field] : (names ?? [field]);
+    for (const history of new Set([
+      through.length === 1 || open === null ? accepted : null,
+      through.length === 1 ? null : historyOf(through),
+    ])) {
       if (history === null) continue;
       const into = belongsIn(field, value, history);
       const own = into === fieldCategory(marks, field);
@@ -274,12 +281,18 @@ const placedIn = async (
     }
   }
   // Of those the forgetting does not reach, where it is kept the most: the walk then seals each
-  // field in its own category, and the forgetting ends the ones it does reach.
+  // field in its own category, and the forgetting ends the ones it does reach. Where a move waits in
+  // what the forgetting reaches and keeps, there, if it would keep what the others give as well: it
+  // is then kept for what the law says alone, whichever field it gives.
   const placeOf = (given: readonly PlacedValue[]): readonly PlacedValue[] => {
     if (sparing === undefined) return given;
     const spared = given.filter(({ value, into }) => !sparing(value, into));
     const among = spared.length === 0 ? given : spared;
+    const lawful = given.every(({ into }) => keeps?.(into) === true)
+      ? given.find(({ value, into, own }) => !own && sparing(value, into))
+      : undefined;
     const most =
+      lawful ??
       among.find((one) =>
         among.every(({ into }) =>
           keepsAsMuch({ declaration, categories, from: into, into: one.into }),
@@ -288,7 +301,7 @@ const placedIn = async (
       // Where two keep it apart, one for longer and the other past a request, past it.
       among.find(({ into }) => acceptedOf(declaration, into)?.survivesRequest) ??
       among[0];
-    const there = among.filter(({ into }) => into === most?.into);
+    const there = given.filter(({ into }) => into === most?.into);
     const beside = given.filter(
       ({ field, into, own }) => moved(field) && !own && into !== most?.into,
     );
@@ -504,6 +517,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         reached: again?.reached,
         open: keys.open,
         sparing,
+        keeps,
       });
       if (placed === null) continue;
       const before = sealedBeforeIn(transaction, () => placed.owner);

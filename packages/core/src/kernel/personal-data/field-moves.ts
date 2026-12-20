@@ -101,49 +101,32 @@ export const whereaboutsIn: WhereaboutsInFunction = (inCopy, inLedger) => {
 };
 
 export interface RenamedThroughFunction {
-  (
-    names: readonly { readonly field: AcceptedField | undefined; readonly marked: boolean }[],
-  ): AcceptedField | null;
+  (names: readonly (AcceptedField | undefined)[]): AcceptedField | null;
 }
 
-const markedAlike = (one: AcceptedFieldPlace, other: AcceptedFieldPlace): boolean =>
-  markedIn(one) === markedIn(other);
-
 // Where a value stored in an older shape was: in the places of the name it was stored under until
-// the next one took it over, and so on to the one it has now. `names` are those, the first one
-// first, `marked` telling which the code still marks, for another value then. `null` where nothing
-// tells when a name took it over.
+// the next one took it over, and so on to the one it has now, `names` being those, the first one
+// first. `null` where nothing tells when a name took it over, or it did before the one it took it
+// from was there, as one that was another value's by then.
 export const renamedThrough: RenamedThroughFunction = ([first, ...rest]) => {
-  if (first?.field === undefined) return null;
-  let known = placesOf(first.field);
-  let left = first;
-  let missed = false;
+  if (first === undefined) return null;
+  let known = placesOf(first);
+  let there =
+    known.findLast(({ renamed }) => renamed !== undefined)?.renamed ?? known[0]?.acceptedAt;
   for (const next of rest) {
-    if (next.field === undefined) {
-      missed = true;
-      continue;
+    const places = next === undefined ? [] : placesOf(next);
+    const at = places.findLastIndex(({ renamed }) => renamed !== undefined);
+    const taken = places[at];
+    const from = taken?.renamed;
+    if (taken === undefined || from === undefined || there === undefined || from <= there) {
+      return null;
     }
-    const places = placesOf(next.field);
-    const last = known.at(-1) as AcceptedFieldPlace;
-    // A copy may know nothing of a name between, whose places the field took over with those before.
-    const followed =
-      missed && !left.marked && places.some(({ acceptedAt }) => acceptedAt === last.acceptedAt);
-    const taken = followed ? undefined : places.findLast(({ renamed }) => renamed)?.acceptedAt;
-    const together = known
-      .slice(1)
-      .findLast(({ acceptedAt }) => places.some((place) => place.acceptedAt === acceptedAt));
-    const from = taken ?? (left.marked ? together?.acceptedAt : undefined);
-    if (from === undefined && left.marked) return null;
-    const since = places.filter(({ acceptedAt }) =>
-      from === undefined ? acceptedAt > last.acceptedAt : acceptedAt >= from,
-    );
-    if (since.length === 0 && !markedAlike(last, next.field)) return null;
     known = [
-      ...known.filter(({ acceptedAt }) => from === undefined || acceptedAt < from),
-      ...since,
+      ...known.filter(({ acceptedAt }) => acceptedAt < from),
+      { ...taken, acceptedAt: from },
+      ...places.slice(at + 1),
     ];
-    left = next;
-    missed = false;
+    there = from;
   }
   const before = known.slice(0, -1);
   const now = known.at(-1) as AcceptedFieldPlace;

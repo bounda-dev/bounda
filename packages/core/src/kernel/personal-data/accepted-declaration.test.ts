@@ -1021,7 +1021,7 @@ describe("a field moved to another category", () => {
     const address = {
       categories: ["books"],
       acceptedAt: days(2).now,
-      renamed: true,
+      renamed: days(2).now,
       before: [{ categories: ["orders"], acceptedAt: START }, went],
       behind: { audits: "books" },
     };
@@ -1045,6 +1045,7 @@ describe("a field moved to another category", () => {
     ]) {
       expect([...(await read.rules(["orders"]))]).toEqual([]);
       expect([...(await read.fields([FIELD], ["orders"]))]).toEqual([]);
+      expect(await read.renamed()).toEqual([]);
     }
     expect([...waitingMovesOf(null, marking("orders"))]).toEqual([]);
   });
@@ -1053,7 +1054,7 @@ describe("a field moved to another category", () => {
     const { ledger } = await opened();
     const places = [
       { categories: ["orders"], acceptedAt: START },
-      { categories: ["audits"], acceptedAt: days(1).now, walked: 4, renamed: true },
+      { categories: ["audits"], acceptedAt: days(1).now, walked: 4, renamed: START },
     ] as const;
     const field = {
       categories: ["orders"],
@@ -1065,10 +1066,15 @@ describe("a field moved to another category", () => {
     };
     await (await readDeclarationLedger({ ledger })).record({
       categories: {},
-      fields: { [FIELD]: field },
+      fields: {
+        [FIELD]: field,
+        "event:customer.ordered:since": { categories: ["orders"], acceptedAt: START },
+        "process:envío:señas": { categories: ["orders"], acceptedAt: START, renamed: START },
+      },
     });
     const read = await readDeclarationLedger({ ledger });
     expect((await read.fields([FIELD], ["orders", "audits"])).get(FIELD)).toEqual(field);
+    expect(await read.renamed()).toEqual([FIELD, "process:envío:señas"]);
   });
 
   it("has yet to be accepted where a value would go that nobody accepted leaving where it was", () => {
