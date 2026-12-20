@@ -20,7 +20,7 @@ import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { createLease, LEASE_MS, type Lease } from "../shared/lease.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
-import { walkedFields } from "./accepted-declaration.ts";
+import { acceptedFieldOf, walkedFields } from "./accepted-declaration.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { latestOf } from "./declaration-ledger.ts";
@@ -734,9 +734,11 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
 
   // Once the database accepted anything since it left values where they were, the walk goes back
   // to the first and goes through the stores again: an operator may have accepted their move.
-  const comeBack = async (reached: number): Promise<number | "moved"> => {
+  const comeBack = async (
+    reached: number,
+    declaration: AcceptedDeclaration | null,
+  ): Promise<number | "moved"> => {
     const waiting = await checkpointStore.get(rows.waiting);
-    const declaration = await storage.acceptedDeclaration.get();
     if (waiting === 0 || !(await acceptedSince(storage, declaration))) return reached;
     const back = Math.min(reached, waiting - 1);
     if (!(await checkpointStore.compareAndSet(rows.position, reached, back))) return "moved";
@@ -760,9 +762,9 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
 
   // Whether the database, restored, holds values of such fields yet to be taken where the one it
   // was taken from had brought them.
-  const bringing = async (ids = ""): Promise<boolean> =>
-    Object.entries((await storage.acceptedDeclaration.get())?.fields ?? {}).some(
-      ([id, { brought }]) => brought !== undefined && id.startsWith(ids),
+  const bringing = (declaration: AcceptedDeclaration | null, ids = ""): boolean =>
+    [...(categories?.fields.keys() ?? [])].some(
+      (id) => id.startsWith(ids) && acceptedFieldOf(declaration, id)?.brought !== undefined,
     );
 
   // Resolves to how many events it walked past, `moved` when another instance moved the position
@@ -775,12 +777,13 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     rewrite: boolean,
     heldBack: ReadonlySet<number>,
     fresh: AggregatesRuntime,
+    bring: boolean,
   ): Promise<number | "moved"> => {
     const read = () =>
       storage.eventStore.readReadable({ afterPosition: position, limit: batchSize });
     let { events, unreadable } = await read();
     const end = events.at(-1)?.position;
-    if (end !== undefined && (await bringing())) {
+    if (end !== undefined && bring) {
       await placing?.bring(new Set(events.flatMap(({ person }) => person ?? [])), {
         after: position,
         through: end,
@@ -876,8 +879,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     started: number,
     others: boolean,
     fresh: AggregatesRuntime,
+    bring: boolean,
   ): Promise<number | null> => {
-    const bring = await bringing(COMMAND_FIELDS);
     const brought = async <Row extends Pick<ScheduledCommand, "persons">>(
       list: () => Promise<readonly Row[]>,
     ): Promise<readonly Row[]> => {
@@ -1028,17 +1031,24 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     }
     const walkedThrough = await checkpointStore.get(rows.position);
     if (walkBack !== null && walkBack.through !== walkedThrough) await abandon();
-    const reached = await comeBack(walkedThrough);
+    const declaration = await storage.acceptedDeclaration.get();
+    const reached = await comeBack(walkedThrough, declaration);
     if (reached === "moved") return 0;
     const position = others ? reached : await rewind(reached, heldBack);
     if (position === "moved") return 0;
-    const walked = await walk(position, !others, heldBack, fresh);
+    const walked = await walk(position, !others, heldBack, fresh, bringing(declaration));
     if (walked === "moved") return 0;
     if (walked >= batchSize) return walked;
     await walkedBack();
     let stored = 0;
     if ((await checkpointStore.get(rows.stores)) === 0) {
-      const sealed = await sealStores(at, started, others, fresh);
+      const sealed = await sealStores(
+        at,
+        started,
+        others,
+        fresh,
+        bringing(declaration, COMMAND_FIELDS),
+      );
       if (sealed === null) return walked;
       stored = sealed;
       if (!others) report();

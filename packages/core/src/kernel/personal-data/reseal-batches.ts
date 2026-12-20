@@ -551,7 +551,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         });
       }
       const left = new Set(
-        await transaction.eventStore.reseal(resealed.map(({ written }) => written)),
+        resealed.length === 0
+          ? []
+          : await transaction.eventStore.reseal(resealed.map(({ written }) => written)),
       );
       const done = resealed.filter(({ event }) => !left.has(event.position));
       const streams = new Map<string, StoredEvent>();
