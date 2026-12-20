@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
+import type {
+  AcceptedDeclaration,
+  AcceptedField,
+} from "../../adapter/storage/accepted-declaration-store.ts";
 import { parseRetention } from "../../contracts/duration.ts";
 import { memory } from "../../memory/index.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
@@ -165,6 +168,81 @@ describe("what a value was sealed under before", () => {
     const { of, reads } = sealedIn("event:customer.Ordered");
     expect(await of({ field: "address", category: "contact", from: [] })).toBeUndefined();
     expect(reads()).toBe(0);
+  });
+});
+
+describe("where the part of a split value was", () => {
+  const on = (day: number): string => `2026-03-${String(day).padStart(2, "0")}T00:00:00.000Z`;
+  const wasOf = async (accepted: AcceptedField | undefined, names: readonly string[]) => {
+    const before = await sealedBeforeIn(
+      {
+        acceptedDeclaration: {
+          get: async () => ({
+            ...declared(null),
+            fields: accepted === undefined ? {} : { [FIELD]: accepted },
+          }),
+          put: async () => {},
+        },
+      },
+      () => "event:customer.Ordered",
+    )({
+      field: "address",
+      category: "invoices",
+      from: ["f-1"],
+      split: { names, written: on(2) },
+    });
+    return before?.was;
+  };
+
+  it("is where each move took it by then, with what was accepted of it there", async () => {
+    const was = await wasOf(
+      {
+        categories: ["invoices"],
+        acceptedAt: on(10),
+        before: [{ categories: ["contact"], acceptedAt: on(1) }],
+      },
+      ["address"],
+    );
+    expect(was?.("contact", on(5))).toEqual({ category: "contact" });
+    expect(was?.("contact", on(15))).toEqual({
+      category: "invoices",
+      rule: declared(null).categories.invoices,
+    });
+  });
+
+  it("is told by nothing past a move that waits from elsewhere", async () => {
+    const was = await wasOf(
+      {
+        categories: ["books", "invoices"],
+        acceptedAt: on(10),
+        before: [{ categories: ["contact"], acceptedAt: on(1) }],
+      },
+      ["address"],
+    );
+    expect(was?.("contact", on(5))).toEqual({ category: "contact" });
+    expect(was?.("contact", on(15))).toBeUndefined();
+  });
+
+  it("is that of its key where every name dropped with its own may have been", async () => {
+    const was = await wasOf(
+      {
+        categories: ["invoices"],
+        acceptedAt: on(20),
+        renamed: on(10),
+        before: [
+          { categories: ["contact"], acceptedAt: on(1) },
+          { categories: ["books", "offers"], acceptedAt: on(1) },
+          { categories: ["invoices"], acceptedAt: on(10), renamed: on(10) },
+        ],
+      },
+      ["address"],
+    );
+    expect(was?.("books", on(5))).toEqual({ category: "books" });
+    expect(was?.("elsewhere", on(5))).toBeUndefined();
+  });
+
+  it("is told by nothing while the database knows none of its names", async () => {
+    expect(await wasOf(undefined, ["addr", "address"])).toBeUndefined();
   });
 });
 

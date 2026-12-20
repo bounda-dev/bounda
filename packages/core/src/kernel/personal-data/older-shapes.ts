@@ -473,7 +473,8 @@ export interface NamesThroughFunction {
 // The names the value stored in `stored` has in each shape up to the current one's `field`. `null`
 // where the upcasts do not tell, or one of those names was another value's before it was this one's.
 export const namesThrough: NamesThroughFunction = ({ shape, payload, stored, field }) => {
-  const shapes = shape.shapesOf(payload) ?? [];
+  const shapes = shape.shapesOf(payload);
+  if (shapes === null) return null;
   const last = shapes.length - 1;
   const given = shapes.map((_, at) =>
     at === 0 ? [stored] : changedBy({ shape, payload, at, nulled: new Set([stored]) }),

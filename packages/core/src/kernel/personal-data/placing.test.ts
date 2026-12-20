@@ -309,6 +309,80 @@ describe("before a forgetting asked for now", () => {
     },
   );
 
+  it("has what else the value gives wait where it goes, when its own move waits", async () => {
+    const { placing, sealedIn, write, storage, events } = await opened(MOVED, {
+      aggregates: aggregatesOf({
+        personal: {
+          person: null,
+          fields: ["address", "site"],
+          categories: { address: "audits", site: "orders" },
+        },
+        schemaVersion: 2,
+        upcasts: [({ address }: { address: unknown }) => ({ address, site: address })],
+      }),
+    });
+    const keptFor = (years: number, survives: boolean): AcceptedCategory => ({
+      retention: { months: years * 12, ms: 0 },
+      survivesRequest: survives,
+      survivesObjection: survives,
+      survivesTenant: survives,
+      acceptedAt: day(0),
+    });
+    const letters = await newStoredKey();
+    await storage.personalKeys.add("c-1", "letters", letters);
+    const before = { categories: ["letters"], acceptedAt: day(0) };
+    await storage.transact((transaction) =>
+      transaction.acceptedDeclaration.put({
+        categories: {
+          audits: keptFor(6, true),
+          warranties: keptFor(10, false),
+          orders: keptFor(1, false),
+        },
+        fields: {
+          [EVENT]: { ...MOVED, before: [before] },
+          [WARRANTY]: {
+            categories: ["warranties", "orders"],
+            acceptedAt: day(12),
+            before: [
+              before,
+              { categories: ["warranties"], acceptedAt: day(10), renamed: day(10), walked: 9 },
+            ],
+          },
+        },
+      }),
+    );
+    await write(day(1), await sealedIn("letters", letters));
+    await placing.now("c-1", ({ category }) => category === "letters");
+    expect((await events())[0]?.payload).toMatchObject({
+      address: { $personal: { category: "audits" } },
+    });
+    const declaration = await storage.acceptedDeclaration.get();
+    expect(declaration?.fields?.[WARRANTY]?.categories).toEqual(["audits", "warranties", "orders"]);
+  });
+
+  it.each([
+    [
+      "holds something in the clear beside it",
+      ({ address }: { address: unknown }) => ({ address }),
+    ],
+    [
+      "its upcast throws on, by the name it is stored under",
+      () => {
+        throw new Error("the upcast reads no such value");
+      },
+    ],
+  ])("puts the value of one in an older shape that %s", async (_, upcast) => {
+    const { placing, sealedIn, write, events } = await opened(MOVED, {
+      aggregates: aggregatesOf({ personal, schemaVersion: 2, upcasts: [upcast] }),
+    });
+    await write(day(1), { ...(await sealedIn("orders")), floor: 3 });
+    await placing.now("c-1", () => true);
+    expect((await events())[0]?.payload).toMatchObject({
+      address: { $personal: { category: "audits" } },
+      floor: 3,
+    });
+  });
+
   it.each([
     ["another person holds", true],
     ["nobody holds a key of any more", false],

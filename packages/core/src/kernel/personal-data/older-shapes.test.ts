@@ -273,6 +273,14 @@ describe("namesThrough", () => {
     ).toEqual(["addr", "street", "address"]);
   });
 
+  it("tells none where the upcasts throw", () => {
+    expect(
+      names("addr", "address", () => {
+        throw new Error("the upcast reads no such value");
+      }),
+    ).toBeNull();
+  });
+
   it("follows the one of those a value was split in that gives the field", () => {
     expect(
       names(
