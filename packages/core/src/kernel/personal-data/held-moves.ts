@@ -1,21 +1,16 @@
 import type { StorageTransaction } from "../../adapter/adapter.ts";
 import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
-import type { StoredEvent } from "../../contracts/event.ts";
-import type { StoredCommand } from "../command/stored-commands.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import {
   acceptedFieldOf,
   acceptedOf,
-  categoryAt,
   fieldAcceptedAt,
   waitingMovesOf,
 } from "./accepted-declaration.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { categoryOf, isSealed } from "./crypto.ts";
 import { latestOf } from "./declaration-ledger.ts";
-import { STORED_AT } from "./field-categories.ts";
 import { markedIn, placesOf, renamedThrough } from "./field-moves.ts";
-import type { HeldRecord } from "./held-records.ts";
 import type { FieldToSeal, OpenSealedFunction, SealedBefore } from "./resealing.ts";
 
 // Values a reseal left where they are, as their move waits: `position`, the first event that holds
@@ -79,30 +74,10 @@ const declarationOf = (transaction: Accepting): Promise<AcceptedDeclaration | nu
   return read;
 };
 
-// When and where the record that holds the values was written.
-export type WrittenAt = Pick<HeldRecord, "timestamp" | "position" | "schemaVersion">;
-
-export const writtenAt = ({ timestamp, position, metadata }: StoredEvent): WrittenAt => ({
-  timestamp,
-  position,
-  schemaVersion: metadata.schemaVersion,
-});
-
-// A command's, which a walk goes through past every event.
-export const storedAt = ({
-  timestamp,
-  schemaVersion,
-}: Pick<StoredCommand, "timestamp" | "schemaVersion">): WrittenAt => ({
-  timestamp,
-  position: STORED_AT,
-  schemaVersion,
-});
-
 export interface SealedBeforeInFunction {
   (
     transaction: Accepting,
     owner: () => string | null,
-    at?: WrittenAt,
   ): (sealing: FieldToSeal) => Promise<SealedBefore | undefined>;
 }
 
@@ -153,43 +128,18 @@ const wasIn = (
 // elsewhere, as by newer code running beside, and what of that category: by the id the fields of
 // its event, command or process share, as `eventOwner` gives it.
 export const sealedBeforeIn: SealedBeforeInFunction =
-  (transaction, owner, at) =>
+  (transaction, owner) =>
   async ({ field, category, from, split }) => {
     if (from.length === 0) return undefined;
     const of = owner();
     const declaration = await declarationOf(transaction);
     const rule = acceptedOf(declaration, category);
     const was = of === null || split === undefined ? undefined : wasIn(declaration, of, split);
-    const acceptedAt =
-      of === null ? null : fieldAcceptedAt(declaration, `${of}:${field}`, category);
-    const accepted = of === null ? undefined : acceptedFieldOf(declaration, `${of}:${field}`);
-    // Only in a copy whose start found walks of the database it missed: anywhere else the key tells.
-    // By the walks alone, as what a forgetting reached where the field was then is no matter here. A
-    // key of a category the field never was in holds what another field gave it, as an upcast does.
-    const had: SealedBefore["had"] =
-      at === undefined ||
-      acceptedAt === null ||
-      accepted?.before === undefined ||
-      accepted.brought === undefined
-        ? undefined
-        : (key) =>
-            !placesOf(accepted).some(({ categories }) => categories.includes(key))
-              ? undefined
-              : categoryAt({
-                  field: accepted,
-                  from: key,
-                  written: at.timestamp,
-                  position: at.position,
-                  schemaVersion: at.schemaVersion,
-                  asked: new Date(Date.parse(acceptedAt) - 1).toISOString(),
-                  reached: () => false,
-                });
     return {
       from,
-      acceptedAt,
+      acceptedAt: of === null ? null : fieldAcceptedAt(declaration, `${of}:${field}`, category),
       ...(rule === undefined ? {} : { rule }),
       ruleOf: (name) => acceptedOf(declaration, name),
-      ...(had === undefined ? {} : { had }),
       ...(was === undefined ? {} : { was }),
     };
   };

@@ -291,98 +291,30 @@ describe("a copy from before a move of a value past its days or not, on SQLite (
   });
 });
 
-describe("a copy from before a walk took a value elsewhere, on SQLite (node:sqlite)", () => {
-  // The address of c-1 and of c-2 in `from`, and a copy, then code that marks it in `contact`,
-  // accepted, whose walk stops past c-1's order when `cut`; then a start, `stopped` days later, of
-  // code that marks it in `back`. The copy is restored with that code.
-  const told = async ({
-    from = "census",
-    stopped,
-    back = from,
-    cut = false,
-  }: {
-    readonly from?: Category;
-    readonly stopped: number;
-    readonly back?: Category;
-    readonly cut?: boolean;
-  }) => {
+describe("a copy from before a walk took a value elsewhere and back, on SQLite (node:sqlite)", () => {
+  // A limit: the copy holds the value where the field is again, so it judges it there, and keeps
+  // longer what the database ended where its walk had taken it, never less.
+  it("keeps what the database ended where that walk took it, though the field is back", async () => {
     const { adapter, copy } = files();
     const clock = runningClock();
     const deploy = deployment(undefined, clock);
-    let live = await deploy(adapter, address(from));
-    await live.order("c-1");
-    await live.order("c-2");
-    await live.pass(0.01);
-    const { position } = await live.ordered("c-1");
-    const before = copy();
-    await live.app.stop();
-    live = await deploy(cut ? stoppingPast(adapter, position) : adapter, address("contact"));
-    await live.app.acceptPersonalDataChanges();
-    await live.pass(0.01).catch(() => undefined);
-    await live.app.stop();
-    clock.set(new Date(clock.now().getTime() + stopped * DAY));
-    live = await deploy(adapter, address(back));
-    await live.pass(0.01);
-    const seen = async ({ held }: Deployed) => ({
-      "c-1": (await held("c-1")).address,
-      "c-2": (await held("c-2")).address,
-    });
-    const ofLive = await seen(live);
-    await live.app.stop();
-    const restored = await deploy(before, address(back));
-    await restored.pass(0.01);
-    return { live: ofLive, copy: await seen(restored) };
-  };
-
-  it("ends in both what that walk took past its days, though the copy holds it where it is again", async () => {
-    const ended = { "c-1": null, "c-2": null };
-    expect(await told({ stopped: 400 })).toEqual({ live: ended, copy: ended });
-    expect(await told({ from: "archive", stopped: 31 })).toEqual({ live: ended, copy: ended });
-  });
-
-  it("ends in both what that walk took past its days, which goes on to another category", async () => {
-    const ended = { "c-1": null, "c-2": null };
-    expect(await told({ stopped: 31, back: "archive" })).toEqual({ live: ended, copy: ended });
-  });
-
-  it("keeps in both what that walk never reached, and ends what it did", async () => {
-    const held = { "c-1": null, "c-2": "census" };
-    expect(await told({ stopped: 400, cut: true })).toEqual({ live: held, copy: held });
-  });
-
-  it("ends in both every place it is in, a scheduled command and a dead letter as well", async () => {
-    const { adapter, copy } = files();
-    const clock = runningClock();
-    const deploy = deployment(undefined, clock);
-    let live = await deploy(adapter, everywhere("census"));
+    let live = await deploy(adapter, address("census"));
     await live.order();
-    await remind(live, "1s");
-    for (let tries = 0; (await holding(adapter)).letters.length === 0 && tries < 9; tries += 1) {
-      await live.pass(1);
-    }
-    await remind(live, "9000d");
     await live.pass(0.01);
-    for (let tries = 0; !(await timedOut(adapter)) && tries < 20; tries += 1) await live.pass(10);
     const before = copy();
     await live.app.stop();
-    live = await deploy(adapter, everywhere("contact"));
+    live = await deploy(adapter, address("contact"));
     await live.app.acceptPersonalDataChanges();
     await live.pass(0.01);
-    expect(await holding(adapter)).toEqual(all("contact"));
+    expect(await live.held()).toEqual({ address: "contact" });
     await live.app.stop();
     clock.set(new Date(clock.now().getTime() + 400 * DAY));
-    live = await deploy(adapter, everywhere("census"));
+    live = await deploy(adapter, address("census"));
     await live.pass(0.01);
-    const ended = { events: ["gone"], states: ["gone"], scheduled: [], letters: [] };
-    expect(await holding(adapter)).toEqual(ended);
+    expect(await live.held()).toEqual({ address: null });
     await live.app.stop();
-    const restored = await deploy(before, everywhere("census"));
+    const restored = await deploy(before, address("census"));
     await restored.pass(0.01);
-    expect(await holding(before)).toEqual(ended);
-  });
-
-  it("keeps in both what was within its days there", async () => {
-    const kept = { "c-1": "census", "c-2": "census" };
-    expect(await told({ stopped: 10 })).toEqual({ live: kept, copy: kept });
+    expect(await restored.held()).toEqual({ address: "census" });
   });
 });

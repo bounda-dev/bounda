@@ -1191,32 +1191,10 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
             recorded: [],
             unread: [...new Set([...clear, ...apart.flatMap(([, waiting]) => waiting)])],
           });
-          // What it holds where a walk of the database it missed took the field's values from: the
-          // walk goes through it, judging it where that one had it, as it may have ended it there.
-          const missed =
-            inLedger === undefined
-              ? []
-              : [...values.keys()].filter(
-                  (name) =>
-                    sealed(name) &&
-                    !apart.some(([one]) => one === name) &&
-                    placesOf(inLedger).some(
-                      ({ acceptedAt, categories: there, walked = 0 }) =>
-                        acceptedAt > (inCopy?.acceptedAt ?? "") &&
-                        walked > 0 &&
-                        !there.includes(name),
-                    ),
-                );
           const bringing = (field: AcceptedField): AcceptedField =>
-            apart.length === 0 && missed.length === 0 && !held.unsealed
+            apart.length === 0 && !held.unsealed
               ? field
-              : {
-                  ...field,
-                  brought: Object.fromEntries([
-                    ...apart,
-                    ...missed.map((name) => [name, [name]] as const),
-                  ]),
-                };
+              : { ...field, brought: Object.fromEntries(apart) };
           const renamed =
             inCopy === undefined && inLedger === undefined ? { renamed: acceptedAt } : {};
           if (!sameCategories(placed.categories, next)) {

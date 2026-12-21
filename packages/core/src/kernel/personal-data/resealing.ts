@@ -225,12 +225,6 @@ export interface SealedBefore {
    */
   readonly ruleOf?: (category: string) => AcceptedCategory | undefined;
   /**
-   * Where the database had the value just before it accepted its field in the category, by the
-   * category of a key it opened under here: a copy restored from before a walk took it elsewhere
-   * holds it where it was. `undefined` where nothing tells, as then it was where it is.
-   */
-  readonly had?: (key: string) => string | undefined;
-  /**
    * For a value that gives another field too, and so was sealed for one of them alone: where this
    * field had it at a time, by the category of its key, with what was accepted of that one. What a
    * forgetting forgot there is forgotten in this field, though the other kept the value.
@@ -291,16 +285,6 @@ export interface ResealKeys {
    * seals it.
    */
   errorText(person: string, at: string): Promise<ChosenKeys>;
-  /**
-   * For a value already sealed in `category` that the database had elsewhere when it accepted its
-   * field there: a key no store keeps when it ended with its keys then, `null` when it stays.
-   */
-  overdue(person: string, category: string, before: SealedBefore): Promise<ChosenKey | null>;
-  /**
-   * The persons a value of whom ended so, past its days where the database had it but this store
-   * does not, as a copy restored from before the walk that took it there.
-   */
-  readonly endedElsewhere: ReadonlySet<string>;
   /**
    * Opens a value sealed under a key the person still holds, in force or kept, to seal it anew.
    */
@@ -492,14 +476,12 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
   // comes at, decides, in the database and in a copy of it alike. The value then ends with them
   // rather than starting the days of the category it goes to. A category accepted again since tells
   // nothing of then: the value moves.
-  const endedElsewhere = new Set<string>();
   const pastItsDays = async (
     person: string,
     category: string,
-    opened: readonly HeldPersonalKey[],
-    { acceptedAt, ruleOf, had }: SealedBefore,
+    held: readonly HeldPersonalKey[],
+    { acceptedAt, ruleOf }: SealedBefore,
   ): Promise<boolean> => {
-    const held = opened.map((one) => ({ ...one, category: had?.(one.category) ?? one.category }));
     if (
       due === undefined ||
       acceptedAt === null ||
@@ -520,30 +502,16 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
       );
     });
     if (!ended) return false;
-    const elsewhere = held.some((one, at) => one.category !== opened[at]?.category);
     // As the field was until then: a move that waited kept the category as long as the one it goes
     // to. The default category's retention is the app's, which forgets the person as a whole.
     const then = new Date(at);
     const before = new Date(at - 1).toISOString();
     const own = held.filter((one) => one.category !== DEFAULT_PERSONAL_CATEGORY);
-    const past =
+    return (
       (own.length === 0 || (await due(transaction, person, then, own, before))) &&
-      (own.length === held.length || (await due(transaction, person, then, null, before)));
-    if (past && elsewhere) endedElsewhere.add(person);
-    return past;
+      (own.length === held.length || (await due(transaction, person, then, null, before)))
+    );
   };
-
-  const heldUnder = async (
-    person: string,
-    { from }: SealedBefore,
-  ): Promise<readonly HeldPersonalKey[]> =>
-    (
-      await Promise.all(
-        from.map((fingerprint) =>
-          sources(JSON.stringify([person, fingerprint]), () => keys.find(person, fingerprint)),
-        ),
-      )
-    ).filter((one) => one !== null);
 
   // The key for a value that opened under those of `from`, `written` telling the forgettings that
   // came after it. Made of several, it is kept when any was, and no longer than the first to end.
@@ -553,8 +521,13 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
     before: SealedBefore,
     written: (forgetting: Forgetting) => boolean,
   ): Promise<ChosenKey> => {
-    const { acceptedAt } = before;
-    const held = await heldUnder(person, before);
+    const { from, acceptedAt } = before;
+    const found = await Promise.all(
+      from.map((fingerprint) =>
+        sources(JSON.stringify([person, fingerprint]), () => keys.find(person, fingerprint)),
+      ),
+    );
+    const held = found.filter((one) => one !== null);
     const [opened] = held;
     // Forgotten since it was opened, outside this transaction.
     if (opened === undefined) return thrownAway(person);
@@ -649,13 +622,6 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
       return last !== undefined && (at === null || last.timestamp > at)
         ? thrownAway(person)
         : { key, discarded: false };
-    },
-    endedElsewhere,
-    overdue: async (person, category, before) => {
-      const held = await heldUnder(person, before);
-      return held.length > 0 && (await pastItsDays(person, category, held, before))
-        ? thrownAway(person)
-        : null;
     },
     errorText: async (person, at) => {
       const [all, every] = await Promise.all([forgettingsOf(person), keys.heldAll(person)]);
@@ -1323,25 +1289,4 @@ export interface PlanUpcastRewriteFunction {
 export const planUpcastRewrite: PlanUpcastRewriteFunction = ({ person, ...args }) => {
   const rewrite = rewriteOf(args);
   return rewrite === null ? null : upcastPlanOf(args.event, rewrite, person);
-};
-
-export interface DropEndedElsewhereFunction {
-  (
-    transaction: Pick<StorageTransaction, "personalKeys" | "scheduler" | "deadLetterStore">,
-    keys: Pick<ResealKeys, "endedElsewhere">,
-  ): Promise<void>;
-}
-
-// In a copy, the commands and dead letters of a person that hold nothing of theirs under a key in
-// force once a walk ended values so: the forgetting of the keys they ended with dropped them in the
-// database, after its walk, and the copy took that forgetting in before its own.
-export const dropEndedElsewhere: DropEndedElsewhereFunction = async (transaction, keys) => {
-  for (const person of keys.endedElsewhere) {
-    const inForce = (await transaction.personalKeys.list(person))
-      .filter(({ retainedSince }) => retainedSince === null)
-      .map(({ key }) => key.fingerprint);
-    const keep = [...inForce, ...(await transaction.personalKeys.predecessors(person, inForce))];
-    await transaction.scheduler.forget(person, keep);
-    await transaction.deadLetterStore.forget(person, keep);
-  }
 };

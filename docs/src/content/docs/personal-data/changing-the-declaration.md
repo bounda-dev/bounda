@@ -128,18 +128,17 @@ the new one does not start the new one's: the worker destroys it as it gets to i
 leaving it to the next pass of the retention, which would no longer reach it. What counts is when
 the move was accepted, by a start or by `bounda personal-data changes --apply`, not when the worker
 gets there: a worker that was stopped past the retention ends the value, a walk that reaches it late
-moves it all the same, and a [restored copy](/personal-data/restores/) does as the database did. Its key
-stays until the retention forgets it, with its `PersonalDataForgotten`. A restriction of the old
-category, or activity of the person the retention has not recorded yet, moves the value as before,
-since the retention would end nothing of theirs there, and so does a move that waited for you to
-accept it, as the old category kept it as long as the new one meanwhile. This is judged per stored
-value: where an upcast makes one field of two stored in categories of their own, the half past its
-days ends and the other moves.
+moves it all the same, and a [restored copy](/personal-data/restores/) judges by that time too, which
+the forget ledger tells. Its key stays until the retention forgets it, with its
+`PersonalDataForgotten`. A restriction of the old category, or activity of the person the retention
+has not recorded yet, moves the value as before, since the retention would end nothing of theirs
+there, and so does a move that waited for you to accept it, as the old category kept it as long as
+the new one meanwhile. This is judged per stored value: where an upcast makes one field of two
+stored in categories of their own, the half past its days ends and the other moves.
 
-A restored copy judges each value where the database had it, which the forget ledger tells, even
-where the copy holds it elsewhere: a copy from before a walk took the field's values to `contact`
-ends what that walk took there once `contact`'s days end, though the copy holds it in `census` and
-the field is back in `census`; its walk goes through those values again to do so. A copy restored
+A copy judges a value where it holds it. One from before a walk took the field's values from
+`census` to `contact`, restored once the field is back in `census` and `contact`'s days have ended,
+keeps in `census` what the database ended in `contact`: it keeps longer, never less. A copy restored
 without the forget ledger cannot tell when the database accepted the move, and judges it as of its
 own start, as a worker stopped since the backup would: what was past its days by then ends, where
 the database may have moved it.
