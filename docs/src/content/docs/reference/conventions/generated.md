@@ -57,7 +57,10 @@ their layout.
 - the categories of personal data, in use and retired, as `personalCategories` and
   `retiredPersonalCategories`, so `personal({ category })` and `forget` check them;
 - the read models that project `PersonalDataForgotten`, as `forgettingReadModels`, so `defineConfig`
-  asks for a forget ledger as the start does.
+  asks for a forget ledger as the start does;
+- the privacy laws `bounda.personal-data.ts` names, as `laws`, the GDPR alone without that file, so
+  `Port.Recipient` takes a `kind` and a `safeguard` as [those laws
+  do](/personal-data/recipients/#under-several-laws).
 
 ### The shared types
 
