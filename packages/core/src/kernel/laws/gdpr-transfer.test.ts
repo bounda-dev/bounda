@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PARTIAL_ADEQUACY } from "../../modules/recipient.ts";
-import { recipientTransferOf, transferTo } from "./gdpr-transfer.ts";
+import { gdprTakesSafeguard, recipientTransferOf, transferTo } from "./gdpr-transfer.ts";
 
 describe("recipientTransferOf", () => {
   it("names the partial decision a transfer declaring its safeguard rests on", () => {
@@ -42,5 +42,27 @@ describe("transferTo", () => {
     for (const regime of ["US", "JP", "IN", "anywhere"] as const) {
       expect(transferTo(regime, undefined), regime).toBeNull();
     }
+  });
+});
+
+describe("gdprTakesSafeguard", () => {
+  it("takes none within the European Economic Area, nor where a decision covers the country whole", () => {
+    expect((["FR", "RE", "NO", "CH", "BR"] as const).map(gdprTakesSafeguard)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("takes one where a decision covers some recipients alone, and where there is none", () => {
+    expect((["US", "CA", "JP", "KR", "IN"] as const).map(gdprTakesSafeguard)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
   });
 });

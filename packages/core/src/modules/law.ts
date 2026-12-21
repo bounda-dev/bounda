@@ -5,10 +5,20 @@ import type {
   LegalBasis,
   SpecialCategoryData,
 } from "./personal-data.ts";
+import type {
+  AdequateCountry,
+  EeaCountry,
+  PartiallyAdequateCountry,
+  PartialSafeguard,
+  RecipientKind,
+  TransferSafeguard,
+} from "./recipient.ts";
 
-// What each law Bounda admits has a say on in `bounda.personal-data.ts`, by the law's name, and the
-// words it admits there: the keys are the laws, and a law has no key for what it has no notion of.
-// `law-errors.test.ts` adds a law of its own to it, which is how it holds an app under two.
+// What each law Bounda admits has a say on in a declaration, by the law's name, and the words it
+// admits there: the keys are the laws, and a law has no key for what it has no notion of. Its
+// `transfer` is a `TransferVocabulary`: where sending data is a transfer under it, and what one
+// rests on. `law-errors.test.ts` and `recipient-errors.test.ts` add a law of their own to it, which
+// is how they hold an app under two.
 export interface LawVocabularies {
   readonly gdpr: {
     readonly basis: LegalBasis;
@@ -16,6 +26,15 @@ export interface LawVocabularies {
     readonly criminal: CriminalOffenceData;
     readonly erasureExemption: DeclaredErasureExemption;
     readonly ground: AutomatedDecisionGround;
+    readonly kind: RecipientKind;
+    readonly transfer: {
+      readonly within: EeaCountry;
+      readonly adequate: AdequateCountry;
+      readonly partial: {
+        readonly [Country in PartiallyAdequateCountry]: PartialSafeguard<Country>;
+      };
+      readonly safeguard: Exclude<TransferSafeguard, PartialSafeguard>;
+    };
   };
 }
 

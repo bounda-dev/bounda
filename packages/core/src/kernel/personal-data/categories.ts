@@ -3,7 +3,7 @@ import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-st
 import { describeNames } from "../../config/ports.ts";
 import { parseRetention, type Retention } from "../../contracts/duration.ts";
 import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
-import type { LawField } from "../../modules/per-law.ts";
+import type { CategoryField } from "../../modules/per-law.ts";
 import {
   type AutomatedDecision,
   type PersonalCategoryName,
@@ -236,7 +236,7 @@ const declaredIn = (
     if (retired !== undefined && retired !== true) {
       throw new ConfigurationError(`${at} must give retired as true, or leave it out`);
     }
-    const given = (field: Exclude<LawField, "ground">) =>
+    const given = (field: CategoryField) =>
       givenEachLaw({ given: category[field], field, laws, at });
     const [basis, special, criminal, erasureExemption] = [
       given("basis"),

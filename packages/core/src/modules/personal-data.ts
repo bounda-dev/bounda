@@ -9,13 +9,15 @@ import type { PersonalDataLaws, PrivacyLaw } from "./law.ts";
 import type {
   Admits,
   Among,
+  AskedField,
+  CategoryField,
   Described,
   Having,
   Joined,
-  LawField,
   Listed,
   PerLaw,
   Said,
+  Written,
 } from "./per-law.ts";
 import type {
   CriminalDataKind,
@@ -228,8 +230,6 @@ interface DeclaredCategory {
   readonly retired?: true;
 }
 
-type CategoryField = Exclude<LawField, "ground">;
-
 // `DeclaredCategory` as `bounda.personal-data.ts` gives it under `Laws`: each value of a law's
 // vocabulary alone or one per law.
 type DeclaredCategoryUnder<Laws extends readonly PrivacyLaw[]> = {
@@ -397,6 +397,13 @@ type LawsOf<Module> = Module extends { readonly laws: infer Laws extends readonl
     ? ["gdpr"]
     : Laws
   : ["gdpr"];
+
+/**
+ * The privacy laws the module `bounda.personal-data.ts` is exports as `laws`, in its order, which
+ * the generator registers as the project's: the GDPR alone for a module that exports none, or laws
+ * whose type does not say which they are.
+ */
+export type PersonalDataLawsOf<Module> = LawsOf<Module>;
 
 /**
  * `PersonalDataCategories` for the module `bounda.personal-data.ts` is, which is what the
@@ -692,14 +699,14 @@ type GdprRules<Module> = "gdpr" extends LawsOf<Module>[number]
   : true;
 
 // The laws among `Law` that do not admit the value.
-type Unadmitting<Law extends PrivacyLaw, Field extends LawField, Value> = Law extends unknown
+type Unadmitting<Law extends PrivacyLaw, Field extends AskedField, Value> = Law extends unknown
   ? Value extends Admits<Law, Field>
     ? never
     : Law
   : never;
 
 // The value as a message quotes it, when it is a word.
-type Quoted<Value> = Value extends string ? ` "${Value}"` : "";
+export type Quoted<Value> = Value extends string ? ` "${Value}"` : "";
 
 type DoNotAdmit<Laws extends readonly string[]> =
   `${Joined<Laws>} ${Laws extends readonly [string] ? "does" : "do"} not admit`;
@@ -707,7 +714,7 @@ type DoNotAdmit<Laws extends readonly string[]> =
 // Given alone under two or more laws that have such a notion: a word one of them does not admit.
 type AloneFault<
   At extends string,
-  Field extends LawField,
+  Field extends AskedField,
   Value,
   Has extends readonly PrivacyLaw[],
 > = Has extends readonly [PrivacyLaw]
@@ -716,7 +723,7 @@ type AloneFault<
         string,
         ...string[],
       ]
-    ? `${At} gives its ${Field}${Quoted<Value>} alone, which ${DoNotAdmit<Refusing>}: give one per law, { ${Listed<Has>} } or { ${Has[0]}: …, otherwise: … }`
+    ? `${At} gives its ${Written<Field>}${Quoted<Value>} alone, which ${DoNotAdmit<Refusing>}: give one per law, { ${Listed<Has>} } or { ${Has[0]}: …, otherwise: … }`
     : never;
 
 // The laws among `Law` the value names and gives nothing.
@@ -729,48 +736,49 @@ type Unsaid<Value, Law extends PrivacyLaw> = Law extends keyof Value
 // What the value gives under a law's name that the law does not admit, each as its message says.
 type RefusedUnderName<
   At extends string,
-  Field extends LawField,
+  Field extends AskedField,
   Value,
   Law extends PrivacyLaw,
 > = Law extends keyof Value
   ? Value[Law] extends Admits<Law, Field>
     ? never
-    : `${At} gives its ${Field}${Quoted<Value[Law]>} under ${Law}, which ${Law} does not admit`
+    : `${At} gives its ${Written<Field>}${Quoted<Value[Law]>} under ${Law}, which ${Law} does not admit`
   : never;
 
 type RefusedOtherwise<
   At extends string,
-  Field extends LawField,
+  Field extends AskedField,
   Rest,
   Unnamed extends readonly PrivacyLaw[],
 > =
   Among<Unnamed, Unadmitting<Unnamed[number], Field, Rest>> extends infer Refusing extends
     readonly [string, ...string[]]
-    ? `${At} gives otherwise${Quoted<Rest>} for its ${Field}, which ${DoNotAdmit<Refusing>}`
+    ? `${At} gives otherwise${Quoted<Rest>} for its ${Written<Field>}, which ${DoNotAdmit<Refusing>}`
     : never;
 
 // One message per law, each whole.
 type UnsaidFault<
   At extends string,
-  Field extends LawField,
+  Field extends AskedField,
   Law extends string,
 > = Law extends unknown
-  ? `${At} gives its ${Field} under ${Law} as undefined, which leaves ${Law} unanswered: give ${Law} a value`
+  ? `${At} gives its ${Written<Field>} under ${Law} as undefined, which leaves ${Law} unanswered: give ${Law} a value`
   : never;
 
 type NoNotionFault<
   At extends string,
-  Field extends LawField,
+  Field extends AskedField,
   Law extends string,
+  Unasked extends string,
 > = Law extends unknown
-  ? `${At} gives its ${Field} for ${Law}, which has no ${Field} of its own: leave ${Law} out`
+  ? `${At} gives its ${Written<Field>} for ${Law}, which ${Unasked}: leave ${Law} out`
   : never;
 
 // A key of the object that is neither `otherwise` nor a law the app is under: of `special` or
 // `criminal`, one of the value's own, which says it is given alone and per law at once.
 type StrayFault<
   At extends string,
-  Field extends LawField,
+  Field extends AskedField,
   Stray extends string,
   Laws extends readonly PrivacyLaw[],
   Has extends readonly PrivacyLaw[],
@@ -779,17 +787,18 @@ type StrayFault<
     ? keyof Admits<Has[number], Field>
     : never
 )
-  ? `${At} gives its ${Field} both alone, by ${Stray}, and per law: give the whole of it under each law's name, { ${Listed<Has, "{ … }">} }`
-  : `${At} gives its ${Field} for "${Stray}", which is not a law the app is under: laws names ${Described<Laws>}`;
+  ? `${At} gives its ${Written<Field>} both alone, by ${Stray}, and per law: give the whole of it under each law's name, { ${Listed<Has, "{ … }">} }`
+  : `${At} gives its ${Written<Field>} for "${Stray}", which is not a law the app is under: laws names ${Described<Laws>}`;
 
 // Given one per law: what `givenEachLaw` refuses at the start, in its order and its words, and a
 // value a law does not admit.
 type PerLawFormFault<
   At extends string,
-  Field extends LawField,
+  Field extends AskedField,
   Value,
   Laws extends readonly PrivacyLaw[],
   Has extends readonly PrivacyLaw[],
+  Unasked extends string,
 > = [Exclude<keyof Value, Laws[number] | "otherwise">] extends [never]
   ? [Exclude<keyof Value, Has[number] | "otherwise">] extends [never]
     ? [Unsaid<Value, Has[number]>] extends [never]
@@ -798,45 +807,48 @@ type PerLawFormFault<
             readonly PrivacyLaw[]
           ? Value extends { readonly otherwise: infer Rest }
             ? Unnamed extends readonly []
-              ? `${At} gives otherwise for its ${Field}, while it names every law that has one: leave otherwise out`
+              ? `${At} gives otherwise for its ${Written<Field>}, while it names every law that has one: leave otherwise out`
               : undefined extends Rest
-                ? `${At} gives otherwise for its ${Field} as undefined, which leaves ${Joined<Unnamed>} unanswered: give otherwise a value`
+                ? `${At} gives otherwise for its ${Written<Field>} as undefined, which leaves ${Joined<Unnamed>} unanswered: give otherwise a value`
                 :
                     | RefusedUnderName<At, Field, Value, Named[number]>
                     | RefusedOtherwise<At, Field, Rest, Unnamed>
             : Unnamed extends readonly []
               ? RefusedUnderName<At, Field, Value, Named[number]>
-              : `${At} gives its ${Field} under ${Joined<Named>} and leaves ${Joined<Unnamed>} unanswered: add ${Joined<Unnamed>}, or otherwise for the laws not named`
+              : `${At} gives its ${Written<Field>} under ${Joined<Named>} and leaves ${Joined<Unnamed>} unanswered: add ${Joined<Unnamed>}, or otherwise for the laws not named`
           : never
-        : `${At} gives otherwise for its ${Field} and names no law: give the value alone`
+        : `${At} gives otherwise for its ${Written<Field>} and names no law: give the value alone`
       : UnsaidFault<At, Field, Unsaid<Value, Has[number]>>
-    : NoNotionFault<At, Field, Exclude<keyof Value, Has[number] | "otherwise"> & string>
+    : NoNotionFault<At, Field, Exclude<keyof Value, Has[number] | "otherwise"> & string, Unasked>
   : StrayFault<At, Field, Exclude<keyof Value, Laws[number] | "otherwise"> & string, Laws, Has>;
 
 // What a value says wrongly of the laws, by the name of what declares it, which the declaration's
 // own types, refusing it where the value is, do not give. An object is one per law when it has a
 // key that is `otherwise` or a law the app is under, as at the start; under one law it is refused
 // as such, since alone the value says the same.
-type PerLawFault<
+export type PerLawFault<
   At extends string,
-  Field extends LawField,
+  Field extends AskedField,
   Value,
   Laws extends readonly PrivacyLaw[],
+  Unasked extends string = `has no ${Written<Field>} of its own`,
 > = Laws extends readonly [PrivacyLaw]
   ? [Extract<keyof Value, Laws[number] | "otherwise">] extends [never]
     ? never
-    : `${At} gives its ${Field} per law, and the app is under one: give the value alone`
+    : `${At} gives its ${Written<Field>} per law, and the app is under one: give the value alone`
   : Having<Laws, Field> extends infer Has extends readonly [PrivacyLaw, ...PrivacyLaw[]]
     ? [Extract<keyof Value, Laws[number] | "otherwise">] extends [never]
       ? AloneFault<At, Field, Value, Has>
-      : PerLawFormFault<At, Field, Value, Laws, Has>
+      : PerLawFormFault<At, Field, Value, Laws, Has, Unasked>
     : never;
 
 // One of several faults, whichever: the compiler prints a single one as the sentence it is, and
 // several by the name of the type that holds them, with the path of the module they are of.
-type OneOf<Faults> = (Faults extends unknown ? (fault: () => Faults) => void : never) extends (
-  fault: infer Carried,
-) => void
+export type OneOf<Faults> = (
+  Faults extends unknown
+    ? (fault: () => Faults) => void
+    : never
+) extends (fault: infer Carried) => void
   ? Carried extends () => infer Fault
     ? Fault
     : never
@@ -846,7 +858,7 @@ type PerLawFaultsOf<
   At extends string,
   Declared,
   Laws extends readonly PrivacyLaw[],
-  Fields extends LawField,
+  Fields extends CategoryField | "ground",
 > = {
   [Field in Fields]: Declared extends { readonly [Key in Field]: infer Value }
     ? [Value] extends [undefined]
@@ -874,7 +886,10 @@ type EachPerLawFaultIn<Module> =
     }[keyof DecisionsOf<Module> & string];
 
 // The keys of the values a law has a say on, of every category or decision of `Declared`.
-type KeysGiven<Declared, Field extends LawField> = Declared[keyof Declared] extends infer Each
+type KeysGiven<
+  Declared,
+  Field extends CategoryField | "ground",
+> = Declared[keyof Declared] extends infer Each
   ? Each extends unknown
     ? Each[Field & keyof Each] extends infer Value
       ? Value extends object

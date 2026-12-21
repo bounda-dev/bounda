@@ -14,22 +14,23 @@ const listed = ({
   kind = "processor",
   transfer = SCC_TRANSFER,
   ...recipient
-}: Partial<PersonRecipient & GdprRecipient> = {}): PersonRecipient => ({
-  port: "customer.mailer",
-  implementation: "mailchimp",
-  name: "Mailchimp",
-  laws: { gdpr: { kind, transfer } },
-  country: "US",
-  status: "disclosed",
-  categories: [
-    { name: "contact", laws: { gdpr: { basis: "consent" } } },
-    { name: "invoices", laws: { gdpr: { basis: "legal-obligation" } } },
-  ],
-  firstDisclosedAt: "2026-01-02T00:00:00.000Z",
-  lastDisclosedAt: "2026-01-05T00:00:00.000Z",
-  declared: true,
-  ...recipient,
-});
+}: Partial<PersonRecipient & GdprRecipient> = {}): PersonRecipient =>
+  ({
+    port: "customer.mailer",
+    implementation: "mailchimp",
+    name: "Mailchimp",
+    laws: { gdpr: { kind, transfer } },
+    country: "US",
+    status: "disclosed",
+    categories: [
+      { name: "contact", laws: { gdpr: { basis: "consent" } } },
+      { name: "invoices", laws: { gdpr: { basis: "legal-obligation" } } },
+    ],
+    firstDisclosedAt: "2026-01-02T00:00:00.000Z",
+    lastDisclosedAt: "2026-01-05T00:00:00.000Z",
+    declared: true,
+    ...recipient,
+  }) as PersonRecipient;
 
 const BCR_TRANSFER = {
   safeguard: "binding-corporate-rules",

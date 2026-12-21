@@ -7,23 +7,16 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import { formerlyOf } from "../../modules/lineage.ts";
 import type { PortModules } from "../../modules/port.ts";
 import {
-  ADEQUATE_COUNTRIES,
   COUNTRY_CODES,
   type CountryCode,
-  EEA_COUNTRIES,
   type GdprRecipient,
-  PARTIAL_ADEQUACY,
-  type PartialAdequacyDecision,
   RECIPIENT_HANDLERS,
-  RECIPIENT_KINDS,
   type RecipientDeclaration,
   type RecipientHandlerName,
-  type RecipientKind,
   type RecipientModule,
-  TRANSFER_SAFEGUARDS,
-  type TransferSafeguard,
 } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { givenEachLaw } from "../laws/each-law.ts";
 import { type Law, underLaws } from "../laws/law.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
 import type { CreatedPorts } from "../ports/ports.ts";
@@ -155,11 +148,6 @@ export interface BuildRecipientsFunction {
 }
 
 const COUNTRIES: ReadonlySet<unknown> = new Set(COUNTRY_CODES);
-const EEA: ReadonlySet<string> = new Set(EEA_COUNTRIES);
-const ADEQUATE: ReadonlySet<string> = new Set(ADEQUATE_COUNTRIES);
-const PARTIAL: ReadonlyMap<unknown, PartialAdequacyDecision> = new Map(
-  Object.entries(PARTIAL_ADEQUACY),
-);
 const PORT_KEY = /^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$/;
 const FILE_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
@@ -168,45 +156,6 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 const listed = (values: readonly string[]): string =>
   values.map((value) => JSON.stringify(value)).join(", ");
-
-const PARTIAL_SAFEGUARDS: ReadonlySet<string> = new Set(
-  Object.values(PARTIAL_ADEQUACY).map(({ safeguard }) => safeguard),
-);
-const OTHER_SAFEGUARDS: readonly TransferSafeguard[] = TRANSFER_SAFEGUARDS.filter(
-  (safeguard) => !PARTIAL_SAFEGUARDS.has(safeguard),
-);
-
-// Where the recipient is and what its transfer rests on.
-const checkTransfer = (
-  { country, safeguard }: Readonly<Record<string, unknown>>,
-  fail: (message: string) => never,
-): void => {
-  if (!COUNTRIES.has(country)) {
-    fail(`recipient.country ${JSON.stringify(country)} is not an ISO 3166-1 alpha-2 code`);
-  }
-  if (EEA.has(country as string)) {
-    if (safeguard === undefined) return;
-    fail(
-      `recipient.country ${country} is in the European Economic Area, so it takes no safeguard: remove it`,
-    );
-  }
-  if (ADEQUATE.has(country as string)) {
-    if (safeguard === undefined) return;
-    fail(
-      `an adequacy decision of the European Commission covers recipient.country ${country} whole, so it takes no safeguard: remove it`,
-    );
-  }
-  if (OTHER_SAFEGUARDS.includes(safeguard as TransferSafeguard)) return;
-  const partial = PARTIAL.get(country);
-  if (partial !== undefined && safeguard === partial.safeguard) return;
-  const written =
-    safeguard === undefined ? "" : `, and recipient.safeguard is ${JSON.stringify(safeguard)}`;
-  fail(
-    partial === undefined
-      ? `recipient.country ${country} is outside the European Economic Area and no adequacy decision of the European Commission covers it${written}: declare the safeguard the transfer rests on, one of ${listed(OTHER_SAFEGUARDS)}`
-      : `recipient.country ${country} has an adequacy decision, ${partial.decision}, for ${partial.covers} alone${written}: once you verified the recipient is ${partial.condition}, declare safeguard: ${JSON.stringify(partial.safeguard)}, or the one the transfer rests on otherwise: one of ${listed(OTHER_SAFEGUARDS)}`,
-  );
-};
 
 const RECIPIENT_FIELDS: Readonly<Record<keyof RecipientDeclaration, true>> = {
   name: true,
@@ -274,21 +223,45 @@ export const implementationRecipients: ImplementationRecipientsFunction = ({
       if (typeof name !== "string" || name.trim() === "") {
         return fail("recipient.name must name who receives the data");
       }
-      if (!RECIPIENT_KINDS.includes(kind as RecipientKind)) {
-        fail(`recipient.kind ${JSON.stringify(kind)} is none of ${listed(RECIPIENT_KINDS)}`);
+      if (!COUNTRIES.has(country)) {
+        fail(`recipient.country ${JSON.stringify(country)} is not an ISO 3166-1 alpha-2 code`);
       }
-      checkTransfer(declared, fail);
+      const where = country as CountryCode;
+      const at = `Port ${port}, implementation "${implementation}": recipient`;
+      const kindUnder = givenEachLaw({ given: kind, field: "kind", laws, at });
+      const taking = laws.filter((law) => law.takesSafeguard(where));
+      // Under one law, what its country asks of a safeguard is the law's own to say.
+      if (laws.length > 1 && taking.length === 0 && safeguard !== undefined) {
+        fail(
+          `no law the app is under takes a safeguard in ${where}, so recipient takes none: remove it`,
+        );
+      }
+      if (laws.length > 1 && taking.length > 0 && safeguard === undefined) {
+        const [take, each] = taking.length === 1 ? ["takes", "it"] : ["take", "each"];
+        fail(
+          `recipient gives no safeguard, and ${taking.map(({ name }) => name).join(" and ")} ${take} one in ${where}: give ${each} the safeguard the transfer rests on`,
+        );
+      }
+      const safeguardUnder = givenEachLaw({
+        given: safeguard,
+        field: "safeguard",
+        laws,
+        at,
+        asked: { laws: taking, unasked: `takes none in ${where}` },
+      });
       return [
         implementation,
         {
           implementation,
           name: name.trim(),
-          country: country as CountryCode,
+          country: where,
           laws: underLaws(laws, (law) =>
             law.recipient({
-              kind: kind as RecipientKind,
-              country: country as CountryCode,
-              safeguard: safeguard as TransferSafeguard | undefined,
+              kind: kindUnder(law),
+              country: where,
+              // Where no law takes one, each is told what is given, to say why it takes none.
+              safeguard: taking.length === 0 ? safeguard : safeguardUnder(law),
+              fail,
             }),
           ),
         },

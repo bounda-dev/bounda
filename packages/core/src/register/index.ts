@@ -1,4 +1,5 @@
 import type { PortsConfig } from "../config/types.ts";
+import type { PrivacyLaw } from "../modules/law.ts";
 import type { MarksPersonalData, ViewMarksPersonalData } from "../modules/personal.ts";
 import type { Registry } from "../modules/registry.ts";
 
@@ -22,9 +23,10 @@ import type { Registry } from "../modules/registry.ts";
  * project's ports. It also registers `personalCategories`, the names of the categories
  * `bounda.personal-data.ts` declares, `never` without it, which `personal({ category })` and
  * `forget(person, { categories })` take, `retiredPersonalCategories`, those it retired, which
- * `forget` takes too, and `forgettingReadModels`, the read models one of whose projections is
+ * `forget` takes too, `forgettingReadModels`, the read models one of whose projections is
  * handed `PersonalDataForgotten`, as the generator read the values of their `on`, which
- * `AppDeclaresPersonalData` goes by.
+ * `AppDeclaresPersonalData` goes by, and `laws`, the privacy laws `bounda.personal-data.ts` names,
+ * which decide what an implementation's `recipient` takes as its `kind` and its `safeguard`.
  * A host adapter may register `env`, the type of the environment implementations receive in
  * `create`: `@bounda-dev/cloudflare` registers `Cloudflare.Env`.
  */
@@ -48,6 +50,15 @@ export type AppPersonalCategory = Register extends {
 }
   ? C
   : string;
+
+/**
+ * The privacy laws the current project is under, in the order `bounda.personal-data.ts` names them
+ * in `laws`, as registered through {@link Register}: the GDPR alone without that file, or when no
+ * project is registered.
+ */
+export type AppLaws = Register extends { readonly laws: infer Laws extends readonly PrivacyLaw[] }
+  ? Laws
+  : ["gdpr"];
 
 /**
  * The categories of personal data the current project retired in `bounda.personal-data.ts`, as

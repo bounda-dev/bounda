@@ -41,6 +41,8 @@ import type {
   DeadLettersPurgeAccess,
   DecidedDispatch,
   DeclaredErasureExemption,
+  DeclaredRecipientLaws,
+  DisclosedPersonRecipient,
   DispatchOptions,
   DispatchResult,
   DomainError,
@@ -217,6 +219,7 @@ import type {
   Table,
   TenantKeyCopyAccess,
   TransferSafeguard,
+  UndisclosedPersonRecipient,
   UnreadablePartsFunction,
   UnreadableRetentionStatus,
   UnreadableSchemaStatus,
@@ -1725,22 +1728,52 @@ describe("personal data", () => {
     expectTypeOf<BoundaClient["recipientsOf"]>().toEqualTypeOf<
       (personId: string) => Promise<readonly PersonRecipient[]>
     >();
-    expectTypeOf<PersonRecipient>().toEqualTypeOf<{
+    expectTypeOf<PersonRecipient>().toEqualTypeOf<
+      DisclosedPersonRecipient | UndisclosedPersonRecipient
+    >();
+    expectTypeOf<DisclosedPersonRecipient>().toEqualTypeOf<{
       readonly port: string;
       readonly implementation: string;
       readonly name: string;
       readonly country: CountryCode;
-      readonly status: "disclosed" | "presumed" | "declared";
+      readonly status: "disclosed";
       readonly categories: readonly {
         readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
         readonly laws: { readonly gdpr: GdprRecipientCategory };
       }[];
-      readonly firstDisclosedAt: string | null;
-      readonly lastDisclosedAt: string | null;
+      readonly firstDisclosedAt: string;
+      readonly lastDisclosedAt: string;
       readonly declared: boolean;
       // Left out of what it was disclosed under before the app declared the law.
       readonly laws: { readonly gdpr?: GdprRecipient };
     }>();
+    expectTypeOf<UndisclosedPersonRecipient>().toEqualTypeOf<{
+      readonly port: string;
+      readonly implementation: string;
+      readonly name: string;
+      readonly country: CountryCode;
+      readonly status: "presumed" | "declared";
+      readonly categories: readonly {
+        readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
+        readonly laws: { readonly gdpr: GdprRecipientCategory };
+      }[];
+      readonly firstDisclosedAt: null;
+      readonly lastDisclosedAt: null;
+      readonly declared: boolean;
+      // What the declaration reads now answers every law the app is under.
+      readonly laws: { readonly gdpr: GdprRecipient };
+    }>();
+    expectTypeOf<DeclaredRecipientLaws>().toEqualTypeOf<{ readonly gdpr: GdprRecipient }>();
+    // Its status tells one from the other.
+    const listed = {} as PersonRecipient;
+    if (listed.status === "disclosed") {
+      expectTypeOf(listed).toEqualTypeOf<DisclosedPersonRecipient>();
+      expectTypeOf(listed.laws.gdpr).toEqualTypeOf<GdprRecipient | undefined>();
+    } else {
+      expectTypeOf(listed).toEqualTypeOf<UndisclosedPersonRecipient>();
+      expectTypeOf(listed.laws.gdpr).toEqualTypeOf<GdprRecipient>();
+    }
+    if (listed.status === "declared") expectTypeOf(listed.firstDisclosedAt).toEqualTypeOf<null>();
     expectTypeOf<GdprRecipientCategory>().toEqualTypeOf<{ readonly basis: LegalBasis | null }>();
     expectTypeOf<RecipientKind>().toEqualTypeOf<"processor" | "joint-controller" | "third-party">();
     expectTypeOf<TransferSafeguard>().toEqualTypeOf<

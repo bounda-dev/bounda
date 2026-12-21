@@ -13,7 +13,7 @@ import type {
   ProcessingRestriction,
   RetiredPersonalCategoryName,
 } from "../../modules/personal-data.ts";
-import type { PersonRecipient } from "../../modules/recipient.ts";
+import type { DisclosedPersonRecipient, PersonRecipient } from "../../modules/recipient.ts";
 import type {
   ExportedCategories,
   ExportedCategory,
@@ -132,12 +132,12 @@ export interface TenantExportedPerson {
  * listed for, under its identity now, comes as `declared`, with every category its port sends, for
  * none.
  */
-export interface TenantExportRecipient extends PersonRecipient {
+export type TenantExportRecipient = PersonRecipient & {
   /**
    * How many of the tenant's persons list it so.
    */
   readonly persons: number;
-}
+};
 
 /**
  * A recipient the tenant's forgotten persons were listed with, as `recipient` parts list one, under
@@ -147,7 +147,10 @@ export interface TenantExportRecipient extends PersonRecipient {
  * no longer has that port or implementation for comes with `declared` `false`.
  */
 export interface TenantExportForgottenRecipient
-  extends Omit<PersonRecipient, "status" | "categories" | "firstDisclosedAt" | "lastDisclosedAt"> {
+  extends Omit<
+    DisclosedPersonRecipient,
+    "status" | "categories" | "firstDisclosedAt" | "lastDisclosedAt"
+  > {
   readonly status: "disclosed" | "presumed";
   /**
    * How many persons it was listed with until a forgetting, and was not after: each of them had

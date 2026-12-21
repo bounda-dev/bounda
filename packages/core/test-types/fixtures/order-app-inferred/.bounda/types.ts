@@ -48,6 +48,7 @@ type Expect<Check extends true> = Check;
 
 export type PersonalCategory = never;
 export type RetiredPersonalCategory = never;
+export type DeclaredLaws = ["gdpr"];
 
 export type ForgettingReadModel = never;
 

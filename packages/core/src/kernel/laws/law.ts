@@ -11,13 +11,7 @@ import type { PrivacyLaw } from "../../modules/law.ts";
 import type { LawField } from "../../modules/per-law.ts";
 import type { SpecificPurpose } from "../../modules/personal-data.ts";
 import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
-import type {
-  CountryCode,
-  GdprRecipient,
-  RecipientKind,
-  StoreSafeguard,
-  TransferSafeguard,
-} from "../../modules/recipient.ts";
+import type { CountryCode, GdprRecipient, StoreSafeguard } from "../../modules/recipient.ts";
 import type { DeclaredDecision, DeclaredPersonalCategory } from "../personal-data/categories.ts";
 import type { InventoryFindingKind } from "../personal-data/inventory.ts";
 
@@ -29,10 +23,14 @@ export interface PlacedStore {
   readonly safeguard?: StoreSafeguard | undefined;
 }
 
-export interface DeclaredReceiver {
-  readonly kind: RecipientKind;
+export interface ReadRecipientArgs {
+  // What the implementation gives the law as the recipient's kind and as its safeguard,
+  // unchecked: `undefined` for what it gives none of.
+  readonly kind: unknown;
+  readonly safeguard: unknown;
   readonly country: CountryCode;
-  readonly safeguard: TransferSafeguard | undefined;
+  // Refuses the declaration, with what is wrong with it after who declares it.
+  readonly fail: (message: string) => never;
 }
 
 // A category as one law reads it: what the app declares of it whatever the law, with the values the
@@ -92,7 +90,7 @@ export interface KeptUnderLaw {
 /**
  * What a privacy law says of personal data, of a category and a decision as it reads them itself:
  * the one place that knows its articles, its vocabulary, what it admits in a declaration, what it
- * keeps past a forgetting and its territory.
+ * keeps past a forgetting, its territory and the countries it takes for adequate.
  */
 export interface LawReading<Values, Ground> {
   // What it has a notion of among what a declaration may give one per law.
@@ -116,7 +114,15 @@ export interface LawReading<Values, Ground> {
   readonly pendsObjection: (category: CategoryUnder<Values>) => boolean;
   readonly category: (category: CategoryUnder<Values>) => GdprCategory;
   readonly decision: (decision: DecisionUnder<Ground>) => GdprAutomatedDecision;
-  readonly recipient: (recipient: DeclaredReceiver) => GdprRecipient;
+  // Whether sending data to a recipient in the country rests on a safeguard its declaration gives
+  // the law: not within its territory, nor where it takes the country for adequate as a whole.
+  readonly takesSafeguard: (country: CountryCode) => boolean;
+  /**
+   * The recipient as the law reads its declaration. Refuses, through `fail`, a kind it does not
+   * admit, a safeguard where it takes none, and none, or one it does not admit there, where it
+   * takes one.
+   */
+  readonly recipient: (args: ReadRecipientArgs) => GdprRecipient;
   // `undefined` for a category the app no longer has.
   readonly recipientCategory: (
     category: CategoryUnder<Values> | undefined,
@@ -147,7 +153,8 @@ export interface Law {
   readonly pendsObjection: (category: DeclaredPersonalCategory) => boolean;
   readonly category: (category: DeclaredPersonalCategory) => GdprCategory;
   readonly decision: (decision: DeclaredDecision) => GdprAutomatedDecision;
-  readonly recipient: (recipient: DeclaredReceiver) => GdprRecipient;
+  readonly takesSafeguard: (country: CountryCode) => boolean;
+  readonly recipient: (args: ReadRecipientArgs) => GdprRecipient;
   readonly recipientCategory: (
     category: DeclaredPersonalCategory | undefined,
   ) => GdprRecipientCategory;

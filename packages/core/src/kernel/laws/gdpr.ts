@@ -13,7 +13,7 @@ import {
 } from "./gdpr-declaration.ts";
 import { gdprEnds, gdprKeeps, gdprObjectable, gdprPendsObjection } from "./gdpr-erasure.ts";
 import { gdprRights } from "./gdpr-rights.ts";
-import { recipientTransferOf, storeTransfer } from "./gdpr-transfer.ts";
+import { gdprRecipient, gdprTakesSafeguard, storeTransfer } from "./gdpr-transfer.ts";
 import { type CategoryUnder, type Law, lawOf } from "./law.ts";
 
 const EXEMPTION_ARTICLES: Readonly<Record<ErasureExemption, string>> = {
@@ -37,7 +37,7 @@ const specialOf = ({ holds, special }: CategoryUnder<GdprValues>): GdprSpecialCa
 // What the GDPR says, for the law of any name that says the same of what it is given: `gdpr`, and
 // the laws Bounda's own tests bring beside it.
 export const gdprReading: GdprReading = {
-  fields: ["basis", "special", "criminal", "erasureExemption", "ground"],
+  fields: ["basis", "special", "criminal", "erasureExemption", "ground", "kind"],
   undeclared: { basis: null, special: null, criminal: null, erasureExemption: null },
   readCategory: gdprReadCategory,
   readDecision: gdprReadDecision,
@@ -55,10 +55,8 @@ export const gdprReading: GdprReading = {
     })),
   }),
   decision: ({ ground }) => ({ ground }),
-  recipient: ({ kind, country, safeguard }) => ({
-    kind,
-    transfer: recipientTransferOf(country, safeguard),
-  }),
+  takesSafeguard: gdprTakesSafeguard,
+  recipient: gdprRecipient,
   recipientCategory: (category) => ({ basis: category?.basis ?? null }),
   store: (storage, store) => ({ transfer: storeTransfer(storage, store) }),
   rights: gdprRights,
