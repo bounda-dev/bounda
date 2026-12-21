@@ -75,8 +75,16 @@ type Answering<Law extends PrivacyLaw, Rest extends PrivacyLaw, Field extends La
 // The compiler explains an object it refuses by the last member, sorted by name, that shares the
 // most keys with it, single objects before intersections. So both members are single objects,
 // `EachLaw` sorts after `AndOtherwise`, and an object that leaves a law unanswered is told the law
-// it lacks: `law-errors.test.ts` pins it. `_Or` is there to be printed.
-type AndOtherwise<Law extends PrivacyLaw, Rest extends PrivacyLaw, Field extends LawField> = {
+// it lacks: `law-errors.test.ts` pins it. `_Or` and `_Says` are there to be printed: an object that
+// gives a law `undefined` is told by `AndOtherwise` that `otherwise` is missing, since the compiler
+// takes it for one that leaves the law out, and `_Says` is what it can be told there.
+type AndOtherwise<
+  Law extends PrivacyLaw,
+  Rest extends PrivacyLaw,
+  Field extends LawField,
+  _Says extends
+    string = "otherwise answers for the laws left out, and a law named is given a value, never undefined",
+> = {
   readonly [Key in keyof Answering<Law, Rest, Field>]: Answering<Law, Rest, Field>[Key];
 };
 

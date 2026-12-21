@@ -476,10 +476,14 @@ type ReadBy<Category, Law extends string> = {
     : Category[Key];
 };
 
-// The module's categories as the GDPR reads them.
-type GdprCategoriesOf<Module> = {
-  readonly [Name in keyof CategoriesOf<Module>]: ReadBy<CategoriesOf<Module>[Name], "gdpr">;
-};
+// The module's categories as the GDPR reads them: as they are declared under one law, which gives
+// each value alone.
+type GdprCategoriesOf<Module> =
+  LawsOf<Module> extends readonly [PrivacyLaw]
+    ? CategoriesOf<Module>
+    : {
+        readonly [Name in keyof CategoriesOf<Module>]: ReadBy<CategoriesOf<Module>[Name], "gdpr">;
+      };
 
 type DecisionsOf<Module> = Module extends { readonly automatedDecisions: infer Decisions }
   ? Decisions
@@ -818,15 +822,25 @@ type PerLawFault<
   Field extends LawField,
   Value,
   Laws extends readonly PrivacyLaw[],
-> = [Extract<keyof Value, Laws[number] | "otherwise">] extends [never]
-  ? Having<Laws, Field> extends infer Has extends readonly [PrivacyLaw, ...PrivacyLaw[]]
-    ? AloneFault<At, Field, Value, Has>
+> = Laws extends readonly [PrivacyLaw]
+  ? [Extract<keyof Value, Laws[number] | "otherwise">] extends [never]
+    ? never
+    : `${At} gives its ${Field} per law, and the app is under one: give the value alone`
+  : Having<Laws, Field> extends infer Has extends readonly [PrivacyLaw, ...PrivacyLaw[]]
+    ? [Extract<keyof Value, Laws[number] | "otherwise">] extends [never]
+      ? AloneFault<At, Field, Value, Has>
+      : PerLawFormFault<At, Field, Value, Laws, Has>
+    : never;
+
+// One of several faults, whichever: the compiler prints a single one as the sentence it is, and
+// several by the name of the type that holds them, with the path of the module they are of.
+type OneOf<Faults> = (Faults extends unknown ? (fault: () => Faults) => void : never) extends (
+  fault: infer Carried,
+) => void
+  ? Carried extends () => infer Fault
+    ? Fault
     : never
-  : Laws extends readonly [PrivacyLaw]
-    ? `${At} gives its ${Field} per law, and the app is under one: give the value alone`
-    : Having<Laws, Field> extends infer Has extends readonly [PrivacyLaw, ...PrivacyLaw[]]
-      ? PerLawFormFault<At, Field, Value, Laws, Has>
-      : never;
+  : never;
 
 type PerLawFaultsOf<
   At extends string,
@@ -841,7 +855,7 @@ type PerLawFaultsOf<
     : never;
 }[Fields];
 
-type PerLawFaultsIn<Module> =
+type EachPerLawFaultIn<Module> =
   | {
       [Name in keyof CategoriesOf<Module> & string]: PerLawFaultsOf<
         `bounda.personal-data.ts: category "${Name}"`,
@@ -858,6 +872,31 @@ type PerLawFaultsIn<Module> =
         "ground"
       >;
     }[keyof DecisionsOf<Module> & string];
+
+// The keys of the values a law has a say on, of every category or decision of `Declared`.
+type KeysGiven<Declared, Field extends LawField> = Declared[keyof Declared] extends infer Each
+  ? Each extends unknown
+    ? Each[Field & keyof Each] extends infer Value
+      ? Value extends object
+        ? keyof Value
+        : never
+      : never
+    : never
+  : never;
+
+// Under one law a fault is a value given per law, which one look at every value finds or rules
+// out before each is told by its name.
+type PerLawFaultsIn<Module> =
+  LawsOf<Module> extends readonly [PrivacyLaw]
+    ? [
+        Extract<
+          KeysGiven<CategoriesOf<Module>, CategoryField> | KeysGiven<DecisionsOf<Module>, "ground">,
+          LawsOf<Module>[number] | "otherwise"
+        >,
+      ] extends [never]
+      ? never
+      : EachPerLawFaultIn<Module>
+    : EachPerLawFaultIn<Module>;
 
 type Requiring<Category, Law extends PrivacyLaw> = Law extends unknown
   ? ReadingOf<Category, Law>["requires"] extends true
@@ -893,9 +932,11 @@ type ContradictingIn<Module> = {
 // What the module's categories break, as its message says it, `true` when nothing.
 type CategoryRules<Module> =
   GdprRules<Module> extends true
-    ? [ContradictingIn<Module>] extends [never]
+    ? LawsOf<Module> extends readonly [PrivacyLaw]
       ? true
-      : ContradictingIn<Module>
+      : [ContradictingIn<Module>] extends [never]
+        ? true
+        : OneOf<ContradictingIn<Module>>
     : GdprRules<Module>;
 
 type KeepingRules<Module> = [BreakingIn<Module, "unserved">] extends [never]
@@ -934,7 +975,7 @@ type DeclaresCategories<Module> = [CategoriesOf<Module>] extends [never]
   ? "bounda.personal-data.ts must export categories, each with its basis, what it holds, its retention, purposes and sources"
   : [PerLawFaultsIn<Module>] extends [never]
     ? DeclaresEachCategory<Module>
-    : PerLawFaultsIn<Module>;
+    : OneOf<PerLawFaultsIn<Module>>;
 
 type DeclaresEachCategory<Module> =
   CategoriesOf<Module> extends CategoriesUnder<LawsOf<Module>>
@@ -1055,12 +1096,14 @@ type ReadingOf<Category, Law extends PrivacyLaw> = Law extends unknown
   ? LawReadings<ReadBy<Category, Law>>[Law]
   : never;
 
-// The categories of a module an objection some law gives is weighed for.
+// The categories of a module an objection some law gives is weighed for. Under one law the law
+// reads each as it is declared.
 type WeighedIn<Module> = {
-  [Name in keyof CategoriesOf<Module>]: true extends ReadingOf<
-    CategoriesOf<Module>[Name],
-    LawsOf<Module>[number]
-  >["weighs"]
+  [Name in keyof CategoriesOf<Module>]: true extends (LawsOf<Module> extends readonly [
+    infer Law extends PrivacyLaw,
+  ]
+    ? LawReadings<CategoriesOf<Module>[Name]>[Law]
+    : ReadingOf<CategoriesOf<Module>[Name], LawsOf<Module>[number]>)["weighs"]
     ? Name
     : never;
 }[keyof CategoriesOf<Module>];
