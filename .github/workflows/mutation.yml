@@ -271,7 +271,8 @@ jobs:
           # that loops and allocates then runs its own process out of memory, and Stryker
           # restarts it, instead of the runners together filling the machine until GitHub loses
           # it: its 16 GB hold one runner per core and Stryker's own process, under 3 GB while
-          # mutants run. The most a runner holds is the initial test run of all of `core`.
+          # mutants run. The most a runner holds is a shard's initial test run, which the plan
+          # keeps to the mutants this heap fits (INITIAL_RUN_MUTANTS in mutation/plan.ts).
           TEST_RUNNER_HEAP_MB: 3072
           # The shard's timing reads the times of day of Stryker's log as UTC.
           TZ: UTC

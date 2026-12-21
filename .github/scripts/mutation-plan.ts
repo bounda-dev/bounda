@@ -21,7 +21,7 @@ import { mutateFiles } from "./mutation/files.ts";
 import { owesSurvivors } from "./mutation/mask.ts";
 import { parseMode } from "./mutation/mode.ts";
 import { DEFAULT_PACE, parsePace } from "./mutation/pace.ts";
-import { planFewestShards } from "./mutation/plan.ts";
+import { INITIAL_RUN_MUTANTS, planFewestShards } from "./mutation/plan.ts";
 import { type Planned, planDirectory } from "./mutation/planned.ts";
 import type { Report } from "./mutation/report.ts";
 import { seedReport } from "./mutation/seed.ts";
@@ -123,10 +123,16 @@ if (whole !== undefined) {
   say(
     `${name}: ${pace.setupMinutes} minutes of setup a shard, ${pace.factor} minutes a minute of work${measured === undefined ? " (no run has measured it yet)" : ""}`,
   );
-  for (const [index, { files: paths, mutants, minutes }] of plan.entries()) {
+  for (const [index, { files: paths, mutants, instrumented, minutes }] of plan.entries()) {
     say(
-      `${name} ${index + 1}/${plan.length}: ${paths.length} files, ${Math.round(mutants)} mutants to run, about ${Math.ceil(minutes)} minutes`,
+      `${name} ${index + 1}/${plan.length}: ${paths.length} files holding ${Math.round(instrumented)} mutants, ${Math.round(mutants)} to run, about ${Math.ceil(minutes)} minutes`,
     );
+    // The most shards allowed were not enough to keep its initial test run within the heap.
+    if (instrumented > INITIAL_RUN_MUTANTS && paths.length > 1) {
+      say(
+        `::warning::Shard ${index + 1}/${plan.length} of ${name} holds ${Math.round(instrumented)} mutants, past the ${INITIAL_RUN_MUTANTS} its initial test run fits: raise the package's most shards`,
+      );
+    }
     // A file is the smallest unit a shard takes: one whose mutants alone near the mutation job's
     // timeout needs splitting in the source, not more shards.
     if (minutes > timeoutMinutes * NEAR_TIMEOUT) {
