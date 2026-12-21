@@ -123,6 +123,26 @@ force, whatever was forgotten of the new category before the field was in it; ke
 it stays kept, read only by a query that [names a basis](/personal-data/read-models/#what-a-forgetting-kept), and its
 retention goes on from when the person was last active.
 
+A value whose retention had already ended in its old category when the database took the field in
+the new one does not start the new one's: the worker destroys it as it gets to it, rather than
+leaving it to the next pass of the retention, which would no longer reach it. What counts is when
+the move was accepted, by a start or by `bounda personal-data changes --apply`, not when the worker
+gets there: a worker that was stopped past the retention ends the value, a walk that reaches it late
+moves it all the same, and a [restored copy](/personal-data/restores/) judges by that time too, which
+the forget ledger tells. Its key stays until the retention forgets it, with its
+`PersonalDataForgotten`. A restriction of the old category, or activity of the person the retention
+has not recorded yet, moves the value as before, since the retention would end nothing of theirs
+there, and so does a move that waited for you to accept it, as the old category kept it as long as
+the new one meanwhile. This is judged per stored value: where an upcast makes one field of two
+stored in categories of their own, the half past its days ends and the other moves.
+
+A copy judges a value where it holds it. One from before a walk took the field's values from
+`census` to `contact`, restored once the field is back in `census` and `contact`'s days have ended,
+keeps in `census` what the database ended in `contact`: it keeps longer, never less. A copy restored
+without the forget ledger cannot tell when the database accepted the move, and judges it as of its
+own start, as a worker stopped since the backup would: what was past its days by then ends, where
+the database may have moved it.
+
 Once the database takes the field in its new category, forgetting the old one no longer reaches the
 value, and forgetting the new one does, even before the worker gets to it: a forgetting, the
 retention's included, first moves the values of the person it reaches, those a scheduled command or

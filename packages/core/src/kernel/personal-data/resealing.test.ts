@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import type { AcceptedCategory } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { SealedValue, StoredPersonalKey } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
@@ -2285,5 +2286,113 @@ describe("walkFingerprint of a process's state", () => {
     expect(walkFingerprint(versioned(1))).toEqual(marksFingerprint(versioned(1)));
     expect(walkFingerprint(versioned(2))).not.toEqual(walkFingerprint(versioned(1)));
     expect(marksFingerprint(versioned(2))).toEqual(marksFingerprint(versioned(1)));
+  });
+});
+
+describe("createResealKeys of a value moved past its days", () => {
+  const DAY = 86_400_000;
+  const ruled = { survivesRequest: false, survivesObjection: false, survivesTenant: false };
+  const at = (days: number): string =>
+    new Date(Date.parse("2026-01-01") + days * DAY).toISOString();
+  const offersRule: AcceptedCategory = {
+    ...ruled,
+    retention: { months: 0, ms: 7 * DAY },
+    acceptedAt: at(0),
+  };
+  const rules: ReadonlyMap<string, AcceptedCategory> = new Map([
+    ["offers", offersRule],
+    ["contact", { ...ruled, retention: { months: 0, ms: 30 * DAY }, acceptedAt: at(0) }],
+    ["census", { ...ruled, retention: { months: 72, ms: 0 }, acceptedAt: at(0) }],
+    ["default", { ...ruled, retention: { months: 0, ms: 7 * DAY }, acceptedAt: at(0) }],
+  ]);
+
+  // Ana's keys in `offers` and `contact`, last active on day 0, and what the retention answers.
+  const setup = async ({ answer = true, due = true } = {}) => {
+    const storage = await memory().createStorage();
+    const offers = await storage.personalKeys.add("ana", "offers", await newStoredKey());
+    const contact = await storage.personalKeys.add("ana", "contact", await newStoredKey());
+    const own = await storage.personalKeys.add("ana", "default", await newStoredKey());
+    await storage.personalKeys.touch("ana", at(0));
+    const asked: { readonly now: string; readonly keys: readonly string[] | null }[] = [];
+    const keys = createResealKeys({
+      transaction: storage,
+      keys: keysOver(storage.personalKeys),
+      ...(due
+        ? {
+            due: async (_stores, _person, now, held) => {
+              asked.push({
+                now: now.toISOString(),
+                keys: held === null ? null : held.map(({ category }) => category),
+              });
+              return answer;
+            },
+          }
+        : {}),
+    });
+    // A value of those keys moved to `census` by a move accepted on day `accepted`.
+    const moved = (
+      from: readonly StoredPersonalKey[],
+      accepted: number,
+      ruleOf: (category: string) => AcceptedCategory | undefined = (name) => rules.get(name),
+    ) =>
+      keys.event("ana", "census", 1, {
+        from: from.map(({ fingerprint }) => fingerprint),
+        acceptedAt: at(accepted),
+        ruleOf,
+      });
+    return { offers, contact, own, asked, keys, moved };
+  };
+
+  it("discards it when the retention ends every key it opened under, as of the move", async () => {
+    const { offers, contact, asked, moved } = await setup();
+    expect(await moved([offers, contact], 40)).toMatchObject({ discarded: true });
+    expect(asked).toEqual([{ now: at(40), keys: ["offers", "contact"] }]);
+  });
+
+  it("asks of a key of the default category whether the person as a whole is forgotten", async () => {
+    const { offers, own, asked, moved } = await setup();
+    expect(await moved([own], 40)).toMatchObject({ discarded: true });
+    expect(await moved([offers, own], 40)).toMatchObject({ discarded: true });
+    expect(asked).toEqual([
+      { now: at(40), keys: null },
+      { now: at(40), keys: ["offers"] },
+      { now: at(40), keys: null },
+    ]);
+  });
+
+  it("moves it when one of its keys was within its days, asking the retention nothing", async () => {
+    const { offers, contact, asked, moved } = await setup();
+    expect(await moved([offers, contact], 10)).toMatchObject({ discarded: false });
+    expect(await moved([offers], 5)).toMatchObject({ discarded: false });
+    expect(asked).toEqual([]);
+  });
+
+  it("moves it when the retention would not end its keys, as for a restriction", async () => {
+    const { offers, moved } = await setup({ answer: false });
+    expect(await moved([offers], 40)).toMatchObject({ discarded: false });
+  });
+
+  it("moves it when its category was accepted again since the move, or was never accepted", async () => {
+    const { offers, asked, moved } = await setup();
+    const again = (name: string): AcceptedCategory | undefined =>
+      name === "offers" ? { ...offersRule, acceptedAt: at(41) } : rules.get(name);
+    expect(await moved([offers], 40, again)).toMatchObject({ discarded: false });
+    expect(await moved([offers], 40, () => undefined)).toMatchObject({ discarded: false });
+    expect(asked).toEqual([]);
+  });
+
+  it("leaves where it is one that does not move, and one sealed by a store that judges nothing", async () => {
+    const stays = await setup();
+    const { offers } = stays;
+    expect(
+      await stays.keys.event("ana", "offers", 1, {
+        from: [offers.fingerprint],
+        acceptedAt: at(40),
+        ruleOf: (name) => rules.get(name),
+      }),
+    ).toMatchObject({ discarded: false, key: { fingerprint: offers.fingerprint } });
+    expect(stays.asked).toEqual([]);
+    const blind = await setup({ due: false });
+    expect(await blind.moved([blind.offers], 40)).toMatchObject({ discarded: false });
   });
 });
