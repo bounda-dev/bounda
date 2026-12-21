@@ -159,13 +159,16 @@ type UnderSeveralLaws<
 
 /**
  * A value of a law's vocabulary as `bounda.personal-data.ts` gives it under `Laws`: alone, when
- * every law that has such a notion admits it, or one per law, under each law's name, where
- * `otherwise` answers for the laws not named. A law that has no such notion is not named.
+ * every law that has such a notion admits it, or, under two laws or more, one per law, under each
+ * law's name, where `otherwise` answers for the laws not named. A law that has no such notion is
+ * not named.
  */
 export type PerLaw<Laws extends readonly PrivacyLaw[], Field extends LawField> =
   Having<Laws, Field> extends infer Has extends readonly PrivacyLaw[]
     ? Has extends readonly [PrivacyLaw]
-      ? Admits<Has[0], Field> | Named<Has[0], Field>
+      ? Laws extends readonly [PrivacyLaw]
+        ? Admits<Has[0], Field>
+        : Admits<Has[0], Field> | Named<Has[0], Field>
       : UnderSeveralLaws<Has, Field>
     : never;
 

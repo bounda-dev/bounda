@@ -47,7 +47,21 @@ describe("givenEachLaw", () => {
     expect(
       given({ gdpr: "consent", otherwise: "contract" }, [gdpr, second, lawSaying("fourth", {})]),
     ).toEqual(["consent", "contract", "contract"]);
-    expect(given({ gdpr: "contract" }, [gdpr])).toEqual(["contract"]);
+  });
+
+  it("refuses a value per law while the app is under one law, whatever it gives", () => {
+    const underOne = (field: string) =>
+      `${AT} gives its ${field} per law, and the app is under one: give the value alone`;
+    expect(refusal({ gdpr: "contract" }, [gdpr])).toBe(underOne("basis"));
+    expect(refusal({ otherwise: "contract" }, [gdpr])).toBe(underOne("basis"));
+    expect(refusal({ gdpr: "contract", basis: "contract" }, [gdpr])).toBe(underOne("basis"));
+    expect(refusal({ gdpr: undefined }, [gdpr], "erasureExemption")).toBe(
+      underOne("erasureExemption"),
+    );
+    expect(refusal({ third: { authority: "law" } }, [third], "criminal")).toBe(
+      underOne("criminal"),
+    );
+    expect(refusal({ gdp: "contract" }, [gdpr])).toBeNull();
   });
 
   it("gives nothing to a law that has no such notion, which the others answer without", () => {
@@ -69,8 +83,8 @@ describe("givenEachLaw", () => {
     expect(refusal({ gdpr: "contract", second: "contract", fifth: "contract" })).toBe(
       `${AT} gives its basis for "fifth", which is not a law the app is under: laws names "gdpr", "second"`,
     );
-    expect(refusal({ gdpr: "contract", basis: "contract" }, [gdpr])).toBe(
-      `${AT} gives its basis for "basis", which is not a law the app is under: laws names "gdpr"`,
+    expect(refusal({ gdpr: "contract", basis: "contract" })).toBe(
+      `${AT} gives its basis for "basis", which is not a law the app is under: laws names "gdpr", "second"`,
     );
     expect(refusal({ gdpr: {}, third: {} }, [gdpr, third], "criminal")).toBe(
       `${AT} gives its criminal for third, which has no criminal of its own: leave third out`,
@@ -97,9 +111,6 @@ describe("givenEachLaw", () => {
   });
 
   it("refuses undefined under a law's name or otherwise, which leaves a law unanswered", () => {
-    expect(refusal({ gdpr: undefined }, [gdpr], "erasureExemption")).toBe(
-      `${AT} gives its erasureExemption under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value`,
-    );
     expect(refusal({ gdpr: undefined }, [gdpr, third], "criminal")).toBe(
       `${AT} gives its criminal under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value`,
     );

@@ -706,7 +706,7 @@ describe("what does not compile", () => {
     void checks;
   });
 
-  it("a value under a law's name that the law does not admit, or under a name the app is not under", () => {
+  it("a value per law under one law, which takes each alone", () => {
     type Expect<Check extends true> = Check;
     const said = {
       retention: "1y",
@@ -715,33 +715,28 @@ describe("what does not compile", () => {
       sources: ["data-subject"],
     } as const;
     const named = {
-      orders: { ...said, basis: { gdpr: "legal-obligation" } },
+      orders: {
+        ...said,
+        // @ts-expect-error a basis under the law's name
+        basis: { gdpr: "legal-obligation" },
+      },
       care: {
         ...said,
-        basis: { gdpr: "contract" },
+        basis: "contract",
         holds: ["health"],
+        // @ts-expect-error a condition under the law's name
         special: { gdpr: { condition: "health-or-social-care" } },
-      },
-      whim: {
-        ...said,
-        // @ts-expect-error a basis the law does not name, under its name
-        basis: { gdpr: "whim" },
       },
       rest: {
         ...said,
         // @ts-expect-error otherwise, where it would answer for no law
-        basis: { gdpr: "contract", otherwise: "contract" },
+        basis: { otherwise: "contract" },
       },
-      other: {
-        ...said,
-        // @ts-expect-error a law the app is not under
-        basis: { gdpr: "contract", other: "contract" },
-      },
-      unsaid: {
+      exempt: {
         ...said,
         basis: "contract",
-        // @ts-expect-error undefined under the law's name
-        erasureExemption: { gdpr: undefined },
+        // @ts-expect-error an exemption under the law's name
+        erasureExemption: { gdpr: "legal-claims" },
       },
     } satisfies PersonalData.Categories;
     const decisions = {
@@ -751,27 +746,18 @@ describe("what does not compile", () => {
         significance: "Credit",
         consequences: "None",
         profiling: true,
+        // @ts-expect-error a ground under the law's name
         ground: { gdpr: "contract" },
-      },
-      ungrounded: {
-        categories: ["delivery"],
-        logic: "A score",
-        significance: "Credit",
-        consequences: "None",
-        profiling: true,
-        // @ts-expect-error a ground the law does not name, under its name
-        ground: { gdpr: "whim" },
       },
     } satisfies PersonalData.AutomatedDecisions;
     void [named, decisions];
-    // What the law checks of a category, it checks of the value under its name.
     interface Care {
-      readonly basis: { readonly gdpr: "legal-obligation" };
+      readonly basis: "legal-obligation";
       readonly retention: "1y";
       readonly purposes: readonly ["Treat them"];
       readonly holds: readonly ["health"];
       readonly sources: readonly ["data-subject"];
-      readonly special: { readonly gdpr: { readonly condition: "legal-claims" } };
+      readonly special: { readonly condition: "legal-claims" };
     }
     type Declaring<Category, Decisions = Readonly<Record<string, never>>> = {
       readonly laws: readonly ["gdpr"];
@@ -787,38 +773,24 @@ describe("what does not compile", () => {
       readonly ground: { readonly gdpr: "contract" };
       readonly measures: "A nurse reviews it";
     }
-    type Consented = Omit<Care, "special"> & {
-      readonly special: { readonly gdpr: { readonly condition: "explicit-consent" } };
-    };
     type Complete = Expect<DeclaresPersonalData<Declaring<Care>>>;
-    // @ts-expect-error special data kept past a forgetting on consent a withdrawal ends
-    type Kept = Expect<DeclaresPersonalData<Declaring<Consented>>>;
-    // @ts-expect-error a decision on special data article 22(4) does not allow
-    type Unallowed = Expect<DeclaresPersonalData<Declaring<Care, { readonly triage: Triage }>>>;
-    expectTypeOf<DeclaresPersonalData<Declaring<Consented>>>().toEqualTypeOf<
-      DeclaresPersonalData<
-        Declaring<
-          Omit<Consented, "basis" | "special"> & {
-            readonly basis: "legal-obligation";
-            readonly special: { readonly condition: "explicit-consent" };
-          }
-        >
-      >
-    >();
-    // An object fits a union when each of its keys is one of some member's, so what types the
-    // declaration lets this through: the check of the whole declaration is what refuses it.
-    type Both = Omit<Care, "special"> & {
-      readonly special: {
-        readonly condition: "legal-claims";
-        readonly gdpr: { readonly condition: "legal-claims" };
-      };
+    type Based = Omit<Care, "basis"> & { readonly basis: { readonly gdpr: "legal-obligation" } };
+    // @ts-expect-error a basis under the law's name
+    type Named = Expect<DeclaresPersonalData<Declaring<Based>>>;
+    type Conditioned = Omit<Care, "special"> & {
+      readonly special: { readonly gdpr: { readonly condition: "legal-claims" } };
     };
-    // @ts-expect-error a condition alone beside one under the law's name
-    type Twice = Expect<DeclaresPersonalData<Declaring<Both>>>;
+    // @ts-expect-error a condition under the law's name
+    type Whole = Expect<DeclaresPersonalData<Declaring<Conditioned>>>;
     type Unsaid = Omit<Care, "special"> & { readonly special: { readonly gdpr: undefined } };
     // @ts-expect-error undefined under the law's name
     type Unanswered = Expect<DeclaresPersonalData<Declaring<Unsaid>>>;
-    const checks: [Complete?, Kept?, Unallowed?, Twice?, Unanswered?] = [];
+    type Left = Omit<Care, "basis"> & { readonly basis: { readonly otherwise: "contract" } };
+    // @ts-expect-error otherwise, where it would answer for no law
+    type Rest = Expect<DeclaresPersonalData<Declaring<Left>>>;
+    // @ts-expect-error a ground under the law's name
+    type Grounded = Expect<DeclaresPersonalData<Declaring<Care, { readonly triage: Triage }>>>;
+    const checks: [Complete?, Named?, Whole?, Unanswered?, Rest?, Grounded?] = [];
     void checks;
   });
 

@@ -370,10 +370,13 @@ type AutomatedDecisionUnder<Category extends string, Laws extends readonly Priva
     : AutomatedDecision<Category>[Key];
 };
 
+// Under the GDPR alone `AutomatedDecisions` itself, as `CategoriesUnder`.
 type AutomatedDecisionsUnder<
   Laws extends readonly PrivacyLaw[],
   Category extends string = PersonalCategoryName,
-> = Readonly<Record<string, AutomatedDecisionUnder<Category, Laws>>>;
+> = Laws extends readonly ["gdpr"]
+  ? AutomatedDecisions<Category>
+  : Readonly<Record<string, AutomatedDecisionUnder<Category, Laws>>>;
 
 /**
  * What `bounda.personal-data.ts` exports as `categories`: each category by its name, which
@@ -382,9 +385,11 @@ type AutomatedDecisionsUnder<
  */
 export type PersonalDataCategories = Readonly<Record<string, PersonalDataCategory | NoCategory>>;
 
-type CategoriesUnder<Laws extends readonly PrivacyLaw[]> = Readonly<
-  Record<string, PersonalDataCategoryUnder<Laws> | NoCategory>
->;
+// Under the GDPR alone `PersonalDataCategories` itself, whose values are the GDPR's, so that the
+// compiler names a declaration's faults by the types a reader knows.
+type CategoriesUnder<Laws extends readonly PrivacyLaw[]> = Laws extends readonly ["gdpr"]
+  ? PersonalDataCategories
+  : Readonly<Record<string, PersonalDataCategoryUnder<Laws> | NoCategory>>;
 
 // The laws the module declares, the GDPR alone where its type does not say them.
 type LawsOf<Module> = Module extends { readonly laws: infer Laws extends readonly PrivacyLaw[] }
@@ -396,16 +401,17 @@ type LawsOf<Module> = Module extends { readonly laws: infer Laws extends readonl
 /**
  * `PersonalDataCategories` for the module `bounda.personal-data.ts` is, which is what the
  * generator's `PersonalData.Categories` is: `basis`, `special`, `criminal` and `erasureExemption`
- * take what the laws it exports as `laws` admit, alone or one per law, under each law's name. For
- * a module that exports no laws, or laws whose type does not say which they are, what the GDPR
- * admits.
+ * take what the laws it exports as `laws` admit: alone and, under two laws or more, one per law,
+ * under each law's name. Under the GDPR alone it is `PersonalDataCategories`, and so it is for a
+ * module that exports no laws, or laws whose type does not say which they are.
  */
 export type PersonalDataCategoriesOf<Module> = CategoriesUnder<LawsOf<Module>>;
 
 /**
  * `AutomatedDecisions` for the module `bounda.personal-data.ts` is, which is what the generator's
  * `PersonalData.AutomatedDecisions` is: `ground` takes what the laws it exports as `laws` admit,
- * alone or one per law, as `PersonalDataCategoriesOf` says of a category.
+ * alone and, under two laws or more, one per law, as `PersonalDataCategoriesOf` says of a
+ * category.
  */
 export type AutomatedDecisionsOf<
   Module,
@@ -805,18 +811,22 @@ type PerLawFormFault<
 
 // What a value says wrongly of the laws, by the name of what declares it, which the declaration's
 // own types, refusing it where the value is, do not give. An object is one per law when it has a
-// key that is `otherwise` or a law the app is under, as at the start.
+// key that is `otherwise` or a law the app is under, as at the start; under one law it is refused
+// as such, since alone the value says the same.
 type PerLawFault<
   At extends string,
   Field extends LawField,
   Value,
   Laws extends readonly PrivacyLaw[],
-> =
-  Having<Laws, Field> extends infer Has extends readonly [PrivacyLaw, ...PrivacyLaw[]]
-    ? [Extract<keyof Value, Laws[number] | "otherwise">] extends [never]
-      ? AloneFault<At, Field, Value, Has>
-      : PerLawFormFault<At, Field, Value, Laws, Has>
-    : never;
+> = [Extract<keyof Value, Laws[number] | "otherwise">] extends [never]
+  ? Having<Laws, Field> extends infer Has extends readonly [PrivacyLaw, ...PrivacyLaw[]]
+    ? AloneFault<At, Field, Value, Has>
+    : never
+  : Laws extends readonly [PrivacyLaw]
+    ? `${At} gives its ${Field} per law, and the app is under one: give the value alone`
+    : Having<Laws, Field> extends infer Has extends readonly [PrivacyLaw, ...PrivacyLaw[]]
+      ? PerLawFormFault<At, Field, Value, Laws, Has>
+      : never;
 
 type PerLawFaultsOf<
   At extends string,

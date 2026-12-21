@@ -22,7 +22,7 @@ export type Category = "default" | "invoices" | "contracts" | "records" | "conta
  * alone, or also under a law that requires nothing kept and lets nothing outlive a forgetting:
  * what the GDPR requires stays kept under both, and what it only lets be kept does not. Under both,
  * `invoices` and `contracts` give each law its own basis, one by each law's name and the other with
- * `otherwise`; under the GDPR alone, one gives it alone and the other under the law's name.
+ * `otherwise`; under the GDPR alone each gives it alone, as one law takes it.
  */
 export interface Declaration {
   readonly laws: Laws;
@@ -179,9 +179,7 @@ export const registryOf = (
             ...said,
           },
           contracts: {
-            basis: both
-              ? { gdpr: "legal-obligation", otherwise: "contract" }
-              : { gdpr: "legal-obligation" },
+            basis: both ? { gdpr: "legal-obligation", otherwise: "contract" } : "legal-obligation",
             retention: "6y",
             holds: [ADDRESS],
             ...said,

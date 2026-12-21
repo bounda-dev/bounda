@@ -30,49 +30,194 @@ const CATEGORIES = {
   accepted: `{ ${CONTRACT}, holds: ["criminal-records", "health"], ${ON_CONSENT}, ${BY_LAW} }`,
 } as const;
 
-// What only a declaration typed by the laws it names says otherwise, or can declare.
-const UNDER_THE_LAW = {
-  ...CATEGORIES,
-  mistyped: `{ ${CONTRACT}, holds: ["health"], special: { conditon: "explicit-consent" } }`,
-  conditionless: `{ ${CONTRACT}, holds: ["health"], special: {} }`,
-  worded: `{ ${CONTRACT}, holds: ["health"], special: "explicit-consent" }`,
-  unexempt: `{ ${CONTRACT}, holds: ["identifiers"], erasureExemption: "whim" }`,
-  named: `{ basis: { gdpr: "contract" }, ${SAID}, holds: ["health"], special: { gdpr: { condition: "explicit-consent" } } }`,
-  namedWhim: `{ ${CONTRACT}, holds: ["health"], special: { gdpr: { condition: "whim" } } }`,
-  namedBaseless: `{ basis: { gdpr: "whim" }, ${SAID}, holds: ["identifiers"] }`,
-  notALaw: `{ basis: { gdpr: "contract", other: "contract" }, ${SAID}, holds: ["identifiers"] }`,
-} as const;
-
 const DECIDED =
   'categories: ["default"], logic: "A score", significance: "Credit", consequences: "None", profiling: true';
 
-const DECISIONS = {
-  grounded: `{ ${DECIDED}, ground: "contract" }`,
-  groundedNamed: `{ ${DECIDED}, ground: { gdpr: "contract" } }`,
-  ungrounded: `{ ${DECIDED} }`,
-  groundless: `{ ${DECIDED}, ground: "whim" }`,
+// What the compiler said of a category and of a decision before a declaration was typed by its
+// laws, word for word: under one law it says the same.
+const FAULTY_CATEGORIES = {
+  unheld: {
+    declares: `{ ${CONTRACT} }`,
+    at: "unheld",
+    says: "Property 'holds' is missing in type '{ basis: \"contract\"; retention: \"1y\"; purposes: [string]; sources: [\"data-subject\"]; }' but required in type 'HoldsNoSpecial'.",
+  },
+  misspelled: {
+    declares: `{ ${CONTRACT}, holds: ["identifiers", "helth"] }`,
+    at: '"helth"',
+    says: "Type '\"helth\"' is not assignable to type 'PersonalDataKind'. Did you mean '\"health\"'?",
+  },
+  unconditioned: {
+    declares: `{ ${CONTRACT}, holds: ["identifiers", "health"] }`,
+    at: "unconditioned",
+    says: 'Property \'special\' is missing in type \'{ basis: "contract"; retention: "1y"; purposes: [string]; sources: ["data-subject"]; holds: ("health" | "identifiers")[]; }\' but required in type \'WithSpecial\'.',
+  },
+  whim: {
+    declares: `{ ${CONTRACT}, holds: ["health"], special: { condition: "whim" } }`,
+    at: "condition",
+    says: "Type '\"whim\"' is not assignable to type 'SpecialCategoryCondition'.",
+  },
+  unauthorised: {
+    declares: `{ ${CONTRACT}, holds: ["criminal-records", "identifiers"] }`,
+    at: "unauthorised",
+    says: 'Property \'criminal\' is missing in type \'{ basis: "contract"; retention: "1y"; purposes: [string]; sources: ["data-subject"]; holds: ("criminal-records" | "identifiers")[]; }\' but required in type \'WithCriminal\'.',
+  },
+  court: {
+    declares: `{ ${CONTRACT}, holds: ["criminal-records"], criminal: { authority: "court" } }`,
+    at: "authority",
+    says: "Type '\"court\"' is not assignable to type 'CriminalDataAuthority'.",
+  },
+  neither: {
+    declares: `{ ${CONTRACT}, holds: ["health", "criminal-records"] }`,
+    at: "neither",
+    says: 'Type \'{ basis: "contract"; retention: "1y"; purposes: [string]; sources: ["data-subject"]; holds: ("criminal-records" | "health")[]; }\' is missing the following properties from type \'WithSpecialAndCriminal\': special, criminal',
+  },
+  conditionAlone: {
+    declares: `{ ${CONTRACT}, holds: ["health", "criminal-records"], ${ON_CONSENT} }`,
+    at: "conditionAlone",
+    says: 'Property \'criminal\' is missing in type \'{ basis: "contract"; retention: "1y"; purposes: [string]; sources: ["data-subject"]; holds: ("criminal-records" | "health")[]; special: { condition: "explicit-consent"; }; }\' but required in type \'WithSpecialAndCriminal\'.',
+  },
+  authorityAlone: {
+    declares: `{ ${CONTRACT}, holds: ["health", "criminal-records"], ${BY_LAW} }`,
+    at: "authorityAlone",
+    says: 'Property \'special\' is missing in type \'{ basis: "contract"; retention: "1y"; purposes: [string]; sources: ["data-subject"]; holds: ("criminal-records" | "health")[]; criminal: { authority: "law"; }; }\' but required in type \'WithSpecialAndCriminal\'.',
+  },
+  unbased: {
+    declares: `{ ${SAID}, holds: ["identifiers"] }`,
+    at: "unbased",
+    says: "Property 'basis' is missing in type '{ retention: \"1y\"; purposes: [string]; sources: [\"data-subject\"]; holds: \"identifiers\"[]; }' but required in type 'DeclaredCategory'.",
+  },
+  baseless: {
+    declares: `{ basis: "whim", ${SAID}, holds: ["health"], ${ON_CONSENT} }`,
+    at: "basis",
+    says: "Type '\"whim\"' is not assignable to type 'LegalBasis'.",
+  },
+  wordless: {
+    declares: `{ basis: 1, ${SAID}, holds: ["identifiers"] }`,
+    at: "basis",
+    says: "Type 'number' is not assignable to type 'LegalBasis'.",
+  },
+  unbounded: {
+    declares: `{ basis: "contract", purposes: ["Serve them"], sources: ["data-subject"], holds: ["criminal-records"], ${BY_LAW} }`,
+    at: "unbounded",
+    says: 'Property \'retention\' is missing in type \'{ basis: "contract"; purposes: [string]; sources: ["data-subject"]; holds: "criminal-records"[]; criminal: { authority: "law"; }; }\' but required in type \'DeclaredCategory\'.',
+  },
+  unpurposed: {
+    declares: `{ basis: "contract", retention: "1y", holds: ["identifiers"] }`,
+    at: "unpurposed",
+    says: 'Type \'{ basis: "contract"; retention: "1y"; holds: "identifiers"[]; }\' is missing the following properties from type \'DeclaredCategory\': purposes, sources',
+  },
+  overspelled: {
+    declares: `{ ${CONTRACT}, holds: ["identifiers"], retird: true }`,
+    at: "retird",
+    says: "Object literal may only specify known properties, but 'retird' does not exist in type '(DeclaredCategory & HoldsNeither) | (DeclaredCategory & HoldsAny & WithSpecialAndCriminal) | (DeclaredCategory & ... 1 more ... & WithSpecial) | (DeclaredCategory & ... 1 more ... & WithCriminal)'. Did you mean to write 'retired'?",
+  },
+  unexempt: {
+    declares: `{ ${CONTRACT}, holds: ["identifiers"], erasureExemption: "whim" }`,
+    at: "erasureExemption",
+    says: "Type '\"whim\"' is not assignable to type 'DeclaredErasureExemption'.",
+  },
+  worded: {
+    declares: `{ ${CONTRACT}, holds: ["health"], special: "explicit-consent" }`,
+    at: "special",
+    says: "Type 'string' is not assignable to type 'SpecialCategoryData'.",
+  },
+  conditionless: {
+    declares: `{ ${CONTRACT}, holds: ["health"], special: {} }`,
+    at: "special",
+    says: "Property 'condition' is missing in type '{}' but required in type 'SpecialCategoryData'.",
+  },
+  mistyped: {
+    declares: `{ ${CONTRACT}, holds: ["health"], special: { conditon: "explicit-consent" } }`,
+    at: "conditon",
+    says: "Object literal may only specify known properties, but 'conditon' does not exist in type 'SpecialCategoryData'. Did you mean to write 'condition'?",
+  },
+  overconditioned: {
+    declares: `{ ${CONTRACT}, holds: ["health"], special: { condition: "explicit-consent", extra: 1 } }`,
+    at: "extra",
+    says: "Object literal may only specify known properties, and 'extra' does not exist in type 'SpecialCategoryData'.",
+  },
+  conditionNamed: {
+    declares: `{ ${CONTRACT}, holds: ["health"], special: { gdpr: { condition: "whim" } } }`,
+    at: "gdpr",
+    says: "Object literal may only specify known properties, and 'gdpr' does not exist in type 'SpecialCategoryData'.",
+  },
+  authorityless: {
+    declares: `{ ${CONTRACT}, holds: ["criminal-records"], criminal: {} }`,
+    at: "criminal",
+    says: "Property 'authority' is missing in type '{}' but required in type 'CriminalOffenceData'.",
+  },
 } as const;
+const FAULTY_DECISIONS = {
+  ungrounded: {
+    declares: `{ ${DECIDED} }`,
+    at: "ungrounded",
+    says: "Property 'ground' is missing in type '{ categories: [string]; logic: string; significance: string; consequences: string; profiling: true; }' but required in type 'AutomatedDecision<string>'.",
+  },
+  groundless: {
+    declares: `{ ${DECIDED}, ground: "whim" }`,
+    at: "ground",
+    says: "Type '\"whim\"' is not assignable to type 'AutomatedDecisionGround'.",
+  },
+  groundWordless: {
+    declares: `{ ${DECIDED}, ground: 1 }`,
+    at: "ground",
+    says: "Type 'number' is not assignable to type 'AutomatedDecisionGround'.",
+  },
+  illogical: {
+    declares: `{ categories: ["default"], significance: "Credit", consequences: "None", profiling: true, ground: "contract" }`,
+    at: "illogical",
+    says: "Property 'logic' is missing in type '{ categories: [string]; significance: string; consequences: string; profiling: true; ground: \"contract\"; }' but required in type 'AutomatedDecision<string>'.",
+  },
+} as const;
+
+// A value per law, which one law does not take.
+const PER_LAW_CATEGORIES = {
+  based: `{ basis: { gdpr: "contract" }, ${SAID}, holds: ["identifiers"] }`,
+  rest: `{ basis: { otherwise: "contract" }, ${SAID}, holds: ["identifiers"] }`,
+  conditioned: `{ ${CONTRACT}, holds: ["health"], special: { gdpr: { condition: "explicit-consent" } } }`,
+  exempt: `{ ${CONTRACT}, holds: ["identifiers"], erasureExemption: { gdpr: "legal-claims" } }`,
+} as const;
+const PER_LAW_DECISIONS = {
+  grounded: `{ ${DECIDED}, ground: { gdpr: "contract" } }`,
+} as const;
+
+const UNDER_THE_LAW = {
+  categories: {
+    ...Object.fromEntries(
+      Object.entries(FAULTY_CATEGORIES).map(([name, { declares }]) => [name, declares]),
+    ),
+    ...PER_LAW_CATEGORIES,
+    accepted: CATEGORIES.accepted,
+  },
+  decisions: {
+    ...Object.fromEntries(
+      Object.entries(FAULTY_DECISIONS).map(([name, { declares }]) => [name, declares]),
+    ),
+    ...PER_LAW_DECISIONS,
+    decided: `{ ${DECIDED}, ground: "contract" }`,
+  },
+};
 
 // What a hover prints of each value a law has a say on: of a category and a decision as the
 // declaration types them, and as `PersonalDataCategory` and `AutomatedDecision` read.
 const SHOWN = {
-  declared: "PersonalData.Categories[string]",
-  decided: "PersonalData.AutomatedDecisions[string]",
+  declared: "Exclude<PersonalData.Categories[string], { readonly holds: undefined }>",
+  decision: "PersonalData.AutomatedDecisions[string]",
   read: "PersonalDataCategory",
-  decision: "AutomatedDecision",
+  readDecision: "AutomatedDecision",
 } as const;
-const HOVERED = [
-  "declared.basis",
-  "declared.special",
-  "declared.criminal",
-  "declared.erasureExemption",
-  "decided.ground",
-  "read.basis",
-  "read.special",
-  "read.criminal",
-  "read.erasureExemption",
-  "decision.ground",
-] as const;
+const HOVERED = {
+  "declared.basis": "LegalBasis",
+  "declared.special": "SpecialCategoryData | undefined",
+  "declared.criminal": "CriminalOffenceData | undefined",
+  "declared.erasureExemption": "DeclaredErasureExemption | undefined",
+  "decision.ground": "AutomatedDecisionGround",
+  "read.basis": "LegalBasis",
+  "read.special": "SpecialCategoryData | undefined",
+  "read.criminal": "CriminalOffenceData | undefined",
+  "read.erasureExemption": "DeclaredErasureExemption | undefined",
+  "readDecision.ground": "AutomatedDecisionGround",
+} as const;
 
 const FILES = {
   "declared.ts": [
@@ -98,17 +243,19 @@ const FILES = {
     'export const laws = ["gdpr"] satisfies PersonalData.Laws;',
     "export const categories = {} satisfies PersonalData.Categories;",
     "export const automatedDecisions = {} satisfies PersonalData.AutomatedDecisions;",
-    ...Object.entries(UNDER_THE_LAW).map(
+    ...Object.entries(UNDER_THE_LAW.categories).map(
       ([name, category]) =>
         `export const ${name} = { ${name}: ${category} } satisfies PersonalData.Categories;`,
     ),
-    ...Object.entries(DECISIONS).map(
+    ...Object.entries(UNDER_THE_LAW.decisions).map(
       ([name, decision]) =>
         `export const ${name} = { ${name}: ${decision} } satisfies PersonalData.AutomatedDecisions;`,
     ),
     "declare function show<Value>(value: Value): { readonly is: Value };",
     ...Object.entries(SHOWN).map(([name, type]) => `declare const ${name}: ${type};`),
-    ...HOVERED.map((value) => `export const ${value.replace(".", "_")}: 0 = show(${value});`),
+    ...Object.keys(HOVERED).map(
+      (value) => `export const ${value.replace(".", "_")}: 0 = show(${value});`,
+    ),
   ],
 } as const;
 
@@ -229,121 +376,49 @@ describe("what the compiler says of a category of bounda.personal-data.ts", () =
   });
 });
 
-describe("what the compiler says of a declaration typed by its one law, as the generator types it", () => {
+describe("what the compiler says of a declaration under one law, typed as the generator types it", () => {
   const under = (name: string) => errors.get("underthelaw.ts")?.get(name);
-  const CATEGORY = `'DeclaredCategoryUnder<["gdpr"]>'`;
+
+  it.each(Object.entries({ ...FAULTY_CATEGORIES, ...FAULTY_DECISIONS }))(
+    "says of %s what it said before a declaration was typed by its laws",
+    (name, { at, says }) => {
+      expect(under(name)).toEqual([{ at, says }]);
+    },
+  );
 
   it.each([
-    ["the basis it leaves out", "unbased", "unbased", `but required in type ${CATEGORY}.`],
-    ["the retention it leaves out", "unbounded", "unbounded", `but required in type ${CATEGORY}.`],
+    ["based", "basis", "Type '{ gdpr: string; }' is not assignable to type 'LegalBasis'."],
+    ["rest", "basis", "Type '{ otherwise: string; }' is not assignable to type 'LegalBasis'."],
     [
-      "a basis the law does not name: the word, or the object under the law's name",
-      "baseless",
-      "basis",
-      "Type '\"whim\"' is not assignable to type '{ readonly gdpr: LegalBasis; } | LegalBasis'.",
-    ],
-    [
-      "a basis the law does not name, under its name",
-      "namedBaseless",
+      "conditioned",
       "gdpr",
-      "Type '\"whim\"' is not assignable to type 'LegalBasis'.",
+      "Object literal may only specify known properties, and 'gdpr' does not exist in type 'SpecialCategoryData'.",
     ],
     [
-      "a condition the law does not name, under its name",
-      "namedWhim",
-      "condition",
-      "Type '\"whim\"' is not assignable to type 'SpecialCategoryCondition'.",
-    ],
-    [
-      "a property of special it misspells",
-      "mistyped",
-      "conditon",
-      "Object literal may only specify known properties, and 'conditon' does not exist in type 'SpecialCategoryData | { readonly gdpr: SpecialCategoryData; }'.",
-    ],
-    [
-      "a special without its condition, which it does not name",
-      "conditionless",
-      "special",
-      "Type '{}' is not assignable to type 'SpecialCategoryData | { readonly gdpr: SpecialCategoryData; }'.",
-    ],
-    [
-      "a special that is its condition's word",
-      "worded",
-      "special",
-      "Type 'string' is not assignable to type 'SpecialCategoryData | { readonly gdpr: SpecialCategoryData; }'.",
-    ],
-    [
-      "an exemption the law does not name",
-      "unexempt",
+      "exempt",
       "erasureExemption",
-      "Type '\"whim\"' is not assignable to type '{ readonly gdpr: DeclaredErasureExemption; } | DeclaredErasureExemption'.",
+      "Type '{ gdpr: string; }' is not assignable to type 'DeclaredErasureExemption'.",
     ],
     [
-      "a law the app is not under",
-      "notALaw",
-      "other",
-      "Object literal may only specify known properties, and 'other' does not exist in type '{ readonly gdpr: LegalBasis; }'.",
-    ],
-    [
-      "the ground a decision leaves out",
-      "ungrounded",
-      "ungrounded",
-      `but required in type 'AutomatedDecisionUnder<string, ["gdpr"]>'.`,
-    ],
-    [
-      "a ground the law does not name",
-      "groundless",
+      "grounded",
       "ground",
-      "Type '\"whim\"' is not assignable to type '{ readonly gdpr: AutomatedDecisionGround; } | AutomatedDecisionGround'.",
+      "Type '{ gdpr: string; }' is not assignable to type 'AutomatedDecisionGround'.",
     ],
-  ])("names %s", (_, declared, at, says) => {
-    expect(under(declared)).toEqual([{ at, says: expect.stringContaining(says) }]);
+  ])("refuses a value per law, as %s, which is for two laws or more", (name, at, says) => {
+    expect(under(name)).toEqual([{ at, says }]);
   });
 
-  it("says of the rest what it says of a category typed as PersonalDataCategories", () => {
-    const same = Object.keys(CATEGORIES).filter(
-      (category) =>
-        !["accepted", "unbased", "unbounded", "baseless", "overspelled"].includes(category),
-    );
-    for (const category of same) {
-      expect(under(category)).toEqual(errors.get("declared.ts")?.get(category));
-    }
-    expect(under("overspelled")).toEqual([
-      { at: "retird", says: expect.stringMatching(/Did you mean to write 'retired'\?$/) },
-    ]);
+  it("says nothing of a category and a decision that give what the law asks for", () => {
+    expect(under("accepted")).toBeUndefined();
+    expect(under("decided")).toBeUndefined();
   });
 
-  it("says nothing of a value given alone or under the law's name", () => {
-    for (const fine of ["accepted", "named", "grounded", "groundedNamed"]) {
-      expect(under(fine)).toBeUndefined();
-    }
-  });
-
-  it.each([
-    ["declared_basis", "{ readonly gdpr: LegalBasis; } | LegalBasis"],
-    [
-      "declared_special",
-      "SpecialCategoryData | { readonly gdpr: SpecialCategoryData; } | undefined",
-    ],
-    [
-      "declared_criminal",
-      "CriminalOffenceData | { readonly gdpr: CriminalOffenceData; } | undefined",
-    ],
-    [
-      "declared_erasureExemption",
-      "{ readonly gdpr: DeclaredErasureExemption; } | DeclaredErasureExemption | undefined",
-    ],
-    ["decided_ground", "{ readonly gdpr: AutomatedDecisionGround; } | AutomatedDecisionGround"],
-    ["read_basis", "LegalBasis"],
-    ["read_special", "SpecialCategoryData | undefined"],
-    ["read_criminal", "CriminalOffenceData | undefined"],
-    ["read_erasureExemption", "DeclaredErasureExemption | undefined"],
-    ["decision_ground", "AutomatedDecisionGround"],
-  ])(
-    "prints %s as the value, with the object under the law's name only where it is declared",
+  it.each(Object.entries(HOVERED))(
+    "prints %s as the value alone, as it did before laws",
     (shown, type) => {
-      expect(under(shown)).toEqual([
-        { at: shown, says: `Type '{ readonly is: ${type}; }' is not assignable to type '0'.` },
+      const name = shown.replace(".", "_");
+      expect(under(name)).toEqual([
+        { at: name, says: `Type '{ readonly is: ${type}; }' is not assignable to type '0'.` },
       ]);
     },
   );

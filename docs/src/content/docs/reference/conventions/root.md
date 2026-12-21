@@ -58,9 +58,9 @@ Each [category](/personal-data/categories/) by its name: a letter, then letters,
 | `erasureExemption` | optional | An exemption from erasure it claims: `public-health` or `archiving-research-or-statistics` |
 | `retired` | optional | `true` on one no field is marked in any more. It keeps its declaration for good ([retiring a category](/personal-data/changing-the-declaration/#retiring-a-category)) |
 
-`basis`, `special`, `criminal` and `erasureExemption` take their value alone, or [one per
-law](/personal-data/categories/#a-value-per-law) as `{ gdpr: … }`, which under several laws answers
-each one, with `otherwise` for the laws not named.
+`basis`, `special`, `criminal` and `erasureExemption` take their value alone or, under two laws or
+more, [one per law](/personal-data/categories/#a-value-per-law): each under a law's name, with
+`otherwise` for the laws not named.
 
 Special data is `ethnicity`, `beliefs`, `political-views`, `union-membership`, `health`, `health-ids`,
 `genetic`, `biometric` and `sexuality`. The other kinds `holds` takes are in [what a category
@@ -99,8 +99,8 @@ What the app decides about a person by automated means alone, each by a name of 
 | `measures` | on special data | What safeguards the person, in words |
 
 A decision on special data is refused unless its condition is `explicit-consent` or
-`substantial-public-interest`. `ground` takes its value alone or [one per
-law](/personal-data/categories/#a-value-per-law), as a category's basis does.
+`substantial-public-interest`. `ground` takes its value alone or, under two laws or
+more, [one per law](/personal-data/categories/#a-value-per-law), as a category's basis does.
 
 ### Where a category is named
 

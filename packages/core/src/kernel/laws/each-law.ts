@@ -24,10 +24,10 @@ const OTHERWISE = "otherwise";
  * What a declaration gives each law as one field, unchecked: the value under the law's name, the
  * one `otherwise` gives for the laws not named, or the one given alone; `undefined` for a law that
  * has no notion of the field. An object is one per law when it has a key that is `otherwise` or a
- * law the app is under. Throws `ConfigurationError` for one that names a law the app is not under
- * or one that has no such notion, leaves a law unanswered, by leaving it out or by giving
- * `undefined` for it, or gives an `otherwise` beside no law or that answers for none, which the
- * types would have refused.
+ * law the app is under. Throws `ConfigurationError` for one given while the app is under one law,
+ * and for one that names a law the app is not under or one that has no such notion, leaves a law
+ * unanswered, by leaving it out or by giving `undefined` for it, or gives an `otherwise` beside no
+ * law or that answers for none, which the types would have refused.
  */
 export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at }) => {
   const having = laws.filter((law) => law.fields.includes(field));
@@ -36,6 +36,11 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at }) =
   const names = Object.keys(given).filter((key) => key !== OTHERWISE);
   const declared = laws.map(({ name }) => name as string);
   if (!(OTHERWISE in given) && !names.some((name) => declared.includes(name))) return alone;
+  if (laws.length === 1) {
+    throw new ConfigurationError(
+      `${at} gives its ${field} per law, and the app is under one: give the value alone`,
+    );
+  }
   const unknown = names.find((name) => !declared.includes(name));
   if (unknown !== undefined) {
     throw new ConfigurationError(

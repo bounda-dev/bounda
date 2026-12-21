@@ -921,19 +921,13 @@ describe("a declaration under two laws", () => {
     );
   });
 
-  it("refuses undefined under a law's name as leaving the law unanswered, under one law too", () => {
-    for (const laws of [[gdpr], [gdpr, keepsNothing]]) {
-      for (const field of ["special", "criminal", "erasureExemption"]) {
-        expect(
-          refusal(
-            { orders: { ...said, basis: "contract", [field]: { gdpr: undefined } } },
-            {},
-            laws,
-          ),
-        ).toBe(
-          `${at} gives its ${field} under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value`,
-        );
-      }
+  it("refuses undefined under a law's name as leaving the law unanswered", () => {
+    for (const field of ["special", "criminal", "erasureExemption"]) {
+      expect(
+        refusal({ orders: { ...said, basis: "contract", [field]: { gdpr: undefined } } }),
+      ).toBe(
+        `${at} gives its ${field} under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value`,
+      );
     }
     expect(
       refusal({ orders: { ...said, basis: { gdpr: "contract", otherwise: undefined } } }),
@@ -943,8 +937,7 @@ describe("a declaration under two laws", () => {
     expect(
       refusal(
         { news: { ...said, basis: "contract" } },
-        { scoring: { ...scoring, ground: { gdpr: undefined } } },
-        [gdpr],
+        { scoring: { ...scoring, ground: { gdpr: undefined, "keeps-nothing": "law" } } },
       ),
     ).toBe(
       'bounda.personal-data.ts: automated decision "scoring" gives its ground under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value',
@@ -979,12 +972,31 @@ describe("a declaration under two laws", () => {
     ).toBeNull();
   });
 
-  it("names a category under one law without the law, as it reads a value under its name", () => {
-    expect(refusal({ orders: { ...said, basis: { gdpr: "whim" } } }, {}, [gdpr])).toBe(
+  it("refuses a value per law under one law, of a category and of a decision, undefined too", () => {
+    for (const field of ["basis", "special", "criminal", "erasureExemption"]) {
+      for (const given of [{ gdpr: "contract" }, { gdpr: undefined }, { otherwise: "contract" }]) {
+        expect(
+          refusal({ orders: { ...said, basis: "contract", [field]: given } }, {}, [gdpr]),
+        ).toBe(`${at} gives its ${field} per law, and the app is under one: give the value alone`);
+      }
+    }
+    expect(
+      refusal(
+        { news: { ...said, basis: "contract" } },
+        { scoring: { ...scoring, ground: { gdpr: "contract" } } },
+        [gdpr],
+      ),
+    ).toBe(
+      'bounda.personal-data.ts: automated decision "scoring" gives its ground per law, and the app is under one: give the value alone',
+    );
+  });
+
+  it("names a category under one law without the law", () => {
+    expect(refusal({ orders: { ...said, basis: "whim" } }, {}, [gdpr])).toBe(
       `${at} must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"`,
     );
     expect(
-      built({ orders: { ...said, basis: { gdpr: "contract" } } }, {}, [gdpr]).of("orders")?.under,
+      built({ orders: { ...said, basis: "contract" } }, {}, [gdpr]).of("orders")?.under,
     ).toEqual(read({ basis: "contract" }));
   });
 });

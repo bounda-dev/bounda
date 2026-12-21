@@ -1327,64 +1327,50 @@ describe("personal data", () => {
     expectTypeOf<
       typeof import("./fixtures/order-app/bounda.personal-data.ts").laws
     >().toEqualTypeOf<["gdpr"]>();
-    // By the laws the declaration names: what those admit, alone or under each law's name.
+    // By the laws the declaration names. Under the GDPR alone, `PersonalDataCategories` and
+    // `AutomatedDecisions` themselves: each value alone, and the form per law is for two laws.
     type Declared = typeof import("./fixtures/order-app/bounda.personal-data.ts");
     type UnderGdpr = { readonly laws: ["gdpr"] };
     expectTypeOf<PersonalData.Categories>().toEqualTypeOf<PersonalDataCategoriesOf<Declared>>();
-    expectTypeOf<PersonalData.Categories>().toEqualTypeOf<PersonalDataCategoriesOf<UnderGdpr>>();
+    expectTypeOf<PersonalData.Categories>().toEqualTypeOf<PersonalDataCategories>();
     expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<AutomatedDecisionsOf<Declared>>();
-    expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<
-      AutomatedDecisionsOf<UnderGdpr>
-    >();
-    // One that gives each value alone is one of them; one that gives a value under the law's name
-    // is no `PersonalDataCategory`, which is the value alone.
-    expectTypeOf<PersonalDataCategories[string]>().toExtend<PersonalData.Categories[string]>();
-    expectTypeOf<PersonalData.Categories[string]>().not.toExtend<PersonalDataCategories[string]>();
-    expectTypeOf<AutomatedDecisions[string]>().toExtend<PersonalData.AutomatedDecisions[string]>();
-    expectTypeOf<PersonalData.AutomatedDecisions[string]>().not.toExtend<
-      AutomatedDecisions[string]
-    >();
+    expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<AutomatedDecisions>();
+    expectTypeOf<PersonalDataCategoriesOf<UnderGdpr>>().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<
+      PersonalDataCategoriesOf<{ readonly laws: readonly ["gdpr"] }>
+    >().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<AutomatedDecisionsOf<UnderGdpr>>().toEqualTypeOf<AutomatedDecisions>();
     // For a module without laws, or with laws whose type does not say which they are, what the
     // GDPR admits: `PersonalDataDeclaration` is what says so.
-    expectTypeOf<PersonalDataCategoriesOf<{ readonly other: true }>>().toEqualTypeOf<
-      PersonalDataCategoriesOf<UnderGdpr>
+    expectTypeOf<
+      PersonalDataCategoriesOf<{ readonly other: true }>
+    >().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<
+      PersonalDataCategoriesOf<{ readonly laws: PrivacyLaw[] }>
+    >().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<
+      PersonalDataCategoriesOf<{ readonly laws: string[] }>
+    >().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<
+      AutomatedDecisionsOf<{ readonly other: true }>
+    >().toEqualTypeOf<AutomatedDecisions>();
+    expectTypeOf<
+      AutomatedDecisionsOf<{ readonly laws: PrivacyLaw[] }>
+    >().toEqualTypeOf<AutomatedDecisions>();
+    expectTypeOf<AutomatedDecisionsOf<UnderGdpr, "profile">>().toEqualTypeOf<
+      AutomatedDecisions<"profile">
     >();
-    expectTypeOf<PersonalDataCategoriesOf<{ readonly laws: PrivacyLaw[] }>>().toEqualTypeOf<
-      PersonalDataCategoriesOf<UnderGdpr>
-    >();
-    expectTypeOf<PersonalDataCategoriesOf<{ readonly laws: string[] }>>().toEqualTypeOf<
-      PersonalDataCategoriesOf<UnderGdpr>
-    >();
-    expectTypeOf<AutomatedDecisionsOf<{ readonly other: true }>>().toEqualTypeOf<
-      AutomatedDecisionsOf<UnderGdpr>
-    >();
-    expectTypeOf<AutomatedDecisionsOf<{ readonly laws: PrivacyLaw[] }>>().toEqualTypeOf<
-      AutomatedDecisionsOf<UnderGdpr>
-    >();
-    expectTypeOf<AutomatedDecisionsOf<UnderGdpr, "profile">[string]["categories"]>().toEqualTypeOf<
-      readonly ["profile", ..."profile"[]]
-    >();
-    // Under one law, the value or the object that gives it under the law's name, and nothing more
-    // for a hover to print.
-    type Declarable = PersonalData.Categories[string];
-    expectTypeOf<Declarable["basis"]>().toEqualTypeOf<LegalBasis | { readonly gdpr: LegalBasis }>();
-    expectTypeOf<Declarable["special"]>().toEqualTypeOf<
-      SpecialCategoryData | { readonly gdpr: SpecialCategoryData } | undefined
-    >();
-    expectTypeOf<Declarable["criminal"]>().toEqualTypeOf<
-      CriminalOffenceData | { readonly gdpr: CriminalOffenceData } | undefined
-    >();
+    // So a hover on the declaration's own types prints what it did before laws.
+    type Declarable = Exclude<PersonalData.Categories[string], { readonly holds: undefined }>;
+    expectTypeOf<Declarable["basis"]>().toEqualTypeOf<LegalBasis>();
+    expectTypeOf<Declarable["special"]>().toEqualTypeOf<SpecialCategoryData | undefined>();
+    expectTypeOf<Declarable["criminal"]>().toEqualTypeOf<CriminalOffenceData | undefined>();
     expectTypeOf<Declarable["erasureExemption"]>().toEqualTypeOf<
-      DeclaredErasureExemption | { readonly gdpr: DeclaredErasureExemption } | undefined
+      DeclaredErasureExemption | undefined
     >();
-    expectTypeOf<PersonalData.AutomatedDecisions[string]["ground"]>().toEqualTypeOf<
-      AutomatedDecisionGround | { readonly gdpr: AutomatedDecisionGround }
-    >();
-    expectTypeOf<Declarable["retention"]>().toEqualTypeOf<RetentionInput>();
-    expectTypeOf<Declarable["processedFor"]>().toEqualTypeOf<
-      PersonalDataCategory["processedFor"]
-    >();
-    expectTypeOf<Declarable["retired"]>().toEqualTypeOf<true | undefined>();
+    expectTypeOf<
+      PersonalData.AutomatedDecisions[string]["ground"]
+    >().toEqualTypeOf<AutomatedDecisionGround>();
     // The category every value of which is given alone reads as it did before laws.
     expectTypeOf<PersonalDataCategory["basis"]>().toEqualTypeOf<LegalBasis>();
     expectTypeOf((category: PersonalDataCategory): LegalBasis => category.basis).toBeFunction();

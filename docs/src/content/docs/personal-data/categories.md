@@ -171,11 +171,12 @@ The [record of processing](/personal-data/processing-record/) can be drawn for o
 ### A value per law
 
 A category's `basis`, `special`, `criminal` and `erasureExemption`, and a decision's `ground`, are a
-law's words, so each can be given under the law's name instead of alone:
+law's words. An app under one law gives each alone, as above. An app under two laws or more can
+give one per law instead, under each law's name:
 
 ```ts
 invoices: {
-  basis: { gdpr: "legal-obligation" },
+  basis: { gdpr: "legal-obligation", otherwise: "contract" },
   retention: "6y",
   purposes: ["Keep the invoices tax law requires"],
   holds: ["identifiers", "purchases"],
@@ -183,18 +184,18 @@ invoices: {
 },
 ```
 
-Under one law both say the same. They part under several:
-
 - **Alone**, a value is every law's, so it compiles only when every law the app is under admits it.
   A word only one of them has goes under that law's name.
 - **Per law**, the object answers every law that has such a notion, each under its name. `otherwise`
-  beside them answers for the laws not named, and is refused where it would answer for none, as it
-  is while `laws` names one law.
+  beside them answers for the laws not named, and is refused where it would answer for none.
 - A law that has no notion of a field is not named in it, and reads nothing of it.
 - `special` and `criminal` go whole under a law's name, `special: { gdpr: { condition: … } }`, never
   word by word inside them, and not alone and per law at once.
 - A law named is given a value: `undefined` under its name, or under `otherwise`, leaves it
   unanswered, and is refused.
+
+Under one law the form per law is refused, since alone the value says the same: an app that goes
+back to one law gives each value alone again, the one that law read.
 
 The compiler refuses the rest where the value is written, and says what to write: the words every
 law admits, or one per law. `PersonalDataDeclaration` in `.bounda/types.ts` says the same with the
