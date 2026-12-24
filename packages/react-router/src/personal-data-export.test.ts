@@ -3,10 +3,16 @@ import {
   ConcurrencyError,
   type PersonalDataExportOptions,
   type PersonalDataExportPart,
+  type PersonalDataExportUnderSeveralLaws,
   ValidationError,
 } from "@bounda-dev/core";
-import { describe, expect, it } from "vitest";
-import { personalDataExportResponse } from "./personal-data-export.ts";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import {
+  type PersonalDataExportResponseAsk,
+  type PersonalDataExportResponseInit,
+  personalDataExportResponse,
+  type ResponseAskFor,
+} from "./personal-data-export.ts";
 
 const header: PersonalDataExportPart = {
   kind: "header",
@@ -113,6 +119,61 @@ describe("personalDataExportResponse", () => {
     );
     expect(options).toEqual([{ includeWithheld: true }]);
     expect(response.status).toBe(203);
+  });
+
+  it("asks the export under the laws it is given, which it leaves out of the response", async () => {
+    const options: (PersonalDataExportOptions | undefined)[] = [];
+    const seen: ResponseInit[] = [];
+    const Answered = globalThis.Response;
+    globalThis.Response = class extends Answered {
+      constructor(body?: BodyInit | null, init: ResponseInit = {}) {
+        super(body, init);
+        seen.push(init);
+      }
+    };
+    try {
+      const response = await personalDataExportResponse(
+        clientOf(
+          async function* () {
+            yield header;
+          },
+          [],
+          options,
+        ),
+        "ada",
+        { laws: ["gdpr"], statusText: "Exported" },
+      );
+      expect(options).toEqual([{ includeWithheld: false, laws: ["gdpr"] }]);
+      expect(response.statusText).toBe("Exported");
+      expect(seen.map((init) => Object.keys(init).sort())).toEqual([["headers", "statusText"]]);
+    } finally {
+      globalThis.Response = Answered;
+    }
+  });
+
+  it("takes its init as before laws under one law, the laws among it", () => {
+    expectTypeOf<PersonalDataExportResponseAsk>().toEqualTypeOf<
+      [init?: PersonalDataExportResponseInit]
+    >();
+    expectTypeOf<PersonalDataExportResponseInit["laws"]>().toEqualTypeOf<
+      readonly ["gdpr"] | undefined
+    >();
+    expectTypeOf(personalDataExportResponse).parameters.toEqualTypeOf<
+      [
+        client: Pick<BoundaClient, "streamPersonalData">,
+        personId: string,
+        init?: PersonalDataExportResponseInit,
+      ]
+    >();
+  });
+
+  it("requires its init where the export requires its options, as under two laws or more", () => {
+    expectTypeOf<ResponseAskFor<[options: PersonalDataExportUnderSeveralLaws]>>().toEqualTypeOf<
+      [init: ResponseInit & PersonalDataExportUnderSeveralLaws]
+    >();
+    expectTypeOf<ResponseAskFor<[options?: PersonalDataExportOptions]>>().toEqualTypeOf<
+      [init?: PersonalDataExportResponseInit]
+    >();
   });
 
   it("rejects a refusal before any response, and cuts the body short at a later one", async () => {

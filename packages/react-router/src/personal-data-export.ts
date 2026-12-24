@@ -1,5 +1,6 @@
 import {
   type BoundaClient,
+  type PersonalDataExportAsk,
   type PersonalDataExportOptions,
   personalDataExportJson,
 } from "@bounda-dev/core";
@@ -9,11 +10,23 @@ import {
  */
 export interface PersonalDataExportResponseInit extends ResponseInit, PersonalDataExportOptions {}
 
+/**
+ * What `personalDataExportResponse` takes after the person's id, by the laws the project's
+ * `bounda.personal-data.ts` names: under one, a `PersonalDataExportResponseInit`, or nothing;
+ * under two or more, one with the `laws` the export is asked under.
+ */
+export type PersonalDataExportResponseAsk = ResponseAskFor<PersonalDataExportAsk>;
+
+// Options the export requires make the init that carries them required.
+export type ResponseAskFor<Ask extends readonly unknown[]> = Ask extends readonly [infer Asked]
+  ? [init: ResponseInit & Asked]
+  : [init?: PersonalDataExportResponseInit];
+
 export interface PersonalDataExportResponseFunction {
   (
     client: Pick<BoundaClient, "streamPersonalData">,
     personId: string,
-    init?: PersonalDataExportResponseInit,
+    ...init: PersonalDataExportResponseAsk
   ): Promise<Response>;
 }
 
@@ -24,7 +37,8 @@ export interface PersonalDataExportResponseFunction {
  * route's error handling; one that comes later, as `ConcurrencyError` when the person's data
  * changed while it read, cuts the body short, so what the browser saved is not valid JSON.
  * `init` adds to the response, its headers over these; its `includeWithheld` opens what article
- * 15(4) holds back, for a controller who weighs it, never for the person's own download.
+ * 15(4) holds back, for a controller who weighs it, never for the person's own download; its
+ * `laws` are those the export is asked under, which an app under two laws or more names.
  *
  * ```ts
  * export const loader = async ({ context, params }: Route.LoaderArgs) =>
@@ -34,10 +48,11 @@ export interface PersonalDataExportResponseFunction {
 export const personalDataExportResponse: PersonalDataExportResponseFunction = async (
   client,
   personId,
-  { includeWithheld, ...init } = {},
+  ...[{ includeWithheld, laws, ...init } = {}]
 ) => {
   const parts = await client.streamPersonalData(personId, {
     includeWithheld: includeWithheld === true,
+    ...(laws === undefined ? {} : { laws }),
   });
   const headers = new Headers({
     "content-type": "application/json; charset=utf-8",
