@@ -117,8 +117,9 @@ export interface TenantKeyStoresArgs {
   readonly tenants?: readonly string[];
   /**
    * The privacy laws the app is under, as its `bounda.personal-data.ts` names them: each judges
-   * where the configuration keeps every store, as the app's start does. Defaults to the GDPR
-   * alone, as for an app without that file.
+   * where the configuration keeps every store, as the app's start does. Defaults to the GDPR alone,
+   * as for an app without that file. Refused with `ConfigurationError` when it names none, a law
+   * Bounda does not admit, or one twice.
    */
   readonly laws?: readonly PrivacyLaw[];
 }
@@ -1102,8 +1103,9 @@ export interface ListTenantsWithKeyCopiesArgs {
   readonly env: AppEnv;
   /**
    * The privacy laws the app is under, as its `bounda.personal-data.ts` names them: each judges
-   * where the configuration keeps every store, as the app's start does. Defaults to the GDPR
-   * alone, as for an app without that file.
+   * where the configuration keeps every store, as the app's start does. Defaults to the GDPR alone,
+   * as for an app without that file. Refused with `ConfigurationError` when it names none, a law
+   * Bounda does not admit, or one twice.
    */
   readonly laws?: readonly PrivacyLaw[];
 }

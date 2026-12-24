@@ -166,7 +166,8 @@ export interface WithEncryptedFilesArgs<T> {
   /**
    * The privacy laws the app is under, as its `bounda.personal-data.ts` names them, for a caller
    * without its `registry`: each judges where the configuration keeps every store, as the app's
-   * start does. Defaults to the GDPR alone, as for an app without that file.
+   * start does. Defaults to the GDPR alone, as for an app without that file. Refused with
+   * `ConfigurationError` when it names none, a law Bounda does not admit, or one twice.
    */
   readonly laws?: readonly PrivacyLaw[];
   /**

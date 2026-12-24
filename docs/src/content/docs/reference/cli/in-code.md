@@ -74,8 +74,9 @@ which writes every level to the stream it is given.
 
 Every function that takes a configuration refuses a store kept where the app's privacy laws
 [do not allow it](/personal-data/transfers/#what-is-refused), before it writes anything. One that
-takes the `registry` reads the laws there. The others take them by name, as `laws`: the `laws` of
-the registry's `personalData`, or, without loading the registry, what `loadPrivacyLaws` resolves.
+takes the `registry` reads the laws there. The others take them by name, as `laws`: what
+`privacyLawsOf({ registry })` from `@bounda-dev/core` reads in a registry, or, without loading the
+registry, what `loadPrivacyLaws` resolves.
 
 ```ts
 import { migrateTables } from "@bounda-dev/core";
@@ -87,8 +88,10 @@ await migrateTables({ config, laws, env: process.env });
 
 `loadPrivacyLaws` imports `bounda.personal-data.ts` and nothing else of the project, so it runs
 while a module of the app does not import. It resolves to `["gdpr"]` for a project without that
-file, and rejects for a `laws` the app's start refuses. Without `laws` and without a `registry`, a
-function judges under the GDPR alone.
+file, and rejects for a `laws` the app's start refuses, as `privacyLawsOf` throws for a registry
+whose declaration exports none. Without `laws` and without a `registry`, a function judges under the
+GDPR alone. Given `laws` that name none, a law Bounda does not admit, or one twice, it throws
+`ConfigurationError`, whatever the configuration holds.
 
 ### `generate`
 
