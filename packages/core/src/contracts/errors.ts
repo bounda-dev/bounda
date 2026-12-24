@@ -632,7 +632,8 @@ export class ChainDepthExceededError extends BoundaError {
 
 export interface SealedElsewhereErrorArgs {
   /**
-   * The record the value was read from: `event e-1 of order:o-1`, `read model customers`.
+   * The record the value was read from: `event e-1 (OrderPlaced of order:o-1)`,
+   * `a row of read model customers`.
    */
   readonly record: string;
   /**

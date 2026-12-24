@@ -68,11 +68,11 @@ const primaryKeyOf = (layout: SealedLayout): string =>
  * is left out without one, or with a kept value in the clear. Nor does it answer a condition:
  * `table` takes it for no value, and SQL through `client`, which matches what is stored, reads no
  * row with a kept value but those its `unrestricted` says what it matches by, and none that shows
- * the key or the envelope of one under another name. A statement
- * selects the field marked `.person()` beside any personal field, and the primary key or its key
- * field beside one kept in the clear of a person a forgetting kept a key of; a row without them is
- * refused. `count` reads no row, so it notes no one; taking `client.raw` is noted
- * as a read of rows whose persons are unknown when a personal field is kept in the clear.
+ * the key or the envelope of one under another name. A statement selects the field marked
+ * `.person()` beside any personal field, and the primary key or its key field beside one kept in
+ * the clear of a person a forgetting kept a key of; a row without them is refused. `count` reads no
+ * row, so it notes no one; taking `client.raw` is noted as a read of rows whose persons are unknown
+ * when a personal field is kept in the clear.
  */
 export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view, rawRead }) => {
   const { table: all, client, restricted } = storage;

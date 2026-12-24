@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -186,6 +187,29 @@ describe("sealedTable", () => {
     ).toEqual(["bo"]);
     await table.delete({ email: "a@x" });
     expect(await table.count()).toBe(1);
+  });
+
+  it("gives a row to another person only with every personal value it holds written anew", async () => {
+    const { table, storage } = await setUp();
+    await table.upsert({ customerId: "ana", email: "a@x", plan: "pro" });
+    const before = await storage.table.findMany();
+    const refused = table.update({ plan: "pro" }, { customerId: "bo", note: "bo's" });
+    await expect(refused).rejects.toThrow(ConfigurationError);
+    await expect(refused).rejects.toThrow(
+      'Read model "customers": an update names another person in "customerId" and leaves "email", marked .personal(), which holds a value of the one before: write "email" too, or delete the row and insert it again',
+    );
+    expect(await storage.table.findMany()).toEqual(before);
+    // Naming whom the row already names leaves its values theirs.
+    await table.update({ plan: "pro" }, { customerId: "ana", plan: "free" });
+    expect(await table.findOne({ customerId: "ana" })).toMatchObject({ email: "a@x" });
+    // What it leaves holds no value: nothing of Ana goes with the row.
+    await table.update({ plan: "free" }, { customerId: "bo", email: "b@x" });
+    expect(await table.findMany()).toMatchObject([{ customerId: "bo", email: "b@x" }]);
+    // A `null` written is sealed as any value, for whom the row names.
+    await table.update({ customerId: "bo" }, { email: null });
+    await expect(table.update({ customerId: "bo" }, { customerId: "cy" })).rejects.toThrow(
+      ConfigurationError,
+    );
   });
 
   it("refuses to sort by a sealed field", async () => {

@@ -134,7 +134,7 @@ export const scrubPlaces: ScrubPlacesFunction = ({ dedupeKey, personId }) =>
     persons: [{ person: personId }],
   });
 
-// The payload of that entry: the old values, each under the key of the person's the event held it under,
+// The payload of that entry: the old values, each under the person's key the event held it under,
 // the position of the `PersonalDataRedacted` every read model has to pass first, and the event
 // types it reached, `<aggregate>.<event>`, which tell the read models to rebuild.
 export interface RedactionScrubPayload {

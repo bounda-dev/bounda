@@ -84,8 +84,8 @@ export interface GuardedEventStore extends EventStore {
   /**
    * `readAll`, but an event newer code wrote ends the read instead of rejecting it, so a
    * subscriber behind it still reaches it, and one an upcast throws on, or that holds a value
-   * sealed elsewhere, comes out as `unreadOf` tells: for the dispatcher and the readers that page as it does, since any other reader would
-   * take the short read for the end of the stream.
+   * sealed elsewhere, comes out as `unreadOf` tells: for the dispatcher and the readers that page as
+   * it does, since any other reader would take the short read for the end of the stream.
    */
   readReadable(args: ReadAllArgs): Promise<ReadableEvents>;
 }

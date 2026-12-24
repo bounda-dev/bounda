@@ -226,6 +226,31 @@ What is read is opened by that shape, whatever the schema marks, so an event or 
 whose handler or caller writes an envelope itself, in any field, is refused with a
 `ValidationError`: it could only read back as `null`, or not at all.
 
+### A value opens only where it was sealed
+
+Whoever can write to the database, and holds none of its keys, could copy the envelope of someone
+else's email into a record of their own and wait for the app to show it to them. It does not open
+there. Each value is sealed for one place, which the encryption authenticates with it:
+
+| Held in | The value opens only in |
+| --- | --- |
+| An event, or the state of a process | That event, of that stream and type, in that field |
+| A scheduled command, or the dead letter it left | That command, in that field |
+| The text of a dead letter's error, or of a subscriber's last failure | That letter or failure |
+| A remembered answer, a snapshot | That answer, or that version of that stream |
+| A read model | That field of a row of that read model |
+
+And in each it opens only for a person the record names, in the category it was sealed in. Changing
+whom a record names opens nothing either.
+
+What does not open where it is throws [`SealedElsewhereError`](/reference/errors/#sealed_elsewhere),
+which names the record. The place takes no room in the envelope: the app knows where it reads each
+value from. It holds names as the database keeps them, so every value still opens after an aggregate,
+an event or a process is [renamed](/guides/renaming-events/).
+
+It protects what is sealed, and nothing else. See [what someone who writes to the database can still
+change](/reference/limitations/#a-database-someone-else-writes-to).
+
 ## Encrypted database files
 
 In an app with a key wrapper and a tenant key store, `sqlite({ path })` encrypts its file under a

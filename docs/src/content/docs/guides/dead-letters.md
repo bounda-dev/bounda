@@ -46,6 +46,10 @@ without running anything: its policy, process or scheduled command is gone from 
 policy or process no longer handles the event, its instance failed on another step whose letter
 comes first, or the person whose data its scheduled command holds was forgotten since.
 
+`list` and `get` reject, naming the letter, while one holds a sealed value that [does not open
+there](/reference/errors/#sealed_elsewhere), as only a write around the app leaves it. Discard it by its
+id.
+
 The same operations are on the app as `app.deadLetters` — `list`, `count`, `get`, `retry` and
 `discard` — for a script or an admin route.
 

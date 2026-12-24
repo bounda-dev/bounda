@@ -100,10 +100,10 @@ const passedAlong = (
  * For a scheduled command or its letter stored in an older shape than its marked command's: the
  * payload, opened, brought to the current shape, where every value the marks name is sealed, and
  * every value made from a sealed one where no schema declares a field, in the default category: what
- * the command's code writes now. Each is sealed for the person whose envelope fed it, a sealed value never changing person, and
- * otherwise for the one the current shape names. An envelope the upcasts pass along as it is stays
- * under the key it has. `null` for a payload a key no longer opens: the forgetting that removed it removes the
- * command too.
+ * the command's code writes now. Each is sealed for the person whose envelope fed it, a sealed value
+ * never changing person, and otherwise for the one the current shape names. An envelope the upcasts
+ * pass along as it is stays under the key it has. `null` for a payload a key no longer opens: the
+ * forgetting that removed it removes the command too.
  */
 export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
   const { of, stored, opened } = args;

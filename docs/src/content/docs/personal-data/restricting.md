@@ -150,12 +150,12 @@ such a query. On a read model with a field marked `.person()`:
 | The same, when the statement lets a restricted row through anyway | The row is dropped from the answer |
 | `client.raw` | Leaves the rows out only with `client.unrestricted()` in its SQL, and sees the fields sealed at rest as ciphertext, as a direct read of the table does |
 
-**What your SQL must select.** A sealed value names its person, so it needs nothing more. A field
-kept in the clear does not, and the query is refused with `ConfigurationError` without:
+**What your SQL must select.** Beside a field marked `.personal()`, or the query is refused with
+`ConfigurationError`:
 
-- the `.person()` field beside it;
-- the primary key too, for a person a forgetting kept a key of: it tells which key the row's value
-  is under.
+- the `.person()` field, which says whose the value is: a sealed one opens for nobody else;
+- the primary key too, beside a field kept in the clear of a person a forgetting kept a key of: it
+  tells which key the row's value is under.
 
 **Right after `restrict`.** Queries read who is restricted from a copy kept beside the read models,
 written from the stream as a projection is. Until the copy catches up, they may still read the rows,

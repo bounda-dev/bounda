@@ -136,8 +136,8 @@ export interface OpenAnswerFunction {
   (args: OpenAnswerArgs): Promise<RememberedAnswer | null>;
 }
 
-// `null` for one erased, and once a key it was sealed under is gone. An app with keys keeps no answer in the clear:
-// one is from before answers were sealed, and is no answer.
+// `null` for one erased, and once a key it was sealed under is gone. An app with keys keeps no answer
+// in the clear: one is from before answers were sealed, and is no answer.
 export const openAnswer: OpenAnswerFunction = async ({ keys, atRest, record }) => {
   const { answer } = record;
   if (answer === null || (atRest !== null && isEarlierAnswer(answer))) return null;

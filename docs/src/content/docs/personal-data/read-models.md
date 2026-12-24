@@ -59,6 +59,11 @@ goes around them sees ciphertext: a statement run on the database, a copy or a b
 `client.raw`. Beside it the table keeps `<column>__key`, the fingerprint of the key the value went
 in under, which says nothing of the value.
 
+A value opens only [in its column, in a row of its person](/personal-data/keys/#a-value-opens-only-where-it-was-sealed).
+So an update that names another person in the `.person()` field writes every personal field the row
+holds a value in, and is refused with `ConfigurationError` if it leaves one out: that value is the
+person's before.
+
 Once the person's category is forgotten its key is gone, so the column reads as `null` from then
 on, in every copy of the table ever made: forgetting does not depend on what the read model's
 projections do, and a read model needs no projection of `PersonalDataForgotten` for a sealed
