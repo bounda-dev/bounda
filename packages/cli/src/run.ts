@@ -17,6 +17,7 @@ import {
   listTenants,
   MAX_ACTOR_LENGTH,
   migrateTables,
+  type PersonalDataExportLaws,
   type PrivacyLaw,
   type PrunedTenantForgetLedger,
   parseDuration,
@@ -441,6 +442,8 @@ const runDiscardDeadLetter = (
 interface ExportOptions extends ActingOptions {
   readonly output?: string;
   readonly includeWithheld: boolean;
+  // Each `--law`, in the order given: none leaves the app's own law, where it is under one.
+  readonly law: readonly string[];
 }
 
 // Written as it is read, whatever the person's history: what they asked for, where the operator
@@ -456,6 +459,8 @@ const runExport = (
     const body = personalDataExportJson(
       await actingAs(app, options).streamPersonalData(personId, {
         includeWithheld: options.includeWithheld,
+        // What is no law of the app is the app's to refuse, in its words.
+        ...(options.law.length === 0 ? {} : { laws: options.law as PersonalDataExportLaws }),
       }),
     );
     if (options.output === undefined) {
@@ -2005,6 +2010,12 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
         "--include-withheld",
         "open, still marked, the text article 15(4) holds back because it may quote someone else's data, for the controller to weigh before handing it over",
         false,
+      )
+      .option(
+        "--law <law>",
+        "a law the export is asked under, among those bounda.personal-data.ts declares: once for each, and at least once where it declares two or more",
+        (law: string, laws: readonly string[]) => [...laws, law],
+        [],
       ),
   ).action(async (personId: string, options: ExportOptions) => {
     exitCode = await runExport(personId, options, cwd, stdout, stderr);

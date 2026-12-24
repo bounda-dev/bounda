@@ -905,6 +905,30 @@ describe("bounda forgotten and bounda forget", () => {
     const opened = await cli(["personal-data", "export", memberId, "--include-withheld"], fixture);
     expect(opened.code).toBe(EXIT_OK);
     expect(included(opened.stderr)).toEqual([true, true]);
+    // Under its law by name, the same export; under a law the app is not under, the app's refusal.
+    const named = await cli(["personal-data", "export", memberId, "--law", "gdpr"], fixture);
+    expect(named.code).toBe(EXIT_OK);
+    expect(JSON.parse(named.stdout)).toEqual({ ...data, exportedAt: expect.any(String) });
+    const asked = (stderr: string) =>
+      logged(stderr, "info", "personal data accessed").map((fields) => [
+        fields.outcome,
+        (fields as { detail: { laws: unknown } }).detail.laws,
+      ]);
+    expect(asked(named.stderr)).toEqual([
+      ["started", ["gdpr"]],
+      ["ok", ["gdpr"]],
+    ]);
+    const refusal =
+      'error: exportPersonalData needs the laws the export is asked under: one or more of "gdpr", the laws the app is under, each once\n';
+    for (const laws of [["ccpa"], ["gdpr", "ccpa"], ["gdpr", "gdpr"]]) {
+      const refused = await cli(
+        ["personal-data", "export", memberId, ...laws.flatMap((law) => ["--law", law])],
+        fixture,
+      );
+      expect(refused).toMatchObject({ code: EXIT_FAILURE, stdout: "" });
+      expect(besidesLogs(refused.stderr)).toBe(refusal);
+      expect(asked(refused.stderr)).toEqual([["refused", []]]);
+    }
     const listed = await cli(["recipients", memberId], fixture);
     expect(listed).toMatchObject({ code: EXIT_OK, stdout: "[]\n" });
     expect(await cli(["recipients"], fixture)).toMatchObject({
