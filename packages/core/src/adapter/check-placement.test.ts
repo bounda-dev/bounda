@@ -73,9 +73,8 @@ describe("checkPlacement", () => {
       { location: "us", safeguard: "trust" },
       /^readModels\.search declares the safeguard "trust", which is none of /,
     ],
-  ])("has each law judge %s, and no law judge it under none", (_, holder, refusal) => {
+  ])("has the law judge %s", (_, holder, refusal) => {
     expect(() => checkPlacement({ laws: ["gdpr"], ...placed(holder, "eu") })).toThrow(refusal);
-    expect(() => checkPlacement({ laws: [], ...placed(holder, "eu") })).not.toThrow();
   });
 
   it.each([
@@ -103,13 +102,16 @@ describe("checkPlacement", () => {
       "eu",
       /^readModels\.search declares no location, and storage keeps the app's in "eu": every store says where it is kept, so give it location: "eu"$/,
     ],
-  ] as const)("refuses %s whatever the laws, under none too", (_, holder, where, refusal) => {
-    for (const laws of [[], ["gdpr"]] as const) {
-      expect(() => checkPlacement({ laws, ...placed(holder, where) })).toThrow(refusal);
-    }
+  ] as const)("refuses %s, which no law is needed for", (_, holder, where, refusal) => {
+    expect(() => checkPlacement({ laws: ["gdpr"], ...placed(holder, where) })).toThrow(refusal);
   });
 
-  it("refuses a law Bounda does not admit", () => {
+  it("refuses laws that name none, which would leave the store unjudged, a law Bounda does not admit, and one named twice", () => {
+    expect(() => checkPlacement({ laws: [], ...placed({ location: "us" }, "eu") })).toThrow(
+      new ConfigurationError(
+        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", not []',
+      ),
+    );
     expect(() =>
       checkPlacement({ laws: ["ccpa" as never], ...placed({ location: "eu" }, "eu") }),
     ).toThrow(
@@ -119,8 +121,11 @@ describe("checkPlacement", () => {
       checkPlacement({ laws: "gdpr" as never, ...placed({ location: "eu" }, "eu") }),
     ).toThrow(
       new ConfigurationError(
-        'laws must be a list of the privacy laws the app is under, each one of "gdpr", not "gdpr"',
+        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", not "gdpr"',
       ),
     );
+    expect(() =>
+      checkPlacement({ laws: ["gdpr", "gdpr"], ...placed({ location: "eu" }, "eu") }),
+    ).toThrow(new ConfigurationError('laws names "gdpr" twice'));
   });
 });

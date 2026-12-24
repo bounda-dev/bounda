@@ -329,6 +329,7 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
   checkReadModels(args.registry, aggregates);
   const files = await openEncryptedFiles({
     config: args.config,
+    laws,
     master,
     tenantKeys: sources.tenantKeys,
     tenant,

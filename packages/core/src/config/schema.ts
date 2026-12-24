@@ -271,15 +271,9 @@ const formatIssues = (issues: readonly z.core.$ZodIssue[]): string =>
   issues.map((issue) => `  ${issue.path.join(".") || "(root)"}: ${issue.message}`).join("\n");
 
 export interface ResolveConfigFunction {
-  // `laws` are those the app is under: each judges where every store is kept. Without any, only
-  // what no law is needed for is refused of a placement.
+  // `laws` are those the app is under: each judges where every store is kept.
   (config: Config, laws: readonly Law[]): ResolvedConfig;
 }
-
-// What a tool that takes the configuration alone resolves it under: it must run where the app's
-// modules do not import, so it does not read the declaration, and the laws the declaration names
-// judge the placements where it is loaded, as at the start.
-export const UNDER_NO_DECLARATION: readonly Law[] = [];
 
 export const resolveConfig: ResolveConfigFunction = (config, laws) => {
   const result = configSchema.safeParse(config);

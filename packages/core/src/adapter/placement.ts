@@ -43,7 +43,7 @@ export interface PlacedArgs {
 }
 
 export interface JudgePlacementArgs extends PlacedArgs {
-  // The laws the app is under: without any, only what no law is needed for is refused.
+  // The laws the app is under, each of which judges it.
   readonly laws: readonly Law[];
 }
 
@@ -52,11 +52,13 @@ export interface JudgePlacementFunction {
 }
 
 // What no law is needed for is refused here, and the rest is each law's to refuse: the words it has
-// for a safeguard, and whether keeping the store there takes one.
+// for a safeguard, and whether keeping the store there takes one. Under several laws a law's
+// refusal names it, as a category's does.
 export const judgePlacement: JudgePlacementFunction = ({ path, holder, where, fix, laws }) => {
   const location = locationOf(path, holder);
   const safeguard: unknown = Reflect.get(holder, "safeguard");
-  for (const law of laws) law.storeSafeguard({ path, safeguard });
+  const under = (law: Law): string => (laws.length === 1 ? path : `${path}, under ${law.name},`);
+  for (const law of laws) law.storeSafeguard({ path: under(law), safeguard });
   if (safeguard !== undefined && location === undefined) {
     throw new ConfigurationError(
       `${path} declares a safeguard and no location: a safeguard allows keeping data in a location, so declare where it keeps its data beside it`,
@@ -76,7 +78,9 @@ export const judgePlacement: JudgePlacementFunction = ({ path, holder, where, fi
       `${path} declares no location, and storage keeps the app's in ${JSON.stringify(where)}: every store says where it is kept, so ${fix(where)}`,
     );
   }
-  for (const law of laws) law.placement({ path, storage: where, location, safeguard, fix });
+  for (const law of laws) {
+    law.placement({ path: under(law), storage: where, location, safeguard, fix });
+  }
 };
 
 const globalStorage = (): ConfigurationError =>

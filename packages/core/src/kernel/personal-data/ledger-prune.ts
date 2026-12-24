@@ -678,7 +678,7 @@ export const refused: RefusedFunction = (message) => runtimeText(new Configurati
 
 export interface PrunableArgs {
   readonly config: Config;
-  // Those the caller's app is under, none for a caller that takes the configuration alone.
+  // Those the caller's app is under.
   readonly laws: readonly Law[];
   readonly env: AppEnv;
   readonly tenant: string;

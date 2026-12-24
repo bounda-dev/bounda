@@ -1057,11 +1057,10 @@ describe("location", () => {
     expectTypeOf(checkPlacement).toEqualTypeOf<CheckPlacementFunction>();
     expectTypeOf(checkPlacement).parameter(0).toEqualTypeOf<CheckPlacementArgs>();
     expectTypeOf<CheckPlacementArgs["where"]>().toEqualTypeOf<DataLocation | undefined>();
-    // The laws that judge it, by name, required: none judges only what no law is needed for.
+    // The laws that judge it, by name, required.
     expectTypeOf<CheckPlacementArgs["laws"]>().toEqualTypeOf<readonly PrivacyLaw[]>();
     const placed = { path: "readModels.search", holder: {}, where: undefined, fix: () => "" };
     checkPlacement({ ...placed, laws: ["gdpr"] });
-    checkPlacement({ ...placed, laws: [] });
     // @ts-expect-error the laws are said, never presumed
     checkPlacement(placed);
     // @ts-expect-error a law Bounda does not admit

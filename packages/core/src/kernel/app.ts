@@ -1032,6 +1032,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const files = await openEncryptedFiles({
       formersRead: true,
       config: rawConfig,
+      laws,
       master,
       tenantKeys: keySources.tenantKeys,
       tenant: tenantId,

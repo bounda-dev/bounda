@@ -5,9 +5,7 @@ import { judgePlacement, type PlacedArgs } from "./placement.ts";
 export interface CheckPlacementArgs extends PlacedArgs {
   /**
    * The privacy laws the app is under, as `bounda.personal-data.ts` names them, `["gdpr"]` without
-   * that file: each judges the placement. An empty list has no law judge it, and only what no law
-   * is needed for is refused, which is for code that runs before the app's laws are known and is
-   * followed by a start that judges with them.
+   * that file: each judges the placement, and under several a law's refusal names it.
    */
   readonly laws: readonly PrivacyLaw[];
 }
@@ -24,7 +22,7 @@ export interface CheckPlacementFunction {
  * a `storage` in `"global"`, which is in no jurisdiction to keep the app's data in. Under each of
  * `laws`: a safeguard that is no word the law has for a store, one where the law takes none, as
  * where keeping the data is no transfer, and none, or one the law does not admit there, where it
- * takes one. Also refuses a law Bounda does not admit.
+ * takes one. Also refuses `laws` that name none, one Bounda does not admit, or one twice.
  */
 export const checkPlacement: CheckPlacementFunction = ({ laws, ...placed }) =>
   judgePlacement({ ...placed, laws: lawsNamed(laws) });

@@ -5,6 +5,7 @@ import { gdpr } from "../kernel/laws/gdpr.ts";
 import { defineForgetLedger } from "../kernel/personal-data/forget-ledger.ts";
 import { masterKey } from "../kernel/personal-data/master-key.ts";
 import { defineTenantKeyStore } from "../kernel/personal-data/tenant-key-source.ts";
+import { keepsNothing } from "../kernel/test-support.ts";
 import { memory } from "../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../memory/tenant-key-store.ts";
 import {
@@ -58,18 +59,18 @@ describe("resolveConfig", () => {
     expect(DEFAULT_SUBSCRIBER_FAILURE_RETENTION_MS).toBe(30 * day);
   });
 
-  it("runs the check of storage and of every read model's adapter, and refuses what they refuse", () => {
+  it("runs the check of storage and of every read model's adapter, handed the names of the app's laws, and refuses what they refuse", () => {
     const checked: string[] = [];
     const checking = (name: string, refusal?: string): AdapterDefinition => ({
       ...memory(),
-      check: (config) => {
-        checked.push(`${name}:${config.storage === storage}`);
+      check: (config, laws) => {
+        checked.push(`${name}:${config.storage === storage}:${laws.join("+")}`);
         if (refusal !== undefined) throw new ConfigurationError(refusal);
       },
     });
     const storage = checking("storage");
-    resolveConfig({ storage, readModels: { orders: checking("orders") } }, [gdpr]);
-    expect(checked).toEqual(["storage:true", "orders:true"]);
+    resolveConfig({ storage, readModels: { orders: checking("orders") } }, [gdpr, keepsNothing]);
+    expect(checked).toEqual(["storage:true:gdpr+keeps-nothing", "orders:true:gdpr+keeps-nothing"]);
     expect(() =>
       resolveConfig({ storage, readModels: { orders: checking("orders", "kept elsewhere") } }, [
         gdpr,

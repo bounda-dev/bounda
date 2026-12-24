@@ -1,33 +1,46 @@
 import { describe, expect, it } from "vitest";
-import type { Config } from "../config/types.ts";
+import { judgePlacement } from "../adapter/placement.ts";
+import { configForTenant } from "../config/define-config.ts";
+import type { Config, ProjectConfig } from "../config/types.ts";
+import { ConfigurationError } from "../contracts/errors.ts";
 import { silentLogger } from "../contracts/logger.ts";
 import { memory } from "../memory/index.ts";
+import { createMemoryTenantKeyStore } from "../memory/tenant-key-store.ts";
+import type { PrivacyLaw } from "../modules/law.ts";
 import type { Registry } from "../modules/registry.ts";
 import { createApp } from "./app.ts";
+import { gdpr } from "./laws/gdpr.ts";
+import type { Law } from "./laws/law.ts";
 import { migrateTables } from "./migrate.ts";
+import { toBase64 } from "./personal-data/crypto.ts";
 import { withEncryptedFiles } from "./personal-data/encrypted-files.ts";
 import { personalDataInventory } from "./personal-data/inventory.ts";
 import { pruneTenantForgetLedger } from "./personal-data/ledger-prune.ts";
 import { listForgetLedgerTenants } from "./personal-data/ledger-tenants.ts";
+import { masterKey } from "./personal-data/master-key.ts";
 import {
   listTenantsUnderPreviousMaster,
   rewrapTenantKeys,
 } from "./personal-data/master-rotation.ts";
 import { listStrandedForgetLedgerEntries } from "./personal-data/stranded.ts";
+import { defineTenantKeyStore } from "./personal-data/tenant-key-source.ts";
 import {
   inspectTenantKeys,
   listTenants,
   listTenantsWithKeyCopies,
   removeStaleTenantKeys,
 } from "./personal-data/tenant-key-stores.ts";
+import { DEFAULT_TENANT } from "./personal-data/tenant-keys.ts";
 import { rebuildReadModel } from "./read-model/rebuild.ts";
+import { lawSaying, under } from "./test-support.ts";
 
 // A read model kept in the United States under a storage in the European Union, without the
-// safeguard the GDPR takes there: what a law refuses, and nothing refuses without one.
-const config: Config = {
+// safeguard the GDPR takes there.
+const misplaced: Config = {
   storage: memory({ location: "eu" }),
   readModels: { search: memory({ location: "us" }) },
 };
+const placed: Config = { storage: memory() };
 const REFUSED =
   /^readModels\.search keeps its data in "us" without a safeguard, storage keeps the app's in "eu", /;
 // An app without a `bounda.personal-data.ts`, which is under the GDPR.
@@ -39,57 +52,249 @@ const registry: Registry = {
 const env = {};
 const logger = silentLogger;
 
+// What takes a configuration and no registry, by the laws it is handed.
+const ALONE: readonly (readonly [
+  string,
+  (config: Config, laws?: readonly PrivacyLaw[]) => Promise<unknown>,
+])[] = [
+  ["migrateTables", (config, laws) => migrateTables({ config, ...given(laws) })],
+  [
+    "withEncryptedFiles",
+    (config, laws) => withEncryptedFiles({ config, env, work: async () => "ran", ...given(laws) }),
+  ],
+  [
+    "listTenantsWithKeyCopies",
+    (config, laws) => listTenantsWithKeyCopies({ config, env, ...given(laws) }),
+  ],
+  ["inspectTenantKeys", (config, laws) => inspectTenantKeys({ config, env, ...given(laws) })],
+  ["listTenants", (config, laws) => listTenants({ config, env, ...given(laws) })],
+  [
+    "removeStaleTenantKeys",
+    (config, laws) => removeStaleTenantKeys({ config, env, logger, ...given(laws) }),
+  ],
+  [
+    "listForgetLedgerTenants",
+    (config, laws) => listForgetLedgerTenants({ config, ...given(laws) }),
+  ],
+  ["rewrapTenantKeys", (config, laws) => rewrapTenantKeys({ config, env, ...given(laws) })],
+  [
+    "listTenantsUnderPreviousMaster",
+    (config, laws) => listTenantsUnderPreviousMaster({ config, env, ...given(laws) }),
+  ],
+];
+const given = (laws: readonly PrivacyLaw[] | undefined) => (laws === undefined ? {} : { laws });
+
 describe("where a store's placement is judged", () => {
   it.each([
-    ["the app's start", () => createApp({ registry, config })],
-    ["the record of processing", async () => personalDataInventory({ registry, config })],
-    ["a rebuild", () => rebuildReadModel({ registry, config, name: "search" })],
+    ["the app's start", () => createApp({ registry, config: misplaced })],
+    [
+      "the record of processing",
+      async () => personalDataInventory({ registry, config: misplaced }),
+    ],
+    ["a rebuild", () => rebuildReadModel({ registry, config: misplaced, name: "search" })],
     [
       "a tool that hands its registry to withEncryptedFiles",
-      () => withEncryptedFiles({ config, registry, env, work: async () => "ran" }),
+      () => withEncryptedFiles({ config: misplaced, registry, env, work: async () => "ran" }),
     ],
-    ["a prune of the forget ledger", () => pruneTenantForgetLedger({ registry, config, logger })],
+    [
+      "a prune of the forget ledger",
+      () => pruneTenantForgetLedger({ registry, config: misplaced, logger }),
+    ],
     [
       "the listing of stranded entries",
-      () => listStrandedForgetLedgerEntries({ registry, config }),
+      () => listStrandedForgetLedgerEntries({ registry, config: misplaced }),
+    ],
+    [
+      "the removal of stale tenant keys",
+      () => removeStaleTenantKeys({ registry, config: misplaced, env, logger }),
     ],
   ])("has the laws of the registry judge it at %s", async (_, run) => {
     await expect(run()).rejects.toThrow(REFUSED);
   });
 
-  it("judges under no law what takes the configuration alone, which runs", async () => {
-    expect(await migrateTables({ config })).toEqual([]);
-    expect(await withEncryptedFiles({ config, env, work: async () => "ran" })).toBe("ran");
-    expect(await listTenantsWithKeyCopies({ config, env })).toEqual({
-      tenants: [],
-      only: [],
-      failed: [],
-    });
-    expect((await inspectTenantKeys({ config, env })).unreached).toEqual([]);
-    expect((await listTenants({ config, env })).unreached).toEqual([]);
-    // Each resolved the configuration, and refuses for what it lacks to do its work.
-    await expect(listForgetLedgerTenants({ config })).rejects.toThrow(
-      "Pruning the forget ledger needs runtime.personalData.forgetLedger",
-    );
-    for (const rotating of [rewrapTenantKeys, listTenantsUnderPreviousMaster]) {
-      await expect(rotating({ config, env })).rejects.toThrow(
-        "Rewrapping the tenants' keys needs runtime.personalData.keyWrapper",
+  it.each(ALONE)("has the GDPR judge it at %s, given no laws and no registry", async (_, run) => {
+    await expect(run(misplaced)).rejects.toThrow(REFUSED);
+    await expect(run(misplaced, ["gdpr"])).rejects.toThrow(REFUSED);
+  });
+
+  it.each(ALONE)(
+    "has the laws %s is given judge it, and refuses a list that names none or one Bounda does not admit",
+    async (_, run) => {
+      await expect(run(placed, ["ccpa" as PrivacyLaw])).rejects.toThrow(
+        new ConfigurationError('laws names "ccpa", which Bounda does not admit; it admits "gdpr"'),
       );
-    }
+      await expect(run(placed, [])).rejects.toThrow(
+        new ConfigurationError(
+          'laws must be a list of the privacy laws the app is under, at least one of "gdpr", not []',
+        ),
+      );
+    },
+  );
+
+  it("goes by the registry's laws where a caller hands both", async () => {
+    const laws = ["ccpa" as PrivacyLaw];
+    expect(
+      await withEncryptedFiles({ config: placed, registry, laws, env, work: async () => "ran" }),
+    ).toBe("ran");
+    expect(
+      (await removeStaleTenantKeys({ config: placed, registry, laws, env, logger })).unreached,
+    ).toEqual([]);
+  });
+});
+
+// Two laws of the tests' own beside the GDPR: one takes a store wherever it is kept and whatever
+// its safeguard, the other refuses one kept in Germany, which the GDPR takes under a storage in the
+// European Union.
+const lax = lawSaying("lax", { storeSafeguard: () => undefined, placement: () => undefined });
+const strict = lawSaying("strict", {
+  storeSafeguard: () => undefined,
+  placement: ({ path, location }) => {
+    if (location === "de") throw new ConfigurationError(`${path} is kept in "de"`);
+  },
+});
+
+describe("a store's placement under several laws", () => {
+  const judge = (laws: readonly Law[], holder: object) => () =>
+    judgePlacement({
+      laws,
+      path: "readModels.search",
+      holder,
+      where: "eu",
+      fix: () => "move it",
+    });
+
+  it.each([
+    ["the first", [gdpr, lax]],
+    ["the last", [lax, gdpr]],
+  ])("is refused by the law that refuses it, named, when it is %s", (_, laws) => {
+    expect(judge(laws, { location: "us" })).toThrow(
+      /^readModels\.search, under gdpr, keeps its data in "us" without a safeguard, storage keeps the app's in "eu", /,
+    );
+    expect(judge(laws, { location: "us", safeguard: "trust" })).toThrow(
+      /^readModels\.search, under gdpr, declares the safeguard "trust", which is none of /,
+    );
+    expect(judge(laws, { location: "de" })).not.toThrow();
   });
 
-  it("reaches the tenants for their key copies under the registry's laws, and under none without one", async () => {
-    expect((await removeStaleTenantKeys({ config, env, logger })).unreached).toEqual([]);
-    await expect(removeStaleTenantKeys({ config, env, logger, registry })).rejects.toThrow(REFUSED);
+  it.each([
+    ["the first", [strict, gdpr]],
+    ["the last", [gdpr, strict]],
+  ])("is refused by a law the GDPR's verdict does not stand for, when it is %s", (_, laws) => {
+    expect(judge(laws, { location: "de" })).toThrow(
+      new ConfigurationError('readModels.search, under strict, is kept in "de"'),
+    );
+    expect(judge(laws, { location: "fr" })).not.toThrow();
   });
 
-  it("refuses without the registry what no law is needed for", async () => {
+  it("is refused in the law's words alone under one law, and without a law's name for what no law is needed for", () => {
+    expect(judge([strict], { location: "de" })).toThrow(
+      new ConfigurationError('readModels.search is kept in "de"'),
+    );
+    expect(judge([gdpr, strict], {})).toThrow(
+      /^readModels\.search declares no location, and storage keeps the app's in "eu": /,
+    );
+  });
+
+  it("names the law at the start of an app under both", async () => {
     await expect(
-      migrateTables({
-        config: { storage: memory({ location: "eu" }), readModels: { search: memory() } },
+      createApp({
+        registry: {
+          ...registry,
+          personalData: under({ categories: {}, automatedDecisions: {} }, [lax, gdpr]),
+        } as unknown as Registry,
+        config: misplaced,
       }),
     ).rejects.toThrow(
-      'readModels.search declares no location, and storage keeps the app\'s in "eu": every store says where it is kept, so ',
+      /^readModels\.search, under gdpr, keeps its data in "us" without a safeguard, /,
     );
   });
+});
+
+describe("the other tenants an app reaches", () => {
+  const refused = new ConfigurationError('readModels.search is kept in "de"');
+  const underStrict = {
+    ...registry,
+    personalData: under({ categories: {}, automatedDecisions: {} }, [strict]),
+  } as unknown as Registry;
+  const world = () => {
+    const keys = createMemoryTenantKeyStore();
+    const ledger = memory({ location: "eu" });
+    const project: ProjectConfig = ({ tenant }) => ({
+      storage: memory({ location: "eu" }),
+      ...(tenant === "globex" ? { readModels: { search: memory({ location: "de" }) } } : {}),
+      runtime: {
+        personalData: {
+          keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", location: "eu" }),
+          tenantKeys: defineTenantKeyStore(() => keys, { location: "eu" }),
+          forgetLedger: { store: tenant === "globex" ? memory({ location: "eu" }) : ledger },
+        },
+      },
+    });
+    const secrets = {
+      BOUNDA_MASTER_KEY: toBase64(crypto.getRandomValues(new Uint8Array(32))),
+    };
+    const start = (of: Registry) =>
+      createApp({
+        registry: of,
+        config: configForTenant({ config: project, tenant: DEFAULT_TENANT }),
+        env: secrets,
+        logger,
+        project: { config: project, tenants: ["globex"] },
+      });
+    return { project, secrets, start };
+  };
+
+  it.each([
+    ["the app's laws refuse", underStrict, [{ tenant: "globex", error: refused }]],
+    ["they take", registry, []],
+  ])(
+    "are judged under the app's laws when it removes the copies of its key: one whose configuration %s",
+    async (_, of, unreached) => {
+      const app = await world().start(of);
+      try {
+        expect((await app.removeKeyCopies()).unreached).toEqual(unreached);
+      } finally {
+        await app.stop();
+      }
+    },
+  );
+
+  it.each([
+    ["the app's laws refuse", underStrict, [{ tenant: "globex", error: refused }], false],
+    ["they take", registry, [], true],
+  ])(
+    "are judged under them when it is forgotten, for its key and for the ledgers left: one whose configuration %s",
+    async (_, of, unreached, cleared) => {
+      const app = await world().start(of);
+      try {
+        const { keyCopies } = await app.forgetTenant(DEFAULT_TENANT, {
+          despiteLegalObligations: true,
+        });
+        expect(keyCopies.unreached).toEqual(unreached);
+        await app.runUntilIdle();
+        expect((await app.status()).forgottenTenant).toMatchObject({
+          forgetLedgerCleared: cleared,
+        });
+      } finally {
+        await app.stop();
+      }
+    },
+  );
+
+  it.each([
+    ["the registry's laws refuse", underStrict, [{ tenant: "globex", error: refused }]],
+    ["they take", registry, []],
+  ])(
+    "are judged under the registry's laws by the listing of stranded entries: one whose configuration %s",
+    async (_, of, unreached) => {
+      const { project, secrets } = world();
+      const listed = await listStrandedForgetLedgerEntries({
+        registry: of,
+        config: project,
+        env: secrets,
+        tenants: ["globex"],
+      });
+      expect(listed.unreached).toEqual(unreached);
+    },
+  );
 });

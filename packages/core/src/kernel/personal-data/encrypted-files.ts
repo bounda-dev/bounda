@@ -2,14 +2,16 @@ import { type Adapter, isAdapter } from "../../adapter/adapter.ts";
 import type { AdapterDefinition } from "../../adapter/adapter-definition.ts";
 import type { EncryptedFile } from "../../adapter/storage/encrypted-file.ts";
 import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
-import { resolveConfig, UNDER_NO_DECLARATION } from "../../config/schema.ts";
+import { resolveConfig } from "../../config/schema.ts";
 import type { Config } from "../../config/types.ts";
 import { type Clock, systemClock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
+import type { PrivacyLaw } from "../../modules/law.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
-import { lawsOf } from "../laws/declared.ts";
+import { lawsGiven } from "../laws/declared.ts";
+import type { Law } from "../laws/law.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { tenantIdOf } from "../tenant.ts";
 import { openFileKeys } from "./file-keys.ts";
@@ -19,6 +21,8 @@ import { openTenantKeyStore, type TenantKeySource } from "./tenant-key-source.ts
 
 export interface OpenEncryptedFilesArgs {
   readonly config: Config;
+  // Those the app is under, which the configuration is resolved under.
+  readonly laws: readonly Law[];
   readonly master: CryptoKeyWrapper | null;
   readonly tenantKeys: TenantKeySource | null;
   readonly tenant: string;
@@ -67,10 +71,11 @@ const encrypting = (definition: AdapterDefinition): definition is EncryptingAdap
 const refuseFormerRecord = async (
   store: TenantKeyStore,
   config: Config,
+  laws: readonly Law[],
   env: AppEnv,
   tenant: string,
 ): Promise<void> => {
-  const { formerTenantKeys } = resolveConfig(config, UNDER_NO_DECLARATION).runtime.personalData;
+  const { formerTenantKeys } = resolveConfig(config, laws).runtime.personalData;
   if ((await store.get(tenant)) !== null) return;
   for (const source of formerTenantKeys) {
     const former = await openTenantKeyStore({ source, storage: config.storage, env });
@@ -94,6 +99,7 @@ const refuseFormerRecord = async (
  */
 export const openEncryptedFiles: OpenEncryptedFilesFunction = async ({
   config,
+  laws,
   master,
   tenantKeys,
   tenant,
@@ -110,7 +116,7 @@ export const openEncryptedFiles: OpenEncryptedFilesFunction = async ({
   }
   const store = await openTenantKeyStore({ source: tenantKeys, storage: config.storage, env });
   try {
-    if (!formersRead) await refuseFormerRecord(store, config, env, tenant);
+    if (!formersRead) await refuseFormerRecord(store, config, laws, env, tenant);
     const databases = [...new Set(adapters.map(({ encryptedFile }) => encryptedFile.database))];
     const keys = await openFileKeys({ store, master, tenant, clock, databases });
     const opened = new Map<AdapterDefinition, Adapter>();
@@ -154,10 +160,15 @@ export interface WithEncryptedFilesArgs<T> {
   /**
    * The project's registry, for a caller that loaded it: the privacy laws its
    * `bounda.personal-data.ts` names judge where the configuration keeps each store, as the app's
-   * start does. Without it only what no law is needed for is refused of a placement, so that a
-   * tool runs where the app's modules do not import.
+   * start does, the GDPR alone when it has no such file. Without a registry, `laws` do.
    */
   readonly registry?: Pick<Registry, "personalData">;
+  /**
+   * The privacy laws the app is under, as its `bounda.personal-data.ts` names them, for a caller
+   * without its `registry`: each judges where the configuration keeps every store, as the app's
+   * start does. Defaults to the GDPR alone, as for an app without that file.
+   */
+  readonly laws?: readonly PrivacyLaw[];
   /**
    * The environment the key wrapper and the tenant key store read, such as `process.env`.
    */
@@ -190,16 +201,15 @@ export interface WithEncryptedFilesFunction {
 export const withEncryptedFiles: WithEncryptedFilesFunction = async ({
   config,
   registry,
+  laws: names,
   env,
   tenant: named,
   logger = silentLogger,
   work,
 }) => {
   const tenant = tenantIdOf(named);
-  const resolved = resolveConfig(
-    config,
-    registry === undefined ? UNDER_NO_DECLARATION : lawsOf(registry.personalData),
-  );
+  const laws = lawsGiven({ registry, laws: names });
+  const resolved = resolveConfig(config, laws);
   if (!isAdapter(resolved.storage)) return work(config);
   const sources = keySourcesOf({
     storage: resolved.storage,
@@ -211,6 +221,7 @@ export const withEncryptedFiles: WithEncryptedFilesFunction = async ({
       : await buildKeyWrapper({ definition: sources.keyWrapper, env });
   const files = await openEncryptedFiles({
     config,
+    laws,
     master,
     tenantKeys: sources.tenantKeys,
     tenant,

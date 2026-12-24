@@ -6,7 +6,7 @@ import type {
   VersionedTenantKeyRecord,
 } from "../../adapter/storage/tenant-key-store.ts";
 import { configForTenant } from "../../config/define-config.ts";
-import { resolveConfig, UNDER_NO_DECLARATION } from "../../config/schema.ts";
+import { resolveConfig } from "../../config/schema.ts";
 import type {
   Config,
   ErrorText,
@@ -18,9 +18,10 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { checkActor } from "../../contracts/metadata.ts";
 import type { CallOutcome, TenantKeyCopyAccess } from "../../modules/audit.ts";
+import type { PrivacyLaw } from "../../modules/law.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
-import { lawsOf } from "../laws/declared.ts";
+import { lawsGiven } from "../laws/declared.ts";
 import type { Law } from "../laws/law.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
@@ -114,6 +115,12 @@ export interface TenantKeyStoresArgs {
    * names them, `loadProject`'s `tenants()`.
    */
   readonly tenants?: readonly string[];
+  /**
+   * The privacy laws the app is under, as its `bounda.personal-data.ts` names them: each judges
+   * where the configuration keeps every store, as the app's start does. Defaults to the GDPR
+   * alone, as for an app without that file.
+   */
+  readonly laws?: readonly PrivacyLaw[];
 }
 
 /**
@@ -198,7 +205,9 @@ export interface RemoveStaleTenantKeysArgs extends TenantKeyStoresArgs {
   /**
    * The project's registry: its `bounda.audit.ts` receives a record of each copy judged, with the
    * copy's tenant, as an app's access log does. Left out, or without `bounda.audit.ts`, the records
-   * go to `logger` at `info`.
+   * go to `logger` at `info`. The privacy laws its `bounda.personal-data.ts` names judge where each
+   * configuration reached keeps its stores, the GDPR alone when it has no such file; without a
+   * registry, `laws` do.
    */
   readonly registry?: Registry | undefined;
   readonly logger: Logger;
@@ -375,9 +384,10 @@ const openerIn = (env: AppEnv): Opener => {
   };
 };
 
+// Under `laws` in place of those `args` names, for a caller that has the app's own.
 const walk = async (
-  { config, env, tenant: named, tenants = [] }: TenantKeyStoresArgs,
-  laws: readonly Law[],
+  { config, env, tenant: named, tenants = [], laws: names }: TenantKeyStoresArgs,
+  laws: readonly Law[] = lawsGiven({ laws: names }),
 ): Promise<Walked> => {
   const first = tenantIdOf(named);
   const { configs, keyStores, keyStoresOf, unreached } = await reachTenants({
@@ -493,7 +503,7 @@ const NO_WRAPPER = (tenant: string): ConfigurationError =>
  * other failure is in `failed` or `unreached`.
  */
 export const inspectTenantKeys: InspectTenantKeysFunction = async (args) => {
-  const walked = await walk(args, UNDER_NO_DECLARATION);
+  const walked = await walk(args);
   const masterOf = mastersIn(args.env);
   const under = new Set<string>();
   const stale: StaleTenantKey[] = [];
@@ -549,7 +559,7 @@ export const inspectTenantKeys: InspectTenantKeysFunction = async (args) => {
  * it. Reaches the tenants as `inspectTenantKeys` does, and rejects as it does.
  */
 export const listTenants: ListTenantsFunction = async (args) => {
-  const walked = await walk(args, UNDER_NO_DECLARATION);
+  const walked = await walk(args);
   const tenants: string[] = [];
   const failed: FailedTenantKey[] = [];
   try {
@@ -939,13 +949,7 @@ export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({
       if (actor !== undefined) checkActor(actor);
       by = actor;
       const named = only === undefined ? null : new Set(only.map((tenant) => tenantIdOf(tenant)));
-      return {
-        walked: await walk(
-          args,
-          registry === undefined ? UNDER_NO_DECLARATION : lawsOf(registry.personalData),
-        ),
-        wanted: named,
-      };
+      return { walked: await walk(args, lawsGiven({ registry, laws: args.laws })), wanted: named };
     },
   );
   return removeFrom(walked, {
@@ -1096,6 +1100,12 @@ export interface ListTenantsWithKeyCopiesArgs {
    * The environment the stores read, such as the Worker's `env`.
    */
   readonly env: AppEnv;
+  /**
+   * The privacy laws the app is under, as its `bounda.personal-data.ts` names them: each judges
+   * where the configuration keeps every store, as the app's start does. Defaults to the GDPR
+   * alone, as for an app without that file.
+   */
+  readonly laws?: readonly PrivacyLaw[];
 }
 
 /**
@@ -1134,8 +1144,9 @@ export interface ListTenantsWithKeyCopiesFunction {
 export const listTenantsWithKeyCopies: ListTenantsWithKeyCopiesFunction = async ({
   config,
   env,
+  laws,
 }) => {
-  const resolved = resolveConfig(config, UNDER_NO_DECLARATION);
+  const resolved = resolveConfig(config, lawsGiven({ laws }));
   const { storage } = resolved;
   const opener = openerIn(env);
   const listed = new Set<string>();

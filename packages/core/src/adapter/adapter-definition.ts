@@ -39,7 +39,8 @@ export interface AdapterDefinition<Name extends string = string, Options = unkno
    * model kept apart from where the adapter says the data lives. Run every time a configuration
    * is resolved, for `storage` and each of `readModels`: an app refuses to start on it, and so does
    * the record of processing (`personalDataInventory`). `laws` are the privacy laws the app is
-   * under, by name, as `checkPlacement` takes them.
+   * under, by name, as `checkPlacement` takes them: those its `bounda.personal-data.ts` names, and
+   * `["gdpr"]` for an app without that file, as for a tool handed neither a registry nor laws.
    */
   readonly check?: (config: Config, laws: readonly PrivacyLaw[]) => void;
 }

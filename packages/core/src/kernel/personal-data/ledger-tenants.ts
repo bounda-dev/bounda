@@ -1,8 +1,9 @@
 import { codePointOrder } from "../../adapter/sql/order.ts";
 import { configForTenant } from "../../config/define-config.ts";
-import { UNDER_NO_DECLARATION } from "../../config/schema.ts";
 import type { ProjectConfig } from "../../config/types.ts";
+import type { PrivacyLaw } from "../../modules/law.ts";
 import type { AppEnv } from "../../register/index.ts";
+import { lawsGiven } from "../laws/declared.ts";
 import { tenantIdOf } from "../tenant.ts";
 import type { ForgetLedgerSource } from "./forget-ledger.ts";
 import { prunable, refused } from "./ledger-prune.ts";
@@ -29,6 +30,12 @@ export interface ListForgetLedgerTenantsArgs {
    * names them, `loadProject`'s `tenants()`.
    */
   readonly tenants?: readonly string[];
+  /**
+   * The privacy laws the app is under, as its `bounda.personal-data.ts` names them: each judges
+   * where the configuration keeps every store, as the app's start does. Defaults to the GDPR
+   * alone, as for an app without that file.
+   */
+  readonly laws?: readonly PrivacyLaw[];
 }
 
 export interface ForgetLedgerStore {
@@ -105,12 +112,14 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
   env = {},
   tenant: named,
   tenants: listed = [],
+  laws: names,
 }) => {
   const first = tenantIdOf(named);
   const firstConfig = configForTenant({ config, tenant: first });
+  const laws = lawsGiven({ laws: names });
   const { ledger, source } = await prunable({
     config: firstConfig,
-    laws: UNDER_NO_DECLARATION,
+    laws,
     env,
     tenant: first,
   });
@@ -122,7 +131,7 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
   }[] = [];
   const { inLedgers, ledgers, formerLedgers, unreached } = await reachTenants({
     config,
-    laws: UNDER_NO_DECLARATION,
+    laws,
     env,
     first,
     firstConfig,
