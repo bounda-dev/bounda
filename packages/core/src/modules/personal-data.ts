@@ -399,9 +399,9 @@ type LawsOf<Module> = Module extends { readonly laws: infer Laws extends readonl
   : ["gdpr"];
 
 /**
- * The privacy laws the module `bounda.personal-data.ts` is exports as `laws`, in its order, which
- * the generator registers as the project's: the GDPR alone for a module that exports none, or laws
- * whose type does not say which they are.
+ * The privacy laws `Module`, the module `bounda.personal-data.ts` is, exports as `laws`, in its
+ * order, which the generator registers as the project's: the GDPR alone for a module that exports
+ * none, or laws whose type does not say which they are.
  */
 export type PersonalDataLawsOf<Module> = LawsOf<Module>;
 

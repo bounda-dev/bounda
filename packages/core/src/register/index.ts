@@ -1,5 +1,5 @@
 import type { PortsConfig } from "../config/types.ts";
-import type { PrivacyLaw } from "../modules/law.ts";
+import type { RegisteredLaws } from "../modules/law.ts";
 import type { MarksPersonalData, ViewMarksPersonalData } from "../modules/personal.ts";
 import type { Registry } from "../modules/registry.ts";
 
@@ -53,12 +53,10 @@ export type AppPersonalCategory = Register extends {
 
 /**
  * The privacy laws the current project is under, in the order `bounda.personal-data.ts` names them
- * in `laws`, as registered through {@link Register}: the GDPR alone without that file, or when no
- * project is registered.
+ * in `laws`, as registered through {@link Register}: the GDPR alone without that file, when no
+ * project is registered, or when what is registered is not `PersonalDataLaws`.
  */
-export type AppLaws = Register extends { readonly laws: infer Laws extends readonly PrivacyLaw[] }
-  ? Laws
-  : ["gdpr"];
+export type AppLaws = RegisteredLaws<Register>;
 
 /**
  * The categories of personal data the current project retired in `bounda.personal-data.ts`, as

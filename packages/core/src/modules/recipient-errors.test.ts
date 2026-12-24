@@ -58,6 +58,32 @@ const cases = (declared: Readonly<Record<string, string>>): string =>
     ]),
   ].join("\n");
 
+// A `Register` written by hand whose `laws` is no list of laws: none.
+const NONE = `
+import type {} from "@bounda-dev/core/register";
+declare module "@bounda-dev/core/register" {
+  interface Register {
+    readonly laws: [];
+  }
+}
+`;
+
+// What a project that registered each of those is under. The last is a control, which the compiler
+// refuses: no laws are not read as they are.
+const REGISTERED = `
+import type { RegisteredLaws } from "@bounda-dev/core/law";
+type Same<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;
+export type unregistered = Expect<Same<RegisteredLaws<{}>, ["gdpr"]>>;
+export type empty = Expect<Same<RegisteredLaws<{ readonly laws: [] }>, ["gdpr"]>>;
+export type unknownLaw = Expect<Same<RegisteredLaws<{ readonly laws: ["ccpa"] }>, ["gdpr"]>>;
+export type oneUnknown = Expect<Same<RegisteredLaws<{ readonly laws: ["gdpr", "ccpa"] }>, ["gdpr"]>>;
+export type anyWords = Expect<Same<RegisteredLaws<{ readonly laws: string[] }>, ["gdpr"]>>;
+export type anyNumber = Expect<Same<RegisteredLaws<{ readonly laws: "gdpr"[] }>, ["gdpr"]>>;
+export type twice = Expect<Same<RegisteredLaws<{ readonly laws: ["gdpr", "gdpr"] }>, ["gdpr"]>>;
+export type asItIs = Expect<Same<RegisteredLaws<{ readonly laws: readonly ["gdpr"] }>, readonly ["gdpr"]>>;
+export type control = Expect<Same<RegisteredLaws<{ readonly laws: [] }>, []>>;
+`;
+
 const AT = '{ name: "Acme", kind: "third-party"';
 
 const UNDER_ONE = {
@@ -82,6 +108,7 @@ const UNDER_TWO = {
   alone: `${AT}, country: "IN", safeguard: "certification" }`,
   aloneToOne: `${AT}, country: "CH", safeguard: "certification" }`,
   unanswered: `${AT}, country: "IN", safeguard: { gdpr: "certification" } }`,
+  undefinedUnder: `${AT}, country: "IN", safeguard: { gdpr: "certification", second: undefined } }`,
   notAdmitted: `${AT}, country: "IN", safeguard: { gdpr: "treaty", second: "treaty" } }`,
   anotherCountrys: `${AT}, country: "JP", safeguard: { gdpr: "pipa", second: "bridge" } }`,
   notALaw: `${AT}, country: "IN", safeguard: { gdpr: "certification", third: "treaty" } }`,
@@ -97,9 +124,12 @@ const UNDER_TWO = {
   tooMany: `${AT}, country: "IN", safeguard: { gdpr: "certification", second: "treaty", third: "treaty" } }`,
 };
 
+const UNDER_NONE = { ungiven: UNDER_ONE.ungiven, given: UNDER_ONE.given };
+
 const PROJECTS = {
   one: { "declared.ts": cases(UNDER_ONE) },
   two: { "second.ts": SECOND, "declared.ts": cases(UNDER_TWO) },
+  none: { "registered.ts": NONE, "declared.ts": `${cases(UNDER_NONE)}\n${REGISTERED}` },
 } as const;
 
 interface CompileError {
@@ -254,7 +284,7 @@ describe("what the compiler says of a recipient under the GDPR alone", () => {
 });
 
 describe("what the compiler says of a recipient under two laws", () => {
-  const BOTH = '"safeguard [gdpr: any][second: any]"';
+  const BOTH = '"safeguard in a country where gdpr takes a safeguard, second takes a safeguard"';
   const UNDER_BOTH = (field: string, every: string) =>
     `'UnderSeveralLaws<["gdpr", "second"], ${field}, ${every}, "a recipient's ${field.startsWith('"safeguard') ? "safeguard" : "kind"} is one of those, which every law admits, or one per law: { gdpr: …, second: … } or { gdpr: …, otherwise: … }">'`;
   const EACH = (field: string) =>
@@ -296,6 +326,12 @@ describe("what the compiler says of a recipient under two laws", () => {
       "unanswered",
       `Property 'second' is missing in type '{ gdpr: "certification"; }' but required in type ${EACH(BOTH)}.`,
       "recipient gives its safeguard under gdpr and leaves second unanswered: add second, or otherwise for the laws not named",
+    ],
+    [
+      "a law given undefined: that a law named is given a value",
+      "undefinedUnder",
+      `Property 'otherwise' is missing in type '{ gdpr: "certification"; second: undefined; }' but required in type 'AndOtherwise<"gdpr", "second", ${BOTH}, "otherwise answers for the laws left out, and a law named is given a value, never undefined">'.`,
+      "recipient gives its safeguard under second as undefined, which leaves second unanswered: give second a value",
     ],
     [
       "a kind one law alone has, given alone",
@@ -366,6 +402,27 @@ describe("what the compiler says of a recipient under two laws", () => {
     );
   });
 
+  it.each([
+    ["both take a safeguard", "ungiven", "IN", "gdpr takes a safeguard, second takes a safeguard"],
+    [
+      "one takes one, its own decision's among them",
+      "ungivenToOne",
+      "US",
+      "gdpr takes a safeguard or US's own decision, second takes none",
+    ],
+  ])(
+    "names the declaration by one name, and a recipient where %s by what each law takes there",
+    (_, name, country, taking) => {
+      const declared = `{ name: string; kind: "third-party"; country: "${country}"; }`;
+      expect(errors.get("two")?.get(name)).toEqual([
+        {
+          first: `Type '${declared}' does not satisfy the expected type 'RecipientByCountry<["gdpr", "second"]>'.`,
+          says: `Property 'safeguard' is missing in type '${declared}' but required in type 'RecipientTo<["gdpr", "second"], "${taking}">'.`,
+        },
+      ]);
+    },
+  );
+
   it("says nothing of a recipient that gives each law what it takes in its country", () => {
     const fine = ["bothAdmit", "each", "oneTakes", "oneTakesNamed", "partialOfEach", "noneTakes"];
     expect([...(errors.get("two")?.keys() ?? [])].sort()).toEqual(
@@ -374,5 +431,24 @@ describe("what the compiler says of a recipient under two laws", () => {
         .flatMap((name) => [name, `${name}Checked`])
         .sort(),
     );
+  });
+});
+
+describe("what a project is under when the laws it registered are none", () => {
+  it("holds a recipient to the GDPR, as a project that registered no laws", () => {
+    expect(errors.get("none")?.get("ungiven")?.[0]?.first).toMatch(
+      /does not satisfy the expected type 'RecipientDeclaration'\.$/,
+    );
+    expect(said("none", "ungivenChecked")).toEqual(said("one", "ungivenChecked"));
+    expect(said("none", "given")).toBeUndefined();
+    expect(said("none", "givenChecked")).toBeUndefined();
+  });
+
+  it("reads as the GDPR alone every registered list that is not one of the laws Bounda admits, each once", () => {
+    expect([...(errors.get("none")?.keys() ?? [])].sort()).toEqual([
+      "control",
+      "ungiven",
+      "ungivenChecked",
+    ]);
   });
 });

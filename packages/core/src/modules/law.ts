@@ -66,3 +66,12 @@ type Distinct<All extends string, Each extends string = All> = Each extends All
  * without a `bounda.personal-data.ts` is under the GDPR.
  */
 export type PersonalDataLaws = Distinct<PrivacyLaw>;
+
+// The laws a project registered: the GDPR alone where it registered none, or what it registered is
+// not `PersonalDataLaws`, as a `Register` written by hand may be, so that no list of laws leaves a
+// declaration under none.
+export type RegisteredLaws<Registered> = Registered extends {
+  readonly laws: infer Laws extends PersonalDataLaws;
+}
+  ? Laws
+  : ["gdpr"];

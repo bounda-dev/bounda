@@ -11,20 +11,23 @@ export type LawField = CategoryField | "ground" | "kind" | "safeguard";
 // Those a category gives.
 export type CategoryField = "basis" | "special" | "criminal" | "erasureExemption";
 
-// What a law takes of a transfer to the country: no safeguard, those any country takes (`any`),
-// or those and the one that names the country's own decision, by the country.
+// What a law takes where it has a decision for some recipients of the country alone.
+type OrItsOwn<Country extends string = string> = `a safeguard or ${Country}'s own decision`;
+
+// What a law takes of a transfer to the country, in words the compiler prints: no safeguard, one
+// of those any country takes, or one of those or the one that names the country's own decision.
 type Taken<Law extends PrivacyLaw, Country extends CountryCode> = LawVocabularies[Law] extends {
   readonly transfer: infer Transfer extends TransferVocabulary;
 }
   ? Country extends Transfer["within"] | Transfer["adequate"]
     ? "none"
     : Country extends keyof Transfer["partial"]
-      ? Country
-      : "any"
+      ? OrItsOwn<Country>
+      : "a safeguard"
   : "none";
 
-// What each law takes of a transfer to the country, as `[gdpr: any][second: JP]`: the countries
-// every law takes the same of are told as one.
+// What each law takes of a transfer to the country, as `gdpr takes a safeguard, second takes
+// none`: the countries every law takes the same of are told as one.
 export type Transfers<
   Laws extends readonly PrivacyLaw[],
   Country extends CountryCode,
@@ -32,12 +35,24 @@ export type Transfers<
   infer Law extends PrivacyLaw,
   ...infer More extends readonly PrivacyLaw[],
 ]
-  ? `[${Law}: ${Taken<Law, Country>}]${Transfers<More, Country>}`
+  ? More extends readonly []
+    ? `${Law} takes ${Taken<Law, Country>}`
+    : `${Law} takes ${Taken<Law, Country>}, ${Transfers<More, Country>}`
   : "";
 
 // A recipient's safeguard as the types ask for it, by what each law takes of a transfer to its
 // country, which the compiler prints with the field where it refuses a value.
-export type SafeguardTo<Taking extends string = string> = `safeguard ${Taking}`;
+export type SafeguardTo<Taking extends string = string> = `safeguard in a country where ${Taking}`;
+
+// What `Transfers` says the law takes.
+type TakenIn<
+  Law extends PrivacyLaw,
+  Taking extends string,
+> = `, ${Taking}` extends `${string}, ${Law} takes ${infer Rest}`
+  ? Rest extends `${infer Mark}, ${string}`
+    ? Mark
+    : Rest
+  : never;
 
 // A field as the types ask for it.
 export type AskedField = Exclude<LawField, "safeguard"> | SafeguardTo;
@@ -59,16 +74,16 @@ export interface TransferVocabulary {
 type SafeguardsAt<Law extends PrivacyLaw, Mark extends string> = LawVocabularies[Law] extends {
   readonly transfer: infer Transfer extends TransferVocabulary;
 }
-  ? Mark extends "any"
+  ? Mark extends "a safeguard"
     ? Transfer["safeguard"]
-    : Mark extends keyof Transfer["partial"]
-      ? Transfer["partial"][Mark] | Transfer["safeguard"]
+    : Mark extends OrItsOwn<infer Country extends keyof Transfer["partial"] & string>
+      ? Transfer["partial"][Country] | Transfer["safeguard"]
       : never
   : never;
 
 export type Admits<Law extends PrivacyLaw, Field extends AskedField> =
-  Field extends SafeguardTo<`${string}[${Law}: ${infer Mark}]${string}`>
-    ? SafeguardsAt<Law, Mark>
+  Field extends SafeguardTo<infer Taking>
+    ? SafeguardsAt<Law, TakenIn<Law, Taking>>
     : Field extends keyof LawVocabularies[Law]
       ? LawVocabularies[Law][Field]
       : never;

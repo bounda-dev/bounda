@@ -644,27 +644,26 @@ type Alike<Laws extends readonly PrivacyLaw[]> = {
   readonly [Country in CountryCode as Transfers<Laws, Country>]: Country;
 };
 
+type CountriesWhere<Laws extends readonly PrivacyLaw[], Taking extends string> =
+  Alike<Laws> extends infer Countries
+    ? Taking extends keyof Countries
+      ? Countries[Taking]
+      : never
+    : never;
+
 // A recipient under `Laws` in one of the countries of which they take `Taking`, a single object, so
-// that the compiler tells one of another by its country.
-type RecipientTo<
-  Laws extends readonly PrivacyLaw[],
-  Taking extends string,
-  Country extends CountryCode,
-> = {
-  readonly [Key in keyof RecipientFields<Laws, Taking, Country>]: RecipientFields<
-    Laws,
-    Taking,
-    Country
-  >[Key];
+// that the compiler tells one of another by its country. The countries are no argument of it: the
+// compiler prints the arguments wherever it names the type.
+type RecipientTo<Laws extends readonly PrivacyLaw[], Taking extends string> = {
+  readonly [Key in keyof RecipientFields<Laws, Taking>]: RecipientFields<Laws, Taking>[Key];
 };
 
-type RecipientFields<
-  Laws extends readonly PrivacyLaw[],
-  Taking extends string,
-  Country extends CountryCode,
-> = Omit<RecipientIdentity, "kind"> & {
+type RecipientFields<Laws extends readonly PrivacyLaw[], Taking extends string> = Omit<
+  RecipientIdentity,
+  "kind"
+> & {
   readonly kind: PerLaw<Laws, "kind">;
-  readonly country: Country;
+  readonly country: CountriesWhere<Laws, Taking>;
 } & (Having<Laws, SafeguardTo<Taking>> extends readonly []
     ? {
         readonly safeguard?: NoSafeguard<"none: no law the app is under takes one for a recipient there">;
@@ -675,15 +674,13 @@ type RecipientFields<
 // faults by the type a reader knows.
 type RecipientDeclarationUnder<Laws extends readonly PrivacyLaw[]> = Laws extends readonly ["gdpr"]
   ? RecipientDeclaration
-  : Alike<Laws> extends infer Countries
-    ? {
-        readonly [Taking in keyof Countries & string]: RecipientTo<
-          Laws,
-          Taking,
-          Countries[Taking] & CountryCode
-        >;
-      }[keyof Countries & string]
-    : never;
+  : RecipientByCountry<Laws>;
+
+// An alias of its own, which the compiler prints in place of its members: a recipient under each
+// group of countries of which the laws take the same.
+type RecipientByCountry<Laws extends readonly PrivacyLaw[]> = {
+  readonly [Taking in keyof Alike<Laws> & string]: RecipientTo<Laws, Taking>;
+}[keyof Alike<Laws> & string];
 
 /**
  * `RecipientDeclaration` for the laws the project's `bounda.personal-data.ts` names, which is what
