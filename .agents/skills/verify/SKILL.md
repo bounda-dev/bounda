@@ -14,7 +14,7 @@ Run everything from the repository root. Build first: `pnpm build && pnpm genera
 | `core`, `sqlite`, `cli` | the storefront, then onboarding |
 | personal data, keys, the forget ledger | onboarding, with the restore |
 | `postgresql` | onboarding on PostgreSQL |
-| `react-router` | onboarding, under `dev` and as a production build |
+| `react-router` | onboarding, under `dev` and as a production build; for its Cloudflare host, the scaffolded React Router app on Cloudflare |
 | `cloudflare`, `create-bounda` | the scaffolded project of each stack it reaches |
 | `docs` | the docs site, the changed pages in both colour modes and at phone width |
 
@@ -44,8 +44,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -d intent=forget $APP/users/$ID        
 curl -s -o /dev/null -w '%{http_code}\n' $APP/users/$ID                                               # 404
 ```
 
-- **The CLI** runs on the same app: `pnpm --filter @bounda-dev/example-onboarding exec bounda status`. Every subscriber ends `0 behind`.
-- **The restore.** Register someone, stop the app, copy `data/onboarding.db` together with its `-wal`, start it, forget them, and run `bounda restore <copy>` with the app running. Within a few seconds the log says `committed again forgettings the database did not hold`, and their page is still a 404.
+- **The CLI** runs on the same app: `pnpm --filter @bounda-dev/example-onboarding exec bounda status`. Every subscriber ends `0 behind`. Give it the same variables as the app: without `DATABASE_URL` it reads the SQLite store, whatever the app runs on.
+- **The restore.** Register someone, stop the app, copy `examples/onboarding/data/onboarding.db` together with its `-wal`, start it, forget them, and run `bounda restore` with the copy's absolute path and the app running. Within a few seconds the log says `committed again forgettings the database did not hold`, and their page is still a 404.
 - **A production build**: `pnpm --filter @bounda-dev/example-onboarding build`, then `start` with `PORT` set. Some faults show only in one of the two.
 - **On PostgreSQL**, give it a throwaway container with three databases, as `examples/onboarding/README.md` says, on a host port of your own. `pg_dump` must show the person's id and never their email.
 
@@ -55,7 +55,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $APP/users/$ID                         
 
 `pnpm exec vitest run --project create-bounda run.e2e -t "scaffolds a Cloudflare app"`
 
-A plain `npm create bounda` installs the published packages, so it says nothing about the change.
+A plain `npm create bounda` installs the published packages, so it says nothing about the change. The PostgreSQL stack skips itself when Docker is not running: a skipped test checked nothing.
 
 ## Docs
 
