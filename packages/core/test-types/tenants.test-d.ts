@@ -30,14 +30,19 @@ import {
   listTenants,
   listTenantsUnderPreviousMaster,
   listTenantsWithKeyCopies,
+  type MigrateTablesArgs,
   migrateTables,
   type NamedTenantKeys,
   type NotifiedRecipient,
   type PersonalCategoryName,
   type PersonalDataChange,
   type PersonalDataChangesPreview,
+  type PrivacyLaw,
+  type PrivacyLawsOfArgs,
+  type PrivacyLawsOfFunction,
   type PrunedTenantForgetLedger,
   type PruneTenantForgetLedgerArgs,
+  privacyLawsOf,
   pruneTenantForgetLedger,
   type RecordForgetLedgerPrune,
   type RefusedStaleTenantKey,
@@ -69,6 +74,7 @@ import {
   type TenantsWithKeyCopies,
   type UnreachedTenant,
   type UnreadableStatus,
+  type WithEncryptedFilesArgs,
   withEncryptedFiles,
 } from "@bounda-dev/core";
 import type {
@@ -130,7 +136,13 @@ import {
   type TenantKeySource,
   type TenantKeyStoreDefinition,
 } from "@bounda-dev/core/config";
-import type { BootArgs, LoadedProject } from "@bounda-dev/core/node";
+import {
+  type BootArgs,
+  type LoadedProject,
+  type LoadPrivacyLawsArgs,
+  type LoadPrivacyLawsFunction,
+  loadPrivacyLaws,
+} from "@bounda-dev/core/node";
 import type { AppEnv } from "@bounda-dev/core/register";
 import {
   createTestKeys,
@@ -527,6 +539,10 @@ describe("a database file encrypted under the tenant's keys", () => {
       .parameter(0)
       .toEqualTypeOf<{
         readonly config: Config;
+        // Its laws judge where each store is kept, for a caller that loaded it.
+        readonly registry?: Pick<Registry, "personalData">;
+        // Their names, for one that did not: the GDPR alone without either.
+        readonly laws?: readonly PrivacyLaw[];
         readonly env: AppEnv;
         readonly tenant?: string;
         readonly logger?: Logger;
@@ -537,7 +553,45 @@ describe("a database file encrypted under the tenant's keys", () => {
       readonly config: Config;
       readonly env?: AppEnv;
       readonly tenant?: string;
+      readonly laws?: readonly PrivacyLaw[];
     }>();
+  });
+
+  it("takes the laws a tool judges a configuration under by name, as a project's file names them", () => {
+    expectTypeOf(loadPrivacyLaws).toEqualTypeOf<LoadPrivacyLawsFunction>();
+    expectTypeOf(loadPrivacyLaws).parameter(0).toEqualTypeOf<LoadPrivacyLawsArgs | undefined>();
+    expectTypeOf<LoadPrivacyLawsArgs>().toEqualTypeOf<{ readonly root?: string }>();
+    expectTypeOf(loadPrivacyLaws).returns.toEqualTypeOf<Promise<readonly PrivacyLaw[]>>();
+    // What it resolves, and what a registry declares, is what every such tool takes.
+    type Named = Awaited<ReturnType<typeof loadPrivacyLaws>>;
+    type Declared = NonNullable<Registry["personalData"]>["laws"];
+    expectTypeOf<Named>().toExtend<NonNullable<MigrateTablesArgs["laws"]>>();
+    expectTypeOf<Declared>().toExtend<NonNullable<MigrateTablesArgs["laws"]>>();
+    expectTypeOf<
+      | MigrateTablesArgs["laws"]
+      | WithEncryptedFilesArgs<unknown>["laws"]
+      | TenantKeyStoresArgs["laws"]
+      | RemoveStaleTenantKeysArgs["laws"]
+      | RewrapTenantKeysArgs["laws"]
+      | ListTenantsUnderPreviousMasterArgs["laws"]
+      | ListTenantsWithKeyCopiesArgs["laws"]
+      | ListForgetLedgerTenantsArgs["laws"]
+    >().toEqualTypeOf<readonly PrivacyLaw[] | undefined>();
+    // @ts-expect-error a law Bounda does not admit
+    void migrateTables({ config: { storage: sqlite }, laws: ["ccpa"] });
+  });
+
+  it("names the laws of a registry, or of those named, for what hands them on", () => {
+    expectTypeOf(privacyLawsOf).toEqualTypeOf<PrivacyLawsOfFunction>();
+    expectTypeOf(privacyLawsOf).parameter(0).toEqualTypeOf<PrivacyLawsOfArgs | undefined>();
+    expectTypeOf<PrivacyLawsOfArgs>().toEqualTypeOf<{
+      readonly registry?: Pick<Registry, "personalData"> | undefined;
+      readonly laws?: readonly PrivacyLaw[] | undefined;
+    }>();
+    expectTypeOf(privacyLawsOf).returns.toEqualTypeOf<readonly PrivacyLaw[]>();
+    expectTypeOf(privacyLawsOf).returns.toExtend<NonNullable<MigrateTablesArgs["laws"]>>();
+    // @ts-expect-error a law Bounda does not admit
+    privacyLawsOf({ laws: ["ccpa"] });
   });
 });
 
@@ -577,6 +631,7 @@ describe("pruning a forget ledger with no app running", () => {
       readonly env?: AppEnv;
       readonly tenant?: string;
       readonly tenants?: readonly string[];
+      readonly laws?: readonly PrivacyLaw[];
     }>();
     expectTypeOf(listForgetLedgerTenants).returns.toEqualTypeOf<Promise<ForgetLedgerTenants>>();
     expectTypeOf<ForgetLedgerTenants>().toEqualTypeOf<{
@@ -670,6 +725,7 @@ describe("rotating the master key across tenants", () => {
       readonly env: Readonly<Record<string, string | undefined>>;
       readonly tenant?: string;
       readonly tenants?: readonly string[];
+      readonly laws?: readonly PrivacyLaw[];
     }>();
     // What loadProject hands over, and one tenant's configuration alike.
     expectTypeOf<LoadedProject["projectConfig"]>().toExtend<RewrapTenantKeysArgs["config"]>();
@@ -686,6 +742,7 @@ describe("rotating the master key across tenants", () => {
     expectTypeOf<ListTenantsUnderPreviousMasterArgs>().toEqualTypeOf<{
       readonly config: Config;
       readonly env: Readonly<Record<string, string | undefined>>;
+      readonly laws?: readonly PrivacyLaw[];
     }>();
     expectTypeOf(listTenantsUnderPreviousMaster).returns.toEqualTypeOf<
       Promise<readonly string[]>
@@ -705,6 +762,7 @@ describe("the copies of tenants' keys across tenant key stores", () => {
       readonly env: Readonly<Record<string, string | undefined>>;
       readonly tenant?: string;
       readonly tenants?: readonly string[];
+      readonly laws?: readonly PrivacyLaw[];
     }>();
     expectTypeOf(inspectTenantKeys).returns.toEqualTypeOf<Promise<TenantKeysInspection>>();
     expectTypeOf<TenantKeysInspection>().toEqualTypeOf<{
@@ -814,6 +872,7 @@ describe("the copies of tenants' keys across tenant key stores", () => {
     expectTypeOf<ListTenantsWithKeyCopiesArgs>().toEqualTypeOf<{
       readonly config: Config;
       readonly env: Readonly<Record<string, string | undefined>>;
+      readonly laws?: readonly PrivacyLaw[];
     }>();
     expectTypeOf(listTenantsWithKeyCopies).returns.toEqualTypeOf<Promise<TenantsWithKeyCopies>>();
     expectTypeOf<TenantsWithKeyCopies>().toEqualTypeOf<{

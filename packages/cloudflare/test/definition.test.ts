@@ -47,18 +47,22 @@ describe("cloudflareStorageOf", () => {
   it("refuses a read model in the object that names another jurisdiction than its storage", () => {
     const storage = cloudflare({ jurisdiction: "eu" });
     expect(
-      cloudflareStorageOf({ storage, readModels: { orders: cloudflare({ jurisdiction: "eu" }) } }),
+      cloudflareStorageOf({ storage, readModels: { orders: cloudflare({ jurisdiction: "eu" }) } }, [
+        "gdpr",
+      ]),
     ).toBe(storage);
     expect(() =>
-      cloudflareStorageOf({ storage, readModels: { orders: cloudflare({ tablePrefix: "rm_" }) } }),
+      cloudflareStorageOf({ storage, readModels: { orders: cloudflare({ tablePrefix: "rm_" }) } }, [
+        "gdpr",
+      ]),
     ).toThrow(
       'The read model orders lives in the tenant\'s Durable Object, in the jurisdiction storage names: give its cloudflare() jurisdiction: "eu" too',
     );
     expect(() =>
-      cloudflareStorageOf({
-        storage: cloudflare(),
-        readModels: { orders: cloudflare({ jurisdiction: "eu" }) },
-      }),
+      cloudflareStorageOf(
+        { storage: cloudflare(), readModels: { orders: cloudflare({ jurisdiction: "eu" }) } },
+        ["gdpr"],
+      ),
     ).toThrow("give its cloudflare() no jurisdiction too");
   });
 });
@@ -83,11 +87,12 @@ describe("cloudflare()'s check", () => {
   it("refuses wherever a configuration is resolved what cloudflareStorageOf refuses", () => {
     const storage = cloudflare({ jurisdiction: "eu" });
     const apart = cloudflare();
-    expect(() => storage.check?.({ storage, readModels: { orders: storage } })).not.toThrow();
-    expect(() => apart.check?.({ storage, readModels: { orders: apart } })).toThrow(
+    const laws = ["gdpr"] as const;
+    expect(() => storage.check?.({ storage, readModels: { orders: storage } }, laws)).not.toThrow();
+    expect(() => apart.check?.({ storage, readModels: { orders: apart } }, laws)).toThrow(
       "The read model orders lives in the tenant's Durable Object",
     );
-    expect(() => apart.check?.({ storage: memory(), readModels: { orders: apart } })).toThrow(
+    expect(() => apart.check?.({ storage: memory(), readModels: { orders: apart } }, laws)).toThrow(
       "set storage to cloudflare()",
     );
   });

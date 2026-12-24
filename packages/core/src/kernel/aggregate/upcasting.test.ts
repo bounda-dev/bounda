@@ -18,6 +18,7 @@ import type { UpcastContext, Upcasts } from "../../modules/upcast.ts";
 import { fieldBuilder } from "../../modules/view.ts";
 import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
 import { choosePorts, defaultPorts, orderAggregateEntry } from "../test-support.ts";
@@ -100,7 +101,7 @@ const registry = stamped({
   readModels: {},
 } satisfies HandBuiltRegistry);
 
-const config = resolveConfig({ storage: memory(), ports: defaultPorts(registry) });
+const config = resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]);
 const aggregates = buildAggregates({
   registry,
   ports: choosePorts(registry, config),

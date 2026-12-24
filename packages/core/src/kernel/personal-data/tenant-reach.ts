@@ -5,6 +5,7 @@ import { configForTenant } from "../../config/define-config.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config, ProjectConfig, ResolvedConfig } from "../../config/types.ts";
 import type { AppEnv } from "../../register/index.ts";
+import type { Law } from "../laws/law.ts";
 import { tenantIdOf } from "../tenant.ts";
 import {
   type ForgetLedgerSource,
@@ -46,6 +47,8 @@ export interface ReachedKeyStore {
 
 export interface ReachTenantsArgs {
   readonly config: ProjectConfig;
+  // Those the caller's app is under, which judge each configuration reached, as its start would.
+  readonly laws: readonly Law[];
   readonly env: AppEnv;
   readonly first: string;
   readonly firstConfig: Config;
@@ -107,6 +110,7 @@ export const tenantKeySourceOf: TenantKeySourceOfFunction = ({ storage, runtime 
 // is in `unreached`.
 export const reachTenants: ReachTenantsFunction = async ({
   config,
+  laws,
   env,
   first,
   firstConfig,
@@ -231,7 +235,7 @@ export const reachTenants: ReachTenantsFunction = async ({
   const visit = async (tenant: string, tenantConfig: Config, given?: OpenedForgetLedger) => {
     let resolved: ResolvedConfig;
     try {
-      resolved = resolveConfig(tenantConfig);
+      resolved = resolveConfig(tenantConfig, laws);
       configs.set(tenant, resolved);
       const keys = tenantKeySourceOf(resolved);
       if (keys !== null) {

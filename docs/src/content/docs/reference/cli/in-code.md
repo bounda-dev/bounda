@@ -55,13 +55,13 @@ not found.
 | --- | --- |
 | `bounda generate` | [`generate({ root })`](#generate) from `@bounda-dev/cli` |
 | `bounda rebuild` | `rebuildReadModel({ config, registry, env, tenant, name, logger, actor })` |
-| `bounda migrate` | `migrateTables({ config, env, tenant })` |
-| `bounda restore` | `storage.restore({ copy })`, on the `storage` that `withEncryptedFiles({ config, env, tenant, work })` hands to `work` |
-| `bounda rekey` | `fileEncryption.settle()`, on each adapter `withEncryptedFiles` hands to `work`, when it has one |
+| `bounda migrate` | `migrateTables({ config, laws, env, tenant })` |
+| `bounda restore` | `storage.restore({ copy })`, on the `storage` that `withEncryptedFiles({ config, registry, env, tenant, work })` hands to `work` |
+| `bounda rekey` | `fileEncryption.settle()`, on each adapter `withEncryptedFiles({ config, laws, env, tenant, work })` hands to `work`, when it has one |
 | `bounda personal-data inventory` | `personalDataInventory({ registry, config, law })` |
 | `bounda personal-data changes --all-tenants` | The calls above, on the tenants `listTenants` finds |
 | `bounda check-tenant-export` | `readTenantExport(createReadStream(file))` |
-| `bounda tenant-key rewrap-master` | `rewrapTenantKeys({ config: projectConfig, env, tenants: await tenants() })` |
+| `bounda tenant-key rewrap-master` | `rewrapTenantKeys({ config: projectConfig, laws, env, tenants: await tenants() })` |
 | `bounda tenant-key status` | `inspectTenantKeys`, with the same arguments |
 | `bounda tenant-key remove-stale` | `removeStaleTenantKeys`, with the same, a `logger`, and the `registry`, so that its records reach `bounda.audit.ts`. `only`, `despiteLostKeys` and `despiteForgetting` are the argument and the flags |
 | `bounda forget-ledger prune` | [`pruneTenantForgetLedger({ config, registry, env, tenant, logger, errorText, actor })`](#prune-every-tenants-ledger) |
@@ -69,6 +69,29 @@ not found.
 
 The commands log with `createConsoleLogger({ stream: process.stderr })` from `@bounda-dev/core/node`,
 which writes every level to the stream it is given.
+
+### The laws a function judges under
+
+Every function that takes a configuration refuses a store kept where the app's privacy laws
+[do not allow it](/personal-data/transfers/#what-is-refused), before it writes anything. One that
+takes the `registry` reads the laws there. The others take them by name, as `laws`: what
+`privacyLawsOf({ registry })` from `@bounda-dev/core` reads in a registry, or, without loading the
+registry, what `loadPrivacyLaws` resolves.
+
+```ts
+import { migrateTables } from "@bounda-dev/core";
+import { loadPrivacyLaws } from "@bounda-dev/core/node";
+
+const laws = await loadPrivacyLaws({ root: process.cwd() });
+await migrateTables({ config, laws, env: process.env });
+```
+
+`loadPrivacyLaws` imports `bounda.personal-data.ts` and nothing else of the project, so it runs
+while a module of the app does not import. It resolves to `["gdpr"]` for a project without that
+file, and rejects for a `laws` the app's start refuses, as `privacyLawsOf` throws for a registry
+whose declaration exports none. Without `laws` and without a `registry`, a function judges under the
+GDPR alone. Given `laws` that name none, a law Bounda does not admit, or one twice, it throws
+`ConfigurationError`, whatever the configuration holds.
 
 ### `generate`
 
@@ -86,6 +109,6 @@ It throws `ConventionError` when the layout breaks a convention. `formatConventi
 ### Prune every tenant's ledger
 
 `--all-tenants` runs `pruneTenantForgetLedger` once per tenant and store.
-`listForgetLedgerTenants({ config: projectConfig, env, tenants: await tenants() })` lists the `stores`
+`listForgetLedgerTenants({ config: projectConfig, laws, env, tenants: await tenants() })` lists the `stores`
 that hold entries, each with the tenants it holds. Give each prune the `store` and its `through`, unless
 the store's `named` holds the tenant: then the store is the one its configuration names.

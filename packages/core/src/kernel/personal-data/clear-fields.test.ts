@@ -6,6 +6,7 @@ import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import { memory } from "../../memory/index.ts";
 import { fieldBuilder as f } from "../../modules/view.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import { logClearFields } from "./clear-fields.ts";
 
@@ -32,7 +33,7 @@ describe("logClearFields", () => {
     const recording = createRecordingLogger();
     logClearFields({
       readModels,
-      config: resolveConfig({ storage: files, readModels: { notes } }),
+      config: resolveConfig({ storage: files, readModels: { notes } }, [gdpr]),
       encrypted: new Set(),
       logger: recording.logger,
     });
@@ -51,7 +52,7 @@ describe("logClearFields", () => {
     const recording = createRecordingLogger();
     logClearFields({
       readModels,
-      config: resolveConfig({ storage: files, readModels: { notes: memory() } }),
+      config: resolveConfig({ storage: files, readModels: { notes: memory() } }, [gdpr]),
       encrypted: new Set([files]),
       logger: recording.logger,
     });

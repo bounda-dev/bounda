@@ -6,6 +6,7 @@ import { memory } from "../../memory/index.ts";
 import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { createPersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import {
   choosePorts,
@@ -101,7 +102,7 @@ describe("appStorage", () => {
       },
       readModels: {},
     } satisfies HandBuiltRegistry);
-    const config = resolveConfig({ storage: memory(), ports: defaultPorts(registry) });
+    const config = resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]);
     const written = await memory().createStorage();
     const held = [
       ["o-1", "OrderPlaced"],

@@ -2,6 +2,7 @@ import type { ResolvedConfig } from "../../config/types.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AppEnv } from "../../register/index.ts";
 import type { RemoveKeyCopiesOptions } from "../app.ts";
+import type { Law } from "../laws/law.ts";
 import type { RecordAccess } from "../personal-data/access.ts";
 import {
   type AppProject,
@@ -11,6 +12,7 @@ import {
 
 export interface CreateKeyCopiesArgs {
   readonly project: AppProject | undefined;
+  readonly laws: readonly Law[];
   // As resolved before the tenant's keys opened its files.
   readonly config: ResolvedConfig;
   readonly env: AppEnv;
@@ -30,6 +32,7 @@ export interface CreateKeyCopiesFunction {
 
 export const createKeyCopies: CreateKeyCopiesFunction = ({
   project,
+  laws,
   config: unkeyed,
   env,
   tenant: tenantId,
@@ -47,6 +50,7 @@ export const createKeyCopies: CreateKeyCopiesFunction = ({
     const removal = removing.then(async () => {
       const keyCopies = await removeKeyCopiesOf({
         project,
+        laws,
         config: unkeyed,
         env,
         tenant: tenantId,

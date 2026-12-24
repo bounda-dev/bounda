@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isAdapterDefinition } from "../adapter/adapter-definition.ts";
 import { parseDuration, parseRetention } from "../contracts/duration.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
+import type { Law } from "../kernel/laws/law.ts";
 import {
   type ForgetLedgerSource,
   isForgetLedgerSource,
@@ -270,17 +271,21 @@ const formatIssues = (issues: readonly z.core.$ZodIssue[]): string =>
   issues.map((issue) => `  ${issue.path.join(".") || "(root)"}: ${issue.message}`).join("\n");
 
 export interface ResolveConfigFunction {
-  (config: Config): ResolvedConfig;
+  // `laws` are those the app is under: each judges where every store is kept.
+  (config: Config, laws: readonly Law[]): ResolvedConfig;
 }
 
-export const resolveConfig: ResolveConfigFunction = (config) => {
+export const resolveConfig: ResolveConfigFunction = (config, laws) => {
   const result = configSchema.safeParse(config);
   if (!result.success) {
     throw new ConfigurationError(`Invalid bounda.config.ts:\n${formatIssues(result.error.issues)}`);
   }
   const parsed = result.data;
   for (const definition of [parsed.storage, ...Object.values(parsed.readModels ?? {})]) {
-    definition.check?.(config);
+    definition.check?.(
+      config,
+      laws.map(({ name }) => name),
+    );
   }
   checkFormerLedgers({
     storage: parsed.storage,
@@ -293,6 +298,7 @@ export const resolveConfig: ResolveConfigFunction = (config) => {
     tenantKeys: parsed.runtime?.personalData?.tenantKeys,
     forgetLedger: parsed.runtime?.personalData?.forgetLedger?.store,
     keyWrapper: parsed.runtime?.personalData?.keyWrapper,
+    laws,
   });
   const baseCommands = resolveCommands(parsed.runtime?.commands, DEFAULT_COMMANDS);
   const basePolicies = resolvePolicies(parsed.runtime?.policies, DEFAULT_POLICIES);

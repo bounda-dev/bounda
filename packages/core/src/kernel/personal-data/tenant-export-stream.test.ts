@@ -23,6 +23,7 @@ import { failureUnderCurrentName } from "../aggregate/lineage.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { createStoredCommands } from "../command/stored-commands.ts";
 import { type AppStorage, appStorage } from "../events/app-event-store.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { recipientTransferOf } from "../laws/gdpr-transfer.ts";
 import { buildReadModels } from "../read-model/build-read-models.ts";
 import { sealedTable } from "../read-model/sealed-table.ts";
@@ -204,7 +205,7 @@ const setup = async (from: Registry = registry) => {
   const aggregates = buildAggregates({ registry: from, ports: {} });
   const readModels = await buildReadModels({
     registry: from,
-    config: resolveConfig({ storage: memory(), readModels: { orderNotes: memory() } }),
+    config: resolveConfig({ storage: memory(), readModels: { orderNotes: memory() } }, [gdpr]),
     logger: silentLogger,
   });
   const written = await memory().createStorage();

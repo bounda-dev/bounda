@@ -10,6 +10,7 @@ import { resolveConfig } from "../../config/schema.ts";
 import type { Config, TenantConfigArgs } from "../../config/types.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { called, createRecordingLogger } from "../test-support.ts";
 import type { LedgerClearRecord } from "./access.ts";
 import { defineForgetLedger, type ForgetLedgerSource, physicalStoreOf } from "./forget-ledger.ts";
@@ -71,8 +72,11 @@ describe("the forget ledgers' stores left behind", () => {
   it("are, without the project, the tenant's former stores, each once, opened for the tenant", async () => {
     const named = storeHolding("acme");
     const former = storeHolding("acme", "globex");
-    const config = resolveConfig(ledgerConfig(named.source, [former.source, former.source]));
+    const config = resolveConfig(ledgerConfig(named.source, [former.source, former.source]), [
+      gdpr,
+    ]);
     const left = await reachLedgersLeft({
+      laws: [gdpr],
       project: undefined,
       config,
       env: {},
@@ -99,16 +103,20 @@ describe("the forget ledgers' stores left behind", () => {
       openedById += 1;
       return { ...held.ledgerOf(tenant), storeId: "counted" };
     });
-    const config = resolveConfig({
-      storage: memory(),
-      runtime: {
-        personalData: {
-          forgetLedger: { store: memory(), keepFor: "30d" },
-          formerForgetLedgers: [counted, counted, byId(), byId(), countedById, countedById],
+    const config = resolveConfig(
+      {
+        storage: memory(),
+        runtime: {
+          personalData: {
+            forgetLedger: { store: memory(), keepFor: "30d" },
+            formerForgetLedgers: [counted, counted, byId(), byId(), countedById, countedById],
+          },
         },
       },
-    });
+      [gdpr],
+    );
     const left = await reachLedgersLeft({
+      laws: [gdpr],
       project: undefined,
       config,
       env: {},
@@ -140,8 +148,10 @@ describe("the forget ledgers' stores left behind", () => {
           throw failure;
         }),
       ]),
+      [gdpr],
     );
     const left = await reachLedgersLeft({
+      laws: [gdpr],
       project: undefined,
       config,
       env: {},
@@ -177,8 +187,9 @@ describe("the forget ledgers' stores left behind", () => {
             : ledgerConfig(null, [unlistedSource]);
     };
     const left = await reachLedgersLeft({
+      laws: [gdpr],
       project: { config, tenants: async () => ["initech", "globex", "hooli"] },
-      config: resolveConfig(config({ tenant: "acme" })),
+      config: resolveConfig(config({ tenant: "acme" }), [gdpr]),
       env: {},
       tenant: "acme",
       named: null,
@@ -203,8 +214,9 @@ describe("the forget ledgers' stores left behind", () => {
       return ledgerConfig(own.source, []);
     };
     const left = await reachLedgersLeft({
+      laws: [gdpr],
       project: { config },
-      config: resolveConfig(config({ tenant: "acme" })),
+      config: resolveConfig(config({ tenant: "acme" }), [gdpr]),
       env: {},
       tenant: "acme",
       named: null,

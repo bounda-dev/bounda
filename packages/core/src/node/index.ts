@@ -13,3 +13,5 @@ export type {
   LogLevel,
 } from "./console-logger.ts";
 export { createConsoleLogger } from "./console-logger.ts";
+export type { LoadPrivacyLawsArgs, LoadPrivacyLawsFunction } from "./privacy-laws.ts";
+export { loadPrivacyLaws } from "./privacy-laws.ts";

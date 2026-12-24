@@ -12,6 +12,7 @@ import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import {
   PERSONAL_DATA_ACCESS_UNRECORDED,
@@ -109,7 +110,7 @@ const placed =
 const none = { versions: [], files: [] };
 
 // The app's own configuration, which a walk given the project reads none of.
-const unused = resolveConfig({ storage: memory() });
+const unused = resolveConfig({ storage: memory() }, [gdpr]);
 
 const put = async (store: TenantKeyStore, tenant: string, held: TenantKeyRecord) => {
   expect(await store.put(tenant, held, null)).toBe(true);
@@ -1047,6 +1048,7 @@ describe("removeKeyCopiesOf", () => {
       await put(current, "initech", record([version("i-1")]));
       // The named store holds no record of acme: its only one moves there first.
       const { removed } = await removeKeyCopiesOf({
+        laws: [gdpr],
         recordAccess: null,
         config: unused,
         project: { config, tenants },
@@ -1068,6 +1070,7 @@ describe("removeKeyCopiesOf", () => {
     }
     expect(
       await removeKeyCopiesOf({
+        laws: [gdpr],
         recordAccess: null,
         config: unused,
         project: { config },
@@ -1087,6 +1090,7 @@ describe("removeKeyCopiesOf", () => {
     };
     expect(
       await removeKeyCopiesOf({
+        laws: [gdpr],
         recordAccess: null,
         config: unused,
         project: { config: failing },
@@ -1104,6 +1108,7 @@ describe("removeKeyCopiesOf", () => {
     const config = placed(sourceOf(createMemoryTenantKeyStore()), {});
     expect(
       await removeKeyCopiesOf({
+        laws: [gdpr],
         recordAccess: null,
         config: unused,
         project: { config, tenants },
@@ -1265,6 +1270,7 @@ describe("the walk across stores", () => {
     };
     expect(
       await removeKeyCopiesOf({
+        laws: [gdpr],
         recordAccess: null,
         config: unused,
         project: { config },
@@ -1507,7 +1513,7 @@ describe("removeKeyCopiesOf without the project", () => {
   const own = (
     personalData: NonNullable<NonNullable<Config["runtime"]>["personalData"]>,
     storage: Adapter = memory(),
-  ) => resolveConfig({ storage, runtime: { personalData } });
+  ) => resolveConfig({ storage, runtime: { personalData } }, [gdpr]);
 
   it("judges a copy in a former store against the store in force, and passes over the store in force named again", async () => {
     const [old, current] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
@@ -1525,6 +1531,7 @@ describe("removeKeyCopiesOf without the project", () => {
       formerTenantKeys: [sourceOf(current), sourceOf(old)],
     });
     const { removed, refused, unreached } = await removeKeyCopiesOf({
+      laws: [gdpr],
       recordAccess: null,
       project: undefined,
       config,
@@ -1561,6 +1568,7 @@ describe("removeKeyCopiesOf without the project", () => {
     const old = createMemoryTenantKeyStore();
     await put(old, "acme", record([version("t-1")]));
     const { refused } = await removeKeyCopiesOf({
+      laws: [gdpr],
       recordAccess: null,
       project: undefined,
       config: own({ formerTenantKeys: [sourceOf(old)] }, bare()),
@@ -1590,6 +1598,7 @@ describe("removeKeyCopiesOf without the project", () => {
     });
     expect(
       await removeKeyCopiesOf({
+        laws: [gdpr],
         recordAccess: null,
         project: undefined,
         config,
@@ -1767,6 +1776,7 @@ describe("the only record of a tenant, in stores its configuration does not name
     ]);
     expect(await current.get("acme")).toBeNull();
     const { removed } = await removeKeyCopiesOf({
+      laws: [gdpr],
       recordAccess: null,
       config: unused,
       project: { config, tenants: ["default"] },
@@ -1917,7 +1927,7 @@ describe("the only record of a tenant, in stores its configuration does not name
 
 describe("moveFormerTenantKey", () => {
   const own = (personalData: NonNullable<NonNullable<Config["runtime"]>["personalData"]>) =>
-    resolveConfig({ storage: memory(), runtime: { personalData } });
+    resolveConfig({ storage: memory(), runtime: { personalData } }, [gdpr]);
   const counting = (store: TenantKeyStore) => {
     const opened = { count: 0 };
     return {
@@ -1943,7 +1953,7 @@ describe("moveFormerTenantKey", () => {
     const former = counting(old);
     const config = own({ tenantKeys: sourceOf(current), formerTenantKeys: [former.source] });
     records.length = 0;
-    await moveFormerTenantKey({ config, env, tenant: "acme", recordAccess });
+    await moveFormerTenantKey({ laws: [gdpr], config, env, tenant: "acme", recordAccess });
     expect(await current.get("acme")).toEqual({ ...record([version("t-1")]), revision: 1 });
     expect(await old.get("acme")).toBeNull();
     expect(records.map(({ operation, outcome, detail }) => [operation, outcome, detail])).toEqual([
@@ -1954,10 +1964,10 @@ describe("moveFormerTenantKey", () => {
       ],
     ]);
     const opened = former.opened.count;
-    await moveFormerTenantKey({ config, env, tenant: "acme", recordAccess });
+    await moveFormerTenantKey({ laws: [gdpr], config, env, tenant: "acme", recordAccess });
     expect(former.opened.count).toBe(opened);
     // A tenant no former store holds is left for the start to make anew.
-    await moveFormerTenantKey({ config, env, tenant: "globex", recordAccess });
+    await moveFormerTenantKey({ laws: [gdpr], config, env, tenant: "globex", recordAccess });
     expect(await current.get("globex")).toBeNull();
   });
 
@@ -1972,6 +1982,7 @@ describe("moveFormerTenantKey", () => {
     };
     records.length = 0;
     await moveFormerTenantKey({
+      laws: [gdpr],
       config: own({
         tenantKeys: sourceOf(current),
         formerTenantKeys: [defineTenantKeyStore(() => stuck)],
@@ -1990,6 +2001,7 @@ describe("moveFormerTenantKey", () => {
     const store = createMemoryTenantKeyStore();
     const named = counting(store);
     await moveFormerTenantKey({
+      laws: [gdpr],
       config: own({ tenantKeys: named.source }),
       env,
       tenant: "acme",
@@ -1998,10 +2010,14 @@ describe("moveFormerTenantKey", () => {
     expect(named.opened.count).toBe(0);
     const former = counting(store);
     await moveFormerTenantKey({
-      config: resolveConfig({
-        storage: bare(),
-        runtime: { personalData: { formerTenantKeys: [former.source] } },
-      }),
+      laws: [gdpr],
+      config: resolveConfig(
+        {
+          storage: bare(),
+          runtime: { personalData: { formerTenantKeys: [former.source] } },
+        },
+        [gdpr],
+      ),
       env,
       tenant: "acme",
       recordAccess,
@@ -2019,9 +2035,13 @@ describe("moveFormerTenantKey", () => {
       tenantKeys: sourceOf(current, closed, "current"),
       formerTenantKeys: [down],
     });
-    const refusal = await moveFormerTenantKey({ config, env, tenant: "acme", recordAccess }).catch(
-      (error: unknown) => error,
-    );
+    const refusal = await moveFormerTenantKey({
+      laws: [gdpr],
+      config,
+      env,
+      tenant: "acme",
+      recordAccess,
+    }).catch((error: unknown) => error);
     expect(refusal).toEqual(
       new ConfigurationError(
         "The tenant key store holds no key for tenant acme, and a store runtime.personalData.formerTenantKeys names may hold it, which could not be moved there, as the error's cause says",
@@ -2037,6 +2057,7 @@ describe("moveFormerTenantKey", () => {
       formerTenantKeys: [sourceOf(one), sourceOf(two)],
     });
     const different = await moveFormerTenantKey({
+      laws: [gdpr],
       config: apart,
       env,
       tenant: "acme",
@@ -2097,6 +2118,7 @@ describe("a copy of a tenant's forgetting while the store its configuration name
       "ConfigurationError: The copy of tenant acme's key in the tenant key store default's configuration names holds its forgetting, and the store acme's own configuration names holds a live record of it, made anew since: forget acme if it is not meant to live again, after which the copy goes, or remove the copy despite its forgetting",
     ]);
     const kept = await removeKeyCopiesOf({
+      laws: [gdpr],
       recordAccess: null,
       config: unused,
       project: { config, tenants: ["default"] },

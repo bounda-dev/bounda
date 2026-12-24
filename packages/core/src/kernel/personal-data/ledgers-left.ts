@@ -5,6 +5,7 @@ import { configForTenant } from "../../config/define-config.ts";
 import type { ResolvedConfig } from "../../config/types.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AppEnv } from "../../register/index.ts";
+import type { Law } from "../laws/law.ts";
 import { discloseAgain } from "../recipients/again.ts";
 import type { CurrentAddressFunction } from "../recipients/build.ts";
 import type { RecordLedgerClear } from "./access.ts";
@@ -46,6 +47,8 @@ export interface LedgersLeft {
 export interface ReachLedgersLeftArgs {
   // Without it, the stores `config` names alone.
   readonly project: AppProject | undefined;
+  // Those the app is under, which judge each configuration `project` reaches.
+  readonly laws: readonly Law[];
   // The app's own configuration.
   readonly config: ResolvedConfig;
   readonly env: AppEnv;
@@ -64,6 +67,7 @@ export interface ReachLedgersLeftFunction {
 // `unreached` under the tenant.
 export const reachLedgersLeft: ReachLedgersLeftFunction = async ({
   project,
+  laws,
   config,
   env,
   tenant,
@@ -120,6 +124,7 @@ export const reachLedgersLeft: ReachLedgersLeftFunction = async ({
   }[] = [];
   const { ledgers, unreached } = await reachTenants({
     config: project.config,
+    laws,
     env,
     first: tenant,
     firstConfig: configForTenant({ config: project.config, tenant }),

@@ -1,4 +1,4 @@
-import { cloudflare } from "@bounda-dev/cloudflare";
+import { cloudflare, durableObjectTenantKeys } from "@bounda-dev/cloudflare";
 import { witnessObjects } from "@bounda-dev/cloudflare/testing";
 import {
   type AppRegistry,
@@ -168,6 +168,44 @@ describe("createBounda on Cloudflare", () => {
         config: { storage: cloudflare({ binding: "ORDERS" }) },
       }),
     ).toThrow(ConfigurationError);
+  });
+
+  it("refuses at once a store kept where the app's laws do not allow it: the registry's, and the GDPR without one", () => {
+    env.STORE = storeNamespace().namespace;
+    const storage = cloudflare({ jurisdiction: "eu" });
+    const tenantKeys = (jurisdiction: "eu" | "fedramp") =>
+      durableObjectTenantKeys({ storage: cloudflare({ jurisdiction }) });
+    const config = (jurisdiction: "eu" | "fedramp") => ({
+      storage,
+      runtime: { personalData: { tenantKeys: tenantKeys(jurisdiction) } },
+    });
+    const refused =
+      /^runtime\.personalData\.tenantKeys keeps its data in "fedramp" without a safeguard, /;
+    const registry = { aggregates: {}, readModels: {} } as Registry;
+    expect(() => createBounda({ config: config("fedramp") })).toThrow(refused);
+    expect(() => createBounda({ config: config("fedramp"), registry })).toThrow(refused);
+    expect(() =>
+      createBounda({
+        config: config("eu"),
+        registry: { ...registry, personalData: { laws: ["ccpa"] } } as unknown as Registry,
+      }),
+    ).toThrow(
+      new ConfigurationError(
+        'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr"',
+      ),
+    );
+    // A declaration that exports no laws is refused as the start refuses it, never read as the GDPR.
+    expect(() =>
+      createBounda({
+        config: { storage: cloudflare() },
+        registry: { ...registry, personalData: {} } as unknown as Registry,
+      }),
+    ).toThrow(
+      new ConfigurationError(
+        'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr"',
+      ),
+    );
+    expect(() => createBounda({ config: config("eu"), registry })).not.toThrow();
   });
 
   it("refuses at once a middleware without a tenant", () => {

@@ -3557,6 +3557,162 @@ export default { storage: adapter };
     );
   });
 
+  it("migrates where an app module does not import, under the laws bounda.personal-data.ts names", async () => {
+    const root = await migrating();
+    await mkdir(join(root, ".bounda"));
+    await writeFile(
+      join(root, ".bounda/registry.ts"),
+      'throw new Error("an app module that does not import");\n',
+    );
+    await writeFile(join(root, "bounda.personal-data.ts"), 'export const laws = ["gdpr"];\n');
+    const migrated = await cli(["migrate"], root);
+    expect(migrated.stderr).toBe("");
+    expect(migrated.code).toBe(EXIT_OK);
+    expect(migrated.stdout).toContain("migrated\n  storage  storage  2 of 2\n");
+    const unloaded = await cli(["status", "--error-text"], root);
+    expect(unloaded.code).toBe(EXIT_FAILURE);
+    expect(unloaded.stderr).toContain("an app module that does not import");
+  });
+
+  // A project that keeps a read model in the United States under a storage in the European Union,
+  // without the safeguard the GDPR takes there, and notes every store a command opens.
+  const misplaced = async (personalData?: string): Promise<string> => {
+    const root = await migrating();
+    const config = join(root, "bounda.config.ts");
+    await writeFile(
+      config,
+      (await readFile(config, "utf8"))
+        .replaceAll(
+          'async () => { throw new Error("not opened by migrate"); }',
+          'async () => { globalThis.storesOpened = true; throw new Error("opened"); }',
+        )
+        .replace(
+          "export default { storage: adapter };",
+          'export default { storage: { ...adapter, location: "eu" }, readModels: { search: { ...adapter, location: "us" } } };',
+        ),
+    );
+    await mkdir(join(root, ".bounda"));
+    await writeFile(
+      join(root, ".bounda/registry.ts"),
+      "export const registry = { aggregates: {}, readModels: {} };\n",
+    );
+    if (personalData !== undefined) {
+      await writeFile(join(root, "bounda.personal-data.ts"), personalData);
+    }
+    return root;
+  };
+  const untouched = (): void => {
+    expect(Reflect.get(globalThis, "migratedScopes")).toBeUndefined();
+    expect(Reflect.get(globalThis, "storesOpened")).toBeUndefined();
+  };
+
+  it.each([
+    ["migrate", ["migrate"]],
+    ["rekey", ["rekey"]],
+    ["tenant-key rewrap-master", ["tenant-key", "rewrap-master"]],
+    ["tenant-key status", ["tenant-key", "status"]],
+    ["tenant-key remove-stale", ["tenant-key", "remove-stale"]],
+    ["forget-ledger prune --all-tenants", ["forget-ledger", "prune", "--all-tenants"]],
+    ["personal-data changes --all-tenants", ["personal-data", "changes", "--all-tenants"]],
+  ])(
+    "refuses with %s a store kept where the app's laws do not allow it, and writes nothing: under the GDPR without a bounda.personal-data.ts, and under those it names",
+    async (_, command) => {
+      process.env.BOUNDA_ERROR_TEXT = "include";
+      try {
+        for (const personalData of [undefined, 'export const laws = ["gdpr"];\n']) {
+          Reflect.deleteProperty(globalThis, "migratedScopes");
+          Reflect.deleteProperty(globalThis, "storesOpened");
+          const refused = await cli(command, await misplaced(personalData));
+          expect(refused.code).toBe(EXIT_FAILURE);
+          expect(refused.stdout).toBe("");
+          expect(besidesLogs(refused.stderr)).toMatch(
+            /^error: readModels\.search keeps its data in "us" without a safeguard, storage keeps the app's in "eu", /,
+          );
+          untouched();
+        }
+      } finally {
+        delete process.env.BOUNDA_ERROR_TEXT;
+      }
+    },
+  );
+
+  it.each([
+    ["migrate", ["migrate"]],
+    ["rekey", ["rekey"]],
+    ["tenant-key rewrap-master", ["tenant-key", "rewrap-master"]],
+    ["tenant-key status", ["tenant-key", "status"]],
+  ])(
+    "stops %s, which reads the laws alone, for a bounda.personal-data.ts whose laws Bounda refuses or that does not import",
+    async (_, command) => {
+      Reflect.deleteProperty(globalThis, "migratedScopes");
+      const placed = async (personalData: string): Promise<string> => {
+        const root = await migrating();
+        await writeFile(join(root, "bounda.personal-data.ts"), personalData);
+        return root;
+      };
+      expect(await cli(command, await placed("export const laws = [];\n"))).toEqual({
+        code: EXIT_FAILURE,
+        stdout: "",
+        stderr:
+          'error: bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr"\n',
+      });
+      expect(await cli(command, await placed('export const laws = ["gdpr", "ccpa"];\n'))).toEqual({
+        code: EXIT_FAILURE,
+        stdout: "",
+        stderr:
+          'error: bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr"\n',
+      });
+      expect(
+        await cli(command, await placed('throw new Error("personal data does not import");\n')),
+      ).toEqual({
+        code: EXIT_FAILURE,
+        stdout: "",
+        stderr: "error: personal data does not import\n",
+      });
+      expect(Reflect.get(globalThis, "migratedScopes")).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["forgotten", ["forgotten", "--since", "0"]],
+    ["restore", ["restore", "copy.db"]],
+    ["forget-ledger prune", ["forget-ledger", "prune"]],
+    ["tenant-key remove-stale", ["tenant-key", "remove-stale"]],
+    ["forget-ledger prune --all-tenants", ["forget-ledger", "prune", "--all-tenants"]],
+    ["personal-data changes --all-tenants", ["personal-data", "changes", "--all-tenants"]],
+  ] as const)(
+    "stops %s, which loads the registry, for a declaration whose laws Bounda refuses or that exports none, as the start does",
+    async (_, command) => {
+      process.env.BOUNDA_ERROR_TEXT = "include";
+      try {
+        const none =
+          'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr"';
+        for (const [declared, refusal] of [
+          ["{ laws: [] }", none],
+          ["{}", none],
+          [
+            '{ laws: ["ccpa"] }',
+            'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr"',
+          ],
+        ] as const) {
+          Reflect.deleteProperty(globalThis, "storesOpened");
+          const root = await misplaced();
+          await writeFile(
+            join(root, ".bounda/registry.ts"),
+            `export const registry = { aggregates: {}, readModels: {}, personalData: ${declared} };\n`,
+          );
+          const refused = await cli(command, root);
+          expect(refused.code).toBe(EXIT_FAILURE);
+          expect(refused.stdout).toBe("");
+          expect(besidesLogs(refused.stderr)).toBe(`error: ${refusal}\n`);
+          expect(Reflect.get(globalThis, "storesOpened")).toBeUndefined();
+        }
+      } finally {
+        delete process.env.BOUNDA_ERROR_TEXT;
+      }
+    },
+  );
+
   it("opens a file its storage encrypts under the keys of the tenant --tenant names, as forgotten does", async () => {
     const fixture = resolve(import.meta.dirname, "fixtures/rebuild-project");
     process.env.ENCRYPTED_MASTER = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(

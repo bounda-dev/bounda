@@ -3,6 +3,7 @@ import { resolveConfig } from "../../config/schema.ts";
 import type { ProjectConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { silentLogger } from "../../contracts/logger.ts";
+import { gdpr } from "../../kernel/laws/gdpr.ts";
 import { toBase64 } from "../../kernel/personal-data/crypto.ts";
 import { buildKeyWrapper } from "../../kernel/personal-data/key-wrapper.ts";
 import { masterKey } from "../../kernel/personal-data/master-key.ts";
@@ -444,17 +445,21 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
         await one.put("acme", record(["t-1"]), null);
         await two.put("acme", { ...record([]), forgotten: FORGOTTEN }, null);
         await one.put("globex", record(["g-1"]), null);
-        const config = resolveConfig({
-          storage: memory(),
-          runtime: {
-            personalData: {
-              tenantKeys: defineTenantKeyStore(() => unclosed(two)),
-              formerTenantKeys: [defineTenantKeyStore(() => unclosed(one))],
+        const config = resolveConfig(
+          {
+            storage: memory(),
+            runtime: {
+              personalData: {
+                tenantKeys: defineTenantKeyStore(() => unclosed(two)),
+                formerTenantKeys: [defineTenantKeyStore(() => unclosed(one))],
+              },
             },
           },
-        });
+          [gdpr],
+        );
         expect(
           await removeKeyCopiesOf({
+            laws: [gdpr],
             recordAccess: null,
             project: undefined,
             config,
@@ -491,19 +496,23 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
         await one.put("acme", record(["t-1"]), null);
         const forgetting = { ...record([]), forgotten: FORGOTTEN };
         await two.put("acme", forgetting, null);
-        const config = resolveConfig({
-          storage: memory(),
-          runtime: {
-            personalData: {
-              tenantKeys: defineTenantKeyStore(() => unclosed(current)),
-              formerTenantKeys: [
-                defineTenantKeyStore(() => unclosed(one)),
-                defineTenantKeyStore(() => unclosed(two)),
-              ],
+        const config = resolveConfig(
+          {
+            storage: memory(),
+            runtime: {
+              personalData: {
+                tenantKeys: defineTenantKeyStore(() => unclosed(current)),
+                formerTenantKeys: [
+                  defineTenantKeyStore(() => unclosed(one)),
+                  defineTenantKeyStore(() => unclosed(two)),
+                ],
+              },
             },
           },
-        });
+          [gdpr],
+        );
         const { removed, refused, unreached } = await removeKeyCopiesOf({
+          laws: [gdpr],
           recordAccess: null,
           project: undefined,
           config,
@@ -549,12 +558,16 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
         expect(stale.map(({ tenant, named }) => [tenant, named])).toEqual([["acme", "anew"]]);
         // Not even the tenant's own app removes it, nor moves it over its live record.
         const own = await removeKeyCopiesOf({
+          laws: [gdpr],
           recordAccess: null,
           project: undefined,
-          config: resolveConfig({
-            storage: memory(),
-            runtime: { personalData: { tenantKeys: twoKeys, formerTenantKeys: [oneKeys] } },
-          }),
+          config: resolveConfig(
+            {
+              storage: memory(),
+              runtime: { personalData: { tenantKeys: twoKeys, formerTenantKeys: [oneKeys] } },
+            },
+            [gdpr],
+          ),
           env: {},
           tenant: "acme",
         });

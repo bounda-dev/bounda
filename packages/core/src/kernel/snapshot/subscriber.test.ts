@@ -7,6 +7,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { createAggregateLoader } from "../aggregate/load-aggregate.ts";
 import { deserializeFold, serializeFold } from "../aggregate/snapshot-codec.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { NO_STORED_MARKS } from "../personal-data/stored-marks.ts";
 import { ATTRIBUTES, SPAN_EVENTS, tracer } from "../telemetry.ts";
 import { installFakeTelemetry } from "../telemetry-fake.ts";
@@ -37,13 +38,16 @@ interface SetUpArgs {
 
 const setUp = async ({ aggregate: name = "order", strict = false }: SetUpArgs = {}) => {
   const adapter = memory();
-  const config = resolveConfig({
-    storage: adapter,
-    ports: { order: { notifier: "silent" } },
-    runtime: {
-      overrides: { order: { snapshot: { every: 2 } }, ticker: { snapshot: { every: 1 } } },
+  const config = resolveConfig(
+    {
+      storage: adapter,
+      ports: { order: { notifier: "silent" } },
+      runtime: {
+        overrides: { order: { snapshot: { every: 2 } }, ticker: { snapshot: { every: 1 } } },
+      },
     },
-  });
+    [gdpr],
+  );
   const aggregate = buildAggregates({ registry, ports: choosePorts(registry, config), config })
     .byName[name];
   if (aggregate === undefined || !takesSnapshots(aggregate)) throw new Error("no aggregate");

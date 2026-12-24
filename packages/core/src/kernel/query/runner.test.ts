@@ -7,6 +7,7 @@ import { memory } from "../../memory/index.ts";
 import type { PayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import type { ModulePorts } from "../ports/ports.ts";
 import { buildReadModels } from "../read-model/build-read-models.ts";
 import { tracer } from "../telemetry.ts";
@@ -109,7 +110,7 @@ const registry: Registry = {
 const unrestricted = { restrictions: async () => [] };
 
 const setup = async (ports: ModulePorts = {}, vouch?: QueryVouch) => {
-  const config = resolveConfig({ storage: memory() });
+  const config = resolveConfig({ storage: memory() }, [gdpr]);
   const readModels = await buildReadModels({ registry, config, logger: silentLogger });
   const table = readModels.byName.orderSummary?.storage.table as unknown as Table<Row>;
   await table.insert({ orderId: "o-1", customerId: "c-1", total: 10 });
@@ -259,7 +260,7 @@ describe("buildQueries", () => {
     };
     const readModels = await buildReadModels({
       registry: duplicated,
-      config: resolveConfig({ storage: memory() }),
+      config: resolveConfig({ storage: memory() }, [gdpr]),
       logger: silentLogger,
     });
     expect(() => buildQueries({ readModels })).toThrow(
@@ -281,7 +282,7 @@ describe("buildQueries", () => {
     };
     const readModels = await buildReadModels({
       registry: broken,
-      config: resolveConfig({ storage: memory() }),
+      config: resolveConfig({ storage: memory() }, [gdpr]),
       logger: silentLogger,
     });
     expect(() => buildQueries({ readModels })).toThrow(
@@ -310,7 +311,7 @@ describe("buildQueries", () => {
             },
           },
         },
-        config: resolveConfig({ storage: memory() }),
+        config: resolveConfig({ storage: memory() }, [gdpr]),
         logger: silentLogger,
       });
     for (const field of ["client", "table", "actor"]) {
@@ -340,7 +341,7 @@ describe("buildQueries", () => {
           },
         },
       },
-      config: resolveConfig({ storage: memory() }),
+      config: resolveConfig({ storage: memory() }, [gdpr]),
       logger: silentLogger,
     });
     const runner = createQueryRunner({

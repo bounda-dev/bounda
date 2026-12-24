@@ -24,6 +24,7 @@ import type { CountryCode, GdprRecipient } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { type FieldsRecord, fieldBuilder } from "../../modules/view.ts";
 import { schemaArgs } from "../aggregate/build-aggregates.ts";
+import { lawsOf } from "../laws/declared.ts";
 import { decisionUnderLaws, type Law, type PlacedStore, underLaws } from "../laws/law.ts";
 import { buildPortReturns, portsByCategory } from "../ports/returns.ts";
 import { processStateArgs } from "../process/deadlines.ts";
@@ -824,7 +825,7 @@ const lawsAsked = (declared: readonly Law[], law: PrivacyLaw | undefined): reado
  * under.
  */
 export const personalDataInventory: PersonalDataInventoryFunction = ({ registry, config, law }) => {
-  const resolved = resolveConfig(config);
+  const resolved = resolveConfig(config, lawsOf(registry.personalData));
   const categories = buildPersonalCategories({
     module: registry.personalData,
     retention: resolved.runtime.personalData.retention,

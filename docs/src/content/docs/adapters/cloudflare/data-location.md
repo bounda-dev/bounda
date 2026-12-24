@@ -60,6 +60,13 @@ declares no location, and on one under another regime, unless it declares the
 [`bounda personal-data inventory`](/reference/cli/declaration/#bounda-personal-data-inventory) refuses
 the same.
 
+Which regime takes which safeguard is for the privacy laws the app is under to say, and
+[everything that takes the configuration judges it under them](/personal-data/transfers/#what-is-refused).
+The tenant's object when it starts, `createBoundaKeeper` and a `createWorker` given the `registry`
+read them there. `boundaNamespace`, `tenantStub` and a `createWorker` without the `registry` take
+them as `laws`, the `laws` that `bounda.personal-data.ts` exports, and judge under the GDPR alone
+without them, as an app without that file is.
+
 | What | How it says where it is |
 | --- | --- |
 | Keepers: `durableObjectTenantKeys({ storage })`, `durableObjectForgetLedger({ storage })` | They are in `storage`'s jurisdiction, unless they name [one of their own](#keepers-in-another-jurisdiction) |

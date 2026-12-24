@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { resolveConfig } from "../../config/schema.ts";
 import type { TenantConfigArgs } from "../../config/types.ts";
 import { silentLogger } from "../../contracts/logger.ts";
+import { gdpr } from "../../kernel/laws/gdpr.ts";
 import { defineForgetLedger } from "../../kernel/personal-data/forget-ledger.ts";
 import { FORGET_LEDGER_STORE_MARK, landedRowIn } from "../../kernel/personal-data/landing.ts";
 import {
@@ -993,8 +994,9 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       });
       for (const project of [undefined, { config, tenants: ["tenant-b"] }]) {
         const left = await reachLedgersLeft({
+          laws: [gdpr],
           project,
-          config: resolveConfig(config({ tenant: "tenant-a" })),
+          config: resolveConfig(config({ tenant: "tenant-a" }), [gdpr]),
           env: {},
           tenant: "tenant-a",
           named: null,
@@ -1037,11 +1039,15 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       const otherRow = await landedRowIn(other);
       const left = () =>
         reachLedgersLeft({
+          laws: [gdpr],
           project: undefined,
-          config: resolveConfig({
-            storage: memory(),
-            runtime: { personalData: { formerForgetLedgers: [source] } },
-          }),
+          config: resolveConfig(
+            {
+              storage: memory(),
+              runtime: { personalData: { formerForgetLedgers: [source] } },
+            },
+            [gdpr],
+          ),
           env: {},
           tenant: "tenant-a",
           named: null,

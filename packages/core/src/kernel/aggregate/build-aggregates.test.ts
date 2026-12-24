@@ -4,6 +4,7 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { PayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { NO_STORED_MARKS } from "../personal-data/stored-marks.ts";
 import { choosePorts, orderAggregate, orderRegistry } from "../test-support.ts";
 import { buildAggregates } from "./build-aggregates.ts";
@@ -11,7 +12,7 @@ import { foldState } from "./fold-state.ts";
 
 const ports = choosePorts(
   orderRegistry,
-  resolveConfig({ storage: memory(), ports: { order: { notifier: "silent" } } }),
+  resolveConfig({ storage: memory(), ports: { order: { notifier: "silent" } } }, [gdpr]),
 );
 
 describe("buildAggregates", () => {
@@ -185,27 +186,35 @@ describe("buildAggregates", () => {
       aggregates: { order: { ...orderAggregate, stateFingerprint: "abc" } },
       readModels: {},
     };
-    const config = resolveConfig({
-      storage: memory(),
-      ports: { order: { notifier: "silent" } },
-      runtime: { overrides: { order: { snapshot: { every: 50, verify: 0.5, version: 3 } } } },
-    });
+    const config = resolveConfig(
+      {
+        storage: memory(),
+        ports: { order: { notifier: "silent" } },
+        runtime: { overrides: { order: { snapshot: { every: 50, verify: 0.5, version: 3 } } } },
+      },
+      [gdpr],
+    );
     expect(buildAggregates({ registry, ports, config }).byName.order?.snapshot).toEqual({
       every: 50,
       verify: 0.5,
       fingerprint: "abc:3",
     });
     expect(buildAggregates({ registry, ports }).byName.order?.snapshot).toBeNull();
-    const without = resolveConfig({ storage: memory(), ports: { order: { notifier: "silent" } } });
+    const without = resolveConfig({ storage: memory(), ports: { order: { notifier: "silent" } } }, [
+      gdpr,
+    ]);
     expect(buildAggregates({ registry, ports, config: without }).byName.order?.snapshot).toBeNull();
   });
 
   it("refuses snapshots for an aggregate whose registry has no state fingerprint", () => {
-    const config = resolveConfig({
-      storage: memory(),
-      ports: { order: { notifier: "silent" } },
-      runtime: { overrides: { order: { snapshot: { every: 50 } } } },
-    });
+    const config = resolveConfig(
+      {
+        storage: memory(),
+        ports: { order: { notifier: "silent" } },
+        runtime: { overrides: { order: { snapshot: { every: 50 } } } },
+      },
+      [gdpr],
+    );
     expect(() => buildAggregates({ registry: orderRegistry, ports, config })).toThrow(
       new ConfigurationError(
         'runtime.overrides.order.snapshot: the registry has no state fingerprint for "order"; run bounda generate',

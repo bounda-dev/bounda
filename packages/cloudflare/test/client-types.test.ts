@@ -6,6 +6,7 @@ import type {
   DeadLetter,
   DispatchResult,
   PartialSafeguard,
+  PrivacyLaw,
   Registry,
   ScheduledDispatch,
   StoredDispatch,
@@ -31,7 +32,13 @@ import {
   type RpcOutcome,
 } from "../src/index.ts";
 import type { SamplesStub } from "../src/samples.ts";
-import { tenantStub } from "../src/tenant-stub.ts";
+import {
+  type BoundaNamespaceArgs,
+  boundaNamespace,
+  type TenantStubArgs,
+  tenantStub,
+} from "../src/tenant-stub.ts";
+import type { CreateWorkerArgs } from "../src/worker.ts";
 import type { regionRegistry, registry } from "./app.ts";
 import type { Store } from "./test-worker.ts";
 
@@ -84,6 +91,19 @@ describe("tenantStub", () => {
       DurableObjectStub & BoundaStub & SamplesStub
     >();
     expectTypeOf<ReturnType<typeof typed>>().toExtend<SamplesStub>();
+  });
+
+  it("takes, as boundaNamespace and createWorker do, the laws the app is under by name, as its registry declares them", () => {
+    type Named = readonly PrivacyLaw[] | undefined;
+    expectTypeOf<BoundaNamespaceArgs["laws"]>().toEqualTypeOf<Named>();
+    expectTypeOf<TenantStubArgs["laws"]>().toEqualTypeOf<Named>();
+    expectTypeOf<CreateWorkerArgs["laws"]>().toEqualTypeOf<Named>();
+    expectTypeOf<NonNullable<Registry["personalData"]>["laws"]>().toExtend<
+      NonNullable<BoundaNamespaceArgs["laws"]>
+    >();
+    const config = { storage: cloudflare() };
+    // @ts-expect-error a law Bounda does not admit
+    void (() => boundaNamespace({ config, env, laws: ["ccpa"] }));
   });
 });
 

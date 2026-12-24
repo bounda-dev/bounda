@@ -17,6 +17,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { REDACTION_SCRUB_COMMAND } from "../personal-data/redaction.ts";
 import {
   LIFT_RESTRICTION_COMMAND,
@@ -1659,7 +1660,7 @@ describe("a scheduled command stored by other code", () => {
     const [entry] = await storage.scheduler.list();
     expect(entry).toMatchObject({ attempts: 0, command: { type: LIFT_RESTRICTION_COMMAND } });
     expect(new Date(entry?.executeAt ?? 0).getTime()).toBe(
-      at + resolveConfig({ storage: adapter }).runtime.dispatcher.backoff.baseDelayMs,
+      at + resolveConfig({ storage: adapter }, [gdpr]).runtime.dispatcher.backoff.baseDelayMs,
     );
     expect(await storage.deadLetterStore.count()).toBe(0);
     await app.stop();

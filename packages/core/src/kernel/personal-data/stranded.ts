@@ -5,6 +5,7 @@ import { resolveConfig } from "../../config/schema.ts";
 import type { ProjectConfig } from "../../config/types.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
+import { lawsOf } from "../laws/declared.ts";
 import { tenantIdOf } from "../tenant.ts";
 import {
   type ForgetLedgerSource,
@@ -108,7 +109,8 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
 }) => {
   const tenant = tenantIdOf(asked);
   const tenantConfig = configForTenant({ config, tenant });
-  const resolved = resolveConfig(tenantConfig);
+  const laws = lawsOf(registry.personalData);
+  const resolved = resolveConfig(tenantConfig, laws);
   const ledgerConfig = resolved.runtime.personalData.forgetLedger;
   if (ledgerConfig === null && resolved.runtime.personalData.formerForgetLedgers.length === 0) {
     throw refused(
@@ -124,6 +126,7 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
   const reached: ReachedStore[] = [];
   const { ledgers, unreached } = await reachTenants({
     config,
+    laws,
     env,
     first: tenant,
     firstConfig: tenantConfig,
@@ -156,6 +159,7 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
   try {
     const entries = await withTenantStorage({
       config: tenantConfig,
+      laws,
       env,
       tenant,
       rules: (recorded) => {

@@ -5,6 +5,7 @@ import { resolveConfig } from "../../config/schema.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { createRecordingLogger } from "../test-support.ts";
 import { createFileEncryptions, FILE_ENCRYPTION_RETRY_MS } from "./file-encryption.ts";
 
@@ -45,10 +46,13 @@ describe("createFileEncryptions", () => {
     const storage = fileIn("data/acme.db", "current");
     const rows = fileIn("data/rows.db", "earlier");
     const files = createFileEncryptions({
-      config: resolveConfig({
-        storage: storage.adapter,
-        readModels: { rows: rows.adapter, plain: memory() },
-      }),
+      config: resolveConfig(
+        {
+          storage: storage.adapter,
+          readModels: { rows: rows.adapter, plain: memory() },
+        },
+        [gdpr],
+      ),
       clock: createFixedClock(),
       logger: createRecordingLogger().logger,
     });
@@ -63,7 +67,7 @@ describe("createFileEncryptions", () => {
     const clock = createFixedClock();
     const recording = createRecordingLogger();
     const files = createFileEncryptions({
-      config: resolveConfig({ storage: storage.adapter }),
+      config: resolveConfig({ storage: storage.adapter }, [gdpr]),
       clock,
       logger: recording.logger,
     });
@@ -115,7 +119,7 @@ describe("createFileEncryptions", () => {
     };
     const recording = createRecordingLogger();
     const files = createFileEncryptions({
-      config: resolveConfig({ storage: failing }),
+      config: resolveConfig({ storage: failing }, [gdpr]),
       clock: createFixedClock(),
       logger: recording.logger,
     });
@@ -139,7 +143,7 @@ describe("createFileEncryptions", () => {
     const storage = fileIn("data/acme.db", "current");
     const clock = createFixedClock();
     const files = createFileEncryptions({
-      config: resolveConfig({ storage: storage.adapter }),
+      config: resolveConfig({ storage: storage.adapter }, [gdpr]),
       clock,
       logger: createRecordingLogger().logger,
     });
@@ -157,7 +161,7 @@ describe("createFileEncryptions", () => {
     const storage = fileIn("data/acme.db", "earlier");
     const clock = createFixedClock(new Date("2026-01-01T00:10:00.000Z"));
     const files = createFileEncryptions({
-      config: resolveConfig({ storage: storage.adapter }),
+      config: resolveConfig({ storage: storage.adapter }, [gdpr]),
       clock,
       logger: createRecordingLogger().logger,
     });
@@ -171,7 +175,9 @@ describe("createFileEncryptions", () => {
     const clear = fileIn("data/acme.db", "clear");
     const earlier = fileIn("data/rows.db", "earlier");
     const files = createFileEncryptions({
-      config: resolveConfig({ storage: clear.adapter, readModels: { rows: earlier.adapter } }),
+      config: resolveConfig({ storage: clear.adapter, readModels: { rows: earlier.adapter } }, [
+        gdpr,
+      ]),
       clock: createFixedClock(),
       logger: createRecordingLogger().logger,
     });

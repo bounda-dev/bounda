@@ -10,6 +10,7 @@ import type { PayloadArgs } from "../../modules/payload.ts";
 import type { ProcessCorrelation } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
 import { deriveIdempotencyKey } from "../shared/idempotency-key.ts";
 import {
@@ -108,10 +109,13 @@ const processesOf = (registry: Registry, config: ResolvedConfig) =>
   });
 
 describe("buildProcesses", () => {
-  const config = resolveConfig({
-    storage: memory(),
-    ports: { order: { notifier: "memory" } },
-  });
+  const config = resolveConfig(
+    {
+      storage: memory(),
+      ports: { order: { notifier: "memory" } },
+    },
+    [gdpr],
+  );
 
   it("compiles config, state defaults, handlers and timeout", () => {
     const { all, byEvent } = processesOf(registry, config);
@@ -148,14 +152,17 @@ describe("buildProcesses", () => {
     };
     const built = processesOf(
       withoutTimeout,
-      resolveConfig({
-        storage: memory(),
-        ports: { order: { notifier: "memory" } },
-        runtime: {
-          processes: { timeout: "1h" },
-          overrides: { order: { processes: { handlerTimeout: "2m" } } },
+      resolveConfig(
+        {
+          storage: memory(),
+          ports: { order: { notifier: "memory" } },
+          runtime: {
+            processes: { timeout: "1h" },
+            overrides: { order: { processes: { handlerTimeout: "2m" } } },
+          },
         },
-      }),
+        [gdpr],
+      ),
     );
     expect(built.all[0]?.lifetimeMs).toBe(3_600_000);
     expect(built.all[0]?.handlerTimeoutMs).toBe(120_000);
@@ -575,7 +582,9 @@ describe("buildProcesses", () => {
 });
 
 describe("the names of a process", () => {
-  const config = resolveConfig({ storage: memory(), ports: { purchase: { notifier: "memory" } } });
+  const config = resolveConfig({ storage: memory(), ports: { purchase: { notifier: "memory" } } }, [
+    gdpr,
+  ]);
   // The aggregate `purchase` was `shop`, and its process `checkout` was `payment`; `refund` is
   // retired, and was `giveBack`.
   const renamed: Registry = {
@@ -1353,7 +1362,7 @@ describe("process ports", () => {
     expect(() =>
       choosePorts(
         withAudit,
-        resolveConfig({ storage: memory(), ports: { order: { notifier: "memory" } } }),
+        resolveConfig({ storage: memory(), ports: { order: { notifier: "memory" } } }, [gdpr]),
       ),
     ).toThrow(
       'Aggregate "order", port "audit": choose an implementation with ports.order.audit. Available: "log", "memory"',
@@ -1546,10 +1555,13 @@ describe("processes that listen to other aggregates", () => {
   });
 
   it("refuse at boot another aggregate's event whose payload has no id field and that correlate leaves out", () => {
-    const config = resolveConfig({
-      storage: memory(),
-      ports: { order: { notifier: "memory" } },
-    });
+    const config = resolveConfig(
+      {
+        storage: memory(),
+        ports: { order: { notifier: "memory" } },
+      },
+      [gdpr],
+    );
     const byReference = ({ z }: PayloadArgs) => z.object({ reference: z.string() });
     const referenced = {
       ...payment,
@@ -1584,10 +1596,13 @@ describe("processes that listen to other aggregates", () => {
   });
 
   it("refuse at boot to read the id field through a payload schema that is not a plain object", () => {
-    const config = resolveConfig({
-      storage: memory(),
-      ports: { order: { notifier: "memory" } },
-    });
+    const config = resolveConfig(
+      {
+        storage: memory(),
+        ports: { order: { notifier: "memory" } },
+      },
+      [gdpr],
+    );
     const transformed = ({ z }: PayloadArgs) =>
       z.object({ orderId: z.string() }).transform((payload) => ({ ...payload, at: "now" }));
     const piped = {
@@ -1613,10 +1628,13 @@ describe("processes that listen to other aggregates", () => {
   });
 
   it("refuse at boot a correlate that is not a function, returns no list, names no event or names one twice", () => {
-    const config = resolveConfig({
-      storage: memory(),
-      ports: { order: { notifier: "memory" } },
-    });
+    const config = resolveConfig(
+      {
+        storage: memory(),
+        ports: { order: { notifier: "memory" } },
+      },
+      [gdpr],
+    );
     const withModule = (correlate: unknown): Registry => {
       const registry = withCorrelate(undefined);
       const order = registry.aggregates.order as Registry["aggregates"][string];

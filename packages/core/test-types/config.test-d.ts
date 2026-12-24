@@ -30,6 +30,7 @@ import type {
   PersonalDataForgottenReason,
   PersonalSchema,
   PersonSchema,
+  PrivacyLaw,
   RecipientKind,
   RecipientLaws,
   RecipientStatus,
@@ -1056,6 +1057,18 @@ describe("location", () => {
     expectTypeOf(checkPlacement).toEqualTypeOf<CheckPlacementFunction>();
     expectTypeOf(checkPlacement).parameter(0).toEqualTypeOf<CheckPlacementArgs>();
     expectTypeOf<CheckPlacementArgs["where"]>().toEqualTypeOf<DataLocation | undefined>();
+    // The laws that judge it, by name, required.
+    expectTypeOf<CheckPlacementArgs["laws"]>().toEqualTypeOf<readonly PrivacyLaw[]>();
+    const placed = { path: "readModels.search", holder: {}, where: undefined, fix: () => "" };
+    checkPlacement({ ...placed, laws: ["gdpr"] });
+    // @ts-expect-error the laws are said, never presumed
+    checkPlacement(placed);
+    // @ts-expect-error a law Bounda does not admit
+    checkPlacement({ ...placed, laws: ["ccpa"] });
+    // An adapter's own check is handed them with the configuration.
+    expectTypeOf<NonNullable<AdapterDefinition["check"]>>().toEqualTypeOf<
+      (config: Config, laws: readonly PrivacyLaw[]) => void
+    >();
   });
 
   it("takes no safeguard in the European Economic Area, or where an adequacy decision covers the whole country", () => {
