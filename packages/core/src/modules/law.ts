@@ -68,10 +68,12 @@ type Distinct<All extends string, Each extends string = All> = Each extends All
 export type PersonalDataLaws = Distinct<PrivacyLaw>;
 
 // The laws a project registered: the GDPR alone where it registered none, or what it registered is
-// not `PersonalDataLaws`, as a `Register` written by hand may be, so that no list of laws leaves a
-// declaration under none.
+// not `PersonalDataLaws`, `any` included, as a `Register` written by hand may be, so that no list
+// of laws leaves a declaration under none.
 export type RegisteredLaws<Registered> = Registered extends {
   readonly laws: infer Laws extends PersonalDataLaws;
 }
-  ? Laws
+  ? 0 extends 1 & Laws
+    ? ["gdpr"]
+    : Laws
   : ["gdpr"];

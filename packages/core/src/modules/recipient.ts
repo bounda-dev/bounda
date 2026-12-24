@@ -644,13 +644,6 @@ type Alike<Laws extends readonly PrivacyLaw[]> = {
   readonly [Country in CountryCode as Transfers<Laws, Country>]: Country;
 };
 
-type CountriesWhere<Laws extends readonly PrivacyLaw[], Taking extends string> =
-  Alike<Laws> extends infer Countries
-    ? Taking extends keyof Countries
-      ? Countries[Taking]
-      : never
-    : never;
-
 // A recipient under `Laws` in one of the countries of which they take `Taking`, a single object, so
 // that the compiler tells one of another by its country. The countries are no argument of it: the
 // compiler prints the arguments wherever it names the type.
@@ -663,7 +656,10 @@ type RecipientFields<Laws extends readonly PrivacyLaw[], Taking extends string> 
   "kind"
 > & {
   readonly kind: PerLaw<Laws, "kind">;
-  readonly country: CountriesWhere<Laws, Taking>;
+  // By the key alone: asking the mapped type for its keys reads it country by country again.
+  readonly country: Alike<Laws> extends { readonly [Key in Taking]: infer Countries }
+    ? Countries
+    : never;
 } & (Having<Laws, SafeguardTo<Taking>> extends readonly []
     ? {
         readonly safeguard?: NoSafeguard<"none: no law the app is under takes one for a recipient there">;
@@ -679,8 +675,13 @@ type RecipientDeclarationUnder<Laws extends readonly PrivacyLaw[]> = Laws extend
 // An alias of its own, which the compiler prints in place of its members: a recipient under each
 // group of countries of which the laws take the same.
 type RecipientByCountry<Laws extends readonly PrivacyLaw[]> = {
-  readonly [Taking in keyof Alike<Laws> & string]: RecipientTo<Laws, Taking>;
-}[keyof Alike<Laws> & string];
+  readonly [Taking in TakenSomewhere<Laws>]: RecipientTo<Laws, Taking>;
+}[TakenSomewhere<Laws>];
+
+// What `Alike` has as its keys, behind a condition: the compiler reads the keys of a mapped type
+// country by country wherever it meets them, in this file too, where the laws are not known yet.
+type TakenSomewhere<Laws extends readonly PrivacyLaw[]> =
+  Alike<Laws> extends infer Countries ? keyof Countries & string : never;
 
 /**
  * `RecipientDeclaration` for the laws the project's `bounda.personal-data.ts` names, which is what
@@ -851,24 +852,31 @@ type Take<Laws extends readonly string[]> =
   `${Joined<Laws>} ${Laws extends readonly [string] ? "takes" : "take"}`;
 
 // What a declaration says wrongly of the laws in its `kind` and its `safeguard`: under one law, a
-// value given per law; under several, what `givenEachLaw` refuses at the start, a word a law does
-// not admit, a safeguard no law takes there and one a law takes and is not given.
+// value given per law, and nothing else is read; under several, what `givenEachLaw` refuses at the
+// start, a word a law does not admit, a safeguard no law takes there and one a law takes and is not
+// given.
 type UnderLawsFault<Declared, Laws extends readonly PrivacyLaw[]> = Declared extends {
   readonly country: infer Country extends CountryCode;
 }
-  ?
-      | (Declared extends { readonly kind: infer Kind }
-          ? PerLawFault<"recipient", "kind", Kind, Laws> | SoleFault<"kind", Kind, Laws>
-          : never)
-      | (Declared extends { readonly safeguard: infer Given }
-          ? [Given] extends [undefined]
-            ? Ungiven<Laws, Country>
-            : Laws extends readonly [PrivacyLaw]
-              ? SafeguardFault<Given, Laws, Country>
+  ? Laws extends readonly [PrivacyLaw]
+    ?
+        | (Declared extends { readonly kind: infer Kind }
+            ? PerLawFault<"recipient", "kind", Kind, Laws>
+            : never)
+        | (Declared extends { readonly safeguard: infer Given }
+            ? PerLawFault<"recipient", SafeguardTo, Given, Laws>
+            : never)
+    :
+        | (Declared extends { readonly kind: infer Kind }
+            ? PerLawFault<"recipient", "kind", Kind, Laws> | SoleFault<"kind", Kind, Laws>
+            : never)
+        | (Declared extends { readonly safeguard: infer Given }
+            ? [Given] extends [undefined]
+              ? Ungiven<Laws, Country>
               : Having<Laws, SafeguardTo<Transfers<Laws, Country>>> extends readonly []
                 ? `no law the app is under takes a safeguard in ${Country}, so recipient takes none: remove it`
                 : SafeguardFault<Given, Laws, Country>
-          : Ungiven<Laws, Country>)
+            : Ungiven<Laws, Country>)
   : never;
 
 type SafeguardFault<Given, Laws extends readonly PrivacyLaw[], Country extends CountryCode> =
@@ -881,14 +889,9 @@ type SafeguardFault<Given, Laws extends readonly PrivacyLaw[], Country extends C
     >
   | SoleFault<SafeguardTo<Transfers<Laws, Country>>, Given, Laws>;
 
-// Under several laws, a word given alone that the one law answering for the field does not admit.
-type SoleFault<
-  Field extends AskedField,
-  Value,
-  Laws extends readonly PrivacyLaw[],
-> = Laws extends readonly [PrivacyLaw]
-  ? never
-  : Having<Laws, Field> extends readonly [infer Law extends PrivacyLaw]
+// A word given alone that the one law answering for the field does not admit.
+type SoleFault<Field extends AskedField, Value, Laws extends readonly PrivacyLaw[]> =
+  Having<Laws, Field> extends readonly [infer Law extends PrivacyLaw]
     ? [Extract<keyof Value, Laws[number] | "otherwise">] extends [never]
       ? Value extends Admits<Law, Field>
         ? never
@@ -896,16 +899,11 @@ type SoleFault<
       : never
     : never;
 
-// Under one law, what its country asks of a safeguard is the law's own to say.
-type Ungiven<
-  Laws extends readonly PrivacyLaw[],
-  Country extends CountryCode,
-> = Laws extends readonly [PrivacyLaw]
-  ? never
-  : Having<Laws, SafeguardTo<Transfers<Laws, Country>>> extends infer Has extends readonly [
-        string,
-        ...string[],
-      ]
+type Ungiven<Laws extends readonly PrivacyLaw[], Country extends CountryCode> =
+  Having<Laws, SafeguardTo<Transfers<Laws, Country>>> extends infer Has extends readonly [
+    string,
+    ...string[],
+  ]
     ? `recipient gives no safeguard, and ${Take<Has>} one in ${Country}: give ${Has extends readonly [string] ? "it" : "each"} the safeguard the transfer rests on`
     : never;
 

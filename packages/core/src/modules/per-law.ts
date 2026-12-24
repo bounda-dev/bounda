@@ -12,10 +12,11 @@ export type LawField = CategoryField | "ground" | "kind" | "safeguard";
 export type CategoryField = "basis" | "special" | "criminal" | "erasureExemption";
 
 // What a law takes where it has a decision for some recipients of the country alone.
-type OrItsOwn<Country extends string = string> = `a safeguard or ${Country}'s own decision`;
+type OrItsOwn<Country extends string = string> = `a safeguard or its own decision for ${Country}`;
 
 // What a law takes of a transfer to the country, in words the compiler prints: no safeguard, one
-// of those any country takes, or one of those or the one that names the country's own decision.
+// of those any country takes, or one of those or the one that names its own decision for the
+// country.
 type Taken<Law extends PrivacyLaw, Country extends CountryCode> = LawVocabularies[Law] extends {
   readonly transfer: infer Transfer extends TransferVocabulary;
 }

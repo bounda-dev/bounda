@@ -68,11 +68,15 @@ declare module "@bounda-dev/core/register" {
 }
 `;
 
+// One whose `laws` is `any`, which every type is: no list of laws either.
+const ANYTHING = NONE.replace("readonly laws: [];", "readonly laws: any;");
+
 // What a project that registered each of those is under. The last is a control, which the compiler
 // refuses: no laws are not read as they are.
 const REGISTERED = `
 import type { RegisteredLaws } from "@bounda-dev/core/law";
-type Same<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;
+// The same type, and not any, which every type extends.
+type Same<Left, Right> = (<T>() => T extends Left ? 1 : 2) extends (<T>() => T extends Right ? 1 : 2) ? true : false;
 export type unregistered = Expect<Same<RegisteredLaws<{}>, ["gdpr"]>>;
 export type empty = Expect<Same<RegisteredLaws<{ readonly laws: [] }>, ["gdpr"]>>;
 export type unknownLaw = Expect<Same<RegisteredLaws<{ readonly laws: ["ccpa"] }>, ["gdpr"]>>;
@@ -80,6 +84,7 @@ export type oneUnknown = Expect<Same<RegisteredLaws<{ readonly laws: ["gdpr", "c
 export type anyWords = Expect<Same<RegisteredLaws<{ readonly laws: string[] }>, ["gdpr"]>>;
 export type anyNumber = Expect<Same<RegisteredLaws<{ readonly laws: "gdpr"[] }>, ["gdpr"]>>;
 export type twice = Expect<Same<RegisteredLaws<{ readonly laws: ["gdpr", "gdpr"] }>, ["gdpr"]>>;
+export type anything = Expect<Same<RegisteredLaws<{ readonly laws: any }>, ["gdpr"]>>;
 export type asItIs = Expect<Same<RegisteredLaws<{ readonly laws: readonly ["gdpr"] }>, readonly ["gdpr"]>>;
 export type control = Expect<Same<RegisteredLaws<{ readonly laws: [] }>, []>>;
 `;
@@ -130,6 +135,7 @@ const PROJECTS = {
   one: { "declared.ts": cases(UNDER_ONE) },
   two: { "second.ts": SECOND, "declared.ts": cases(UNDER_TWO) },
   none: { "registered.ts": NONE, "declared.ts": `${cases(UNDER_NONE)}\n${REGISTERED}` },
+  anything: { "registered.ts": ANYTHING, "declared.ts": cases(UNDER_NONE) },
 } as const;
 
 interface CompileError {
@@ -408,7 +414,7 @@ describe("what the compiler says of a recipient under two laws", () => {
       "one takes one, its own decision's among them",
       "ungivenToOne",
       "US",
-      "gdpr takes a safeguard or US's own decision, second takes none",
+      "gdpr takes a safeguard or its own decision for US, second takes none",
     ],
   ])(
     "names the declaration by one name, and a recipient where %s by what each law takes there",
@@ -435,14 +441,20 @@ describe("what the compiler says of a recipient under two laws", () => {
 });
 
 describe("what a project is under when the laws it registered are none", () => {
-  it("holds a recipient to the GDPR, as a project that registered no laws", () => {
-    expect(errors.get("none")?.get("ungiven")?.[0]?.first).toMatch(
-      /does not satisfy the expected type 'RecipientDeclaration'\.$/,
-    );
-    expect(said("none", "ungivenChecked")).toEqual(said("one", "ungivenChecked"));
-    expect(said("none", "given")).toBeUndefined();
-    expect(said("none", "givenChecked")).toBeUndefined();
-  });
+  it.each([
+    ["an empty list", "none"],
+    ["any", "anything"],
+  ] as const)(
+    "holds a recipient to the GDPR where they are %s, as a project that registered no laws",
+    (_, project) => {
+      expect(errors.get(project)?.get("ungiven")?.[0]?.first).toMatch(
+        /does not satisfy the expected type 'RecipientDeclaration'\.$/,
+      );
+      expect(said(project, "ungivenChecked")).toEqual(said("one", "ungivenChecked"));
+      expect(said(project, "given")).toBeUndefined();
+      expect(said(project, "givenChecked")).toBeUndefined();
+    },
+  );
 
   it("reads as the GDPR alone every registered list that is not one of the laws Bounda admits, each once", () => {
     expect([...(errors.get("none")?.keys() ?? [])].sort()).toEqual([
