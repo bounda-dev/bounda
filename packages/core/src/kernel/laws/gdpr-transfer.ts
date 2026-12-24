@@ -12,6 +12,7 @@ import {
   RECIPIENT_KINDS,
   type RecipientKind,
   type RecipientTransfer,
+  type StoreSafeguard,
   TRANSFER_ARTICLES,
   TRANSFER_SAFEGUARDS,
   type TransferSafeguard,
@@ -118,5 +119,8 @@ export const storeTransfer: StoreTransferFunction = (
 ) => {
   if (location === undefined || where === undefined) return null;
   const regime = regimeOf(location);
-  return regime === regimeOf(where) ? null : transferTo(regime, safeguard);
+  // The start refused what is no safeguard of a store.
+  return regime === regimeOf(where)
+    ? null
+    : transferTo(regime, safeguard as StoreSafeguard | undefined);
 };

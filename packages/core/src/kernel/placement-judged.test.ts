@@ -142,10 +142,14 @@ describe("where a store's placement is judged", () => {
   });
 });
 
-// Two laws of the tests' own beside the GDPR: one takes a store wherever it is kept and whatever
-// its safeguard, the other refuses one kept in Germany, which the GDPR takes under a storage in the
-// European Union.
-const lax = lawSaying("lax", { storeSafeguard: () => undefined, placement: () => undefined });
+// Two laws of the tests' own beside the GDPR: one takes a store wherever it is kept, and rests
+// keeping it nowhere on a safeguard, the other refuses one kept in Germany, which the GDPR takes
+// under a storage in the European Union.
+const lax = lawSaying("lax", {
+  keepsUnderSafeguard: () => false,
+  storeSafeguard: () => undefined,
+  placement: () => undefined,
+});
 const strict = lawSaying("strict", {
   storeSafeguard: () => undefined,
   placement: ({ path, location }) => {
@@ -168,7 +172,10 @@ describe("a store's placement under several laws", () => {
     ["the last", [lax, gdpr]],
   ])("is refused by the law that refuses it, named, when it is %s", (_, laws) => {
     expect(judge(laws, { location: "us" })).toThrow(
-      /^readModels\.search, under gdpr, keeps its data in "us" without a safeguard, storage keeps the app's in "eu", /,
+      /^readModels\.search keeps its data in "us" without a safeguard, storage keeps the app's in "eu", and gdpr takes one for a store kept in "us": /,
+    );
+    expect(judge(laws, { location: "us", safeguard: "pipeda" })).toThrow(
+      /^readModels\.search, under gdpr, keeps its data in "us" under the safeguard "pipeda", /,
     );
     expect(judge(laws, { location: "us", safeguard: "trust" })).toThrow(
       /^readModels\.search, under gdpr, declares the safeguard "trust", which is none of /,
@@ -205,7 +212,7 @@ describe("a store's placement under several laws", () => {
         config: misplaced,
       }),
     ).rejects.toThrow(
-      /^readModels\.search, under gdpr, keeps its data in "us" without a safeguard, /,
+      /^readModels\.search keeps its data in "us" without a safeguard, storage keeps the app's in "eu", and gdpr takes one for a store kept in "us": /,
     );
   });
 });

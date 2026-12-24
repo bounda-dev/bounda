@@ -1,12 +1,23 @@
 import { ConfigurationError, type PartialSafeguard, type StoreSafeguard } from "@bounda-dev/core";
-import { runtimeText } from "@bounda-dev/core/adapter";
+import { type AppSafeguardIn, runtimeText } from "@bounda-dev/core/adapter";
 import type { StoreDefinitionOptions } from "@bounda-dev/core/config";
+import type { AppLaws } from "@bounda-dev/core/register";
 
 /**
  * Where a Workers KV store says it keeps its data, and what allows it: both or neither, as KV
  * holds its keys to no jurisdiction and caches them wherever they are read.
  */
-export type KvPlacementOptions =
+export type KvPlacementOptions = KvPlacementUnder<AppLaws>;
+
+// Under the GDPR alone as it was before an app could be under several laws; under two laws or
+// more, the safeguard those laws take for a store kept anywhere.
+type KvPlacementUnder<Laws> = Laws extends readonly ["gdpr"]
+  ? KvPlacement
+  :
+      | { readonly location?: never; readonly safeguard?: never }
+      | { readonly location: "global"; readonly safeguard: AppSafeguardIn<"global"> };
+
+type KvPlacement =
   | { readonly location?: never; readonly safeguard?: never }
   | {
       /**

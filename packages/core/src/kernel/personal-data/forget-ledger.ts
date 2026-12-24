@@ -1,10 +1,13 @@
 import type { Adapter } from "../../adapter/adapter.ts";
-import { type AdapterDefinition, placementOf } from "../../adapter/adapter-definition.ts";
+import {
+  type AdapterDefinition,
+  type AppStoreSafeguard,
+  placementOf,
+} from "../../adapter/adapter-definition.ts";
 import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { ConfigurationError, ForgetLedgerTimeoutError } from "../../contracts/errors.ts";
 import type { DataLocation } from "../../modules/data-location.ts";
-import type { StoreSafeguard } from "../../modules/recipient.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { scopedForgetLedger, storeScopeOf } from "./landing.ts";
@@ -52,7 +55,7 @@ export interface ForgetLedgerDefinition {
    * What allows keeping them in another `location` than `storage`'s, as an adapter's `safeguard`
    * does.
    */
-  readonly safeguard?: StoreSafeguard;
+  readonly safeguard?: AppStoreSafeguard;
 }
 
 /**

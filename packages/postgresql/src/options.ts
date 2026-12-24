@@ -1,4 +1,4 @@
-import type { DataLocationOptions } from "@bounda-dev/core/adapter";
+import type { AppDataLocationOptions } from "@bounda-dev/core/adapter";
 import { DEFAULT_TABLE_PREFIX } from "@bounda-dev/core/adapter/sql";
 
 export type PostgresqlLocation =
@@ -17,7 +17,7 @@ export type PostgresqlLocation =
  * where and how Bounda keeps its tables.
  */
 export type PostgresqlOptions = PostgresqlLocation &
-  DataLocationOptions & {
+  AppDataLocationOptions & {
     /**
      * Holds every Bounda table, and is created when missing. Defaults to `public`.
      */

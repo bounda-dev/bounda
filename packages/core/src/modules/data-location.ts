@@ -55,6 +55,12 @@ const AREA_REGIMES: AreaRegimes = {
   global: "anywhere",
 };
 
+// Where a location is, for a law to say what it takes of data kept there: its country, or what
+// its area is as one regime.
+export type PlaceOf<Location extends DataLocation> = Location extends DataArea
+  ? AreaRegimes[Location]
+  : Uppercase<Location>;
+
 // `regimeOf`, for the types.
 export type RegimeOf<Location extends DataLocation> = Location extends DataArea
   ? AreaRegimes[Location]

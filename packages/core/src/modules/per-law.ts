@@ -1,10 +1,11 @@
 import type { LawVocabularies, PrivacyLaw } from "./law.ts";
-import type { CountryCode } from "./recipient.ts";
+import type { CountryCode, EeaCountry, NoSafeguard } from "./recipient.ts";
 
 /**
  * What a law has a say on in a declaration: in `bounda.personal-data.ts`, a category's `basis`,
  * `special`, `criminal` and `erasureExemption`, and an automated decision's `ground`; in an
- * implementation's `recipient`, its `kind` and its `safeguard`.
+ * implementation's `recipient`, its `kind` and its `safeguard`; in a store's options, its
+ * `safeguard`.
  */
 export type LawField = CategoryField | "ground" | "kind" | "safeguard";
 
@@ -14,36 +15,50 @@ export type CategoryField = "basis" | "special" | "criminal" | "erasureExemption
 // What a law takes where it has a decision for some recipients of the country alone.
 type OrItsOwn<Country extends string = string> = `a safeguard or its own decision for ${Country}`;
 
-// What a law takes of a transfer to the country, in words the compiler prints: no safeguard, one
-// of those any country takes, or one of those or the one that names its own decision for the
-// country.
-type Taken<Law extends PrivacyLaw, Country extends CountryCode> = LawVocabularies[Law] extends {
+// Where data goes: the country a recipient is in or a store is kept in, the European Economic Area
+// for a store kept in it as a whole, or anywhere for one kept in no single country.
+export type Destination = CountryCode | "EEA" | "anywhere";
+
+// What a law takes of a transfer there, in words the compiler prints: no safeguard, one of those
+// any country takes, or one of those or the one that names its own decision for the country. The
+// European Economic Area takes none where each of its countries does, and anywhere takes one.
+type Taken<Law extends PrivacyLaw, Where extends Destination> = LawVocabularies[Law] extends {
   readonly transfer: infer Transfer extends TransferVocabulary;
 }
-  ? Country extends Transfer["within"] | Transfer["adequate"]
-    ? "none"
-    : Country extends keyof Transfer["partial"]
-      ? OrItsOwn<Country>
-      : "a safeguard"
+  ? Where extends "anywhere"
+    ? "a safeguard"
+    : Where extends "EEA"
+      ? [EeaCountry] extends [Transfer["within"] | Transfer["adequate"]]
+        ? "none"
+        : "a safeguard"
+      : Where extends Transfer["within"] | Transfer["adequate"]
+        ? "none"
+        : Where extends keyof Transfer["partial"] & string
+          ? OrItsOwn<Where>
+          : "a safeguard"
   : "none";
 
-// What each law takes of a transfer to the country, as `gdpr takes a safeguard, second takes
-// none`: the countries every law takes the same of are told as one.
+// What each law takes of a transfer there, as `gdpr takes a safeguard, second takes none`: the
+// places every law takes the same of are told as one.
 export type Transfers<
   Laws extends readonly PrivacyLaw[],
-  Country extends CountryCode,
+  Where extends Destination,
 > = Laws extends readonly [
   infer Law extends PrivacyLaw,
   ...infer More extends readonly PrivacyLaw[],
 ]
   ? More extends readonly []
-    ? `${Law} takes ${Taken<Law, Country>}`
-    : `${Law} takes ${Taken<Law, Country>}, ${Transfers<More, Country>}`
+    ? `${Law} takes ${Taken<Law, Where>}`
+    : `${Law} takes ${Taken<Law, Where>}, ${Transfers<More, Where>}`
   : "";
 
 // A recipient's safeguard as the types ask for it, by what each law takes of a transfer to its
 // country, which the compiler prints with the field where it refuses a value.
 export type SafeguardTo<Taking extends string = string> = `safeguard in a country where ${Taking}`;
+
+// A store's, by what each law takes of keeping data where it is.
+export type SafeguardAt<Taking extends string = string> =
+  `safeguard of a store kept where ${Taking}`;
 
 // What `Transfers` says the law takes.
 type TakenIn<
@@ -56,19 +71,23 @@ type TakenIn<
   : never;
 
 // A field as the types ask for it.
-export type AskedField = Exclude<LawField, "safeguard"> | SafeguardTo;
+export type AskedField = Exclude<LawField, "safeguard"> | SafeguardTo | SafeguardAt;
 
 // The field as a declaration writes it, and as the start names it.
-export type Written<Field extends AskedField> = Field extends SafeguardTo ? "safeguard" : Field;
+export type Written<Field extends AskedField> = Field extends SafeguardTo | SafeguardAt
+  ? "safeguard"
+  : Field;
 
 // What a law says of transfers, in its vocabulary: the countries sending data to is no transfer
 // under it (`within`), those it takes for adequate as a whole, the safeguard that names a decision
-// for some recipients of a country alone, by the country, and those any other country takes.
+// for some recipients of a country alone, by the country, those any other country takes, and those
+// of them that allow an occasional transfer alone, never keeping a store.
 export interface TransferVocabulary {
   readonly within: CountryCode;
   readonly adequate: CountryCode;
   readonly partial: { readonly [Country in CountryCode]?: string };
   readonly safeguard: string;
+  readonly occasional: string;
 }
 
 // The safeguards a law admits where it takes `Mark`, as `Taken` gives it.
@@ -82,12 +101,21 @@ type SafeguardsAt<Law extends PrivacyLaw, Mark extends string> = LawVocabularies
       : never
   : never;
 
+// Those of its safeguards a law has for an occasional transfer alone.
+type Occasional<Law extends PrivacyLaw> = LawVocabularies[Law] extends {
+  readonly transfer: { readonly occasional: infer Words };
+}
+  ? Words
+  : never;
+
 export type Admits<Law extends PrivacyLaw, Field extends AskedField> =
   Field extends SafeguardTo<infer Taking>
     ? SafeguardsAt<Law, TakenIn<Law, Taking>>
-    : Field extends keyof LawVocabularies[Law]
-      ? LawVocabularies[Law][Field]
-      : never;
+    : Field extends SafeguardAt<infer Taking>
+      ? Exclude<SafeguardsAt<Law, TakenIn<Law, Taking>>, Occasional<Law>>
+      : Field extends keyof LawVocabularies[Law]
+        ? LawVocabularies[Law][Field]
+        : never;
 
 // The laws among `Laws` that have a notion of `Field`, in the order the app declares them.
 export type Having<
@@ -137,11 +165,32 @@ type Alone<Laws extends readonly PrivacyLaw[], Field extends AskedField> =
       : Admitted
     : never;
 
+// The laws `Transfers` says take none.
+type TakingNone<Taking extends string> =
+  Taking extends `${infer Law} takes ${infer What}, ${infer More}`
+    ? (What extends "none" ? Law : never) | TakingNone<More>
+    : Taking extends `${infer Law} takes none`
+      ? Law
+      : never;
+
+// The laws that take no safeguard of a store kept where it is, each under its name with why: a
+// store that names one is told so there. No other field names a law it is not given for.
+type Untaken<Field extends AskedField> =
+  Field extends SafeguardAt<infer Taking>
+    ? {
+        readonly [Law in TakingNone<Taking>]?: NoSafeguard<`none: ${Law} takes none for a store kept there`>;
+      }
+    : unknown;
+
 // Through a conditional type, which leaves the object without the alias's name: the compiler
 // prints its members.
 type Named<Law extends PrivacyLaw, Field extends AskedField> = [Law] extends [never]
   ? never
-  : { readonly [Each in Law]: Admits<Each, Field> };
+  : keyof Untaken<Field> extends never
+    ? { readonly [Each in Law]: Admits<Each, Field> }
+    : { readonly [Each in Law]: Admits<Each, Field> } & Untaken<Field> extends infer Whole
+      ? { readonly [Key in keyof Whole]: Whole[Key] }
+      : never;
 
 type Answering<Law extends PrivacyLaw, Rest extends PrivacyLaw, Field extends AskedField> = Named<
   Law,
@@ -234,7 +283,9 @@ type Declaring<Field extends AskedField> = Field extends "ground"
   ? "decision"
   : Field extends "kind" | SafeguardTo
     ? "recipient"
-    : "category";
+    : Field extends SafeguardAt
+      ? "store"
+      : "category";
 
 // What to write, which the compiler prints where it names the type a value is refused by.
 type Write<

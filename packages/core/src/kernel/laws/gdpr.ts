@@ -12,7 +12,7 @@ import {
   gdprReadDecision,
 } from "./gdpr-declaration.ts";
 import { gdprEnds, gdprKeeps, gdprObjectable, gdprPendsObjection } from "./gdpr-erasure.ts";
-import { gdprPlacement, gdprStoreSafeguard } from "./gdpr-placement.ts";
+import { gdprKeepsUnderSafeguard, gdprPlacement, gdprStoreSafeguard } from "./gdpr-placement.ts";
 import { gdprRights } from "./gdpr-rights.ts";
 import { gdprRecipient, gdprTakesSafeguard, storeTransfer } from "./gdpr-transfer.ts";
 import { type CategoryUnder, type Law, lawOf } from "./law.ts";
@@ -61,6 +61,7 @@ export const gdprReading: GdprReading = {
   recipientCategory: (category) => ({ basis: category?.basis ?? null }),
   storeSafeguard: gdprStoreSafeguard,
   placement: gdprPlacement,
+  keepsUnderSafeguard: gdprKeepsUnderSafeguard,
   store: (storage, store) => ({ transfer: storeTransfer(storage, store) }),
   rights: gdprRights,
   withheld: [{ reason: "rights-of-others", article: "15(4)" }],

@@ -1,4 +1,4 @@
-import type { DataLocationOptions } from "@bounda-dev/core/adapter";
+import type { AppDataLocationOptions } from "@bounda-dev/core/adapter";
 import { DEFAULT_TABLE_PREFIX } from "@bounda-dev/core/adapter/sql";
 
 export type SqliteLocation =
@@ -19,7 +19,7 @@ export type SqliteLocation =
  * prefix of Bounda's tables.
  */
 export type SqliteOptions = SqliteLocation &
-  DataLocationOptions & {
+  AppDataLocationOptions & {
     /**
      * Put in front of every table Bounda creates. Defaults to `bounda_`.
      */

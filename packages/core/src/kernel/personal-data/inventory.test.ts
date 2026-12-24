@@ -9,6 +9,8 @@ import type { ProcessStateArgs } from "../../modules/process.ts";
 import { PARTIAL_ADEQUACY } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { gdpr } from "../laws/gdpr.ts";
+import { lawSaying, under } from "../test-support.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
 import { personalDataInventory } from "./inventory.ts";
 import type { KeyWrapperDefinition } from "./key-wrapper.ts";
@@ -537,6 +539,53 @@ describe("personalDataInventory", () => {
     });
     expect(apart.holders.find(({ name }) => name === "customers")?.location).toBe("us");
     expect(apart.holders.find(({ name }) => name === "customer.onboarding")?.location).toBeNull();
+  });
+
+  it("tells each law of a store kept abroad with the safeguard the store gives that law", () => {
+    // A law that reads as the GDPR does, under a name of its own.
+    const second = lawSaying("second", {});
+    const each = { gdpr: "certification", second: "standard-contractual-clauses" } as never;
+    const options = { location: "in", safeguard: each } as const;
+    const inventory = personalDataInventory({
+      registry: {
+        ...registry,
+        personalData: under(registry.personalData as never, [gdpr, second]),
+      },
+      config: {
+        ...config,
+        storage: memory({ location: "eu" }),
+        readModels: { customers: memory(options) },
+        runtime: {
+          personalData: {
+            keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", ...options }),
+            tenantKeys: defineTenantKeyStore(createMemoryTenantKeyStore, options),
+            forgetLedger: {
+              store: defineForgetLedger(() => createMemoryForgetLedgers().ledgerOf("t"), options),
+            },
+          },
+        },
+      },
+    });
+    const told = ({ name, laws }: { readonly name: string; readonly laws: object }) => [
+      name,
+      Object.entries(laws).map(([law, { transfer }]) => [
+        law,
+        transfer?.safeguard,
+        transfer?.article,
+      ]),
+    ];
+    const abroad = [
+      ["gdpr", "certification", "46(2)(f)"],
+      ["second", "standard-contractual-clauses", "46(2)(c)"],
+    ];
+    expect(inventory.holders.filter(({ location }) => location === "in").map(told)).toEqual([
+      ["customers", abroad],
+    ]);
+    expect(inventory.records.filter(({ location }) => location === "in").map(told)).toEqual([
+      ["master-key", abroad],
+      ["tenant-keys", abroad],
+      ["forget-ledger", abroad],
+    ]);
   });
 
   it("names the transfer of every store kept out of the storage's location, with its safeguard, regime and partial decision", () => {

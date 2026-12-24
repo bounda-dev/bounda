@@ -1,5 +1,7 @@
 import { ConfigurationError } from "../contracts/errors.ts";
+import { givenEachLaw } from "../kernel/laws/each-law.ts";
 import type { Law } from "../kernel/laws/law.ts";
+import { storeSafeguardUnder } from "../kernel/laws/store-safeguard.ts";
 import {
   DATA_AREAS,
   type DataLocation,
@@ -57,8 +59,22 @@ export interface JudgePlacementFunction {
 export const judgePlacement: JudgePlacementFunction = ({ path, holder, where, fix, laws }) => {
   const location = locationOf(path, holder);
   const safeguard: unknown = Reflect.get(holder, "safeguard");
-  const under = (law: Law): string => (laws.length === 1 ? path : `${path}, under ${law.name},`);
-  for (const law of laws) law.storeSafeguard({ path: under(law), safeguard });
+  const at = (law: Law): string => (laws.length === 1 ? path : `${path}, under ${law.name},`);
+  // Under one law the safeguard is the law's whatever the store's place, so its word is judged
+  // first; under several, which of them it is given to depends on the place.
+  const alone =
+    laws.length === 1
+      ? givenEachLaw({
+          given: safeguard,
+          field: "safeguard",
+          laws,
+          at: path,
+          asked: { laws, unasked: "" },
+        })
+      : undefined;
+  if (alone !== undefined) {
+    for (const law of laws) law.storeSafeguard({ path, safeguard: alone(law) });
+  }
   if (safeguard !== undefined && location === undefined) {
     throw new ConfigurationError(
       `${path} declares a safeguard and no location: a safeguard allows keeping data in a location, so declare where it keeps its data beside it`,
@@ -78,8 +94,13 @@ export const judgePlacement: JudgePlacementFunction = ({ path, holder, where, fi
       `${path} declares no location, and storage keeps the app's in ${JSON.stringify(where)}: every store says where it is kept, so ${fix(where)}`,
     );
   }
+  const said =
+    alone ??
+    storeSafeguardUnder({ given: safeguard, laws, storage: where, location, at: path, fix });
   for (const law of laws) {
-    law.placement({ path: under(law), storage: where, location, safeguard, fix });
+    const own = said(law);
+    if (alone === undefined) law.storeSafeguard({ path: at(law), safeguard: own });
+    law.placement({ path: at(law), storage: where, location, safeguard: own, fix });
   }
 };
 

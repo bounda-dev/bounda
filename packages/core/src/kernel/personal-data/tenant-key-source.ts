@@ -1,13 +1,13 @@
 import type { Adapter } from "../../adapter/adapter.ts";
 import {
   type AdapterDefinition,
-  type DataLocationOptions,
+  type AppDataLocationOptions,
+  type AppStoreSafeguard,
   placementOf,
 } from "../../adapter/adapter-definition.ts";
 import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { DataLocation } from "../../modules/data-location.ts";
-import type { StoreSafeguard } from "../../modules/recipient.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { sharesStorage } from "./forget-ledger.ts";
 
@@ -35,7 +35,7 @@ export interface TenantKeyStoreDefinition {
    * What allows keeping them in another `location` than `storage`'s, as an adapter's `safeguard`
    * does.
    */
-  readonly safeguard?: StoreSafeguard;
+  readonly safeguard?: AppStoreSafeguard;
 }
 
 /**
@@ -45,7 +45,7 @@ export interface TenantKeyStoreDefinition {
  * of processing states both, and an app whose storage declares a location refuses a store that
  * declares none, or one under another regime without the safeguard it asks for.
  */
-export type StoreDefinitionOptions = DataLocationOptions;
+export type StoreDefinitionOptions = AppDataLocationOptions;
 
 /**
  * What `runtime.personalData.tenantKeys` holds: an adapter pointed at another database than the

@@ -118,6 +118,34 @@ export default defineConfig({
 On Cloudflare, a keeper takes a `jurisdiction` and a `safeguard` of its own: see [keepers in another
 jurisdiction](/adapters/cloudflare/data-location/#keepers-in-another-jurisdiction).
 
+### Under several laws
+
+A store's `safeguard` is a law's word, as a
+[recipient's](/personal-data/recipients/#under-several-laws) is. An app under one law gives it alone,
+as above. An app under two laws or more can give one per law, under each law's name, with
+`otherwise` for the laws not named:
+
+```ts
+search: postgresql({
+  url: process.env.SEARCH_URL!,
+  location: "us",
+  safeguard: { gdpr: "data-privacy-framework", otherwise: "standard-contractual-clauses" },
+}),
+```
+
+Each law says for itself whether keeping the store there takes a safeguard:
+
+- **A law answers only where it takes one.** A law that takes none there is not named, and a
+  safeguard given alone goes to the laws that take one.
+- **Where no law takes one, the store declares none.** Where one does and none is declared, the
+  refusal names the laws that take it.
+- **Alone, a word is every law's that answers**, so it compiles only when each of them admits it
+  there. A word only one of them has goes under that law's name.
+- **Under one law the form per law is refused**, since alone the value says the same.
+
+The compiler goes by the store's `location`. The app's start knows where `storage` is too, and
+refuses the rest by the store's name.
+
 ## What is refused
 
 The app does not start, with a `ConfigurationError` that names the store and says what to write, on:

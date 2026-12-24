@@ -3,15 +3,18 @@ import type {
   AdequateLocation,
   DataLocation,
   PartiallyAdequateLocation,
+  PlaceOf,
   RegimeOf,
 } from "../modules/data-location.ts";
 import type { PrivacyLaw } from "../modules/law.ts";
+import type { Destination, Having, PerLaw, SafeguardAt, Transfers } from "../modules/per-law.ts";
 import type {
   NoSafeguard,
   PartiallyAdequateCountry,
   PartialSafeguard,
   StoreSafeguard,
 } from "../modules/recipient.ts";
+import type { AppLaws } from "../register/index.ts";
 
 /**
  * What `bounda.config.ts` holds under `storage` and `readModels`: an adapter's name and options.
@@ -33,7 +36,7 @@ export interface AdapterDefinition<Name extends string = string, Options = unkno
    * What allows a read model's database to keep its data in another `location` than `storage`'s,
    * as its `safeguard` option declares it.
    */
-  readonly safeguard?: StoreSafeguard;
+  readonly safeguard?: AppStoreSafeguard;
   /**
    * Refuses, with `ConfigurationError`, a configuration this adapter cannot serve, such as a read
    * model kept apart from where the adapter says the data lives. Run every time a configuration
@@ -47,8 +50,10 @@ export interface AdapterDefinition<Name extends string = string, Options = unkno
 
 /**
  * The `location` and `safeguard` options every adapter, `masterKey`, `defineKeyWrapper`,
- * `defineTenantKeyStore` and `defineForgetLedger` take: where the data, or the key, is kept, and
- * what allows keeping it there when that is a transfer out of where `storage` keeps the app's.
+ * `defineTenantKeyStore` and `defineForgetLedger` take under the GDPR alone: where the data, or
+ * the key, is kept, and what allows keeping it there when that is a transfer out of where
+ * `storage` keeps the app's. They take `AppDataLocationOptions`, which is this for an app under
+ * the GDPR alone.
  */
 export type DataLocationOptions =
   | {
@@ -91,23 +96,163 @@ export type DataLocationOptions =
       readonly safeguard: Exclude<StoreSafeguard, PartialSafeguard>;
     };
 
+// What the laws take of a store kept in the location, as `Transfers` says it.
+type Keeping<Laws extends readonly PrivacyLaw[], Location extends DataLocation> = Transfers<
+  Laws,
+  Extract<PlaceOf<Location>, Destination>
+>;
+
+// The locations of which the laws take the same, by what they take.
+type AlikeLocations<Laws extends readonly PrivacyLaw[]> = {
+  readonly [Location in DataLocation as Keeping<Laws, Location>]: Location;
+};
+
+// What the laws take of a store kept somewhere, each the key of `AlikeLocations`, behind a
+// condition: the compiler reads the keys of a mapped type location by location wherever it meets
+// them, in this file too, where the laws are not known yet.
+type KeptSomewhere<Laws extends readonly PrivacyLaw[]> =
+  AlikeLocations<Laws> extends infer Locations ? keyof Locations & string : never;
+
+// A store under `Laws` kept in one of the locations of which they take `Taking`, a single object,
+// so that the compiler tells one of another by its location. The locations are no argument of it:
+// the compiler prints the arguments wherever it names the type.
+type StoreKept<Laws extends readonly PrivacyLaw[], Taking extends string> = {
+  readonly [Key in keyof StoreFields<Laws, Taking>]: StoreFields<Laws, Taking>[Key];
+};
+
+// The safeguard is optional wherever the store is kept: whether keeping it there is a transfer
+// depends on where `storage` is, which the start knows and the types do not.
+type StoreFields<Laws extends readonly PrivacyLaw[], Taking extends string> = {
+  // By the key alone: asking for the keys reads them location by location again.
+  readonly location: AlikeLocations<Laws> extends { readonly [Key in Taking]: infer Locations }
+    ? Locations
+    : never;
+} & (Having<Laws, SafeguardAt<Taking>> extends readonly []
+  ? {
+      readonly safeguard?: NoStoreSafeguard<
+        Laws,
+        "none: no law the app is under takes one for a store kept there"
+      >;
+    }
+  : { readonly safeguard?: PerLaw<Laws, SafeguardAt<Taking>> });
+
+// `NoSafeguard` for a store under `Laws`. The keys are there for the compiler to read one given
+// per law as it is written, and so to tell it the reason, which nothing written has.
+type NoStoreSafeguard<
+  Laws extends readonly PrivacyLaw[],
+  Reason extends string,
+> = NoSafeguard<Reason> & {
+  readonly [Key in Laws[number] | "otherwise"]?: NoSafeguard<Reason>;
+};
+
+// A store that declares no location, or one under each group of locations of which the laws take
+// the same.
+type StoreDeclared<Laws extends readonly PrivacyLaw[]> =
+  | {
+      readonly location?: never;
+      readonly safeguard?: NoStoreSafeguard<
+        Laws,
+        "none: a safeguard allows keeping data in a location, so declare the location beside it"
+      >;
+    }
+  | {
+      readonly [Taking in KeptSomewhere<Laws>]: StoreKept<Laws, Taking>;
+    }[KeptSomewhere<Laws>];
+
+// An alias of its own, which the compiler prints in place of its members.
+type StoreByLocation<Laws extends readonly PrivacyLaw[]> = StoreDeclared<Laws> | Unwritable<Laws>;
+
+// A store nothing declares, since nothing is kept in `never`. The compiler holds a safeguard given
+// per law to what a store takes anywhere before it tells the stores apart by `location`, and what
+// it refuses there it explains by another location's words. This one takes whatever is given per
+// law, so that the compiler goes on to the store's own location and says what is wrong there:
+// `store-errors.test.ts` pins it. It is for options, which have the location beside the safeguard.
+// The safeguard of the options read on its own, `AppDataLocationOptions["safeguard"]`, takes
+// anything under a law's name, so what takes a safeguard apart from its location is typed without
+// this one, as `placementOf` is.
+interface Unwritable<Laws extends readonly PrivacyLaw[]> {
+  readonly location: never;
+  readonly safeguard?: { readonly [Key in Laws[number] | "otherwise"]?: unknown };
+}
+
+// Under the GDPR alone `DataLocationOptions` itself, so that the compiler names an option's faults
+// by the type a reader knows.
+type DataLocationOptionsUnder<Laws extends readonly PrivacyLaw[]> = Laws extends readonly ["gdpr"]
+  ? DataLocationOptions
+  : StoreByLocation<Laws>;
+
+/**
+ * `DataLocationOptions` for the laws the project's `bounda.personal-data.ts` names, which is what
+ * every adapter and store of Bounda takes, and what one of your own takes to do the same: the
+ * `safeguard` takes what those laws admit for a store kept in its `location`, alone and, under two
+ * laws or more, one per law, under each law's name, where `otherwise` answers for the laws not
+ * named. A law is given one where it takes one: under a legal regime outside its territory that it
+ * does not take for adequate as a whole. Under the GDPR alone it is `DataLocationOptions`.
+ */
+export type AppDataLocationOptions = DataLocationOptionsUnder<AppLaws>;
+
+type SafeguardInUnder<
+  Laws extends readonly PrivacyLaw[],
+  Location extends DataLocation,
+> = Laws extends readonly ["gdpr"]
+  ? Location extends AdequateLocation
+    ? never
+    : Location extends PartiallyAdequateLocation
+      ?
+          | PartialSafeguard<Extract<RegimeOf<Location>, PartiallyAdequateCountry>>
+          | Exclude<StoreSafeguard, PartialSafeguard>
+      : Exclude<StoreSafeguard, PartialSafeguard>
+  : Location extends unknown
+    ? Having<Laws, SafeguardAt<Keeping<Laws, Location>>> extends readonly []
+      ? never
+      : PerLaw<Laws, SafeguardAt<Keeping<Laws, Location>>>
+    : never;
+
+/**
+ * The `safeguard` a store kept in `Location` declares under the laws the project's
+ * `bounda.personal-data.ts` names, as `AppDataLocationOptions` takes it there: `never` where no
+ * law takes one. For the options of a store that is always kept in the same places, as a Durable
+ * Object in its jurisdiction.
+ */
+export type AppSafeguardIn<Location extends DataLocation> = SafeguardInUnder<AppLaws, Location>;
+
+/**
+ * The `safeguard` a definition carries, as its options declared it: a `StoreSafeguard` under the
+ * GDPR alone, and under two laws or more that or one per law, as `AppDataLocationOptions` takes it.
+ */
+export type AppStoreSafeguard = AppLaws extends readonly ["gdpr"]
+  ? StoreSafeguard
+  : AppSafeguardIn<DataLocation>;
+
 /**
  * Where an adapter's or a store's definition says it keeps its data and the safeguard that allows
  * keeping it there, as `AdapterDefinition` carries them.
  */
 export interface Placement {
   readonly location?: DataLocation;
-  readonly safeguard?: StoreSafeguard;
+  readonly safeguard?: AppStoreSafeguard;
 }
+
+// What `placementOf` is handed. Under two laws or more, a store's options whole, where the location
+// says which safeguard they take, or the two apart, the safeguard being one a store declares
+// somewhere: never `Unwritable`'s, which nothing beside it would tell from another.
+type PlacementOptions<Laws extends readonly PrivacyLaw[]> = Laws extends readonly ["gdpr"]
+  ? {
+      readonly location?: DataLocation | undefined;
+      readonly safeguard?: DataLocationOptions["safeguard"] | undefined;
+    }
+  :
+      | StoreByLocation<Laws>
+      | {
+          readonly location?: DataLocation | undefined;
+          readonly safeguard?: StoreDeclared<Laws>["safeguard"] | undefined;
+        };
 
 /**
  * `placementOf`'s signature.
  */
 export interface PlacementOfFunction {
-  (options: {
-    readonly location?: DataLocation | undefined;
-    readonly safeguard?: DataLocationOptions["safeguard"] | undefined;
-  }): Placement;
+  (options: PlacementOptions<AppLaws>): Placement;
 }
 
 /**
@@ -117,7 +262,7 @@ export interface PlacementOfFunction {
 export const placementOf: PlacementOfFunction = ({ location, safeguard }) => ({
   ...(location === undefined ? {} : { location }),
   // `NoSafeguard` has no value.
-  ...(safeguard === undefined ? {} : { safeguard: safeguard as StoreSafeguard }),
+  ...(safeguard === undefined ? {} : { safeguard: safeguard as AppStoreSafeguard }),
 });
 
 export interface IsAdapterDefinitionFunction {

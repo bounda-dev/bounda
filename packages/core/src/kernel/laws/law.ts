@@ -11,16 +11,17 @@ import type { PrivacyLaw } from "../../modules/law.ts";
 import type { LawField } from "../../modules/per-law.ts";
 import type { SpecificPurpose } from "../../modules/personal-data.ts";
 import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
-import type { CountryCode, GdprRecipient, StoreSafeguard } from "../../modules/recipient.ts";
+import type { CountryCode, GdprRecipient } from "../../modules/recipient.ts";
 import type { DeclaredDecision, DeclaredPersonalCategory } from "../personal-data/categories.ts";
 import type { InventoryFindingKind } from "../personal-data/inventory.ts";
 
 /**
- * Where an adapter or a store declares it keeps its data, and what allows it there.
+ * Where an adapter or a store declares it keeps its data, and what allows it there, unchecked: as
+ * the store declares it, alone or one per law, or as one law is given it.
  */
 export interface PlacedStore {
   readonly location?: DataLocation | undefined;
-  readonly safeguard?: StoreSafeguard | undefined;
+  readonly safeguard?: unknown;
 }
 
 export interface ReadRecipientArgs {
@@ -149,6 +150,10 @@ export interface LawReading<Values, Ground> {
   // data being where `storage` is: a safeguard where it takes none, and none, or one it does not
   // admit there, where it takes one.
   readonly placement: (args: ReadPlacementArgs) => void;
+  // Whether keeping a store in `location` rests on a safeguard the store gives the law, the app's
+  // data being where `storage` is.
+  readonly keepsUnderSafeguard: (storage: DataLocation, location: DataLocation) => boolean;
+  // What the law says of the store, given the safeguard the store gives it.
   readonly store: (storage: PlacedStore, store: PlacedStore) => GdprStore;
   readonly rights: (
     args: RightsArgs<CategoryUnder<Values>, DecisionUnder<Ground>>,
@@ -182,6 +187,7 @@ export interface Law {
   ) => GdprRecipientCategory;
   readonly storeSafeguard: (args: ReadStoreSafeguardArgs) => void;
   readonly placement: (args: ReadPlacementArgs) => void;
+  readonly keepsUnderSafeguard: (storage: DataLocation, location: DataLocation) => boolean;
   readonly store: (storage: PlacedStore, store: PlacedStore) => GdprStore;
   readonly rights: (args: RightsArgs) => readonly ExportedRight[];
   readonly withheld: readonly GdprWithholding[];

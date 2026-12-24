@@ -27,6 +27,9 @@ export type {
 export { isAdapter } from "./adapter.ts";
 export type {
   AdapterDefinition,
+  AppDataLocationOptions,
+  AppSafeguardIn,
+  AppStoreSafeguard,
   DataLocationOptions,
   Placement,
   PlacementOfFunction,
