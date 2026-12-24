@@ -13,6 +13,8 @@ Run everything from the repository root. Build first: `pnpm build && pnpm genera
 |---|---|
 | `core`, `sqlite`, `cli` | the storefront, then onboarding |
 | personal data, keys, the forget ledger | onboarding, with the restore |
+| `core/adapter/sql` | onboarding on SQLite and on PostgreSQL, and a scaffolded Cloudflare project |
+| `core/adapter/sqlite` | onboarding, and a scaffolded Cloudflare project |
 | `postgresql` | onboarding on PostgreSQL |
 | `react-router` | onboarding, under `dev` and as a production build; for its Cloudflare host, the scaffolded React Router app on Cloudflare |
 | `cloudflare`, `create-bounda` | the scaffolded project of each stack it reaches |
