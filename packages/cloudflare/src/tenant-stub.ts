@@ -1,7 +1,7 @@
 import { ConfigurationError } from "@bounda-dev/core";
 import type { Config } from "@bounda-dev/core/config";
 import type { BoundaStub } from "./client.ts";
-import { cloudflareStorageOf } from "./definition.ts";
+import { cloudflareStorageOf, NO_LAWS } from "./definition.ts";
 import { namespaceIn } from "./jurisdiction.ts";
 import type { SamplesStub } from "./samples.ts";
 
@@ -22,7 +22,7 @@ export interface FindBoundaNamespaceFunction {
 
 // `boundaNamespace` without its refusal, for a host that answers a missing binding itself.
 export const findBoundaNamespace: FindBoundaNamespaceFunction = ({ config, env }) => {
-  const { binding, jurisdiction } = cloudflareStorageOf(config).options;
+  const { binding, jurisdiction } = cloudflareStorageOf(config, NO_LAWS).options;
   const namespace = Reflect.get(env, binding) as DurableObjectNamespace | undefined;
   return namespace === undefined ? undefined : namespaceIn(namespace, jurisdiction);
 };
@@ -63,7 +63,7 @@ export interface BoundaNamespaceFunction {
 export const boundaNamespace = ((args: BoundaNamespaceArgs): DurableObjectNamespace => {
   const namespace = findBoundaNamespace(args);
   if (namespace === undefined) {
-    const { binding } = cloudflareStorageOf(args.config).options;
+    const { binding } = cloudflareStorageOf(args.config, NO_LAWS).options;
     throw new ConfigurationError(
       `The Worker has no binding "${binding}": bind the Bounda Durable Object under that name in wrangler.jsonc, or name its binding with cloudflare({ binding })`,
     );

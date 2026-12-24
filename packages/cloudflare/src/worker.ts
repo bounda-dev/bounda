@@ -16,7 +16,7 @@ import {
 import type { Config } from "@bounda-dev/core/config";
 import type { BoundaObjectMethods } from "./bounda-object.ts";
 import type { BoundaStub } from "./client.ts";
-import { cloudflareStorageOf } from "./definition.ts";
+import { cloudflareStorageOf, lawsUnder, NO_LAWS } from "./definition.ts";
 import { workersLogger } from "./logger.ts";
 import { unwrap } from "./outcome.ts";
 import { findBoundaNamespace, objectIdOf } from "./tenant-stub.ts";
@@ -214,7 +214,10 @@ export const createWorker: CreateWorkerFunction = ({
   maxPayloadBytes = DEFAULT_MAX_PAYLOAD_BYTES,
   registry,
 }) => {
-  const { binding } = cloudflareStorageOf(config).options;
+  const { binding } = cloudflareStorageOf(
+    config,
+    registry === undefined ? NO_LAWS : lawsUnder(registry),
+  ).options;
   checkConsistency(consistency);
   // A bounda.audit.ts without onHostRejection is refused here, not at the first refusal.
   hostLogOf({ registry, env: {}, logger });
