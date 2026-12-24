@@ -253,6 +253,7 @@ describe("the access log", () => {
         recipients: 0,
         withheld: 0,
         includeWithheld: false,
+        laws: ["gdpr"],
       },
     });
     expect(accesses()).toEqual([record("started", 0), record("ok", 1)]);
@@ -713,14 +714,17 @@ describe("the access log", () => {
         recipients: 0,
         withheld: 0,
         includeWithheld: false,
+        laws: ["gdpr"],
       },
     };
     expect(records.map(({ access }) => access)).toEqual([
       { ...failed, outcome: "started", errorName: null, errorCode: null },
       failed,
-      // Refused before it read: it names no one, since it names no person.
+      // Refused before it read: it names no one, since it names no person, and no law, since the
+      // laws are read after the person's id.
       {
         ...failed,
+        detail: { ...failed.detail, laws: [] },
         actor: null,
         persons: [],
         personCount: 0,
@@ -770,6 +774,7 @@ describe("the access log", () => {
           recipients: 0,
           withheld: 0,
           includeWithheld: false,
+          laws: ["gdpr"],
         },
       ],
     ]);

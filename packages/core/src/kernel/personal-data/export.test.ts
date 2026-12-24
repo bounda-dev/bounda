@@ -20,14 +20,19 @@ import { buildReadModels } from "../read-model/build-read-models.ts";
 import { sealedTable } from "../read-model/sealed-table.ts";
 import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
-import { keysOver, sealingKeysOf, testWrapping } from "../test-support.ts";
+import { keysOver, lawSaying, sealingKeysOf, testWrapping, under } from "../test-support.ts";
 import { sealAnswer } from "./answers.ts";
 import { createAtRestSealer } from "./at-rest.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { sealCommandPayload } from "./commands.ts";
 import { createDisposableKey, seal } from "./crypto.ts";
 import { sealError } from "./errors.ts";
-import { exportPersonalData, streamPersonalData } from "./export-stream.ts";
+import type { PersonalDataExport } from "./export.ts";
+import {
+  exportPersonalData,
+  type StreamPersonalDataArgs,
+  streamPersonalData,
+} from "./export-stream.ts";
 
 const NO_RECIPIENTS: RecipientsRuntime = { all: [], byPort: {}, byOwner: {} };
 
@@ -264,7 +269,13 @@ const setup = async (from: Registry = registry) => {
       table: readModel.storage.table,
     });
   };
-  const exportOf = (personId: string, batchSize = 2, includeWithheld = false) =>
+  // `asked` are the laws the export is asked under, and the declaration they are among.
+  const exportOf = (
+    personId: string,
+    batchSize = 2,
+    includeWithheld = false,
+    asked: Pick<StreamPersonalDataArgs, "categories" | "laws"> = { categories },
+  ) =>
     exportPersonalData({
       failureUnderCurrentName: async (failure) => failure,
       storedCommands: createStoredCommands({
@@ -279,14 +290,18 @@ const setup = async (from: Registry = registry) => {
       sealing: { keys: sealingKeysOf(storage), indexer: null, redactions: async () => [] },
       clock: createFixedClock(),
       batchSize,
-      categories,
       recipients: NO_RECIPIENTS,
       stores: [],
       personId,
       includeWithheld,
       onPage: unchecked,
+      ...asked,
     });
-  const streamOf = (personId: string, includeWithheld: boolean) =>
+  const streamOf = (
+    personId: string,
+    includeWithheld: boolean,
+    asked: Pick<StreamPersonalDataArgs, "categories" | "laws"> = { categories },
+  ) =>
     streamPersonalData({
       storage,
       aggregates,
@@ -301,12 +316,12 @@ const setup = async (from: Registry = registry) => {
       sealing: { keys: sealingKeysOf(storage), indexer: null, redactions: async () => [] },
       clock: createFixedClock(),
       batchSize: 2,
-      categories,
       recipients: NO_RECIPIENTS,
       stores: [],
       personId,
       includeWithheld,
       onPage: unchecked,
+      ...asked,
     });
   const register = (aggregateId: string, email: string) =>
     storage.eventStore.append({
@@ -1655,6 +1670,52 @@ const loggedReads = <T extends object>(target: T, depth: number, log: string[], 
       return loggedReads(found, depth - 1, log, `${at}.`);
     },
   });
+
+describe("an export asked under one of the app's two laws", () => {
+  it("tells who received the person's data under that law alone, whole and streamed", async () => {
+    const second = lawSaying("second", {});
+    const { exportOf, streamOf, storage, register } = await setup();
+    await register("c-1", "ana@example.com");
+    const [held] = await storage.personalKeys.list("c-1");
+    await storage.recipients.disclose(
+      [
+        {
+          person: "c-1",
+          port: "customer.mailer",
+          implementation: "mailchimp",
+          recipient: "Mailchimp",
+          laws: {
+            gdpr: { kind: "processor", transfer: null },
+            second: { kind: "service-provider", transfer: null },
+          },
+          country: "FR",
+          category: held?.category ?? "",
+        } as never,
+      ],
+      "2026-02-01T00:00:00.000Z",
+    );
+    const underBoth = buildPersonalCategories({
+      module: under(registry.personalData as never, [gdpr, second]),
+      retention: { months: 0, ms: 30 * DAY },
+    });
+    // The laws each recipient, and each category it received, is told under.
+    const told = ({ recipients }: Pick<PersonalDataExport, "recipients">) =>
+      recipients.map(({ laws, categories: received }) => [
+        Object.keys(laws),
+        ...received.map((category) => Object.keys(category.laws)),
+      ]);
+    const asked = { categories: underBoth, laws: [gdpr] };
+    expect(told(await exportOf("c-1", 2, false, asked))).toEqual([[["gdpr"], ["gdpr"]]]);
+    expect(told((await streamOf("c-1", false, asked)).header)).toEqual([[["gdpr"], ["gdpr"]]]);
+    // Asked under none, as a caller inside the runtime may, it tells every law's.
+    expect(told(await exportOf("c-1", 2, false, { categories: underBoth }))).toEqual([
+      [
+        ["gdpr", "second"],
+        ["gdpr", "second"],
+      ],
+    ]);
+  });
+});
 
 describe("streamPersonalData's checks", () => {
   // c-1 has five events, a scheduled command, three dead letters, a subscriber failure and a row:

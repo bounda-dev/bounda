@@ -16,6 +16,7 @@ export type { Failure, FailureFunction } from "./failure.ts";
 export { failure } from "./failure.ts";
 export type { HandleBoundaErrorFunction } from "./handle-error.ts";
 export type {
+  PersonalDataExportResponseAsk,
   PersonalDataExportResponseFunction,
   PersonalDataExportResponseInit,
 } from "./personal-data-export.ts";

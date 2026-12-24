@@ -103,9 +103,12 @@ export type {
   ExportedSubscriberFailure,
   ExportedWithheld,
   PersonalDataExport,
+  PersonalDataExportAsk,
   PersonalDataExportHeader,
+  PersonalDataExportLaws,
   PersonalDataExportOptions,
   PersonalDataExportPart,
+  PersonalDataExportUnderSeveralLaws,
 } from "./kernel/personal-data/export.ts";
 export { PERSONAL_DATA_EXPORT_VERSION } from "./kernel/personal-data/export.ts";
 export type { PersonalDataExportJsonFunction } from "./kernel/personal-data/export-json.ts";

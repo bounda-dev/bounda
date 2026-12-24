@@ -1,6 +1,7 @@
 import type { Logger } from "../contracts/logger.ts";
 import type { AppEnv } from "../register/index.ts";
 import type { PersonalDataForgottenReason } from "./bounda-events.ts";
+import type { PrivacyLaw } from "./law.ts";
 import type { RestrictionBasis, RestrictionGround } from "./personal-data.ts";
 
 /**
@@ -127,6 +128,11 @@ export interface ExportAccess extends AccessRecord<ExportOutcome> {
      */
     readonly withheld: number;
     readonly includeWithheld: boolean;
+    /**
+     * The laws the export was asked under, by name; none for one refused for its person's id or
+     * for its `laws`.
+     */
+    readonly laws: readonly PrivacyLaw[];
   };
 }
 

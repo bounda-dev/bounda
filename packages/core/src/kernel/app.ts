@@ -105,7 +105,7 @@ import { createCommittedCopies } from "./personal-data/committed-copies.ts";
 import { openEncryptedFiles } from "./personal-data/encrypted-files.ts";
 import type {
   PersonalDataExport,
-  PersonalDataExportOptions,
+  PersonalDataExportAsk,
   PersonalDataExportPart,
 } from "./personal-data/export.ts";
 import { createFileEncryptions } from "./personal-data/file-encryption.ts";
@@ -289,18 +289,21 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * A field left unmarked and whatever a policy sent out are not in it. Recorded in the access log,
    * `bounda.audit.ts`'s `onPersonalDataAccess` or the app's logger at `info` without it: as
    * `started` once it read the header, then again before it settles, whether it resolves or fails;
-   * rejects with what the hook throws. Rejects with `ValidationError` an empty id, recording
-   * nothing. When the person was forgotten, restricted, lifted or redacted while it read, it reads
-   * them again, each reading recorded, and rejects with `ConcurrencyError` after
-   * `runtime.commands.concurrencyRetries` more. Holds the whole export in memory: for a long
+   * rejects with what the hook throws. Rejects with `ValidationError` an empty id, recorded as
+   * `refused` and naming no one. When the person was forgotten, restricted, lifted or redacted
+   * while it read, it reads them again, each reading recorded, and rejects with `ConcurrencyError`
+   * after `runtime.commands.concurrencyRetries` more. Holds the whole export in memory: for a long
    * history, `streamPersonalData`. Text the app's code wrote while it read data of someone else
    * besides the person, an error's or a remembered rejection's, may quote it, so article 15(4)
    * holds it back: it reads `null`, named in its record's `withheld`, unless `includeWithheld`
-   * opens it for the controller to weigh.
+   * opens it for the controller to weigh. An app under two laws or more says in `laws` which of
+   * them the export is asked under, and the export tells what those say; rejects with
+   * `ValidationError`, recorded as `refused`, without them, and under any number of laws `laws`
+   * that are not the app's, each once.
    */
   exportPersonalData(
     personId: string,
-    options?: PersonalDataExportOptions,
+    ...options: PersonalDataExportAsk
   ): Promise<PersonalDataExport>;
   /**
    * The same export, handed out a part at a time as it is read, a page of records at most held at
@@ -316,7 +319,7 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    */
   streamPersonalData(
     personId: string,
-    options?: PersonalDataExportOptions,
+    ...options: PersonalDataExportAsk
   ): Promise<AsyncIterable<PersonalDataExportPart>>;
   /**
    * The recipients of a person's data, as the export lists them, for the person to be told of on

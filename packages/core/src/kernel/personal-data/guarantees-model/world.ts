@@ -8,6 +8,7 @@ import type { Logger } from "../../../contracts/logger.ts";
 import { memory } from "../../../memory/index.ts";
 import type { Registry } from "../../../modules/registry.ts";
 import { type BoundaApp, createApp } from "../../app.ts";
+import { askedUnder } from "../../test-support.ts";
 import { BACKFILL_FOLLOW_INTERVAL_MS } from "../backfill.ts";
 import { createEphemeralKeys } from "../ephemeral-keys.ts";
 import { HELD_RECHECK_MS } from "../held-text.ts";
@@ -305,7 +306,7 @@ export const createWorld = async (
   const served = async (): Promise<void> => {
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
       try {
-        await app.exportPersonalData("ana");
+        await app.exportPersonalData("ana", askedUnder(...declared.laws));
         return;
       } catch (error) {
         if (!(error instanceof ReadModelRestoringError)) throw error;
@@ -333,7 +334,7 @@ export const createWorld = async (
       await settle(step);
       return taken;
     },
-    exported: (person) => app.exportPersonalData(person),
+    exported: (person) => app.exportPersonalData(person, askedUnder(...declared.laws)),
     rows: (readModel, basis) => query(readModel, undefined, basis),
     search: (by, text, basis) =>
       query(by === "email" ? "entriesByEmail" : "entriesByTaxId", { [by]: text }, basis),
