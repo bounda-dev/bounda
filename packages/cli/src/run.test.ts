@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { createApp, type PersonalDataExport, silentLogger } from "@bounda-dev/core";
@@ -296,21 +296,17 @@ describe("bounda generate", () => {
       },
     );
     const registry = join(root, ".bounda/registry.ts");
-    await chmod(registry, 0o444);
-    try {
-      await writeFile(
-        join(root, "app/domain/order/order-shipped.ts"),
-        "export const evolve = () => ({});\n",
-      );
-      await vi.waitFor(
-        () => expect(stderr.text()).toMatch(/^error: .*\.bounda[\\/]registry\.ts/m),
-        {
-          timeout: 5_000,
-        },
-      );
-    } finally {
-      await chmod(registry, 0o644);
-    }
+    // A directory in its place, since root writes a read-only file all the same.
+    await rm(registry);
+    await mkdir(registry);
+    await writeFile(
+      join(root, "app/domain/order/order-shipped.ts"),
+      "export const evolve = () => ({});\n",
+    );
+    await vi.waitFor(() => expect(stderr.text()).toMatch(/^error: .*\.bounda[\\/]registry\.ts/m), {
+      timeout: 5_000,
+    });
+    await rm(registry, { recursive: true });
     await writeFile(
       join(root, "app/domain/order/order-returned.ts"),
       "export const evolve = () => ({});\n",
