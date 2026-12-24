@@ -1,0 +1,18 @@
+# Product principles
+
+What Bounda chooses, and why. Read this before you add or change something its users see: an export, a file convention, a default, an error, a command, a docs page. If a task asks for something that goes against a principle, say so before you build it.
+
+Bounda gives a TypeScript app the whole history of its data without the ceremony of event sourcing. Every principle serves that sentence.
+
+1. **The file is the declaration.** A module's place and name say what it is, and types are inferred from them. No registry, bus or repository to keep in sync by hand. A new convention brings its whole contract at once: its type in `+types`, what the compiler checks, and who checks what the compiler cannot. ([Conventions](https://docs.bounda.dev/reference/conventions/))
+2. **Refuse early, and say the way out.** What can fail to compile does. What the compiler cannot see is refused at the start, not in production a week later. An error names the module, says why, and says what to write instead. A new refusal ships with its way out. ([What a start refuses](https://docs.bounda.dev/guides/what-a-start-refuses/))
+3. **One database is all the infrastructure.** No broker, queue or scheduler to run beside the app. Personal data adds two small stores, for keys and for forgettings, because they protect nothing if a copy of the database carries them. An app that outgrows a store gets one store per tenant; the global stream is never split. A broker is one more subscriber, behind the event store. ([How Bounda runs](https://docs.bounda.dev/concepts/how-it-runs/))
+4. **Promise only what holds, and say where it stops.** Projections are exactly once per batch; reactions are at least once, with an inbox. Nothing is claimed without the mechanism and the test that back it, and what is missing goes on the list of limitations the day it is known. ([Delivery guarantees](https://docs.bounda.dev/concepts/delivery-guarantees/), [limitations](https://docs.bounda.dev/reference/limitations/))
+5. **What happened is never edited.** The runtime rewrites a stored event only to seal or erase personal values. Old shapes and old names are read through what the code declares about them (`upcasts`, `formerly`, `retired`). The way out of a bad deploy is forward, never back. ([Changing events](https://docs.bounda.dev/guides/changing-events/))
+6. **A read model can always be thrown away.** Projections write only to their own tables and call no one, so a rebuild gives the same answer, less what was forgotten since. A feature that breaks this belongs in a policy. ([Projections call no one](https://docs.bounda.dev/concepts/projections-call-no-one/))
+7. **The protective choice is the default, and destroying takes a decision.** A text field that does not say whether it is personal does not compile. A change that would destroy data waits until someone accepts it. ([Personal data](https://docs.bounda.dev/personal-data/), [changing the declaration](https://docs.bounda.dev/personal-data/changing-the-declaration/))
+8. **Every adapter keeps the same promises.** A design is chosen for what is right for the framework, not for what one host bills. Where an engine cannot keep a promise, the docs say so on its page.
+9. **`core` knows no framework.** A web framework's concerns live in its own package. Docs and samples explain Bounda with `app.commands` and `app.queries`; a framework is named only where the fact is about it.
+10. **Until 1.0, the right design beats compatibility.** A breaking change is a `minor` changeset that says what to change. Do not keep a worse API to avoid one, and do not carry both.
+
+The threat model is in [SECURITY.md](SECURITY.md).

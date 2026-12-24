@@ -4,6 +4,8 @@
 
 Bounda is an event sourcing and CQRS framework for TypeScript. Users write small modules that export functions (`payload`, `handler`, `apply`, `project`) under `app/domain/<aggregate>/` and `app/read/<read-model>/`; the runtime wires them and runs on a single database. Seven packages are published to npm under `@bounda-dev/*` (plus `create-bounda`): `core`, `cli`, `sqlite`, `postgresql`, `cloudflare`, `react-router`, `create-bounda`.
 
+Two files say how its choices are made. Read `.agents/PRODUCT.md` before adding or changing something users see, and `.agents/SECURITY.md`, the threat model, before touching keys, personal data, logs, a host or the release pipeline.
+
 ## Toolchain
 
 pnpm 12 (workspace catalog, `catalogMode: strict`), TypeScript 7, Biome (lint and format), tsdown (library build, runs publint and attw), Vitest 5, Stryker (mutation testing), Changesets (release), lefthook (pre-commit), Astro Starlight (docs). Node 22.18 or newer.
