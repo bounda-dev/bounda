@@ -25,7 +25,13 @@ import type { Registry } from "../../modules/registry.ts";
 import { type FieldsRecord, fieldBuilder } from "../../modules/view.ts";
 import { schemaArgs } from "../aggregate/build-aggregates.ts";
 import { lawsOf } from "../laws/declared.ts";
-import { decisionUnderLaws, type Law, type PlacedStore, underLaws } from "../laws/law.ts";
+import {
+  decisionUnderLaws,
+  type Law,
+  type PlacedStore,
+  saidUnder,
+  underLaws,
+} from "../laws/law.ts";
 import { saidOfStore } from "../laws/store-safeguard.ts";
 import { buildPortReturns, portsByCategory } from "../ports/returns.ts";
 import { processStateArgs } from "../process/deadlines.ts";
@@ -413,16 +419,31 @@ interface KeptIn {
   readonly laws: { readonly gdpr: GdprStore };
 }
 
+// The laws a record is drawn under. What the app declares is read under all of them, as its start
+// reads it, since a value may be given per law; the record tells what those asked say.
+interface RecordLaws {
+  readonly declared: readonly Law[];
+  readonly asked: readonly Law[];
+}
+
+const storeUnder = (
+  { declared, asked }: RecordLaws,
+  storage: PlacedStore,
+  store: PlacedStore,
+): KeptIn["laws"] =>
+  saidUnder(
+    saidOfStore({ laws: declared, storage, store }, (law, own) => law.store(storage, own)),
+    asked,
+  );
+
 interface KeptInFunction {
-  (config: ResolvedConfig, laws: readonly Law[], definition: AdapterDefinition): KeptIn;
+  (config: ResolvedConfig, laws: RecordLaws, definition: AdapterDefinition): KeptIn;
 }
 
 const keptIn: KeptInFunction = ({ storage }, laws, definition) => ({
   database: definition.name,
   location: definition.location ?? null,
-  laws: saidOfStore({ laws, storage, store: definition }, (law, store) =>
-    law.store(storage, store),
-  ),
+  laws: storeUnder(laws, storage, definition),
 });
 
 const reviewSchema = (
@@ -486,7 +507,7 @@ const undeclaredKinds = (
 const sealingOf = (field: FieldsRecord[string]): InventorySealing =>
   field.clear ? "clear" : field.isIndexed || field.isUnique ? "sealed-indexed" : "sealed";
 
-const collect = (registry: Registry, config: ResolvedConfig, laws: readonly Law[]): Collected => {
+const collect = (registry: Registry, config: ResolvedConfig, laws: RecordLaws): Collected => {
   const collected: Collected = { holders: [], notPersonal: [], unmarked: [], findings: [] };
   const storage = keptIn(config, laws, config.storage);
   for (const [aggregate, entry] of Object.entries(registry.aggregates)) {
@@ -561,7 +582,7 @@ const collect = (registry: Registry, config: ResolvedConfig, laws: readonly Law[
 const recipientsOf = (
   registry: Registry,
   config: ResolvedConfig,
-  laws: readonly Law[],
+  { declared, asked }: RecordLaws,
 ): InventoryRecipient[] =>
   [
     ...Object.entries(registry.aggregates).map(
@@ -583,7 +604,7 @@ const recipientsOf = (
       const received = implementationRecipients({
         port,
         implementations: ports[name] ?? {},
-        laws,
+        laws: declared,
       });
       return [...received.values()].flatMap((recipient) =>
         recipient === null
@@ -592,6 +613,7 @@ const recipientsOf = (
               {
                 port,
                 ...recipient,
+                laws: saidUnder(recipient.laws, asked),
                 chosen: recipient.implementation === chosen[name],
                 categories: [...sendsPersonalData.categories],
               },
@@ -611,15 +633,13 @@ const heldBack = (fields: readonly string[]): ExportedWithheld[] =>
 const recordsOf = (
   registry: Registry,
   config: ResolvedConfig,
-  laws: readonly Law[],
+  laws: RecordLaws,
   recipients: readonly InventoryRecipient[],
 ): InventoryRecord[] => {
   const { database: where, ...placed } = keptIn(config, laws, config.storage);
   const placedIn = (store: PlacedStore) => ({
     location: store.location ?? null,
-    laws: saidOfStore({ laws, storage: config.storage, store }, (law, own) =>
-      law.store(config.storage, own),
-    ),
+    laws: storeUnder(laws, config.storage, store),
   });
   const storage = { where, ...placed };
   const {
@@ -836,7 +856,8 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
     retention: resolved.runtime.personalData.retention,
   });
   const laws = lawsAsked(categories.laws, law);
-  const collected = collect(registry, resolved, laws);
+  const reading: RecordLaws = { declared: categories.laws, asked: laws };
+  const collected = collect(registry, resolved, reading);
   const counts = new Map<string, number>();
   for (const holder of collected.holders) {
     for (const field of holder.fields) {
@@ -876,7 +897,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
         'runtime.telemetry.errorText is "include": logs and spans carry the text of errors, which may quote personal data no forgetting reaches',
     });
   }
-  const recipients = recipientsOf(registry, resolved, laws);
+  const recipients = recipientsOf(registry, resolved, reading);
   findings.push(...unlocated(resolved, collected.holders, recipients));
   const returning = portsByCategory(buildPortReturns({ registry, categories }));
   return {
@@ -897,7 +918,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
     automatedDecisions: categories.decisions.map((decision) => decisionUnderLaws(laws, decision)),
     holders: collected.holders,
     recipients,
-    records: recordsOf(registry, resolved, laws, recipients),
+    records: recordsOf(registry, resolved, reading, recipients),
     notPersonal: collected.notPersonal,
     unmarked: collected.unmarked,
     security: {
