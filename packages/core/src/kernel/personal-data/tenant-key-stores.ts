@@ -6,7 +6,7 @@ import type {
   VersionedTenantKeyRecord,
 } from "../../adapter/storage/tenant-key-store.ts";
 import { configForTenant } from "../../config/define-config.ts";
-import { resolveConfig } from "../../config/schema.ts";
+import { resolveConfig, UNDER_NO_DECLARATION } from "../../config/schema.ts";
 import type {
   Config,
   ErrorText,
@@ -20,6 +20,8 @@ import { checkActor } from "../../contracts/metadata.ts";
 import type { CallOutcome, TenantKeyCopyAccess } from "../../modules/audit.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
+import { lawsOf } from "../laws/declared.ts";
+import type { Law } from "../laws/law.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { tenantIdOf } from "../tenant.ts";
@@ -373,15 +375,14 @@ const openerIn = (env: AppEnv): Opener => {
   };
 };
 
-const walk = async ({
-  config,
-  env,
-  tenant: named,
-  tenants = [],
-}: TenantKeyStoresArgs): Promise<Walked> => {
+const walk = async (
+  { config, env, tenant: named, tenants = [] }: TenantKeyStoresArgs,
+  laws: readonly Law[],
+): Promise<Walked> => {
   const first = tenantIdOf(named);
   const { configs, keyStores, keyStoresOf, unreached } = await reachTenants({
     config,
+    laws,
     env,
     first,
     firstConfig: configForTenant({ config, tenant: first }),
@@ -492,7 +493,7 @@ const NO_WRAPPER = (tenant: string): ConfigurationError =>
  * other failure is in `failed` or `unreached`.
  */
 export const inspectTenantKeys: InspectTenantKeysFunction = async (args) => {
-  const walked = await walk(args);
+  const walked = await walk(args, UNDER_NO_DECLARATION);
   const masterOf = mastersIn(args.env);
   const under = new Set<string>();
   const stale: StaleTenantKey[] = [];
@@ -548,7 +549,7 @@ export const inspectTenantKeys: InspectTenantKeysFunction = async (args) => {
  * it. Reaches the tenants as `inspectTenantKeys` does, and rejects as it does.
  */
 export const listTenants: ListTenantsFunction = async (args) => {
-  const walked = await walk(args);
+  const walked = await walk(args, UNDER_NO_DECLARATION);
   const tenants: string[] = [];
   const failed: FailedTenantKey[] = [];
   try {
@@ -938,7 +939,13 @@ export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({
       if (actor !== undefined) checkActor(actor);
       by = actor;
       const named = only === undefined ? null : new Set(only.map((tenant) => tenantIdOf(tenant)));
-      return { walked: await walk(args), wanted: named };
+      return {
+        walked: await walk(
+          args,
+          registry === undefined ? UNDER_NO_DECLARATION : lawsOf(registry.personalData),
+        ),
+        wanted: named,
+      };
     },
   );
   return removeFrom(walked, {
@@ -961,6 +968,8 @@ export interface AppProject {
 export interface RemoveKeyCopiesOfArgs {
   // Without it, the stores `config` names alone.
   readonly project: AppProject | undefined;
+  // Those the app is under, which judge each configuration `project` reaches.
+  readonly laws: readonly Law[];
   // The app's own configuration.
   readonly config: ResolvedConfig;
   readonly env: AppEnv;
@@ -979,6 +988,7 @@ export interface RemoveKeyCopiesOfFunction {
 // not reach is `unreached` under the tenant.
 export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
   project,
+  laws,
   config,
   env,
   tenant,
@@ -1003,15 +1013,18 @@ export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
     const walked =
       project === undefined
         ? await ownWalk(config, env, tenant)
-        : await walk({
-            config: project.config,
-            env,
-            tenant,
-            tenants:
-              typeof project.tenants === "function"
-                ? await project.tenants()
-                : (project.tenants ?? []),
-          });
+        : await walk(
+            {
+              config: project.config,
+              env,
+              tenant,
+              tenants:
+                typeof project.tenants === "function"
+                  ? await project.tenants()
+                  : (project.tenants ?? []),
+            },
+            laws,
+          );
     return await removeFrom(walked, {
       wanted: new Set([tenant]),
       despite: { lostKeys: false, forgetting: despiteForgetting },
@@ -1026,6 +1039,7 @@ export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
 export interface MoveFormerTenantKeyArgs {
   // The app's own configuration.
   readonly config: ResolvedConfig;
+  readonly laws: readonly Law[];
   readonly env: AppEnv;
   readonly tenant: string;
   readonly recordAccess: RecordAccess;
@@ -1041,6 +1055,7 @@ export interface MoveFormerTenantKeyFunction {
 // `removeKeyCopies` moves it. Rejects while one may hold the tenant's record and none moved.
 export const moveFormerTenantKey: MoveFormerTenantKeyFunction = async ({
   config,
+  laws,
   env,
   tenant,
   recordAccess,
@@ -1055,6 +1070,7 @@ export const moveFormerTenantKey: MoveFormerTenantKeyFunction = async ({
   }
   const { removed, refused, unreached } = await removeKeyCopiesOf({
     project: undefined,
+    laws,
     config,
     env,
     tenant,
@@ -1119,7 +1135,7 @@ export const listTenantsWithKeyCopies: ListTenantsWithKeyCopiesFunction = async 
   config,
   env,
 }) => {
-  const resolved = resolveConfig(config);
+  const resolved = resolveConfig(config, UNDER_NO_DECLARATION);
   const { storage } = resolved;
   const opener = openerIn(env);
   const listed = new Set<string>();

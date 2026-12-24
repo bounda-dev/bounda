@@ -1,5 +1,6 @@
 import { codePointOrder } from "../../adapter/sql/order.ts";
 import { configForTenant } from "../../config/define-config.ts";
+import { UNDER_NO_DECLARATION } from "../../config/schema.ts";
 import type { ProjectConfig } from "../../config/types.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { tenantIdOf } from "../tenant.ts";
@@ -107,7 +108,12 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
 }) => {
   const first = tenantIdOf(named);
   const firstConfig = configForTenant({ config, tenant: first });
-  const { ledger, source } = await prunable({ config: firstConfig, env, tenant: first });
+  const { ledger, source } = await prunable({
+    config: firstConfig,
+    laws: UNDER_NO_DECLARATION,
+    env,
+    tenant: first,
+  });
   const held: {
     readonly store: ForgetLedgerSource;
     readonly physical: unknown;
@@ -116,6 +122,7 @@ export const listForgetLedgerTenants: ListForgetLedgerTenantsFunction = async ({
   }[] = [];
   const { inLedgers, ledgers, formerLedgers, unreached } = await reachTenants({
     config,
+    laws: UNDER_NO_DECLARATION,
     env,
     first,
     firstConfig,

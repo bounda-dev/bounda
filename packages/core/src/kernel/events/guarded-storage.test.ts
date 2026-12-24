@@ -5,6 +5,7 @@ import { memory } from "../../memory/index.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { choosePorts, defaultPorts, orderAggregateEntry } from "../test-support.ts";
 import { withEventGuard } from "./guarded-storage.ts";
 
@@ -15,7 +16,10 @@ const registry = {
 
 const aggregates = buildAggregates({
   registry,
-  ports: choosePorts(registry, resolveConfig({ storage: memory(), ports: defaultPorts(registry) })),
+  ports: choosePorts(
+    registry,
+    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]),
+  ),
 });
 
 const placed = (schemaVersion: number): PendingEvent => ({

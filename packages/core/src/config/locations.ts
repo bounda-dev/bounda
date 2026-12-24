@@ -1,5 +1,6 @@
 import { type AdapterDefinition, isAdapterDefinition } from "../adapter/adapter-definition.ts";
-import { checkPlacement, checkStorageLocation } from "../adapter/placement.ts";
+import { checkStorageLocation, judgePlacement } from "../adapter/placement.ts";
+import type { Law } from "../kernel/laws/law.ts";
 import type { ForgetLedgerSource } from "../kernel/personal-data/forget-ledger.ts";
 import type { KeyWrapperDefinition } from "../kernel/personal-data/key-wrapper.ts";
 import type { TenantKeySource } from "../kernel/personal-data/tenant-key-source.ts";
@@ -11,6 +12,8 @@ export interface CheckLocationsArgs {
   readonly tenantKeys: TenantKeySource | undefined;
   readonly forgetLedger: ForgetLedgerSource | undefined;
   readonly keyWrapper: KeyWrapperDefinition | undefined;
+  // The laws the app is under, each judging every store's placement.
+  readonly laws: readonly Law[];
 }
 
 export interface CheckLocationsFunction {
@@ -45,6 +48,7 @@ export const checkLocations: CheckLocationsFunction = ({
   tenantKeys,
   forgetLedger,
   keyWrapper,
+  laws,
 }) => {
   const where = checkStorageLocation(storage);
   const kept: Kept[] = [
@@ -82,5 +86,5 @@ export const checkLocations: CheckLocationsFunction = ({
           },
         ]),
   ];
-  for (const { path, holder, fix } of kept) checkPlacement({ path, holder, where, fix });
+  for (const { path, holder, fix } of kept) judgePlacement({ path, holder, where, fix, laws });
 };

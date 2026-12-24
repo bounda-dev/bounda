@@ -1,19 +1,11 @@
 import { ConfigurationError } from "../contracts/errors.ts";
+import type { Law } from "../kernel/laws/law.ts";
 import {
   DATA_AREAS,
   type DataLocation,
-  isAdequate,
   isDataLocation,
-  type LegalRegime,
-  partialAdequacyOf,
   regimeOf,
 } from "../modules/data-location.ts";
-import {
-  PARTIAL_ADEQUACY,
-  STORE_SAFEGUARDS,
-  type StoreSafeguard,
-  TRANSFER_ARTICLES,
-} from "../modules/recipient.ts";
 
 const AREAS = DATA_AREAS.map((area) => JSON.stringify(area)).join(", ");
 
@@ -31,41 +23,7 @@ const locationOf = (path: string, holder: object): DataLocation | undefined => {
   );
 };
 
-const listed = (safeguards: readonly StoreSafeguard[]): string =>
-  safeguards
-    .map((safeguard) => `"${safeguard}" (article ${TRANSFER_ARTICLES[safeguard]})`)
-    .join(", ");
-
-const SAFEGUARDS = listed(STORE_SAFEGUARDS);
-const PARTIAL: ReadonlySet<string> = new Set(
-  Object.values(PARTIAL_ADEQUACY).map(({ safeguard }) => safeguard),
-);
-// Those any country takes: a partial decision's is its country's alone.
-const OTHER_SAFEGUARDS = STORE_SAFEGUARDS.filter((safeguard) => !PARTIAL.has(safeguard));
-
-const isStoreSafeguard = (value: unknown): value is StoreSafeguard =>
-  STORE_SAFEGUARDS.some((safeguard) => safeguard === value);
-
-const safeguardOf = (path: string, holder: object): StoreSafeguard | undefined => {
-  const safeguard: unknown = Reflect.get(holder, "safeguard");
-  if (safeguard === undefined || isStoreSafeguard(safeguard)) return safeguard;
-  throw new ConfigurationError(
-    safeguard === "derogation"
-      ? `${path} rests keeping its data abroad on a derogation, which article 49 allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of ${SAFEGUARDS}`
-      : safeguard === "adequacy"
-        ? `${path} declares the safeguard "adequacy", which its location says: remove it where an adequacy decision covers the whole country, and where one covers some recipients alone, declare the safeguard that names it, one of ${listed(STORE_SAFEGUARDS.filter((known) => PARTIAL.has(known)))}`
-        : `${path} declares the safeguard ${JSON.stringify(safeguard)}, which is none of ${SAFEGUARDS}`,
-  );
-};
-
-const regimeText = (regime: LegalRegime): string =>
-  regime === "EEA"
-    ? "in the European Economic Area"
-    : regime === "anywhere"
-      ? "anywhere in the world"
-      : `in the country ${regime}`;
-
-export interface CheckPlacementArgs {
+export interface PlacedArgs {
   /**
    * What the store is, as the refusal names it, such as `"readModels.orders"`.
    */
@@ -84,23 +42,21 @@ export interface CheckPlacementArgs {
   readonly fix: (where: DataLocation) => string;
 }
 
-export interface CheckPlacementFunction {
-  (args: CheckPlacementArgs): void;
+export interface JudgePlacementArgs extends PlacedArgs {
+  // The laws the app is under: without any, only what no law is needed for is refused.
+  readonly laws: readonly Law[];
 }
 
-/**
- * Refuses, with `ConfigurationError`, a store kept where the app may not keep it, as every runtime
- * does at boot for each read model's adapter, the tenant key store, the forget ledger and the key
- * wrapper: a location or a safeguard Bounda does not know, a safeguard without a location or under
- * a `storage` that declares none, a store that declares no location under one that does, a
- * safeguard where keeping the data is no transfer or where an adequacy decision covers the whole
- * country, a store under another legal regime than `storage`'s (`regimeOf`) that is neither and
- * declares none, the safeguard of another country's partial decision (`PARTIAL_ADEQUACY`), and a
- * `storage` in `"global"`, which is in no jurisdiction to keep the app's data in.
- */
-export const checkPlacement: CheckPlacementFunction = ({ path, holder, where, fix }) => {
+export interface JudgePlacementFunction {
+  (args: JudgePlacementArgs): void;
+}
+
+// What no law is needed for is refused here, and the rest is each law's to refuse: the words it has
+// for a safeguard, and whether keeping the store there takes one.
+export const judgePlacement: JudgePlacementFunction = ({ path, holder, where, fix, laws }) => {
   const location = locationOf(path, holder);
-  const safeguard = safeguardOf(path, holder);
+  const safeguard: unknown = Reflect.get(holder, "safeguard");
+  for (const law of laws) law.storeSafeguard({ path, safeguard });
   if (safeguard !== undefined && location === undefined) {
     throw new ConfigurationError(
       `${path} declares a safeguard and no location: a safeguard allows keeping data in a location, so declare where it keeps its data beside it`,
@@ -114,48 +70,13 @@ export const checkPlacement: CheckPlacementFunction = ({ path, holder, where, fi
   }
   // An unchecked configuration may hold anything, there as in the store.
   locationOf("storage", { location: where });
-  const home = regimeOf(where);
-  if (home === "anywhere") throw globalStorage();
+  if (regimeOf(where) === "anywhere") throw globalStorage();
   if (location === undefined) {
     throw new ConfigurationError(
       `${path} declares no location, and storage keeps the app's in ${JSON.stringify(where)}: every store says where it is kept, so ${fix(where)}`,
     );
   }
-  const regime = regimeOf(location);
-  const kept = `${path} keeps its data in ${JSON.stringify(location)}`;
-  if (regime === home) {
-    if (safeguard === undefined) return;
-    throw new ConfigurationError(
-      `${kept} under a safeguard, and storage keeps the app's in ${JSON.stringify(where)}, both ${regimeText(home)}, so keeping it there is no transfer: remove its safeguard`,
-    );
-  }
-  if (isAdequate(regime)) {
-    if (safeguard === undefined) return;
-    throw new ConfigurationError(
-      regime === "EEA"
-        ? `${kept} under a safeguard, ${regimeText(regime)}, so keeping it there is no transfer out of it: remove its safeguard`
-        : `${kept} under a safeguard, and an adequacy decision of the European Commission covers the country ${regime} whole: remove its safeguard`,
-    );
-  }
-  const partial = partialAdequacyOf(regime);
-  if (safeguard !== undefined) {
-    if (OTHER_SAFEGUARDS.includes(safeguard) || safeguard === partial?.safeguard) return;
-  }
-  const declared =
-    safeguard === undefined
-      ? "without a safeguard"
-      : `under the safeguard ${JSON.stringify(safeguard)}, which names the adequacy decision of another country`;
-  const decision =
-    partial === null
-      ? `no adequacy decision of the European Commission covers data kept ${regimeText(regime)}`
-      : `the adequacy decision for data kept ${regimeText(regime)}, ${partial.decision}, is for ${partial.covers} alone`;
-  const named =
-    partial === null
-      ? `declare its safeguard beside its location, one of ${listed(OTHER_SAFEGUARDS)}`
-      : `once you verified the provider keeping it is ${partial.condition}, declare safeguard: ${JSON.stringify(partial.safeguard)} beside its location, or declare one of ${listed(OTHER_SAFEGUARDS)}`;
-  throw new ConfigurationError(
-    `${kept} ${declared}, storage keeps the app's in ${JSON.stringify(where)}, ${regimeText(home)}, and ${decision}: ${named}, or keep it where the storage is and ${fix(where)}`,
-  );
+  for (const law of laws) law.placement({ path, storage: where, location, safeguard, fix });
 };
 
 const globalStorage = (): ConfigurationError =>

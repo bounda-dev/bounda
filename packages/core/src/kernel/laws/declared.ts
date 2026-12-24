@@ -23,6 +23,29 @@ export const bringLaws: BringLawsFunction = (module, laws) => {
   beside.set(module, new Map(laws.map((law) => [law.name, law])));
 };
 
+export interface LawsNamedFunction {
+  (names: readonly PrivacyLaw[]): readonly Law[];
+}
+
+// The laws of those names, for code that is handed the names of the laws the app is under. Throws
+// `ConfigurationError` for one Bounda does not admit, which the types would have refused.
+export const lawsNamed: LawsNamedFunction = (names) => {
+  const given: unknown = names;
+  if (!Array.isArray(given)) {
+    throw new ConfigurationError(
+      `laws must be a list of the privacy laws the app is under, each one of ${describeNames(PRIVACY_LAWS)}, not ${JSON.stringify(given)}`,
+    );
+  }
+  return given.map((name: unknown) => {
+    if (!isPrivacyLaw(name)) {
+      throw new ConfigurationError(
+        `laws names ${JSON.stringify(name)}, which Bounda does not admit; it admits ${describeNames(PRIVACY_LAWS)}`,
+      );
+    }
+    return BY_NAME[name];
+  });
+};
+
 export interface LawsOfFunction {
   (module: Pick<PersonalDataModule, "laws"> | undefined): readonly Law[];
 }

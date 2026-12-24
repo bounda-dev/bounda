@@ -3557,6 +3557,40 @@ export default { storage: adapter };
     );
   });
 
+  it("migrates where an app module does not import and a store is kept where the app's laws refuse, which the start says", async () => {
+    const root = await migrating();
+    const config = join(root, "bounda.config.ts");
+    await writeFile(
+      config,
+      (await readFile(config, "utf8")).replace(
+        "export default { storage: adapter };",
+        'export default { storage: { ...adapter, location: "eu" }, readModels: { search: { ...adapter, location: "us" } } };',
+      ),
+    );
+    await mkdir(join(root, ".bounda"));
+    await writeFile(
+      join(root, ".bounda/registry.ts"),
+      'throw new Error("an app module that does not import");\n',
+    );
+    await writeFile(
+      join(root, "imports.ts"),
+      "export const registry = { aggregates: {}, readModels: {} };\n",
+    );
+    const migrated = await cli(["migrate"], root);
+    expect(migrated.stderr).toBe("");
+    expect(migrated.code).toBe(EXIT_OK);
+    expect(migrated.stdout).toContain("migrated\n  storage  storage  2 of 2\n");
+    // The registry is the app's declaration: with it, a law judges where each store is kept.
+    const unloaded = await cli(["status", "--error-text"], root);
+    expect(unloaded.code).toBe(EXIT_FAILURE);
+    expect(unloaded.stderr).toContain("an app module that does not import");
+    const started = await cli(["status", "--registry", "imports.ts", "--error-text"], root);
+    expect(started.code).toBe(EXIT_FAILURE);
+    expect(started.stderr).toContain(
+      'readModels.search keeps its data in "us" without a safeguard, storage keeps the app\'s in "eu", in the European Economic Area, and the adequacy decision for data kept in the country US, ',
+    );
+  });
+
   it("opens a file its storage encrypts under the keys of the tenant --tenant names, as forgotten does", async () => {
     const fixture = resolve(import.meta.dirname, "fixtures/rebuild-project");
     process.env.ENCRYPTED_MASTER = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(

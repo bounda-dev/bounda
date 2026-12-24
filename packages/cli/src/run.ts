@@ -478,6 +478,7 @@ const runForgotten = async (
   try {
     const lines = await withEncryptedFiles({
       config: project.config,
+      registry: project.registry,
       env: process.env,
       ...(project.tenant === undefined ? {} : { tenant: project.tenant }),
       work: async (config) => {
@@ -1155,11 +1156,12 @@ const runRestore = async (
     refusal: RESTORED_BY_ITS_OBJECT,
   });
   if (project === undefined) return EXIT_FAILURE;
-  const { config, tenant } = project;
+  const { config, registry, tenant } = project;
   let unsupported: string | null = null;
   try {
     await withEncryptedFiles({
       config,
+      registry,
       env: process.env,
       logger,
       ...(tenant === undefined ? {} : { tenant }),

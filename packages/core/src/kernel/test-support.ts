@@ -29,7 +29,7 @@ import type { GuardedEventStore } from "./aggregate/upcasting.ts";
 import { createCommandPipeline } from "./command/pipeline.ts";
 import type { AppStorage } from "./events/app-event-store.ts";
 import { bringLaws } from "./laws/declared.ts";
-import { gdprReading } from "./laws/gdpr.ts";
+import { gdpr, gdprReading } from "./laws/gdpr.ts";
 import type { GdprReading } from "./laws/gdpr-declaration.ts";
 import { type Law, lawOf } from "./laws/law.ts";
 import type { RecordAccess } from "./personal-data/access.ts";
@@ -445,11 +445,14 @@ export const createKernelHarness: CreateKernelHarnessFunction = async ({
   const adapter = memory();
   const clock = createFixedClock();
   const storage = withPersonalKeys(await adapter.createStorage(), clock);
-  const config = resolveConfig({
-    storage: adapter,
-    ports: defaultPorts(registry),
-    ...overrides,
-  });
+  const config = resolveConfig(
+    {
+      storage: adapter,
+      ports: defaultPorts(registry),
+      ...overrides,
+    },
+    [gdpr],
+  );
   const { byAggregate } = await createPorts({
     registry,
     config: config.ports,

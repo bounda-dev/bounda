@@ -16,6 +16,7 @@ import {
 } from "../../modules/bounda-events.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { streamNamesOf } from "../events/stream-lineage.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { NO_STORED_MARKS, storedMarksOf } from "../personal-data/stored-marks.ts";
 import {
   PROCESS_EVENTS,
@@ -43,7 +44,10 @@ const registry = {
 
 const aggregates = buildAggregates({
   registry,
-  ports: choosePorts(registry, resolveConfig({ storage: memory(), ports: defaultPorts(registry) })),
+  ports: choosePorts(
+    registry,
+    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]),
+  ),
 });
 
 const PROCESS = processAggregateType("order.payment");
@@ -68,7 +72,10 @@ const withProcesses = buildAggregates({
       },
     },
   } as unknown as Registry,
-  ports: choosePorts(registry, resolveConfig({ storage: memory(), ports: defaultPorts(registry) })),
+  ports: choosePorts(
+    registry,
+    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]),
+  ),
 });
 
 const PAYMENT = processAggregateType("order.orderPayment");
@@ -170,7 +177,10 @@ const beginning = buildAggregates({
       },
     },
   } as unknown as Registry,
-  ports: choosePorts(registry, resolveConfig({ storage: memory(), ports: defaultPorts(registry) })),
+  ports: choosePorts(
+    registry,
+    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]),
+  ),
 });
 
 describe("knownVersionOf", () => {
@@ -504,7 +514,7 @@ describe("checkStoredTypes of renamed types", () => {
   const upcast = (payload: unknown): unknown => payload;
   const ports = choosePorts(
     registry,
-    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }),
+    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]),
   );
   const renamed = (begins: boolean) =>
     buildAggregates({
@@ -788,7 +798,7 @@ describe("checkRetiredMarks", () => {
       registry: twoAggregates,
       ports: choosePorts(
         twoAggregates,
-        resolveConfig({ storage: memory(), ports: defaultPorts(twoAggregates) }),
+        resolveConfig({ storage: memory(), ports: defaultPorts(twoAggregates) }, [gdpr]),
       ),
     });
     const check = () =>
@@ -871,7 +881,7 @@ describe("checkRetiredMarks of retired processes and aggregates", () => {
     registry: retiring,
     ports: choosePorts(
       retiring,
-      resolveConfig({ storage: memory(), ports: defaultPorts(retiring) }),
+      resolveConfig({ storage: memory(), ports: defaultPorts(retiring) }, [gdpr]),
     ),
   });
   const GONE = processAggregateType("order.gone");

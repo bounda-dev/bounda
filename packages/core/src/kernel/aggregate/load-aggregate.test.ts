@@ -12,6 +12,7 @@ import { SnapshotError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { fenceOf } from "../personal-data/fences.ts";
 import { NO_STORED_MARKS } from "../personal-data/stored-marks.ts";
 import { ATTRIBUTES, METRICS } from "../telemetry.ts";
@@ -72,11 +73,14 @@ const setUp = async ({
     readModels: {},
   };
   const adapter = memory();
-  const config = resolveConfig({
-    storage: adapter,
-    ports: { order: { notifier: "silent" } },
-    runtime: snapshots ? { overrides: { order: { snapshot: { every, verify } } } } : {},
-  });
+  const config = resolveConfig(
+    {
+      storage: adapter,
+      ports: { order: { notifier: "silent" } },
+      runtime: snapshots ? { overrides: { order: { snapshot: { every, verify } } } } : {},
+    },
+    [gdpr],
+  );
   const aggregate = buildAggregates({ registry, ports: choosePorts(registry, config), config })
     .byName.order;
   if (aggregate === undefined) throw new Error("no order aggregate");

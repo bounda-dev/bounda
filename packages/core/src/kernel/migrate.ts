@@ -1,4 +1,4 @@
-import { resolveConfig } from "../config/schema.ts";
+import { resolveConfig, UNDER_NO_DECLARATION } from "../config/schema.ts";
 import type { Config } from "../config/types.ts";
 import type { AppEnv } from "../register/index.ts";
 import { withEncryptedFiles } from "./personal-data/encrypted-files.ts";
@@ -38,7 +38,7 @@ export const migrateTables: MigrateTablesFunction = ({ config, env = {}, tenant 
     ...(tenant === undefined ? {} : { tenant }),
     work: async (keyed) => {
       const migrated: SchemaStatus[] = [];
-      for (const database of databasesOf(resolveConfig(keyed))) {
+      for (const database of databasesOf(resolveConfig(keyed, UNDER_NO_DECLARATION))) {
         migrated.push(...schemaOf(database, await database.adapter.migrate(database.scopes)));
       }
       return migrated;

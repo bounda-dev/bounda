@@ -14,6 +14,7 @@ import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { createApp } from "../app.ts";
 import { createDeadLetters } from "../dead-letters/dead-letters.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
 import { DEADLINE_WAIT_ROUNDS } from "../scheduler/worker.ts";
 import { deriveIdempotencyKey } from "../shared/idempotency-key.ts";
@@ -272,10 +273,13 @@ describe("deadline helpers", () => {
 });
 
 describe("process deadlines at boot", () => {
-  const config = resolveConfig({
-    storage: memory(),
-    ports: { order: { notifier: "memory" } },
-  });
+  const config = resolveConfig(
+    {
+      storage: memory(),
+      ports: { order: { notifier: "memory" } },
+    },
+    [gdpr],
+  );
   const processesOf = (registry: Registry, resolved: ResolvedConfig) =>
     buildProcesses({
       registry,

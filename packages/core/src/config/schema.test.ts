@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdapterDefinition } from "../adapter/adapter-definition.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
+import { gdpr } from "../kernel/laws/gdpr.ts";
 import { defineForgetLedger } from "../kernel/personal-data/forget-ledger.ts";
 import { masterKey } from "../kernel/personal-data/master-key.ts";
 import { defineTenantKeyStore } from "../kernel/personal-data/tenant-key-source.ts";
@@ -42,7 +43,7 @@ const forgetLedger = defineForgetLedger(() => ({
 const formerLedger = defineForgetLedger(forgetLedger.create);
 const message = (config: unknown): string => {
   try {
-    resolveConfig(config as never);
+    resolveConfig(config as never, [gdpr]);
   } catch (error) {
     if (error instanceof ConfigurationError) return error.message;
     throw error;
@@ -67,15 +68,17 @@ describe("resolveConfig", () => {
       },
     });
     const storage = checking("storage");
-    resolveConfig({ storage, readModels: { orders: checking("orders") } });
+    resolveConfig({ storage, readModels: { orders: checking("orders") } }, [gdpr]);
     expect(checked).toEqual(["storage:true", "orders:true"]);
     expect(() =>
-      resolveConfig({ storage, readModels: { orders: checking("orders", "kept elsewhere") } }),
+      resolveConfig({ storage, readModels: { orders: checking("orders", "kept elsewhere") } }, [
+        gdpr,
+      ]),
     ).toThrow(new ConfigurationError("kept elsewhere"));
   });
 
   it("fills every default from a minimal config", () => {
-    const resolved = resolveConfig({ storage: sqlite });
+    const resolved = resolveConfig({ storage: sqlite }, [gdpr]);
     expect(resolved.storage).toBe(sqlite);
     expect(resolved.readModels).toEqual({});
     expect(resolved.ports).toEqual({});
@@ -116,40 +119,46 @@ describe("resolveConfig", () => {
   });
 
   it("converts durations to milliseconds and keeps explicit values", () => {
-    const resolved = resolveConfig({
-      storage: postgres,
-      readModels: { "users-directory": sqlite },
-      runtime: {
-        role: "worker",
-        commands: { concurrencyRetries: 0, timeout: "5s", idempotencyKeyLifetime: "1h" },
-        policies: { retry: { strategy: "fixed", maxAttempts: 5, baseDelay: "2s" }, timeout: "1m" },
-        processes: { timeout: "48h", handlerTimeout: "2m" },
-        dispatcher: {
-          pollInterval: 250,
-          idleInterval: "1m",
-          batchSize: 10,
-          projectionBatchTime: "2s",
-          backoff: { baseDelay: "500ms", maxDelay: "1m" },
-          catchUp: { timeout: "5s", pollInterval: 50 },
-        },
-        personalData: {
-          retention: "30d",
-          keyWrapper,
-          tenantKeys,
-          formerTenantKeys: [formerKeys],
-          forgetLedger: {
-            store: forgetLedger,
-            reconcileEvery: "1m",
-            keepFor: "90d",
-            timeout: "3s",
+    const resolved = resolveConfig(
+      {
+        storage: postgres,
+        readModels: { "users-directory": sqlite },
+        runtime: {
+          role: "worker",
+          commands: { concurrencyRetries: 0, timeout: "5s", idempotencyKeyLifetime: "1h" },
+          policies: {
+            retry: { strategy: "fixed", maxAttempts: 5, baseDelay: "2s" },
+            timeout: "1m",
           },
-          formerForgetLedgers: [formerLedger],
+          processes: { timeout: "48h", handlerTimeout: "2m" },
+          dispatcher: {
+            pollInterval: 250,
+            idleInterval: "1m",
+            batchSize: 10,
+            projectionBatchTime: "2s",
+            backoff: { baseDelay: "500ms", maxDelay: "1m" },
+            catchUp: { timeout: "5s", pollInterval: 50 },
+          },
+          personalData: {
+            retention: "30d",
+            keyWrapper,
+            tenantKeys,
+            formerTenantKeys: [formerKeys],
+            forgetLedger: {
+              store: forgetLedger,
+              reconcileEvery: "1m",
+              keepFor: "90d",
+              timeout: "3s",
+            },
+            formerForgetLedgers: [formerLedger],
+          },
+          deadLetters: { retention: "7d" },
+          subscriberFailures: { retention: "2d" },
         },
-        deadLetters: { retention: "7d" },
-        subscriberFailures: { retention: "2d" },
+        ports: { order: { inventory: "http" } },
       },
-      ports: { order: { inventory: "http" } },
-    });
+      [gdpr],
+    );
     expect(resolved.runtime.role).toBe("worker");
     expect(resolved.runtime.commands).toEqual({
       concurrencyRetries: 0,
@@ -189,10 +198,13 @@ describe("resolveConfig", () => {
     expect(resolved.runtime.deadLetters).toEqual({ retentionMs: 604_800_000 });
     expect(resolved.runtime.subscriberFailures).toEqual({ retentionMs: 172_800_000 });
     const ledgerDatabase = memory();
-    const defaulted = resolveConfig({
-      storage: sqlite,
-      runtime: { personalData: { forgetLedger: { store: ledgerDatabase } } },
-    }).runtime.personalData.forgetLedger;
+    const defaulted = resolveConfig(
+      {
+        storage: sqlite,
+        runtime: { personalData: { forgetLedger: { store: ledgerDatabase } } },
+      },
+      [gdpr],
+    ).runtime.personalData.forgetLedger;
     expect(defaulted).toEqual({
       store: ledgerDatabase,
       reconcileEveryMs: DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS,
@@ -205,17 +217,20 @@ describe("resolveConfig", () => {
   });
 
   it("resolves per-aggregate overrides on top of the global values", () => {
-    const resolved = resolveConfig({
-      storage: sqlite,
-      runtime: {
-        commands: { timeout: "10s" },
-        policies: { maxChainDepth: 10, timeout: "20s" },
-        overrides: {
-          order: { policies: { maxChainDepth: 3 } },
-          payment: { commands: { timeout: "1m" }, processes: { handlerTimeout: "5m" } },
+    const resolved = resolveConfig(
+      {
+        storage: sqlite,
+        runtime: {
+          commands: { timeout: "10s" },
+          policies: { maxChainDepth: 10, timeout: "20s" },
+          overrides: {
+            order: { policies: { maxChainDepth: 3 } },
+            payment: { commands: { timeout: "1m" }, processes: { handlerTimeout: "5m" } },
+          },
         },
       },
-    });
+      [gdpr],
+    );
     expect(resolved.forAggregate("order")).toEqual({
       commands: { timeoutMs: 10_000 },
       policies: {
@@ -241,16 +256,19 @@ describe("resolveConfig", () => {
   });
 
   it("resolves the snapshot settings of an aggregate that opts in, and none for the rest", () => {
-    const resolved = resolveConfig({
-      storage: sqlite,
-      runtime: {
-        overrides: {
-          order: { snapshot: { every: 200 } },
-          payment: { snapshot: { every: 50, verify: 0, version: 2 }, commands: { timeout: 1 } },
-          customer: {},
+    const resolved = resolveConfig(
+      {
+        storage: sqlite,
+        runtime: {
+          overrides: {
+            order: { snapshot: { every: 200 } },
+            payment: { snapshot: { every: 50, verify: 0, version: 2 }, commands: { timeout: 1 } },
+            customer: {},
+          },
         },
       },
-    });
+      [gdpr],
+    );
     expect(resolved.forAggregate("order").snapshot).toEqual({
       every: 200,
       verify: 0.01,
@@ -284,10 +302,13 @@ describe("resolveConfig", () => {
       /runtime\.overrides\.order\.snapshot: .*sample/,
     );
     expect(() =>
-      resolveConfig({
-        storage: sqlite,
-        runtime: { overrides: { order: { snapshot: { every: 10, verify: 1, version: 1 } } } },
-      }),
+      resolveConfig(
+        {
+          storage: sqlite,
+          runtime: { overrides: { order: { snapshot: { every: 10, verify: 1, version: 1 } } } },
+        },
+        [gdpr],
+      ),
     ).not.toThrow();
   });
 
@@ -327,8 +348,8 @@ describe("resolveConfig", () => {
       "runtime.personalData.retention: Expected a retention longer than 0",
     );
     expect(
-      resolveConfig({ storage: sqlite, runtime: { personalData: { retention: "1mo" } } }).runtime
-        .personalData.retention,
+      resolveConfig({ storage: sqlite, runtime: { personalData: { retention: "1mo" } } }, [gdpr])
+        .runtime.personalData.retention,
     ).toEqual({ months: 1, ms: 0 });
     expect(message({ storage: sqlite, runtime: { deadLetters: { retention: 0 } } })).toContain(
       "runtime.deadLetters.retention: Expected a duration longer than 0",
@@ -399,15 +420,18 @@ describe("resolveConfig", () => {
     );
     // Another memory store, and another definition, are other stores.
     expect(() =>
-      resolveConfig({
-        storage,
-        runtime: {
-          personalData: {
-            forgetLedger: { store: forgetLedger },
-            formerForgetLedgers: [memory(), formerLedger],
+      resolveConfig(
+        {
+          storage,
+          runtime: {
+            personalData: {
+              forgetLedger: { store: forgetLedger },
+              formerForgetLedgers: [memory(), formerLedger],
+            },
           },
         },
-      }),
+        [gdpr],
+      ),
     ).not.toThrow();
     for (const store of [sqlite, "./ledger.db", { kind: "bounda-forget-ledger" }, null]) {
       expect(
@@ -458,23 +482,26 @@ describe("resolveConfig", () => {
       { keepFor: "6m" },
     ] as const) {
       expect(
-        resolveConfig({
-          storage: sqlite,
-          runtime: {
-            personalData: { forgetLedger: { store: forgetLedger, ...forgetLedgerOptions } },
+        resolveConfig(
+          {
+            storage: sqlite,
+            runtime: {
+              personalData: { forgetLedger: { store: forgetLedger, ...forgetLedgerOptions } },
+            },
           },
-        }).runtime.personalData.forgetLedger?.keepForMs,
+          [gdpr],
+        ).runtime.personalData.forgetLedger?.keepForMs,
       ).toBeGreaterThan(0);
     }
   });
 
   it("takes whether the telemetry carries error text, and no mode it does not know", () => {
     expect(
-      resolveConfig({ storage: sqlite, runtime: { telemetry: { errorText: "include" } } }).runtime
-        .telemetry,
+      resolveConfig({ storage: sqlite, runtime: { telemetry: { errorText: "include" } } }, [gdpr])
+        .runtime.telemetry,
     ).toEqual({ errorText: "include" });
     expect(
-      resolveConfig({ storage: sqlite, runtime: { telemetry: {} } }).runtime.telemetry,
+      resolveConfig({ storage: sqlite, runtime: { telemetry: {} } }, [gdpr]).runtime.telemetry,
     ).toEqual({ errorText: "omit" });
     expect(message({ storage: sqlite, runtime: { telemetry: { errorText: "all" } } })).toMatch(
       /runtime\.telemetry\.errorText/,

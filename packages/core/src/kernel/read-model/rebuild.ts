@@ -31,6 +31,7 @@ import {
 import { PartialBatchError } from "../dispatch/delivery.ts";
 import { appStorage } from "../events/app-event-store.ts";
 import { type StreamNames, streamNamesOf, withLineage } from "../events/stream-lineage.ts";
+import { lawsOf } from "../laws/declared.ts";
 import { epochMark, openDatabaseKey } from "../personal-data/blind-index.ts";
 import {
   type BuildPersonalCategoriesArgs,
@@ -316,7 +317,8 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
 }) => {
   const args = { ...given, registry: validateRegistry(given.registry) };
   const tenant = tenantIdOf(named);
-  const config = resolveConfig(args.config);
+  const laws = lawsOf(args.registry.personalData);
+  const config = resolveConfig(args.config, laws);
   const adapter = withFactories(config.storage);
   const sources = keySourcesOf({ storage: adapter, personalData: config.runtime.personalData });
   const master =
@@ -336,7 +338,7 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
   });
   let storage: Storage;
   try {
-    storage = await withFactories(resolveConfig(files.config).storage).createStorage();
+    storage = await withFactories(resolveConfig(files.config, laws).storage).createStorage();
   } catch (error) {
     await files.store?.close?.().catch(() => undefined);
     throw error;
@@ -460,7 +462,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
   if (maxEvents !== undefined && !(maxEvents >= 1)) {
     throw new ConfigurationError(`maxEvents must be at least 1, got ${maxEvents}`);
   }
-  const config = resolveConfig(rawConfig);
+  const config = resolveConfig(rawConfig, lawsOf(registry.personalData));
   const { errorText } = config.runtime.telemetry;
   const logger = guardedLogger(rawLogger, errorText);
   checkConfigNames({ registry, config });

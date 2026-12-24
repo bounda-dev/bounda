@@ -15,6 +15,7 @@ import { createRestrictedRetries } from "./dead-letters/restricted.ts";
 import { createDeadLetterRetry, type DeadLetterRetry } from "./dead-letters/retry.ts";
 import { createDispatcher, type Dispatcher } from "./dispatch/dispatcher.ts";
 import type { AppStorage } from "./events/app-event-store.ts";
+import { lawsOf } from "./laws/declared.ts";
 import { createAccessLog } from "./personal-data/access.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
 import { buildPersonalCategories } from "./personal-data/categories.ts";
@@ -108,11 +109,14 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
 }) => {
   const clock = createFixedClock();
   const storage = withPersonalKeys(await adapter.createStorage(), clock);
-  const config = resolveConfig({
-    storage: adapter,
-    ports: defaultPorts(registry),
-    ...overrides,
-  });
+  const config = resolveConfig(
+    {
+      storage: adapter,
+      ports: defaultPorts(registry),
+      ...overrides,
+    },
+    lawsOf(registry.personalData),
+  );
   const ids = createSequentialIdGenerator();
   const ports = await createPorts({
     registry,

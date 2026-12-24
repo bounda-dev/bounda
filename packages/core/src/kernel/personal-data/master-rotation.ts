@@ -6,7 +6,7 @@ import type {
   VersionedTenantKeyRecord,
 } from "../../adapter/storage/tenant-key-store.ts";
 import { configForTenant } from "../../config/define-config.ts";
-import { resolveConfig } from "../../config/schema.ts";
+import { resolveConfig, UNDER_NO_DECLARATION } from "../../config/schema.ts";
 import type { Config, ProjectConfig } from "../../config/types.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { AppEnv } from "../../register/index.ts";
@@ -199,7 +199,7 @@ const NEEDS_KEYS =
 
 // The master key and the tenant key store the configuration names, both built from `env`.
 const opened = async ({ config, env }: ListTenantsUnderPreviousMasterArgs) => {
-  const resolved = resolveConfig(config);
+  const resolved = resolveConfig(config, UNDER_NO_DECLARATION);
   const { keyWrapper, tenantKeys } = resolved.runtime.personalData;
   if (keyWrapper === null || tenantKeys === null) {
     throw runtimeText(new ConfigurationError(NEEDS_KEYS));
@@ -339,7 +339,8 @@ export const rewrapTenantKeys: RewrapTenantKeysFunction = async ({
 }) => {
   const first = tenantIdOf(named);
   const firstConfig = configForTenant({ config, tenant: first });
-  const { keyWrapper, tenantKeys } = resolveConfig(firstConfig).runtime.personalData;
+  const { keyWrapper, tenantKeys } = resolveConfig(firstConfig, UNDER_NO_DECLARATION).runtime
+    .personalData;
   if (keyWrapper === null || tenantKeys === null) {
     throw runtimeText(new ConfigurationError(NEEDS_KEYS));
   }
@@ -347,6 +348,7 @@ export const rewrapTenantKeys: RewrapTenantKeysFunction = async ({
   await masterOf(keyWrapper);
   const { configs, keyStores, unreached } = await reachTenants({
     config,
+    laws: UNDER_NO_DECLARATION,
     env,
     first,
     firstConfig,

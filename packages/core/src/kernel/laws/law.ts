@@ -33,6 +33,21 @@ export interface ReadRecipientArgs {
   readonly fail: (message: string) => never;
 }
 
+export interface ReadStoreSafeguardArgs {
+  // The store, as a refusal names it.
+  readonly path: string;
+  // What the store gives the law as its safeguard, unchecked: `undefined` for none.
+  readonly safeguard: unknown;
+}
+
+export interface ReadPlacementArgs extends ReadStoreSafeguardArgs {
+  // Where `storage` keeps the app's data, and where the store keeps its own.
+  readonly storage: DataLocation;
+  readonly location: DataLocation;
+  // How to keep the store where `storage` is, for the refusal.
+  readonly fix: (storage: DataLocation) => string;
+}
+
 // A category as one law reads it: what the app declares of it whatever the law, with the values the
 // law's own `readCategory` gave of it.
 export type CategoryUnder<Values> = Omit<DeclaredPersonalCategory, "under"> & Values;
@@ -127,6 +142,13 @@ export interface LawReading<Values, Ground> {
   readonly recipientCategory: (
     category: CategoryUnder<Values> | undefined,
   ) => GdprRecipientCategory;
+  // Refuses, with `ConfigurationError`, a safeguard that is no word the law has for a store,
+  // wherever the store is kept.
+  readonly storeSafeguard: (args: ReadStoreSafeguardArgs) => void;
+  // Refuses, with `ConfigurationError`, a store kept where the law does not allow it, the app's
+  // data being where `storage` is: a safeguard where it takes none, and none, or one it does not
+  // admit there, where it takes one.
+  readonly placement: (args: ReadPlacementArgs) => void;
   readonly store: (storage: PlacedStore, store: PlacedStore) => GdprStore;
   readonly rights: (
     args: RightsArgs<CategoryUnder<Values>, DecisionUnder<Ground>>,
@@ -158,6 +180,8 @@ export interface Law {
   readonly recipientCategory: (
     category: DeclaredPersonalCategory | undefined,
   ) => GdprRecipientCategory;
+  readonly storeSafeguard: (args: ReadStoreSafeguardArgs) => void;
+  readonly placement: (args: ReadPlacementArgs) => void;
   readonly store: (storage: PlacedStore, store: PlacedStore) => GdprStore;
   readonly rights: (args: RightsArgs) => readonly ExportedRight[];
   readonly withheld: readonly GdprWithholding[];

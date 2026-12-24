@@ -5,6 +5,7 @@ import { memory } from "../../memory/index.ts";
 import { policyTrigger } from "../../modules/naming.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { createReactiveHarness, type ReactiveHarness } from "../reactive-harness.ts";
 import { deriveDeadLetterId, deriveIdempotencyKey } from "../shared/idempotency-key.ts";
 import {
@@ -94,7 +95,7 @@ const policiesOf = (registry: Registry) =>
       registry,
       ports: choosePorts(
         registry,
-        resolveConfig({ storage: memory(), ports: defaultPorts(registry) }),
+        resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]),
       ),
     }),
   });
@@ -656,7 +657,7 @@ describe("policy ports", () => {
     expect(() =>
       choosePorts(
         withMailer,
-        resolveConfig({ storage: memory(), ports: { order: { notifier: "memory" } } }),
+        resolveConfig({ storage: memory(), ports: { order: { notifier: "memory" } } }, [gdpr]),
       ),
     ).toThrow(
       'Aggregate "order", port "mailer": choose an implementation with ports.order.mailer. Available: "smtp", "memory"',

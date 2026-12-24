@@ -27,6 +27,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { appliedEntryOf } from "../personal-data/applied-record.ts";
 import { isSealed } from "../personal-data/crypto.ts";
 import { createEphemeralKeys } from "../personal-data/ephemeral-keys.ts";
@@ -625,7 +626,11 @@ const createWorld = (
     const store = left.store();
     return store === 0 ? 0 : rowOf(db, landedRowOf(store));
   };
-  const rules = reconciliationRulesOf({ registry, config: resolveConfig(config), recorded: [] });
+  const rules = reconciliationRulesOf({
+    registry,
+    config: resolveConfig(config, [gdpr]),
+    recorded: [],
+  });
   const instances: (Live | null)[] = [null, null];
   const backups = new Map<number, Copy>();
   let backed = 0;

@@ -15,6 +15,7 @@ import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { createStoredCommands } from "../command/stored-commands.ts";
 import { type AppStorage, appStorage } from "../events/app-event-store.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { buildReadModels } from "../read-model/build-read-models.ts";
 import { sealedTable } from "../read-model/sealed-table.ts";
 import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
@@ -235,7 +236,7 @@ const setup = async (from: Registry = registry) => {
   // A read model of its own adapter, as `readModels` in the configuration may give it.
   const readModels = await buildReadModels({
     registry: from,
-    config: resolveConfig({ storage: memory(), readModels: { orderNotes: memory() } }),
+    config: resolveConfig({ storage: memory(), readModels: { orderNotes: memory() } }, [gdpr]),
     logger: silentLogger,
   });
   const written = await memory().createStorage();

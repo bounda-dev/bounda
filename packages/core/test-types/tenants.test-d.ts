@@ -527,6 +527,8 @@ describe("a database file encrypted under the tenant's keys", () => {
       .parameter(0)
       .toEqualTypeOf<{
         readonly config: Config;
+        // Its laws judge where each store is kept, for a caller that loaded it.
+        readonly registry?: Pick<Registry, "personalData">;
         readonly env: AppEnv;
         readonly tenant?: string;
         readonly logger?: Logger;

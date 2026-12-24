@@ -2,12 +2,14 @@ import { type Adapter, isAdapter } from "../../adapter/adapter.ts";
 import type { AdapterDefinition } from "../../adapter/adapter-definition.ts";
 import type { EncryptedFile } from "../../adapter/storage/encrypted-file.ts";
 import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
-import { resolveConfig } from "../../config/schema.ts";
+import { resolveConfig, UNDER_NO_DECLARATION } from "../../config/schema.ts";
 import type { Config } from "../../config/types.ts";
 import { type Clock, systemClock } from "../../contracts/clock.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
+import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
+import { lawsOf } from "../laws/declared.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { tenantIdOf } from "../tenant.ts";
 import { openFileKeys } from "./file-keys.ts";
@@ -68,7 +70,7 @@ const refuseFormerRecord = async (
   env: AppEnv,
   tenant: string,
 ): Promise<void> => {
-  const { formerTenantKeys } = resolveConfig(config).runtime.personalData;
+  const { formerTenantKeys } = resolveConfig(config, UNDER_NO_DECLARATION).runtime.personalData;
   if ((await store.get(tenant)) !== null) return;
   for (const source of formerTenantKeys) {
     const former = await openTenantKeyStore({ source, storage: config.storage, env });
@@ -150,6 +152,13 @@ export interface WithEncryptedFilesArgs<T> {
    */
   readonly config: Config;
   /**
+   * The project's registry, for a caller that loaded it: the privacy laws its
+   * `bounda.personal-data.ts` names judge where the configuration keeps each store, as the app's
+   * start does. Without it only what no law is needed for is refused of a placement, so that a
+   * tool runs where the app's modules do not import.
+   */
+  readonly registry?: Pick<Registry, "personalData">;
+  /**
    * The environment the key wrapper and the tenant key store read, such as `process.env`.
    */
   readonly env: AppEnv;
@@ -180,13 +189,17 @@ export interface WithEncryptedFilesFunction {
  */
 export const withEncryptedFiles: WithEncryptedFilesFunction = async ({
   config,
+  registry,
   env,
   tenant: named,
   logger = silentLogger,
   work,
 }) => {
   const tenant = tenantIdOf(named);
-  const resolved = resolveConfig(config);
+  const resolved = resolveConfig(
+    config,
+    registry === undefined ? UNDER_NO_DECLARATION : lawsOf(registry.personalData),
+  );
   if (!isAdapter(resolved.storage)) return work(config);
   const sources = keySourcesOf({
     storage: resolved.storage,

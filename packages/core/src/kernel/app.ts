@@ -85,6 +85,7 @@ import { withEventGuard } from "./events/guarded-storage.ts";
 import { type StreamNames, streamNamesOf, withLineage } from "./events/stream-lineage.ts";
 import { forgottenApp } from "./forgotten-app.ts";
 import { createHostLog } from "./host-log.ts";
+import { lawsOf } from "./laws/declared.ts";
 import {
   createDeclarationAcceptance,
   type DeclarationAcceptance,
@@ -987,7 +988,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     watching === undefined ? tracer : teedTracer(tracer, watching.tracer);
   // Built from what the start compared from here on, whatever the modules hold later.
   const registry = validateRegistry(givenRegistry);
-  const unkeyed = resolveConfig(rawConfig);
+  const laws = lawsOf(registry.personalData);
+  const unkeyed = resolveConfig(rawConfig, laws);
   checkConfigNames({ registry, config: unkeyed });
   const { errorText } = unkeyed.runtime.telemetry;
   // Told of every write a freeze refused, once the app knows of its tenant's fence.
@@ -1025,7 +1027,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
   const opened: (() => Promise<void>)[] = [];
   try {
     // Before anything reads the store in force, which creates the tenant's record when it holds none.
-    await moveFormerTenantKey({ config: unkeyed, env, tenant: tenantId, recordAccess });
+    await moveFormerTenantKey({ config: unkeyed, laws, env, tenant: tenantId, recordAccess });
     // Read before the storage opens: its file, and the read models', open under the tenant's keys.
     const files = await openEncryptedFiles({
       formersRead: true,
@@ -1043,7 +1045,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       if (filesStore?.close !== undefined) await filesStore.close();
     });
     const keyedConfig = files.config;
-    const resolved = resolveConfig(keyedConfig);
+    const resolved = resolveConfig(keyedConfig, laws);
     // The storage's own, or the one that opens its file under the tenant's keys.
     const adapter = adapterOf(resolved);
     const registered = buildAggregates({ registry, ports: ports.byAggregate, config: resolved });
@@ -1405,6 +1407,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       );
     const keyCopies = createKeyCopies({
       project,
+      laws,
       config: unkeyed,
       env,
       tenant: tenantId,
@@ -1424,6 +1427,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const tenantForgetting = createForgettingSettlement({
       registry,
       project,
+      laws,
       unkeyed,
       config,
       env,

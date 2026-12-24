@@ -5,6 +5,7 @@ import type {
   PartiallyAdequateLocation,
   RegimeOf,
 } from "../modules/data-location.ts";
+import type { PrivacyLaw } from "../modules/law.ts";
 import type {
   NoSafeguard,
   PartiallyAdequateCountry,
@@ -37,9 +38,10 @@ export interface AdapterDefinition<Name extends string = string, Options = unkno
    * Refuses, with `ConfigurationError`, a configuration this adapter cannot serve, such as a read
    * model kept apart from where the adapter says the data lives. Run every time a configuration
    * is resolved, for `storage` and each of `readModels`: an app refuses to start on it, and so does
-   * the record of processing (`personalDataInventory`).
+   * the record of processing (`personalDataInventory`). `laws` are the privacy laws the app is
+   * under, by name, as `checkPlacement` takes them.
    */
-  readonly check?: (config: Config) => void;
+  readonly check?: (config: Config, laws: readonly PrivacyLaw[]) => void;
 }
 
 /**
