@@ -1,6 +1,7 @@
 import type { StoredPersonalField } from "../../adapter/storage/sealed-fields.ts";
 import type { FindManyArgs, Table, Where } from "../../adapter/storage/table.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
+import { asRead } from "../personal-data/crypto.ts";
 import { sameValueText } from "../shared/value-search.ts";
 import {
   indexesOf,
@@ -165,7 +166,7 @@ export const sealedTable: SealedTableFunction = ({
   const checkIdentity = (patch: Row, rows: readonly Row[]): void => {
     const { person, primaryKey } = layout;
     const left = layout.personal.filter(({ field }) => patch[field] === undefined);
-    const text = (value: unknown): string => sameValueText(value ?? null);
+    const text = (value: unknown): string => sameValueText(asRead(value ?? null));
     for (const row of rows) {
       const holds = left.filter(({ field }) => row[field] !== undefined && row[field] !== null);
       const changed = (name: string): boolean =>
@@ -207,7 +208,11 @@ export const sealedTable: SealedTableFunction = ({
           person: person === null ? null : personOf(as(person)),
           whole: false,
         });
-        await table.update({ ...stored, [primaryKey]: row[primaryKey] }, values);
+        // The condition as given when it matched one row alone: a key may read back altered.
+        await table.update(
+          rows.length === 1 ? (stored ?? {}) : { ...stored, [primaryKey]: row[primaryKey] },
+          values,
+        );
       }
     },
     delete: async (where) => table.delete((await storedWhere({ context, where })) ?? {}),

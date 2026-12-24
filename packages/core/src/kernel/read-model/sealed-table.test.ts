@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
@@ -252,6 +253,34 @@ describe("sealedTable", () => {
       ["bo", "Main 5"],
     ]);
   });
+
+  it.each(["o\0z", "o\ud800"])(
+    "updates the row of id %j, which its database gives back altered",
+    async (orderId) => {
+      const layout = sealedLayoutOf({
+        readModel: "orders",
+        fields: {
+          orderId: f.string().primaryKey(),
+          customerId: f.string().person(),
+          address: f.string().personal(),
+          status: f.string(),
+        },
+      });
+      const { adapter } = createNodeSqliteAdapter();
+      const storage = await adapter.createReadModel<Record<string, unknown>>({
+        name: "orders",
+        fields: layout.stored,
+        logger: silentLogger,
+      });
+      const context = { layout, keys: keysOf(), indexer: null, event: () => null };
+      const table = sealedTable({ context, table: storage.table });
+      const row = { orderId, customerId: "ana", address: "Main 1", status: "placed" };
+      await table.insert(row);
+      await table.update({ orderId }, { orderId, status: "paid" });
+      await table.update({ orderId }, { orderId, address: "Main 2" });
+      expect(await table.findOne({ orderId })).toMatchObject({ address: "Main 2", status: "paid" });
+    },
+  );
 
   it("takes the person off a row only with no personal value left or written in it", async () => {
     const layout = sealedLayoutOf({

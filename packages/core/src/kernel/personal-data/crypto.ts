@@ -351,10 +351,16 @@ export const withRawKey: WithRawKeyFunction = async (key, use) => {
   }
 };
 
-// A text as every database gives it back: SQLite cuts one at its first NUL, and UTF-8 keeps no lone
-// surrogate. An id of either is bound as it will be read.
-const asRead = (part: string | number): string | number =>
-  typeof part === "string" ? (part.split("\0", 1)[0] as string).toWellFormed() : part;
+export interface AsReadFunction {
+  <Value>(value: Value): Value | string;
+}
+
+/**
+ * A text as every database gives it back, any other value as it is: SQLite cuts one at its first
+ * NUL, and UTF-8 keeps no lone surrogate. An id of either is bound, and compared, as it will be read.
+ */
+export const asRead: AsReadFunction = (value) =>
+  typeof value === "string" ? (value.split("\0", 1)[0] as string).toWellFormed() : value;
 
 // What a value is authenticated with beside itself: where it is kept, and all its envelope says of
 // it but the key, which opens nothing it did not seal. Nothing of it is stored: whoever opens the
