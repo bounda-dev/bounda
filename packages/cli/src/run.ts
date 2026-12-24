@@ -47,7 +47,7 @@ import {
   type Storage,
 } from "@bounda-dev/core/adapter";
 import type { Config, ErrorText, ProjectConfig } from "@bounda-dev/core/config";
-import { boot, createConsoleLogger, loadProject } from "@bounda-dev/core/node";
+import { boot, createConsoleLogger, loadPrivacyLaws, loadProject } from "@bounda-dev/core/node";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { formatLetter, formatRetried } from "./dead-letter-output.ts";
 import { formatPersonalDataChanges } from "./declaration-output.ts";
@@ -165,6 +165,27 @@ const rootOf = (options: Pick<ProjectOptions, "root">, cwd: string): string =>
 
 // Only the configuration is read: the tables are migrated before any app of this release starts.
 const NO_REGISTRY: Registry = { aggregates: {}, readModels: {} };
+
+// The laws a command that reads the configuration alone judges it under, where it keeps each
+// store: those `bounda.personal-data.ts` names, read without any other module of the app, so the
+// command runs where one of them does not import. `undefined` once the failure is printed.
+const loadLaws = async (
+  options: Pick<ProjectOptions, "root">,
+  cwd: string,
+  stderr: Output,
+): Promise<readonly PrivacyLaw[] | undefined> => {
+  try {
+    return await loadPrivacyLaws({ root: rootOf(options, cwd) });
+  } catch (error) {
+    line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+};
+
+// The laws the project's registry declares, for what takes their names; without a
+// `bounda.personal-data.ts` it is told none, and judges under the GDPR alone.
+const lawsIn = ({ personalData }: Registry): { readonly laws?: readonly PrivacyLaw[] } =>
+  personalData === undefined ? {} : { laws: personalData.laws };
 
 // What fails while the project's modules load, or a `BOUNDA_ERROR_TEXT` it does not know, tells of
 // files, exports and settings, never of data a handler read, so it is printed in full.
@@ -1104,6 +1125,7 @@ const runPersonalDataChanges = async (
   try {
     const { tenants, failed, unreached } = await listTenants({
       config: project.projectConfig,
+      ...lawsIn(project.registry),
       env: process.env,
       tenants: await project.tenants(),
       ...(project.tenant === undefined ? {} : { tenant: project.tenant }),
@@ -1203,10 +1225,13 @@ const runRekey = async (
     registry: NO_REGISTRY,
   });
   if (project === undefined) return EXIT_FAILURE;
+  const laws = await loadLaws(options, cwd, stderr);
+  if (laws === undefined) return EXIT_FAILURE;
   const { config, tenant } = project;
   try {
     const files = await withEncryptedFiles({
       config,
+      laws,
       env: process.env,
       logger,
       ...(tenant === undefined ? {} : { tenant }),
@@ -1256,10 +1281,13 @@ const runMigrate = async (
     registry: NO_REGISTRY,
   });
   if (project === undefined) return EXIT_FAILURE;
+  const laws = await loadLaws(options, cwd, stderr);
+  if (laws === undefined) return EXIT_FAILURE;
   const { config, tenant } = project;
   try {
     const migrated = await migrateTables({
       config,
+      laws,
       env: process.env,
       ...(tenant === undefined ? {} : { tenant }),
     });
@@ -1276,6 +1304,8 @@ interface TenantKeyProject {
   readonly tenants: readonly string[];
   readonly errorText: ErrorText;
   readonly registry: Registry;
+  // Those the project is under, for a command that does not load its registry.
+  readonly laws?: readonly PrivacyLaw[];
 }
 
 // The whole project, as every command over every tenant key store reads it, with its registry
@@ -1303,6 +1333,7 @@ const loadKeyProject = async (
       tenants: await project.tenants(),
       errorText: resolveErrorText(errorTextArgs(options, project.config)),
       registry: project.registry,
+      ...(audited ? {} : { laws: await loadPrivacyLaws({ root: rootOf(options, cwd) }) }),
     };
   } catch (error) {
     line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
@@ -1310,11 +1341,12 @@ const loadKeyProject = async (
   }
 };
 
-const walkOf = ({ config, tenant, tenants }: TenantKeyProject) => ({
+const walkOf = ({ config, tenant, tenants, laws }: TenantKeyProject) => ({
   config,
   env: process.env,
   tenants,
   ...(tenant === undefined ? {} : { tenant }),
+  ...(laws === undefined ? {} : { laws }),
 });
 
 // Every tenant key store the configuration can name, as a configuration that is a function of the
@@ -1511,6 +1543,7 @@ const runPruneLedger = async (
     }
     const { tenants, stores, unreached } = await listForgetLedgerTenants({
       config: project.projectConfig,
+      ...lawsIn(registry),
       env: process.env,
       tenants: listed,
       ...named,
