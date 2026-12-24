@@ -6,8 +6,14 @@ import { indexOf, plainMarkdown } from "./src/markdown-pages.ts";
 import { SIDEBAR } from "./src/sidebar.ts";
 import { analytics, DESCRIPTION, PROMPT, SITE, socialImage } from "./src/site.ts";
 
-// The fonts of bounda.dev, self-hosted at build time with metric-matched fallbacks. Science Gothic
-// is only ever set at 600, so it is requested at that one weight across the width axis it uses.
+// The fonts of bounda.dev, with metric-matched fallbacks: the Latin subsets Google Fonts serves, kept
+// here because a build that cannot reach Google goes on without them. Science Gothic is only ever
+// set at 600, so it holds that one weight across the width axis it uses.
+const LATIN = [
+  "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329",
+  "U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
+];
+
 export default defineConfig({
   site: SITE,
   // Pages that moved keep their old address working, since links to them live outside the docs.
@@ -18,29 +24,59 @@ export default defineConfig({
   },
   fonts: [
     {
-      provider: fontProviders.google(),
+      provider: fontProviders.local(),
       name: "Science Gothic",
       cssVariable: "--font-science-gothic",
-      weights: [600],
-      styles: ["normal"],
       fallbacks: ["sans-serif"],
-      options: { experimental: { variableAxis: { wdth: [["100", "125"]] } } },
+      options: {
+        variants: [
+          {
+            src: ["./src/fonts/science-gothic-latin-600.woff2"],
+            weight: 600,
+            style: "normal",
+            stretch: "100% 125%",
+            unicodeRange: LATIN,
+          },
+        ],
+      },
     },
     {
-      provider: fontProviders.google(),
+      provider: fontProviders.local(),
       name: "IBM Plex Sans",
       cssVariable: "--font-ibm-plex-sans",
-      weights: ["400 600"],
-      styles: ["normal", "italic"],
       fallbacks: ["sans-serif"],
+      options: {
+        variants: [
+          {
+            src: ["./src/fonts/ibm-plex-sans-latin-italic.woff2"],
+            weight: "400 600",
+            style: "italic",
+            unicodeRange: LATIN,
+          },
+          {
+            src: ["./src/fonts/ibm-plex-sans-latin-normal.woff2"],
+            weight: "400 600",
+            style: "normal",
+            unicodeRange: LATIN,
+          },
+        ],
+      },
     },
     {
-      provider: fontProviders.google(),
+      provider: fontProviders.local(),
       name: "Red Hat Mono",
       cssVariable: "--font-red-hat-mono",
-      weights: ["400 600"],
-      styles: ["normal"],
       fallbacks: ["monospace"],
+      options: {
+        variants: [
+          {
+            src: ["./src/fonts/red-hat-mono-latin-normal.woff2"],
+            weight: "400 600",
+            style: "normal",
+            unicodeRange: LATIN,
+          },
+        ],
+      },
     },
   ],
   integrations: [
