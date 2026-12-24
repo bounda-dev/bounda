@@ -168,6 +168,43 @@ processing](/personal-data/processing-record/), [`recipientsOf`](/personal-data/
 The [record of processing](/personal-data/processing-record/) can be drawn for one of them:
 `bounda personal-data inventory --law gdpr`.
 
+### A value per law
+
+A category's `basis`, `special`, `criminal` and `erasureExemption`, and a decision's `ground`, are a
+law's words. An app under one law gives each alone, as above. An app under two laws or more can
+give one per law instead, under each law's name:
+
+```ts
+invoices: {
+  basis: { gdpr: "legal-obligation", otherwise: "contract" },
+  retention: "6y",
+  purposes: ["Keep the invoices tax law requires"],
+  holds: ["identifiers", "purchases"],
+  sources: ["data-subject"],
+},
+```
+
+- **Alone**, a value is every law's, so it compiles only when every law the app is under admits it.
+  A word only one of them has goes under that law's name.
+- **Per law**, the object answers every law that has such a notion, each under its name. `otherwise`
+  beside them answers for the laws not named, and is refused where it would answer for none.
+- A law that has no notion of a field is not named in it, and reads nothing of it.
+- `special` and `criminal` go whole under a law's name, `special: { gdpr: { condition: … } }`, never
+  word by word inside them, and not alone and per law at once.
+- A law named is given a value: `undefined` under its name, or under `otherwise`, leaves it
+  unanswered, and is refused.
+
+Under one law the form per law is refused, since alone the value says the same: an app that goes
+back to one law gives each value alone again, the one that law read.
+
+The compiler refuses the rest where the value is written, and says what to write: the words every
+law admits, or one per law. `PersonalDataDeclaration` in `.bounda/types.ts` says the same with the
+category's name, the value and the law that does not admit it. The app refuses to start on the same.
+
+A category one law requires kept and another has end, as on a basis a withdrawal ends, is refused
+too, at `PersonalDataDeclaration` and at the start: no forgetting could follow both. Declare two
+categories, one for what each law reads its own way.
+
 Under several laws, what a [forgetting](/personal-data/forgetting/) keeps is what they say together. A
 category one of them requires kept, as the GDPR does on `legal-obligation`, is kept whatever the
 others say. Any other is kept only when every law the app is under lets it be: one that says nothing

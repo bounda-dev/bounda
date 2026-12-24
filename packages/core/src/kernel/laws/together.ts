@@ -41,3 +41,21 @@ export const objectable: LawsTestFunction = (laws, category) =>
 // Whether some law weighs such an objection for it, so that it can be held while it is.
 export const pendsObjection: LawsTestFunction = (laws, category) =>
   laws.some((law) => law.pendsObjection(category));
+
+export interface ContradictionFunction {
+  (laws: readonly Law[], category: DeclaredPersonalCategory): string | null;
+}
+
+// What the laws say of the category that cannot both hold, in words that follow its name: one
+// requires it kept while another has it end whatever keeps it, and no rule says which gives way.
+// `null` when they agree. A law that does both refuses the category itself.
+export const contradiction: ContradictionFunction = (laws, category) => {
+  const requiring = laws.filter((law) => law.keeps(category).obliged);
+  const ending = laws.flatMap((law) => {
+    const why = requiring.includes(law) ? null : law.ends(category);
+    return why === null ? [] : [`under ${law.name} ${why}`];
+  });
+  return requiring.length === 0 || ending.length === 0
+    ? null
+    : `must be kept under ${requiring.map(({ name }) => name).join(" and ")}, while ${ending.join(", and ")}: declare two categories`;
+};

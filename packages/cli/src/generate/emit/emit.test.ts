@@ -1064,8 +1064,8 @@ describe("emitTypes for the files at the project root", () => {
     const personalDataContract = [
       "export declare namespace PersonalData {",
       "  type Laws = core.PersonalDataLaws;",
-      "  type Categories = core.PersonalDataCategories;",
-      "  type AutomatedDecisions = core.AutomatedDecisions;",
+      '  type Categories = core.PersonalDataCategoriesOf<typeof import("../bounda.personal-data.ts")>;',
+      '  type AutomatedDecisions = core.AutomatedDecisionsOf<typeof import("../bounda.personal-data.ts")>;',
       "}",
     ].join("\n");
     const auditContract = [

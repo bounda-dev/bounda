@@ -14,7 +14,7 @@ import { memory } from "../../memory/index.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { gdpr } from "../laws/gdpr.ts";
 import type { Law } from "../laws/law.ts";
-import { createRecordingLogger, keepsNothing, under } from "../test-support.ts";
+import { createRecordingLogger, keepsNothing, lawSaying, under } from "../test-support.ts";
 import {
   acceptedFieldOf,
   type CreateDeclarationAcceptanceArgs,
@@ -1450,11 +1450,11 @@ describe("the laws it is under", () => {
   const kept = { basis: "public-task" };
   const both = [gdpr, keepsNothing];
   // A law that requires everything kept.
-  const requiresAll: Law = {
-    ...keepsNothing,
-    name: "requires-all" as Law["name"],
+  const requiresAll = lawSaying("requires-all", {
     keeps: () => ({ obliged: true, request: true, objection: true }),
-  };
+    objectable: () => false,
+    pendsObjection: () => false,
+  });
 
   it("accepts those declared at its first start, with when", async () => {
     const database = await opened();
@@ -1630,21 +1630,21 @@ describe("the laws it is under", () => {
       });
     await at(claimed([gdpr]), database).settle();
     // It lets what it is asked of outlive a forgetting after an objection, and nothing one on request.
-    const onRequest: Law = {
-      ...keepsNothing,
-      name: "on-request" as Law["name"],
+    const onRequest = lawSaying("on-request", {
       keeps: () => ({ obliged: false, request: false, objection: true }),
-    };
-    const afterObjection: Law = {
-      ...keepsNothing,
-      name: "after-objection" as Law["name"],
+      objectable: () => false,
+      pendsObjection: () => false,
+    });
+    const afterObjection = lawSaying("after-objection", {
       keeps: () => ({ obliged: false, request: true, objection: false }),
-    };
-    const lets: Law = {
-      ...keepsNothing,
-      name: "lets" as Law["name"],
+      objectable: () => false,
+      pendsObjection: () => false,
+    });
+    const lets = lawSaying("lets", {
       keeps: () => ({ obliged: false, request: true, objection: true }),
-    };
+      objectable: () => false,
+      pendsObjection: () => false,
+    });
     const acceptance = at(claimed([lets, afterObjection, gdpr, onRequest]), database);
     await acceptance.settle();
     expect(await acceptance.changes()).toMatchObject([

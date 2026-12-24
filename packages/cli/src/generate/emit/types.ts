@@ -420,14 +420,20 @@ const emitForgettingReadModels = (model: ProjectModel): string => {
 };
 
 // The contracts the files at the project root import, for those the project has.
-const emitRootContracts = (model: ProjectModel): readonly string[] => [
+const emitRootContracts = (model: ProjectModel, path: string): readonly string[] => [
   ...(model.personalData === undefined
     ? []
     : [
         contract(PERSONAL_DATA_CONTRACT_NAME, [
           ["Laws", "core.PersonalDataLaws"],
-          ["Categories", "core.PersonalDataCategories"],
-          ["AutomatedDecisions", "core.AutomatedDecisions"],
+          [
+            "Categories",
+            `core.PersonalDataCategoriesOf<${typeofImport(path, model.personalData.path)}>`,
+          ],
+          [
+            "AutomatedDecisions",
+            `core.AutomatedDecisionsOf<${typeofImport(path, model.personalData.path)}>`,
+          ],
         ]),
       ]),
   ...(model.audit === undefined
@@ -500,7 +506,7 @@ export const emitTypes: EmitTypesFunction = ({ model, path, inferredStates = {} 
     sections.push(`type ${EXPECT_TYPE_NAME}<Check extends true> = Check;`);
   }
   sections.push(emitPersonalData(model, path));
-  sections.push(...emitRootContracts(model));
+  sections.push(...emitRootContracts(model, path));
   sections.push(emitForgettingReadModels(model));
   for (const readModel of model.readModels) {
     sections.push(

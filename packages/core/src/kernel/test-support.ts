@@ -18,7 +18,6 @@ import { memory } from "../memory/index.ts";
 import { createMemoryTenancyStore } from "../memory/tenancy-store.ts";
 import { createMemoryTenantKeyStore } from "../memory/tenant-key-store.ts";
 import type { RejectFunction } from "../modules/command.ts";
-import type { PrivacyLaw } from "../modules/law.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../modules/payload.ts";
 import type { PersonalDataModule } from "../modules/personal-data.ts";
 import type { Registry } from "../modules/registry.ts";
@@ -30,8 +29,9 @@ import type { GuardedEventStore } from "./aggregate/upcasting.ts";
 import { createCommandPipeline } from "./command/pipeline.ts";
 import type { AppStorage } from "./events/app-event-store.ts";
 import { bringLaws } from "./laws/declared.ts";
-import { gdpr } from "./laws/gdpr.ts";
-import type { Law } from "./laws/law.ts";
+import { gdprReading } from "./laws/gdpr.ts";
+import type { GdprReading } from "./laws/gdpr-declaration.ts";
+import { type Law, lawOf } from "./laws/law.ts";
 import type { RecordAccess } from "./personal-data/access.ts";
 import { createAccessLog } from "./personal-data/access.ts";
 import {
@@ -1000,15 +1000,22 @@ export const retiredNoteMarks = async (
   };
 };
 
-// A law for tests of an app under two: it admits and tells what the GDPR does, requires nothing
-// kept, lets nothing outlive a forgetting and gives no objection.
-export const keepsNothing: Law = {
-  ...gdpr,
-  name: "keeps-nothing" as PrivacyLaw,
+export interface LawSayingFunction {
+  (name: string, said: Partial<GdprReading>): Law;
+}
+
+// A law for tests under a name of its own: it reads and tells what the GDPR does of what the
+// declaration gives it, but for what it is given to say.
+export const lawSaying: LawSayingFunction = (name, said) =>
+  lawOf(name, { ...gdprReading, ...said });
+
+// A law for tests of an app under two: it requires nothing kept, lets nothing outlive a forgetting
+// and gives no objection.
+export const keepsNothing: Law = lawSaying("keeps-nothing", {
   keeps: () => ({ obliged: false, request: false, objection: false }),
   objectable: () => false,
   pendsObjection: () => false,
-};
+});
 
 export interface UnderFunction {
   (module: Omit<PersonalDataModule, "laws">, laws: readonly Law[]): PersonalDataModule;

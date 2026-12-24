@@ -100,8 +100,8 @@ export type PersonalDataDeclaration = Expect<core.DeclaresPersonalData<typeof im
 
 export declare namespace PersonalData {
   type Laws = core.PersonalDataLaws;
-  type Categories = core.PersonalDataCategories;
-  type AutomatedDecisions = core.AutomatedDecisions;
+  type Categories = core.PersonalDataCategoriesOf<typeof import("../bounda.personal-data.ts")>;
+  type AutomatedDecisions = core.AutomatedDecisionsOf<typeof import("../bounda.personal-data.ts")>;
 }
 
 export declare namespace Audit {

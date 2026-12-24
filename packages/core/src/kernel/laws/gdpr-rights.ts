@@ -1,26 +1,27 @@
 import type { ExportedRight } from "../../modules/gdpr.ts";
 import type { LegalBasis, SpecificPurpose } from "../../modules/personal-data.ts";
-import type {
-  CategoryTestFunction,
-  DeclaredPersonalCategory,
-  PersonalCategories,
-} from "../personal-data/categories.ts";
-import { erasureExemptionsOf } from "./gdpr-declaration.ts";
-import type { RightsArgs } from "./law.ts";
+import { erasureExemptionsOf, type GdprReading, type GdprValues } from "./gdpr-declaration.ts";
+import type { CategoryUnder } from "./law.ts";
+
+type Category = CategoryUnder<GdprValues>;
+
+interface CategoryTestFunction {
+  (category: Category): boolean;
+}
 
 const onBases =
   (...bases: readonly LegalBasis[]) =>
-  ({ basis }: DeclaredPersonalCategory): boolean =>
+  ({ basis }: Category): boolean =>
     bases.includes(basis as LegalBasis);
 
 // Consent, or special categories of data on explicit consent, which the GDPR treats alike for
 // withdrawal (article 7(3)) and portability (article 20(1)(a)), whatever the basis.
-const onConsent: CategoryTestFunction = (category) =>
+export const onConsent: CategoryTestFunction = (category) =>
   category.basis === "consent" || category.special?.condition === "explicit-consent";
 
 const processedFor =
   (...purposes: readonly SpecificPurpose[]) =>
-  (category: DeclaredPersonalCategory): boolean =>
+  (category: Category): boolean =>
     category.processedFor.some((purpose) => purposes.includes(purpose));
 
 const forResearch = processedFor("scientific-or-historical-research", "statistics");
@@ -32,18 +33,14 @@ export const researched: CategoryTestFunction = (category) =>
 
 // The categories a right reaches: the declared ones it holds on.
 const reaching = (
-  { declared }: Pick<PersonalCategories, "declared">,
+  { declared }: { readonly declared: readonly Category[] },
   holds: CategoryTestFunction,
 ): string[] => declared.filter(holds).map(({ name }) => name);
 
 const optional = (right: ExportedRight & { readonly categories: readonly string[] }) =>
   right.categories.length === 0 ? [] : [right];
 
-export interface GdprRightsFunction {
-  (args: RightsArgs): readonly ExportedRight[];
-}
-
-export const gdprRights: GdprRightsFunction = ({ categories, decisions }) => {
+export const gdprRights: GdprReading["rights"] = ({ categories, decisions }) => {
   const intervention = [
     ...new Set(
       decisions.filter(({ ground }) => ground !== "law").flatMap((decision) => decision.categories),

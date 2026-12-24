@@ -1,9 +1,30 @@
+import type {
+  AutomatedDecisionGround,
+  CriminalOffenceData,
+  DeclaredErasureExemption,
+  LegalBasis,
+  SpecialCategoryData,
+} from "./personal-data.ts";
+
+// What each law Bounda admits has a say on in `bounda.personal-data.ts`, by the law's name, and the
+// words it admits there: the keys are the laws, and a law has no key for what it has no notion of.
+// `law-errors.test.ts` adds a law of its own to it, which is how it holds an app under two.
+export interface LawVocabularies {
+  readonly gdpr: {
+    readonly basis: LegalBasis;
+    readonly special: SpecialCategoryData;
+    readonly criminal: CriminalOffenceData;
+    readonly erasureExemption: DeclaredErasureExemption;
+    readonly ground: AutomatedDecisionGround;
+  };
+}
+
 /**
  * A privacy law Bounda admits: one whose rights, articles, legal bases and transfers it knows how
  * to tell, as `bounda.personal-data.ts` names it in `laws`. `gdpr` is the General Data Protection
  * Regulation, Regulation (EU) 2016/679.
  */
-export type PrivacyLaw = "gdpr";
+export type PrivacyLaw = keyof LawVocabularies;
 
 /**
  * Every law Bounda admits.

@@ -5,6 +5,7 @@ import { PERSONAL_DATA_KINDS } from "../../modules/personal-data-kind.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { gdpr } from "../laws/gdpr.ts";
+import { keepsNothing, lawSaying, under } from "../test-support.ts";
 import {
   buildPersonalCategories,
   checkAppliedCategories,
@@ -19,6 +20,11 @@ import {
 
 const FORGOTTEN = { request: false, objection: false, tenant: false };
 const KEPT = { request: true, objection: true, tenant: true };
+
+// What the GDPR reads of a category, by its name: nothing of one that declares none.
+const read = (values: object = {}) => ({
+  gdpr: { basis: null, special: null, criminal: null, erasureExemption: null, ...values },
+});
 
 // Without decisions given, a module that declares none.
 const module = (categories: unknown, ...decisions: unknown[]): PersonalDataModule =>
@@ -67,25 +73,19 @@ describe("buildPersonalCategories", () => {
       purposes: ["Serve the person"],
       holds: ["identifiers"],
       sources: ["data-subject"],
-      special: null,
-      criminal: null,
       processedFor: [],
-      erasureExemption: null,
       objectable: false,
       pendsObjection: false,
     };
     expect(categories.all).toEqual([
       {
         name: "default",
-        basis: null,
         retention: { months: 0, ms: 5_000 },
         purposes: [],
         holds: null,
         sources: [],
-        special: null,
-        criminal: null,
         processedFor: [],
-        erasureExemption: null,
+        under: read(),
         retired: false,
         survives: FORGOTTEN,
         objectable: false,
@@ -93,24 +93,23 @@ describe("buildPersonalCategories", () => {
       },
       {
         name: "profile",
-        basis: "contract",
         retention: { months: 0, ms: 2_592_000_000 },
         ...said,
+        under: read({ basis: "contract" }),
         retired: false,
         survives: FORGOTTEN,
       },
       {
         name: "invoices",
-        basis: "legal-obligation",
         retention: { months: 72, ms: 0 },
         ...said,
+        under: read({ basis: "legal-obligation" }),
         retired: false,
         survives: KEPT,
       },
     ]);
     expect(categories.decisions).toEqual([]);
     expect(categories.declared.map(({ name }) => name)).toEqual(["profile", "invoices"]);
-    expect(categories.of("invoices")?.basis).toBe("legal-obligation");
     expect(categories.of("default")?.retention).toEqual({ months: 0, ms: 5_000 });
     expect(categories.of("nope")).toBeUndefined();
   });
@@ -120,15 +119,12 @@ describe("buildPersonalCategories", () => {
     expect(categories.all).toEqual([
       {
         name: "default",
-        basis: null,
         retention: null,
         purposes: [],
         holds: null,
         sources: [],
-        special: null,
-        criminal: null,
         processedFor: [],
-        erasureExemption: null,
+        under: read(),
         retired: false,
         survives: FORGOTTEN,
         objectable: false,
@@ -168,7 +164,8 @@ describe("buildPersonalCategories", () => {
       purposes: profile.purposes,
       sources: profile.sources,
     });
-    expect(built.decisions).toEqual([{ name: "scoring", ...scoring }]);
+    const { ground, ...decided } = scoring;
+    expect(built.decisions).toEqual([{ name: "scoring", ...decided, under: { gdpr: ground } }]);
     const at = 'bounda.personal-data.ts: category "profile"';
     const purposes = `${at} must name its purposes, at least one, each in words for the person`;
     for (const wrong of [undefined, [], [" "], [1], ["Greet them", " "], "Greet them"]) {
@@ -308,15 +305,22 @@ describe("buildPersonalCategories", () => {
     });
     expect(built.of("care")).toMatchObject({
       holds: ["health", "identifiers", "genetic"],
-      special: { condition: "health-or-social-care" },
-      criminal: null,
+      under: { gdpr: { special: { condition: "health-or-social-care" }, criminal: null } },
     });
-    expect(built.of("record")).toMatchObject({ special: null, criminal: { authority: "law" } });
+    expect(built.of("record")).toMatchObject({
+      under: { gdpr: { special: null, criminal: { authority: "law" } } },
+    });
     expect(built.of("both")).toMatchObject({
-      special: { condition: "legal-claims" },
-      criminal: { authority: "official-authority" },
+      under: {
+        gdpr: {
+          special: { condition: "legal-claims" },
+          criminal: { authority: "official-authority" },
+        },
+      },
     });
-    expect(built.of("kept")?.special?.condition).toBe("employment-and-social-protection");
+    expect(built.of("kept")).toMatchObject({
+      under: { gdpr: { special: { condition: "employment-and-social-protection" } } },
+    });
     const at = 'bounda.personal-data.ts: category "care"';
     const conditions =
       '"explicit-consent", "employment-and-social-protection", "vital-interests", "not-for-profit-body", "made-public", "legal-claims", "substantial-public-interest", "health-or-social-care", "public-health", "archiving-research-or-statistics"';
@@ -366,8 +370,8 @@ describe("buildPersonalCategories", () => {
       buildPersonalCategories({
         module: module({ care: { basis: "consent", ...consented } }),
         retention: null,
-      }).of("care")?.special,
-    ).toEqual({ condition: "explicit-consent" });
+      }).of("care")?.under,
+    ).toEqual(read({ basis: "consent", special: { condition: "explicit-consent" } }));
   });
 
   it("keeps the purposes the GDPR has rules for, and refuses those it cannot read and special data on archiving-research-or-statistics without one of article 89(1)", () => {
@@ -666,10 +670,18 @@ describe("buildPersonalCategories", () => {
       }),
       retention: null,
     });
+    const { ground, ...decided } = decision;
+    const under = { gdpr: ground };
     expect(built.decisions).toEqual([
-      { name: "cover", ...decision, categories: ["consented", "public", "profile"], measures },
-      { name: "vet", ...decision, categories: ["record", "profile"] },
-      { name: "greet", ...decision, categories: ["profile"], measures },
+      {
+        name: "cover",
+        ...decided,
+        categories: ["consented", "public", "profile"],
+        measures,
+        under,
+      },
+      { name: "vet", ...decided, categories: ["record", "profile"], under },
+      { name: "greet", ...decided, categories: ["profile"], measures, under },
     ]);
     expect(built.decisions[1]).not.toHaveProperty("measures");
     const at = 'bounda.personal-data.ts: automated decision "cover"';
@@ -803,6 +815,192 @@ describe("buildPersonalCategories", () => {
   });
 });
 
+describe("a declaration under two laws", () => {
+  const said = {
+    retention: "30d",
+    purposes: ["Serve them"],
+    holds: ["identifiers"],
+    sources: ["data-subject"],
+  };
+  const scoring = {
+    categories: ["news"],
+    logic: "A score from past orders",
+    significance: "Whether credit is given",
+    consequences: "Credit, or none",
+    profiling: true,
+  };
+  const built = (categories: unknown, decisions: unknown = {}, laws = [gdpr, keepsNothing]) =>
+    buildPersonalCategories({
+      module: under({ categories, automatedDecisions: decisions } as never, laws),
+      retention: null,
+    });
+  const refusal = (categories: unknown, decisions: unknown = {}, laws = [gdpr, keepsNothing]) => {
+    try {
+      built(categories, decisions, laws);
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigurationError);
+      return (error as Error).message;
+    }
+    return null;
+  };
+  const at = 'bounda.personal-data.ts: category "orders"';
+
+  it("keeps what each law reads of a category and of a decision, under the law's name", () => {
+    const {
+      of,
+      decisions,
+      default: fallback,
+    } = built(
+      {
+        orders: {
+          ...said,
+          basis: { gdpr: "legal-obligation", otherwise: "contract" },
+          holds: ["health"],
+          special: {
+            gdpr: { condition: "legal-claims" },
+            "keeps-nothing": { condition: "made-public" },
+          },
+          erasureExemption: undefined,
+        },
+        news: { ...said, basis: "consent" },
+      },
+      { scoring: { ...scoring, ground: { "keeps-nothing": "law", gdpr: "contract" } } },
+    );
+    expect(of("orders")?.under).toEqual({
+      gdpr: { ...read().gdpr, basis: "legal-obligation", special: { condition: "legal-claims" } },
+      "keeps-nothing": { ...read().gdpr, basis: "contract", special: { condition: "made-public" } },
+    });
+    expect(of("news")?.under).toEqual({
+      gdpr: { ...read().gdpr, basis: "consent" },
+      "keeps-nothing": { ...read().gdpr, basis: "consent" },
+    });
+    expect(fallback.under).toEqual({ gdpr: read().gdpr, "keeps-nothing": read().gdpr });
+    expect(decisions).toEqual([
+      { name: "scoring", ...scoring, under: { gdpr: "contract", "keeps-nothing": "law" } },
+    ]);
+    expect(of("orders")?.survives).toEqual({ request: true, objection: true, tenant: true });
+  });
+
+  it("tells each law's own refusal under its name, and a decision's as a category's", () => {
+    expect(
+      refusal({ orders: { ...said, basis: { gdpr: "contract", "keeps-nothing": "whim" } } }),
+    ).toBe(
+      `${at}, under keeps-nothing, must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"`,
+    );
+    expect(refusal({ orders: { ...said, basis: "whim" } })).toBe(
+      `${at}, under gdpr, must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"`,
+    );
+    expect(
+      refusal(
+        { news: { ...said, basis: "contract" } },
+        { scoring: { ...scoring, ground: { gdpr: "contract", otherwise: "whim" } } },
+      ),
+    ).toBe(
+      'bounda.personal-data.ts: automated decision "scoring", under keeps-nothing, must name its ground, one of "contract", "law", "explicit-consent"',
+    );
+  });
+
+  it("refuses a value per law that leaves a law unanswered, of a category and of a decision", () => {
+    expect(refusal({ orders: { ...said, basis: { gdpr: "contract" } } })).toBe(
+      `${at} gives its basis under gdpr and leaves keeps-nothing unanswered: add keeps-nothing, or otherwise for the laws not named`,
+    );
+    for (const field of ["special", "criminal", "erasureExemption"]) {
+      expect(
+        refusal({ orders: { ...said, basis: "contract", [field]: { gdpr: { given: true } } } }),
+      ).toBe(
+        `${at} gives its ${field} under gdpr and leaves keeps-nothing unanswered: add keeps-nothing, or otherwise for the laws not named`,
+      );
+    }
+    expect(
+      refusal(
+        { news: { ...said, basis: "contract" } },
+        { scoring: { ...scoring, ground: { gdpr: "contract" } } },
+      ),
+    ).toBe(
+      'bounda.personal-data.ts: automated decision "scoring" gives its ground under gdpr and leaves keeps-nothing unanswered: add keeps-nothing, or otherwise for the laws not named',
+    );
+  });
+
+  it("refuses undefined under a law's name as leaving the law unanswered", () => {
+    for (const field of ["special", "criminal", "erasureExemption"]) {
+      expect(
+        refusal({ orders: { ...said, basis: "contract", [field]: { gdpr: undefined } } }),
+      ).toBe(
+        `${at} gives its ${field} under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value`,
+      );
+    }
+    expect(
+      refusal({ orders: { ...said, basis: { gdpr: "contract", otherwise: undefined } } }),
+    ).toBe(
+      `${at} gives otherwise for its basis as undefined, which leaves keeps-nothing unanswered: give otherwise a value`,
+    );
+    expect(
+      refusal(
+        { news: { ...said, basis: "contract" } },
+        { scoring: { ...scoring, ground: { gdpr: undefined, "keeps-nothing": "law" } } },
+      ),
+    ).toBe(
+      'bounda.personal-data.ts: automated decision "scoring" gives its ground under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value',
+    );
+  });
+
+  it("refuses a category one law requires kept while another has it end, and no other", () => {
+    const onConsent = lawSaying("on-consent", {});
+    const laws = [gdpr, onConsent];
+    expect(
+      refusal(
+        { orders: { ...said, basis: { gdpr: "legal-obligation", "on-consent": "consent" } } },
+        {},
+        laws,
+      ),
+    ).toBe(
+      `${at} must be kept under gdpr, while under on-consent it is on consent, which a withdrawal ends: declare two categories`,
+    );
+    expect(
+      refusal(
+        { orders: { ...said, basis: { gdpr: "public-task", "on-consent": "consent" } } },
+        {},
+        laws,
+      ),
+    ).toBeNull();
+    expect(
+      refusal(
+        { orders: { ...said, basis: { gdpr: "legal-obligation", "on-consent": "contract" } } },
+        {},
+        laws,
+      ),
+    ).toBeNull();
+  });
+
+  it("refuses a value per law under one law, of a category and of a decision, undefined too", () => {
+    for (const field of ["basis", "special", "criminal", "erasureExemption"]) {
+      for (const given of [{ gdpr: "contract" }, { gdpr: undefined }, { otherwise: "contract" }]) {
+        expect(
+          refusal({ orders: { ...said, basis: "contract", [field]: given } }, {}, [gdpr]),
+        ).toBe(`${at} gives its ${field} per law, and the app is under one: give the value alone`);
+      }
+    }
+    expect(
+      refusal(
+        { news: { ...said, basis: "contract" } },
+        { scoring: { ...scoring, ground: { gdpr: "contract" } } },
+        [gdpr],
+      ),
+    ).toBe(
+      'bounda.personal-data.ts: automated decision "scoring" gives its ground per law, and the app is under one: give the value alone',
+    );
+  });
+
+  it("names a category under one law without the law", () => {
+    expect(refusal({ orders: { ...said, basis: "whim" } }, {}, [gdpr])).toBe(
+      `${at} must name its basis, one of "consent", "contract", "legal-obligation", "vital-interests", "public-task", "legitimate-interests"`,
+    );
+    expect(
+      built({ orders: { ...said, basis: "contract" } }, {}, [gdpr]).of("orders")?.under,
+    ).toEqual(read({ basis: "contract" }));
+  });
+});
+
 describe("a category held while an objection is weighed", () => {
   const built = buildPersonalCategories({
     retention: null,
@@ -825,9 +1023,9 @@ describe("a category held while an objection is weighed", () => {
     const profile = built.of("profile") as PersonalCategory;
     expect(isDefaultCategory(built.default)).toBe(true);
     expect(built.default.pendsObjection).toBe(true);
-    expect(isDefaultCategory({ ...profile, basis: null })).toBe(false);
+    expect(isDefaultCategory({ ...profile, under: read() })).toBe(false);
     expect(profile.pendsObjection).toBe(false);
-    expect(gdpr.pendsObjection({ ...profile, basis: null })).toBe(false);
+    expect(gdpr.pendsObjection({ ...profile, under: read() })).toBe(false);
   });
 });
 
@@ -946,15 +1144,12 @@ describe("a retired category", () => {
   it("keeps its whole declaration, its retention and exemptions, among the declared ones", () => {
     expect(categories.of("invoices")).toEqual({
       name: "invoices",
-      basis: "legal-obligation",
       retention: { months: 72, ms: 0 },
       purposes: ["Bill the person"],
       holds: ["identifiers"],
       sources: ["data-subject"],
-      special: null,
-      criminal: null,
       processedFor: [],
-      erasureExemption: null,
+      under: read({ basis: "legal-obligation" }),
       retired: true,
       survives: KEPT,
       objectable: false,

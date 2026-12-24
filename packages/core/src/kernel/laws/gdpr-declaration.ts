@@ -22,9 +22,21 @@ import {
   type PersonalDataKind,
   SPECIAL_CATEGORY_KINDS,
 } from "../../modules/personal-data-kind.ts";
-import type { PersonalCategory } from "../personal-data/categories.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import type { Law } from "./law.ts";
+import type { LawReading } from "./law.ts";
+
+// What the GDPR reads of a category: each `null` for what it declares none of, as the default one.
+export interface GdprValues {
+  readonly basis: LegalBasis | null;
+  // Its condition of article 9(2), where it holds special categories of data.
+  readonly special: SpecialCategoryData | null;
+  // Its authority of article 10, where it holds data on criminal convictions and offences.
+  readonly criminal: CriminalOffenceData | null;
+  // The exemption from erasure it claims itself.
+  readonly erasureExemption: DeclaredErasureExemption | null;
+}
+
+export type GdprReading = LawReading<GdprValues, AutomatedDecisionGround>;
 
 interface GroundArgs {
   // What the category gives as its `special` or its `criminal`.
@@ -129,7 +141,7 @@ const declaredExemptionOf = ({
 
 export interface ErasureExemptionsOfFunction {
   (
-    category: Pick<PersonalCategory, "basis" | "special" | "erasureExemption">,
+    category: Pick<GdprValues, "basis" | "special" | "erasureExemption">,
   ): readonly ErasureExemption[];
 }
 
@@ -155,13 +167,18 @@ export const erasureExemptionsOf: ErasureExemptionsOfFunction = ({
   return ERASURE_EXEMPTIONS.filter((exemption) => held.has(exemption));
 };
 
-export const gdprCheckCategory: Law["checkCategory"] = ({ written, holds, processedFor, at }) => {
+export const gdprReadCategory: GdprReading["readCategory"] = ({
+  written,
+  holds,
+  processedFor,
+  at,
+}) => {
   if (!LEGAL_BASES.includes(written.basis as LegalBasis)) {
     throw new ConfigurationError(`${at} must name its basis, one of ${describeNames(LEGAL_BASES)}`);
   }
   const basis = written.basis as LegalBasis;
   const special = specialOf({ given: written.special, holds, at });
-  criminalOf({ given: written.criminal, holds, at });
+  const criminal = criminalOf({ given: written.criminal, holds, at });
   if (
     special?.condition === "archiving-research-or-statistics" &&
     !serves(processedFor, ARCHIVAL)
@@ -188,9 +205,15 @@ export const gdprCheckCategory: Law["checkCategory"] = ({ written, holds, proces
       `${at} is kept past a forgetting (${exemptions.join(", ")}), and cannot be processed for direct-marketing, which an objection stops at once (article 21(3))`,
     );
   }
+  return { basis, special, criminal, erasureExemption };
 };
 
-export const gdprCheckDecision: Law["checkDecision"] = ({ ground, measures, categories, at }) => {
+export const gdprReadDecision: GdprReading["readDecision"] = ({
+  ground,
+  measures,
+  categories,
+  at,
+}) => {
   if (!AUTOMATED_DECISION_GROUNDS.includes(ground as AutomatedDecisionGround)) {
     throw new ConfigurationError(
       `${at} must name its ground, one of ${describeNames(AUTOMATED_DECISION_GROUNDS)}`,
@@ -210,4 +233,5 @@ export const gdprCheckDecision: Law["checkDecision"] = ({ ground, measures, cate
       `${at} decides on special categories of data and must give the measures that safeguard the person, in words for them (article 22(4))`,
     );
   }
+  return ground as AutomatedDecisionGround;
 };
