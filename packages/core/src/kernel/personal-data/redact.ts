@@ -28,7 +28,7 @@ import { categoryOf, createDisposableKey, isSealed, unseal } from "./crypto.ts";
 import { failureText, openTextWith } from "./errors.ts";
 import type { ForgetIntentions } from "./intention.ts";
 import { olderShapeOf } from "./older-shapes.ts";
-import { eventPlaces } from "./places.ts";
+import { eventPlaces, unlessElsewhere } from "./places.ts";
 import {
   checkReachable,
   currentNamingOf,
@@ -480,7 +480,14 @@ const writtenSince = async (
         const stored = holder[field];
         if (!isSealed(stored)) continue;
         const key = await keyOf(stored.$personal.person, stored.$personal.key);
-        opened[field] = await unseal({ key, sealed: stored, ...places(field) });
+        opened[field] = await unlessElsewhere(
+          unseal({ key, sealed: stored, ...places(field) }),
+          (error) =>
+            redactions.logger.warn(
+              "an event holds a sealed value that does not open there; the redaction leaves it as stored",
+              { eventId: event.id, field, error },
+            ),
+        );
         if (key !== null && equal(opened[field])) holding.push(field);
       }
       const current = currentHolding(aggregates, event, opened, equal);

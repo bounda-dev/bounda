@@ -1,5 +1,6 @@
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { Scheduler } from "../../adapter/storage/scheduler.ts";
+import type { SealedElsewhereError } from "../../contracts/errors.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
@@ -136,11 +137,14 @@ export const settleReadModels: SettleReadModelsFunction = async ({
     if ((await storage.checkpointStore.get(mark)) === digest) continue;
     let after: unknown;
     for (;;) {
+      // Of the run that settled the page: one that lacks a key runs again.
+      let elsewhere: SealedElsewhereError[] = [];
       const page = await withKeys({
         keys: sealing.keys,
         events: [],
         redactions: sealing.redactions,
         run: async (keys) => {
+          elsewhere = [];
           const settled = await storage.transact({
             subscriber: projectionSubscriberName(name),
             wait: true,
@@ -149,11 +153,18 @@ export const settleReadModels: SettleReadModelsFunction = async ({
                 context: { layout, keys, indexer, event: () => null },
                 table: transaction.table,
                 after,
+                onElsewhere: (error) => elsewhere.push(error),
               }),
           });
           return settled.acquired ? settled.value : { last: after, done: false };
         },
       });
+      for (const error of elsewhere) {
+        logger.warn("a sealed value does not open where it is stored; it stays as it is", {
+          readModel: name,
+          error,
+        });
+      }
       after = page.last;
       if (page.done) break;
     }

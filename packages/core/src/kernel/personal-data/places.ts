@@ -157,14 +157,25 @@ export const answerPlace: AnswerPlaceFunction = ({ key, persons }) => ({
 export interface SnapshotPlaceFunction {
   (
     aggregates: Pick<AggregatesRuntime, "storedStream">,
-    snapshot: Pick<Snapshot, "aggregateType" | "aggregateId" | "version" | "fingerprint">,
+    snapshot: Omit<Snapshot, "state">,
   ): SealedPlace;
 }
 
+/**
+ * Of a snapshot's state, whom it names included: it is under the database's key, not theirs, so a
+ * forgetting reaches it only through the persons the row names.
+ */
 export const snapshotPlace: SnapshotPlaceFunction = (
   aggregates,
-  { aggregateType, aggregateId, version, fingerprint },
-) => ["snapshot", aggregates.storedStream(aggregateType), aggregateId, version, fingerprint];
+  { aggregateType, aggregateId, version, fingerprint, persons },
+) => [
+  "snapshot",
+  aggregates.storedStream(aggregateType),
+  aggregateId,
+  version,
+  fingerprint,
+  ...persons.flatMap((named) => [named.person, named.fingerprint ?? ""]),
+];
 
 export interface RowPlacesFunction {
   (readModel: string, person: string | null): FieldPlaces;
@@ -213,3 +224,24 @@ export const sealedElsewhere: SealedElsewhereFunction = ([kind, ...parts], cause
     },
     cause === undefined ? undefined : { cause },
   );
+
+export interface UnlessElsewhereFunction {
+  <Opened>(
+    opening: Promise<Opened>,
+    met?: (error: SealedElsewhereError) => void,
+  ): Promise<Opened | null>;
+}
+
+/**
+ * What `opening` resolves to, `null` when it meets a value sealed elsewhere, which `met` is told:
+ * for work over many records, which one of them never stops.
+ */
+export const unlessElsewhere: UnlessElsewhereFunction = async (opening, met) => {
+  try {
+    return await opening;
+  } catch (error) {
+    if (!(error instanceof SealedElsewhereError)) throw error;
+    met?.(error);
+    return null;
+  }
+};

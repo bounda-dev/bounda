@@ -433,6 +433,7 @@ Carries `record`, the record that holds it, and `field`.
 | `deadLetters.retry` | Rejects and leaves the letter `failed`, when it is in the payload of its command |
 | `deadLetters.discard` | Discards the letter, and hands out what does not open as `null` |
 | A load from a snapshot | Ignores the snapshot and folds the stream from the start |
+| The start of an app, and what seals data stored before its marks | Leave it as it is, log it and go on with the rest |
 | A forgetting | Goes on: whatever a person's keys sealed goes with them, wherever it was copied |
 | A [reseal](/personal-data/rotating-keys/#recovering-from-a-full-compromise) | Waits at the record and logs it |
 

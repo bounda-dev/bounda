@@ -11,7 +11,6 @@ import type { Clock } from "../../contracts/clock.ts";
 import {
   SchemaAheadError,
   type SchemaAheadErrorArgs,
-  SealedElsewhereError,
   ValidationError,
 } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -72,7 +71,6 @@ import {
   type ErrorTextField,
   type HeldText,
   letterText,
-  type OpenedText,
   type OpenTextFunction,
   openedText,
   openTextWith,
@@ -89,7 +87,13 @@ import {
   shapeHolding,
   sourcesOf,
 } from "./older-shapes.ts";
-import { commandPlaces, eventPlaces, type FieldPlaces, textPersons } from "./places.ts";
+import {
+  commandPlaces,
+  eventPlaces,
+  type FieldPlaces,
+  textPersons,
+  unlessElsewhere,
+} from "./places.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
 import { appliedParts, blockedRowOf } from "./redaction-parts.ts";
 import { redactionReach, targetUnderCurrentName, unsealedFor } from "./redaction-targets.ts";
@@ -598,8 +602,10 @@ const reachOlder = async ({
   schemaVersion,
 }: OlderReach): Promise<ReachedTarget | Unapplied | null> => {
   const { personId, target, strict, open, rewriting, aggregates } = args;
+  const opening: OpenSealedFunction | null =
+    strict || open === null ? open : (sealed, at) => unlessElsewhere(open(sealed, at));
   const read =
-    open === null ? holder : await openedIn(holder, eventPlaces(aggregates, event), open);
+    opening === null ? holder : await openedIn(holder, eventPlaces(aggregates, event), opening);
   const shapes = older.shapesOf(read);
   const values = Object.keys(holder).filter((field) => holdsValue(holder[field]));
   const sealed = new Set(values.filter((field) => isSealed(holder[field])));
@@ -1095,6 +1101,23 @@ export const redactionSeals: RedactionSealsFunction = async ({
   return false;
 };
 
+// What a field held. A redaction that is not strict makes one sealed elsewhere unreadable too,
+// `null` here, since nothing tells what it held: the record put back would hold the old value again.
+const redactedValue = async (
+  found: SealableField<PersonalKey>,
+  places: FieldPlaces,
+  strict: boolean,
+): Promise<RedactedValue | null> => {
+  if (found.sealed === null) return { category: found.category, value: found.clear, key: null };
+  const { field, key, sealed } = found;
+  const opening = unseal({ key, sealed, ...places(field) }).then((value) => ({
+    category: categoryOf(sealed),
+    value,
+    key,
+  }));
+  return strict ? opening : unlessElsewhere(opening);
+};
+
 // Seals under `disposable`, in place of the holder, every field `sealableFields` finds; what they
 // held goes to `values`.
 const redactFields = async (
@@ -1111,23 +1134,16 @@ const redactFields = async (
     keys.opened(personId, fingerprint),
   );
   for (const found of sealable) {
-    const redacted: RedactedValue =
-      found.sealed === null
-        ? { category: found.category, value: found.clear, key: null }
-        : {
-            category: categoryOf(found.sealed),
-            value: await unseal({ key: found.key, sealed: found.sealed, ...places(found.field) }),
-            key: found.key,
-          };
+    const redacted = await redactedValue(found, places, args.strict);
     resealed[found.field] = await seal({
       key: disposable,
       place: places(found.field).place,
       person: personId,
-      category: redacted.category,
-      value: redacted.value,
+      category: found.sealed === null ? found.category : categoryOf(found.sealed),
+      value: redacted?.value ?? null,
       redacted: true,
     });
-    values.push(redacted);
+    if (redacted !== null) values.push(redacted);
     fields.push(found.field);
   }
   return { holder: resealed, fields };
@@ -1240,13 +1256,8 @@ const payloadHolds = async (
   stored: StoredCommand,
   payload: unknown,
 ): Promise<boolean> => {
-  try {
-    const held = await heldOpened(args, keyOf, stored, payload);
-    return holdsRedacted(held.payload, held.fields, args.matcher);
-  } catch (error) {
-    if (error instanceof SealedElsewhereError) return true;
-    throw error;
-  }
+  const held = await unlessElsewhere(heldOpened(args, keyOf, stored, payload));
+  return held === null || holdsRedacted(held.payload, held.fields, args.matcher);
 };
 
 // The fields of a stored command's payload that hold the person's data, opened, in the shape its
@@ -1374,16 +1385,6 @@ export interface QuotingTextFunction {
   ): Promise<ErrorText | null>;
 }
 
-// As opened, or no text for one sealed elsewhere, which counts as quoting what nothing tells.
-const readText = async (open: OpenTextFunction, stored: HeldText): Promise<OpenedText | null> => {
-  try {
-    return await openedText(open, stored);
-  } catch (error) {
-    if (error instanceof SealedElsewhereError) return null;
-    throw error;
-  }
-};
-
 // An error's text sealed for good when its message or its stack, as opened, quotes a redacted
 // value, or does not open there; `null` when neither does.
 export const quotingText: QuotingTextFunction = async (
@@ -1393,7 +1394,8 @@ export const quotingText: QuotingTextFunction = async (
   personId,
   disposable,
 ) => {
-  const read = await readText(open, stored);
+  // One sealed elsewhere counts as quoting it: nothing tells.
+  const read = await unlessElsewhere(openedText(open, stored));
   const { errorMessage, errorStack } = read ?? { errorMessage: null, errorStack: null };
   if (read !== null && ![errorMessage, errorStack ?? null].some((text) => matcher.quotedIn(text))) {
     return null;

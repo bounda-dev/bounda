@@ -2049,7 +2049,7 @@ describe("the backfill's walk past an event its upcasts throw on", () => {
     expect(logs.filter(([level]) => level === "warn")).toEqual([
       [
         "warn",
-        "an event stored in an older shape stays as stored, its upcasts throwing; what only its current shape marks stays in the clear until code that reads it runs",
+        "an event stored in an older shape stays as stored, as the error says; what only its current shape marks stays in the clear until code that reads it runs",
         expect.objectContaining({ eventId: "contact-c-1-ContactAdded" }),
       ],
     ]);

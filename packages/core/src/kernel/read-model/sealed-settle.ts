@@ -1,8 +1,9 @@
 import type { ReadModelTransaction } from "../../adapter/adapter.ts";
 import type { Table } from "../../adapter/storage/table.ts";
+import type { SealedElsewhereError } from "../../contracts/errors.ts";
 import type { FieldType } from "../../modules/view.ts";
 import { type PersonalKey, seal, unseal } from "../personal-data/crypto.ts";
-import { rowPlaces } from "../personal-data/places.ts";
+import { rowPlaces, unlessElsewhere } from "../personal-data/places.ts";
 import { digest } from "./fingerprint.ts";
 import {
   fingerprintIn,
@@ -59,6 +60,10 @@ export interface SettledPatchArgs {
    * Computes every blind index anew, not only a missing one: the database's key changed.
    */
   readonly reindex?: boolean;
+  /**
+   * Told of a value sealed elsewhere, which then stays as stored; without it, one throws.
+   */
+  readonly onElsewhere?: (error: SealedElsewhereError) => void;
 }
 
 export interface SettledPatchFunction {
@@ -68,7 +73,12 @@ export interface SettledPatchFunction {
 // What a stored row needs to read as the runtime writes it, `null` when nothing: a value in the
 // clear in a sealed field is sealed; an envelope in a field now kept in the clear is opened, unless
 // its key is gone from a field that needs a value; a missing key field or blind index is filled.
-export const settledPatch: SettledPatchFunction = async ({ context, stored, reindex = false }) => {
+export const settledPatch: SettledPatchFunction = async ({
+  context,
+  stored,
+  reindex = false,
+  onElsewhere,
+}) => {
   const { layout, keys } = context;
   const person = layout.person === null ? null : stored[layout.person];
   const owner = typeof person === "string" ? person : null;
@@ -134,11 +144,18 @@ export const settledPatch: SettledPatchFunction = async ({ context, stored, rein
     if (field.sealed && !missingKey && !missingIndex) continue;
     const { person: sealedFor, key: fingerprint } = envelope.$personal;
     const key = await keys.forOpen(sealedFor, fingerprint);
-    const opened = await unseal({ key, sealed: envelope, ...places(field.field) });
+    const opening = unseal({ key, sealed: envelope, ...places(field.field) }).then((value) => ({
+      value,
+    }));
+    const read = await (onElsewhere === undefined
+      ? opening
+      : unlessElsewhere(opening, onElsewhere));
     if (missingKey) {
       patch[field.keyField] = keyTextOf(key);
       if (key === null && field.indexField !== null) patch[field.indexField] = null;
     }
+    if (read === null) continue;
+    const opened = read.value;
     if (field.sealed) {
       if (missingIndex && field.indexField !== null && opened !== null) {
         const index = await indexOf({ context, field, value: opened });
@@ -196,6 +213,7 @@ export interface SettlePageArgs {
   readonly table: Table<Row>;
   // The primary key of the last row settled before, `undefined` for the first page.
   readonly after: unknown;
+  readonly onElsewhere: (error: SealedElsewhereError) => void;
 }
 
 export interface SettlePageFunction {
@@ -203,8 +221,9 @@ export interface SettlePageFunction {
 }
 
 // Settles one page of rows in primary key order: what a read model goes through once after its
-// personal fields change, so rows written before read as those written after.
-export const settlePage: SettlePageFunction = async ({ context, table, after }) => {
+// personal fields change, so rows written before read as those written after. A value sealed
+// elsewhere stops no other: whoever reads its row is told.
+export const settlePage: SettlePageFunction = async ({ context, table, after, onElsewhere }) => {
   const key = primaryKeyOf(context);
   const rows = await table.findMany({
     ...(after === undefined ? {} : { where: { [key]: { gt: after } } }),
@@ -212,7 +231,7 @@ export const settlePage: SettlePageFunction = async ({ context, table, after }) 
     limit: SETTLE_BATCH,
   });
   for (const stored of rows) {
-    const patch = await settledPatch({ context, stored, reindex: true });
+    const patch = await settledPatch({ context, stored, reindex: true, onElsewhere });
     if (patch !== null) await table.update({ [key]: stored[key] }, patch);
   }
   return { last: rows.at(-1)?.[key], done: rows.length < SETTLE_BATCH };

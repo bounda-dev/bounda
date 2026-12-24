@@ -6,7 +6,6 @@ import type {
 import type { ResealedEvent } from "../../adapter/storage/event-store.ts";
 import type { HeldPersonalKey, RetainKeyArgs } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { SealedElsewhereError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
 import { keepingUnread } from "../aggregate/unread.ts";
@@ -37,6 +36,7 @@ import {
 } from "./held-records.ts";
 import { fieldCategory } from "./marks.ts";
 import { fedFrom, namesThrough } from "./older-shapes.ts";
+import { unlessElsewhere } from "./places.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
 import { personsAfter } from "./reseal-batches.ts";
@@ -167,14 +167,7 @@ const openHeld: OpenHeldFunction = (keys, person, held) => {
       return key === undefined ? null : keys.open(person, key);
     },
   });
-  return async (sealed, at) => {
-    try {
-      return await open(sealed, at);
-    } catch (error) {
-      if (error instanceof SealedElsewhereError) return null;
-      throw error;
-    }
-  };
+  return (sealed, at) => unlessElsewhere(open(sealed, at));
 };
 
 interface FieldOfValue {

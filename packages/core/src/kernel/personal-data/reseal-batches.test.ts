@@ -5,7 +5,7 @@ import type { PendingEvent, RecordedPersonalMarks } from "../../adapter/storage/
 import type { KeyedPerson, SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { SchemaAheadError } from "../../contracts/errors.ts";
+import { SchemaAheadError, SealedElsewhereError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -30,7 +30,7 @@ import {
 } from "../test-support.ts";
 import { type AtRestSealer, createAtRestSealer } from "./at-rest.ts";
 import { sealedKeys } from "./commands.ts";
-import { isSealed, unseal } from "./crypto.ts";
+import { isSealed, seal, unseal } from "./crypto.ts";
 import { letterText, openTextWith } from "./errors.ts";
 import { withPersonalData } from "./event-store.ts";
 import { answerPlace, commandPlaces, eventPlaces, letterPlaces, type SealedAt } from "./places.ts";
@@ -247,6 +247,18 @@ const setup = async (
   };
   return { storage, reseal, append, opened };
 };
+
+// A value of the person under their key, as something copied it from another record.
+const copiedFor = async (storage: Storage, person: string): Promise<SealedValue> =>
+  seal({
+    key: await openedKey(await storage.personalKeys.add(person, "default", await newStoredKey())),
+    place: ["event", "another"],
+    person,
+    category: "default",
+    value: "copied",
+  });
+const elsewhere = expect.any(SealedElsewhereError);
+const LEFT = "a sealed value does not open where it is stored; it stays as it is";
 
 const fieldOf = (value: unknown, name: string): unknown =>
   (value as Readonly<Record<string, unknown>> | undefined)?.[name];
@@ -592,6 +604,65 @@ describe("resealing a field moved to another category", () => {
     expect(
       await opened(fieldOf(profiled?.payload, "nickname"), inEvent(profiled, "nickname")),
     ).toBe("Ada");
+  });
+
+  it("leaves one sealed elsewhere where it is, sealing what is in the clear beside it and in the rest", async () => {
+    const warnings: unknown[] = [];
+    const { storage, reseal, append } = await setup(true, null, {
+      ...silentLogger,
+      warn: (message, fields) => warnings.push([message, fields]),
+    });
+    const nickname = await copiedFor(storage, "c-1");
+    await append(
+      {
+        ...event("customer", "c-1", 1, "CustomerProfiled", { email: "ada@example.com", nickname }),
+        person: "c-1",
+      },
+      event("customer", "c-2", 1, "CustomerRegistered", { email: "bo@example.com" }),
+    );
+    const persons = [{ person: "c-1", fingerprint: nickname.$personal.key }];
+    const command = { type: "NameCustomer", aggregateId: "c-1", payload: { nickname } };
+    await storage.scheduler.schedule({
+      dedupeKey: "a",
+      command,
+      executeAt: new Date("2026-02-01T00:00:00.000Z"),
+      scheduledAt: new Date("2026-02-01T00:00:00.000Z"),
+      context: { correlationId: "c", causationId: "c", depth: 0 },
+      persons,
+    });
+    await storage.deadLetterStore.add({
+      id: "l-1",
+      kind: "scheduled",
+      handler: "NameCustomer",
+      eventId: "b",
+      eventType: "NameCustomer",
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      payload: { nickname },
+      persons,
+      person: "c-1",
+      errorType: "terminal",
+      errorName: "Error",
+      errorMessage: "boom",
+      attempts: 1,
+      firstFailedAt: "2026-02-01T00:00:00.000Z",
+      lastFailedAt: "2026-02-01T00:00:00.000Z",
+    });
+
+    expect((await reseal.events(await all(storage), true, NO_STORED_MARKS)).resealed).toBe(2);
+    const [profiled, registered] = await all(storage);
+    expect(fieldOf(profiled?.payload, "nickname")).toEqual(nickname);
+    expect(isSealed(fieldOf(profiled?.payload, "email"))).toBe(true);
+    expect(isSealed(fieldOf(registered?.payload, "email"))).toBe(true);
+    expect((await reseal.commands(await storage.scheduler.list(), true)).resealed).toBe(0);
+    expect((await storage.scheduler.get("a"))?.command.payload).toEqual({ nickname });
+    await reseal.letters(await storage.deadLetterStore.list(), 0, NO_STORED_MARKS, true);
+    expect((await storage.deadLetterStore.get("l-1"))?.payload).toEqual({ nickname });
+    expect(warnings).toEqual([
+      [LEFT, { eventId: "customer-c-1-1", error: elsewhere }],
+      [LEFT, { dedupeKey: "a", error: elsewhere }],
+      [LEFT, { deadLetter: "l-1", error: elsewhere }],
+    ]);
   });
 
   it("names a resealed command's person under the key it moved to, keeping who else it named", async () => {
@@ -963,7 +1034,7 @@ describe("resealing scheduled commands", () => {
     expect([b, c]).toEqual(before.slice(1));
     expect(warnings).toEqual([
       [
-        "a scheduled command stored in an older shape stays as stored, its upcasts throwing; it fails when it runs",
+        "a scheduled command stored in an older shape stays as stored, as the error says; it fails when it runs",
         {
           dedupeKey: "b",
           command: "ContactCustomer",
@@ -972,6 +1043,30 @@ describe("resealing scheduled commands", () => {
         },
       ],
     ]);
+  });
+
+  it("leaves in its older shape one that holds a value sealed elsewhere, and writes the rest", async () => {
+    const { storage, reseal } = await setup();
+    const mail = await copiedFor(storage, "c-1");
+    const schedule = (dedupeKey: string, payload: object, persons: readonly KeyedPerson[]) =>
+      storage.scheduler.schedule({
+        dedupeKey,
+        command: { type: "ContactCustomer", aggregateId: "c-1", payload },
+        executeAt: new Date("2026-02-01T00:00:00.000Z"),
+        scheduledAt: new Date("2026-02-01T00:00:00.000Z"),
+        schemaVersion: 1,
+        context: { correlationId: "c", causationId: "c", depth: 0 },
+        persons,
+      });
+    await schedule("a", { mail }, [{ person: "c-1", fingerprint: mail.$personal.key }]);
+    await schedule("b", { mail: "bo@example.com" }, []);
+    expect(await reseal.commands(await storage.scheduler.list(), true)).toMatchObject({
+      resealed: 1,
+      left: 1,
+    });
+    const [a, b] = await storage.scheduler.list();
+    expect(a).toMatchObject({ schemaVersion: 1, command: { payload: { mail } } });
+    expect(b?.schemaVersion).toBe(2);
   });
 
   it("writes one in its current shape under the key its person held when it was scheduled, whatever its older shape holds of the marks of now, and counts what names nobody now", async () => {
@@ -1378,7 +1473,7 @@ describe("resealing dead letters", () => {
     }
     expect(warnings).toEqual([
       [
-        "a scheduled command stored in an older shape stays as stored, its upcasts throwing; it fails when it runs",
+        "a scheduled command stored in an older shape stays as stored, as the error says; it fails when it runs",
         {
           letterId: "throws",
           command: "ContactCustomer",
@@ -1548,7 +1643,7 @@ describe("resealing remembered answers", () => {
       "deriveKey",
     ]);
 
-  it("erases those sealed under other marks, or under none, or no key opens, and files one kept in the clear under its HMAC", async () => {
+  it("erases those sealed under other marks, or under none, or for another answer, or no key opens, and files one kept in the clear under its HMAC", async () => {
     const atRest = createAtRestSealer(await base());
     const { storage, reseal } = await setup(true, atRest);
     const stored = await storage.personalKeys.add("c-1", "default", await newStoredKey());
@@ -1590,18 +1685,19 @@ describe("resealing remembered answers", () => {
         value: remembered("m1"),
       }),
     );
+    await put("copied", await atRest.seal(JSON.stringify(remembered("m1")), filed("nobody")));
     await put("plain", { fingerprint: "fp", outcome });
     await put("erased-before", { $sealed: { salt: "s", data: "d" } });
     await storage.idempotencyStore.erase({ key: "erased-before", now });
 
     const swept = await reseal.answers(await storage.idempotencyStore.list({ now }), now);
-    expect(swept.resealed).toBe(4);
+    expect(swept.resealed).toBe(5);
     const after = new Map(
       (await storage.idempotencyStore.list({ now })).map((record) => [record.key, record]),
     );
     expect(after.get("current")?.persons).toEqual(named);
     expect(after.get("nobody")?.answer).not.toBeNull();
-    for (const erased of ["other", "unmarked", "gone", "erased-before"]) {
+    for (const erased of ["other", "unmarked", "gone", "copied", "erased-before"]) {
       expect(after.get(erased)).toMatchObject({ answer: null, persons: [] });
     }
     expect(after.has("plain")).toBe(false);
@@ -1762,6 +1858,22 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
     expect(isSealed(fieldOf(added?.payload, "email"))).toBe(true);
     expect(noted).toMatchObject({ person: null, payload: {}, metadata: { schemaVersion: 2 } });
     expect((await batches.events(await all(storage), true, NO_STORED_MARKS)).resealed).toBe(0);
+  });
+
+  it("leaves as stored, unread, an event of an older shape that holds a value sealed elsewhere, and writes the rest", async () => {
+    const storage = await newStorage();
+    const mail = await copiedFor(storage, "c-1");
+    await appendAll(
+      storage,
+      { ...event("contact", "c-1", 1, "ContactAdded", { mail }), person: "c-1" },
+      event("contact", "c-2", 1, "ContactAdded", { mail: "bo@example.com" }),
+    );
+    const read = await all(storage);
+    const sealed = await reseal(storage).events(read, true, NO_STORED_MARKS);
+    expect(sealed).toMatchObject({ resealed: 1, unread: [{ event: read[0], error: elsewhere }] });
+    const [copied, written] = await all(storage);
+    expect(copied).toEqual(read[0]);
+    expect(written?.metadata.schemaVersion).toBe(2);
   });
 
   it("leaves as it is now an event written again since the batch was read, named or not, counting it left", async () => {

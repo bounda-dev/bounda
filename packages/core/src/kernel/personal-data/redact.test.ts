@@ -4,6 +4,7 @@ import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { StoredPersonalKey } from "../../adapter/storage/personal-key-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import { SealedElsewhereError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -25,7 +26,7 @@ import {
   letterPlaces,
   type SealedAt,
 } from "./places.ts";
-import { type Redactions, redactPersonalData, settleRedaction } from "./redact.ts";
+import { type Redactions, redactIntended, redactPersonalData, settleRedaction } from "./redact.ts";
 import {
   REDACTION_SCRUB_COMMAND,
   type RedactionScrubPayload,
@@ -154,7 +155,7 @@ const keyed = async (storage: Storage, ...persons: readonly string[]) => {
 };
 
 // The customer's `CustomerRegistered`, its email sealed under `key`.
-const register = async (storage: Storage, key: StoredPersonalKey) => {
+const register = async (storage: Storage, key: StoredPersonalKey, payload?: object) => {
   await storage.eventStore.append({
     ...stream,
     expectedVersion: 0,
@@ -164,7 +165,9 @@ const register = async (storage: Storage, key: StoredPersonalKey) => {
         id: "e-1",
         version: 1,
         type: "CustomerRegistered",
-        payload: { email: await sealedUnder(key, inEvent("email"), "c-1", "ada@example.com") },
+        payload: payload ?? {
+          email: await sealedUnder(key, inEvent("email"), "c-1", "ada@example.com"),
+        },
         timestamp: "2026-01-01T00:00:00.000Z",
         metadata: {
           correlationId: "c",
@@ -317,6 +320,76 @@ describe("redact", () => {
     });
     expect(watched.unwrapped).toEqual(["ahead", "ahead", "ahead", "ahead", "ahead"]);
     expect([...watched.read].sort()).toEqual(["agent-1", "agent-2", "agent-3", "agent-4", "c-1"]);
+  });
+
+  it("settles past an event that holds a value sealed elsewhere, making unreadable the old one beside it and in a dead letter", async () => {
+    const storage: Storage = await memory().createStorage();
+    const key = (await keyed(storage, "c-1"))("c-1");
+    const email = await sealedUnder(key, { place: ["event", "another"] }, "c-1", "copied");
+    const nick = await sealedUnder(key, inEvent("nick"), "c-1", "ada@example.com");
+    await register(storage, key, { email, nick });
+    await storage.deadLetterStore.add({
+      ...letter,
+      errorMessage: await sealedUnder(key, message, "c-1", "no ada@example.com"),
+    });
+    const warnings: unknown[] = [];
+    const redactions: Redactions = {
+      ...redactionsOver(storage, unwrapping(storage).wrapping),
+      logger: { ...silentLogger, warn: (_, fields) => warnings.push(fields) },
+    };
+    const dedupeKey = redactionScrubKey("r-1");
+    const { place } = scrubPlaces({ dedupeKey, personId: "c-1" })("values", 0);
+    await settleRedaction({
+      redactions,
+      entry: {
+        dedupeKey,
+        command: {
+          type: REDACTION_SCRUB_COMMAND,
+          aggregateId: "c-1",
+          payload: {
+            personId: "c-1",
+            position: 0,
+            values: [await sealedUnder(key, { place }, "c-1", "ada@example.com")],
+            types: ["customer.CustomerRegistered"],
+          } satisfies RedactionScrubPayload,
+        },
+        executeAt: at.toISOString(),
+        schemaVersion: 1,
+        context: startedBy("c", undefined),
+        attempts: 0,
+      },
+      batchSize: 10,
+    });
+    const { events } = await storage.eventStore.load(stream);
+    expect(events[0]?.payload).toMatchObject({ email, nick: { $personal: { redacted: true } } });
+    expect(await storage.deadLetterStore.get("l-1")).toMatchObject({
+      errorMessage: { $personal: { redacted: true } },
+    });
+    expect(warnings).toEqual([
+      { eventId: "e-1", field: "email", error: expect.any(SealedElsewhereError) },
+    ]);
+  });
+
+  it("refuses to redact a value sealed elsewhere when asked, and makes it unreadable when what asked comes from the ledger", async () => {
+    const storage: Storage = await memory().createStorage();
+    const key = (await keyed(storage, "c-1"))("c-1");
+    const email = await sealedUnder(key, { place: ["event", "another"] }, "c-1", "copied");
+    await register(storage, key, { email });
+    const redactions = redactionsOver(storage, unwrapping(storage).wrapping);
+    await expect(redactEmail(redactions)).rejects.toThrow(SealedElsewhereError);
+    await redactIntended({
+      redactions,
+      personId: "c-1",
+      targets: [{ ...stream, id: "e-1", type: "CustomerRegistered", fields: ["email"] }],
+      identity: { id: "r-9", timestamp: at.toISOString() },
+      context: startedBy("c", undefined),
+      strict: false,
+      record: true,
+    });
+    const { events } = await storage.eventStore.load(stream);
+    expect(events[0]?.payload).toMatchObject({
+      email: { $personal: { person: "c-1", redacted: true } },
+    });
   });
 
   it("unwraps ahead of the transaction of a redaction's late scrub every key the person's scheduled commands and dead letters are sealed under: theirs of another category, and someone else's", async () => {

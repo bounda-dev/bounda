@@ -231,10 +231,10 @@ const setUp = async () => {
     const { changes } = db.prepare(sql).run(...values);
     if (Number(changes) !== 1) throw new Error(`${changes} rows changed by ${sql}`);
   };
-  const query = (customerId: string) =>
+  const query = (customerId: string): Promise<unknown> =>
     (app.queries as Record<string, (payload: object) => Promise<unknown>>).contact?.({
       contactId: `contact-${customerId}`,
-    });
+    }) as Promise<unknown>;
   return { adapter, app, clock, db, send, given, register, run, query };
 };
 
@@ -375,7 +375,7 @@ describe("a sealed value where whoever wrote to the database put it", () => {
     const on = await setUp();
     on.db.exec(NO_SNAPSHOTS);
     for (const sql of change) on.run(sql);
-    const refused = await Promise.resolve(read(on)).then(
+    const refused = await read(on).then(
       (value) => ({ value }),
       (error: unknown) => error,
     );
@@ -450,6 +450,15 @@ describe("a sealed value where whoever wrote to the database put it", () => {
     on.clock.advance(DAY);
     await on.app.runUntilIdle();
     expect(await on.query("eve")).toMatchObject({ email: emailOf("eve") });
+  });
+
+  it("hands out nothing of a person forgotten from a snapshot made to name nobody", async () => {
+    const on = await setUp();
+    on.run(`UPDATE "bounda_snapshots" SET "persons" = '[]' WHERE "aggregate_id" = 'ana'`);
+    await on.app.forget("ana");
+    await on.send("greetCustomer", { customerId: "ana" });
+    await on.app.runUntilIdle();
+    expect(greeted).toEqual(["Hello null"]);
   });
 
   it("folds the stream from its first event past a snapshot given another's state", async () => {

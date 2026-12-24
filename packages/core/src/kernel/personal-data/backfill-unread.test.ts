@@ -352,7 +352,7 @@ describe.each(adapters)(
             expect(logs.filter(([, , fields]) => JSON.stringify(fields).includes(id))).toEqual([
               [
                 "warn",
-                "an event stored in an older shape stays as stored, its upcasts throwing; what only its current shape marks stays in the clear until code that reads it runs",
+                "an event stored in an older shape stays as stored, as the error says; what only its current shape marks stays in the clear until code that reads it runs",
                 expect.objectContaining({ eventId: id, errorName: "Error" }),
               ],
             ]);

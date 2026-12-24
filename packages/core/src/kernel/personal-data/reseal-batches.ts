@@ -4,6 +4,7 @@ import type { EventStore, ResealedEvent, ResealedFrom } from "../../adapter/stor
 import type { IdempotencyRecord } from "../../adapter/storage/idempotency-store.ts";
 import { type KeyedPerson, keyedPersonId } from "../../adapter/storage/personal-key-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
+import { SealedElsewhereError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { isRetiredType } from "../aggregate/build-aggregates.ts";
@@ -52,7 +53,7 @@ import {
 } from "./held-moves.ts";
 import { fieldCategory } from "./marks.ts";
 import { personOfEvent } from "./persons.ts";
-import { commandPlaces, eventPlaces, letterPlaces } from "./places.ts";
+import { commandPlaces, eventPlaces, letterPlaces, unlessElsewhere } from "./places.ts";
 import { lifecycleStateOf, statePersonOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
 import {
@@ -347,8 +348,15 @@ const unsealable = (count: number, types: Iterable<string>): Sealed => ({
   unsealableTypes: new Set(types),
 });
 
+// Leaves where it is a value sealed elsewhere, as one whose key is gone, and tells `met`.
+const leavingElsewhere =
+  (open: OpenSealedFunction, met: (error: SealedElsewhereError) => void): OpenSealedFunction =>
+  (...args) =>
+    unlessElsewhere(open(...args), met);
+
 // A plan that writes its event in its current shape fails, but through `open`, on what its upcasts
 // throw on what the event holds, opened: that event is left as stored, the rest of the batch sealed.
+// So is one that holds a value sealed elsewhere, which its current shape would be written without.
 const openedOrUnread = async (
   plan: ResealPlan<unknown> & { readonly schemaVersion?: number },
   open: OpenSealedFunction,
@@ -365,7 +373,7 @@ const openedOrUnread = async (
       }
     });
   } catch (error) {
-    if (opening.failed) throw error;
+    if (opening.failed && !(error instanceof SealedElsewhereError)) throw error;
     return { unread: error };
   }
 };
@@ -388,6 +396,14 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   // after it expired changes: each is opened once, and forgotten once it expires.
   const current = new Map<string, number>();
   const outside = wrapping.over(storage.personalKeys);
+
+  const warnElsewhere =
+    (fields: Readonly<Record<string, unknown>>) =>
+    (error: SealedElsewhereError): void =>
+      logger.warn("a sealed value does not open where it is stored; it stays as it is", {
+        ...fields,
+        error,
+      });
 
   const commandOwnerOf = ({ type }: StoredCommand): string | null => {
     const of = aggregates.commandLineage.get(type);
@@ -573,12 +589,19 @@ export const createResealBatches: CreateResealBatchesFunction = ({
             ...(whole ? { whole: position, wholes: new Set([position]) } : {}),
           });
         };
+        const leaving = leavingElsewhere(holding.open, warnElsewhere({ eventId: event.id }));
         // Rewritten in its current shape, an event is sealed anew whole.
-        if (plan.schemaVersion !== undefined && (await holdsMoveIn(event, holding, transaction))) {
+        if (
+          plan.schemaVersion !== undefined &&
+          (await holdsMoveIn(event, { ...holding, open: leaving }, transaction))
+        ) {
           await hold(true);
           continue;
         }
-        const opened = await openedOrUnread(plan, holding.open);
+        const opened = await openedOrUnread(
+          plan,
+          plan.schemaVersion === undefined ? leaving : holding.open,
+        );
         if (holding.held()) await hold(false);
         if (opened !== null && "unread" in opened) {
           unreadOfPerson.push({ event, error: opened.unread });
@@ -684,19 +707,24 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const known = of?.command.schemaVersion ?? stored.schemaVersion;
     if (of === undefined || stored.schemaVersion === known) return "other";
     if (!rewrite || stored.schemaVersion > known || of.command.personal === null) return null;
-    const opened = await openCommandPayload({
-      payload,
-      places: commandPlaces(stored),
-      keys: outside,
-      keyOf,
-    });
-    return planCommandRewrite({ of, stored, payload, opened });
+    try {
+      const opened = await openCommandPayload({
+        payload,
+        places: commandPlaces(stored),
+        keys: outside,
+        keyOf,
+      });
+      return planCommandRewrite({ of, stored, payload, opened });
+    } catch (error) {
+      if (!(error instanceof SealedElsewhereError)) throw error;
+      return { left: "throws", error };
+    }
   };
 
   const warnLeft = (fields: Readonly<Record<string, unknown>>, left: LeftCommand): void => {
     if (left.left === "throws") {
       logger.warn(
-        "a scheduled command stored in an older shape stays as stored, its upcasts throwing; it fails when it runs",
+        "a scheduled command stored in an older shape stays as stored, as the error says; it fails when it runs",
         { ...fields, error: left.error },
       );
     } else {
@@ -757,7 +785,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const holding = createHoldingOpen({
           transaction,
           categories,
-          open: keys.open,
+          open: leavingElsewhere(keys.open, warnElsewhere({ dedupeKey: entry.dedupeKey })),
           owner: () => commandOwnerOf(scheduledCommandOf(entry)),
         });
         const opened = await plan.opened(holding.open);
@@ -1020,7 +1048,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       const holding = createHoldingOpen({
         transaction,
         categories,
-        open: keys.open,
+        open: leavingElsewhere(keys.open, warnElsewhere({ deadLetter: letter.id })),
         owner: () => commandOwnerOf(letterCommandOf(letter)),
       });
       const opened = await payload.opened(holding.open);
@@ -1166,7 +1194,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         erased += 1;
         continue;
       }
-      const opened = await openAnswer({ keys: outside, atRest, record });
+      // One sealed elsewhere is no answer, as one under a key that is gone.
+      const opened = await unlessElsewhere(openAnswer({ keys: outside, atRest, record }));
       if (opened !== null && (opened.marks ?? null) === marks) {
         current.set(known, Date.parse(expiresAt));
         continue;
