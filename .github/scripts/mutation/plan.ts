@@ -17,6 +17,9 @@ export interface Shard {
   readonly files: readonly string[];
   // The mutants it is predicted to run again.
   readonly mutants: number;
+  // The mutants of all its files, which its initial test run instruments whether or not it runs
+  // them again.
+  readonly instrumented: number;
   // The minutes its mutants are predicted to take at a pace factor of one, which the run measures
   // its pace against.
   readonly work: number;
@@ -43,6 +46,14 @@ export interface PlanFewestShardsFunction {
 // RUNNER_PARALLELISM. Other packages differ, which the pace measured by each run makes up for.
 const MUTANT_OVERHEAD_MS = 210;
 const RUNNER_PARALLELISM = 2.45;
+
+// The most mutants a shard's files may hold between them. Stryker's initial test run instruments
+// every mutant of the files a shard mutates and keeps which of them each test covers, in a test
+// runner whose heap the workflow bounds (`TEST_RUNNER_HEAP_MB`, 3 GB). Measured on `core`, the one
+// package that large: a shard holding all of it passed at 50,946 mutants under 8,390 tests and ran
+// out of memory at 52,482 under 8,707, and shards of up to 28,491 pass. Half of what the heap last
+// held, since what a test covers grows with the tests as well.
+export const INITIAL_RUN_MUTANTS = 25_000;
 
 // What a mutant Stryker reuses still costs. Above zero, so files without predicted work still
 // spread across the shards by size.
@@ -121,6 +132,7 @@ interface Cost {
   readonly path: string;
   readonly ms: number;
   readonly mutants: number;
+  readonly instrumented: number;
 }
 
 const workOf = (ms: number): number => ms / 60_000 / RUNNER_PARALLELISM;
@@ -129,6 +141,7 @@ interface Load {
   readonly files: string[];
   ms: number;
   mutants: number;
+  instrumented: number;
 }
 
 const reachedBy =
@@ -168,6 +181,11 @@ const costsOf = ({
       : counts.run / characters;
   const msPerMutant =
     counts.run === 0 ? DEFAULT_MUTANT_MS + MUTANT_OVERHEAD_MS : counts.ms / counts.run;
+  // Stryker instruments the mutants it never runs too.
+  const instrumentedPerCharacter =
+    characters === 0 || counts.mutants === 0
+      ? DEFAULT_MUTANTS_PER_CHARACTER
+      : counts.mutants / characters;
 
   // What the change took out of the files of the code before it, those it leaves shorter and
   // those it removes: the characters, and the time of the mutants it reaches in them.
@@ -222,6 +240,7 @@ const costsOf = ({
       path,
       ms: ms + added * (meanOf(whole) ?? msPerMutant),
       mutants: mutants + added,
+      instrumented: result.mutants.length + (changes?.added ?? 0) * instrumentedPerCharacter,
     };
   };
 
@@ -241,24 +260,39 @@ const costsOf = ({
     ...held,
     ...lacked.map(({ path, source }) => {
       const mutants = source.length * mutantsPerCharacter;
-      return { path, ms: mutants * msPerLackedMutant, mutants };
+      return {
+        path,
+        ms: mutants * msPerLackedMutant,
+        mutants,
+        instrumented: source.length * instrumentedPerCharacter,
+      };
     }),
   ].sort((a, b) => b.ms - a.ms || (a.path < b.path ? -1 : 1));
 };
 
 // The files go to the shards heaviest first, each to the lightest shard, so a pull request's work
-// spreads out instead of landing wherever a file happens to hash.
+// spreads out instead of landing wherever a file happens to hash. A shard whose initial test run
+// the file would take past INITIAL_RUN_MUTANTS is passed over while another has room for it, so
+// the files with nothing to run fill the shards as far as that and no further.
 const pack = (costs: readonly Cost[], shards: number, pace: Pace): readonly Shard[] => {
-  const plan = Array.from({ length: shards }, (): Load => ({ files: [], ms: 0, mutants: 0 }));
-  for (const { path, ms, mutants } of costs) {
-    const lightest = plan.reduce((best, shard) => (shard.ms < best.ms ? shard : best));
+  const plan = Array.from(
+    { length: shards },
+    (): Load => ({ files: [], ms: 0, mutants: 0, instrumented: 0 }),
+  );
+  for (const { path, ms, mutants, instrumented } of costs) {
+    const roomy = plan.filter((shard) => shard.instrumented + instrumented <= INITIAL_RUN_MUTANTS);
+    const lightest = (roomy.length === 0 ? plan : roomy).reduce((best, shard) =>
+      shard.ms < best.ms ? shard : best,
+    );
     lightest.files.push(path);
     lightest.ms += ms;
     lightest.mutants += mutants;
+    lightest.instrumented += instrumented;
   }
-  return plan.map(({ files: paths, ms, mutants }) => ({
+  return plan.map(({ files: paths, ms, mutants, instrumented }) => ({
     files: paths.sort(),
     mutants,
+    instrumented,
     work: workOf(ms),
     minutes: pace.setupMinutes + workOf(ms) * pace.factor,
   }));
@@ -272,7 +306,10 @@ export const planShards: PlanShardsFunction = ({ shards, pace = DEFAULT_PACE, ..
 // rest to the jobs of other pull requests. A file is the least a shard takes, so one over the
 // target stands alone and asks for no more. The shards beside it keep to the target all the same:
 // a prediction may be off several times over, which a shard at the target absorbs and one filled
-// as far as the slowest takes past its job's timeout.
+// as far as the slowest takes past its job's timeout. However little there is to run, it takes
+// enough shards that none holds more mutants than its initial test run fits
+// (INITIAL_RUN_MUTANTS): a change that leaves a large package almost nothing to test would
+// otherwise put all of it in one shard, which runs out of memory before testing anything.
 export const planFewestShards: PlanFewestShardsFunction = ({
   maxShards,
   targetMinutes,
@@ -287,7 +324,11 @@ export const planFewestShards: PlanFewestShardsFunction = ({
     const plan = pack(costs, shards, pace);
     if (
       shards >= maxShards ||
-      plan.every((shard) => shard.minutes <= targetMinutes || alone(shard))
+      plan.every(
+        (shard) =>
+          (shard.minutes <= targetMinutes || alone(shard)) &&
+          (shard.instrumented <= INITIAL_RUN_MUTANTS || shard.files.length <= 1),
+      )
     ) {
       return plan;
     }

@@ -139,6 +139,7 @@ export const sealedBeforeIn: SealedBeforeInFunction =
       from,
       acceptedAt: of === null ? null : fieldAcceptedAt(declaration, `${of}:${field}`, category),
       ...(rule === undefined ? {} : { rule }),
+      ruleOf: (name) => acceptedOf(declaration, name),
       ...(was === undefined ? {} : { was }),
     };
   };

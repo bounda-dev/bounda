@@ -53,6 +53,7 @@ import {
 import { fieldCategory } from "./marks.ts";
 import { personOfEvent } from "./persons.ts";
 import { lifecycleStateOf, statePersonOf } from "./process-state.ts";
+import type { RetentionDueFunction } from "./reconciliation.ts";
 import {
   type ChosenKey,
   type ClearInFunction,
@@ -221,6 +222,7 @@ export interface CreateResealBatchesArgs {
   readonly sealedForGood?: () => void;
   // What the code declares, which tells the moves that wait for an operator; none without.
   readonly categories?: PersonalCategories;
+  readonly due?: RetentionDueFunction;
 }
 
 export interface CreateResealBatchesFunction {
@@ -379,6 +381,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   recordsActivity,
   sealedForGood,
   categories = null,
+  due,
 }) => {
   // The answers found sealed under these marks, by key and expiry, which a record put again
   // after it expired changes: each is opened once, and forgotten once it expires.
@@ -451,7 +454,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         work(
           items,
           transaction,
-          createResealKeys({ transaction, keys: wrapping.over(transaction.personalKeys) }),
+          createResealKeys({
+            transaction,
+            keys: wrapping.over(transaction.personalKeys),
+            ...(due === undefined ? {} : { due }),
+          }),
         ),
       );
       if (committed.discardedTypes.size > 0) sealedForGood?.();

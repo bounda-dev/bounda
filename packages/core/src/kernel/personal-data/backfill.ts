@@ -29,6 +29,7 @@ import { withFreshMarks } from "./fresh-marks.ts";
 import { addHeld, type HeldMoves } from "./held-moves.ts";
 import { createPause, holdAfter } from "./hold.ts";
 import type { ValuePlacing } from "./placing.ts";
+import type { RetentionDueFunction } from "./reconciliation.ts";
 import { heldBackPositions } from "./redaction-waits.ts";
 import {
   addSealed,
@@ -188,6 +189,8 @@ export interface CreatePersonalDataBackfillArgs {
   // the clear are rebuilt for: this instance's reads of them wait for it at once.
   readonly sealedForGood?: () => void;
   readonly categories?: PersonalCategories;
+  // By which a value past its days where it was ends with them rather than moving; none does without.
+  readonly retentionDue?: RetentionDueFunction;
   readonly placing?: Pick<ValuePlacing, "bring"> | undefined;
 }
 
@@ -412,6 +415,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   settle,
   sealedForGood,
   categories,
+  retentionDue,
   placing,
 }) => {
   const { checkpointStore } = storage;
@@ -461,6 +465,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     recordsActivity,
     ...(sealedForGood === undefined ? {} : { sealedForGood }),
     ...(categories === undefined ? {} : { categories }),
+    ...(retentionDue === undefined ? {} : { due: retentionDue }),
   });
 
   // Pages by offset, renewing the lease before each page and stopping, `null`, once another

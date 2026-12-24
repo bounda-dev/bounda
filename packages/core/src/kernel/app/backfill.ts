@@ -13,7 +13,10 @@ import {
   type PersonalDataBackfill,
 } from "../personal-data/backfill.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
-import type { ForgetLedgerSettling } from "../personal-data/reconciliation.ts";
+import type {
+  ForgetLedgerSettling,
+  RetentionDueFunction,
+} from "../personal-data/reconciliation.ts";
 import type { PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import type { SettledScrubs } from "../read-model/settled-scrubs.ts";
@@ -76,6 +79,7 @@ export interface CreateBackfillArgs {
   readonly written: GuardedStorage;
   readonly wrapping: PersonalKeyWrapping;
   readonly recordsActivity: boolean;
+  readonly retentionDue: RetentionDueFunction;
   readonly placing: CreatePersonalDataBackfillArgs["placing"];
   readonly config: ResolvedConfig;
   readonly clock: Clock;
@@ -101,6 +105,7 @@ export const createBackfill: CreateBackfillFunction = ({
   written,
   wrapping,
   recordsActivity,
+  retentionDue,
   placing,
   config,
   clock,
@@ -128,6 +133,7 @@ export const createBackfill: CreateBackfillFunction = ({
         errorText,
         sealedForGood: () => settledScrubs.sealed(),
         categories,
+        retentionDue,
         placing,
         ...(reconciliation === undefined
           ? {}

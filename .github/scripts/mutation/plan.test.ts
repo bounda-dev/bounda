@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SourceFile } from "./files.ts";
 import { NOT_TESTED_AGAIN } from "./mask.ts";
-import { type PlanShardsArgs, planFewestShards, planShards } from "./plan.ts";
+import { INITIAL_RUN_MUTANTS, type PlanShardsArgs, planFewestShards, planShards } from "./plan.ts";
 import type { MutantResult, Report } from "./report.ts";
 
 // Killed by the test "0", which `kept` holds and `keeping` leaves as it was.
@@ -413,6 +413,62 @@ describe("planShards", () => {
     expect(plan[0]?.mutants).toBeCloseTo(5);
   });
 
+  it("holds every mutant of a file for its initial run, those Stryker never runs included", () => {
+    const report: Report = {
+      files: {
+        "known.ts": {
+          source: "x".repeat(100),
+          mutants: [...mutants(6), ...mutants(4, { status: "Ignored" })],
+        },
+      },
+      testFiles: kept,
+    };
+    const [plan] = planShards({
+      files: [file("known.ts", "x".repeat(100)), file("new.ts", "x".repeat(50))],
+      report,
+      testSource: keeping,
+      mode: "incremental",
+      shards: 1,
+    });
+    // Ten in the file the report holds, and a file it lacks at its ten per hundred characters.
+    expect(plan?.instrumented).toBeCloseTo(10 + 5);
+    expect(plan?.mutants).toBeCloseTo(3);
+  });
+
+  it("holds, for the code a change adds, the report's mutants per character", () => {
+    const before = `${"x".repeat(98)}\n\n`;
+    const report: Report = {
+      files: {
+        "a.ts": {
+          source: before,
+          mutants: mutants(10, {
+            location: { start: { line: 1, column: 1 }, end: { line: 1, column: 9 } },
+          }),
+        },
+      },
+      testFiles: kept,
+    };
+    const [plan] = planShards({
+      files: [file("a.ts", `${before}${"y".repeat(49)}\n`)],
+      report,
+      testSource: keeping,
+      mode: "regressions",
+      shards: 1,
+    });
+    expect(plan?.instrumented).toBeCloseTo(10 + (50 * 10) / 150);
+  });
+
+  it("holds a mutant every sixty characters where there is no report", () => {
+    const [plan] = planShards({
+      files: [file("a.ts", "x".repeat(600))],
+      report: undefined,
+      testSource: () => undefined,
+      mode: "incremental",
+      shards: 1,
+    });
+    expect(plan?.instrumented).toBeCloseTo(10);
+  });
+
   it("estimates the code a change moves into a file the report lacks at the pace it had", () => {
     const slow = {
       location: { start: { line: 2, column: 1 }, end: { line: 2, column: 9 } },
@@ -643,5 +699,76 @@ describe("planFewestShards", () => {
       targetMinutes: 1,
     });
     expect(plan.map(({ files }) => files)).toEqual([["big.ts", "same-1.ts", "same-2.ts"]]);
+  });
+
+  // Files as the report left them, with nothing to run again, each holding `count` mutants.
+  const held = (counts: Readonly<Record<string, number>>) => ({
+    files: Object.keys(counts).map((path) => file(path, path)),
+    report: {
+      files: Object.fromEntries(
+        Object.entries(counts).map(([path, count]) => [
+          path,
+          { source: path, mutants: mutants(count) },
+        ]),
+      ),
+      testFiles: kept,
+    },
+    testSource: keeping,
+    mode: "incremental" as const,
+  });
+  const half = INITIAL_RUN_MUTANTS / 2;
+
+  it("takes enough shards that no initial run holds more mutants than it fits, with nothing to run", () => {
+    const whole = held({ "a.ts": half, "b.ts": half, "c.ts": half, "d.ts": half });
+    const plan = planFewestShards({ ...whole, maxShards: 8, targetMinutes: 60 });
+    expect(plan.map(({ instrumented }) => instrumented)).toEqual([
+      INITIAL_RUN_MUTANTS,
+      INITIAL_RUN_MUTANTS,
+    ]);
+    expect(plan.map(({ mutants: runs }) => runs)).toEqual([0, 0]);
+    // One mutant more than two initial runs fit takes a third.
+    const over = held({ "a.ts": half, "b.ts": half, "c.ts": half, "d.ts": half, "e.ts": 1 });
+    expect(planFewestShards({ ...over, maxShards: 8, targetMinutes: 60 })).toHaveLength(3);
+    expect(planFewestShards({ ...over, maxShards: 2, targetMinutes: 60 })).toHaveLength(2);
+  });
+
+  it("fills the shard of a file over the target with files that run nothing, as far as its initial run fits", () => {
+    const { files, report } = held({
+      "a.ts": half,
+      "b.ts": half,
+      "c.ts": half,
+      "d.ts": half - 400,
+    });
+    const plan = planFewestShards({
+      files: [file("big.ts", "new"), ...files],
+      report: {
+        ...report,
+        files: {
+          ...report.files,
+          "big.ts": { source: "old", mutants: mutants(400, { duration: 10_000 }) },
+        },
+      },
+      testSource: keeping,
+      mode: "incremental",
+      maxShards: 8,
+      targetMinutes: 1,
+    });
+    expect(plan.map(({ files: paths }) => paths)).toEqual([
+      ["big.ts", "c.ts", "d.ts"],
+      ["a.ts", "b.ts"],
+    ]);
+    expect(plan.map(({ instrumented }) => instrumented)).toEqual([
+      INITIAL_RUN_MUTANTS,
+      INITIAL_RUN_MUTANTS,
+    ]);
+  });
+
+  it("leaves alone in its shard a file that holds more mutants than an initial run fits", () => {
+    const alone = held({ "huge.ts": INITIAL_RUN_MUTANTS + 1 });
+    expect(planFewestShards({ ...alone, maxShards: 8, targetMinutes: 60 })).toHaveLength(1);
+    const beside = held({ "huge.ts": INITIAL_RUN_MUTANTS + 1, "a.ts": 1 });
+    expect(
+      planFewestShards({ ...beside, maxShards: 8, targetMinutes: 60 }).map(({ files }) => files),
+    ).toEqual([["huge.ts"], ["a.ts"]]);
   });
 });

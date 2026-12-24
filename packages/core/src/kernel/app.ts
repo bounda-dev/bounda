@@ -1624,19 +1624,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       databaseOf: readModelAdapter,
       clock,
     });
-    if (walked !== null) {
-      placing = createValuePlacing({
-        storage: written,
-        categories: personalCategories,
-        aggregates,
-        processes: processDefinitions,
-        wrapping,
-        marks: walked,
-        batchSize: config.runtime.dispatcher.batchSize,
-        clock,
-        sealedForGood: () => settledScrubs.sealed(),
-      });
-    }
     const { recordsActivity, retention, retentionDue } = createRetention({
       aggregates,
       processes: processDefinitions,
@@ -1652,6 +1639,20 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
+    if (walked !== null) {
+      placing = createValuePlacing({
+        storage: written,
+        categories: personalCategories,
+        aggregates,
+        processes: processDefinitions,
+        wrapping,
+        marks: walked,
+        batchSize: config.runtime.dispatcher.batchSize,
+        clock,
+        sealedForGood: () => settledScrubs.sealed(),
+        retentionDue,
+      });
+    }
     const { redactions, scrubs: redactionScrubs } = createRedactions({
       aggregates,
       processes: processDefinitions,
@@ -1664,6 +1665,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       wrapping,
       forgetLedger,
       categories: personalCategories,
+      retentionDue,
       walked,
       heldAtStart: (aggregateType, type) =>
         storedTypes.some((kind) => kind.aggregateType === aggregateType && kind.type === type),
@@ -1724,6 +1726,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       written,
       wrapping,
       recordsActivity,
+      retentionDue,
       placing,
       config,
       clock,

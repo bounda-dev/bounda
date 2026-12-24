@@ -8,6 +8,7 @@ import {
   type SealedValue,
   type StoredPersonalKey,
 } from "../../adapter/storage/personal-key-store.ts";
+import { retentionEnd } from "../../contracts/duration.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import { contextOf } from "../aggregate/as-stored.ts";
@@ -52,6 +53,7 @@ import {
   undeclaredIn,
 } from "./older-shapes.ts";
 import { lifecycleStateOf, sealState, statePersonOf } from "./process-state.ts";
+import type { RetentionDueFunction } from "./reconciliation.ts";
 import { canonicalMarks, markedOf, type RetiredMarks, retiredMarksOf } from "./stored-marks.ts";
 import { type CategoryKey, inSealingOrder, type PersonalKeys } from "./wrapped-keys.ts";
 
@@ -218,6 +220,11 @@ export interface SealedBefore {
    */
   readonly rule?: AcceptedCategory;
   /**
+   * What the database accepted of each category, by which a value whose keys were past their days
+   * where they are is told without a read. Left out where nothing says, as then none is.
+   */
+  readonly ruleOf?: (category: string) => AcceptedCategory | undefined;
+  /**
    * For a value that gives another field too, and so was sealed for one of them alone: where this
    * field had it at a time, by the category of its key, with what was accepted of that one. What a
    * forgetting forgot there is forgotten in this field, though the other kept the value.
@@ -242,6 +249,8 @@ export interface ClearWasFunction {
  * sealed follows its key instead: what forgettings did to its new category before it was moved
  * there was never about it. It stays in force when it opened under a key in force; kept, with what
  * was left of its retention to run by the rules of the new category, under one a forgetting kept.
+ * One whose keys were all past their days when its field was accepted in the new category ends
+ * with them.
  */
 export interface ResealKeys {
   /**
@@ -284,13 +293,22 @@ export interface ResealKeys {
 
 export interface CreateResealKeysArgs {
   /**
-   * The store as written, in the transaction that reseals: forgettings are read from it.
+   * The store as written, in the transaction that reseals: forgettings, and what the retention
+   * judges by, are read from it.
    */
-  readonly transaction: Pick<StorageTransaction, "eventStore">;
+  readonly transaction: Pick<
+    StorageTransaction,
+    "eventStore" | "persons" | "acceptedDeclaration" | "checkpointStore"
+  >;
   /**
    * The transaction's keys as the kernel reads and writes them, unwrapped.
    */
   readonly keys: PersonalKeys;
+  /**
+   * Whether the retention would forget keys at a time, as it judges them. Without it, no value is
+   * taken as past its days.
+   */
+  readonly due?: RetentionDueFunction;
 }
 
 export interface CreateResealKeysFunction {
@@ -341,7 +359,7 @@ const isKeptSource = (key: HeldPersonalKey): key is KeptSource => key.retainedSi
 
 // Each person's forgettings, keys and discarded key are read once per transaction, which a store
 // whose transactions run one at a time keeps from changing while it runs.
-export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }) => {
+export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, due }) => {
   const forgettings = cached<readonly Forgetting[]>();
   const held = new Map<string, Promise<PersonalKey | null>>();
   const retained = cached<readonly Retained[]>();
@@ -453,6 +471,48 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
     );
   };
 
+  // Whether every key a value moved to `category` opened under was past its days when the database
+  // accepted its field there, as the retention judges them then: that time, not the one a walk
+  // comes at, decides, in the database and in a copy of it alike. The value then ends with them
+  // rather than starting the days of the category it goes to. A category accepted again since tells
+  // nothing of then: the value moves.
+  const pastItsDays = async (
+    person: string,
+    category: string,
+    held: readonly HeldPersonalKey[],
+    { acceptedAt, ruleOf }: SealedBefore,
+  ): Promise<boolean> => {
+    if (
+      due === undefined ||
+      acceptedAt === null ||
+      ruleOf === undefined ||
+      held.every((one) => one.category === category)
+    ) {
+      return false;
+    }
+    const at = Date.parse(acceptedAt);
+    const ended = held.every(({ category: of, lastActiveAt }) => {
+      const rule = ruleOf(of);
+      return (
+        rule !== undefined &&
+        rule.retention !== null &&
+        rule.acceptedAt <= acceptedAt &&
+        lastActiveAt !== null &&
+        retentionEnd(Date.parse(lastActiveAt), rule.retention) <= at
+      );
+    });
+    if (!ended) return false;
+    // As the field was until then: a move that waited kept the category as long as the one it goes
+    // to. The default category's retention is the app's, which forgets the person as a whole.
+    const then = new Date(at);
+    const before = new Date(at - 1).toISOString();
+    const own = held.filter((one) => one.category !== DEFAULT_PERSONAL_CATEGORY);
+    return (
+      (own.length === 0 || (await due(transaction, person, then, own, before))) &&
+      (own.length === held.length || (await due(transaction, person, then, null, before)))
+    );
+  };
+
   // The key for a value that opened under those of `from`, `written` telling the forgettings that
   // came after it. Made of several, it is kept when any was, and no longer than the first to end.
   const followed = async (
@@ -481,6 +541,7 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys }
       });
       if (forgotten) return thrownAway(person);
     }
+    if (await pastItsDays(person, category, held, before)) return thrownAway(person);
     const reaching =
       acceptedAt === null || held.every((one) => one.category === category)
         ? []

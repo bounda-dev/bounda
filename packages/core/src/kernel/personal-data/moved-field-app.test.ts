@@ -585,17 +585,27 @@ describe.each(adapters)("a personal field moved to another category, on %s", (_n
     expect(await address()).toBe("receipts");
   });
 
-  it("destroys nothing of what had moved when the app stood stopped past the retention it left", async () => {
-    const { adapter, pass, address } = await deployed(
-      { address: "contact" },
-      { address: "invoices" },
-      async ({ clock }) => clock.set(new Date(clock.now().getTime() + 31 * DAY)),
+  // Stopped for `days` before code that moves it starts.
+  const stoppedFor = (days: number) =>
+    deployed({ address: "contact" }, { address: "invoices" }, async ({ clock }) =>
+      clock.set(new Date(clock.now().getTime() + days * DAY)),
     );
+
+  it("destroys nothing of what it moved within the days of the retention it left", async () => {
+    const { adapter, pass, address } = await stoppedFor(29);
     await pass(0);
-    expect(await keyOf(adapter, "contact")).toEqual([]);
     expect(await address()).toBe("invoices");
+    await pass(2);
+    expect(await keyOf(adapter, "contact")).toEqual([]);
     await pass(6 * 365 - 40);
     expect(await address()).toBe("invoices");
+  });
+
+  it("ends what the app stood stopped past the retention it left, rather than moving it", async () => {
+    const { adapter, pass, address } = await stoppedFor(31);
+    await pass(0);
+    expect(await keyOf(adapter, "contact")).toEqual([]);
+    expect(await address()).toBeNull();
   });
 
   it("destroys what a forgetting asked before the move reached, and not what was written after it", async () => {

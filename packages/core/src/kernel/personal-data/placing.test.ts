@@ -19,6 +19,7 @@ import { BACKFILL_PREFIX } from "./backfill.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { seal } from "./crypto.ts";
 import { createValuePlacing } from "./placing.ts";
+import { NEVER_DUE } from "./reconciliation.ts";
 import { NO_STORED_MARKS } from "./stored-marks.ts";
 
 const day = (count: number): string =>
@@ -139,6 +140,7 @@ const opened = async (
     batchSize: 2,
     clock: createFixedClock(new Date(day(20))),
     sealedForGood: () => told.push("sealed"),
+    retentionDue: NEVER_DUE,
   });
   const sealedIn = async (category: string, key = orders, person = "c-1") => ({
     address: await seal({ key: await openedKey(key), person, category, value: "1 Main St" }),
