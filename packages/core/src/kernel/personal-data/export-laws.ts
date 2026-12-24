@@ -9,19 +9,20 @@ export interface LawsAskedArgs {
   readonly declared: readonly Law[];
   // What the caller gave as `laws`, unchecked.
   readonly asked: unknown;
-  // The operation, as the refusal names it.
-  readonly subject: string;
+  // What needs them, as the refusal opens: `exportPersonalData needs the laws the export is asked
+  // under`.
+  readonly needs: string;
 }
 
 export interface LawsAskedFunction {
   (args: LawsAskedArgs): readonly Law[];
 }
 
-// The laws an export is asked under, in the order the app declares them: its own where it is under
-// one and none is asked. Throws `ValidationError` for none under several laws, which each say what
-// an export holds, and for what is no list of the app's laws, each once. Its text names the app's
-// laws and nothing of what was asked, so it is the runtime's own.
-export const lawsAsked: LawsAskedFunction = ({ declared, asked, subject }) => {
+// The laws an export or a record is asked under, in the order the app declares them: its own where
+// it is under one and none is asked. Throws `ValidationError` for none under several laws, and for
+// what is no list of the app's laws, each once. Its text names the app's laws and nothing of what
+// was asked, so it is the runtime's own.
+export const lawsAsked: LawsAskedFunction = ({ declared, asked, needs }) => {
   if (asked === undefined && declared.length === 1) return declared;
   const names: readonly unknown[] = declared.map(({ name }) => name);
   // Copied, so that a hole is read as the `undefined` it holds, which names no law; and only a
@@ -34,7 +35,7 @@ export const lawsAsked: LawsAskedFunction = ({ declared, asked, subject }) => {
   if (!named) {
     const expected = `one or more of ${describeNames(declared.map(({ name }) => name))}, the laws the app is under, each once`;
     throw runtimeText(
-      new ValidationError(`${subject} needs the laws the export is asked under: ${expected}`, [
+      new ValidationError(`${needs}: ${expected}`, [
         { path: ["laws"], message: `Expected ${expected}` },
       ]),
     );

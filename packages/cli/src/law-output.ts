@@ -26,10 +26,13 @@ export interface Heading {
 // What one law says, in words: every word of a record or a status that is a law's own, its
 // articles included, is written by its printer, and the rest is the same under every law.
 export interface LawPrinter<Law extends PrivacyLaw> {
-  // The record the law asks for, as a title names it (`GDPR article 30`) and as a sentence does.
+  // The record the law asks for: as a title names it (`GDPR article 30`), and as the Markdown
+  // document opens, its heading and the paragraph that says whose words it holds and what the law
+  // leaves for others to add.
   readonly record: (said: PersonalDataInventory["laws"][Law]) => {
     readonly title: string;
-    readonly asked: string;
+    readonly heading: string;
+    readonly opening: string;
   };
   // What holding a value back from an export for those reasons rests on.
   readonly withheld: (
@@ -37,6 +40,8 @@ export interface LawPrinter<Law extends PrivacyLaw> {
     reasons: readonly string[],
   ) => string;
   readonly category: (said: InventoryCategory["laws"][Law]) => CategoryWords;
+  // What the Markdown table of categories calls what allows processing one and how long it is kept.
+  readonly columns: { readonly basis: string; readonly retention: string };
   readonly headings: {
     readonly special: Heading;
     readonly criminal: Heading;
@@ -54,6 +59,10 @@ export interface LawPrinter<Law extends PrivacyLaw> {
   };
   // What a table says of a recipient sending data to whom is no transfer.
   readonly noTransfer: string;
+  // What a record without findings ends on, in the terminal and in the Markdown. That every field
+  // is classified is for a law that asks `unclassified` alone to say: under another, no finding
+  // leaves fields that are not.
+  readonly complete: { readonly line: string; readonly sentence: string };
 }
 
 // One per law Bounda admits: a law added to `PrivacyLaw` does not compile until it has its own.
@@ -68,7 +77,8 @@ const conditionOf = ({ condition }: Special): string =>
 export const gdprPrinter: LawPrinter<"gdpr"> = {
   record: ({ article }) => ({
     title: `GDPR article ${article}`,
-    asked: `article ${article} of the GDPR`,
+    heading: "Record of processing activities",
+    opening: `What the app's code and configuration say for article ${article} of the GDPR. The controller, its representative and data protection officer, and the security measures outside the app are the controller's to add.`,
   }),
   withheld: ({ withheld }, reasons) =>
     `article ${withheld
@@ -86,6 +96,7 @@ export const gdprPrinter: LawPrinter<"gdpr"> = {
             .map(({ exemption, article }) => `${exemption} (article ${article})`)
             .join(", "),
   }),
+  columns: { basis: "Legal basis", retention: "Time limit for erasure" },
   headings: {
     special: {
       line: "special categories (article 9)",
@@ -105,6 +116,10 @@ export const gdprPrinter: LawPrinter<"gdpr"> = {
     transfer: transfer === null ? null : formatTransfer(transfer, "recipient"),
   }),
   noTransfer: "inside the EEA",
+  complete: {
+    line: "Complete: every field is classified",
+    sentence: "None: every field is classified.",
+  },
 };
 
 export const LAW_PRINTERS: LawPrinters = { gdpr: gdprPrinter };

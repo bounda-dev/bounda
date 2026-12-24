@@ -1620,7 +1620,24 @@ describe("personal data", () => {
       readonly gdpr: GdprAutomatedDecision;
     }>();
     expectTypeOf<InventoryFinding["askedBy"]>().toEqualTypeOf<readonly PrivacyLaw[]>();
-    expectTypeOf<PersonalDataInventoryArgs["law"]>().toEqualTypeOf<PrivacyLaw | undefined>();
+    // The record is drawn for laws as an export is asked under them, and for every law without.
+    expectTypeOf<PersonalDataInventoryArgs["laws"]>().toEqualTypeOf<
+      readonly ["gdpr"] | undefined
+    >();
+    expectTypeOf<Required<PersonalDataInventoryArgs>["laws"]>().toEqualTypeOf<
+      PersonalDataExportLaws | undefined
+    >();
+    const drawn = (_: Pick<PersonalDataInventoryArgs, "laws">) => undefined;
+    drawn({});
+    drawn({ laws: ["gdpr"] });
+    // @ts-expect-error: no law is none to draw it for
+    drawn({ laws: [] });
+    // @ts-expect-error: a law twice
+    drawn({ laws: ["gdpr", "gdpr"] });
+    // @ts-expect-error: one law alone is no list
+    drawn({ laws: "gdpr" });
+    // @ts-expect-error: the argument that took one law is gone
+    drawn({ law: "gdpr" });
     expectTypeOf<PersonalDataExport>().toEqualTypeOf<{
       readonly version: 4;
       readonly personId: string;

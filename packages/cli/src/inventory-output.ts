@@ -27,12 +27,14 @@ export interface FormatInventoryFunction {
 }
 
 // The record as one law's printer writes it: what the law says of each thing it lists, and the
-// findings that keep its record from being complete.
+// findings that keep its record from being complete. `alone` when it is the one record printed,
+// which then needs nothing to tell it from another.
 interface FormatUnderFunction {
   <Law extends PrivacyLaw>(
     inventory: PersonalDataInventory,
     law: Law,
     printer: LawPrinter<Law>,
+    alone: boolean,
   ): string;
 }
 
@@ -332,7 +334,7 @@ const formatUnder: FormatUnderFunction = (inventory, law, printer) => {
   lines.push("");
   const findings = findingsOf(inventory, law);
   if (findings.length === 0) {
-    lines.push("Complete: every field is classified");
+    lines.push(printer.complete.line);
   } else {
     lines.push("Findings");
     for (const finding of findings) lines.push(`  ${finding.message}`);
@@ -347,8 +349,10 @@ const underEach = (
   printers: LawPrinters,
   format: FormatUnderFunction,
 ): string => {
-  const one = <Law extends PrivacyLaw>(law: Law): string => format(inventory, law, printers[law]);
-  return lawsTold(inventory.laws).map(one).join("\n\n");
+  const laws = lawsTold(inventory.laws);
+  const one = <Law extends PrivacyLaw>(law: Law): string =>
+    format(inventory, law, printers[law], laws.length === 1);
+  return laws.map(one).join("\n\n");
 };
 
 /**
@@ -367,8 +371,9 @@ const table = (head: readonly string[], rows: readonly (readonly string[])[]): s
   ...rows.map(row),
 ];
 
-const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer) => {
-  const { headings } = printer;
+const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer, alone) => {
+  const { headings, columns } = printer;
+  const { title, heading, opening } = printer.record(inventory.laws[law]);
   const said = categoriesUnder(inventory, law, printer);
   const recipientTable = (recipients: readonly InventoryRecipient[]): string[] =>
     table(
@@ -387,9 +392,10 @@ const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer) => {
       }),
     );
   const lines: string[] = [
-    "# Record of processing activities",
+    // Two records in one document are told apart at their headings.
+    alone ? `# ${heading}` : `# ${heading} (${title})`,
     "",
-    `What the app's code and configuration say for ${printer.record(inventory.laws[law]).asked}. The controller, its representative and data protection officer, and the security measures outside the app are the controller's to add.`,
+    opening,
     "",
     "## Categories of personal data",
     "",
@@ -397,14 +403,14 @@ const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer) => {
       [
         "Category",
         "Holds",
-        "Legal basis",
+        columns.basis,
         headings.special.column,
         headings.criminal.column,
         "Purposes",
         "Processed for",
         "Sources",
         "Returned by ports",
-        "Time limit for erasure",
+        columns.retention,
         headings.exemptions.column,
         "Fields",
       ],
@@ -536,7 +542,7 @@ const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer) => {
   lines.push("", "## Findings", "");
   const findings = findingsOf(inventory, law);
   if (findings.length === 0) {
-    lines.push("None: every field is classified.");
+    lines.push(printer.complete.sentence);
   } else {
     lines.push(...findings.map((finding) => `- ${finding.message}`));
   }

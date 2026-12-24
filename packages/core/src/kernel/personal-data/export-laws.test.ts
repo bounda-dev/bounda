@@ -11,7 +11,11 @@ const third = lawSaying("third", {});
 const three = [gdpr, keepsNothing, third];
 
 const asked = (declared: readonly (typeof gdpr)[], laws: unknown) =>
-  lawsAsked({ declared, asked: laws, subject: "exportPersonalData" }).map(({ name }) => name);
+  lawsAsked({
+    declared,
+    asked: laws,
+    needs: "exportPersonalData needs the laws it is asked under",
+  }).map(({ name }) => name);
 
 const refusal = (declared: readonly (typeof gdpr)[], laws: unknown): unknown => {
   try {
@@ -26,7 +30,7 @@ const refusal = (declared: readonly (typeof gdpr)[], laws: unknown): unknown => 
 const refused = (...names: readonly string[]) => {
   const expected = `one or more of ${names.map((name) => `"${name}"`).join(", ")}, the laws the app is under, each once`;
   return [
-    `exportPersonalData needs the laws the export is asked under: ${expected}`,
+    `exportPersonalData needs the laws it is asked under: ${expected}`,
     [{ path: ["laws"], message: `Expected ${expected}` }],
   ];
 };

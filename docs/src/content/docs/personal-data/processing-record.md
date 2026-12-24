@@ -18,8 +18,9 @@ It reads the registry and `bounda.config.ts`, as `bounda rebuild` loads them, an
 database. As JSON it is what `personalDataInventory` returns, `version` first: the version of its
 format, `PERSONAL_DATA_INVENTORY_VERSION`, which a release that changes what a list holds, or adds
 one, raises, and which a record printed before Bounda numbered the format lacks. `--law gdpr`, or
-`personalDataInventory({ registry, config, law: "gdpr" })`, draws it for one of the [laws the app is
-under](/personal-data/categories/#the-laws-the-app-is-under), and fails for one it is not; without it, it says what each of
+`personalDataInventory({ registry, config, laws: ["gdpr"] })`, draws it for those of the [laws the app is
+under](/personal-data/categories/#the-laws-the-app-is-under) it names, `--law` once for each, and fails for what is not one or
+more of them, each once, as [an export's `laws`](/personal-data/exporting/#the-laws-it-is-asked-under) are; without it, it says what each of
 them asks: in a terminal and as Markdown one whole record per law, one after the other in the order
 `laws` names them, each in that law's words and with the findings that keep its own from being
 complete, and as JSON one record that says it under each law's name. Version 2 adds the

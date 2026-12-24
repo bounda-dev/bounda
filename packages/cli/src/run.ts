@@ -801,8 +801,8 @@ const runRecipients = (
   });
 
 interface InventoryOptions extends ProjectOptions {
-  // Any name: the record refuses one the app is not under, naming those it is.
-  readonly law?: PrivacyLaw;
+  // Each `--law`, in the order given: none draws the record of every law the app is under.
+  readonly law: readonly string[];
   readonly json: boolean;
   readonly markdown: boolean;
 }
@@ -823,7 +823,8 @@ const runInventory = async (
     inventory = personalDataInventory({
       registry: project.registry,
       config: project.config,
-      law: options.law,
+      // What is no law of the app is the record's to refuse, in its words.
+      ...(options.law.length === 0 ? {} : { laws: options.law as PersonalDataExportLaws }),
     });
   } catch (error) {
     line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
@@ -1988,7 +1989,9 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
       )
       .option(
         "--law <law>",
-        "print what this one of the laws bounda.personal-data.ts declares asks, instead of every one",
+        "a law to print the record of, among those bounda.personal-data.ts declares: once for each, instead of every one",
+        (law: string, laws: readonly string[]) => [...laws, law],
+        [],
       )
       .addOption(new Option("--json", "print it as JSON").default(false).conflicts("markdown"))
       .addOption(new Option("--markdown", "print it as a Markdown document").default(false)),

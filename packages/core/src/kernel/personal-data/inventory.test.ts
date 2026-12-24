@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Config } from "../../config/types.ts";
-import { ConfigurationError } from "../../contracts/errors.ts";
+import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
@@ -211,15 +211,21 @@ describe("personalDataInventory", () => {
     expect(Object.keys(inventory)[0]).toBe("version");
   });
 
-  it("says what each law the app is under asks, and what it alone does for one of them, refusing one it is not under", () => {
+  it("says what each law the app is under asks, and what those it is drawn for do, refusing what is not its laws each once", () => {
     const inventory = personalDataInventory({ registry, config });
     expect(inventory.laws).toEqual({
       gdpr: { article: "30", withheld: [{ reason: "rights-of-others", article: "15(4)" }] },
     });
-    expect(personalDataInventory({ registry, config, law: "gdpr" })).toEqual(inventory);
-    expect(() => personalDataInventory({ registry, config, law: "ccpa" as never })).toThrow(
-      new ConfigurationError('the app is not under the law "ccpa": it is under "gdpr"'),
-    );
+    expect(personalDataInventory({ registry, config, laws: ["gdpr"] })).toEqual(inventory);
+    const expected = 'one or more of "gdpr", the laws the app is under, each once';
+    for (const laws of [["ccpa"], [], ["gdpr", "gdpr"], "gdpr"]) {
+      expect(() => personalDataInventory({ registry, config, laws: laws as never })).toThrow(
+        new ValidationError(
+          `personalDataInventory needs the laws the record is drawn for: ${expected}`,
+          [{ path: ["laws"], message: `Expected ${expected}` }],
+        ),
+      );
+    }
   });
 
   it("is under the GDPR without a bounda.personal-data.ts", () => {
@@ -616,7 +622,7 @@ describe("personalDataInventory", () => {
         },
       },
     };
-    const drawn = (law?: string) =>
+    const drawn = (laws?: readonly string[]) =>
       personalDataInventory({
         registry: {
           ...registry,
@@ -652,7 +658,7 @@ describe("personalDataInventory", () => {
             },
           },
         },
-        law: law as never,
+        laws: laws as never,
       });
     const whole = drawn();
     // What a law says of each thing the record tells, by the thing's name.
@@ -693,8 +699,18 @@ describe("personalDataInventory", () => {
         ]),
       );
     };
+    // Whatever order they are asked in, the record tells them in the order the app declares them.
+    const reversed = drawn(["second", "gdpr"]);
+    expect(reversed).toEqual(whole);
+    expect(Object.keys(reversed.laws)).toEqual(["gdpr", "second"]);
+    expect(reversed.findings.map(({ askedBy }) => askedBy)).toEqual(
+      whole.findings.map(({ askedBy }) => askedBy),
+    );
+    expect(() => drawn(["gdpr", "third"])).toThrow(
+      'personalDataInventory needs the laws the record is drawn for: one or more of "gdpr", "second", the laws the app is under, each once',
+    );
     for (const law of ["gdpr", "second"]) {
-      expect(drawn(law)).toEqual({
+      expect(drawn([law])).toEqual({
         ...(partOf(whole, law) as typeof whole),
         findings: whole.findings
           .filter(({ askedBy }) => askedBy.includes(law as never))

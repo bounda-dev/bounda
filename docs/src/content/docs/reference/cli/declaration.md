@@ -63,7 +63,7 @@ Complete: every field is classified
 
 | Flag | What it does |
 | --- | --- |
-| `--law <law>` | Print what this one of the [laws the app is under](/personal-data/categories/#the-laws-the-app-is-under) asks, instead of every one: `gdpr`, the only one Bounda admits |
+| `--law <law>` | A law to print the record of, among the [laws the app is under](/personal-data/categories/#the-laws-the-app-is-under), instead of every one: `gdpr`, the only one Bounda admits. Give it once for each law |
 | `--json` | Print it as JSON, as `personalDataInventory` from `@bounda-dev/core` returns it: one record, which says what each law asks under the law's name |
 | `--markdown` | Print it as a Markdown document, for the controller to complete and keep. Not with `--json` |
 
@@ -72,13 +72,14 @@ Takes the [project flags](/reference/cli/shared/#project-flags). It opens no dat
 Under two laws or more, without `--law`, it prints one whole record per law, one after the other in
 the order `bounda.personal-data.ts` names them. Each is in its law's words and ends with the
 findings that keep that law's record from being complete. `--markdown` writes one document per law
-the same way.
+the same way, each naming its law's record in its heading. `--law`, given once for each, prints the
+records of those laws alone, in that same order whatever order they are given in.
 
 | Exit code | When |
 | --- | --- |
 | `0` | The record is complete |
 | `1` | The record has [findings](#findings-of-the-inventory), printed with it. Or the command line is wrong |
-| `2` | The project could not be loaded; `--law` names a law the app is not under; or the app would refuse to start on its configuration, as on a read model kept in another [location](/personal-data/transfers/) than `storage` without the [safeguard](/personal-data/transfers/#in-another-jurisdiction) it takes |
+| `2` | The project could not be loaded; `--law` names a law the app is not under, or one twice; or the app would refuse to start on its configuration, as on a read model kept in another [location](/personal-data/transfers/) than `storage` without the [safeguard](/personal-data/transfers/#in-another-jurisdiction) it takes |
 
 **On Cloudflare** it runs as anywhere: it reads the modules that import the Workers runtime without
 running them.
