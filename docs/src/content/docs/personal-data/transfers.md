@@ -136,8 +136,20 @@ The app does not start, with a `ConfigurationError` that names the store and say
   as long as the app runs.
 
 The types refuse a `safeguard` its `location` does not take too.
-[`bounda personal-data inventory`](/reference/cli/declaration/#bounda-personal-data-inventory)
-refuses to draw the record on the same.
+
+Whether keeping a store somewhere is a transfer, and what it then rests on, is for the privacy laws
+the app is under to say, and the app's declaration names them. So a placement is judged wherever
+the declaration is loaded: at the app's start, by
+[`bounda personal-data inventory`](/reference/cli/declaration/#bounda-personal-data-inventory),
+which refuses to draw the record on the same, by a rebuild, and by every command that loads the
+project's registry.
+
+A command that reads the configuration alone does not load it, so that it runs even while a module
+of the app does not import: `bounda migrate`, `bounda rekey`, `bounda tenant-key rewrap-master` and
+`bounda tenant-key status`, and the functions [they call](/reference/cli/in-code/). Those refuse
+only what no law is needed for: a location Bounda does not know, a store that declares no
+`location` under a `storage` that does, a `safeguard` on `storage`, one without a `location`, and
+one under a `storage` that declares none. The rest is refused by the start that follows.
 
 ## Countries a decision covers whole
 

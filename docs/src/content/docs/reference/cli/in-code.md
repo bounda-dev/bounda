@@ -56,7 +56,7 @@ not found.
 | `bounda generate` | [`generate({ root })`](#generate) from `@bounda-dev/cli` |
 | `bounda rebuild` | `rebuildReadModel({ config, registry, env, tenant, name, logger, actor })` |
 | `bounda migrate` | `migrateTables({ config, env, tenant })` |
-| `bounda restore` | `storage.restore({ copy })`, on the `storage` that `withEncryptedFiles({ config, env, tenant, work })` hands to `work` |
+| `bounda restore` | `storage.restore({ copy })`, on the `storage` that `withEncryptedFiles({ config, registry, env, tenant, work })` hands to `work` |
 | `bounda rekey` | `fileEncryption.settle()`, on each adapter `withEncryptedFiles` hands to `work`, when it has one |
 | `bounda personal-data inventory` | `personalDataInventory({ registry, config, law })` |
 | `bounda personal-data changes --all-tenants` | The calls above, on the tenants `listTenants` finds |
