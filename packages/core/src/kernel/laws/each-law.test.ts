@@ -205,3 +205,46 @@ describe("givenEachLaw", () => {
     });
   });
 });
+
+describe("givenEachLaw of a field no value of which is an object", () => {
+  const read = (value: unknown, laws: readonly Law[] = [gdpr, second]) =>
+    laws.map(
+      givenEachLaw({
+        given: value,
+        field: "safeguard",
+        laws,
+        at: AT,
+        asked: { laws, unasked: "takes none" },
+        everyObjectPerLaw: true,
+      }),
+    );
+  const refused = (value: unknown, laws?: readonly Law[]) => {
+    try {
+      read(value, laws);
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigurationError);
+      return (error as Error).message;
+    }
+    return null;
+  };
+
+  it("reads every object as one per law, whatever its keys", () => {
+    expect(refused({ third: "treaty" })).toBe(
+      `${AT} gives its safeguard for "third", which is not a law the app is under: laws names "gdpr", "second"`,
+    );
+    expect(refused({})).toBe(
+      `${AT} gives its safeguard per law and names no law: give one under gdpr and second`,
+    );
+    expect(refused({ third: "treaty" }, [gdpr])).toBe(
+      `${AT} gives its safeguard per law, and the app is under one: give the value alone`,
+    );
+  });
+
+  it("still gives each law a word given alone, and its own of one per law", () => {
+    expect(read("treaty")).toEqual(["treaty", "treaty"]);
+    expect(read({ gdpr: "certification", otherwise: "treaty" })).toEqual([
+      "certification",
+      "treaty",
+    ]);
+  });
+});

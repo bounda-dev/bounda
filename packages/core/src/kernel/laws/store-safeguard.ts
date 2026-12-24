@@ -22,11 +22,14 @@ export interface StoreSafeguardUnderFunction {
   (args: StoreSafeguardUnderArgs): (law: Law) => unknown;
 }
 
+const OTHERWISE = "otherwise";
+
 const kept = (location: DataLocation): string => `a store kept in ${JSON.stringify(location)}`;
 
 // What a store gives each of two laws or more as its safeguard, unchecked: a law answers only where
 // keeping the store there rests on one under it. Throws `ConfigurationError` for a safeguard none
-// of them takes there, for none where one of them takes one, and for what `givenEachLaw` refuses.
+// of them takes there, for none where one of them takes one, and for what `givenEachLaw` refuses,
+// every object being one per law.
 export const storeSafeguardUnder: StoreSafeguardUnderFunction = ({
   given,
   laws,
@@ -50,12 +53,21 @@ export const storeSafeguardUnder: StoreSafeguardUnderFunction = ({
       `${places} without a safeguard, ${home}, and ${taking.map(({ name }) => name).join(" and ")} ${take} one for ${kept(location)}: give ${each} the safeguard keeping it there rests on, or keep it where the storage is and ${fix(storage)}`,
     );
   }
+  const [first, ...more] = taking.map(({ name }) => name);
+  // `givenEachLaw` tells this one to give the value alone, which every law that takes one would
+  // then have to admit.
+  if (more.length > 0 && isRecord(given) && Object.keys(given).join() === OTHERWISE) {
+    throw new ConfigurationError(
+      `${at} gives otherwise for its safeguard and names no law: give ${first} its own beside it, { ${first}: …, otherwise: … }, or the value alone if ${[first, ...more].join(" and ")} each admit it`,
+    );
+  }
   return givenEachLaw({
     given,
     field: "safeguard",
     laws,
     at,
     asked: { laws: taking, unasked: `takes none for ${kept(location)}` },
+    everyObjectPerLaw: true,
   });
 };
 
@@ -72,17 +84,18 @@ export interface SaidOfStoreFunction {
   ): { readonly [Name in PrivacyLaw]: Told };
 }
 
-const OTHERWISE = "otherwise";
-
-// Each law told of a store with the safeguard the store gives that law, as the start reads it. It
-// refuses nothing: the start judged every store in force, and nothing judges a former one. One law
-// is told what the store declares, and so is each where a missing location tells no transfer.
+// Each law told of a store with the safeguard the store gives that law, as the start reads it:
+// the one under its name, the one `otherwise` gives or the one given alone, never those of the
+// other laws, and none where both locations are known and it takes none. It refuses nothing: the
+// start judged every store in force, and nothing judges a former one. One law is told what the
+// store declares.
 export const saidOfStore: SaidOfStoreFunction = ({ laws, storage, store }, tell) => {
   const { location, safeguard: given } = store;
   const where = storage.location;
   const own = (law: Law): unknown => {
-    if (laws.length === 1 || location === undefined || where === undefined) return given;
-    if (!law.keepsUnderSafeguard(where, location)) return undefined;
+    if (laws.length === 1) return given;
+    const placed = location !== undefined && where !== undefined;
+    if (placed && !law.keepsUnderSafeguard(where, location)) return undefined;
     if (!isRecord(given)) return given;
     return law.name in given ? given[law.name] : given[OTHERWISE];
   };
