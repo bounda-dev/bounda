@@ -618,8 +618,14 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           });
           return { events, position, done: false };
         }
-        const batch = await eventStore.readAll({ afterPosition: position, limit: batchSize });
-        if (batch.length === 0) break;
+        const { events: batch, unreadable } = await eventStore.readReadable({
+          afterPosition: position,
+          limit: batchSize,
+        });
+        if (batch.length === 0) {
+          if (unreadable !== undefined) throw unreadable.error;
+          break;
+        }
         const done = await withKeys({
           keys: sealing.keys,
           events: batch,
@@ -660,9 +666,8 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         own === undefined || own === config.storage || position === 0
           ? undefined
           : (
-              (
-                await eventStore.readAll({ afterPosition: position - 1, limit: 1 })
-              )[0] as StoredEvent
+              (await eventStore.readReadable({ afterPosition: position - 1, limit: 1 }))
+                .events[0] as StoredEvent
             ).id;
       const held = sealsUnder(await rebuild.checkpointStore.list(), sealedFromPrefix(name));
       // The table it puts in place is as this layout and key would settle it.

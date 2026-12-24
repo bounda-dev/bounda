@@ -197,7 +197,6 @@ restored, is not detected as such. This is what whoever makes one gets without t
 | --- | --- |
 | Read a sealed value | They cannot |
 | Have the app open it in another record or field, or for someone else | It [does not open there](/personal-data/keys/#a-value-opens-only-where-it-was-sealed) |
-| Swap what two rows of one person hold in one field of a read model | It opens: a read model's value is bound to its field and its person, not to its row. A [rebuild](/guides/rebuilding/) puts them back |
 | Put a record back as it was before | It opens, as it was sealed there |
 | Change what is in the clear: an amount, the customer a command names beside a sealed address, the order or the number of the events | The app takes it for what happened |
 | Remove a value or a key | It reads as forgotten |

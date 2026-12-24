@@ -1201,13 +1201,13 @@ describe("withPersonalData", () => {
     ).rejects.toBeInstanceOf(ValidationError);
   });
 
-  it("refuses an event that carries an envelope, in a marked field or any other", async () => {
+  it("refuses an event that carries an envelope, in a marked field or any other, at any depth", async () => {
     const { store, placed, registered } = await setup();
     const envelope = { $personal: { person: "c-9", key: "k", iv: "iv", data: "d" } };
-    const refusal = (type: string, stream: string, field: string) =>
+    const refusal = (type: string, stream: string, ...path: (string | number)[]) =>
       new ValidationError(
-        `Event ${type} of ${stream} carries a sealed value in "${field}": personal fields are sealed by the runtime, never by a handler`,
-        [{ path: [field], message: "Expected a value, not an envelope" }],
+        `Event ${type} of ${stream} carries a sealed value in "${path.join(".")}": personal fields are sealed by the runtime, never by a handler`,
+        [{ path, message: "Expected a value, not an envelope" }],
       );
     await expect(
       store.append({
@@ -1225,6 +1225,24 @@ describe("withPersonalData", () => {
         events: [placed({ customerId: "c-1", address: { street: "x" }, total: envelope })],
       }),
     ).rejects.toThrow(refusal("OrderPlaced", "order:o-1", "total"));
+    const nested = store.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [
+        placed({
+          customerId: "c-1",
+          address: { street: "x" },
+          total: { state: { notes: ["none", { by: envelope }] } },
+        }),
+      ],
+    });
+    await expect(nested).rejects.toThrow(
+      refusal("OrderPlaced", "order:o-1", "total", "state", "notes", 1, "by"),
+    );
+    await expect(nested).rejects.toMatchObject({
+      issues: [{ path: ["total", "state", "notes", 1, "by"] }],
+    });
     await expect(
       store.append({
         aggregateType: "customer",

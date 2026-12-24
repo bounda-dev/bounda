@@ -220,6 +220,34 @@ describe("personal data crypto", () => {
     expect(await unseal({ key, sealed, ...at })).toBe("ana");
   });
 
+  it("opens a value of an id a database cuts at its first NUL, or whose lone surrogate it replaces", async () => {
+    const key = await createDisposableKey();
+    for (const [written, read] of [
+      ["c\0-1", "c"],
+      ["c-\ud800", "c-\ufffd"],
+    ] as const) {
+      const stream = (id: string): SealedPlace => [
+        "event",
+        "e-1",
+        "Registered",
+        "customer",
+        id,
+        "email",
+      ];
+      const sealed = await seal({
+        key,
+        place: stream(written),
+        person: written,
+        category: "contact",
+        value: "ana",
+      });
+      for (const id of [written, read]) {
+        expect(await unseal({ key, sealed, place: stream(id), named: [id] })).toBe("ana");
+      }
+      await expect(unseal({ key, sealed, ...at })).rejects.toThrow(SealedElsewhereError);
+    }
+  });
+
   it("opens a value for nobody its record does not name, and says which record and field", async () => {
     const key = await createDisposableKey();
     const sealed = await seal({ key, place, person: "c-1", category: "contact", value: "ana" });

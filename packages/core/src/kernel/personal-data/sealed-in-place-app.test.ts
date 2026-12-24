@@ -310,6 +310,16 @@ const CASES: readonly Case[] = [
     field: "email",
   },
   {
+    what: "a row given another's value and their name",
+    change: [
+      copied("rm_contacts", "email", `"customer_id"`),
+      `UPDATE "bounda_rm_contacts" SET "customer_id" = 'ana' WHERE "contact_id" = 'contact-mallory'`,
+    ],
+    read: ({ query }) => query("mallory"),
+    record: /^a row of read model contacts$/,
+    field: "email",
+  },
+  {
     what: "another's row made to name whoever changed it",
     change: [
       `UPDATE "bounda_rm_contacts" SET "customer_id" = 'mallory' WHERE "customer_id" = 'ana'`,
@@ -450,6 +460,37 @@ describe("a sealed value where whoever wrote to the database put it", () => {
     on.clock.advance(DAY);
     await on.app.runUntilIdle();
     expect(await on.query("eve")).toMatchObject({ email: emailOf("eve") });
+  });
+
+  it("settles a redaction past the person's row and another's event that hold it, one no read model projects", async () => {
+    const on = await setUp();
+    for (const customerId of ["ana", "mallory"]) await on.send("greetCustomer", { customerId });
+    await on.app.runUntilIdle();
+    on.run(copied("events", "payload", `"type" = 'CustomerGreeted' AND "aggregate_id"`));
+    on.run(`UPDATE "bounda_rm_contacts" SET "email" = "nick" WHERE "customer_id" = 'bo'`);
+    const { id } = on.db
+      .prepare(`SELECT "id" FROM "bounda_events" WHERE ${REGISTRATION} = 'bo'`)
+      .get() as { id: string };
+    await on.app.redact("bo", {
+      events: [
+        {
+          aggregateType: "customer",
+          aggregateId: "bo",
+          type: "CustomerRegistered",
+          id,
+          fields: ["nick"],
+        },
+      ],
+    });
+    await on.register("cy");
+    await on.app.runUntilIdle();
+    // Neither its projection nor the rebuild that follows stopped.
+    expect(await on.query("bo")).toMatchObject({ email: emailOf("bo"), nick: null });
+    expect(await on.query("ana")).toMatchObject({ email: emailOf("ana") });
+    expect(await on.query("cy")).toMatchObject({ email: emailOf("cy") });
+    expect(
+      (await on.app.subscriberFailures.list()).filter(({ resolvedAt }) => !resolvedAt),
+    ).toEqual([]);
   });
 
   it("hands out nothing of a person forgotten from a snapshot made to name nobody", async () => {

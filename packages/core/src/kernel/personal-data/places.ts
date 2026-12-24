@@ -177,17 +177,25 @@ export const snapshotPlace: SnapshotPlaceFunction = (
   ...persons.flatMap((named) => [named.person, named.fingerprint ?? ""]),
 ];
 
+export interface RowIdentity {
+  readonly readModel: string;
+  /**
+   * Its primary key, as text.
+   */
+  readonly key: string;
+  readonly person: string | null;
+}
+
 export interface RowPlacesFunction {
-  (readModel: string, person: string | null): FieldPlaces;
+  (row: RowIdentity): FieldPlaces;
 }
 
 /**
- * Of a read model's row, by whom it names alone: a projection writes one value to every row a
- * statement matches, and a read may leave the primary key out.
+ * Of a read model's row.
  */
-export const rowPlaces: RowPlacesFunction = (readModel, person) => {
+export const rowPlaces: RowPlacesFunction = ({ readModel, key, person }) => {
   const named = person === null ? [] : [person];
-  return (field) => ({ place: ["readModel", readModel, field], named });
+  return (field) => ({ place: ["readModel", readModel, key, field], named });
 };
 
 const RECORDS: Readonly<Record<Kind, (parts: readonly (string | number)[]) => string>> = {
@@ -198,6 +206,7 @@ const RECORDS: Readonly<Record<Kind, (parts: readonly (string | number)[]) => st
     `the last failure of subscriber ${subscriber}, on event ${eventId}`,
   answer: ([filed]) => `the remembered answer ${filed}`,
   snapshot: ([stream, aggregateId]) => `the snapshot of ${stream}:${aggregateId}`,
+  // Never which: its key may be personal, and the whole read model is rebuilt anyway.
   readModel: ([readModel]) => `a row of read model ${readModel}`,
 };
 
@@ -206,7 +215,7 @@ const FIELD_AT: Readonly<Partial<Record<Kind, number>>> = {
   command: 3,
   deadLetter: 1,
   subscriberFailure: 2,
-  readModel: 1,
+  readModel: 2,
 };
 
 // What a record sealed whole keeps the value in.

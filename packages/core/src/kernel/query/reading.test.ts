@@ -465,7 +465,7 @@ describe("reading what a copy has not caught up with", () => {
     // key its person came back with.
     const since = await createDisposableKey();
     const note = await seal({
-      place: rowPlaces(layout.readModel, "cy")("note").place,
+      place: rowPlaces({ readModel: layout.readModel, key: "mixed", person: "cy" })("note").place,
       key: since,
       person: "cy",
       category: "default",

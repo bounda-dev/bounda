@@ -396,6 +396,7 @@ export interface SettleRedactionFunction {
 const openValues = async (
   keys: PersonalKeys,
   { dedupeKey, command }: ScheduledCommand,
+  logger: Logger,
 ): Promise<readonly RedactedValue[]> => {
   const { personId, values } = command.payload as RedactionScrubPayload;
   const places = scrubPlaces({ dedupeKey, personId });
@@ -403,11 +404,15 @@ const openValues = async (
   for (const [index, sealed] of values.entries()) {
     const key = await keys.opened(personId, sealed.$personal.key);
     if (key === null) continue;
-    opened.push({
-      category: categoryOf(sealed),
-      value: await unseal({ key, sealed, ...places("values", index) }),
-      key,
-    });
+    const read = await unlessElsewhere(
+      unseal({ key, sealed, ...places("values", index) }).then((value) => ({ value })),
+      (error) =>
+        logger.warn(
+          "an old value a redaction kept does not open; the redaction settles without looking for it",
+          { redaction: dedupeKey, error },
+        ),
+    );
+    if (read !== null) opened.push({ category: categoryOf(sealed), value: read.value, key });
   }
   return opened;
 };
@@ -522,7 +527,7 @@ export const settleRedaction: SettleRedactionFunction = async ({
   const payload = entry.command.payload as RedactionScrubPayload;
   const { personId } = payload;
   const outside = wrapping.over(storage.personalKeys);
-  const values = await openValues(outside, entry);
+  const values = await openValues(outside, entry, redactions.logger);
   if (values.length > 0) {
     const matcher = redactedMatcher(personId, values);
     const since = await writtenSince(redactions, outside, payload, matcher.equal, batchSize);

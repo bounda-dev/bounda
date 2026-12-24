@@ -232,10 +232,10 @@ binds no parameter, so it fits `?` and `$1` alike. In a read model with a field 
 `ConfigurationError`: one cut or counted before the rows were left out would come back short, or
 count persons it may not read. A row of a restricted person that a statement lets through anyway,
 as one that puts the condition beside an `OR` does, is still dropped from what it answers. Select
-the field marked `.person()` beside any marked `.personal()`: a sealed value opens only for the person
-its row names, and one in the clear cannot be told apart without it, so the query rejects with
-`ConfigurationError`. A row that holds a kept value beside
-one in force is left out of your SQL until the statement [names what it matches
+the primary key and the field marked `.person()` beside any marked `.personal()`, each under its own
+name: a sealed value opens only in its row and for the person the row names, and one in the clear
+cannot be told apart without them, so the query rejects with `ConfigurationError`. A row that holds
+a kept value beside one in force is left out of your SQL until the statement [names what it matches
 by](/personal-data/read-models/#in-sql-you-write). What a query reads through
 `client.raw`, the driver itself, nobody filters but the SQL you give it, `client.unrestricted()`
 included, and nobody opens: a sealed field comes out as ciphertext. Whose personal data a raw read

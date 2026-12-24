@@ -153,9 +153,9 @@ such a query. On a read model with a field marked `.person()`:
 **What your SQL must select.** Beside a field marked `.personal()`, or the query is refused with
 `ConfigurationError`:
 
-- the `.person()` field, which says whose the value is: a sealed one opens for nobody else;
-- the primary key too, beside a field kept in the clear of a person a forgetting kept a key of: it
-  tells which key the row's value is under.
+- the `.person()` field, which says whose the value is;
+- the primary key too, beside a sealed field, which opens only in its own row, and beside one kept in
+  the clear of a person a forgetting kept a key of, whose row says which key it is under.
 
 **Right after `restrict`.** Queries read who is restricted from a copy kept beside the read models,
 written from the stream as a projection is. Until the copy catches up, they may still read the rows,

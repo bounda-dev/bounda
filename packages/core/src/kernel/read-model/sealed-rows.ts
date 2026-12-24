@@ -8,10 +8,10 @@ import {
   storedFields,
   storedPersonalFields,
 } from "../../adapter/storage/sealed-fields.ts";
-import { ConfigurationError } from "../../contracts/errors.ts";
+import { ConfigurationError, SealedElsewhereError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { FieldsRecord, FieldType } from "../../modules/view.ts";
-import type { BlindIndexer } from "../personal-data/blind-index.ts";
+import { type BlindIndexer, indexedText } from "../personal-data/blind-index.ts";
 import {
   isSealed,
   type PersonalKey,
@@ -19,18 +19,19 @@ import {
   seal,
   unseal,
 } from "../personal-data/crypto.ts";
-import { rowPlaces } from "../personal-data/places.ts";
+import { type FieldPlaces, rowPlaces, unlessElsewhere } from "../personal-data/places.ts";
 import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
 import { type Handling, type ReadValue, writtenKey } from "./written-key.ts";
 
 type Row = Record<string, unknown>;
 
 // How a read model's rows are stored: its fields as the view declares them and as the adapter
-// stores them, the one marked `.person()`, and the personal ones with their hidden fields.
+// stores them, its primary key, the one marked `.person()`, and the personal ones with their hidden fields.
 export interface SealedLayout {
   readonly readModel: string;
   readonly fields: FieldsRecord;
   readonly stored: FieldsRecord;
+  readonly primaryKey: string;
   readonly person: string | null;
   readonly personal: readonly StoredPersonalField[];
   // Whether a field is kept in the clear: `client.raw` then reads personal data as it is.
@@ -57,6 +58,8 @@ export const sealedLayoutOf: SealedLayoutOfFunction = ({ readModel, fields, cate
     readModel,
     fields,
     stored: storedFields({ readModel, fields }),
+    // Every adapter refuses a read model without exactly one.
+    primaryKey: Object.keys(fields).find((field) => fields[field]?.isPrimaryKey) as string,
     person: Object.keys(fields).find((field) => fields[field]?.mark === "person") ?? null,
     personal,
     clear: personal.some(({ sealed }) => !sealed),
@@ -147,10 +150,36 @@ export const indexOf: IndexOfFunction = ({ context, field, value }) => {
   });
 };
 
+const isBlank = (value: unknown): boolean => value === undefined || value === null;
+
+export interface PlacesOfRowArgs {
+  readonly layout: SealedLayout;
+  // The row's primary key, as written or as the adapter decoded it.
+  readonly key: unknown;
+  readonly person: string | null;
+}
+
+export interface PlacesOfRowFunction {
+  (args: PlacesOfRowArgs): FieldPlaces;
+}
+
+export const placesOfRow: PlacesOfRowFunction = ({ layout, key, person }) => {
+  const type = layout.fields[layout.primaryKey]?.type;
+  const text = type === undefined || type === "string" ? String : indexedText.bind(null, type);
+  return rowPlaces({
+    readModel: layout.readModel,
+    // Without one, a statement left it out: nothing sealed opens there.
+    key: isBlank(key) ? "" : text(key),
+    person,
+  });
+};
+
 export interface SealedValuesArgs {
   readonly context: SealingContext;
   // The values written, by field: a whole row, or the fields a patch changes.
   readonly values: Row;
+  // The primary key of the row they go in.
+  readonly key: unknown;
   // The person the row names, `null` when it names none.
   readonly person: string | null;
   // Whether `values` is a whole row, whose personal fields left out have no value.
@@ -163,8 +192,6 @@ export interface SealedValuesFunction {
   (args: SealedValuesArgs): Promise<Row>;
 }
 
-const isBlank = (value: unknown): boolean => value === undefined || value === null;
-
 // `values` as the adapter stores them: each sealed field as the JSON of its envelope, under the key
 // `writtenKey` gives, with its blind index when the person holds that key; each personal
 // field's key field. A blank sealed field that may be left out stays blank; one that may not is
@@ -173,12 +200,13 @@ const isBlank = (value: unknown): boolean => value === undefined || value === nu
 export const sealedValues: SealedValuesFunction = async ({
   context,
   values,
+  key: rowKey,
   person,
   whole,
   under,
 }) => {
   const stored: Row = { ...values };
-  const places = rowPlaces(context.layout.readModel, person);
+  const places = placesOfRow({ layout: context.layout, key: rowKey, person });
   for (const field of context.layout.personal) {
     if (!(field.field in values) && !whole) continue;
     const value = values[field.field];
@@ -282,26 +310,82 @@ export interface OpenRowArgs {
   // Leaves the values under a key a forgetting kept unopened, as `null`, and asks of the key of each
   // value in the clear, which its key field says nothing of until the forgetting is projected.
   readonly hideRetained: boolean;
+  // Whether a statement of the app's own selected the row, which may then lack any field.
+  readonly selected?: boolean;
+  // Told of a value sealed elsewhere, which then reads as `null`; without it, one throws.
+  readonly onElsewhere?: (error: SealedElsewhereError) => void;
 }
 
 export interface OpenRowFunction {
   (args: OpenRowArgs): Promise<OpenedRow>;
 }
 
+// A sealed value opens only in its own row, for the person the row names: a statement that selects
+// one selects what says which row it is.
+const checkSelected = (layout: SealedLayout, stored: Row, field: string): void => {
+  const missing = Object.entries({
+    ...(layout.person === null ? {} : { [layout.person]: "the field marked .person()" }),
+    [layout.primaryKey]: "the primary key",
+  }).filter(([name]) => stored[name] === undefined);
+  if (missing.length === 0) return;
+  throw new ConfigurationError(
+    `Read model "${layout.readModel}": a statement run through client selected "${field}", marked .personal(), without ${missing.map(([name, what]) => `"${name}", ${what}`).join(", and ")}: select it too, since a sealed value opens only in its own row and for the person the row names`,
+  );
+};
+
+interface CheckRenamedArgs {
+  readonly layout: SealedLayout;
+  readonly places: FieldPlaces;
+  // The name the statement gave the value.
+  readonly field: string;
+  readonly key: PersonalKey;
+  readonly envelope: SealedValue;
+  readonly error: unknown;
+}
+
+// Whether what a statement answers under a field's name is the row's value of another field.
+const checkRenamed = async ({
+  layout,
+  places,
+  field,
+  key,
+  envelope,
+  error,
+}: CheckRenamedArgs): Promise<void> => {
+  if (!(error instanceof SealedElsewhereError)) return;
+  for (const other of layout.personal) {
+    if (!other.sealed || other.field === field) continue;
+    let elsewhere = false;
+    await unlessElsewhere(unseal({ key, sealed: envelope, ...places(other.field) }), () => {
+      elsewhere = true;
+    });
+    if (elsewhere) continue;
+    throw new ConfigurationError(
+      `Read model "${layout.readModel}": a statement run through client answered "${other.field}", marked .personal(), under the name "${field}": select each sealed field under its own name, and rename or combine them once the query reads them`,
+    );
+  }
+};
+
 // Opens each sealed field of `stored` under the key its envelope names, `null` once that key is
 // gone, and leaves out the hidden fields. A value that is no envelope, which only a write that
 // went around the runtime leaves, reads as `null`: nothing in the clear comes out of a sealed
-// column. One sealed for someone else than the row's person throws `SealedElsewhereError`, and one a
-// statement selected without that person, which nothing then checks it against,
-// `ConfigurationError`.
+// column. One sealed for another row, field or person throws `SealedElsewhereError`, and one a
+// statement selected without the row's key or person, which say where it is, or under another
+// field's name, `ConfigurationError`.
 export const openRow: OpenRowFunction = async ({
   context: { layout, keys, onOpen, onRead },
   stored,
   hideRetained,
+  selected = false,
+  onElsewhere,
 }) => {
   const row: Row = { ...stored };
   const own = layout.person === null ? null : stored[layout.person];
-  const places = rowPlaces(layout.readModel, typeof own === "string" ? own : null);
+  const places = placesOfRow({
+    layout,
+    key: stored[layout.primaryKey],
+    person: typeof own === "string" ? own : null,
+  });
   const retainedFields = new Set<string>();
   let inForce = false;
   for (const field of layout.personal) {
@@ -347,11 +431,8 @@ export const openRow: OpenRowFunction = async ({
       row[field.field] = null;
       continue;
     }
-    if (own === undefined) {
-      throw new ConfigurationError(
-        `Read model "${layout.readModel}": a statement run through client selected "${field.field}", marked .personal(), without "${layout.person}", the field marked .person(): select it too, since a sealed value opens only for the person its row names`,
-      );
-    }
+    // A blank value of a row that names no one is sealed for no one, and reads `null` anywhere.
+    if (selected && envelope.$personal.person !== "") checkSelected(layout, stored, field.field);
     const key = await keys.forOpen(envelope.$personal.person, envelope.$personal.key);
     if (key?.retained === true) retainedFields.add(field.field);
     if (key === null || (key.retained && hideRetained)) {
@@ -363,9 +444,17 @@ export const openRow: OpenRowFunction = async ({
       fingerprint: envelope.$personal.key,
       ...(key.retained ? { retained: true as const } : {}),
     });
+    const opening = unseal({ key, sealed: envelope, ...places(field.field) });
     const opened = typed(
       field.definition.type,
-      await unseal({ key, sealed: envelope, ...places(field.field) }),
+      await (selected
+        ? opening.catch(async (error: unknown) => {
+            await checkRenamed({ layout, places, field: field.field, key, envelope, error });
+            throw error;
+          })
+        : onElsewhere === undefined
+          ? opening
+          : unlessElsewhere(opening, onElsewhere)),
     );
     row[field.field] = opened;
     if (opened !== null) {

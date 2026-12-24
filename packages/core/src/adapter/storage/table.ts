@@ -169,10 +169,11 @@ export interface UnrestrictedOptions<Row, Types extends FieldTypes<Row> = FieldT
 /**
  * The client a query's `repository` and a projection receive. `get` and `all` run SQL against the
  * read model's storage and type the rows from the view definition, with the fields sealed at rest
- * opened. `raw` exposes the underlying driver, which reads those fields as ciphertext and never
- * opens them. A sealed field matches in SQL only through its blind index column, named after the
- * field's column with `__index` (`email_address__index` for `emailAddress`), compared to what
- * `blindIndex` computes.
+ * opened: a statement selects each under its own name, with the primary key and the field marked
+ * `.person()` beside it, or is refused with `ConfigurationError`. `raw` exposes the underlying
+ * driver, which reads those fields as ciphertext and never opens them. A sealed field matches in SQL
+ * only through its blind index column, named after the field's column with `__index`
+ * (`email_address__index` for `emailAddress`), compared to what `blindIndex` computes.
  */
 export interface ReadClient<
   Row,

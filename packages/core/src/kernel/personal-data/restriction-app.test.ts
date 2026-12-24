@@ -1025,7 +1025,7 @@ describe("restriction of processing through SQL a query writes", () => {
     ]);
     for (const options of [undefined, { includeRestricted: "consent" }] as const) {
       await expect(queries.emailsBySql?.(undefined, options)).rejects.toThrow(
-        'selected "email", marked .personal(), without "customerId", the field marked .person(): select it too',
+        'selected "email", marked .personal(), without "customerId", the primary key',
       );
     }
     await app.stop();

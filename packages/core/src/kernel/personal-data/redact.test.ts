@@ -322,7 +322,7 @@ describe("redact", () => {
     expect([...watched.read].sort()).toEqual(["agent-1", "agent-2", "agent-3", "agent-4", "c-1"]);
   });
 
-  it("settles past an event that holds a value sealed elsewhere, making unreadable the old one beside it and in a dead letter", async () => {
+  it("settles past an event and an old value kept that hold what is sealed elsewhere, making unreadable the old one beside it and in a dead letter", async () => {
     const storage: Storage = await memory().createStorage();
     const key = (await keyed(storage, "c-1"))("c-1");
     const email = await sealedUnder(key, { place: ["event", "another"] }, "c-1", "copied");
@@ -349,7 +349,10 @@ describe("redact", () => {
           payload: {
             personId: "c-1",
             position: 0,
-            values: [await sealedUnder(key, { place }, "c-1", "ada@example.com")],
+            values: [
+              await sealedUnder(key, { place }, "c-1", "ada@example.com"),
+              await sealedUnder(key, { place }, "c-1", "the first of them again"),
+            ],
             types: ["customer.CustomerRegistered"],
           } satisfies RedactionScrubPayload,
         },
@@ -366,6 +369,7 @@ describe("redact", () => {
       errorMessage: { $personal: { redacted: true } },
     });
     expect(warnings).toEqual([
+      { redaction: dedupeKey, error: expect.any(SealedElsewhereError) },
       { eventId: "e-1", field: "email", error: expect.any(SealedElsewhereError) },
     ]);
   });

@@ -79,7 +79,7 @@ const contextOf = (keys: SealingKeys) => ({ layout, keys, indexer, event: () => 
 const sealedFor = async (field: string, key: PersonalKey, person: string, value: unknown) =>
   JSON.stringify(
     await seal({
-      place: rowPlaces("customers", person)(field).place,
+      place: rowPlaces({ readModel: "customers", key: person, person })(field).place,
       key,
       person,
       category: "default",
@@ -113,7 +113,11 @@ describe("settledPatch", () => {
     const opened = async (field: string) => {
       const sealed = parseEnvelope(patch?.[field]);
       if (sealed === null) throw new Error(`"${field}" is not sealed`);
-      return unseal({ key, sealed, ...rowPlaces("customers", "ana")(field) });
+      return unseal({
+        key,
+        sealed,
+        ...rowPlaces({ readModel: "customers", key: "ana", person: "ana" })(field),
+      });
     };
     expect(await opened("born")).toBe("1990-01-02T00:00:00.000Z");
     expect(await opened("tags")).toEqual(["a"]);

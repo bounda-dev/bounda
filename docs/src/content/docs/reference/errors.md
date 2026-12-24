@@ -427,7 +427,9 @@ Carries `record`, the record that holds it, and `field`.
 | Work | What it does |
 | --- | --- |
 | A command whose aggregate's stream holds it, a redaction of that event, a query, an export | Rejects with it |
-| A projection or another subscriber | Stops before the event, as it does before any it fails on |
+| A projection or another subscriber | Stops before an event of a type it handles, as it does before any it fails on, and passes any other |
+| A [rebuild](/guides/rebuilding/) | Rejects with it at an event of a type the read model projects, and passes any other |
+| What a redaction leaves to do | Goes on past it and logs it. It ends with a rebuild, though: while that rebuild rejects, the personal fields of whoever was redacted read `null` in the read model |
 | A policy, a process, a scheduled command | Fails with it: tried again, then a dead letter |
 | `deadLetters.list` and `get`, `subscriberFailures.list` and `get` | Reject, naming the letter or the failure |
 | `deadLetters.retry` | Rejects and leaves the letter `failed`, when it is in the payload of its command |
