@@ -36,17 +36,32 @@ import type { RecordAccess } from "./personal-data/access.ts";
 import { createAccessLog } from "./personal-data/access.ts";
 import {
   createDisposableKey,
+  isSealed,
   type PersonalKey,
+  type SealArgs,
+  type SealedValue,
+  seal,
   TENANT_KEY_ALGORITHM,
   TENANT_KEY_USAGES,
 } from "./personal-data/crypto.ts";
 import type { PersonalDataExportUnderSeveralLaws } from "./personal-data/export.ts";
 import type { Forgetting } from "./personal-data/forgettings.ts";
 import { createForgetIntentions, type ForgetIntentions } from "./personal-data/intention.ts";
+import { type KeySources, keySourcesOf, openKeyHierarchy } from "./personal-data/key-hierarchy.ts";
 import { buildKeyWrapper, type CryptoKeyWrapper } from "./personal-data/key-wrapper.ts";
 import { FORGET_LEDGER_STORE_MARK, landedRowIn, landedRowOf } from "./personal-data/landing.ts";
 import { ephemeralMasterKey } from "./personal-data/master-key.ts";
-import { marksFingerprint } from "./personal-data/resealing.ts";
+import {
+  answerPlace,
+  commandPlaces,
+  eventPlaces,
+  type FieldPlaces,
+  failurePlaces,
+  letterPlaces,
+  type SealedAt,
+  type SealedPlace,
+} from "./personal-data/places.ts";
+import { marksFingerprint, openSealedWith, resealElsewhere } from "./personal-data/resealing.ts";
 import { marksSetFingerprint, withStoredMarks } from "./personal-data/stored-marks.ts";
 import { openTenantKeys, type TenantKeys } from "./personal-data/tenant-keys.ts";
 import {
@@ -60,6 +75,7 @@ import type { SealingSource } from "./projection/runner.ts";
 import { sealingKeySource } from "./read-model/sealing.ts";
 import type { SealingKeySource } from "./read-model/sealing-keys.ts";
 import { guardedLogger } from "./shared/guarded-logger.ts";
+import { isRecord } from "./shared/merge-fields.ts";
 import { tracer } from "./telemetry.ts";
 
 interface OrderState {
@@ -721,6 +737,175 @@ export const withPersonalKeys: WithPersonalKeysFunction = (storage, clock = crea
         }),
       ),
   };
+};
+
+export interface AppKeysArgs {
+  readonly adapter: Adapter;
+  // Those the app was configured with, the adapter's own without.
+  readonly personalData?: Partial<Pick<KeySources, "keyWrapper" | "tenantKeys">>;
+}
+
+export interface AppKeysFunction {
+  (args: AppKeysArgs): Promise<PersonalKeys>;
+}
+
+/**
+ * The persons' keys as an app over the adapter opens them, for a test that writes past it what the
+ * app is to read as its own.
+ */
+export const appKeys: AppKeysFunction = async ({ adapter, personalData = {} }) => {
+  const { keyWrapper, tenantKeys, ephemeral } = keySourcesOf({
+    storage: adapter,
+    personalData: { keyWrapper: null, tenantKeys: null, ...personalData },
+  });
+  const storage = await adapter.createStorage();
+  const hierarchy = await openKeyHierarchy({
+    storage: adapter,
+    master: keyWrapper && (await buildKeyWrapper({ definition: keyWrapper, env: {} })),
+    tenantKeys,
+    ephemeral,
+    opened: storage,
+    tenant: DEFAULT_TENANT,
+    personal: true,
+    env: {},
+    clock: createFixedClock(),
+  });
+  if (hierarchy === null) throw new Error("An app without keys seals nothing");
+  return hierarchy.wrapping.over(storage.personalKeys);
+};
+
+export interface TestSealer {
+  /**
+   * A value sealed for no record yet, of a value sealed so too for one under several keys: it opens
+   * nowhere until it is written where it is kept.
+   */
+  seal(args: Omit<SealArgs, "place">): Promise<SealedValue>;
+  /**
+   * The value as the record that keeps it at `place` holds it, as it is when `seal` did not give it.
+   */
+  placed<Value>(value: Value, place: SealedPlace): Promise<Value>;
+  /**
+   * The payload, or a process's lifecycle event's, with each of its values placed.
+   */
+  keptIn<Payload>(payload: Payload, places: FieldPlaces): Promise<Payload>;
+}
+
+export interface CreateTestSealerFunction {
+  (): TestSealer;
+}
+
+/**
+ * Seals values for tests that make them before the record that holds them.
+ */
+export const createTestSealer: CreateTestSealerFunction = () => {
+  const sealed = new Map<string, Omit<SealArgs, "place">>();
+  const placed = async <Value>(value: Value, place: SealedPlace): Promise<Value> => {
+    const args = isSealed(value) ? sealed.get(value.$personal.iv) : undefined;
+    if (args === undefined) return value;
+    return (await seal({ ...args, place, value: await placed(args.value, place) })) as Value;
+  };
+  const keptIn = async <Payload>(payload: Payload, places: FieldPlaces): Promise<Payload> => {
+    if (!isRecord(payload)) return payload;
+    const kept: Record<string, unknown> = { ...payload };
+    for (const [field, value] of Object.entries(payload)) {
+      kept[field] =
+        field === "state" && !isSealed(value)
+          ? await keptIn(value, places)
+          : await placed(value, places(field).place);
+    }
+    return kept as Payload;
+  };
+  return {
+    seal: async (args) => {
+      const value = await seal({ ...args, place: ["event", "nowhere"] });
+      sealed.set(value.$personal.iv, args);
+      return value;
+    },
+    placed,
+    keptIn,
+  };
+};
+
+export interface PlaceWritesFunction {
+  (
+    storage: Pick<
+      Storage,
+      "eventStore" | "scheduler" | "deadLetterStore" | "subscriberFailures" | "idempotencyStore"
+    >,
+    sealer: TestSealer,
+  ): void;
+}
+
+/**
+ * Has the storage's stores, those of its transactions aside, keep each value `sealer` sealed as
+ * sealed for the record a test writes it in, for one that writes a value to several.
+ */
+export const placeWrites: PlaceWritesFunction = (storage, sealer) => {
+  const { eventStore, scheduler, deadLetterStore, subscriberFailures, idempotencyStore } = storage;
+  const append = eventStore.append.bind(eventStore);
+  eventStore.append = async (args) =>
+    append({
+      ...args,
+      events: await Promise.all(
+        args.events.map(async (event) => ({
+          ...event,
+          payload: await sealer.keptIn(
+            event.payload,
+            eventPlaces({ storedStream: (type) => type }, event),
+          ),
+        })),
+      ),
+    });
+  const schedule = scheduler.schedule.bind(scheduler);
+  scheduler.schedule = async (args) => {
+    const { dedupeKey, command } = args;
+    const places = commandPlaces({ ...command, dedupeKey });
+    return schedule({
+      ...args,
+      command: { ...command, payload: await sealer.keptIn(command.payload, places) },
+    });
+  };
+  const add = deadLetterStore.add.bind(deadLetterStore);
+  deadLetterStore.add = async (letter) => {
+    const { eventId: dedupeKey, eventType: type, aggregateId } = letter;
+    const places = letterPlaces(letter);
+    return add({
+      ...(await sealer.keptIn(letter, places)),
+      ...("payload" in letter
+        ? {
+            payload: await sealer.keptIn(
+              letter.payload,
+              commandPlaces({ dedupeKey, type, aggregateId }),
+            ),
+          }
+        : {}),
+    });
+  };
+  const record = subscriberFailures.record.bind(subscriberFailures);
+  subscriberFailures.record = async (failure) =>
+    record(await sealer.keptIn(failure, failurePlaces(failure)));
+  const put = idempotencyStore.put.bind(idempotencyStore);
+  idempotencyStore.put = async (args) =>
+    put({ ...args, answer: await sealer.placed(args.answer, answerPlace(args).place) });
+};
+
+export interface SealedToFunction {
+  (
+    keys: PersonalKeys,
+    sealed: unknown,
+    from: SealedAt,
+    to: Pick<SealedAt, "place">,
+  ): Promise<SealedValue>;
+}
+
+/**
+ * A value one record holds sealed, as another holds it that the app wrote the same value to.
+ */
+export const sealedTo: SealedToFunction = async (keys, sealed, from, { place }) => {
+  if (!isSealed(sealed)) throw new Error("Not a sealed value");
+  const key = await keys.opened(sealed.$personal.person, sealed.$personal.key);
+  if (key === null) throw new Error("Its key is gone");
+  return resealElsewhere({ sealed, from, to: place, open: openSealedWith(keys) });
 };
 
 export interface RemoveKeysFunction {

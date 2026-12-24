@@ -127,7 +127,9 @@ export const openAll: OpenRowsFunction = (context, rows) =>
 
 // The read model's table as projections and queries use it, over the adapter's: what is written
 // goes in sealed, what is read comes out opened. A patch of personal fields that does not name the
-// row's person reads the rows it changes first, to seal each under its person's key.
+// row's person reads the rows it changes first, to seal each under its person's key; one that names
+// a person throws `ConfigurationError` where it would leave a row of someone else with a personal
+// value of theirs, which their forgetting could then no longer find.
 export const sealedTable: SealedTableFunction = ({
   context,
   table,
@@ -145,12 +147,28 @@ export const sealedTable: SealedTableFunction = ({
     rows: readonly Row[],
     where: Where<Row> | undefined,
   ): Promise<readonly Row[]> => (await read(rows, where)).map(({ row }) => row);
+  // The values a row holds are its person's, under their key: they never go to someone else with it.
+  const checkPersonChange = async (patch: Row, where: Where<Row> | undefined): Promise<void> => {
+    const { person } = layout;
+    if (person === null || patch[person] === undefined) return;
+    const left = layout.personal.filter(({ field }) => patch[field] === undefined);
+    if (left.length === 0) return;
+    for (const row of await unfiltered.findMany(where === undefined ? {} : { where })) {
+      if (row[person] === patch[person]) continue;
+      const kept = left.find(({ field }) => row[field] !== undefined && row[field] !== null);
+      if (kept === undefined) continue;
+      throw new ConfigurationError(
+        `Read model "${layout.readModel}": an update names another person in "${person}" and leaves "${kept.field}", marked .personal(), which holds a value of the one before: write "${kept.field}" too, or delete the row and insert it again`,
+      );
+    }
+  };
   return {
     upsert: async (row) => table.upsert(await whole(row)),
     insert: async (row) => table.insert(await whole(row)),
     update: async (where, patch) => {
       const stored = await storedWhere({ context, where });
       const touches = layout.personal.some(({ field }) => patch[field] !== undefined);
+      await checkPersonChange(patch, stored);
       if (!touches) return table.update(stored ?? {}, patch);
       if (layout.person !== null && typeof patch[layout.person] === "string") {
         const values = await sealedValues({

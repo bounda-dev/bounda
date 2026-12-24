@@ -25,9 +25,10 @@ import type { ChangeReport } from "./access.ts";
 import { sealedKeys } from "./commands.ts";
 import type { PersonalKey } from "./crypto.ts";
 import { categoryOf, createDisposableKey, isSealed, unseal } from "./crypto.ts";
-import { openTextWith } from "./errors.ts";
+import { failureText, openTextWith } from "./errors.ts";
 import type { ForgetIntentions } from "./intention.ts";
 import { olderShapeOf } from "./older-shapes.ts";
+import { eventPlaces } from "./places.ts";
 import {
   checkReachable,
   currentNamingOf,
@@ -42,6 +43,7 @@ import {
   redactedMatcher,
   redactWithin,
   scrubKeyHolders,
+  scrubPlaces,
   scrubStores,
 } from "./redaction.ts";
 import { checkRedactionTargets, targetUnderCurrentName } from "./redaction-targets.ts";
@@ -393,16 +395,18 @@ export interface SettleRedactionFunction {
 
 const openValues = async (
   keys: PersonalKeys,
-  { personId, values }: RedactionScrubPayload,
+  { dedupeKey, command }: ScheduledCommand,
 ): Promise<readonly RedactedValue[]> => {
+  const { personId, values } = command.payload as RedactionScrubPayload;
+  const places = scrubPlaces({ dedupeKey, personId });
   const opened: RedactedValue[] = [];
-  for (const sealed of values) {
+  for (const [index, sealed] of values.entries()) {
     const key = await keys.opened(personId, sealed.$personal.key);
     if (key === null) continue;
     opened.push({
       category: categoryOf(sealed),
-      value: await unseal({ key, sealed }),
-      sealed,
+      value: await unseal({ key, sealed, ...places("values", index) }),
+      key,
     });
   }
   return opened;
@@ -469,13 +473,14 @@ const writtenSince = async (
     for (const event of batch) {
       const holder = holderOf(event);
       if (holder === null) continue;
+      const places = eventPlaces(aggregates, event);
       const opened: Record<string, unknown> = { ...holder };
       const holding: string[] = [];
       for (const field of Object.keys(holder)) {
         const stored = holder[field];
         if (!isSealed(stored)) continue;
         const key = await keyOf(stored.$personal.person, stored.$personal.key);
-        opened[field] = await unseal({ key, sealed: stored });
+        opened[field] = await unseal({ key, sealed: stored, ...places(field) });
         if (key !== null && equal(opened[field])) holding.push(field);
       }
       const current = currentHolding(aggregates, event, opened, equal);
@@ -510,7 +515,7 @@ export const settleRedaction: SettleRedactionFunction = async ({
   const payload = entry.command.payload as RedactionScrubPayload;
   const { personId } = payload;
   const outside = wrapping.over(storage.personalKeys);
-  const values = await openValues(outside, payload);
+  const values = await openValues(outside, entry);
   if (values.length > 0) {
     const matcher = redactedMatcher(personId, values);
     const since = await writtenSince(redactions, outside, payload, matcher.equal, batchSize);
@@ -555,7 +560,7 @@ export const settleRedaction: SettleRedactionFunction = async ({
     for (const failure of await storage.subscriberFailures.list()) {
       const reads = failure.readPersons?.includes(personId) === true;
       if (failure.person !== personId && failure.person !== null && !reads) continue;
-      const text = await quotingText(failure, open, matcher, personId, disposable);
+      const text = await quotingText(failureText(failure), open, matcher, personId, disposable);
       if (text !== null) {
         await storage.subscriberFailures.reseal(failure.subscriber, {
           eventId: failure.eventId,

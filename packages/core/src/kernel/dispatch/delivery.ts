@@ -3,7 +3,8 @@ import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts"
 import type { ErrorText } from "../../config/types.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
-import { type ReadableEvents, type UnreadableEvent, unreadOf } from "../aggregate/upcasting.ts";
+import { unreadOf } from "../aggregate/unread.ts";
+import type { ReadableEvents, UnreadableEvent } from "../aggregate/upcasting.ts";
 import { type ErrorFields, errorFields } from "../shared/error-fields.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
 

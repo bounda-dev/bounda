@@ -239,6 +239,8 @@ export const buildAggregates: BuildAggregatesFunction = ({ registry, ports, conf
     }),
     ...indexCommands(all),
     storedMarks: NO_STORED_MARKS,
+    // Until a store's lineages say otherwise, as `withStreamNames` has them.
+    storedStream: (aggregateType) => aggregateType,
     categories: new Set(categoryNamesOf(registry)),
   };
 };

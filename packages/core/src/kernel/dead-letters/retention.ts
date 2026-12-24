@@ -10,9 +10,10 @@ import type { Logger } from "../../contracts/logger.ts";
 import type { AccessOutcome } from "../../modules/audit.ts";
 import type { RecordAccess } from "../personal-data/access.ts";
 import { sealedKeys } from "../personal-data/commands.ts";
-import { openTextWith, textPersons } from "../personal-data/errors.ts";
+import { letterText, type OpenTextFunction, openTextWith } from "../personal-data/errors.ts";
 import { HELD_RECHECK_MS, stillOpens } from "../personal-data/held-text.ts";
 import { createPause } from "../personal-data/hold.ts";
+import { textPersons } from "../personal-data/places.ts";
 import { restrictedAmong } from "../personal-data/restricted-reads.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 import { createLease } from "../shared/lease.ts";
@@ -174,13 +175,13 @@ export const createDeadLetterRetention: CreateDeadLetterRetentionFunction = ({
   const holdOf = async (
     letter: StoredDeadLetter,
     restricted: (person: string) => Promise<boolean>,
-    open: (value: StoredDeadLetter["errorMessage"]) => Promise<string | null>,
+    open: OpenTextFunction,
   ): Promise<Hold> => {
     const sealedUnder = textPersons(letter);
     const restrictedText = (await Promise.all(sealedUnder.map(restricted))).includes(true);
     const holders = [
       ...(letter.persons ?? []).map(({ person }) => person),
-      ...(!restrictedText || (await stillOpens(open, letter.errorMessage)) ? sealedUnder : []),
+      ...(!restrictedText || (await stillOpens(open, letterText(letter))) ? sealedUnder : []),
     ];
     return { holders, holds: (await Promise.all(holders.map(restricted))).includes(true) };
   };

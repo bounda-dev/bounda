@@ -7,7 +7,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { storedAggregateType } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { readOrThrow } from "../aggregate/upcasting.ts";
+import { readOrThrow } from "../aggregate/unread.ts";
 import { causedBy } from "../shared/causation.ts";
 import type { ReactionOutcome } from "../shared/in-order.ts";
 import type { PendingRetries } from "../shared/pending-retries.ts";

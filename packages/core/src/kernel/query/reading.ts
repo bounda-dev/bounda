@@ -22,8 +22,8 @@ export interface ReadingStores {
   readonly table: Table<Row>;
   readonly client: ReadClient<Row>;
   /**
-   * The persons of the rows read so far, in order, repeats included: the field marked `.person()`,
-   * or, where a statement did not select it, the persons its sealed values name.
+   * The persons of the rows read so far, in order, repeats included, as the field marked
+   * `.person()` names them.
    */
   readonly persons: readonly string[];
   /**
@@ -68,10 +68,10 @@ const primaryKeyOf = (layout: SealedLayout): string =>
  * is left out without one, or with a kept value in the clear. Nor does it answer a condition:
  * `table` takes it for no value, and SQL through `client`, which matches what is stored, reads no
  * row with a kept value but those its `unrestricted` says what it matches by, and none that shows
- * the key or the envelope of one under another name. A sealed value
- * names its person, so a statement need select the field marked `.person()` only beside a personal
- * field kept in the clear, and the primary key or its key field beside such a field of a person a
- * forgetting kept a key of; a row without them is refused. `count` reads no row, so it notes no one; taking `client.raw` is noted
+ * the key or the envelope of one under another name. A statement
+ * selects the field marked `.person()` beside any personal field, and the primary key or its key
+ * field beside one kept in the clear of a person a forgetting kept a key of; a row without them is
+ * refused. `count` reads no row, so it notes no one; taking `client.raw` is noted
  * as a read of rows whose persons are unknown when a personal field is kept in the clear.
  */
 export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view, rawRead }) => {
@@ -83,9 +83,12 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
   let unattributed = false;
   const hideRetained = view === "unrestricted";
   const context = { layout, keys, indexer, event: () => null };
+  const personsOf = ({ row }: OpenedRow): readonly string[] => {
+    const own = layout.person === null ? undefined : row[layout.person];
+    return typeof own === "string" ? [own] : [];
+  };
   const note = (opened: OpenedRow): void => {
-    const own = layout.person === null ? undefined : opened.row[layout.person];
-    const named = typeof own === "string" ? [own] : opened.persons;
+    const named = personsOf(opened);
     persons.push(...named);
     if (opened.retained) for (const person of named) retained.add(person);
   };
@@ -266,12 +269,8 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
       for (const row of visible) note(row);
       return visible;
     }
-    const named = (row: OpenedRow): readonly string[] => {
-      const own = layout.person === null ? undefined : row.row[layout.person];
-      return typeof own === "string" ? [own] : row.persons;
-    };
-    const leftOut = await restricted.among([...new Set(visible.flatMap(named))], view);
-    const read = visible.filter((row) => !named(row).some((person) => leftOut.has(person)));
+    const leftOut = await restricted.among([...new Set(visible.flatMap(personsOf))], view);
+    const read = visible.filter((row) => !personsOf(row).some((person) => leftOut.has(person)));
     for (const row of read) note(row);
     return read;
   };

@@ -1,8 +1,17 @@
+import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { KeyedPerson, SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
+import type { StoredSubscriberFailure } from "../../adapter/storage/subscriber-failure-store.ts";
 import { type ErrorIdentity, errorDetails, errorIdentity } from "../shared/retry.ts";
 import type { KeyOfFunction } from "./commands.ts";
 import { createDisposableKey, isSealed, seal, unseal } from "./crypto.ts";
+import {
+  type FieldPlaces,
+  failurePlaces,
+  letterPlaces,
+  type SealedAt,
+  type SealedPlace,
+} from "./places.ts";
 import { readersOf, readUnder } from "./reads.ts";
 import { type CategoryKey, inSealingOrder, type PersonalKeys } from "./wrapped-keys.ts";
 
@@ -24,15 +33,17 @@ export interface SealErrorArgs {
    * event it ran on.
    */
   readonly read?: readonly KeyedPerson[];
+  /**
+   * Where the record that keeps the error does.
+   */
+  readonly places: FieldPlaces;
 }
 
 /**
  * An error as a dead letter records it: its identity in the clear, its text sealed under the keys
  * of the person the failed work names, and of each of `readPersons`.
  */
-export interface SealedError extends ErrorIdentity {
-  readonly errorMessage: string | SealedValue;
-  readonly errorStack?: string | SealedValue;
+export interface SealedError extends ErrorIdentity, ErrorText {
   // Whom else the work read data of, by id: absent when nobody.
   readonly readPersons?: readonly string[];
 }
@@ -69,6 +80,7 @@ export interface SealUnderAllFunction {
     under: readonly CategoryKey[],
     person: string,
     value: string | SealedValue,
+    place: SealedPlace,
   ): Promise<SealedValue>;
 }
 
@@ -76,10 +88,10 @@ export interface SealUnderAllFunction {
  * Text sealed under each key in turn, each sealing what the one before sealed, so it opens only
  * while the person holds every one of them.
  */
-export const sealUnderAll: SealUnderAllFunction = async (under, person, value) => {
+export const sealUnderAll: SealUnderAllFunction = async (under, person, value, place) => {
   let sealed: unknown = value;
   for (const { category, key } of under)
-    sealed = await seal({ key, person, category, value: sealed });
+    sealed = await seal({ key, place, person, category, value: sealed });
   return sealed as SealedValue;
 };
 
@@ -97,7 +109,10 @@ export const sealError: SealErrorFunction = async ({
   statePerson = null,
   keys,
   read = [],
+  places,
 }) => {
+  const { place: message } = places("errorMessage");
+  const { place: stack } = places("errorStack");
   const details = errorDetails(error);
   let errorMessage: string | SealedValue = details.message;
   let errorStack: string | SealedValue | undefined = details.stack;
@@ -106,8 +121,8 @@ export const sealError: SealErrorFunction = async ({
   for (const one of [...named, ...readPersons]) {
     if (one === null) continue;
     const under = await keysToSealWith(keys, one, readUnder({ person: one, error, also: read }));
-    errorMessage = await sealUnderAll(under, one, errorMessage);
-    if (errorStack !== undefined) errorStack = await sealUnderAll(under, one, errorStack);
+    errorMessage = await sealUnderAll(under, one, errorMessage, message);
+    if (errorStack !== undefined) errorStack = await sealUnderAll(under, one, errorStack, stack);
   }
   return {
     ...errorIdentity(error),
@@ -117,12 +132,50 @@ export const sealError: SealErrorFunction = async ({
   };
 };
 
+/**
+ * The text of an error as a record keeps it, sealed or in the clear.
+ */
+export interface ErrorText {
+  readonly errorMessage: string | SealedValue;
+  readonly errorStack?: string | SealedValue;
+}
+
+export type ErrorTextField = keyof ErrorText;
+
+/**
+ * That text with where the record keeps it and whom it names.
+ */
+export interface HeldText extends ErrorText {
+  readonly places: FieldPlaces;
+}
+
+export interface LetterTextFunction {
+  (letter: StoredDeadLetter): HeldText;
+}
+
+export const letterText: LetterTextFunction = (letter) => ({
+  errorMessage: letter.errorMessage,
+  ...(letter.errorStack === undefined ? {} : { errorStack: letter.errorStack }),
+  places: letterPlaces(letter),
+});
+
+export interface FailureTextFunction {
+  (failure: StoredSubscriberFailure): HeldText;
+}
+
+// Of a failure as the store keeps it, under the name it keeps its subscriber under.
+export const failureText: FailureTextFunction = (failure) => ({
+  errorMessage: failure.errorMessage,
+  ...(failure.errorStack === undefined ? {} : { errorStack: failure.errorStack }),
+  places: failurePlaces(failure),
+});
+
 export interface OpenTextFunction {
   /**
    * Text as it was sealed, or as it is when it was kept in the clear; `null` once the person it
-   * was sealed under was forgotten.
+   * was sealed under was forgotten, and for a stack the record keeps none of.
    */
-  (value: string | SealedValue): Promise<string | null>;
+  (text: HeldText, field: ErrorTextField): Promise<string | null>;
 }
 
 export interface OpenTextWithFunction {
@@ -134,32 +187,31 @@ export interface OpenTextWithFunction {
  * of them is gone.
  */
 export const openTextWith: OpenTextWithFunction = (keyOf) => {
-  const open = async (value: string | SealedValue): Promise<string | null> => {
+  const open = async (value: string | SealedValue, at: SealedAt): Promise<string | null> => {
     if (typeof value === "string") return value;
-    const opened = await unseal({
-      key: await keyOf(value.$personal.person, value.$personal.key),
-      sealed: value,
-    });
-    return isSealed(opened) ? open(opened) : (opened as string | null);
+    const { person, key } = value.$personal;
+    const opened = await unseal({ key: await keyOf(person, key), sealed: value, ...at });
+    return isSealed(opened) ? open(opened, at) : (opened as string | null);
   };
-  return open;
+  return async (text, field) => {
+    const value = text[field];
+    return value === undefined ? null : open(value, text.places(field));
+  };
 };
 
-export interface SealedText {
-  readonly person: string | null;
-  readonly statePerson?: string;
-  readonly readPersons?: readonly string[];
+export interface OpenedText {
+  readonly errorMessage: string | null;
+  readonly errorStack?: string | null;
 }
 
-export interface TextPersonsFunction {
-  (sealed: SealedText): string[];
+export interface OpenedTextFunction {
+  (open: OpenTextFunction, text: HeldText): Promise<OpenedText>;
 }
 
 /**
- * Everyone a dead letter's or a subscriber failure's error text is sealed under.
+ * The message and the stack opened, the stack left out where the record keeps none.
  */
-export const textPersons: TextPersonsFunction = ({ person, statePerson, readPersons = [] }) => [
-  ...(person === null ? [] : [person]),
-  ...(statePerson === undefined ? [] : [statePerson]),
-  ...readPersons,
-];
+export const openedText: OpenedTextFunction = async (open, text) => ({
+  errorMessage: await open(text, "errorMessage"),
+  ...(text.errorStack === undefined ? {} : { errorStack: await open(text, "errorStack") }),
+});

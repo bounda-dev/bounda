@@ -8,7 +8,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { isRetiredType } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { keepingUnread, readOrThrow, unreadOf } from "../aggregate/upcasting.ts";
+import { keepingUnread, readOrThrow, unreadOf } from "../aggregate/unread.ts";
 import {
   letterCommandOf,
   type StoredCommand,
@@ -52,6 +52,7 @@ import {
 } from "./held-moves.ts";
 import { fieldCategory } from "./marks.ts";
 import { personOfEvent } from "./persons.ts";
+import { commandPlaces, eventPlaces, letterPlaces } from "./places.ts";
 import { lifecycleStateOf, statePersonOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
 import {
@@ -355,9 +356,9 @@ const openedOrUnread = async (
   if (plan.schemaVersion === undefined) return plan.opened(open);
   const opening = { failed: false };
   try {
-    return await plan.opened(async (sealed) => {
+    return await plan.opened(async (sealed, at) => {
       try {
-        return await open(sealed);
+        return await open(sealed, at);
       } catch (error) {
         opening.failed = true;
         throw error;
@@ -408,9 +409,12 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const held =
       process === null ? event.payload : isRecord(event.payload) ? event.payload.state : undefined;
     if (marks === undefined || marks === null || !isRecord(held)) return false;
+    const places = eventPlaces(aggregates, event);
     for (const field of marks.fields) {
       const value = held[field];
-      if (isSealed(value)) await holding.open(value, fieldCategory(marks, field), field);
+      if (isSealed(value)) {
+        await holding.open(value, places(field), fieldCategory(marks, field), field);
+      }
     }
     return (
       holding.held() ||
@@ -680,7 +684,12 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const known = of?.command.schemaVersion ?? stored.schemaVersion;
     if (of === undefined || stored.schemaVersion === known) return "other";
     if (!rewrite || stored.schemaVersion > known || of.command.personal === null) return null;
-    const opened = await openCommandPayload({ payload, keys: outside, keyOf });
+    const opened = await openCommandPayload({
+      payload,
+      places: commandPlaces(stored),
+      keys: outside,
+      keyOf,
+    });
     return planCommandRewrite({ of, stored, payload, opened });
   };
 
@@ -734,6 +743,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         marks: aggregates.commandLineage.get(stored.type)?.command.personal ?? null,
         payload: entry.command.payload,
         aggregateId: entry.command.aggregateId,
+        places: commandPlaces(stored),
         clearIn: clearInOf(clear, () => commandOwnerOf(stored), stored.timestamp, STORED_AT),
       });
       if (plan === "unsealable") nameless.push(entry);
@@ -792,13 +802,16 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         }
         resealed += 1;
         const before = sealedBeforeIn(transaction, () => commandOwnerOf(scheduledCommandOf(entry)));
-        const written = await rewriteCommand(plan, async (value) =>
-          keys.payload(
-            value.person,
-            value.category,
-            entry.scheduledAt ?? null,
-            await before(value),
-          ),
+        const written = await rewriteCommand(
+          plan,
+          async (value) =>
+            keys.payload(
+              value.person,
+              value.category,
+              entry.scheduledAt ?? null,
+              await before(value),
+            ),
+          keys.open,
         );
         if (written.discarded) discarded += 1;
         await transaction.scheduler.reseal({
@@ -934,6 +947,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
                 : null,
             payload: letter.payload,
             aggregateId: letter.aggregateId,
+            places: commandPlaces(stored),
             clearIn: clearInOf(clear, () => commandOwnerOf(stored), stored.timestamp, STORED_AT),
           })
         : null;
@@ -976,6 +990,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     let discarded = false;
     let changed = false;
     let held = false;
+    const { place: message } = letterPlaces(now)("errorMessage");
+    const { place: stack } = letterPlaces(now)("errorStack");
     const before = sealedBeforeIn(transaction, () => commandOwnerOf(letterCommandOf(letter)));
     const rewriting =
       payloadAsRead &&
@@ -990,8 +1006,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     if (whole) held = true;
     if (rewriting) {
       changed = true;
-      const written = await rewriteCommand(rewrite, async (value) =>
-        keys.payload(value.person, value.category, letter.firstFailedAt, await before(value)),
+      const written = await rewriteCommand(
+        rewrite,
+        async (value) =>
+          keys.payload(value.person, value.category, letter.firstFailedAt, await before(value)),
+        keys.open,
       );
       discarded ||= written.discarded;
       stored = written.payload;
@@ -1030,8 +1049,10 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       discarded ||= thrownAway;
       person = named;
       // Around what the work's other readers sealed it under already, if anyone.
-      errorMessage = await sealUnderAll(under, named, errorMessage);
-      if (errorStack !== undefined) errorStack = await sealUnderAll(under, named, errorStack);
+      errorMessage = await sealUnderAll(under, named, errorMessage, message);
+      if (errorStack !== undefined) {
+        errorStack = await sealUnderAll(under, named, errorStack, stack);
+      }
     }
     const sealedForState = textAsRead ? statePerson : null;
     // A move that waits leaves it so, and so does a value no key opens any more.
@@ -1042,9 +1063,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         letter.lastFailedAt,
       );
       discarded ||= thrownAway;
-      errorMessage = await sealUnderAll(under, sealedForState, errorMessage);
+      errorMessage = await sealUnderAll(under, sealedForState, errorMessage, message);
       if (errorStack !== undefined) {
-        errorStack = await sealUnderAll(under, sealedForState, errorStack);
+        errorStack = await sealUnderAll(under, sealedForState, errorStack, stack);
       }
     }
     const ofState = sealedForState ?? now.statePerson;
@@ -1135,7 +1156,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   const answers = async (records: readonly IdempotencyRecord[], now: Date): Promise<Sealed> => {
     let erased = 0;
     for (const [known, until] of current) if (until <= now.getTime()) current.delete(known);
-    for (const { key, answer, expiresAt } of records) {
+    for (const record of records) {
+      const { key, answer, expiresAt } = record;
       const known = `${key}\n${expiresAt}`;
       if (answer === null || current.has(known)) continue;
       if (isEarlierAnswer(answer)) {
@@ -1144,7 +1166,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         erased += 1;
         continue;
       }
-      const opened = await openAnswer({ keys: outside, atRest, answer });
+      const opened = await openAnswer({ keys: outside, atRest, record });
       if (opened !== null && (opened.marks ?? null) === marks) {
         current.set(known, Date.parse(expiresAt));
         continue;

@@ -3,7 +3,7 @@ import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { isRetiredType } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { unreadOf } from "../aggregate/upcasting.ts";
+import { unreadOf } from "../aggregate/unread.ts";
 import {
   letterCommandOf,
   type StoredCommand,
@@ -17,6 +17,7 @@ import { olderCommandShapeOf } from "./command-shapes.ts";
 import { commandOwner, eventOwner, STORED_AT } from "./field-categories.ts";
 import type { PersonalMarks } from "./marks.ts";
 import { type OlderShape, olderShapeOf } from "./older-shapes.ts";
+import { commandPlaces, eventPlaces, type FieldPlaces } from "./places.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 
 export interface PlacedValuesArgs {
@@ -34,6 +35,7 @@ export interface HeldRecord {
   readonly owner: string;
   readonly marks: PersonalMarks;
   readonly held: Held;
+  readonly places: FieldPlaces;
   // The shapes one stored in an older shape takes.
   readonly older: () => OlderShape | null;
   readonly timestamp: string;
@@ -69,6 +71,7 @@ export const eventRecord: EventRecordFunction = ({ aggregates, processes }, even
     owner,
     marks,
     held,
+    places: eventPlaces(aggregates, event),
     older: () => olderShapeOf({ event, aggregates }),
     timestamp: event.timestamp,
     position: event.position,
@@ -93,6 +96,7 @@ const commandRecord: CommandRecordFunction = ({ aggregates }, stored, payload) =
     owner: commandOwner(of),
     marks,
     held: payload,
+    places: commandPlaces(stored),
     older: () => olderCommandShapeOf({ of, stored }),
     timestamp: stored.timestamp,
     position: STORED_AT,

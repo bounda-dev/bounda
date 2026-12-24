@@ -7,6 +7,8 @@ import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { letterCommandOf, scheduledCommandOf } from "../command/stored-commands.ts";
 import { freshMark } from "../read-model/seal-marks.ts";
 import { createLease, LEASE_MS } from "../shared/lease.ts";
 import type { RecordAccess } from "./access.ts";
@@ -14,6 +16,16 @@ import { type AtRestSealer, isSealedAtRest } from "./at-rest.ts";
 import { type DatabaseKey, epochNumber } from "./blind-index.ts";
 import { isSealed } from "./crypto.ts";
 import { createPause } from "./hold.ts";
+import {
+  answerPlace,
+  commandPlaces,
+  eventPlaces,
+  type FieldPlaces,
+  failurePlaces,
+  letterPlaces,
+  type SealedAt,
+} from "./places.ts";
+import { REDACTION_SCRUB_COMMAND, scrubPlaces } from "./redaction.ts";
 import { createRekeying, type Rekeying } from "./rekeying.ts";
 import { ROTATION_CHECK_INTERVAL_MS } from "./rotation.ts";
 import type { TenantKeys } from "./tenant-keys.ts";
@@ -148,6 +160,7 @@ export interface CreatePersonalDataResealArgs {
   readonly wrapping: PersonalKeyWrapping;
   readonly tenantKeys: Pick<TenantKeys, "kids" | "rotate" | "refresh">;
   readonly databaseKey: DatabaseKey | null;
+  readonly aggregates: Pick<AggregatesRuntime, "storedStream">;
   readonly readModels: ResealReadModels;
   readonly batchSize: number;
   readonly clock: Clock;
@@ -201,6 +214,7 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
   wrapping,
   tenantKeys,
   databaseKey,
+  aggregates,
   readModels,
   batchSize,
   clock,
@@ -305,7 +319,7 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
         eventId: event.id,
       });
       if (current === null) continue;
-      const payload = await rekeying.payload(current.payload);
+      const payload = await rekeying.payload(current.payload, eventPlaces(aggregates, current));
       if (payload !== current.payload) {
         resealed.push({ position: current.position, payload, person: current.person });
       }
@@ -313,6 +327,11 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
     if (resealed.length > 0) await transaction.eventStore.reseal(resealed);
     return resealed.length;
   };
+
+  const storedPlaces = (entry: ScheduledCommand): FieldPlaces =>
+    entry.command.type === REDACTION_SCRUB_COMMAND
+      ? scrubPlaces({ dedupeKey: entry.dedupeKey, personId: entry.command.aggregateId })
+      : commandPlaces(scheduledCommandOf(entry));
 
   const rewriteScheduled = async (
     transaction: StorageTransaction,
@@ -324,7 +343,7 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
       const current = await transaction.scheduler.get(dedupeKey);
       if (current === null) continue;
       const from = current.command.payload;
-      const payload = await rekeying.payload(from);
+      const payload = await rekeying.payload(from, storedPlaces(current));
       const before = current.persons ?? [];
       const persons = await rekeying.persons(before);
       if (payload === from && persons === before) continue;
@@ -343,10 +362,16 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
     for (const { id } of letters) {
       const letter = await transaction.deadLetterStore.get(id);
       if (letter === null) continue;
-      const errorMessage = await rekeying.text(letter.errorMessage);
+      const places = letterPlaces(letter);
+      const errorMessage = await rekeying.text(letter.errorMessage, places("errorMessage"));
       const errorStack =
-        letter.errorStack === undefined ? undefined : await rekeying.text(letter.errorStack);
-      const payload = await rekeying.payload(letter.payload);
+        letter.errorStack === undefined
+          ? undefined
+          : await rekeying.text(letter.errorStack, places("errorStack"));
+      const payload = await rekeying.payload(
+        letter.payload,
+        commandPlaces(letterCommandOf(letter)),
+      );
       const persons =
         letter.persons === undefined ? undefined : await rekeying.persons(letter.persons);
       if (
@@ -434,9 +459,12 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
     const rekeying = createRekeying(outside);
     let resealed = 0;
     for (const failure of await storage.subscriberFailures.list()) {
-      const errorMessage = await rekeying.text(failure.errorMessage);
+      const places = failurePlaces(failure);
+      const errorMessage = await rekeying.text(failure.errorMessage, places("errorMessage"));
       const errorStack =
-        failure.errorStack === undefined ? undefined : await rekeying.text(failure.errorStack);
+        failure.errorStack === undefined
+          ? undefined
+          : await rekeying.text(failure.errorStack, places("errorStack"));
       if (errorMessage === failure.errorMessage && errorStack === failure.errorStack) continue;
       await storage.subscriberFailures.reseal(failure.subscriber, {
         eventId: failure.eventId,
@@ -456,18 +484,19 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
     rekeying: Rekeying,
     atRest: AtRestSealer | null,
     answer: StoredAnswer,
+    at: SealedAt,
   ): Promise<StoredAnswer | null> => {
     if (isSealedAtRest(answer)) {
       if (atRest === null) return answer;
       let text: string;
       try {
-        text = await atRest.open(answer);
+        text = await atRest.open(answer, at.place);
       } catch {
         return null;
       }
-      return atRest.seal(text);
+      return atRest.seal(text, at.place);
     }
-    return isSealed(answer) ? rekeying.sealed(answer) : answer;
+    return isSealed(answer) ? rekeying.sealed(answer, at) : answer;
   };
 
   const rewriteAnswers = async (
@@ -481,7 +510,7 @@ export const createPersonalDataReseal: CreatePersonalDataResealFunction = ({
     for (const { key } of records) {
       const current = await transaction.idempotencyStore.get({ key, now });
       if (current === null || current.answer === null) continue;
-      const answer = await answerOf(rekeying, atRest, current.answer);
+      const answer = await answerOf(rekeying, atRest, current.answer, answerPlace(current));
       if (answer === null) {
         await transaction.idempotencyStore.erase({ key, now });
         resealed += 1;

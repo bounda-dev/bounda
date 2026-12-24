@@ -38,6 +38,7 @@ import {
 } from "./event-store.ts";
 import { fenceOf } from "./fences.ts";
 import { personOfEvent } from "./persons.ts";
+import { eventPlaces } from "./places.ts";
 
 const registry: Registry = stamped({
   aggregates: {
@@ -605,6 +606,7 @@ describe("withPersonalData", () => {
     const stored = first?.payload as Readonly<Record<string, SealedValue>>;
     const name = await seal({
       key: await createDisposableKey(),
+      place: eventPlaces(aggregates, first as StoredEvent)("name").place,
       person: "c-1",
       category: "profile",
       value: "Ana",
@@ -1526,27 +1528,5 @@ describe("carryOpening", () => {
       Array(4).fill({ note }),
     );
     expect(told).toBe(1);
-  });
-
-  it("tells a field the values of several persons give by each one's envelope, the field's own first", () => {
-    const to = event("e-2");
-    const own = { person: "c-1", category: "invoices" };
-    const extra = { person: "c-1", category: "default" };
-    const remark = { person: "c-2", category: "contact" };
-    carryOpening({
-      from: event("e-1"),
-      to,
-      envelopes: () => ({
-        envelopes: { note: own },
-        givers: {},
-        shared: { note: [extra, remark, own] },
-      }),
-    });
-
-    expect([envelopesIn(to, "c-1"), envelopesIn(to, "c-2"), envelopesIn(to, "c-3")]).toEqual([
-      { note: own },
-      { note: remark },
-      { note: own },
-    ]);
   });
 });

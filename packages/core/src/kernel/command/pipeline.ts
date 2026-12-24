@@ -727,6 +727,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
         keys,
         atRest,
         answer: { key, fingerprint, outcome, marks },
+        filed,
         person,
         marks: runtime.personal,
         payload: parsed,
@@ -786,6 +787,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
         const delay = options.delay;
         // Before any transaction opens, since the key store it may write to is the storage's own.
         const sealed = await sealCommandPayload({
+          dedupeKey: scheduledCommandKey(commandId),
           type,
           aggregateId,
           payload: input,
@@ -888,14 +890,11 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
             found = await stores.idempotencyStore.get({ key: filed, now: clock.now() });
           }
           if (found === null) return null;
-          const remembered =
-            found.answer === null
-              ? null
-              : await openAnswer({
-                  keys: storage.personalKeys,
-                  atRest: storage.atRest,
-                  answer: found.answer,
-                });
+          const remembered = await openAnswer({
+            keys: storage.personalKeys,
+            atRest: storage.atRest,
+            record: found,
+          });
           // Sealed under other marks, it may quote what these mark, under no key of theirs.
           if (remembered === null || (remembered.marks ?? null) !== marks) {
             throw new IdempotentAnswerErasedError({

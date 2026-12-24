@@ -2,6 +2,7 @@ import type { ReadModelTransaction } from "../../adapter/adapter.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import type { FieldType } from "../../modules/view.ts";
 import { type PersonalKey, seal, unseal } from "../personal-data/crypto.ts";
+import { rowPlaces } from "../personal-data/places.ts";
 import { digest } from "./fingerprint.ts";
 import {
   fingerprintIn,
@@ -71,6 +72,7 @@ export const settledPatch: SettledPatchFunction = async ({ context, stored, rein
   const { layout, keys } = context;
   const person = layout.person === null ? null : stored[layout.person];
   const owner = typeof person === "string" ? person : null;
+  const places = rowPlaces(layout.readModel, owner);
   const patch: Row = {};
   for (const field of layout.personal) {
     const value = stored[field.field];
@@ -104,7 +106,13 @@ export const settledPatch: SettledPatchFunction = async ({ context, stored, rein
       // A value of no one is sealed under a key no one keeps: never read, and never in the clear.
       const key = await keys.forWrite(null, field.category, null);
       patch[field.field] = JSON.stringify(
-        await seal({ key, person: "", category: field.category, value: clear }),
+        await seal({
+          key,
+          place: places(field.field).place,
+          person: "",
+          category: field.category,
+          value: clear,
+        }),
       );
       patch[field.keyField] = keyTextOf(null);
       if (field.indexField !== null) patch[field.indexField] = null;
@@ -126,7 +134,7 @@ export const settledPatch: SettledPatchFunction = async ({ context, stored, rein
     if (field.sealed && !missingKey && !missingIndex) continue;
     const { person: sealedFor, key: fingerprint } = envelope.$personal;
     const key = await keys.forOpen(sealedFor, fingerprint);
-    const opened = key === null ? null : await unseal({ key, sealed: envelope });
+    const opened = await unseal({ key, sealed: envelope, ...places(field.field) });
     if (missingKey) {
       patch[field.keyField] = keyTextOf(key);
       if (key === null && field.indexField !== null) patch[field.indexField] = null;

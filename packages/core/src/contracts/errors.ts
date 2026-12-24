@@ -630,6 +630,40 @@ export class ChainDepthExceededError extends BoundaError {
   }
 }
 
+export interface SealedElsewhereErrorArgs {
+  /**
+   * The record the value was read from: `event e-1 of order:o-1`, `read model customers`.
+   */
+  readonly record: string;
+  /**
+   * The field of it that holds the value, or what keeps it in a record without fields.
+   */
+  readonly field: string;
+}
+
+/**
+ * Thrown when a sealed value does not open where it is stored: it was sealed for another record,
+ * field or person and copied there, or what the store keeps of it changed since. A value opens only
+ * in the place it was sealed in, for the person it was sealed for, so whoever writes to the database
+ * without the app's keys cannot have the app open one for them. Nothing of the record is handed out.
+ * Bounda never moves a value so: something else wrote to the database, and the record reads again
+ * once it is put back as it was, from a backup; a read model's rows, once it is rebuilt.
+ */
+export class SealedElsewhereError extends BoundaError {
+  readonly record: string;
+  readonly field: string;
+
+  constructor({ record, field }: SealedElsewhereErrorArgs, options?: ErrorOptions) {
+    super(
+      "SEALED_ELSEWHERE",
+      `The sealed value in "${field}" of ${record} does not open there: it was sealed for another record, field or person, or was altered since. Put the record back from a backup, or rebuild the read model that holds it`,
+      options,
+    );
+    this.record = record;
+    this.field = field;
+  }
+}
+
 /**
  * Thrown in an app from `createTestApp` when a snapshot does not stand for its stream: the state
  * folded from it differs from the one folded from the first event, or the state cannot be

@@ -28,7 +28,12 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { storedLineageOf } from "../aggregate/stored-lineage.ts";
 import { checkRetiredMarks, checkStoredTypes } from "../aggregate/stored-types.ts";
 import { withEventGuard } from "../events/guarded-storage.ts";
-import { type StreamNames, streamNamesOf, withLineage } from "../events/stream-lineage.ts";
+import {
+  type StreamNames,
+  streamNamesOf,
+  withLineage,
+  withStreamNames,
+} from "../events/stream-lineage.ts";
 import { lawsOf } from "../laws/declared.ts";
 import type { Law } from "../laws/law.ts";
 import {
@@ -190,12 +195,13 @@ export const databaseRulesOf: DatabaseRulesOfFunction = ({ registry, config, rec
     processLineagesOf({ registry, aggregates: lineage.aggregates }),
     lineage.processes,
   );
+  const names = streamNamesOf({ aggregates: lineage.aggregates, processes });
   return {
-    ...withRecordedMarks({ ...rules, aggregates: lineage.aggregates }, recorded.marks),
-    streams: {
-      names: streamNamesOf({ aggregates: lineage.aggregates, processes }),
-      problems: lineage.problems,
-    },
+    ...withRecordedMarks(
+      { ...rules, aggregates: withStreamNames(lineage.aggregates, names) },
+      recorded.marks,
+    ),
+    streams: { names, problems: lineage.problems },
   };
 };
 

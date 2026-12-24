@@ -1,18 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { TenantFrozenError } from "../../contracts/errors.ts";
+import { SealedElsewhereError, TenantFrozenError } from "../../contracts/errors.ts";
 import { createMemoryIndexKeyStore } from "../../memory/index-key-store.ts";
 import { createMemoryTenancyStore } from "../../memory/tenancy-store.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import { openTestTenantKeys, testMaster } from "../test-support.ts";
 import { epochMark, epochNumber, indexedText, openDatabaseKey } from "./blind-index.ts";
 import { fingerprintOf, generateWrappableKey, toBase64, withRawKey } from "./crypto.ts";
+import type { SealedPlace } from "./places.ts";
 import { RESEAL_SWITCH_MS } from "./reseal.ts";
 import type { TenantKeys } from "./tenant-keys.ts";
 import { createPersonalKeyWrapping, UNWRAPPED_KEY_TTL_MS } from "./wrapped-keys.ts";
 
 const wrappingUnder = (tenantKeys: TenantKeys) =>
   createPersonalKeyWrapping({ tenantKeys, master: testMaster, clock: createFixedClock() });
+const place: SealedPlace = ["answer", "k-1"];
+
 describe("indexedText", () => {
   it("indexes a value by its JSON, a date by its ISO string, and a JSON field whatever the order of its keys", () => {
     expect(indexedText("string", "a@x")).toBe('"a@x"');
@@ -52,9 +55,9 @@ describe("openDatabaseKey", () => {
       clock,
     });
     expect(await elsewhere.indexer.index(args)).not.toBe(index);
-    const sealed = await one.atRest.seal("state");
-    expect(await other.atRest.open(sealed)).toBe("state");
-    await expect(elsewhere.atRest.open(sealed)).rejects.toThrow();
+    const sealed = await one.atRest.seal("state", place);
+    expect(await other.atRest.open(sealed, place)).toBe("state");
+    await expect(elsewhere.atRest.open(sealed, place)).rejects.toThrow();
   });
 
   it("rewraps a key wrapped under an older version of the tenant's key under the one in force", async () => {
@@ -172,8 +175,8 @@ describe("openDatabaseKey", () => {
         type: "string",
         value: "a@x",
       });
-      const sealed = await opened.atRest.seal("state");
-      expect(await opened.atRest.open(sealed)).toBe("state");
+      const sealed = await opened.atRest.seal("state", place);
+      expect(await opened.atRest.open(sealed, place)).toBe("state");
       expect(exported).not.toHaveBeenCalled();
       expect(imported).not.toHaveBeenCalled();
       // Only to seal the state and to check the key against its fingerprint.
@@ -193,7 +196,7 @@ describe("openDatabaseKey", () => {
     const opened = await openDatabaseKey({ store, wrapping, clock, ttlMs: 1_000 });
     const args = { readModel: "customers", field: "email", type: "string" as const, value: "a@x" };
     const before = await opened.indexer.index(args);
-    const sealedBefore = await opened.atRest.seal("state");
+    const sealedBefore = await opened.atRest.seal("state", place);
     const [lookup] = await opened.atRest.lookups("k-1");
     expect(await opened.atRest.lookups("k-1")).toEqual([lookup]);
     expect(await opened.indexer.indexAll(args)).toEqual([before]);
@@ -210,9 +213,9 @@ describe("openDatabaseKey", () => {
     expect(opened.indexer.epoch).toBe(to.fingerprint);
     expect(await opened.indexer.indexAll(args)).toEqual([after, before]);
     expect(await opened.atRest.lookups("k-1")).toEqual([await opened.atRest.lookup("k-1"), lookup]);
-    expect(await opened.atRest.open(sealedBefore)).toBe("state");
-    const sealedAfter = await opened.atRest.seal("next");
-    expect(await opened.atRest.open(sealedAfter)).toBe("next");
+    expect(await opened.atRest.open(sealedBefore, place)).toBe("state");
+    const sealedAfter = await opened.atRest.seal("next", place);
+    expect(await opened.atRest.open(sealedAfter, place)).toBe("next");
     const pinned = await opened.indexer.pinned();
     expect(pinned.epoch).toBe(to.fingerprint);
     expect(pinned.number).toBe(await epochNumber(to.fingerprint));
@@ -248,7 +251,7 @@ describe("openDatabaseKey", () => {
     marks.set(epochMark("customers"), await epochNumber(from.fingerprint));
     expect((await opened.indexer.forTable(table(false))).epoch).toBe(to.fingerprint);
     expect(await opened.indexer.indexAll(args)).toEqual([after]);
-    await expect(opened.atRest.open(sealedBefore)).rejects.toThrow();
+    await expect(opened.atRest.open(sealedBefore, place)).rejects.toThrow();
     expect(await opened.atRest.lookups("k-1")).toHaveLength(1);
     // A clock set back reads the store again.
     clock.set(new Date(clock.now().getTime() - 10));
@@ -266,7 +269,7 @@ describe("openDatabaseKey", () => {
     const readAt = clock.now().getTime();
     const args = { readModel: "customers", field: "email", type: "string" as const, value: "a@x" };
     const before = await opened.indexer.index(args);
-    const sealedBefore = await opened.atRest.seal("state");
+    const sealedBefore = await opened.atRest.seal("state", place);
     const [lookup] = await opened.atRest.lookups("k-1");
     const from = (await store.get()) as NonNullable<Awaited<ReturnType<typeof store.get>>>;
     const to = (await wrapping.generate()).stored;
@@ -284,8 +287,8 @@ describe("openDatabaseKey", () => {
       expect(await indexer.indexAll(args)).toEqual([before]);
       expect((await indexer.pinned()).epoch).toBe(from.fingerprint);
       expect((await indexer.forTable({} as never)).epoch).toBe(from.fingerprint);
-      expect(await atRest.open(await atRest.seal("next"))).toBe("next");
-      expect(await atRest.open(sealedBefore)).toBe("state");
+      expect(await atRest.open(await atRest.seal("next", place), place)).toBe("next");
+      expect(await atRest.open(sealedBefore, place)).toBe("state");
       expect(await atRest.lookup("k-1")).toBe(lookup);
       expect(await atRest.lookups("k-1")).toEqual([lookup]);
     }
@@ -301,7 +304,7 @@ describe("openDatabaseKey", () => {
     expect(indexerAfter.epoch).toBe(to.fingerprint);
     expect(after).not.toBe(before);
     expect(await indexerAfter.indexAll(args)).toEqual([after, before]);
-    expect(await atRestAfter.open(sealedBefore)).toBe("state");
+    expect(await atRestAfter.open(sealedBefore, place)).toBe("state");
     expect(await atRestAfter.lookups("k-1")).toEqual([await atRestAfter.lookup("k-1"), lookup]);
     // A table under the previous key by its mark is written under it by what was held, too.
     const marks = new Map<string, number>([
@@ -321,7 +324,7 @@ describe("openDatabaseKey", () => {
     expect(await (await indexerAfter.forTable(table)).index(args)).toBe(before);
     // What the earlier transaction holds is as it took it.
     expect(await indexer.index(args)).toBe(before);
-    await expect(atRest.open(await atRestAfter.seal("later"))).rejects.toThrow();
+    await expect(atRest.open(await atRestAfter.seal("later", place), place)).rejects.toThrow();
   });
 
   it("leaves a transaction that took the keys as old as they may be a whole key cache's time to end before a reseal seals again", () => {
@@ -369,7 +372,7 @@ describe("openDatabaseKey across a reseal", () => {
     vi.restoreAllMocks();
   });
 
-  it("fails to open what neither key sealed with the cipher's own error", async () => {
+  it("fails to open what neither key sealed there, keeping the cipher's own error", async () => {
     const store = createMemoryIndexKeyStore();
     const clock = createFixedClock();
     const opened = await openDatabaseKey({
@@ -382,9 +385,11 @@ describe("openDatabaseKey across a reseal", () => {
       wrapping: wrappingUnder(await openTestTenantKeys()),
       clock,
     });
-    const error = await opened.atRest.open(await other.atRest.seal("x")).catch((caught) => caught);
-    expect(error).toBeInstanceOf(Error);
-    expect(error).not.toBeInstanceOf(TypeError);
+    const error = await opened.atRest
+      .open(await other.atRest.seal("x", place), place)
+      .catch((caught) => caught);
+    expect(error).toBeInstanceOf(SealedElsewhereError);
+    expect((error as SealedElsewhereError).cause).toMatchObject({ name: "OperationError" });
   });
 
   it("numbers an epoch by the first 31 bits of its SHA-256", async () => {

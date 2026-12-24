@@ -4,7 +4,7 @@ import { ConcurrencyError, NotFoundError } from "../../contracts/errors.ts";
 import { type StoredEvent, streamId } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import { RUNTIME_SCHEMA_VERSION } from "../../modules/bounda-events.ts";
-import { keepingUnread, unreadOf } from "../aggregate/upcasting.ts";
+import { keepingUnread, unreadOf } from "../aggregate/unread.ts";
 import { hidingRetained } from "../personal-data/event-store.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import type { ProcessRuntime } from "./build-processes.ts";

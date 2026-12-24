@@ -12,9 +12,14 @@ import {
 } from "./crypto.ts";
 import type { EnvelopedField, Envelopes } from "./event-store.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import { commandPlaces, type FieldPlaces } from "./places.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
 export interface SealCommandPayloadArgs {
+  /**
+   * What the command is scheduled under.
+   */
+  readonly dedupeKey: string;
   readonly type: string;
   readonly aggregateId: string;
   readonly payload: unknown;
@@ -94,19 +99,30 @@ export const sealCommandPayload: SealCommandPayloadFunction = async (args) => {
   const present = marks.fields.filter((field) => payload[field] !== undefined);
   if (present.length === 0) return { payload, persons: [] };
   const person = personOf(args, payload, marks.person);
+  const places = commandPlaces(args);
   const sealed: Record<string, unknown> = { ...payload };
   const persons = new Map<string, KeyedPerson>();
   for (const field of present) {
     const category = fieldCategory(marks, field);
     const key = await keyInForce(keys, person, category);
     persons.set(key.fingerprint, { person, fingerprint: key.fingerprint });
-    sealed[field] = await seal({ key, person, category, value: payload[field] });
+    sealed[field] = await seal({
+      key,
+      place: places(field).place,
+      person,
+      category,
+      value: payload[field],
+    });
   }
   return { payload: sealed, persons: [...persons.values()] };
 };
 
 export interface OpenCommandPayloadArgs {
   readonly payload: unknown;
+  /**
+   * Of the stored command it is the payload of.
+   */
+  readonly places: FieldPlaces;
   readonly keys: PersonalKeys;
   /**
    * Keys already read, shared with what else the caller opens; read from `keys` otherwise.
@@ -140,6 +156,7 @@ export interface OpenCommandPayloadFunction {
  */
 export const openCommandPayload: OpenCommandPayloadFunction = async ({
   payload,
+  places,
   keys,
   keyOf = sealedKeys(keys),
 }) => {
@@ -160,7 +177,7 @@ export const openCommandPayload: OpenCommandPayloadFunction = async ({
         : { person, fingerprint: heldFingerprint(key) };
       opened.set(keyedPersonId(held), held);
     }
-    unsealed[field] = await unseal({ key, sealed: value });
+    unsealed[field] = await unseal({ key, sealed: value, ...places(field) });
   }
   return { payload: unsealed, forgotten, opened: [...opened.values()], envelopes };
 };

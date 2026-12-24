@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
+import { SealedElsewhereError } from "../../contracts/errors.ts";
 import {
   categoryOf,
   createDisposableKey,
@@ -11,39 +12,61 @@ import {
   unseal,
   withRawKey,
 } from "./crypto.ts";
+import type { SealedAt, SealedPlace } from "./places.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const place: SealedPlace = ["event", "e-1", "Registered", "customer", "c-1", "email"];
+const at: SealedAt = { place, named: ["c-1"] };
+
 describe("personal data crypto", () => {
   it("seals a value under a person and opens it with the same key, whatever its type", async () => {
     const key = await createDisposableKey();
     for (const value of ["ana@example.com", 42, true, null, { street: "Main 1" }, ["a", "b"]]) {
-      const sealed = await seal({ key, person: "c-1", category: DEFAULT_PERSONAL_CATEGORY, value });
+      const sealed = await seal({
+        key,
+        place,
+        person: "c-1",
+        category: DEFAULT_PERSONAL_CATEGORY,
+        value,
+      });
       expect(isSealed(sealed)).toBe(true);
       expect(sealed.$personal.person).toBe("c-1");
       expect(sealed.$personal.key).toBe(key.fingerprint);
-      expect(await unseal({ key, sealed })).toEqual(value);
+      expect(await unseal({ key, sealed, ...at })).toEqual(value);
     }
   });
 
   it("names the category in the envelope only when it is not the default one", async () => {
     const key = await createDisposableKey();
-    const plain = await seal({ key, person: "c-1", category: DEFAULT_PERSONAL_CATEGORY, value: 1 });
+    const plain = await seal({
+      key,
+      place,
+      person: "c-1",
+      category: DEFAULT_PERSONAL_CATEGORY,
+      value: 1,
+    });
     expect(plain.$personal).not.toHaveProperty("category");
     expect(categoryOf(plain)).toBe(DEFAULT_PERSONAL_CATEGORY);
-    const invoices = await seal({ key, person: "c-1", category: "invoices", value: 1 });
+    const invoices = await seal({ key, place, person: "c-1", category: "invoices", value: 1 });
     expect(invoices.$personal.category).toBe("invoices");
     expect(categoryOf(invoices)).toBe("invoices");
-    expect(await unseal({ key, sealed: invoices })).toBe(1);
+    expect(await unseal({ key, sealed: invoices, ...at })).toBe(1);
   });
 
   it("leaves no trace of the value in the sealed text", async () => {
     const key = await createDisposableKey();
     // Long enough that random base64 cannot spell them by chance, as it can `42` or `null`.
     for (const value of ["ana@example.com", { street: "Main Street 1" }]) {
-      const sealed = await seal({ key, person: "c-1", category: DEFAULT_PERSONAL_CATEGORY, value });
+      const sealed = await seal({
+        key,
+        place,
+        person: "c-1",
+        category: DEFAULT_PERSONAL_CATEGORY,
+        value,
+      });
       expect(sealed.$personal.data).not.toContain(JSON.stringify(value));
     }
   });
@@ -53,8 +76,8 @@ describe("personal data crypto", () => {
     expect(one.fingerprint).not.toBe(other.fingerprint);
     expect(one.fingerprint).toHaveLength(24);
     const [first, second] = await Promise.all([
-      seal({ key: one, person: "c-1", category: DEFAULT_PERSONAL_CATEGORY, value: "same" }),
-      seal({ key: one, person: "c-1", category: DEFAULT_PERSONAL_CATEGORY, value: "same" }),
+      seal({ key: one, place, person: "c-1", category: DEFAULT_PERSONAL_CATEGORY, value: "same" }),
+      seal({ key: one, place, person: "c-1", category: DEFAULT_PERSONAL_CATEGORY, value: "same" }),
     ]);
     expect(first.$personal.iv).not.toBe(second.$personal.iv);
     expect(first.$personal.data).not.toBe(second.$personal.data);
@@ -83,6 +106,7 @@ describe("personal data crypto", () => {
     for (let sealing = 0; sealing < 64; sealing += 1) {
       const { $personal } = await seal({
         key,
+        place,
         person: "c-1",
         category: DEFAULT_PERSONAL_CATEGORY,
         value: sealing,
@@ -151,18 +175,62 @@ describe("personal data crypto", () => {
     expect(lent).toEqual(new Uint8Array(32));
   });
 
-  it("opens nothing without a key or with another one, and refuses a value its key should open", async () => {
+  it("opens nothing without a key or with another one", async () => {
     const [key, other] = await Promise.all([createDisposableKey(), createDisposableKey()]);
     const sealed = await seal({
       key,
+      place,
       person: "c-1",
       category: DEFAULT_PERSONAL_CATEGORY,
       value: "ana@example.com",
     });
-    expect(await unseal({ key: null, sealed })).toBeNull();
-    expect(await unseal({ key: other, sealed })).toBeNull();
-    const forged = { $personal: { ...sealed.$personal, data: sealed.$personal.iv } };
-    await expect(unseal({ key, sealed: forged })).rejects.toThrow();
+    expect(await unseal({ key: null, sealed, ...at })).toBeNull();
+    expect(await unseal({ key: other, sealed, ...at })).toBeNull();
+  });
+
+  it("opens a value only where it was sealed, and only as its envelope was written", async () => {
+    const key = await createDisposableKey();
+    const sealed = await seal({ key, place, person: "c-1", category: "contact", value: "ana" });
+    const elsewhere: readonly SealedPlace[] = [
+      ["event", "e-1", "Registered", "customer", "c-1", "phone"],
+      ["event", "e-2", "Registered", "customer", "c-1", "email"],
+      ["event", "e-1", "Registered", "customer", "c-2", "email"],
+      ["event", "e-1", "Registered", "customer", "c-1", "email", 0],
+      ["command", "e-1", "Registered", "customer", "c-1", "email"],
+    ];
+    for (const other of elsewhere) {
+      await expect(unseal({ key, sealed, place: other, named: ["c-1"] })).rejects.toThrow(
+        SealedElsewhereError,
+      );
+    }
+    const { $personal: envelope } = sealed;
+    const { category: _, ...uncategorised } = envelope;
+    for (const written of [
+      { ...envelope, person: "c-2" },
+      { ...envelope, category: "invoices" },
+      uncategorised,
+      { ...envelope, redacted: true as const },
+      { ...envelope, data: envelope.iv },
+      { ...envelope, iv: btoa("another nonce") },
+    ]) {
+      await expect(
+        unseal({ key, sealed: { $personal: written }, place, named: ["c-1", "c-2"] }),
+      ).rejects.toThrow(SealedElsewhereError);
+    }
+    expect(await unseal({ key, sealed, ...at })).toBe("ana");
+  });
+
+  it("opens a value for nobody its record does not name, and says which record and field", async () => {
+    const key = await createDisposableKey();
+    const sealed = await seal({ key, place, person: "c-1", category: "contact", value: "ana" });
+    expect(await unseal({ key, sealed, place, named: ["c-2", "c-1"] })).toBe("ana");
+    for (const named of [[], ["c-2"]]) {
+      await expect(unseal({ key, sealed, place, named })).rejects.toThrow(
+        'The sealed value in "email" of event e-1 (Registered of customer:c-1) does not open there',
+      );
+      // Nothing to refuse of a person forgotten: it is gone wherever it is.
+      expect(await unseal({ key: null, sealed, place, named })).toBeNull();
+    }
   });
 
   it("takes for sealed only an object holding nothing but a complete envelope", () => {

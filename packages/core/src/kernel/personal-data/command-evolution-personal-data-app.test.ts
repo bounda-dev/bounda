@@ -16,7 +16,10 @@ import type { Registry } from "../../modules/registry.ts";
 import { createTestKeys } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
+import { letterCommandOf, scheduledCommandOf } from "../command/stored-commands.ts";
+import { appKeys, sealedTo } from "../test-support.ts";
 import { isSealed } from "./crypto.ts";
+import { commandPlaces, type StoredCommandIdentity } from "./places.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
 const HOUR = 3_600_000;
@@ -250,20 +253,31 @@ const remindAdaWithBob = async (store: Store): Promise<void> => {
   const bob = entries.find(({ command }) => command.aggregateId === "c-2");
   const ada = entries.find(({ command }) => command.aggregateId === "c-1");
   const [letter] = await storage.deadLetterStore.list();
-  const backup = ((bob?.command.payload ?? {}) as Record<string, unknown>).mail;
-  await storage.scheduler.cancel(bob?.dedupeKey ?? "");
-  const persons = [...(ada?.persons ?? []), ...(bob?.persons ?? [])];
+  if (bob === undefined || ada === undefined || letter === undefined) throw new Error("sent");
+  const keys = await appKeys({ adapter: store.open(), personalData: store.personalData });
+  const mail = (bob.command.payload as Record<string, unknown>).mail;
+  const backupIn = (command: StoredCommandIdentity) =>
+    sealedTo(
+      keys,
+      mail,
+      commandPlaces(scheduledCommandOf(bob))("mail"),
+      commandPlaces(command)("backup"),
+    );
+  await storage.scheduler.cancel(bob.dedupeKey);
   await storage.scheduler.reseal({
-    dedupeKey: ada?.dedupeKey ?? "",
-    from: ada?.command.payload,
-    payload: { ...(ada?.command.payload as object), backup },
-    persons,
+    dedupeKey: ada.dedupeKey,
+    from: ada.command.payload,
+    payload: {
+      ...(ada.command.payload as object),
+      backup: await backupIn(scheduledCommandOf(ada)),
+    },
+    persons: [...(ada.persons ?? []), ...(bob.persons ?? [])],
   });
-  await storage.deadLetterStore.reseal(letter?.id ?? "", {
-    person: letter?.person ?? null,
-    errorMessage: letter?.errorMessage ?? "",
-    payload: { ...(letter?.payload as object), backup },
-    persons: [...(letter?.persons ?? []), ...(bob?.persons ?? [])],
+  await storage.deadLetterStore.reseal(letter.id, {
+    person: letter.person,
+    errorMessage: letter.errorMessage,
+    payload: { ...(letter.payload as object), backup: await backupIn(letterCommandOf(letter)) },
+    persons: [...(letter.persons ?? []), ...(bob.persons ?? [])],
   });
 };
 

@@ -7,6 +7,7 @@ import type { RecordAccessArgs } from "../personal-data/access.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { HELD_RECHECK_MS } from "../personal-data/held-text.ts";
 import { HOLD_MS } from "../personal-data/hold.ts";
+import { letterPlaces } from "../personal-data/places.ts";
 import { LEASE_MS } from "../shared/lease.ts";
 import { createRecordingLogger, keysOver } from "../test-support.ts";
 import {
@@ -62,9 +63,14 @@ const setUp = async () => {
   const restrict = (person: string) =>
     persons.restrict(person, { ground: "legal-claims", categories: null, since: start, by: "r-1" });
   // Text sealed under the person's key, as a failed handler's is.
-  const sealed = async (person: string): Promise<Partial<NewDeadLetter>> => {
+  const sealed = async (id: string, person: string): Promise<Partial<NewDeadLetter>> => {
     await keys.create(person, "default");
-    const { errorMessage } = await sealError({ error: new Error("boom"), person, keys });
+    const { errorMessage } = await sealError({
+      error: new Error("boom"),
+      places: letterPlaces({ id, person }),
+      person,
+      keys,
+    });
     return { person, errorMessage };
   };
   const ids = async () => (await store.list()).map(({ id }) => id).sort();
@@ -120,7 +126,7 @@ describe("the retention of dead letters", () => {
   it("records each pass that removed letters in the access log, naming no one, and no other", async () => {
     const { accesses, retention, resolve, restrict, sealed, persons } = await setUp();
     await resolve("retried", later(DAY));
-    await resolve("held", later(DAY), "retried", await sealed("ana"));
+    await resolve("held", later(DAY), "retried", await sealed("held", "ana"));
     await restrict("ana");
     expect(await retention.sweep(later(8 * DAY - 1))).toBe(0);
     expect(accesses).toEqual([]);
@@ -145,7 +151,7 @@ describe("the retention of dead letters", () => {
   it("records a pass that failed once it removed letters as failed, with what it removed by then", async () => {
     const { store, accesses, retention, resolve, sealed, restrict } = await setUp();
     await resolve("retried", later(DAY));
-    await resolve("held", later(DAY), "retried", await sealed("ana"));
+    await resolve("held", later(DAY), "retried", await sealed("held", "ana"));
     await restrict("ana");
     const failure = new Error("store down");
     store.listHeld = () => Promise.reject(failure);
@@ -158,7 +164,7 @@ describe("the retention of dead letters", () => {
 
   it("purges nothing on a pass that only releases held letters", async () => {
     const { store, retention, resolve, restrict, sealed, personalKeys } = await setUp();
-    await resolve("held", later(DAY), "retried", await sealed("ana"));
+    await resolve("held", later(DAY), "retried", await sealed("held", "ana"));
     await restrict("ana");
     expect(await retention.sweep(later(8 * DAY))).toBe(0);
     // Its text opens no more, the restriction outliving the key it was sealed under.
@@ -427,8 +433,8 @@ describe("the retention of dead letters under a restriction", () => {
   it("keeps a letter for a restriction only while its text still opens", async () => {
     const { store, personalKeys, clock, logs, retention, resolve, restrict, sealed, ids } =
       await setUp();
-    await resolve("kept", start, "retried", await sealed("c-1"));
-    await resolve("forgotten", start, "retried", await sealed("c-2"));
+    await resolve("kept", start, "retried", await sealed("kept", "c-1"));
+    await resolve("forgotten", start, "retried", await sealed("forgotten", "c-2"));
     await restrict("c-1");
     await restrict("c-2");
     // c-2 forgotten while restricted: the restriction outlives the key, which nothing brings back.
@@ -487,7 +493,7 @@ describe("the retention of dead letters under a restriction", () => {
 
   it("keeps for its restriction a letter whose text cannot be read, and purges the others", async () => {
     const { keys, logs, retention, resolve, restrict, sealed, ids } = await setUp();
-    await resolve("unreadable", start, "retried", await sealed("c-1"));
+    await resolve("unreadable", start, "retried", await sealed("unreadable", "c-1"));
     await resolve("free", start);
     await restrict("c-1");
     const opened = keys.opened;
@@ -502,7 +508,7 @@ describe("the retention of dead letters under a restriction", () => {
 
   it("opens no text of a letter none of whose persons is restricted", async () => {
     const { store, keys, retention, resolve, sealed } = await setUp();
-    await resolve("a", start, "retried", await sealed("c-1"));
+    await resolve("a", start, "retried", await sealed("a", "c-1"));
     keys.opened = () => Promise.reject(new Error("opened"));
     expect(await retention.sweep(later(7 * DAY))).toBe(1);
     expect(await store.count()).toBe(0);
@@ -510,9 +516,9 @@ describe("the retention of dead letters under a restriction", () => {
 
   it("reads the held letters a page a pass, and again only a while after the last page", async () => {
     const { store, personalKeys, clock, retention, resolve, restrict, sealed } = await setUp();
-    const letter = await sealed("c-1");
     for (let at = 0; at <= DEAD_LETTER_PURGE_LIMIT; at += 1) {
-      await resolve(`l-${String(at).padStart(3, "0")}`, later(at), "retried", letter);
+      const id = `l-${String(at).padStart(3, "0")}`;
+      await resolve(id, later(at), "retried", await sealed(id, "c-1"));
     }
     await restrict("c-1");
     for (const { key } of await personalKeys.list("c-1")) {
@@ -536,9 +542,9 @@ describe("the retention of dead letters under a restriction", () => {
 
   it("starts the read of the held letters over once a pass found none due", async () => {
     const { store, persons, clock, retention, resolve, restrict, sealed } = await setUp();
-    const letter = await sealed("c-1");
     for (let at = 0; at <= DEAD_LETTER_PURGE_LIMIT; at += 1) {
-      await resolve(`l-${String(at).padStart(3, "0")}`, later(at), "retried", letter);
+      const id = `l-${String(at).padStart(3, "0")}`;
+      await resolve(id, later(at), "retried", await sealed(id, "c-1"));
     }
     await restrict("c-1");
     const due = later(8 * DAY);
@@ -565,7 +571,7 @@ describe("the retention of dead letters under a restriction", () => {
     const { store, persons, clock, personalKeys, retention, resolve, restrict, sealed } =
       await setUp();
     await resolve("first", start, "retried", { person: "c-1" });
-    await resolve("later", later(30 * 60_000), "retried", await sealed("c-2"));
+    await resolve("later", later(30 * 60_000), "retried", await sealed("later", "c-2"));
     await restrict("c-1");
     await restrict("c-2");
     for (const { key } of await personalKeys.list("c-2")) {
@@ -603,7 +609,7 @@ describe("the retention of dead letters under a restriction", () => {
 
   it("reads a letter it could not release again with the others a while later", async () => {
     const { store, personalKeys, clock, retention, resolve, restrict, sealed } = await setUp();
-    await resolve("a", start, "retried", await sealed("c-1"));
+    await resolve("a", start, "retried", await sealed("a", "c-1"));
     await restrict("c-1");
     for (const { key } of await personalKeys.list("c-1")) {
       await personalKeys.remove("c-1", key.fingerprint);

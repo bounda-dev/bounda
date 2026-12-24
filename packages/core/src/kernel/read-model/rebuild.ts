@@ -30,7 +30,12 @@ import {
 } from "../aggregate/stored-types.ts";
 import { PartialBatchError } from "../dispatch/delivery.ts";
 import { appStorage } from "../events/app-event-store.ts";
-import { type StreamNames, streamNamesOf, withLineage } from "../events/stream-lineage.ts";
+import {
+  type StreamNames,
+  streamNamesOf,
+  withLineage,
+  withStreamNames,
+} from "../events/stream-lineage.ts";
 import { lawsOf } from "../laws/declared.ts";
 import { epochMark, openDatabaseKey } from "../personal-data/blind-index.ts";
 import {
@@ -486,14 +491,14 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       names: await opened.eventStore.lineageNames(),
       types: await opened.eventStore.types(),
     });
-    const aggregates = lineage.aggregates;
     const streams = streamNamesOf({
-      aggregates,
+      aggregates: lineage.aggregates,
       processes: resolvedProcessLineages(
-        processLineagesOf({ registry, aggregates }),
+        processLineagesOf({ registry, aggregates: lineage.aggregates }),
         lineage.processes,
       ),
     });
+    const aggregates = withStreamNames(lineage.aggregates, streams);
     const storage = withLineage({ storage: opened, names: streams });
     const { eventStore, personalKeys } = appStorage({
       storage,

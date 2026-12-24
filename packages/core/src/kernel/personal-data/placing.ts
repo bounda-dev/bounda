@@ -6,9 +6,10 @@ import type {
 import type { ResealedEvent } from "../../adapter/storage/event-store.ts";
 import type { HeldPersonalKey, RetainKeyArgs } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
+import { SealedElsewhereError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
-import { keepingUnread } from "../aggregate/upcasting.ts";
+import { keepingUnread } from "../aggregate/unread.ts";
 import { recordSealedForGood } from "../read-model/settled-scrubs.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import {
@@ -155,16 +156,25 @@ interface OpenHeldFunction {
 }
 
 // Opens a value of the person under one of the keys listed, without reading it from the store
-// again for each value, and one of anybody else under theirs.
+// again for each value, and one of anybody else under theirs. `null` for one sealed elsewhere, as
+// for one whose key is gone: it stays as it is stored, and the forgetting never waits for it.
 const openHeld: OpenHeldFunction = (keys, person, held) => {
   const listed = new Map(held.map(({ key }) => [key.fingerprint, key]));
-  return openSealedWith({
+  const open = openSealedWith({
     opened: async (of, fingerprint) => {
       if (of !== person) return keys.opened(of, fingerprint);
       const key = listed.get(fingerprint);
       return key === undefined ? null : keys.open(person, key);
     },
   });
+  return async (sealed, at) => {
+    try {
+      return await open(sealed, at);
+    } catch (error) {
+      if (error instanceof SealedElsewhereError) return null;
+      throw error;
+    }
+  };
 };
 
 interface FieldOfValue {
@@ -185,7 +195,7 @@ interface FieldsOfValuesArgs {
 // name in the current shape, where the upcasts cannot read it, and where they take it nowhere. With
 // no key to `open` them with, nothing tells, so each may give any.
 const fieldsOfValues = async ({
-  record: { marks, held, older },
+  record: { marks, held, places, older },
   person,
   open,
 }: FieldsOfValuesArgs): Promise<readonly FieldOfValue[]> => {
@@ -197,7 +207,7 @@ const fieldsOfValues = async ({
   for (const [stored, value] of Object.entries(held)) {
     if (!isSealed(value)) continue;
     if (value.$personal.person === person) theirs.push(stored);
-    if (open !== null) payload[stored] = (await open(value))?.value ?? null;
+    if (open !== null) payload[stored] = (await open(value, places(stored)))?.value ?? null;
   }
   if (open === null) {
     return theirs.flatMap((stored) => marks.fields.map((field) => ({ stored, field })));
@@ -633,7 +643,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
           if (then !== undefined) named.add(under);
           continue;
         }
-        const opened = await open(value.value);
+        const opened = await open(value.value, record.places(stored));
         if (opened === null) continue;
         const from = [under];
         const followed = there
@@ -651,6 +661,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
             : followed;
         sealed[stored] = await seal({
           key: chosen.key,
+          place: record.places(stored).place,
           person,
           category: into,
           value: opened.value,

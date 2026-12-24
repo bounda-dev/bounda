@@ -11,6 +11,7 @@ import type { Clock } from "../../contracts/clock.ts";
 import {
   SchemaAheadError,
   type SchemaAheadErrorArgs,
+  SealedElsewhereError,
   ValidationError,
 } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -66,7 +67,16 @@ import {
   seal,
   unseal,
 } from "./crypto.ts";
-import { openTextWith, textPersons } from "./errors.ts";
+import {
+  type ErrorText,
+  type ErrorTextField,
+  type HeldText,
+  letterText,
+  type OpenedText,
+  type OpenTextFunction,
+  openedText,
+  openTextWith,
+} from "./errors.ts";
 import { eventOwner } from "./field-categories.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { rewriteWaitsFor, sealedBeforeIn, type WaitingMove } from "./held-moves.ts";
@@ -79,6 +89,7 @@ import {
   shapeHolding,
   sourcesOf,
 } from "./older-shapes.ts";
+import { commandPlaces, eventPlaces, type FieldPlaces, textPersons } from "./places.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
 import { appliedParts, blockedRowOf } from "./redaction-parts.ts";
 import { redactionReach, targetUnderCurrentName, unsealedFor } from "./redaction-targets.ts";
@@ -98,7 +109,7 @@ import { eventMarksOf } from "./stored-marks.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
 // The scheduler command type of the runtime's entry that keeps what a redaction made unreadable,
-// sealed as the events held it, until every read model has written `null` over its copies and
+// sealed again for the entry, until every read model has written `null` over its copies and
 // every one that projects an event type it reached was rebuilt from after it: the worker drives
 // those rebuilds and completes the entry then. It names no person, so a `forget` leaves it to that
 // end, its values unreadable once their key is gone.
@@ -110,7 +121,20 @@ export interface RedactionScrubKeyFunction {
 
 export const redactionScrubKey: RedactionScrubKeyFunction = (eventId) => `redaction:${eventId}`;
 
-// The payload of that entry: the old values as the events held them, under the person's keys,
+export interface ScrubPlacesFunction {
+  (entry: { readonly dedupeKey: string; readonly personId: string }): FieldPlaces;
+}
+
+// Of the old values that entry keeps, sealed for the person it is about though it names no one.
+export const scrubPlaces: ScrubPlacesFunction = ({ dedupeKey, personId }) =>
+  commandPlaces({
+    dedupeKey,
+    type: REDACTION_SCRUB_COMMAND,
+    aggregateId: personId,
+    persons: [{ person: personId }],
+  });
+
+// The payload of that entry: the old values, each under the key of the person's the event held it under,
 // the position of the `PersonalDataRedacted` every read model has to pass first, and the event
 // types it reached, `<aggregate>.<event>`, which tell the read models to rebuild.
 export interface RedactionScrubPayload {
@@ -173,8 +197,8 @@ export const scrubWaits: ScrubWaitsFunction = async ({
 export interface RedactedValue {
   readonly category: string;
   readonly value: unknown;
-  // The envelope the event held, `null` for a value it held in the clear.
-  readonly sealed: SealedValue | null;
+  // The key the event held it sealed under, `null` for a value it held in the clear.
+  readonly key: PersonalKey | null;
 }
 
 export interface RedactWithinArgs {
@@ -504,11 +528,12 @@ const mappedOnto = (
 
 const openedIn = async (
   holder: Readonly<Record<string, unknown>>,
+  places: FieldPlaces,
   open: OpenSealedFunction,
 ): Promise<Record<string, unknown>> => {
   const opened: Record<string, unknown> = { ...holder };
   for (const [field, value] of Object.entries(holder)) {
-    if (isSealed(value)) opened[field] = (await open(value))?.value ?? null;
+    if (isSealed(value)) opened[field] = (await open(value, places(field)))?.value ?? null;
   }
   return opened;
 };
@@ -573,7 +598,8 @@ const reachOlder = async ({
   schemaVersion,
 }: OlderReach): Promise<ReachedTarget | Unapplied | null> => {
   const { personId, target, strict, open, rewriting, aggregates } = args;
-  const read = open === null ? holder : await openedIn(holder, open);
+  const read =
+    open === null ? holder : await openedIn(holder, eventPlaces(aggregates, event), open);
   const shapes = older.shapesOf(read);
   const values = Object.keys(holder).filter((field) => holdsValue(holder[field]));
   const sealed = new Set(values.filter((field) => isSealed(holder[field])));
@@ -1078,6 +1104,7 @@ const redactFields = async (
   values: RedactedValue[],
 ): Promise<{ readonly holder: Record<string, unknown>; readonly fields: readonly string[] }> => {
   const { personId, keys } = args;
+  const places = eventPlaces(args.aggregates, reached.event);
   const resealed: Record<string, unknown> = { ...reached.holder };
   const fields: string[] = [];
   const sealable = await sealableFields(reached, personId, (fingerprint) =>
@@ -1086,14 +1113,15 @@ const redactFields = async (
   for (const found of sealable) {
     const redacted: RedactedValue =
       found.sealed === null
-        ? { category: found.category, value: found.clear, sealed: null }
+        ? { category: found.category, value: found.clear, key: null }
         : {
             category: categoryOf(found.sealed),
-            value: await unseal({ key: found.key, sealed: found.sealed }),
-            sealed: found.sealed,
+            value: await unseal({ key: found.key, sealed: found.sealed, ...places(found.field) }),
+            key: found.key,
           };
     resealed[found.field] = await seal({
       key: disposable,
+      place: places(found.field).place,
       person: personId,
       category: redacted.category,
       value: redacted.value,
@@ -1203,6 +1231,24 @@ export interface ScrubStoresFunction {
   (args: ScrubStoresArgs): Promise<ScrubbedStores>;
 }
 
+// Whether the fields of a stored command's payload that hold the person's data, in the shape its
+// command takes now, hold a redacted value. One sealed elsewhere counts as holding it: nothing
+// tells, and the command would never run.
+const payloadHolds = async (
+  args: ScrubStoresArgs,
+  keyOf: KeyOfFunction,
+  stored: StoredCommand,
+  payload: unknown,
+): Promise<boolean> => {
+  try {
+    const held = await heldOpened(args, keyOf, stored, payload);
+    return holdsRedacted(held.payload, held.fields, args.matcher);
+  } catch (error) {
+    if (error instanceof SealedElsewhereError) return true;
+    throw error;
+  }
+};
+
 // The fields of a stored command's payload that hold the person's data, opened, in the shape its
 // command takes now.
 const heldOpened = async (
@@ -1211,7 +1257,12 @@ const heldOpened = async (
   stored: StoredCommand,
   payload: unknown,
 ): Promise<{ readonly payload: unknown; readonly fields: readonly string[] }> => {
-  const opened = await openCommandPayload({ payload, keys, keyOf });
+  const opened = await openCommandPayload({
+    payload,
+    places: commandPlaces(stored),
+    keys,
+    keyOf,
+  });
   const held = commandAsHeld({
     of: aggregates.commandLineage.get(stored.type),
     stored,
@@ -1230,16 +1281,11 @@ const cancelHolding = async (
   args: ScrubStoresArgs,
   keyOf: KeyOfFunction,
 ): Promise<readonly CancelledCommand[]> => {
-  const { transaction, personId, matcher } = args;
+  const { transaction, personId } = args;
   const cancelled: CancelledCommand[] = [];
   for (const entry of await transaction.scheduler.listByPerson({ person: personId })) {
-    const { payload, fields } = await heldOpened(
-      args,
-      keyOf,
-      scheduledCommandOf(entry),
-      entry.command.payload,
-    );
-    if (!holdsRedacted(payload, fields, matcher)) continue;
+    const stored = scheduledCommandOf(entry);
+    if (!(await payloadHolds(args, keyOf, stored, entry.command.payload))) continue;
     await transaction.scheduler.cancel(entry.dedupeKey);
     cancelled.push({
       commandId: scheduledCommandId(entry.dedupeKey) ?? entry.dedupeKey,
@@ -1260,20 +1306,15 @@ const sealLetters = async (
   const open = openTextWith(keyOf);
   const removed: RemovedDeadLetter[] = [];
   for (const letter of await transaction.deadLetterStore.listByPerson({ person: personId })) {
-    if (letter.kind === "scheduled") {
-      const { payload, fields } = await heldOpened(
-        args,
-        keyOf,
-        letterCommandOf(letter),
-        letter.payload,
-      );
-      if (holdsRedacted(payload, fields, matcher)) {
-        await transaction.deadLetterStore.remove(letter.id);
-        removed.push({ id: letter.id, commandType: letter.handler });
-        continue;
-      }
+    if (
+      letter.kind === "scheduled" &&
+      (await payloadHolds(args, keyOf, letterCommandOf(letter), letter.payload))
+    ) {
+      await transaction.deadLetterStore.remove(letter.id);
+      removed.push({ id: letter.id, commandType: letter.handler });
+      continue;
     }
-    const text = await quotingText(letter, open, matcher, personId, disposable);
+    const text = await quotingText(letterText(letter), open, matcher, personId, disposable);
     if (text === null) continue;
     await transaction.deadLetterStore.reseal(letter.id, { ...letter, ...text });
   }
@@ -1323,63 +1364,73 @@ export const scrubKeyHolders: ScrubKeyHoldersFunction = async ({ storage, person
   ];
 };
 
-export interface ErrorText {
-  readonly errorMessage: string | SealedValue;
-  readonly errorStack?: string | SealedValue;
-}
-
 export interface QuotingTextFunction {
   (
-    stored: ErrorText,
-    open: (value: string | SealedValue) => Promise<string | null>,
+    stored: HeldText,
+    open: OpenTextFunction,
     matcher: RedactedMatcher,
     personId: string,
     disposable: PersonalKey,
   ): Promise<ErrorText | null>;
 }
 
+// As opened, or no text for one sealed elsewhere, which counts as quoting what nothing tells.
+const readText = async (open: OpenTextFunction, stored: HeldText): Promise<OpenedText | null> => {
+  try {
+    return await openedText(open, stored);
+  } catch (error) {
+    if (error instanceof SealedElsewhereError) return null;
+    throw error;
+  }
+};
+
 // An error's text sealed for good when its message or its stack, as opened, quotes a redacted
-// value; `null` when neither does.
+// value, or does not open there; `null` when neither does.
 export const quotingText: QuotingTextFunction = async (
-  { errorMessage, errorStack },
+  stored,
   open,
   matcher,
   personId,
   disposable,
 ) => {
-  const message = await open(errorMessage);
-  const stack = errorStack === undefined ? null : await open(errorStack);
-  if (![message, stack].some((text) => matcher.quotedIn(text))) return null;
-  const sealed = (text: string | null) =>
+  const read = await readText(open, stored);
+  const { errorMessage, errorStack } = read ?? { errorMessage: null, errorStack: null };
+  if (read !== null && ![errorMessage, errorStack ?? null].some((text) => matcher.quotedIn(text))) {
+    return null;
+  }
+  const sealed = (field: ErrorTextField, text: string | null) =>
     seal({
       key: disposable,
+      place: stored.places(field).place,
       person: personId,
       category: DEFAULT_PERSONAL_CATEGORY,
       value: text,
       redacted: true,
     });
   return {
-    errorMessage: await sealed(message),
-    ...(errorStack === undefined ? {} : { errorStack: await sealed(stack) }),
+    errorMessage: await sealed("errorMessage", errorMessage),
+    ...(stored.errorStack === undefined
+      ? {}
+      : { errorStack: await sealed("errorStack", errorStack ?? null) }),
   };
 };
 
-// What the read models open to write over: each old value as the event held it, and one it held
-// in the clear sealed under the person's key in force of its category, which any copy of it in a
-// read model is under; none when they hold none, so no read model holds it readable.
+// What the read models open to write over: each old value sealed in the scrub's entry, under the key
+// the event held it under, and one it held in the clear under the person's key in force of its
+// category, which any copy of it in a read model is under; none when they hold none, so no read
+// model holds it readable.
 const scrubbed = async (
   keys: PersonalKeys,
-  personId: string,
+  { dedupeKey, personId }: { readonly dedupeKey: string; readonly personId: string },
   values: readonly RedactedValue[],
 ): Promise<readonly SealedValue[]> => {
   const sealed: SealedValue[] = [];
-  for (const { category, value, sealed: envelope } of values) {
-    if (envelope !== null) {
-      sealed.push(envelope);
-      continue;
-    }
-    const key = await keys.held(personId, category);
-    if (key !== null) sealed.push(await seal({ key, person: personId, category, value }));
+  const places = scrubPlaces({ dedupeKey, personId });
+  for (const { category, value, key: held } of values) {
+    const key = held ?? (await keys.held(personId, category));
+    if (key === null) continue;
+    const { place } = places("values", sealed.length);
+    sealed.push(await seal({ key, place, person: personId, category, value }));
   }
   return sealed;
 };
@@ -1575,15 +1626,16 @@ export const redactWithin: RedactWithinFunction = async (args) => {
   });
   if (blocked !== null) await checkpointStore.set(blockedRow, Date.parse(identity.timestamp));
   else if (inPart) await checkpointStore.remove(blockedRow);
+  const dedupeKey = redactionScrubKey(event.id);
   await transaction.scheduler.schedule({
-    dedupeKey: redactionScrubKey(event.id),
+    dedupeKey,
     command: {
       type: REDACTION_SCRUB_COMMAND,
       aggregateId: personId,
       payload: {
         personId,
         position: event.position,
-        values: await scrubbed(args.keys, personId, values),
+        values: await scrubbed(args.keys, { dedupeKey, personId }, values),
         types: [
           ...new Set(
             events.map(({ aggregateType, type }) => qualifiedEventType(aggregateType, type)),

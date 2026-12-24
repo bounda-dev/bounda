@@ -230,6 +230,22 @@ const lineageSnapshotStore = (snapshots: SnapshotStore, names: StreamNames): Sna
   clear: () => snapshots.clear(),
 });
 
+export interface WithStreamNamesFunction {
+  <Aggregates extends Pick<AggregatesRuntime, "storedStream">>(
+    aggregates: Aggregates,
+    names: Pick<StreamNames, "stored">,
+  ): Aggregates;
+}
+
+/**
+ * The aggregates with the names `withLineage` keeps their streams under: what reads or writes a
+ * sealed value of a storage that goes through it takes these.
+ */
+export const withStreamNames: WithStreamNamesFunction = (aggregates, names) => ({
+  ...aggregates,
+  storedStream: names.stored,
+});
+
 export interface WithLineageArgs {
   readonly storage: Storage;
   readonly names: StreamNames;

@@ -7,7 +7,12 @@ import {
   type PersonalDataRedactedPayload,
 } from "../../modules/bounda-events.ts";
 import { unseal } from "../personal-data/crypto.ts";
-import { type RedactedValue, redactedMatcher } from "../personal-data/redaction.ts";
+import {
+  type RedactedValue,
+  redactedMatcher,
+  redactionScrubKey,
+  scrubPlaces,
+} from "../personal-data/redaction.ts";
 import { openRow, type SealingContext, sealedValues } from "./sealed-rows.ts";
 import { primaryKeyOf } from "./sealed-settle.ts";
 
@@ -27,8 +32,8 @@ export interface ApplyRedactionArgs {
   // The adapter's table, on the stored fields.
   readonly table: Table<Row>;
   readonly event: StoredEvent;
-  // The old values as the redaction kept them, sealed under the person's keys; none once every
-  // read model passed it, or when it kept none.
+  // The old values as its scrub's entry keeps them, in order, sealed under the person's keys; none
+  // once every read model passed it, or when it kept none.
   readonly values: readonly SealedValue[];
   // Whether the read model projects an event type the redaction reached, and so may hold what it
   // derived from an old value without quoting it: every personal value of the person then reads
@@ -54,10 +59,13 @@ export const applyRedaction: ApplyRedactionFunction = async ({
   const { layout } = context;
   if (layout.person === null || layout.personal.length === 0) return;
   const { personId } = event.payload as PersonalDataRedactedPayload;
+  const places = scrubPlaces({ dedupeKey: redactionScrubKey(event.id), personId });
   const old: RedactedValue[] = [];
-  for (const sealed of values) {
+  for (const [index, sealed] of values.entries()) {
     const key = await context.keys.forOpen(personId, sealed.$personal.key);
-    if (key !== null) old.push({ category: "", value: await unseal({ key, sealed }), sealed });
+    if (key === null) continue;
+    const value = await unseal({ key, sealed, ...places("values", index) });
+    old.push({ category: "", value, key });
   }
   if (old.length === 0 && !derives) return;
   const matcher = redactedMatcher(personId, old);

@@ -2,7 +2,7 @@ import type { Adapter } from "../adapter/adapter.ts";
 import type { InspectedStore, InspectedTable } from "../adapter/storage/inspection.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../adapter/storage/personal-key-store.ts";
 import { TenantForgottenError } from "../contracts/errors.ts";
-import { categoryOf, unseal } from "../kernel/personal-data/crypto.ts";
+import { categoryOf } from "../kernel/personal-data/crypto.ts";
 import type { PersonalDataExport } from "../kernel/personal-data/export.ts";
 import { RESTORE_MARK } from "../kernel/shared/restores.ts";
 import { needlesOf } from "../kernel/shared/value-search.ts";
@@ -13,6 +13,7 @@ import type {
   PersonalCategoryName,
   RetiredPersonalCategoryName,
 } from "../modules/personal-data.ts";
+import { openAnywhere } from "./open-anywhere.ts";
 import type { PersonData } from "./person-data.ts";
 import { findIn, outsidePlaces, type Place, placesOfTable } from "./places.ts";
 import { type Scope, scopesOf } from "./watched.ts";
@@ -185,7 +186,7 @@ const opened = async (
         `expectForgotten saw a value of "${personId}" sealed under a key the test app never held; report this as a bug in Bounda`,
       );
     }
-    values.push(await unseal({ key, sealed: { $personal: envelope } }));
+    values.push(await openAnywhere(key, { $personal: envelope }));
   }
   return values;
 };

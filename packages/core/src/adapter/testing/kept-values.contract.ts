@@ -236,7 +236,7 @@ const registryFor = (cards: string): Registry => {
           ),
           selectingKept: statement(
             (client) =>
-              `SELECT c.card_id, c.address FROM ${cards} AS c WHERE ${client.unrestricted("c", { matching: [] })} ORDER BY c.card_id`,
+              `SELECT c.card_id, c.customer_id, c.address FROM ${cards} AS c WHERE ${client.unrestricted("c", { matching: [] })} ORDER BY c.card_id`,
           ),
           selectingTotals: statement(
             (client) =>
@@ -721,7 +721,7 @@ export const keptValuesContract: KeptValuesContractFunction = ({ create, sql = t
       },
     );
 
-    it.runIf(sql)("reads it in SQL that selects the kept value alone", async () => {
+    it.runIf(sql)("reads it in SQL that selects the kept value and whose it is alone", async () => {
       const world = await open();
       await world.write({ address: "old" });
       await world.forget();

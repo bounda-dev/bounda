@@ -1,6 +1,7 @@
 import type { ResolvedConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { RebuildReadModelOptions } from "../app.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import type { RecordAccess } from "../personal-data/access.ts";
@@ -16,6 +17,7 @@ import { createResealReadModels } from "../read-model/reseal-read-models.ts";
 export interface CreateRekeyingArgs {
   readonly hierarchy: KeyHierarchy | null;
   readonly databaseKey: DatabaseKey | null;
+  readonly aggregates: Pick<AggregatesRuntime, "storedStream">;
   readonly written: GuardedStorage;
   readonly wrapping: PersonalKeyWrapping;
   readonly readModels: ReadModelsRuntime;
@@ -42,6 +44,7 @@ export interface CreateRekeyingFunction {
 export const createRekeying: CreateRekeyingFunction = ({
   hierarchy,
   databaseKey,
+  aggregates,
   written,
   wrapping,
   readModels,
@@ -59,6 +62,7 @@ export const createRekeying: CreateRekeyingFunction = ({
           wrapping,
           tenantKeys: hierarchy.tenantKeys,
           databaseKey,
+          aggregates,
           readModels: createResealReadModels({
             readModels: Object.values(readModels.byName),
             rebuild: (name, options) => rebuild(name, options),

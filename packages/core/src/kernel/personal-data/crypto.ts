@@ -4,6 +4,7 @@ import {
   type SealedValue,
 } from "../../adapter/storage/personal-key-store.ts";
 import { ValidationError } from "../../contracts/errors.ts";
+import { type SealedPlace, sealedElsewhere } from "./places.ts";
 
 export type { PersonalEnvelope, SealedValue };
 
@@ -341,8 +342,27 @@ export const withRawKey: WithRawKeyFunction = async (key, use) => {
   }
 };
 
+// What a value is authenticated with beside itself: where it is kept, and all its envelope says of
+// it but the key, which opens nothing it did not seal. Nothing of it is stored: whoever opens the
+// value says where they found it.
+const boundTo = (
+  place: SealedPlace,
+  {
+    person,
+    category,
+    redacted,
+  }: Pick<PersonalEnvelope, "person" | "category"> & { readonly redacted?: boolean },
+): Uint8Array<ArrayBuffer> =>
+  new TextEncoder().encode(
+    JSON.stringify([place, person, category ?? DEFAULT_PERSONAL_CATEGORY, redacted === true]),
+  );
+
 export interface SealArgs {
   readonly key: PersonalKey;
+  /**
+   * Where the value is kept: it opens nowhere else.
+   */
+  readonly place: SealedPlace;
   readonly person: string;
   readonly category: string;
   readonly value: unknown;
@@ -356,32 +376,51 @@ export interface SealFunction {
 
 /**
  * Encrypts `value` as JSON, under a nonce of its own, so equal values never store alike, and never
- * the fingerprint's. The envelope names the category unless it is the default one, as every
- * envelope sealed before categories existed reads.
+ * the fingerprint's. The value is bound to `place`, to its person and to its category, so its
+ * envelope opens only there and only as it was sealed. The envelope names the category unless it is
+ * the default one.
  */
-export const seal: SealFunction = async ({ key, person, category, value, redacted = false }) => {
+export const seal: SealFunction = async ({
+  key,
+  place,
+  person,
+  category,
+  value,
+  redacted = false,
+}) => {
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
   iv[0] = (iv[0] ?? 0) | SEAL_IV_MARK;
   const encrypted = await crypto.subtle.encrypt(
-    { name: PERSONAL_KEY_ALGORITHM, iv },
+    {
+      name: PERSONAL_KEY_ALGORITHM,
+      iv,
+      additionalData: boundTo(place, { person, category, redacted }),
+    },
     key.cryptoKey,
     new TextEncoder().encode(JSON.stringify(value)),
   );
-  return {
-    $personal: {
-      person,
-      ...(category === DEFAULT_PERSONAL_CATEGORY ? {} : { category }),
-      key: key.fingerprint,
-      iv: toBase64(iv),
-      data: toBase64(new Uint8Array(encrypted)),
-      ...(redacted ? { redacted: true } : {}),
-    },
+  const envelope: PersonalEnvelope = {
+    person,
+    ...(category === DEFAULT_PERSONAL_CATEGORY ? {} : { category }),
+    key: key.fingerprint,
+    iv: toBase64(iv),
+    data: toBase64(new Uint8Array(encrypted)),
+    ...(redacted ? { redacted: true } : {}),
   };
+  return { $personal: envelope };
 };
 
 export interface UnsealArgs {
   readonly key: PersonalKey | null;
   readonly sealed: SealedValue;
+  /**
+   * Where the value was found.
+   */
+  readonly place: SealedPlace;
+  /**
+   * Whom the record that holds the value names: it opens for nobody else.
+   */
+  readonly named: readonly string[];
 }
 
 export interface UnsealFunction {
@@ -397,14 +436,31 @@ export const categoryOf: CategoryOfFunction = ({ $personal }) =>
 
 /**
  * `null` without a key, or with one the value was not sealed under: the person was forgotten,
- * and may have been given a new key since. A value the key should open and does not throws.
+ * and may have been given a new key since. Throws `SealedElsewhereError` for a value the key
+ * should open and does not, sealed elsewhere or altered since, and for one sealed for someone its
+ * record does not name.
  */
-export const unseal: UnsealFunction = async ({ key, sealed: { $personal: envelope } }) => {
+export const unseal: UnsealFunction = async ({
+  key,
+  sealed: { $personal: envelope },
+  place,
+  named,
+}) => {
   if (key === null || key.fingerprint !== envelope.key) return null;
-  const decrypted = await crypto.subtle.decrypt(
-    { name: PERSONAL_KEY_ALGORITHM, iv: fromBase64(envelope.iv) },
-    key.cryptoKey,
-    fromBase64(envelope.data),
-  );
+  if (!named.includes(envelope.person)) throw sealedElsewhere(place);
+  let decrypted: ArrayBuffer;
+  try {
+    decrypted = await crypto.subtle.decrypt(
+      {
+        name: PERSONAL_KEY_ALGORITHM,
+        iv: fromBase64(envelope.iv),
+        additionalData: boundTo(place, envelope),
+      },
+      key.cryptoKey,
+      fromBase64(envelope.data),
+    );
+  } catch (cause) {
+    throw sealedElsewhere(place, cause);
+  }
   return JSON.parse(new TextDecoder().decode(decrypted)) as unknown;
 };

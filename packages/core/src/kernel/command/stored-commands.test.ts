@@ -44,6 +44,8 @@ const name = (name: string, identity: string, kind = "command"): LineageName => 
 });
 
 const stored = (type: string, schemaVersion = 1) => ({
+  dedupeKey: "command:c",
+  persons: [],
   type,
   schemaVersion,
   aggregateId: "o-1",
@@ -139,6 +141,8 @@ describe("upcastCommand", () => {
 describe("the stored command of an entry and of a letter", () => {
   it("takes when it was scheduled, else when it was due, or for a letter when it was filed", () => {
     const entry = {
+      dedupeKey: "command:c",
+      persons: [{ person: "ana", fingerprint: "f" }],
       command: { type: "SettleOrder", aggregateId: "o-1", payload: {} },
       executeAt: "2026-01-02T00:00:00.000Z",
       schemaVersion: 1,
@@ -148,11 +152,15 @@ describe("the stored command of an entry and of a letter", () => {
       aggregateId: "o-1",
       timestamp: "2026-01-02T00:00:00.000Z",
       schemaVersion: 1,
+      dedupeKey: "command:c",
+      persons: [{ person: "ana", fingerprint: "f" }],
     });
     expect(scheduledCommandOf({ ...entry, scheduledAt: "2026-01-01T00:00:00.000Z" })).toEqual(
       expect.objectContaining({ timestamp: "2026-01-01T00:00:00.000Z" }),
     );
     const letter = {
+      // A letter keeps what its command was scheduled under as its event's id.
+      eventId: "command:c",
       eventType: "SettleOrder",
       aggregateId: "o-1",
       firstFailedAt: "2026-01-03T00:00:00.000Z",
@@ -162,6 +170,8 @@ describe("the stored command of an entry and of a letter", () => {
       aggregateId: "o-1",
       timestamp: "2026-01-03T00:00:00.000Z",
       schemaVersion: 1,
+      dedupeKey: "command:c",
+      persons: [],
     });
     expect(
       letterCommandOf({ ...letter, scheduledAt: "2026-01-01T00:00:00.000Z", schemaVersion: 2 }),

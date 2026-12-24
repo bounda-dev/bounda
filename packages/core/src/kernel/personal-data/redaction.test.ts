@@ -212,8 +212,8 @@ describe("redactionSeals of a process's lifecycle event", () => {
 
 describe("redactedMatcher", () => {
   const matcher = redactedMatcher("c-1", [
-    { category: "default", value: "ana@old.example", sealed: null },
-    { category: "default", value: "Bilbao", sealed: null },
+    { category: "default", value: "ana@old.example", key: null },
+    { category: "default", value: "Bilbao", key: null },
   ]);
 
   it("finds one value redacted wherever a text or a value holds it, beside anything else", () => {

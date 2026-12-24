@@ -7,10 +7,17 @@ import { type StoredCommand, upcastCommand } from "../command/stored-commands.ts
 import { isRecord } from "../shared/merge-fields.ts";
 import { commandAsHeld } from "./command-shapes.ts";
 import type { OpenedPayload } from "./commands.ts";
-import { isSealed, seal } from "./crypto.ts";
+import { isSealed, type SealedValue, seal } from "./crypto.ts";
 import { fieldCategory, personNamedBy } from "./marks.ts";
 import { copiedFrom, undeclaredIn } from "./older-shapes.ts";
-import type { ChosenKey, FieldToSeal } from "./resealing.ts";
+import { commandPlaces, type FieldPlaces } from "./places.ts";
+import {
+  type ChosenKey,
+  type FieldToSeal,
+  holding,
+  type OpenSealedFunction,
+  resealElsewhere,
+} from "./resealing.ts";
 
 export interface PlanCommandRewriteArgs {
   readonly of: CommandOf;
@@ -36,6 +43,11 @@ export interface CommandRewrite {
   readonly schemaVersion: number;
   readonly sealing: readonly CommandFieldToSeal[];
   readonly current: Readonly<Record<string, unknown>>;
+  // The envelopes of `current` stored under another name, by the field that holds each now.
+  readonly renamed: Readonly<
+    Record<string, { readonly sealed: SealedValue; readonly from: string }>
+  >;
+  readonly places: FieldPlaces;
 }
 
 /**
@@ -59,12 +71,12 @@ export interface PlanCommandRewriteFunction {
 const textOf = (value: unknown): string => JSON.stringify([value]);
 
 // The envelopes the upcasts pass along as they are, run over the payload as stored, where the
-// opened payload gives that field the value the envelope holds: kept unopened.
+// opened payload gives that field the value the envelope holds: each stays under the key it has.
 const passedAlong = (
   { of, stored, payload }: PlanCommandRewriteArgs,
   opened: Readonly<Record<string, unknown>>,
   current: Readonly<Record<string, unknown>>,
-): Readonly<Record<string, unknown>> => {
+): CommandRewrite["renamed"] => {
   if (!isRecord(payload)) return {};
   let passed: unknown;
   try {
@@ -74,10 +86,12 @@ const passedAlong = (
   }
   if (!isRecord(passed)) return {};
   return Object.fromEntries(
-    Object.entries(passed).filter(([field, value]) => {
-      if (!isSealed(value)) return false;
-      const from = Object.keys(payload).find((key) => textOf(payload[key]) === textOf(value));
-      return from !== undefined && textOf(opened[from]) === textOf(current[field]);
+    Object.entries(passed).flatMap(([field, sealed]) => {
+      if (!isSealed(sealed)) return [];
+      const from = holding(payload, sealed);
+      return from !== undefined && textOf(opened[from]) === textOf(current[field])
+        ? [[field, { sealed, from }]]
+        : [];
     }),
   );
 };
@@ -88,7 +102,7 @@ const passedAlong = (
  * every value made from a sealed one where no schema declares a field, in the default category: what
  * the command's code writes now. Each is sealed for the person whose envelope fed it, a sealed value never changing person, and
  * otherwise for the one the current shape names. An envelope the upcasts pass along as it is stays
- * unopened. `null` for a payload a key no longer opens: the forgetting that removed it removes the
+ * under the key it has. `null` for a payload a key no longer opens: the forgetting that removed it removes the
  * command too.
  */
 export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
@@ -137,7 +151,12 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     persons: named === null ? persons : [...new Set([named, ...persons])],
     schemaVersion: of.command.schemaVersion,
     sealing,
-    current: { ...current, ...kept },
+    current: {
+      ...current,
+      ...Object.fromEntries(Object.entries(kept).map(([field, { sealed }]) => [field, sealed])),
+    },
+    renamed: Object.fromEntries(Object.entries(kept).filter(([field, { from }]) => field !== from)),
+    places: commandPlaces(stored),
   };
 };
 
@@ -153,20 +172,39 @@ export interface RewriteCommandFunction {
   (
     rewrite: CommandRewrite,
     choose: (sealing: CommandFieldToSeal) => Promise<ChosenKey>,
+    open: OpenSealedFunction,
   ): Promise<RewrittenCommand>;
 }
 
 /**
  * The payload a rewrite writes, each value sealed under the key `choose` gives it.
  */
-export const rewriteCommand: RewriteCommandFunction = async ({ sealing, current }, choose) => {
+export const rewriteCommand: RewriteCommandFunction = async (
+  { sealing, current, renamed, places },
+  choose,
+  open,
+) => {
   const payload: Record<string, unknown> = { ...current };
   let discarded = false;
   for (const one of sealing) {
     const { field, person, category } = one;
     const { key, discarded: thrownAway } = await choose(one);
     discarded ||= thrownAway;
-    payload[field] = await seal({ key, person, category, value: current[field] });
+    payload[field] = await seal({
+      key,
+      place: places(field).place,
+      person,
+      category,
+      value: current[field],
+    });
+  }
+  for (const [field, { sealed, from }] of Object.entries(renamed)) {
+    payload[field] = await resealElsewhere({
+      sealed,
+      from: places(from),
+      to: places(field).place,
+      open,
+    });
   }
   const sealedFor = new Map<string, KeyedPerson>();
   for (const value of Object.values(payload)) {

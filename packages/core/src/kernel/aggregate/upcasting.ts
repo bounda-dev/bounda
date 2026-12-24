@@ -1,10 +1,4 @@
-import type {
-  EventStore,
-  LoadArgs,
-  ReadAllArgs,
-  ReadByPersonArgs,
-  ReadOneArgs,
-} from "../../adapter/storage/event-store.ts";
+import type { EventStore, ReadAllArgs } from "../../adapter/storage/event-store.ts";
 import { ConfigurationError, SchemaAheadError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { UpcastContext } from "../../modules/upcast.ts";
@@ -30,6 +24,7 @@ import {
   stateHistoryOf,
   withHolder,
 } from "./stored-types.ts";
+import { keepingUnread, keepsUnread, markUnread, unreadOf } from "./unread.ts";
 
 export interface UpcastPayloadFunction {
   <Context = UpcastContext>(
@@ -73,51 +68,13 @@ export interface UnreadableEvent {
 
 /**
  * What `readReadable` read: every event before the first one newer code wrote, and that one when
- * the read met it. An event an upcast threw on is among the events, as `unreadOf` tells.
+ * the read met it. An event an upcast threw on, or that holds a value sealed elsewhere, is among
+ * the events, as `unreadOf` tells.
  */
 export interface ReadableEvents {
   readonly events: readonly StoredEvent[];
   readonly unreadable?: UnreadableEvent;
 }
-
-export interface Unread {
-  readonly error: unknown;
-}
-
-export interface UnreadOfFunction {
-  (event: StoredEvent): Unread | undefined;
-}
-
-// The events handed out as stored because an upcast threw on them, each a copy of its own, so a
-// mark never outlives the read that made it.
-const unreadEvents = new WeakMap<StoredEvent, Unread>();
-
-// An event `readReadable`, or a read `keepingUnread`, hands out as stored rather than rejecting:
-// whoever takes it fails on it the way it fails on anything else; anyone else passes by.
-export const unreadOf: UnreadOfFunction = (event) => unreadEvents.get(event);
-
-// Enumerable, so a store that spreads the arguments it passes down keeps it.
-const KEEP_UNREAD: unique symbol = Symbol("bounda.keepUnread");
-
-export interface KeepingUnreadFunction {
-  <Args extends LoadArgs | ReadOneArgs | ReadByPersonArgs>(args: Args): Args;
-}
-
-// A load or a `readOne` whose reader fails on its own what an upcast threw on, as `unreadOf` tells,
-// rather than taking the read as refused: only the loader of process instances, whose state fails
-// the instance alone, and the backfill naming a letter's instance. Every other read rejects, so
-// nothing else reads a payload in a shape not its own. Of a person's events, those newer code wrote
-// come out so too, for what moves their values and leaves such an event to that code.
-export const keepingUnread: KeepingUnreadFunction = (args) => ({ ...args, [KEEP_UNREAD]: true });
-
-export interface ReadOrThrowFunction {
-  (event: StoredEvent): void;
-}
-
-export const readOrThrow: ReadOrThrowFunction = (event) => {
-  const unread = unreadOf(event);
-  if (unread !== undefined) throw unread.error;
-};
 
 /**
  * An event store that refuses every event newer code wrote, as `withUpcasting` and
@@ -126,8 +83,8 @@ export const readOrThrow: ReadOrThrowFunction = (event) => {
 export interface GuardedEventStore extends EventStore {
   /**
    * `readAll`, but an event newer code wrote ends the read instead of rejecting it, so a
-   * subscriber behind it still reaches it, and one an upcast throws on comes out as `unreadOf`
-   * tells: for the dispatcher and the readers that page as it does, since any other reader would
+   * subscriber behind it still reaches it, and one an upcast throws on, or that holds a value
+   * sealed elsewhere, comes out as `unreadOf` tells: for the dispatcher and the readers that page as it does, since any other reader would
    * take the short read for the end of the stream.
    */
   readReadable(args: ReadAllArgs): Promise<ReadableEvents>;
@@ -261,6 +218,16 @@ const guarded = ({
     const type = lineage?.type ?? storedType;
     const named = (held: StoredEvent): StoredEvent =>
       held.type === type ? held : { ...held, type };
+    // As stored, under its current name.
+    const unreadFor = (error: unknown): Reading => {
+      const unread = rewritten(event, (held) => ({ ...named(held) }));
+      for (const each of [unread, retainedHidden(unread)]) {
+        if (each !== null) markUnread(each, { error });
+      }
+      return { unread, error };
+    };
+    const closed = unreadOf(event);
+    if (closed !== undefined) return unreadFor(closed.error);
     // No module reads a retired type, so it is read as stored, whatever version wrote it, under
     // its current name.
     if (lineage?.retired === true) return { event: rewritten(event, named) };
@@ -317,13 +284,7 @@ const guarded = ({
     try {
       return { event: upcast() };
     } catch (error) {
-      // A copy as stored, under its current name, marked with what the upcast threw, as is the
-      // copy that hides what a forgetting kept.
-      const unread = rewritten(event, (held) => ({ ...named(held) }));
-      for (const each of [unread, retainedHidden(unread)]) {
-        if (each !== null) unreadEvents.set(each, { error });
-      }
-      return { unread, error };
+      return unreadFor(error);
     }
   };
   // Asked of the catalogue only once an event cannot be read, through the store that read it, so a
@@ -365,9 +326,7 @@ const guarded = ({
     const read = reading(event);
     if ("event" in read) return read.event;
     if ("unread" in read) return read.unread;
-    const stored = { ...event };
-    unreadEvents.set(stored, { error: await errorOf(event, read.known) });
-    return stored;
+    return markUnread({ ...event }, { error: await errorOf(event, read.known) });
   };
   const everyReadable = async (
     events: readonly StoredEvent[],
@@ -381,19 +340,16 @@ const guarded = ({
     append: (args) => eventStore.append(args),
     load: async (args) => {
       const loaded = await eventStore.load(args);
-      const keepUnread = Reflect.get(args, KEEP_UNREAD) === true;
-      return { ...loaded, events: await everyReadable(loaded.events, keepUnread) };
+      return { ...loaded, events: await everyReadable(loaded.events, keepsUnread(args)) };
     },
     readOne: async (args) => {
       const event = await eventStore.readOne(args);
-      return event === null ? null : readable(event, Reflect.get(args, KEEP_UNREAD) === true);
+      return event === null ? null : readable(event, keepsUnread(args));
     },
     readAll: async (args) => everyReadable(await eventStore.readAll(args)),
     readByPerson: async (args) => {
       const events = await eventStore.readByPerson(args);
-      return Reflect.get(args, KEEP_UNREAD) === true
-        ? Promise.all(events.map(asReadOrStored))
-        : everyReadable(events);
+      return keepsUnread(args) ? Promise.all(events.map(asReadOrStored)) : everyReadable(events);
     },
     firstPositions: (persons) => eventStore.firstPositions(persons),
     loadMany: async (args) => {
@@ -413,7 +369,7 @@ const guarded = ({
     reseal: (events) => eventStore.reseal(events),
     readReadable: async (args) => {
       const events: StoredEvent[] = [];
-      for (const event of await eventStore.readAll(args)) {
+      for (const event of await eventStore.readAll(keepingUnread(args))) {
         const read = reading(event);
         if ("event" in read) {
           events.push(read.event);
@@ -440,8 +396,9 @@ const guarded = ({
  * for, rejects every read that meets it with `SchemaAheadError`, or `ConfigurationError` when no
  * Bounda writer recorded its kind; a kind the catalogue held at the start, and a retired type in
  * any version, is read as stored, the latter under its current name. An upcast that throws
- * rejects the read with what it threw, but `readReadable`, and a read `keepingUnread`, hand the
- * event out as stored, as `unreadOf` tells, unless what it threw met newer code.
+ * rejects the read with what it threw, as does a value sealed elsewhere, but `readReadable`, and a
+ * read `keepingUnread`, hand the event out as stored, as `unreadOf` tells, unless what it threw met
+ * newer code.
  * Writes pass through untouched, since the pipeline stamps them with the current version.
  */
 export const withUpcasting: WithUpcastingFunction = (args) => guarded({ ...args, current: true });

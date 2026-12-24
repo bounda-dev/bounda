@@ -19,6 +19,7 @@ import {
   seal,
   unseal,
 } from "../personal-data/crypto.ts";
+import { rowPlaces } from "../personal-data/places.ts";
 import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
 import { type Handling, type ReadValue, writtenKey } from "./written-key.ts";
 
@@ -177,6 +178,7 @@ export const sealedValues: SealedValuesFunction = async ({
   under,
 }) => {
   const stored: Row = { ...values };
+  const places = rowPlaces(context.layout.readModel, person);
   for (const field of context.layout.personal) {
     if (!(field.field in values) && !whole) continue;
     const value = values[field.field];
@@ -217,6 +219,7 @@ export const sealedValues: SealedValuesFunction = async ({
     if (!field.sealed) continue;
     const envelope = await seal({
       key,
+      place: places(field.field).place,
       person: person ?? "",
       category: field.category,
       value: isBlank(value) ? null : value,
@@ -264,8 +267,6 @@ export const envelopeIn: EnvelopeInFunction = (value) => {
 // A row as read, opened: its fields as the view declares them, and what reading it touched.
 export interface OpenedRow {
   readonly row: Row;
-  // The persons the row's sealed values name, its own included.
-  readonly persons: readonly string[];
   // Whether a value of the row is under a key a forgetting kept under an erasure exemption.
   readonly retained: boolean;
   // The fields whose value is under such a key.
@@ -290,16 +291,17 @@ export interface OpenRowFunction {
 // Opens each sealed field of `stored` under the key its envelope names, `null` once that key is
 // gone, and leaves out the hidden fields. A value that is no envelope, which only a write that
 // went around the runtime leaves, reads as `null`: nothing in the clear comes out of a sealed
-// column.
+// column. One sealed for someone else than the row's person throws `SealedElsewhereError`, and one a
+// statement selected without that person, which nothing then checks it against,
+// `ConfigurationError`.
 export const openRow: OpenRowFunction = async ({
   context: { layout, keys, onOpen, onRead },
   stored,
   hideRetained,
 }) => {
   const row: Row = { ...stored };
-  const persons = new Set<string>();
-  const own = layout.person === null ? undefined : stored[layout.person];
-  if (typeof own === "string") persons.add(own);
+  const own = layout.person === null ? null : stored[layout.person];
+  const places = rowPlaces(layout.readModel, typeof own === "string" ? own : null);
   const retainedFields = new Set<string>();
   let inForce = false;
   for (const field of layout.personal) {
@@ -345,7 +347,11 @@ export const openRow: OpenRowFunction = async ({
       row[field.field] = null;
       continue;
     }
-    persons.add(envelope.$personal.person);
+    if (own === undefined) {
+      throw new ConfigurationError(
+        `Read model "${layout.readModel}": a statement run through client selected "${field.field}", marked .personal(), without "${layout.person}", the field marked .person(): select it too, since a sealed value opens only for the person its row names`,
+      );
+    }
     const key = await keys.forOpen(envelope.$personal.person, envelope.$personal.key);
     if (key?.retained === true) retainedFields.add(field.field);
     if (key === null || (key.retained && hideRetained)) {
@@ -357,7 +363,10 @@ export const openRow: OpenRowFunction = async ({
       fingerprint: envelope.$personal.key,
       ...(key.retained ? { retained: true as const } : {}),
     });
-    const opened = typed(field.definition.type, await unseal({ key, sealed: envelope }));
+    const opened = typed(
+      field.definition.type,
+      await unseal({ key, sealed: envelope, ...places(field.field) }),
+    );
     row[field.field] = opened;
     if (opened !== null) {
       if (!key.retained) inForce = true;
@@ -371,7 +380,6 @@ export const openRow: OpenRowFunction = async ({
   }
   return {
     row,
-    persons: [...persons],
     retained: retainedFields.size > 0,
     retainedFields: [...retainedFields],
     inForce,

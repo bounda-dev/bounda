@@ -14,6 +14,7 @@ import type { CommandPipeline } from "../command/pipeline.ts";
 import { letterCommandOf, type StoredCommands, upcastCommand } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { openCommandPayload } from "../personal-data/commands.ts";
+import { commandPlaces } from "../personal-data/places.ts";
 import type { PoliciesRuntime } from "../policy/build-policies.ts";
 import type { PolicyExecutor } from "../policy/executor.ts";
 import type { ProcessDeadLetters } from "../process/dead-letter-retry.ts";
@@ -231,6 +232,7 @@ export const createDeadLetterRetry: CreateDeadLetterRetryFunction = ({
     }
     const { payload, forgotten, opened } = await openCommandPayload({
       payload: letter.payload,
+      places: commandPlaces(stored),
       keys: storage.personalKeys,
     });
     if (forgotten) {

@@ -20,6 +20,7 @@ import {
 } from "./crypto.ts";
 import { buildKeyWrapper } from "./key-wrapper.ts";
 import { ephemeralMasterKey } from "./master-key.ts";
+import type { SealedAt } from "./places.ts";
 import type { TenantKeys } from "./tenant-keys.ts";
 import {
   createPersonalKeyWrapping,
@@ -102,13 +103,18 @@ const fingerprintOf = async (key: Promise<PersonalKey | null>): Promise<string |
 const expectSameKey = async (one: PersonalKey | null, other: PersonalKey | null) => {
   if (one === null || other === null) throw new Error("expected two keys");
   expect(other.fingerprint).toBe(one.fingerprint);
+  const at: SealedAt = {
+    place: ["event", "e-1", "Registered", "customer", "c-1", "email"],
+    named: ["c-1"],
+  };
   const sealed = await seal({
     key: one,
+    place: at.place,
     person: "c-1",
     category: DEFAULT_PERSONAL_CATEGORY,
     value: "ana@example.com",
   });
-  expect(await unseal({ key: other, sealed })).toBe("ana@example.com");
+  expect(await unseal({ key: other, sealed, ...at })).toBe("ana@example.com");
 };
 
 // A key as a version of Bounda before key wrappers kept it: its raw bytes in base64.

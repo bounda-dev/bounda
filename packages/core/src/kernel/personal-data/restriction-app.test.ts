@@ -1012,7 +1012,7 @@ describe("restriction of processing in a read model's own database", () => {
 });
 
 describe("restriction of processing through SQL a query writes", () => {
-  it("drops the restricted rows a statement let through, telling whose a row is by its sealed values when the statement left the person out", async () => {
+  it("drops the restricted rows a statement let through, and refuses one that selects what is sealed without whose it is", async () => {
     const { app, queries, register } = await setup({ adapter: createNodeSqliteAdapter().adapter });
     for (const customer of ["ana", "bo"]) await register(customer);
     await app.runUntilIdle();
@@ -1023,8 +1023,11 @@ describe("restriction of processing through SQL a query writes", () => {
       "ana",
       "bo",
     ]);
-    expect(await queries.emailsBySql?.()).toBe(1);
-    expect(await queries.emailsBySql?.(undefined, { includeRestricted: "consent" })).toBe(2);
+    for (const options of [undefined, { includeRestricted: "consent" }] as const) {
+      await expect(queries.emailsBySql?.(undefined, options)).rejects.toThrow(
+        'selected "email", marked .personal(), without "customerId", the field marked .person(): select it too',
+      );
+    }
     await app.stop();
   });
 });

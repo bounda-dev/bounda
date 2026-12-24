@@ -18,11 +18,19 @@ import {
   withoutLedger,
 } from "../test-support.ts";
 import { seal } from "./crypto.ts";
+import {
+  commandPlaces,
+  eventPlaces,
+  type FieldPlaces,
+  letterPlaces,
+  type SealedAt,
+} from "./places.ts";
 import { type Redactions, redactPersonalData, settleRedaction } from "./redact.ts";
 import {
   REDACTION_SCRUB_COMMAND,
   type RedactionScrubPayload,
   redactionScrubKey,
+  scrubPlaces,
 } from "./redaction.ts";
 import { NO_STORED_MARKS } from "./stored-marks.ts";
 import { createPersonalKeyWrapping } from "./wrapped-keys.ts";
@@ -49,6 +57,7 @@ const aggregates = {
   storedMarks: NO_STORED_MARKS,
   categories: new Set(["default"]),
   retiredAggregates: [],
+  storedStream: (type: string) => type,
 } as unknown as AggregatesRuntime;
 
 const stream = { aggregateType: "customer", aggregateId: "c-1" };
@@ -116,13 +125,24 @@ const redactionsOver = (storage: Storage, wrapping: Redactions["wrapping"]): Red
   };
 };
 
-// The value sealed for the person under a key of theirs.
+const inEvent = eventPlaces(aggregates, {
+  ...stream,
+  id: "e-1",
+  type: "CustomerRegistered",
+  person: "c-1",
+});
+
+const inCommand = (dedupeKey: string, type: string): FieldPlaces =>
+  commandPlaces({ dedupeKey, type, aggregateId: "c-1" });
+
+// The value sealed there for the person under a key of theirs.
 const sealedUnder = async (
   stored: StoredPersonalKey,
+  { place }: Pick<SealedAt, "place">,
   person: string,
   value: unknown,
   category = "default",
-) => seal({ key: await openedKey(stored), person, category, value });
+) => seal({ key: await openedKey(stored), place, person, category, value });
 
 // A key of each person, in force for the default category.
 const keyed = async (storage: Storage, ...persons: readonly string[]) => {
@@ -144,7 +164,7 @@ const register = async (storage: Storage, key: StoredPersonalKey) => {
         id: "e-1",
         version: 1,
         type: "CustomerRegistered",
-        payload: { email: await sealedUnder(key, "c-1", "ada@example.com") },
+        payload: { email: await sealedUnder(key, inEvent("email"), "c-1", "ada@example.com") },
         timestamp: "2026-01-01T00:00:00.000Z",
         metadata: {
           correlationId: "c",
@@ -188,6 +208,8 @@ const letter: NewDeadLetter = {
   firstFailedAt: at.toISOString(),
   lastFailedAt: at.toISOString(),
 };
+
+const message = letterPlaces(letter)("errorMessage");
 
 describe("redact", () => {
   it("keeps in the ledger who asked a redaction whose call died before its commit", async () => {
@@ -235,18 +257,18 @@ describe("redact", () => {
     const storage: Storage = await memory().createStorage();
     const keyOf = await keyed(storage, "c-1", "agent-1", "agent-2", "agent-3", "agent-4", "z-1");
     await register(storage, keyOf("c-1"));
-    const payloadWith = async (agent: string) => ({
+    const payloadWith = async (agent: string, places: FieldPlaces) => ({
       payload: {
         orderId: "o-1",
-        email: await sealedUnder(keyOf("c-1"), "c-1", "ada@example.com"),
-        agent: await sealedUnder(keyOf(agent), agent, "grace"),
+        email: await sealedUnder(keyOf("c-1"), places("email"), "c-1", "ada@example.com"),
+        agent: await sealedUnder(keyOf(agent), places("agent"), agent, "grace"),
       },
       persons: [
         { person: "c-1", fingerprint: keyOf("c-1").fingerprint },
         { person: agent, fingerprint: keyOf(agent).fingerprint },
       ],
     });
-    const { payload, persons } = await payloadWith("agent-1");
+    const { payload, persons } = await payloadWith("agent-1", inCommand("later", "Greet"));
     await storage.scheduler.schedule({
       dedupeKey: "later",
       command: { type: "Greet", aggregateId: "c-1", payload },
@@ -260,7 +282,8 @@ describe("redact", () => {
       id: "dropped",
       kind: "scheduled",
       handler: "Greet",
-      ...(await payloadWith("agent-2")),
+      eventType: "Greet",
+      ...(await payloadWith("agent-2", inCommand(letter.eventId, "Greet"))),
     });
     // Its text under the keys of the person, of whom its instance's state names around them, and
     // of whom the step read around those.
@@ -272,11 +295,13 @@ describe("redact", () => {
       readPersons: ["agent-4"],
       errorMessage: await sealedUnder(
         keyOf("agent-4"),
+        message,
         "agent-4",
         await sealedUnder(
           keyOf("agent-3"),
+          message,
           "agent-3",
-          await sealedUnder(keyOf("c-1"), "c-1", "no ada@example.com"),
+          await sealedUnder(keyOf("c-1"), message, "c-1", "no ada@example.com"),
         ),
       ),
     });
@@ -305,7 +330,13 @@ describe("redact", () => {
         aggregateId: "c-1",
         payload: {
           orderId: "o-1",
-          phone: await sealedUnder(contact, "c-1", "+34 600", "contact"),
+          phone: await sealedUnder(
+            contact,
+            inCommand("later", "Call")("phone"),
+            "c-1",
+            "+34 600",
+            "contact",
+          ),
         },
       },
       executeAt: at,
@@ -318,8 +349,9 @@ describe("redact", () => {
       readPersons: ["agent-1"],
       errorMessage: await sealedUnder(
         keyOf("agent-1"),
+        message,
         "agent-1",
-        await sealedUnder(contact, "c-1", "no ada@example.com", "contact"),
+        await sealedUnder(contact, message, "c-1", "no ada@example.com", "contact"),
       ),
     });
     const watched = unwrapping(storage);
@@ -334,7 +366,14 @@ describe("redact", () => {
           payload: {
             personId: "c-1",
             position: 0,
-            values: [await sealedUnder(keyOf("c-1"), "c-1", "ada@example.com")],
+            values: [
+              await sealedUnder(
+                keyOf("c-1"),
+                scrubPlaces({ dedupeKey: redactionScrubKey("r-1"), personId: "c-1" })("values", 0),
+                "c-1",
+                "ada@example.com",
+              ),
+            ],
             types: ["customer.CustomerRegistered"],
           } satisfies RedactionScrubPayload,
         },

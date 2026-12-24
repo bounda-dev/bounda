@@ -4,6 +4,7 @@ import { ValidationError } from "../../contracts/errors.ts";
 import { newStoredKey, openedKey } from "../test-support.ts";
 import { isSealed, unseal } from "./crypto.ts";
 import type { PersonalMarks } from "./marks.ts";
+import type { FieldPlaces } from "./places.ts";
 import {
   checkStatePerson,
   lifecycleStateOf,
@@ -22,6 +23,11 @@ const byInstance: PersonalMarks = {
   fields: ["email"],
   categories: { email: DEFAULT_PERSONAL_CATEGORY },
 };
+
+const places: FieldPlaces = (field) => ({
+  place: ["event", "e-1", "ProcessStarted", "signup.onboarding", "s-1", field],
+  named: ["c-1"],
+});
 
 describe("lifecycleStateOf", () => {
   it("is the state a lifecycle event carries, and null for one that carries none", () => {
@@ -87,6 +93,7 @@ describe("sealState", () => {
       sealState({
         marks: byField,
         state,
+        places,
         person: "c-1",
         key: async (person, category) => {
           persons.push(`${person}:${category}`);
@@ -99,7 +106,9 @@ describe("sealState", () => {
     expect(sealed.phone).toBeNull();
     expect(sealed.nudges).toBe(2);
     expect(isSealed(sealed.email)).toBe(true);
-    expect(isSealed(sealed.email) && (await unseal({ key, sealed: sealed.email }))).toBe("a@b.c");
+    expect(
+      isSealed(sealed.email) && (await unseal({ key, sealed: sealed.email, ...places("email") })),
+    ).toBe("a@b.c");
     expect(persons).toEqual(["c-1:profile"]);
     expect(isSealed(sealed.email) && sealed.email.$personal.category).toBe("profile");
     expect(await sealOnce({ ...sealed, phone: "555" })).toMatchObject({ email: sealed.email });
@@ -116,6 +125,7 @@ describe("sealLifecycleEvent", () => {
         process: "signup.onboarding",
         marks: byField,
         event,
+        places,
         key: async (_, category) => ({ key, category }),
       }),
     };
