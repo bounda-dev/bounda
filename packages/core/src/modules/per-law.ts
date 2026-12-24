@@ -1,5 +1,5 @@
 import type { LawVocabularies, PrivacyLaw } from "./law.ts";
-import type { CountryCode, EeaCountry } from "./recipient.ts";
+import type { CountryCode, EeaCountry, NoSafeguard } from "./recipient.ts";
 
 /**
  * What a law has a say on in a declaration: in `bounda.personal-data.ts`, a category's `basis`,
@@ -165,11 +165,32 @@ type Alone<Laws extends readonly PrivacyLaw[], Field extends AskedField> =
       : Admitted
     : never;
 
+// The laws `Transfers` says take none.
+type TakingNone<Taking extends string> =
+  Taking extends `${infer Law} takes ${infer What}, ${infer More}`
+    ? (What extends "none" ? Law : never) | TakingNone<More>
+    : Taking extends `${infer Law} takes none`
+      ? Law
+      : never;
+
+// The laws that take no safeguard of a store kept where it is, each under its name with why: a
+// store that names one is told so there. No other field names a law it is not given for.
+type Untaken<Field extends AskedField> =
+  Field extends SafeguardAt<infer Taking>
+    ? {
+        readonly [Law in TakingNone<Taking>]?: NoSafeguard<`none: ${Law} takes none for a store kept there`>;
+      }
+    : unknown;
+
 // Through a conditional type, which leaves the object without the alias's name: the compiler
 // prints its members.
 type Named<Law extends PrivacyLaw, Field extends AskedField> = [Law] extends [never]
   ? never
-  : { readonly [Each in Law]: Admits<Each, Field> };
+  : keyof Untaken<Field> extends never
+    ? { readonly [Each in Law]: Admits<Each, Field> }
+    : { readonly [Each in Law]: Admits<Each, Field> } & Untaken<Field> extends infer Whole
+      ? { readonly [Key in keyof Whole]: Whole[Key] }
+      : never;
 
 type Answering<Law extends PrivacyLaw, Rest extends PrivacyLaw, Field extends AskedField> = Named<
   Law,

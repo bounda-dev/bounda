@@ -129,20 +129,46 @@ type StoreFields<Laws extends readonly PrivacyLaw[], Taking extends string> = {
     : never;
 } & (Having<Laws, SafeguardAt<Taking>> extends readonly []
   ? {
-      readonly safeguard?: NoSafeguard<"none: no law the app is under takes one for a store kept there">;
+      readonly safeguard?: NoStoreSafeguard<
+        Laws,
+        "none: no law the app is under takes one for a store kept there"
+      >;
     }
   : { readonly safeguard?: PerLaw<Laws, SafeguardAt<Taking>> });
+
+// `NoSafeguard` for a store under `Laws`. The keys are there for the compiler to read one given
+// per law as it is written, and so to tell it the reason, which nothing written has.
+type NoStoreSafeguard<
+  Laws extends readonly PrivacyLaw[],
+  Reason extends string,
+> = NoSafeguard<Reason> & {
+  readonly [Key in Laws[number] | "otherwise"]?: NoSafeguard<Reason>;
+};
 
 // An alias of its own, which the compiler prints in place of its members: a store that declares no
 // location, or one under each group of locations of which the laws take the same.
 type StoreByLocation<Laws extends readonly PrivacyLaw[]> =
   | {
       readonly location?: never;
-      readonly safeguard?: NoSafeguard<"none: a safeguard allows keeping data in a location, so declare the location beside it">;
+      readonly safeguard?: NoStoreSafeguard<
+        Laws,
+        "none: a safeguard allows keeping data in a location, so declare the location beside it"
+      >;
     }
   | {
       readonly [Taking in KeptSomewhere<Laws>]: StoreKept<Laws, Taking>;
-    }[KeptSomewhere<Laws>];
+    }[KeptSomewhere<Laws>]
+  | Unwritable<Laws>;
+
+// A store nothing declares, since nothing is kept in `never`. The compiler holds a safeguard given
+// per law to what a store takes anywhere before it tells the stores apart by `location`, and what
+// it refuses there it explains by another location's words. This one takes whatever is given per
+// law, so that the compiler goes on to the store's own location and says what is wrong there:
+// `store-errors.test.ts` pins it.
+interface Unwritable<Laws extends readonly PrivacyLaw[]> {
+  readonly location: never;
+  readonly safeguard?: { readonly [Key in Laws[number] | "otherwise"]?: unknown };
+}
 
 // Under the GDPR alone `DataLocationOptions` itself, so that the compiler names an option's faults
 // by the type a reader knows.
