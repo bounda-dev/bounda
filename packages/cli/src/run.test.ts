@@ -3674,32 +3674,39 @@ export default { storage: adapter };
   );
 
   it.each([
-    ["forgotten", ["forgotten", "--since", "0"], "start"],
-    ["restore", ["restore", "copy.db"], "start"],
-    ["forget-ledger prune", ["forget-ledger", "prune"], "start"],
-    ["tenant-key remove-stale", ["tenant-key", "remove-stale"], "start"],
-    ["forget-ledger prune --all-tenants", ["forget-ledger", "prune", "--all-tenants"], "names"],
-    ["personal-data changes --all-tenants", ["personal-data", "changes", "--all-tenants"], "names"],
+    ["forgotten", ["forgotten", "--since", "0"]],
+    ["restore", ["restore", "copy.db"]],
+    ["forget-ledger prune", ["forget-ledger", "prune"]],
+    ["tenant-key remove-stale", ["tenant-key", "remove-stale"]],
+    ["forget-ledger prune --all-tenants", ["forget-ledger", "prune", "--all-tenants"]],
+    ["personal-data changes --all-tenants", ["personal-data", "changes", "--all-tenants"]],
   ] as const)(
-    "stops %s, which loads the registry, for a declaration whose laws Bounda refuses",
-    async (_, command, said) => {
-      Reflect.deleteProperty(globalThis, "storesOpened");
-      const root = await misplaced();
-      await writeFile(
-        join(root, ".bounda/registry.ts"),
-        "export const registry = { aggregates: {}, readModels: {}, personalData: { laws: [] } };\n",
-      );
+    "stops %s, which loads the registry, for a declaration whose laws Bounda refuses or that exports none, as the start does",
+    async (_, command) => {
       process.env.BOUNDA_ERROR_TEXT = "include";
       try {
-        const refused = await cli(command, root);
-        expect(refused.code).toBe(EXIT_FAILURE);
-        expect(refused.stdout).toBe("");
-        expect(besidesLogs(refused.stderr)).toBe(
-          said === "start"
-            ? 'error: bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr"\n'
-            : 'error: laws must be a list of the privacy laws the app is under, at least one of "gdpr", not []\n',
-        );
-        expect(Reflect.get(globalThis, "storesOpened")).toBeUndefined();
+        const none =
+          'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr"';
+        for (const [declared, refusal] of [
+          ["{ laws: [] }", none],
+          ["{}", none],
+          [
+            '{ laws: ["ccpa"] }',
+            'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr"',
+          ],
+        ] as const) {
+          Reflect.deleteProperty(globalThis, "storesOpened");
+          const root = await misplaced();
+          await writeFile(
+            join(root, ".bounda/registry.ts"),
+            `export const registry = { aggregates: {}, readModels: {}, personalData: ${declared} };\n`,
+          );
+          const refused = await cli(command, root);
+          expect(refused.code).toBe(EXIT_FAILURE);
+          expect(refused.stdout).toBe("");
+          expect(besidesLogs(refused.stderr)).toBe(`error: ${refusal}\n`);
+          expect(Reflect.get(globalThis, "storesOpened")).toBeUndefined();
+        }
       } finally {
         delete process.env.BOUNDA_ERROR_TEXT;
       }

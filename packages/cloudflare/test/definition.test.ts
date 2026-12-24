@@ -1,12 +1,7 @@
 import { ConfigurationError } from "@bounda-dev/core";
 import { memory } from "@bounda-dev/core/memory";
 import { describe, expect, it } from "vitest";
-import {
-  cloudflare,
-  cloudflareStorageOf,
-  isCloudflareDefinition,
-  lawsUnder,
-} from "../src/definition.ts";
+import { cloudflare, cloudflareStorageOf, isCloudflareDefinition } from "../src/definition.ts";
 
 describe("cloudflare", () => {
   it("names the STORE binding unless told otherwise", () => {
@@ -69,26 +64,6 @@ describe("cloudflareStorageOf", () => {
         ["gdpr"],
       ),
     ).toThrow("give its cloudflare() no jurisdiction too");
-  });
-});
-
-describe("lawsUnder", () => {
-  const declaring = (laws: readonly string[]) => ({ personalData: { laws } }) as never;
-
-  it("is the laws the registry declares, and the GDPR alone for one without a bounda.personal-data.ts", () => {
-    expect(lawsUnder({ registry: declaring(["gdpr", "second"]) })).toEqual(["gdpr", "second"]);
-    expect(lawsUnder({ registry: {} })).toEqual(["gdpr"]);
-  });
-
-  it("is, without a registry, the laws named, and the GDPR alone without them", () => {
-    expect(lawsUnder({ laws: ["second" as never] })).toEqual(["second"]);
-    expect(lawsUnder({})).toEqual(["gdpr"]);
-  });
-
-  it("goes by the registry where both are given, one without a declaration included", () => {
-    const laws = ["second" as never];
-    expect(lawsUnder({ registry: declaring(["third"]), laws })).toEqual(["third"]);
-    expect(lawsUnder({ registry: {}, laws })).toEqual(["gdpr"]);
   });
 });
 

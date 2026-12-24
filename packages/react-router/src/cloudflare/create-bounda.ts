@@ -5,6 +5,7 @@ import {
   type Consistency,
   checkConsistency,
   type Logger,
+  privacyLawsOf,
   type Registry,
 } from "@bounda-dev/core";
 import type { Config } from "@bounda-dev/core/config";
@@ -76,7 +77,7 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
     env,
     config,
     consistency,
-    laws: registry?.personalData?.laws,
+    laws: privacyLawsOf({ registry }),
   });
   return serve<R>({
     load: () => clientOf,

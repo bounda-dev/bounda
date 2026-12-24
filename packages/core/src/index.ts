@@ -72,6 +72,8 @@ export type {
   RecordHostRejectionArgs,
 } from "./kernel/host-log.ts";
 export { HOST_REJECTED, hostLogOf } from "./kernel/host-log.ts";
+export type { PrivacyLawsOfArgs, PrivacyLawsOfFunction } from "./kernel/laws/declared.ts";
+export { privacyLawsOf } from "./kernel/laws/declared.ts";
 export type { MigrateTablesArgs, MigrateTablesFunction } from "./kernel/migrate.ts";
 export { migrateTables } from "./kernel/migrate.ts";
 export type { PersonalDataChange } from "./kernel/personal-data/accepted-declaration.ts";

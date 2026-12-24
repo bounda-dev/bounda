@@ -22,6 +22,7 @@ import {
   parseDuration,
   personalDataExportJson,
   personalDataInventory,
+  privacyLawsOf,
   pruneTenantForgetLedger,
   RESTRICTION_GROUNDS,
   type Registry,
@@ -181,11 +182,6 @@ const loadLaws = async (
     return undefined;
   }
 };
-
-// The laws the project's registry declares, for what takes their names; without a
-// `bounda.personal-data.ts` it is told none, and judges under the GDPR alone.
-const lawsIn = ({ personalData }: Registry): { readonly laws?: readonly PrivacyLaw[] } =>
-  personalData === undefined ? {} : { laws: personalData.laws };
 
 // What fails while the project's modules load, or a `BOUNDA_ERROR_TEXT` it does not know, tells of
 // files, exports and settings, never of data a handler read, so it is printed in full.
@@ -1125,7 +1121,7 @@ const runPersonalDataChanges = async (
   try {
     const { tenants, failed, unreached } = await listTenants({
       config: project.projectConfig,
-      ...lawsIn(project.registry),
+      laws: privacyLawsOf({ registry: project.registry }),
       env: process.env,
       tenants: await project.tenants(),
       ...(project.tenant === undefined ? {} : { tenant: project.tenant }),
@@ -1543,7 +1539,7 @@ const runPruneLedger = async (
     }
     const { tenants, stores, unreached } = await listForgetLedgerTenants({
       config: project.projectConfig,
-      ...lawsIn(registry),
+      laws: privacyLawsOf({ registry }),
       env: process.env,
       tenants: listed,
       ...named,

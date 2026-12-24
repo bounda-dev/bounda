@@ -38,8 +38,11 @@ import {
   type PersonalDataChange,
   type PersonalDataChangesPreview,
   type PrivacyLaw,
+  type PrivacyLawsOfArgs,
+  type PrivacyLawsOfFunction,
   type PrunedTenantForgetLedger,
   type PruneTenantForgetLedgerArgs,
+  privacyLawsOf,
   pruneTenantForgetLedger,
   type RecordForgetLedgerPrune,
   type RefusedStaleTenantKey,
@@ -576,6 +579,19 @@ describe("a database file encrypted under the tenant's keys", () => {
     >().toEqualTypeOf<readonly PrivacyLaw[] | undefined>();
     // @ts-expect-error a law Bounda does not admit
     void migrateTables({ config: { storage: sqlite }, laws: ["ccpa"] });
+  });
+
+  it("names the laws of a registry, or of those named, for what hands them on", () => {
+    expectTypeOf(privacyLawsOf).toEqualTypeOf<PrivacyLawsOfFunction>();
+    expectTypeOf(privacyLawsOf).parameter(0).toEqualTypeOf<PrivacyLawsOfArgs | undefined>();
+    expectTypeOf<PrivacyLawsOfArgs>().toEqualTypeOf<{
+      readonly registry?: Pick<Registry, "personalData"> | undefined;
+      readonly laws?: readonly PrivacyLaw[] | undefined;
+    }>();
+    expectTypeOf(privacyLawsOf).returns.toEqualTypeOf<readonly PrivacyLaw[]>();
+    expectTypeOf(privacyLawsOf).returns.toExtend<NonNullable<MigrateTablesArgs["laws"]>>();
+    // @ts-expect-error a law Bounda does not admit
+    privacyLawsOf({ laws: ["ccpa"] });
   });
 });
 

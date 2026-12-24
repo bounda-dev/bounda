@@ -1,4 +1,4 @@
-import { ConfigurationError, type PrivacyLaw, type Registry } from "@bounda-dev/core";
+import { ConfigurationError, type PrivacyLaw } from "@bounda-dev/core";
 import { type AdapterDefinition, checkPlacement } from "@bounda-dev/core/adapter";
 import type { Config } from "@bounda-dev/core/config";
 import { isJurisdiction, JURISDICTIONS_LISTED } from "./jurisdiction.ts";
@@ -90,23 +90,6 @@ export const isCloudflareDefinition: IsCloudflareDefinitionFunction = (
   value !== null &&
   Reflect.get(value, "kind") === "bounda-adapter" &&
   Reflect.get(value, "name") === "cloudflare";
-
-export interface LawsUnderArgs {
-  readonly registry?: Pick<Registry, "personalData"> | undefined;
-  readonly laws?: readonly PrivacyLaw[] | undefined;
-}
-
-export interface LawsUnderFunction {
-  (args: LawsUnderArgs): readonly PrivacyLaw[];
-}
-
-const GDPR_ALONE: readonly PrivacyLaw[] = ["gdpr"];
-
-// The laws an app is under, by name, for whatever judges where its stores are kept: those its
-// registry declares, those a caller without the registry names, or the GDPR alone, as an app
-// without a `bounda.personal-data.ts` is under at its start.
-export const lawsUnder: LawsUnderFunction = ({ registry, laws }) =>
-  (registry === undefined ? laws : registry.personalData?.laws) ?? GDPR_ALONE;
 
 export interface CloudflareStorageOfFunction {
   // `laws` judge where the tenant key store and the forget ledger are kept.

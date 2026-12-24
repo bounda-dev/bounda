@@ -1437,21 +1437,66 @@ describe("cloudflare() with a jurisdiction", () => {
     const unknown = new ConfigurationError(
       'laws names "ccpa", which Bounda does not admit; it admits "gdpr"',
     );
+    const declared = new ConfigurationError(`bounda.personal-data.ts: ${unknown.message}`);
     const laws = ["ccpa" as PrivacyLaw];
     const declaring = { ...quietRegistry, personalData: { laws } } as unknown as Registry;
     expect(() => createWorker({ config, tenantOf, laws })).toThrow(unknown);
-    expect(() => createWorker({ config, tenantOf, registry: declaring })).toThrow(unknown);
+    expect(() => createWorker({ config, tenantOf, registry: declaring })).toThrow(declared);
     expect(() => boundaNamespace({ config, env, laws })).toThrow(unknown);
     expect(() => tenantStub({ config, env, tenant: "default", laws })).toThrow(unknown);
-    expect(() => createBoundaKeeper({ config, registry: declaring })).toThrow(unknown);
+    expect(() => createBoundaKeeper({ config, registry: declaring })).toThrow(declared);
     const Store = createBoundaObject({ registry: declaring, config, clock });
     await expect(
       runInDurableObject(env.BARE.get(env.BARE.newUniqueId()), (_bare, state) =>
         new Store(state, env).lag(),
       ),
-    ).rejects.toThrow(unknown.message);
+    ).rejects.toThrow(declared.message);
     // The registry's, where both are given.
     expect(() => createWorker({ config, tenantOf, laws, registry: quietRegistry })).not.toThrow();
+  });
+
+  it("refuses laws Bounda refuses whatever the configuration holds, with nothing in it for them to judge", async () => {
+    const config: Config = { storage: cloudflare() };
+    const tenantOf = () => "default";
+    const refusals = [
+      [
+        [],
+        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", not []',
+      ],
+      [["nope"], 'laws names "nope", which Bounda does not admit; it admits "gdpr"'],
+      [["gdpr", "gdpr"], 'laws names "gdpr" twice'],
+    ] as const;
+    for (const [named, message] of refusals) {
+      const laws = named as unknown as PrivacyLaw[];
+      const refused = new ConfigurationError(message);
+      expect(() => createWorker({ config, tenantOf, laws })).toThrow(refused);
+      expect(() => boundaNamespace({ config, env, laws })).toThrow(refused);
+      expect(() => tenantStub({ config, env, tenant: "default", laws })).toThrow(refused);
+    }
+    expect(() => createWorker({ config, tenantOf, laws: ["gdpr"] })).not.toThrow();
+  });
+
+  it("refuses a registry whose declaration exports no laws, as the start does, and takes one without a declaration", async () => {
+    const config: Config = { storage: cloudflare() };
+    const tenantOf = () => "default";
+    const none = new ConfigurationError(
+      'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr"',
+    );
+    const lawless = { ...quietRegistry, personalData: {} } as unknown as Registry;
+    expect(() => createWorker({ config, tenantOf, registry: lawless })).toThrow(none);
+    // Whatever laws are named beside it.
+    expect(() => createWorker({ config, tenantOf, registry: lawless, laws: ["gdpr"] })).toThrow(
+      none,
+    );
+    expect(() => createBoundaKeeper({ config, registry: lawless })).toThrow(none);
+    const Store = createBoundaObject({ registry: lawless, config, clock });
+    await expect(
+      runInDurableObject(env.BARE.get(env.BARE.newUniqueId()), (_bare, state) =>
+        new Store(state, env).lag(),
+      ),
+    ).rejects.toThrow(none.message);
+    expect(() => createWorker({ config, tenantOf, registry: quietRegistry })).not.toThrow();
+    expect(() => createBoundaKeeper({ config, registry: quietRegistry })).not.toThrow();
   });
 
   it("refuses what no law is needed for too", () => {

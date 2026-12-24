@@ -10,6 +10,7 @@ import {
   listTenantsUnderPreviousMaster,
   listTenantsWithKeyCopies,
   type PrivacyLaw,
+  privacyLawsOf,
   type Registry,
   type RemovedStaleTenantKeys,
   resolveErrorText,
@@ -17,7 +18,7 @@ import {
 import type { Config } from "@bounda-dev/core/config";
 import type { BoundaObjectMethods } from "./bounda-object.ts";
 import type { BoundaStub } from "./client.ts";
-import { cloudflareStorageOf, lawsUnder } from "./definition.ts";
+import { cloudflareStorageOf } from "./definition.ts";
 import { workersLogger } from "./logger.ts";
 import { unwrap } from "./outcome.ts";
 import { findBoundaNamespace, objectIdOf } from "./tenant-stub.ts";
@@ -77,8 +78,9 @@ export interface CreateWorkerArgs {
   readonly registry?: Registry;
   /**
    * The privacy laws the app is under, as its `bounda.personal-data.ts` names them, for a Worker
-   * that is not handed the `registry`. Defaults to the GDPR alone, as for an app without that
-   * file.
+   * that is not handed the `registry`. Defaults to the GDPR alone, as for an app without that file.
+   * Refused with `ConfigurationError` when it names none, a law Bounda does not admit, or one
+   * twice.
    */
   readonly laws?: readonly PrivacyLaw[];
 }
@@ -225,7 +227,7 @@ export const createWorker: CreateWorkerFunction = ({
   registry,
   laws: named,
 }) => {
-  const laws = lawsUnder({ registry, laws: named });
+  const laws = privacyLawsOf({ registry, laws: named });
   const { binding } = cloudflareStorageOf(config, laws).options;
   checkConsistency(consistency);
   // A bounda.audit.ts without onHostRejection is refused here, not at the first refusal.

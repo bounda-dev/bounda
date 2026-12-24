@@ -4,6 +4,7 @@ import {
   errorFields,
   forgetLedgerPruneLogOf,
   type Logger,
+  privacyLawsOf,
   type Registry,
   resolveErrorText,
 } from "@bounda-dev/core";
@@ -29,7 +30,7 @@ import { DEFAULT_TABLE_PREFIX, quoteIdentifier } from "@bounda-dev/core/adapter/
 import { type Config, DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS } from "@bounda-dev/core/config";
 import { durableObjectAdapter } from "./adapter.ts";
 import type { BoundaObjectMethods } from "./bounda-object.ts";
-import { cloudflareStorageOf, lawsUnder } from "./definition.ts";
+import { cloudflareStorageOf } from "./definition.ts";
 import { checkObjectJurisdiction } from "./jurisdiction.ts";
 import { workersLogger } from "./logger.ts";
 import { type RpcOutcome, settle, unwrap } from "./outcome.ts";
@@ -220,7 +221,7 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
   registry,
   logger = workersLogger,
 }) => {
-  const laws = lawsUnder({ registry });
+  const laws = privacyLawsOf({ registry });
   const { binding, jurisdiction } = cloudflareStorageOf(config, laws).options;
   const { keys, ledger } = keeperJurisdictions(config, jurisdiction);
   const recordPrune = forgetLedgerPruneLogOf({ registry, logger });

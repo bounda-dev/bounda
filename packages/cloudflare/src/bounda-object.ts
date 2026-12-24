@@ -29,6 +29,7 @@ import {
   type PersonalDataExportOptions,
   type PersonRecipient,
   type PrivacyLaw,
+  privacyLawsOf,
   type QueryOptions,
   type ReadEventsArgs,
   type RebuildReadModelResult,
@@ -54,7 +55,7 @@ import {
 import type { Config } from "@bounda-dev/core/config";
 import { durableObjectAdapter } from "./adapter.ts";
 import type { RedactRequest } from "./client.ts";
-import { cloudflareStorageOf, isCloudflareDefinition, lawsUnder } from "./definition.ts";
+import { cloudflareStorageOf, isCloudflareDefinition } from "./definition.ts";
 import { checkObjectJurisdiction } from "./jurisdiction.ts";
 import { workersLogger } from "./logger.ts";
 import { objectClock } from "./object-clock.ts";
@@ -317,7 +318,7 @@ export const configForObject: ConfigForObjectFunction = (config, storage, discar
     durableObjectAdapter({ storage, options, ...(discard === undefined ? {} : { discard }) });
   return {
     ...config,
-    storage: own(cloudflareStorageOf(config, lawsUnder({ laws })).options),
+    storage: own(cloudflareStorageOf(config, privacyLawsOf({ laws })).options),
     ...(config.readModels === undefined
       ? {}
       : {
@@ -380,7 +381,7 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
 
     async #open(env: Cloudflare.Env): Promise<void> {
       checkGeneratedRegistry(registry);
-      const laws = lawsUnder({ registry });
+      const laws = privacyLawsOf({ registry });
       const { binding, jurisdiction } = cloudflareStorageOf(config, laws).options;
       checkObjectJurisdiction({
         id: this.ctx.id,

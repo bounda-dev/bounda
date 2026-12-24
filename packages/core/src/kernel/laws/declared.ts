@@ -70,6 +70,32 @@ export const lawsGiven: LawsGivenFunction = ({ registry, laws }) => {
   return laws === undefined ? [gdpr] : lawsNamed(laws);
 };
 
+export interface PrivacyLawsOfArgs {
+  /**
+   * The app's registry, for a caller that has it: its `bounda.personal-data.ts` names the laws, the
+   * GDPR alone when it has no such file.
+   */
+  readonly registry?: Pick<Registry, "personalData"> | undefined;
+  /**
+   * Their names, for a caller without the registry.
+   */
+  readonly laws?: readonly PrivacyLaw[] | undefined;
+}
+
+export interface PrivacyLawsOfFunction {
+  (args?: PrivacyLawsOfArgs): readonly PrivacyLaw[];
+}
+
+/**
+ * The privacy laws an app is under, by name, for a host or tooling that hands them on as `laws`
+ * before any app starts: those the `registry` declares; without a registry, `laws`; without
+ * either, the GDPR alone, as an app without a `bounda.personal-data.ts` is under. Throws
+ * `ConfigurationError`, as the app's start does, for a declaration that exports no `laws`, and for
+ * `laws` that name none, one Bounda does not admit, or one twice.
+ */
+export const privacyLawsOf: PrivacyLawsOfFunction = (args = {}) =>
+  lawsGiven(args).map(({ name }) => name);
+
 export interface LawsOfFunction {
   (module: Pick<PersonalDataModule, "laws"> | undefined): readonly Law[];
 }

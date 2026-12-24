@@ -6,7 +6,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { createApp } from "../app.ts";
 import { keepsNothing, under } from "../test-support.ts";
-import { lawsOf } from "./declared.ts";
+import { lawsOf, privacyLawsOf } from "./declared.ts";
 import { gdpr } from "./gdpr.ts";
 import { underLaws } from "./law.ts";
 
@@ -30,6 +30,72 @@ describe("lawsOf", () => {
   it("is what the file declares, each telling what it is asked by its name", () => {
     const laws = lawsOf({ laws: ["gdpr"] } as Pick<PersonalDataModule, "laws">);
     expect(underLaws(laws, ({ record }) => record)).toEqual({ gdpr: "30" });
+  });
+});
+
+describe("privacyLawsOf", () => {
+  it("is the GDPR alone without a registry or laws, and for a registry without a declaration", () => {
+    expect(privacyLawsOf()).toEqual(["gdpr"]);
+    expect(privacyLawsOf({})).toEqual(["gdpr"]);
+    const undeclared = { aggregates: {}, readModels: {} } as Registry;
+    expect(privacyLawsOf({ registry: undeclared, laws: undefined })).toEqual(["gdpr"]);
+    // Whatever laws are named beside it: the registry says.
+    expect(privacyLawsOf({ registry: undeclared, laws: ["ccpa"] as unknown as ["gdpr"] })).toEqual([
+      "gdpr",
+    ]);
+  });
+
+  it("is what the registry declares, whatever laws are named beside it, and those named without one", () => {
+    expect(privacyLawsOf({ registry: registryOf(["gdpr"]) })).toEqual(["gdpr"]);
+    expect(privacyLawsOf({ laws: ["gdpr"] })).toEqual(["gdpr"]);
+    expect(
+      privacyLawsOf({ registry: registryOf(["gdpr"]), laws: ["ccpa"] as unknown as ["gdpr"] }),
+    ).toEqual(["gdpr"]);
+    expect(
+      privacyLawsOf({ registry: { personalData: under(CATEGORIES, [keepsNothing, gdpr]) } }),
+    ).toEqual(["keeps-nothing", "gdpr"]);
+  });
+
+  it.each([
+    ["exports no laws", undefined, NONE],
+    ["names none", [], NONE],
+    ["exports what is no list", "gdpr", NONE],
+    [
+      "names a law Bounda does not admit",
+      ["gdpr", "ccpa"],
+      'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr"',
+    ],
+    ["names a law twice", ["gdpr", "gdpr"], 'bounda.personal-data.ts: laws names "gdpr" twice'],
+  ])(
+    "refuses a registry whose declaration %s, as the start does, whatever laws are named beside it",
+    (_, laws, message) => {
+      const refused = new ConfigurationError(message);
+      expect(() => privacyLawsOf({ registry: registryOf(laws) })).toThrow(refused);
+      expect(() => privacyLawsOf({ registry: registryOf(laws), laws: ["gdpr"] })).toThrow(refused);
+    },
+  );
+
+  it.each([
+    [
+      "none",
+      [],
+      'laws must be a list of the privacy laws the app is under, at least one of "gdpr", not []',
+    ],
+    [
+      "what is no list",
+      "gdpr",
+      'laws must be a list of the privacy laws the app is under, at least one of "gdpr", not "gdpr"',
+    ],
+    [
+      "a law Bounda does not admit",
+      ["nope"],
+      'laws names "nope", which Bounda does not admit; it admits "gdpr"',
+    ],
+    ["a law twice", ["gdpr", "gdpr"], 'laws names "gdpr" twice'],
+  ])("refuses laws that name %s", (_, laws, message) => {
+    expect(() => privacyLawsOf({ laws: laws as unknown as ["gdpr"] })).toThrow(
+      new ConfigurationError(message),
+    );
   });
 });
 
