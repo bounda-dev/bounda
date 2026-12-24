@@ -6,6 +6,7 @@ import type {
   DeadLetter,
   DispatchResult,
   PartialSafeguard,
+  PersonalDataExportOptions,
   PrivacyLaw,
   Registry,
   ScheduledDispatch,
@@ -22,6 +23,7 @@ import { type CloudflareDefinition, cloudflare } from "../src/definition.ts";
 import {
   type BoundaKeeperClass,
   type BoundaKeeperMethods,
+  type BoundaObjectMethods,
   createBoundaKeeper,
   type DEFAULT_KEEPER_BINDING,
   type DurableObjectKeeperOptions,
@@ -75,6 +77,24 @@ describe("connect", () => {
       void connect(env.STORE.get(env.STORE.newUniqueId()), { consistency: "eventually" });
     };
     void calls;
+  });
+});
+
+describe("the object's export methods", () => {
+  it("take, under one law, the actor and the options or neither, as before laws", () => {
+    type Asked = [personId: string, actor?: string, options?: PersonalDataExportOptions];
+    expectTypeOf<Parameters<BoundaObjectMethods["exportPersonalData"]>>().toEqualTypeOf<Asked>();
+    expectTypeOf<Parameters<BoundaObjectMethods["streamPersonalData"]>>().toEqualTypeOf<Asked>();
+    const stub = env.STORE.get(env.STORE.newUniqueId());
+    expectTypeOf(stub.exportPersonalData).toBeCallableWith("ana");
+    expectTypeOf(stub.exportPersonalData).toBeCallableWith("ana", "support");
+    expectTypeOf(stub.streamPersonalData).toBeCallableWith("ana", undefined, { laws: ["gdpr"] });
+    // Never called: the object would export.
+    const refused = () =>
+      // @ts-expect-error: a law Bounda does not admit
+      stub.exportPersonalData("ana", undefined, { laws: ["ccpa"] });
+    expectTypeOf(refused).toBeFunction();
+    expectTypeOf(stub).toExtend<BoundaStub>();
   });
 });
 

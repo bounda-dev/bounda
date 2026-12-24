@@ -1,6 +1,7 @@
 import {
   type BoundaClient,
   ConcurrencyError,
+  type PersonalDataExportLaws,
   type PersonalDataExportOptions,
   type PersonalDataExportPart,
   type PersonalDataExportUnderSeveralLaws,
@@ -156,8 +157,9 @@ describe("personalDataExportResponse", () => {
       [init?: PersonalDataExportResponseInit]
     >();
     expectTypeOf<PersonalDataExportResponseInit["laws"]>().toEqualTypeOf<
-      readonly ["gdpr"] | undefined
+      PersonalDataExportLaws | undefined
     >();
+    expectTypeOf<readonly ["gdpr"]>().toExtend<PersonalDataExportLaws>();
     expectTypeOf(personalDataExportResponse).parameters.toEqualTypeOf<
       [
         client: Pick<BoundaClient, "streamPersonalData">,

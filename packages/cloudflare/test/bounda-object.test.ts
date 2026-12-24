@@ -221,10 +221,16 @@ describe("a Bounda Durable Object", () => {
     logs.info.length = 0;
     await logging.exportPersonalData("ada", { laws: ["gdpr"] });
     const refused = { laws: ["ccpa"] } as unknown as PersonalDataExportOptions;
-    expect(await rejection(logging.streamPersonalData("ada", refused))).toMatchObject({
-      name: "ValidationError",
-      code: "VALIDATION_FAILED",
-    });
+    for (const asked of [
+      logging.exportPersonalData("ada", refused),
+      logging.streamPersonalData("ada", refused),
+    ]) {
+      expect(await rejection(asked)).toMatchObject({
+        name: "ValidationError",
+        code: "VALIDATION_FAILED",
+        issues: [{ path: ["laws"] }],
+      });
+    }
     const under = logs.info.flatMap(([message, fields]) =>
       message === "personal data accessed"
         ? [
@@ -238,6 +244,7 @@ describe("a Bounda Durable Object", () => {
     expect(under).toEqual([
       ["started", ["gdpr"]],
       ["ok", ["gdpr"]],
+      ["refused", []],
       ["refused", []],
     ]);
   });

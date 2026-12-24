@@ -26,7 +26,7 @@ import {
   type PersonalDataChange,
   type PersonalDataChangesPreview,
   type PersonalDataExport,
-  type PersonalDataExportOptions,
+  type PersonalDataExportAsk,
   type PersonRecipient,
   type PrivacyLaw,
   privacyLawsOf,
@@ -172,21 +172,22 @@ export interface BoundaObjectMethods {
     actor?: string,
   ): Promise<RpcOutcome<StoredDispatch>>;
   /**
-   * Exports a person's data, as `BoundaClient.exportPersonalData` does.
+   * Exports a person's data, as `BoundaClient.exportPersonalData` does: after the `actor`, the
+   * `options`, which an app under two laws or more gives with the `laws` the export is asked
+   * under.
    */
   exportPersonalData(
     personId: string,
-    actor?: string,
-    options?: PersonalDataExportOptions,
+    ...asked: [actor?: string, ...PersonalDataExportAsk]
   ): Promise<RpcOutcome<PersonalDataExport>>;
   /**
-   * Streams a person's data, as `BoundaClient.streamPersonalData` does: once the header is read,
-   * the parts, one JSON per line, read only as the stream is; cancelling it stops the export.
+   * Streams a person's data, as `BoundaClient.streamPersonalData` does, and takes what
+   * `exportPersonalData` here does: once the header is read, the parts, one JSON per line, read
+   * only as the stream is; cancelling it stops the export.
    */
   streamPersonalData(
     personId: string,
-    actor?: string,
-    options?: PersonalDataExportOptions,
+    ...asked: [actor?: string, ...PersonalDataExportAsk]
   ): Promise<RpcOutcome<ReadableStream<Uint8Array>>>;
   /**
    * The recipients of a person's data, as `BoundaClient.recipientsOf` lists them.
@@ -636,18 +637,18 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
     exportPersonalData(
       personId: string,
       actor?: string,
-      options?: PersonalDataExportOptions,
+      ...options: PersonalDataExportAsk
     ): Promise<RpcOutcome<PersonalDataExport>> {
-      return settle(async () => (await this.#as(actor)).exportPersonalData(personId, options));
+      return settle(async () => (await this.#as(actor)).exportPersonalData(personId, ...options));
     }
 
     streamPersonalData(
       personId: string,
       actor?: string,
-      options?: PersonalDataExportOptions,
+      ...options: PersonalDataExportAsk
     ): Promise<RpcOutcome<ReadableStream<Uint8Array>>> {
       return settle(async () =>
-        partLines(await (await this.#as(actor)).streamPersonalData(personId, options)),
+        partLines(await (await this.#as(actor)).streamPersonalData(personId, ...options)),
       );
     }
 

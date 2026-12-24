@@ -289,10 +289,10 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * A field left unmarked and whatever a policy sent out are not in it. Recorded in the access log,
    * `bounda.audit.ts`'s `onPersonalDataAccess` or the app's logger at `info` without it: as
    * `started` once it read the header, then again before it settles, whether it resolves or fails;
-   * rejects with what the hook throws. Rejects with `ValidationError` an empty id, recording
-   * nothing. When the person was forgotten, restricted, lifted or redacted while it read, it reads
-   * them again, each reading recorded, and rejects with `ConcurrencyError` after
-   * `runtime.commands.concurrencyRetries` more. Holds the whole export in memory: for a long
+   * rejects with what the hook throws. Rejects with `ValidationError` an empty id, recorded as
+   * `refused` and naming no one. When the person was forgotten, restricted, lifted or redacted
+   * while it read, it reads them again, each reading recorded, and rejects with `ConcurrencyError`
+   * after `runtime.commands.concurrencyRetries` more. Holds the whole export in memory: for a long
    * history, `streamPersonalData`. Text the app's code wrote while it read data of someone else
    * besides the person, an error's or a remembered rejection's, may quote it, so article 15(4)
    * holds it back: it reads `null`, named in its record's `withheld`, unless `includeWithheld`

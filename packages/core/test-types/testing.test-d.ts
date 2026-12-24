@@ -3,6 +3,7 @@ import type {
   CreateAppArgs,
   Logger,
   PersonalDataExport,
+  PersonalDataExportLaws,
   Witness,
 } from "@bounda-dev/core";
 import type { Adapter } from "@bounda-dev/core/adapter";
@@ -16,8 +17,12 @@ import {
   type ExpectForgottenOptions,
   type ExpectForgottenTarget,
   type ExpectRedactedTarget,
+  type ExpectRestrictedAsk,
+  type ExpectRestrictedOptions,
+  type ExpectRestrictedUnderSeveralLaws,
   expectForgotten,
   expectRedacted,
+  expectRestricted,
   type expectTenantForgotten,
   type ForgottenValueFound,
   type NotForgottenError,
@@ -138,6 +143,32 @@ describe("expectForgotten", () => {
       readonly field: string;
     }>();
     expectTypeOf<NotForgottenError>().toExtend<Error>();
+  });
+});
+
+describe("expectRestricted", () => {
+  it("takes the app, a person's id and, under one law, options or none, as before laws", () => {
+    type Created = Awaited<ReturnType<typeof createTestApp<typeof registry>>>;
+    expectTypeOf<Created["app"]>().toExtend<Parameters<typeof expectRestricted>[0]>();
+    expectTypeOf(expectRestricted).parameter(1).toEqualTypeOf<string>();
+    expectTypeOf(expectRestricted).returns.toEqualTypeOf<Promise<void>>();
+    expectTypeOf<ExpectRestrictedAsk>().toEqualTypeOf<[options?: ExpectRestrictedOptions]>();
+    expectTypeOf<ExpectRestrictedOptions>().toEqualTypeOf<{
+      readonly places?: Readonly<Record<string, unknown>>;
+      readonly values?: readonly unknown[];
+      readonly laws?: PersonalDataExportLaws;
+    }>();
+    expectTypeOf<
+      ExpectRestrictedUnderSeveralLaws["laws"]
+    >().toEqualTypeOf<PersonalDataExportLaws>();
+    const client = {} as BoundaClient;
+    void expectRestricted(client, "ana");
+    void expectRestricted(client, "ana", { places: {} });
+    void expectRestricted(client, "ana", { values: ["a"], laws: ["gdpr"] });
+    // @ts-expect-error: a law Bounda does not admit
+    void expectRestricted(client, "ana", { laws: ["ccpa"] });
+    // @ts-expect-error: no law is none to ask under
+    void expectRestricted(client, "ana", { laws: [] });
   });
 });
 

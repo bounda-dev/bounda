@@ -62,6 +62,10 @@ describe("lawsAsked", () => {
     ["a law the app is not under beside one it is", ["gdpr", "third"]],
     ["what is no name", ["gdpr", 7]],
     ["a law twice", ["gdpr", "gdpr"]],
+    ["a list of holes", new Array(1)],
+    ["a list of holes as long as a list gets", new Array(2 ** 32 - 1)],
+    ["a hole beside a law", Object.assign(new Array(2), { 1: "gdpr" })],
+    ["a law beside a hole", Object.assign(new Array(2), { 0: "gdpr" })],
   ])("refuses %s, under one law as under several, in words of the app's laws alone", (_, laws) => {
     expect(refusal([gdpr], laws)).toEqual(refused("gdpr"));
     expect(refusal([gdpr, keepsNothing], laws)).toEqual(refused("gdpr", "keeps-nothing"));

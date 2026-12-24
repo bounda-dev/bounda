@@ -24,10 +24,13 @@ export interface LawsAskedFunction {
 export const lawsAsked: LawsAskedFunction = ({ declared, asked, subject }) => {
   if (asked === undefined && declared.length === 1) return declared;
   const names: readonly unknown[] = declared.map(({ name }) => name);
+  // Copied, so that a hole is read as the `undefined` it holds, which names no law; and only a
+  // list that can name each law once, so that one of nothing but holes costs nothing to refuse.
+  const given: readonly unknown[] =
+    Array.isArray(asked) && asked.length <= declared.length ? Array.from(asked) : [];
   const named =
-    Array.isArray(asked) &&
-    asked.length > 0 &&
-    asked.every((name, index) => names.includes(name) && asked.indexOf(name) === index);
+    given.length > 0 &&
+    given.every((name, index) => names.includes(name) && given.indexOf(name) === index);
   if (!named) {
     const expected = `one or more of ${describeNames(declared.map(({ name }) => name))}, the laws the app is under, each once`;
     throw runtimeText(
@@ -36,7 +39,7 @@ export const lawsAsked: LawsAskedFunction = ({ declared, asked, subject }) => {
       ]),
     );
   }
-  return declared.filter(({ name }) => asked.includes(name));
+  return declared.filter(({ name }) => given.includes(name));
 };
 
 export interface StoresUnderFunction {

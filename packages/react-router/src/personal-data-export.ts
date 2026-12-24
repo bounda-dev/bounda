@@ -34,8 +34,10 @@ export interface PersonalDataExportResponseFunction {
  * A person's export as a response a loader returns: the JSON document of
  * `personalDataExportJson`, streamed as it is read, for the browser to save as
  * `personal-data.json`, never cached. A refusal rejects before the response is made, for the
- * route's error handling; one that comes later, as `ConcurrencyError` when the person's data
- * changed while it read, cuts the body short, so what the browser saved is not valid JSON.
+ * route's error handling: `ValidationError` for an empty id, for `laws` that are not the app's,
+ * each once, and, under two laws or more, for none. A failure that comes later, as
+ * `ConcurrencyError` when the person's data changed while it read, cuts the body short, so what
+ * the browser saved is not valid JSON.
  * `init` adds to the response, its headers over these; its `includeWithheld` opens what article
  * 15(4) holds back, for a controller who weighs it, never for the person's own download; its
  * `laws` are those the export is asked under, which an app under two laws or more names.

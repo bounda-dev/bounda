@@ -217,8 +217,8 @@ await expectRestricted(app, "c-1", {
 - It searches the `places` you pass, the results of your queries or what a test double of a port was
   sent, and the app's dead letters and subscriber failures as `list` gives them to an operator.
 - An app under two laws or more passes `laws`, the [laws that export is asked
-  under](/personal-data/exporting/#the-laws-it-is-asked-under). What a restriction covers is the same
-  under each.
+  under](/personal-data/exporting/#the-laws-it-is-asked-under), which the types then require. What a
+  restriction covers is the same under each.
 
 It rejects with `NotRestrictedError`, whose `found` holds `{ value, place, field }` for each and
 whose message says what to do. It rejects with an `Error` that says so when no restriction covers any
