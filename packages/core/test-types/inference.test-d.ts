@@ -41,6 +41,8 @@ import type {
   DeadLettersPurgeAccess,
   DecidedDispatch,
   DeclaredErasureExemption,
+  DeclaredRecipientLaws,
+  DisclosedPersonRecipient,
   DispatchOptions,
   DispatchResult,
   DomainError,
@@ -217,6 +219,7 @@ import type {
   Table,
   TenantKeyCopyAccess,
   TransferSafeguard,
+  UndisclosedPersonRecipient,
   UnreadablePartsFunction,
   UnreadableRetentionStatus,
   UnreadableSchemaStatus,
@@ -1725,22 +1728,83 @@ describe("personal data", () => {
     expectTypeOf<BoundaClient["recipientsOf"]>().toEqualTypeOf<
       (personId: string) => Promise<readonly PersonRecipient[]>
     >();
-    expectTypeOf<PersonRecipient>().toEqualTypeOf<{
+    expectTypeOf<PersonRecipient>().toEqualTypeOf<
+      DisclosedPersonRecipient | UndisclosedPersonRecipient
+    >();
+    expectTypeOf<DisclosedPersonRecipient>().toEqualTypeOf<{
       readonly port: string;
       readonly implementation: string;
       readonly name: string;
       readonly country: CountryCode;
-      readonly status: "disclosed" | "presumed" | "declared";
+      readonly status: "disclosed";
       readonly categories: readonly {
         readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
         readonly laws: { readonly gdpr: GdprRecipientCategory };
       }[];
-      readonly firstDisclosedAt: string | null;
-      readonly lastDisclosedAt: string | null;
+      readonly firstDisclosedAt: string;
+      readonly lastDisclosedAt: string;
       readonly declared: boolean;
       // Left out of what it was disclosed under before the app declared the law.
       readonly laws: { readonly gdpr?: GdprRecipient };
     }>();
+    expectTypeOf<UndisclosedPersonRecipient>().toEqualTypeOf<{
+      readonly port: string;
+      readonly implementation: string;
+      readonly name: string;
+      readonly country: CountryCode;
+      readonly status: "presumed" | "declared";
+      readonly categories: readonly {
+        readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
+        readonly laws: { readonly gdpr: GdprRecipientCategory };
+      }[];
+      readonly firstDisclosedAt: null;
+      readonly lastDisclosedAt: null;
+      readonly declared: boolean;
+      // What the declaration reads now answers every law the app is under.
+      readonly laws: { readonly gdpr: GdprRecipient };
+    }>();
+    expectTypeOf<DeclaredRecipientLaws>().toEqualTypeOf<{ readonly gdpr: GdprRecipient }>();
+    // Its status tells one from the other.
+    const listed = {} as PersonRecipient;
+    if (listed.status === "disclosed") {
+      expectTypeOf(listed).toEqualTypeOf<DisclosedPersonRecipient>();
+      expectTypeOf(listed.laws.gdpr).toEqualTypeOf<GdprRecipient | undefined>();
+    } else {
+      expectTypeOf(listed).toEqualTypeOf<UndisclosedPersonRecipient>();
+      expectTypeOf(listed.laws.gdpr).toEqualTypeOf<GdprRecipient>();
+    }
+    if (listed.status === "declared") expectTypeOf(listed.firstDisclosedAt).toEqualTypeOf<null>();
+    // Built by hand, as a test's fake is: one that was not disclosed gives every law and no date.
+    const undisclosed = {} as UndisclosedPersonRecipient;
+    void ({
+      ...undisclosed,
+      status: "declared",
+      laws: { gdpr: { kind: "processor", transfer: null } },
+    } satisfies PersonRecipient);
+    // @ts-expect-error one that was not disclosed answers every law the app is under
+    void ({ ...undisclosed, laws: {} } satisfies PersonRecipient);
+    // @ts-expect-error a disclosed one has its dates, which one presumed does not
+    void ({ ...listed, status: "presumed" } satisfies PersonRecipient);
+    void (listed.status === "disclosed"
+      ? listed
+      : ({ ...listed, status: "presumed" } satisfies PersonRecipient));
+    void ({
+      ...listed,
+      status: "presumed",
+      laws: undisclosed.laws,
+      firstDisclosedAt: null,
+      lastDisclosedAt: null,
+    } satisfies PersonRecipient);
+    const over = {} as Partial<UndisclosedPersonRecipient>;
+    void ({ ...undisclosed, ...over } satisfies UndisclosedPersonRecipient);
+    // @ts-expect-error what overrides one is of its status
+    void ({ ...undisclosed, ...({} as Partial<PersonRecipient>) } satisfies PersonRecipient);
+    // Extended as an intersection, or from one of the two: a union has no members to extend.
+    type Noted = PersonRecipient & { readonly note: string };
+    expectTypeOf<Noted["note"]>().toEqualTypeOf<string>();
+    expectTypeOf<
+      Extract<Noted, { status: "disclosed" }>["firstDisclosedAt"]
+    >().toEqualTypeOf<string>();
     expectTypeOf<GdprRecipientCategory>().toEqualTypeOf<{ readonly basis: LegalBasis | null }>();
     expectTypeOf<RecipientKind>().toEqualTypeOf<"processor" | "joint-controller" | "third-party">();
     expectTypeOf<TransferSafeguard>().toEqualTypeOf<

@@ -12,6 +12,9 @@ export interface GivenEachLawArgs {
   readonly laws: readonly Law[];
   // What declares it, as a message names it.
   readonly at: string;
+  // The laws that answer for the field, where they are not those that have a notion of it, and
+  // what a law that does not is said to do, as `takes none in DE`.
+  readonly asked?: { readonly laws: readonly Law[]; readonly unasked: string };
 }
 
 export interface GivenEachLawFunction {
@@ -23,14 +26,14 @@ const OTHERWISE = "otherwise";
 /**
  * What a declaration gives each law as one field, unchecked: the value under the law's name, the
  * one `otherwise` gives for the laws not named, or the one given alone; `undefined` for a law that
- * has no notion of the field. An object is one per law when it has a key that is `otherwise` or a
- * law the app is under. Throws `ConfigurationError` for one given while the app is under one law,
+ * has no notion of the field, or is not among those `asked`. An object is one per law when it has a
+ * key that is `otherwise` or a law the app is under. Throws `ConfigurationError` for one given while the app is under one law,
  * and for one that names a law the app is not under or one that has no such notion, leaves a law
  * unanswered, by leaving it out or by giving `undefined` for it, or gives an `otherwise` beside no
  * law or that answers for none, which the types would have refused.
  */
-export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at }) => {
-  const having = laws.filter((law) => law.fields.includes(field));
+export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, asked }) => {
+  const having = asked?.laws ?? laws.filter((law) => law.fields.includes(field));
   const alone = (law: Law): unknown => (having.includes(law) ? given : undefined);
   if (!isRecord(given)) return alone;
   const names = Object.keys(given).filter((key) => key !== OTHERWISE);
@@ -51,7 +54,7 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at }) =
   const without = names.find((name) => !answering.has(name));
   if (without !== undefined) {
     throw new ConfigurationError(
-      `${at} gives its ${field} for ${without}, which has no ${field} of its own: leave ${without} out`,
+      `${at} gives its ${field} for ${without}, which ${asked?.unasked ?? `has no ${field} of its own`}: leave ${without} out`,
     );
   }
   const said = new Map(Object.entries(given));

@@ -136,6 +136,10 @@ const CHECKED_UNDER_ONE = {
   grounded: `{ readonly laws: ["gdpr"]; readonly categories: { shared: { basis: "contract"; ${ORDERS} } }; readonly automatedDecisions: { scoring: { categories: ["shared"]; logic: "A score"; significance: "Credit"; consequences: "None"; profiling: true; ground: { gdpr: "contract" } } } }`,
 } as const;
 
+// A declaration under both laws whose categories the GDPR weighs an objection to, or does not, by
+// the basis each gives the GDPR: the second law weighs none.
+const WEIGHED = `{ readonly laws: ["gdpr", "second"]; readonly categories: { named: { basis: { gdpr: "legitimate-interests"; second: "contract" }; ${ORDERS} }; rest: { basis: { second: "contract"; otherwise: "public-task" }; ${ORDERS} }; alone: { basis: "contract"; ${ORDERS} }; other: { basis: { gdpr: "contract"; second: "agreement" }; ${ORDERS} } } }`;
+
 interface CompileError {
   // What the error underlines, to the end of its word.
   readonly at: string;
@@ -178,6 +182,13 @@ const FILES = {
       ([name, declaration]) =>
         `export type ${name} = Expect<DeclaresPersonalData<${declaration}>>;`,
     ),
+  ],
+  "weighed.ts": [
+    'import type { ObjectionPendingCategoriesOf } from "@bounda-dev/core";',
+    "type Expect<Check extends true> = Check;",
+    "type Same<Names, Expected> = [Names] extends [Expected] ? ([Expected] extends [Names] ? true : false) : false;",
+    `export type weighed = Expect<Same<ObjectionPendingCategoriesOf<${WEIGHED}>, "named" | "rest">>;`,
+    `export type control = Expect<Same<ObjectionPendingCategoriesOf<${WEIGHED}>, "named">>;`,
   ],
   "checkedunderone.ts": [
     'import type { DeclaresPersonalData } from "@bounda-dev/core";',
@@ -372,6 +383,7 @@ describe("what the compiler says, where it is declared, of a value under two law
       "checkedunderone.ts",
       "declared.ts",
       "lawlesscheck.ts",
+      "weighed.ts",
     ]);
   });
 
@@ -588,6 +600,12 @@ describe("what .bounda/types.ts says of a declaration under one law that gives a
         .filter((checked) => checked !== "alone")
         .sort(),
     );
+  });
+});
+
+describe("the categories an objection is weighed for, under two laws", () => {
+  it("are those some law weighs it for, each law reading the basis given to it", () => {
+    expect([...(errors.get("weighed.ts")?.keys() ?? [])]).toEqual(["control"]);
   });
 });
 

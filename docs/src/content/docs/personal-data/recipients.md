@@ -222,6 +222,37 @@ export const recipient = {
   `adequacy` where the declaration has nothing to say. Beside a partial decision they give its
   condition, which stays yours to keep true.
 
+### Under several laws
+
+A recipient's `kind` and its `safeguard` are a law's words, as a [category's
+basis](/personal-data/categories/#a-value-per-law) is. An app under one law gives each alone, as above.
+An app under two laws or more can give one per law, under each law's name, with `otherwise` for the
+laws not named:
+
+```ts
+export const recipient = {
+  name: "Mailchimp",
+  kind: "processor",
+  country: "US",
+  safeguard: { gdpr: "data-privacy-framework", otherwise: "standard-contractual-clauses" },
+} satisfies Port.Recipient;
+```
+
+Each law measures the recipient from its own territory, so each says whether its country takes a
+safeguard:
+
+- **A law answers for `safeguard` only where it takes one**: not for a country within its territory,
+  nor for one it takes for adequate as a whole. A law that takes none there is not named, and a
+  safeguard given alone goes to the laws that take one.
+- **Where no law takes one, the recipient gives none.** Where one does and none is given, the
+  refusal names the laws that take it.
+- **Alone, a word is every law's that answers**, so it compiles only when each of them admits it
+  there. A word only one of them has goes under that law's name.
+- **Under one law the form per law is refused**, since alone the value says the same.
+
+The compiler refuses the rest where the value is written, `.bounda/types.ts` says the same with the
+implementation's name, and the app refuses to start on the same.
+
 ## What was disclosed
 
 A recipient is told only of what it received, so Bounda records it. Each call that a command, a policy,
@@ -326,6 +357,12 @@ Each recipient has these fields:
 | `declared` | `false` for a port or an implementation the app no longer has |
 | `laws.gdpr.kind` | Its kind |
 | `laws.gdpr.transfer` | `null` inside the European Economic Area. Otherwise its `safeguard`, the `article` it rests on, the `regime` the data goes to, and the `partialAdequacy` it rests on, if any |
+
+Its `status` types the rest. A `presumed` or a `declared` recipient is told as its declaration says
+now, so every law the app is under answers in its `laws`, and it has no dates. A `disclosed` one has
+both dates, and its `laws` are those [kept with the
+disclosure](/personal-data/recipients-over-time/#what-a-disclosure-keeps): a law the app declared
+since is not among them.
 
 The [export](/personal-data/exporting/) lists the same as `recipients`. Each call is recorded in the
 [access log](/personal-data/access-log/), as `recipientsOf`. From the command line:

@@ -10,12 +10,14 @@ import {
   type ExportedRestricted,
   type ExportedStore,
   type ExportOutcome,
+  type GdprRecipient,
   type GdprRecipientCategory,
   type PersonalCategoryName,
   type PersonalDataAccess,
   type PersonRecipient,
   type ProcessingRestriction,
   type ReadTenantExportFunction,
+  type RecipientLaws,
   type RetiredPersonalCategoryName,
   readTenantExport,
   type StoredEvent,
@@ -155,9 +157,14 @@ describe("the tenant export", () => {
       readonly restrictions: readonly ProcessingRestriction[];
       readonly recipients: readonly PersonRecipient[];
     }>();
-    expectTypeOf<Omit<TenantExportRecipient, "persons">>().toEqualTypeOf<
-      Omit<PersonRecipient, never>
+    expectTypeOf<TenantExportRecipient>().toEqualTypeOf<
+      PersonRecipient & { readonly persons: number }
     >();
+    // As a person's, its status says whether every law answers in `laws`.
+    const summed = {} as TenantExportRecipient;
+    if (summed.status === "declared") {
+      expectTypeOf(summed.laws).toEqualTypeOf<{ readonly gdpr: GdprRecipient }>();
+    }
     expectTypeOf<TenantExportRecipient>().toExtend<PersonRecipient>();
     expectTypeOf<TenantExportRecipient["persons"]>().toEqualTypeOf<number>();
     // A forgotten person's recipient says how many and of what, never whom or when.
@@ -166,7 +173,7 @@ describe("the tenant export", () => {
       readonly implementation: string;
       readonly name: string;
       readonly country: PersonRecipient["country"];
-      readonly laws: PersonRecipient["laws"];
+      readonly laws: RecipientLaws;
       readonly status: "disclosed" | "presumed";
       readonly declared: boolean;
       readonly persons: number;

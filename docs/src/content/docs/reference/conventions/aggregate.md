@@ -261,6 +261,8 @@ export default { available: async () => true } satisfies Inventory;
 | `recipient` | when its port sends personal data | Who receives it, `satisfies Port.Recipient` from the port's `+types`, or `null` when nothing leaves the app through it |
 
 Every implementation of such a port exports `recipient`, whether the configuration picks it or not.
+Its `kind` and its `safeguard` take their value alone or, under two laws or more, [one per
+law](/personal-data/recipients/#under-several-laws).
 
 **`bounda generate` refuses**:
 

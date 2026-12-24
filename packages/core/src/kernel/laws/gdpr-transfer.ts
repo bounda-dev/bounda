@@ -7,12 +7,16 @@ import {
 import type { StoreTransfer } from "../../modules/gdpr.ts";
 import {
   type CountryCode,
+  PARTIAL_ADEQUACY,
   type PartialAdequacy,
+  RECIPIENT_KINDS,
+  type RecipientKind,
   type RecipientTransfer,
   TRANSFER_ARTICLES,
+  TRANSFER_SAFEGUARDS,
   type TransferSafeguard,
 } from "../../modules/recipient.ts";
-import type { PlacedStore } from "./law.ts";
+import type { LawReading, PlacedStore } from "./law.ts";
 
 export interface TransferToFunction {
   <Safeguard extends TransferSafeguard>(
@@ -43,12 +47,65 @@ export const transferTo: TransferToFunction = (regime, safeguard) => {
   };
 };
 
+const regimeIn = (country: CountryCode): LegalRegime =>
+  regimeOf(country.toLowerCase() as Lowercase<CountryCode>);
+
 export interface RecipientTransferOfFunction {
   (country: CountryCode, safeguard: TransferSafeguard | undefined): RecipientTransfer | null;
 }
 
 export const recipientTransferOf: RecipientTransferOfFunction = (country, safeguard) =>
-  transferTo(regimeOf(country.toLowerCase() as Lowercase<CountryCode>), safeguard);
+  transferTo(regimeIn(country), safeguard);
+
+const listed = (values: readonly string[]): string =>
+  values.map((value) => JSON.stringify(value)).join(", ");
+
+const PARTIAL_SAFEGUARDS: ReadonlySet<string> = new Set(
+  Object.values(PARTIAL_ADEQUACY).map(({ safeguard }) => safeguard),
+);
+// Those any country takes: a partial decision's is its country's alone.
+const OTHER_SAFEGUARDS: readonly TransferSafeguard[] = TRANSFER_SAFEGUARDS.filter(
+  (safeguard) => !PARTIAL_SAFEGUARDS.has(safeguard),
+);
+
+type TakesSafeguard = LawReading<unknown, unknown>["takesSafeguard"];
+
+export const gdprTakesSafeguard: TakesSafeguard = (country) => !isAdequate(regimeIn(country));
+
+type ReadRecipient = LawReading<unknown, unknown>["recipient"];
+
+export const gdprRecipient: ReadRecipient = ({ kind, country, safeguard, fail }) => {
+  if (!RECIPIENT_KINDS.includes(kind as RecipientKind)) {
+    fail(`recipient.kind ${JSON.stringify(kind)} is none of ${listed(RECIPIENT_KINDS)}`);
+  }
+  const regime = regimeIn(country);
+  const told = {
+    kind: kind as RecipientKind,
+    transfer: recipientTransferOf(country, safeguard as TransferSafeguard | undefined),
+  };
+  if (regime === "EEA") {
+    if (safeguard === undefined) return told;
+    fail(
+      `recipient.country ${country} is in the European Economic Area, so it takes no safeguard: remove it`,
+    );
+  }
+  if (isAdequate(regime)) {
+    if (safeguard === undefined) return told;
+    fail(
+      `an adequacy decision of the European Commission covers recipient.country ${country} whole, so it takes no safeguard: remove it`,
+    );
+  }
+  if (OTHER_SAFEGUARDS.includes(safeguard as TransferSafeguard)) return told;
+  const partial = partialAdequacyOf(regime);
+  if (partial !== null && safeguard === partial.safeguard) return told;
+  const written =
+    safeguard === undefined ? "" : `, and recipient.safeguard is ${JSON.stringify(safeguard)}`;
+  return fail(
+    partial === null
+      ? `recipient.country ${country} is outside the European Economic Area and no adequacy decision of the European Commission covers it${written}: declare the safeguard the transfer rests on, one of ${listed(OTHER_SAFEGUARDS)}`
+      : `recipient.country ${country} has an adequacy decision, ${partial.decision}, for ${partial.covers} alone${written}: once you verified the recipient is ${partial.condition}, declare safeguard: ${JSON.stringify(partial.safeguard)}, or the one the transfer rests on otherwise: one of ${listed(OTHER_SAFEGUARDS)}`,
+  );
+};
 
 export interface StoreTransferFunction {
   (storage: PlacedStore, store: PlacedStore): StoreTransfer | null;

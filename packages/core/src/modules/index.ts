@@ -230,6 +230,7 @@ export type {
   PersonalDataCategories,
   PersonalDataCategoriesOf,
   PersonalDataCategory,
+  PersonalDataLawsOf,
   PersonalDataModule,
   PersonalDataSource,
   ProcessingRestriction,
@@ -306,7 +307,10 @@ export type {
 } from "./query.ts";
 export type {
   AdequateCountry,
+  AppRecipientDeclaration,
   CountryCode,
+  DeclaredRecipientLaws,
+  DisclosedPersonRecipient,
   EeaCountry,
   GdprRecipient,
   NamesRecipient,
@@ -333,6 +337,7 @@ export type {
   SendsPersonalData,
   StoreSafeguard,
   TransferSafeguard,
+  UndisclosedPersonRecipient,
 } from "./recipient.ts";
 export {
   ADEQUATE_COUNTRIES,
