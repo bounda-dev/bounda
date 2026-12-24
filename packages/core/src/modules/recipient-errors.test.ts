@@ -25,6 +25,7 @@ declare module "@bounda-dev/core/law" {
         readonly adequate: "FR" | "US";
         readonly partial: { readonly JP: "bridge" };
         readonly safeguard: "treaty" | "standard-contractual-clauses";
+        readonly occasional: never;
       };
     };
   }

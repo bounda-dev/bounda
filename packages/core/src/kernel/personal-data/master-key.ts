@@ -1,4 +1,4 @@
-import type { DataLocationOptions } from "../../adapter/adapter-definition.ts";
+import type { AppDataLocationOptions } from "../../adapter/adapter-definition.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
@@ -24,7 +24,7 @@ const WRAP_ALGORITHM = "AES-KW";
 /**
  * Options of `masterKey`; `location` declares where the host whose environment holds the key runs.
  */
-export type MasterKeyOptions = DataLocationOptions & {
+export type MasterKeyOptions = AppDataLocationOptions & {
   /**
    * The name of the environment variable that holds the master key, never the key itself.
    */

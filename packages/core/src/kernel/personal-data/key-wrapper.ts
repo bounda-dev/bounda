@@ -1,11 +1,11 @@
 import {
-  type DataLocationOptions,
+  type AppDataLocationOptions,
+  type AppStoreSafeguard,
   type PlacementOfFunction,
   placementOf,
 } from "../../adapter/adapter-definition.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { DataLocation } from "../../modules/data-location.ts";
-import type { StoreSafeguard } from "../../modules/recipient.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { importRawKey, type KeyKind, withRawKey } from "./crypto.ts";
@@ -76,7 +76,7 @@ export interface KeyWrapperDefinition {
    * What allows keeping it in another `location` than `storage`'s, as `masterKey` or
    * `defineKeyWrapper` declares it.
    */
-  readonly safeguard?: StoreSafeguard;
+  readonly safeguard?: AppStoreSafeguard;
 }
 
 export interface CryptoUnwrapArgs extends UnwrapArgs {
@@ -162,7 +162,7 @@ export const cryptoKeyWrapperOver: CryptoKeyWrapperOverFunction = (wrapper) => (
 export interface DefineKeyWrapperFunction {
   (
     create: (args: CreateKeyWrapperArgs) => KeyWrapper | Promise<KeyWrapper>,
-    options?: DataLocationOptions,
+    options?: AppDataLocationOptions,
   ): KeyWrapperDefinition;
 }
 

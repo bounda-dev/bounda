@@ -34,6 +34,7 @@ export interface LawVocabularies {
         readonly [Country in PartiallyAdequateCountry]: PartialSafeguard<Country>;
       };
       readonly safeguard: Exclude<TransferSafeguard, PartialSafeguard>;
+      readonly occasional: "derogation";
     };
   };
 }

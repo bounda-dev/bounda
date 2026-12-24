@@ -26,6 +26,7 @@ import { type FieldsRecord, fieldBuilder } from "../../modules/view.ts";
 import { schemaArgs } from "../aggregate/build-aggregates.ts";
 import { lawsOf } from "../laws/declared.ts";
 import { decisionUnderLaws, type Law, type PlacedStore, underLaws } from "../laws/law.ts";
+import { saidOfStore } from "../laws/store-safeguard.ts";
 import { buildPortReturns, portsByCategory } from "../ports/returns.ts";
 import { processStateArgs } from "../process/deadlines.ts";
 import { implementationRecipients } from "../recipients/build.ts";
@@ -419,7 +420,9 @@ interface KeptInFunction {
 const keptIn: KeptInFunction = ({ storage }, laws, definition) => ({
   database: definition.name,
   location: definition.location ?? null,
-  laws: underLaws(laws, (law) => law.store(storage, definition)),
+  laws: saidOfStore({ laws, storage, store: definition }, (law, store) =>
+    law.store(storage, store),
+  ),
 });
 
 const reviewSchema = (
@@ -614,7 +617,9 @@ const recordsOf = (
   const { database: where, ...placed } = keptIn(config, laws, config.storage);
   const placedIn = (store: PlacedStore) => ({
     location: store.location ?? null,
-    laws: underLaws(laws, (law) => law.store(config.storage, store)),
+    laws: saidOfStore({ laws, storage: config.storage, store }, (law, own) =>
+      law.store(config.storage, own),
+    ),
   });
   const storage = { where, ...placed };
   const {

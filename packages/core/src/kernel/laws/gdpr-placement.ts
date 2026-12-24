@@ -48,6 +48,13 @@ const regimeText = (regime: LegalRegime): string =>
       ? "anywhere in the world"
       : `in the country ${regime}`;
 
+type KeepsUnderSafeguard = LawReading<unknown, unknown>["keepsUnderSafeguard"];
+
+export const gdprKeepsUnderSafeguard: KeepsUnderSafeguard = (storage, location) => {
+  const regime = regimeOf(location);
+  return regime !== regimeOf(storage) && !isAdequate(regime);
+};
+
 type ReadPlacement = LawReading<unknown, unknown>["placement"];
 
 export const gdprPlacement: ReadPlacement = ({ path, storage, location, safeguard, fix }) => {
