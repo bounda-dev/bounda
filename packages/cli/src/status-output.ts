@@ -1,5 +1,6 @@
 import type {
   AppStatus,
+  PrivacyLaw,
   RecipientStatus,
   RestoreDeclaration,
   SchemaStatus,
@@ -10,7 +11,7 @@ import type {
 import { isUnreadable } from "@bounda-dev/core";
 import { DEFAULT_PERSONAL_CATEGORY } from "@bounda-dev/core/adapter";
 import { formatPersonalDataChange } from "./declaration-output.ts";
-import { formatTransfer } from "./transfer-output.ts";
+import { LAW_PRINTERS, type LawPrinters, lawsTold } from "./law-output.ts";
 
 export interface FormatStatusArgs {
   readonly status: AppStatus;
@@ -277,22 +278,36 @@ const failurePurgeOf = ({ subscriberFailureRetention: purge }: AppStatus): strin
 };
 
 export interface FormatRecipientsFunction {
-  (recipients: readonly RecipientStatus[]): readonly string[];
+  // `printers` are the laws' own, but for a test.
+  (recipients: readonly RecipientStatus[], printers?: LawPrinters): readonly string[];
 }
 
-// Who receives what goes through the implementation.
-const receiver = (recipient: NonNullable<RecipientStatus["declared"]>["recipient"]): string => {
+// Who receives what goes through the implementation: under one law as that law tells it, and under
+// several what each says of the recipient after its name.
+const receiver = (
+  recipient: NonNullable<RecipientStatus["declared"]>["recipient"],
+  printers: LawPrinters,
+): string => {
   if (recipient === null) return "nothing leaves the app through it";
   const { name, country, laws } = recipient;
-  const { kind, transfer } = laws.gdpr;
-  return `${name}, ${kind}, ${country}${transfer === null ? "" : `, ${formatTransfer(transfer, "recipient")}`}`;
+  const said = <Law extends PrivacyLaw>(law: Law): readonly string[] => {
+    const { kind, transfer } = printers[law].recipient(laws[law]);
+    return transfer === null ? [kind] : [kind, transfer];
+  };
+  const names = lawsTold(laws);
+  const [only] = names;
+  if (names.length === 1 && only !== undefined) {
+    const [kind, ...transfer] = said(only);
+    return [name, kind, country, ...transfer].join(", ");
+  }
+  return `${name}, ${country} (${names.map((law) => `${law}: ${said(law).join(", ")}`).join("; ")})`;
 };
 
 /**
  * Every implementation of the ports that send personal data, one line each, and what of it needs an
  * operator, as `bounda status` and `bounda recipients` print them.
  */
-export const formatRecipients: FormatRecipientsFunction = (recipients) =>
+export const formatRecipients: FormatRecipientsFunction = (recipients, printers = LAW_PRINTERS) =>
   recipients.length === 0
     ? ["recipients: no port sends personal data"]
     : [
@@ -303,7 +318,7 @@ export const formatRecipients: FormatRecipientsFunction = (recipients) =>
             return [
               declared === null
                 ? `  ${named}  no longer in the app, ${plural(persons, "person")} disclosed through it`
-                : `  ${named}${declared.chosen ? " (chosen)" : ""}  ${receiver(declared.recipient)}: ${declared.categories.join(", ")}; ${plural(persons, "person")} disclosed through it`,
+                : `  ${named}${declared.chosen ? " (chosen)" : ""}  ${receiver(declared.recipient, printers)}: ${declared.categories.join(", ")}; ${plural(persons, "person")} disclosed through it`,
               ...(catchingUp ? ["    being told what was recorded before it was declared"] : []),
               ...(failedNotices === 0
                 ? []
