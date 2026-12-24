@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConfigurationError } from "../contracts/errors.ts";
 import { loadPrivacyLaws } from "./privacy-laws.ts";
 
@@ -33,12 +33,13 @@ describe("loadPrivacyLaws", () => {
 
   it("reads the file of the working directory without a root", async () => {
     const root = await projectWith("export const laws = [];\n");
-    const cwd = process.cwd();
-    process.chdir(root);
+    // Not `process.chdir`, which a worker thread refuses.
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(root);
     try {
       await expect(loadPrivacyLaws()).rejects.toThrow(ConfigurationError);
+      expect(cwd).toHaveBeenCalled();
     } finally {
-      process.chdir(cwd);
+      cwd.mockRestore();
     }
   });
 
