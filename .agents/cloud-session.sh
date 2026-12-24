@@ -13,6 +13,9 @@ fi
 
 # The tests on PostgreSQL and libSQL start containers.
 if ! docker info >/dev/null 2>&1; then
+  # A daemon the machine's snapshot was taken over left its pid, which may be another process's now.
+  pgrep -x dockerd >/dev/null || rm -f /var/run/docker.pid
+  pgrep -x containerd >/dev/null || rm -f /var/run/docker/containerd/containerd.pid
   log=$(mktemp -t dockerd.XXXXXX)
   setsid dockerd >"$log" 2>&1 </dev/null &
   for _ in $(seq 30); do
