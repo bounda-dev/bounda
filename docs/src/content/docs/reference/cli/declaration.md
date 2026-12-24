@@ -64,10 +64,15 @@ Complete: every field is classified
 | Flag | What it does |
 | --- | --- |
 | `--law <law>` | Print what this one of the [laws the app is under](/personal-data/categories/#the-laws-the-app-is-under) asks, instead of every one: `gdpr`, the only one Bounda admits |
-| `--json` | Print it as JSON, as `personalDataInventory` from `@bounda-dev/core` returns it |
+| `--json` | Print it as JSON, as `personalDataInventory` from `@bounda-dev/core` returns it: one record, which says what each law asks under the law's name |
 | `--markdown` | Print it as a Markdown document, for the controller to complete and keep. Not with `--json` |
 
 Takes the [project flags](/reference/cli/shared/#project-flags). It opens no database.
+
+Under two laws or more, without `--law`, it prints one whole record per law, one after the other in
+the order `bounda.personal-data.ts` names them. Each is in its law's words and ends with the
+findings that keep that law's record from being complete. `--markdown` writes one document per law
+the same way.
 
 | Exit code | When |
 | --- | --- |
@@ -210,7 +215,9 @@ Each line says:
 
 1. The port and the implementation, with `(chosen)` on the one the configuration chooses.
 2. Its recipient as it declares it now: name, kind, country and, out of the European Economic Area,
-   the transfer, with the legal regime it goes to, its safeguard and the article it rests on.
+   the transfer, with the legal regime it goes to, its safeguard and the article it rests on. Under
+   two laws or more, the name and the country, then in brackets what each law says of it, by the
+   law's name: its kind and the transfer sending it data is under that law.
 3. The categories the port sends.
 4. How many persons the store recorded as disclosed through it, each once however many transfers.
 

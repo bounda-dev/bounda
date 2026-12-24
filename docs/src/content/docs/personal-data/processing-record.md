@@ -20,7 +20,9 @@ format, `PERSONAL_DATA_INVENTORY_VERSION`, which a release that changes what a l
 one, raises, and which a record printed before Bounda numbered the format lacks. `--law gdpr`, or
 `personalDataInventory({ registry, config, law: "gdpr" })`, draws it for one of the [laws the app is
 under](/personal-data/categories/#the-laws-the-app-is-under), and fails for one it is not; without it, it says what each of
-them asks. Version 2 adds the
+them asks: in a terminal and as Markdown one whole record per law, one after the other in the order
+`laws` names them, each in that law's words and with the findings that keep its own from being
+complete, and as JSON one record that says it under each law's name. Version 2 adds the
 fields left unmarked and what an export holds back of each record, and names each field without a
 basis in a finding of its own. Version 3 says of each category whether it is
 [`retired`](/personal-data/changing-the-declaration/#retiring-a-category). Version 4 says what each category [`holds`](/personal-data/categories/#what-a-category-holds)
