@@ -13,7 +13,7 @@ fi
 
 # The tests on PostgreSQL and libSQL start containers.
 if ! docker info >/dev/null 2>&1; then
-  # A daemon the machine's snapshot was taken over left its pid, which may be another process's now.
+  # A snapshot can keep the pid of a daemon that is gone, and another process may have it now.
   pgrep -x dockerd >/dev/null || rm -f /var/run/docker.pid
   pgrep -x containerd >/dev/null || rm -f /var/run/docker/containerd/containerd.pid
   log=$(mktemp -t dockerd.XXXXXX)
