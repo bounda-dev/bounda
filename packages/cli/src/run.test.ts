@@ -910,10 +910,10 @@ describe("bounda forgotten and bounda forget", () => {
     expect(named.code).toBe(EXIT_OK);
     expect(JSON.parse(named.stdout)).toEqual({ ...data, exportedAt: expect.any(String) });
     const asked = (stderr: string) =>
-      logged(stderr, "info", "personal data accessed").map((fields) => [
-        fields.outcome,
-        (fields as { detail: { laws: unknown } }).detail.laws,
-      ]);
+      logged(stderr, "info", "personal data accessed").map((fields) => {
+        const { outcome, detail } = fields as { outcome: unknown; detail: { laws: unknown } };
+        return [outcome, detail.laws];
+      });
     expect(asked(named.stderr)).toEqual([
       ["started", ["gdpr"]],
       ["ok", ["gdpr"]],
