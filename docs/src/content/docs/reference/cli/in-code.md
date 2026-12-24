@@ -58,7 +58,7 @@ not found.
 | `bounda migrate` | `migrateTables({ config, laws, env, tenant })` |
 | `bounda restore` | `storage.restore({ copy })`, on the `storage` that `withEncryptedFiles({ config, registry, env, tenant, work })` hands to `work` |
 | `bounda rekey` | `fileEncryption.settle()`, on each adapter `withEncryptedFiles({ config, laws, env, tenant, work })` hands to `work`, when it has one |
-| `bounda personal-data inventory` | `personalDataInventory({ registry, config, law })` |
+| `bounda personal-data inventory` | `personalDataInventory({ registry, config, laws })` |
 | `bounda personal-data changes --all-tenants` | The calls above, on the tenants `listTenants` finds |
 | `bounda check-tenant-export` | `readTenantExport(createReadStream(file))` |
 | `bounda tenant-key rewrap-master` | `rewrapTenantKeys({ config: projectConfig, laws, env, tenants: await tenants() })` |

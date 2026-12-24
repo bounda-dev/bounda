@@ -1,6 +1,8 @@
 import { PARTIAL_ADEQUACY, type PersonalDataInventory } from "@bounda-dev/core";
 import { describe, expect, it } from "vitest";
+import { secondPrinter, underTwo } from "./fixtures/two-laws.ts";
 import { formatInventory, formatInventoryMarkdown } from "./inventory-output.ts";
+import { gdprPrinter, type LawPrinters } from "./law-output.ts";
 
 const TEXT_HELD = [
   { field: "errorMessage", reason: "rights-of-others" },
@@ -499,6 +501,17 @@ describe("formatInventory", () => {
     );
   });
 
+  it("lists the special data a decision decides on in the order of the categories, not of the decision", () => {
+    const automatedDecisions = inventory.automatedDecisions.map((decision) =>
+      decision.name === "triage"
+        ? { ...decision, categories: ["record", "care"] as const }
+        : decision,
+    );
+    expect(formatInventory({ ...inventory, automatedDecisions })).toContain(
+      "    special categories (article 22(4)): care (health, genetic, on explicit-consent (article 9(2)(a))); record (biometric, on archiving-research-or-statistics (article 9(2)(j)))",
+    );
+  });
+
   it("says when nothing is marked, declared or found", () => {
     expect(formatInventory(empty)).toBe(
       [
@@ -720,5 +733,249 @@ describe("formatInventoryMarkdown", () => {
         "None: every field is classified.",
       ].join("\n"),
     );
+  });
+});
+
+const printers = { gdpr: gdprPrinter, second: secondPrinter } as unknown as LawPrinters;
+
+describe("the record of an app under two laws", () => {
+  it("prints one whole record per law, in the order the app declares them", () => {
+    expect(formatInventory(underTwo, printers)).toBe(
+      [
+        "Personal data inventory (GDPR article 30)",
+        "",
+        "Categories",
+        "  care  contract  kept until forgotten  1 field",
+        "    holds: health",
+        "    for: Treat them",
+        "    from: the person",
+        "    special categories (article 9): health, on explicit-consent (article 9(2)(a))",
+        "    kept past erasure: legal-claims (article 17(3)(e))",
+        "  history  legal-obligation  forgotten 6y after last activity  0 fields",
+        "    holds: health",
+        "    for: Keep their history",
+        "    from: derived by the app",
+        "    criminal data: under The Records Act (article 10)",
+        "",
+        "Automated decisions",
+        "  triage  on explicit-consent, from care, history",
+        "    logic: A score of their symptoms",
+        "    significance: How soon they are seen",
+        "    consequences: A later appointment",
+        "    special categories (article 22(4)): care (health, on explicit-consent (article 9(2)(a)))",
+        "",
+        "Personal data",
+        "  event patient.Admitted, of the person in patientId",
+        "    symptoms  care  sealed under the person's key",
+        "    kept in: event store (postgresql, in us, transferred to US under standard-contractual-clauses (article 46(2)(c)))",
+        "",
+        "Recipients",
+        "  patient.lab.lab-co  Lab Co, processor in FR: care",
+        "  patient.post.post-co  Post Co, processor in US, transferred to US under standard-contractual-clauses (article 46(2)(c)): care",
+        "",
+        "Kept by the runtime",
+        "  dead-letters  the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read; an export holds its error message and stack back from each person when it is sealed under someone else too (article 15(4)); for good once retried or discarded, unreadable once their person is forgotten (postgresql, in us, transferred to US under standard-contractual-clauses (article 46(2)(c)))",
+        "",
+        "Keys",
+        "  master key: named by the configuration",
+        "  tenant key store: apart from the database",
+        "  forget ledger: a restored backup forgets again",
+        "",
+        "Findings",
+        "  errors are logged",
+        "1 finding",
+        "",
+        "Personal data inventory (Second act section 5)",
+        "",
+        "Categories",
+        "  care  no ground  kept until forgotten  1 field",
+        "    holds: health",
+        "    for: Treat them",
+        "    from: the person",
+        "    convictions: convictions, under The Care Act",
+        "  history  duty  forgotten 6y after last activity  0 fields",
+        "    holds: health",
+        "    for: Keep their history",
+        "    from: derived by the app",
+        "    sensitive data: sensitive: health",
+        "    retained: archiving",
+        "",
+        "Automated decisions",
+        "  triage  on the ground contract, from care, history",
+        "    logic: A score of their symptoms",
+        "    significance: How soon they are seen",
+        "    consequences: A later appointment",
+        "    decides on sensitive data: history (sensitive: health)",
+        "",
+        "Personal data",
+        "  event patient.Admitted, of the person in patientId",
+        "    symptoms  care  sealed under the person's key",
+        "    kept in: event store (postgresql, in us)",
+        "",
+        "Recipients",
+        "  patient.lab.lab-co  Lab Co, a third-party in FR, sent abroad under standard-contractual-clauses: care",
+        "  patient.post.post-co  Post Co, a processor in US: care",
+        "",
+        "Kept by the runtime",
+        "  dead-letters  the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read; an export holds its error message and stack back from each person when it is sealed under someone else too (section 9, for rights-of-others); for good once retried or discarded, unreadable once their person is forgotten (postgresql, in us)",
+        "",
+        "Keys",
+        "  master key: named by the configuration",
+        "  tenant key store: apart from the database",
+        "  forget ledger: a restored backup forgets again",
+        "",
+        "Findings",
+        "  care has no ground",
+        "  errors are logged",
+        "2 findings",
+      ].join("\n"),
+    );
+  });
+
+  it("writes one whole document per law", () => {
+    expect(formatInventoryMarkdown(underTwo, printers)).toBe(
+      [
+        "# Record of processing activities (GDPR article 30)",
+        "",
+        "What the app's code and configuration say for article 30 of the GDPR. The controller, its representative and data protection officer, and the security measures outside the app are the controller's to add.",
+        "",
+        "## Categories of personal data",
+        "",
+        "| Category | Holds | Legal basis | Special categories (article 9) | Criminal data (article 10) | Purposes | Processed for | Sources | Returned by ports | Time limit for erasure | Kept past erasure (article 17(3)) | Fields |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| care | health | contract | health, on explicit-consent (article 9(2)(a)) | none | Treat them | none | the person | none | kept until forgotten | legal-claims (article 17(3)(e)) | 1 |",
+        "| history | health | legal-obligation | none | under The Records Act (article 10) | Keep their history | none | derived by the app | none | forgotten 6y after last activity | none | 0 |",
+        "",
+        "## Automated decisions",
+        "",
+        "| Decision | Categories | Profiling | Ground | Logic | Significance | Consequences | Special categories (article 22(4)) | Measures |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| triage | care, history | no | explicit-consent | A score of their symptoms | How soon they are seen | A later appointment | care (health, on explicit-consent (article 9(2)(a))) | none declared |",
+        "",
+        "## Where personal data is kept",
+        "",
+        "| Holder | Field | Category | Whose | How | Kept in |",
+        "| --- | --- | --- | --- | --- | --- |",
+        "| event `patient.Admitted` | `symptoms` | care | the person in patientId | sealed under the person's key | event store (postgresql, in us, transferred to US under standard-contractual-clauses (article 46(2)(c))) |",
+        "",
+        "## Recipients",
+        "",
+        "| Port | Implementation | Recipient | Kind | Country | Transfer | Categories |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| `patient.lab` | `lab-co` | Lab Co | processor | FR | inside the EEA | care |",
+        "| `patient.post` | `post-co` | Post Co | processor | US | transferred to US under standard-contractual-clauses (article 46(2)(c)) | care |",
+        "",
+        "## Kept by the runtime",
+        "",
+        "| Record | Holds | Kept | Where |",
+        "| --- | --- | --- | --- |",
+        "| dead-letters | the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read; an export holds its error message and stack back from each person when it is sealed under someone else too (article 15(4)) | for good once retried or discarded, unreadable once their person is forgotten | postgresql, in us, transferred to US under standard-contractual-clauses (article 46(2)(c)) |",
+        "",
+        "## Keys",
+        "",
+        "- master key: named by the configuration",
+        "- tenant key store: apart from the database",
+        "- forget ledger: a restored backup forgets again",
+        "",
+        "## Findings",
+        "",
+        "- errors are logged",
+        "",
+        "# Register of processing (Second act section 5)",
+        "",
+        "What the app says for section 5 of the Second act. Its officer adds the rest.",
+        "",
+        "## Categories of personal data",
+        "",
+        "| Category | Holds | Ground | Sensitive data | Convictions | Purposes | Processed for | Sources | Returned by ports | Kept for | Retained | Fields |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| care | health | no ground | none | convictions, under The Care Act | Treat them | none | the person | none | kept until forgotten | none | 1 |",
+        "| history | health | duty | sensitive: health | none | Keep their history | none | derived by the app | none | forgotten 6y after last activity | archiving | 0 |",
+        "",
+        "## Automated decisions",
+        "",
+        "| Decision | Categories | Profiling | Ground | Logic | Significance | Consequences | Decides on sensitive data | Measures |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| triage | care, history | no | the ground contract | A score of their symptoms | How soon they are seen | A later appointment | history (sensitive: health) | none declared |",
+        "",
+        "## Where personal data is kept",
+        "",
+        "| Holder | Field | Category | Whose | How | Kept in |",
+        "| --- | --- | --- | --- | --- | --- |",
+        "| event `patient.Admitted` | `symptoms` | care | the person in patientId | sealed under the person's key | event store (postgresql, in us) |",
+        "",
+        "## Recipients",
+        "",
+        "| Port | Implementation | Recipient | Kind | Country | Transfer | Categories |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| `patient.lab` | `lab-co` | Lab Co | a third-party | FR | sent abroad under standard-contractual-clauses | care |",
+        "| `patient.post` | `post-co` | Post Co | a processor | US | at home | care |",
+        "",
+        "## Kept by the runtime",
+        "",
+        "| Record | Holds | Kept | Where |",
+        "| --- | --- | --- | --- |",
+        "| dead-letters | the payload of each command that gave up, and the error text of failed work, sealed under the persons it names and everyone whose data the work read; an export holds its error message and stack back from each person when it is sealed under someone else too (section 9, for rights-of-others) | for good once retried or discarded, unreadable once their person is forgotten | postgresql, in us |",
+        "",
+        "## Keys",
+        "",
+        "- master key: named by the configuration",
+        "- tenant key store: apart from the database",
+        "- forget ledger: a restored backup forgets again",
+        "",
+        "## Findings",
+        "",
+        "- care has no ground",
+        "- errors are logged",
+      ].join("\n"),
+    );
+  });
+
+  it("draws the record of the one law it was asked for, whose document needs no law in its heading", () => {
+    const { gdpr, second } = underTwo.laws as unknown as Readonly<Record<string, object>>;
+    const one = formatInventory({ ...underTwo, laws: { gdpr } as never }, printers);
+    expect(one.startsWith("Personal data inventory (GDPR article 30)\n")).toBe(true);
+    expect(one).not.toContain("Second act");
+    const alone = (laws: object) =>
+      formatInventoryMarkdown({ ...underTwo, laws: laws as never }, printers).split("\n")[0];
+    expect(alone({ gdpr })).toBe("# Record of processing activities");
+    expect(alone({ second })).toBe("# Register of processing");
+  });
+
+  it("says every field is classified under a law that asks it alone, and that law's own words under another", () => {
+    const unmarked = [{ kind: "event", name: "patient.Admitted", field: "notes" }];
+    const unclassified = {
+      kind: "unclassified",
+      holder: "patient.Admitted",
+      field: "notes",
+      message: "patient.Admitted: field notes is not classified",
+      askedBy: ["gdpr"],
+    };
+    // The second law does not ask whether a field is classified: its record has no finding, and one
+    // field is not.
+    const open = {
+      ...underTwo,
+      unmarked,
+      findings: [unclassified],
+    } as unknown as PersonalDataInventory;
+    const [terminal, , after] = formatInventory(open, printers).split(
+      /^(Personal data inventory \(Second act section 5\))$/m,
+    );
+    expect(terminal).toMatch(
+      /\nFindings\n {2}patient\.Admitted: field notes is not classified\n1 finding\n\n$/,
+    );
+    expect(after).toMatch(/\nNot marked\n {2}event patient\.Admitted: notes\n\nNo finding$/);
+    expect(after).not.toContain("classified");
+    const [, document] = formatInventoryMarkdown(open, printers).split("# Register of processing");
+    expect(document).toMatch(/\n## Findings\n\nNo finding\.$/);
+    expect(document).not.toContain("classified.");
+
+    const complete = { ...underTwo, findings: [] } as unknown as PersonalDataInventory;
+    expect(formatInventory(complete, printers).split("\n\nPersonal data inventory")[0]).toMatch(
+      /\nComplete: every field is classified$/,
+    );
+    expect(
+      formatInventoryMarkdown(complete, printers).split("\n\n# Register of processing")[0],
+    ).toMatch(/\n## Findings\n\nNone: every field is classified\.$/);
   });
 });

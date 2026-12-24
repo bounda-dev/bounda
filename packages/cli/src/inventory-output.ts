@@ -1,25 +1,41 @@
-import {
-  type CriminalOffenceData,
-  type GdprSpecialCategories,
-  type InventoryAutomatedDecision,
-  type InventoryCategory,
-  type InventoryField,
-  type InventoryHolder,
-  type InventoryHolderKind,
-  type InventoryRecipient,
-  type InventoryRecord,
-  type InventoryRecordName,
-  type InventorySealing,
-  type InventoryStore,
-  type PersonalDataInventory,
-  type PersonalDataSource,
-  SPECIAL_CATEGORY_CONDITIONS,
-  type StoreTransfer,
+import type {
+  InventoryAutomatedDecision,
+  InventoryCategory,
+  InventoryField,
+  InventoryHolder,
+  InventoryHolderKind,
+  InventoryRecipient,
+  InventoryRecord,
+  InventoryRecordName,
+  InventorySealing,
+  InventoryStore,
+  PersonalDataInventory,
+  PersonalDataSource,
+  PrivacyLaw,
 } from "@bounda-dev/core";
-import { formatTransfer } from "./transfer-output.ts";
+import {
+  type CategoryWords,
+  LAW_PRINTERS,
+  type LawPrinter,
+  type LawPrinters,
+  lawsTold,
+} from "./law-output.ts";
 
 export interface FormatInventoryFunction {
-  (inventory: PersonalDataInventory): string;
+  // `printers` are the laws' own, but for a test.
+  (inventory: PersonalDataInventory, printers?: LawPrinters): string;
+}
+
+// The record as one law's printer writes it: what the law says of each thing it lists, and the
+// findings that keep its record from being complete. `alone` when it is the one record printed,
+// which then needs nothing to tell it from another.
+interface FormatUnderFunction {
+  <Law extends PrivacyLaw>(
+    inventory: PersonalDataInventory,
+    law: Law,
+    printer: LawPrinter<Law>,
+    alone: boolean,
+  ): string;
 }
 
 const KINDS: Readonly<Record<InventoryHolderKind, string>> = {
@@ -138,17 +154,16 @@ const WITHHELD: Readonly<Record<string, string>> = {
   outcome: "answer",
 };
 
-// What the record holds, with what an export holds back of it, as its `withheld` says, and the
-// article that asks for each reason.
-const holdsOf = (record: InventoryRecord, { laws }: PersonalDataInventory): string => {
+// What the record holds, with what an export holds back of it, as its `withheld` says, and what
+// the law rests each reason on.
+const holdsOf = (
+  record: InventoryRecord,
+  rests: (reasons: readonly string[]) => string,
+): string => {
   const { holds } = RECORDS[record.name];
   if (record.withheld.length === 0) return holds;
   const fields = record.withheld.map(({ field }) => WITHHELD[field] ?? field).join(" and ");
-  const articles = laws.gdpr.withheld
-    .filter(({ reason }) => record.withheld.some((held) => held.reason === reason))
-    .map(({ article }) => article)
-    .join(", ");
-  return `${holds}; an export holds its ${fields} back from each person when it is sealed under someone else too (article ${articles})`;
+  return `${holds}; an export holds its ${fields} back from each person when it is sealed under someone else too (${rests(record.withheld.map(({ reason }) => reason))})`;
 };
 
 const whose = (holder: InventoryHolder): string => {
@@ -157,8 +172,6 @@ const whose = (holder: InventoryHolder): string => {
 };
 
 const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
-
-const basisOf = (basis: string | null): string => basis ?? "no basis declared";
 
 // A retired category marks nothing any more, while what was marked in it is kept as it says.
 const categoryNameOf = ({ name, retired }: InventoryCategory): string =>
@@ -188,49 +201,28 @@ const purposesOf = ({ purposes }: InventoryCategory): string =>
 const sourcesOf = ({ sources }: InventoryCategory): string =>
   sources.length === 0 ? "no source declared" : sources.map(sourceOf).join(", ");
 
-const decisionOf = (decision: InventoryAutomatedDecision): string =>
-  `${decision.profiling ? "profiling, " : ""}on ${decision.laws.gdpr.ground}, from ${decision.categories.join(", ")}`;
-
 // The database, the jurisdiction it keeps its data in when it declares one, and the transfer
 // when that is out of storage's.
-const placed = (
-  database: string,
-  location: string | null,
-  transfer: StoreTransfer | null,
-): string =>
-  `${location === null ? database : `${database}, in ${location}`}${transfer === null ? "" : `, ${formatTransfer(transfer, "provider")}`}`;
-
-// A condition with its point of article 9(2), from (a) to (j) in the order the article gives them.
-const conditionOf = ({ condition }: GdprSpecialCategories): string =>
-  `${condition} (article 9(2)(${String.fromCharCode(97 + SPECIAL_CATEGORY_CONDITIONS.indexOf(condition))}))`;
-
-const specialOf = (special: GdprSpecialCategories): string =>
-  `${special.kinds.join(", ")}, on ${conditionOf(special)}`;
-
-const criminalOf = ({ authority }: CriminalOffenceData): string =>
-  `under ${authority} (article 10)`;
+const placed = (database: string, location: string | null, transfer: string | null): string =>
+  `${location === null ? database : `${database}, in ${location}`}${transfer === null ? "" : `, ${transfer}`}`;
 
 const processedForOf = ({ processedFor }: InventoryCategory): string =>
   processedFor.length === 0 ? "none" : processedFor.join(", ");
 
-const exemptionsOf = ({ laws }: InventoryCategory): string =>
-  laws.gdpr.erasureExemptions.length === 0
-    ? "none"
-    : laws.gdpr.erasureExemptions
-        .map(({ exemption, article }) => `${exemption} (article ${article})`)
-        .join(", ");
+interface ToldCategory {
+  readonly category: InventoryCategory;
+  readonly words: CategoryWords;
+}
 
-// What of the categories a decision decides on holds special categories of data, which article
-// 22(4) restricts.
+// What of the categories a decision decides on holds the special data a law restricts deciding on,
+// each category with what the law says it holds, in the order the record lists the categories.
 const specialDecidedOn = (
   decision: InventoryAutomatedDecision,
-  inventory: PersonalDataInventory,
+  told: readonly ToldCategory[],
 ): string =>
-  inventory.categories
-    .flatMap(({ name, laws }) =>
-      laws.gdpr.special === null || !decision.categories.includes(name)
-        ? []
-        : [`${name} (${specialOf(laws.gdpr.special)})`],
+  told
+    .flatMap(({ category: { name }, words: { special } }) =>
+      special === null || !decision.categories.includes(name) ? [] : [`${name} (${special})`],
     )
     .join("; ");
 
@@ -250,20 +242,33 @@ const byChoice = (
   recipients.filter(({ chosen }) => !chosen),
 ];
 
-const recipientLine = (recipient: InventoryRecipient): string => {
-  const { kind, transfer } = recipient.laws.gdpr;
-  return `  ${recipient.port}.${recipient.implementation}  ${recipient.name}, ${kind} in ${recipient.country}${transfer === null ? "" : `, ${formatTransfer(transfer, "recipient")}`}: ${recipient.categories.join(", ")}`;
-};
+// Each category with what a law says of it.
+const categoriesUnder = <Law extends PrivacyLaw>(
+  { categories }: PersonalDataInventory,
+  law: Law,
+  printer: LawPrinter<Law>,
+): readonly ToldCategory[] =>
+  categories.map((category) => ({ category, words: printer.category(category.laws[law]) }));
 
-/**
- * The record as `bounda personal-data inventory` prints it in a terminal.
- */
-export const formatInventory: FormatInventoryFunction = (inventory) => {
-  const lines: string[] = ["Personal data inventory (GDPR article 30)", "", "Categories"];
-  for (const category of inventory.categories) {
-    const { basis, special, criminal, erasureExemptions } = category.laws.gdpr;
+const findingsOf = ({ findings }: PersonalDataInventory, law: PrivacyLaw) =>
+  findings.filter(({ askedBy }) => askedBy.includes(law));
+
+const formatUnder: FormatUnderFunction = (inventory, law, printer) => {
+  const { headings } = printer;
+  const said = categoriesUnder(inventory, law, printer);
+  const recipientLine = (recipient: InventoryRecipient): string => {
+    const { kind, transfer } = printer.recipient(recipient.laws[law]);
+    return `  ${recipient.port}.${recipient.implementation}  ${recipient.name}, ${kind} in ${recipient.country}${transfer === null ? "" : `, ${transfer}`}: ${recipient.categories.join(", ")}`;
+  };
+  const lines: string[] = [
+    `Personal data inventory (${printer.record(inventory.laws[law]).title})`,
+    "",
+    "Categories",
+  ];
+  for (const { category, words } of said) {
+    const { basis, special, criminal, exemptions } = words;
     lines.push(
-      `  ${categoryNameOf(category)}  ${basisOf(basis)}  ${retentionOf(category.retention)}  ${plural(category.fields, "field")}`,
+      `  ${categoryNameOf(category)}  ${basis}  ${retentionOf(category.retention)}  ${plural(category.fields, "field")}`,
       `    holds: ${heldBy(category)}`,
       `    for: ${purposesOf(category)}`,
       `    from: ${sourcesOf(category)}`,
@@ -271,29 +276,23 @@ export const formatInventory: FormatInventoryFunction = (inventory) => {
     if (category.ports.length > 0) {
       lines.push(`    returned by: ${category.ports.join(", ")}`);
     }
-    if (special !== null) {
-      lines.push(`    special categories (article 9): ${specialOf(special)}`);
-    }
-    if (criminal !== null) {
-      lines.push(`    criminal data: ${criminalOf(criminal)}`);
-    }
+    if (special !== null) lines.push(`    ${headings.special.line}: ${special}`);
+    if (criminal !== null) lines.push(`    ${headings.criminal.line}: ${criminal}`);
     if (category.processedFor.length > 0) {
       lines.push(`    processed for: ${processedForOf(category)}`);
     }
-    if (erasureExemptions.length > 0) {
-      lines.push(`    kept past erasure: ${exemptionsOf(category)}`);
-    }
+    if (exemptions !== null) lines.push(`    ${headings.exemptions.line}: ${exemptions}`);
   }
   lines.push("", "Automated decisions");
   if (inventory.automatedDecisions.length === 0) lines.push("  none declared");
   for (const decision of inventory.automatedDecisions) {
-    const special = specialDecidedOn(decision, inventory);
+    const special = specialDecidedOn(decision, said);
     lines.push(
-      `  ${decision.name}  ${decisionOf(decision)}`,
+      `  ${decision.name}  ${decision.profiling ? "profiling, " : ""}on ${printer.decision(decision.laws[law])}, from ${decision.categories.join(", ")}`,
       `    logic: ${decision.logic}`,
       `    significance: ${decision.significance}`,
       `    consequences: ${decision.consequences}`,
-      ...(special === "" ? [] : [`    special categories (article 22(4)): ${special}`]),
+      ...(special === "" ? [] : [`    ${headings.decidedOn.line}: ${special}`]),
       ...(decision.measures === undefined ? [] : [`    measures: ${decision.measures}`]),
     );
   }
@@ -305,7 +304,7 @@ export const formatInventory: FormatInventoryFunction = (inventory) => {
       lines.push(`    ${field.name}  ${categoryOf(field)}  ${SEALING[field.sealing]}`);
     }
     lines.push(
-      `    kept in: ${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, holder.laws.gdpr.transfer)})`,
+      `    kept in: ${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, printer.store(holder.laws[law]))})`,
     );
   }
   lines.push("", "Recipients");
@@ -316,7 +315,7 @@ export const formatInventory: FormatInventoryFunction = (inventory) => {
   lines.push("", "Kept by the runtime");
   for (const record of inventory.records) {
     lines.push(
-      `  ${record.name}  ${holdsOf(record, inventory)}; ${keptFor(record)} (${placed(record.where, record.location, record.laws.gdpr.transfer)})`,
+      `  ${record.name}  ${holdsOf(record, (reasons) => printer.withheld(inventory.laws[law], reasons))}; ${keptFor(record)} (${placed(record.where, record.location, printer.store(record.laws[law]))})`,
     );
   }
   lines.push("", "Keys", ...security(inventory).map((text) => `  ${text}`));
@@ -333,15 +332,34 @@ export const formatInventory: FormatInventoryFunction = (inventory) => {
     }
   }
   lines.push("");
-  if (inventory.findings.length === 0) {
-    lines.push("Complete: every field is classified");
+  const findings = findingsOf(inventory, law);
+  if (findings.length === 0) {
+    lines.push(printer.complete.line);
   } else {
     lines.push("Findings");
-    for (const finding of inventory.findings) lines.push(`  ${finding.message}`);
-    lines.push(plural(inventory.findings.length, "finding"));
+    for (const finding of findings) lines.push(`  ${finding.message}`);
+    lines.push(plural(findings.length, "finding"));
   }
   return lines.join("\n");
 };
+
+// One record per law the inventory was drawn for, each whole, in the order the app declares them.
+const underEach = (
+  inventory: PersonalDataInventory,
+  printers: LawPrinters,
+  format: FormatUnderFunction,
+): string => {
+  const laws = lawsTold(inventory.laws);
+  const one = <Law extends PrivacyLaw>(law: Law): string =>
+    format(inventory, law, printers[law], laws.length === 1);
+  return laws.map(one).join("\n\n");
+};
+
+/**
+ * The record as `bounda personal-data inventory` prints it in a terminal.
+ */
+export const formatInventory: FormatInventoryFunction = (inventory, printers = LAW_PRINTERS) =>
+  underEach(inventory, printers, formatUnder);
 
 const cell = (text: string): string => text.replaceAll("|", "\\|");
 
@@ -353,30 +371,31 @@ const table = (head: readonly string[], rows: readonly (readonly string[])[]): s
   ...rows.map(row),
 ];
 
-const recipientTable = (recipients: readonly InventoryRecipient[]): string[] =>
-  table(
-    ["Port", "Implementation", "Recipient", "Kind", "Country", "Transfer", "Categories"],
-    recipients.map((recipient) => [
-      `\`${recipient.port}\``,
-      `\`${recipient.implementation}\``,
-      recipient.name,
-      recipient.laws.gdpr.kind,
-      recipient.country,
-      recipient.laws.gdpr.transfer === null
-        ? "inside the EEA"
-        : formatTransfer(recipient.laws.gdpr.transfer, "recipient"),
-      recipient.categories.join(", "),
-    ]),
-  );
-
-/**
- * The record as a Markdown document, for whoever keeps the record of processing activities.
- */
-export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
+const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer, alone) => {
+  const { headings, columns } = printer;
+  const { title, heading, opening } = printer.record(inventory.laws[law]);
+  const said = categoriesUnder(inventory, law, printer);
+  const recipientTable = (recipients: readonly InventoryRecipient[]): string[] =>
+    table(
+      ["Port", "Implementation", "Recipient", "Kind", "Country", "Transfer", "Categories"],
+      recipients.map((recipient) => {
+        const { kind, transfer } = printer.recipient(recipient.laws[law]);
+        return [
+          `\`${recipient.port}\``,
+          `\`${recipient.implementation}\``,
+          recipient.name,
+          kind,
+          recipient.country,
+          transfer ?? printer.noTransfer,
+          recipient.categories.join(", "),
+        ];
+      }),
+    );
   const lines: string[] = [
-    "# Record of processing activities",
+    // Two records in one document are told apart at their headings.
+    alone ? `# ${heading}` : `# ${heading} (${title})`,
     "",
-    "What the app's code and configuration say for article 30 of the GDPR. The controller, its representative and data protection officer, and the security measures outside the app are the controller's to add.",
+    opening,
     "",
     "## Categories of personal data",
     "",
@@ -384,23 +403,23 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
       [
         "Category",
         "Holds",
-        "Legal basis",
-        "Special categories (article 9)",
-        "Criminal data (article 10)",
+        columns.basis,
+        headings.special.column,
+        headings.criminal.column,
         "Purposes",
         "Processed for",
         "Sources",
         "Returned by ports",
-        "Time limit for erasure",
-        "Kept past erasure (article 17(3))",
+        columns.retention,
+        headings.exemptions.column,
         "Fields",
       ],
-      inventory.categories.map((category) => [
+      said.map(({ category, words }) => [
         categoryNameOf(category),
         heldBy(category),
-        basisOf(category.laws.gdpr.basis),
-        category.laws.gdpr.special === null ? "none" : specialOf(category.laws.gdpr.special),
-        category.laws.gdpr.criminal === null ? "none" : criminalOf(category.laws.gdpr.criminal),
+        words.basis,
+        words.special ?? "none",
+        words.criminal ?? "none",
         purposesOf(category),
         processedForOf(category),
         sourcesOf(category),
@@ -408,7 +427,7 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
           ? "none"
           : category.ports.map((port) => `\`${port}\``).join(", "),
         retentionOf(category.retention),
-        exemptionsOf(category),
+        words.exemptions ?? "none",
         String(category.fields),
       ]),
     ),
@@ -426,18 +445,18 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
             "Logic",
             "Significance",
             "Consequences",
-            "Special categories (article 22(4))",
+            headings.decidedOn.column,
             "Measures",
           ],
           inventory.automatedDecisions.map((decision) => [
             decision.name,
             decision.categories.join(", "),
             decision.profiling ? "yes" : "no",
-            decision.laws.gdpr.ground,
+            printer.decision(decision.laws[law]),
             decision.logic,
             decision.significance,
             decision.consequences,
-            specialDecidedOn(decision, inventory) || "none",
+            specialDecidedOn(decision, said) || "none",
             decision.measures ?? "none declared",
           ]),
         )),
@@ -458,7 +477,7 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
             field === null ? "" : categoryOf(field),
             whose(holder),
             field === null ? "" : SEALING[field.sealing],
-            `${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, holder.laws.gdpr.transfer)})`,
+            `${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, printer.store(holder.laws[law]))})`,
           ]),
         ),
       ),
@@ -480,9 +499,9 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
       ["Record", "Holds", "Kept", "Where"],
       inventory.records.map((record) => [
         record.name,
-        holdsOf(record, inventory),
+        holdsOf(record, (reasons) => printer.withheld(inventory.laws[law], reasons)),
         keptFor(record),
-        placed(record.where, record.location, record.laws.gdpr.transfer),
+        placed(record.where, record.location, printer.store(record.laws[law])),
       ]),
     ),
     "",
@@ -521,10 +540,19 @@ export const formatInventoryMarkdown: FormatInventoryFunction = (inventory) => {
     );
   }
   lines.push("", "## Findings", "");
-  if (inventory.findings.length === 0) {
-    lines.push("None: every field is classified.");
+  const findings = findingsOf(inventory, law);
+  if (findings.length === 0) {
+    lines.push(printer.complete.sentence);
   } else {
-    lines.push(...inventory.findings.map((finding) => `- ${finding.message}`));
+    lines.push(...findings.map((finding) => `- ${finding.message}`));
   }
   return lines.join("\n");
 };
+
+/**
+ * The record as a Markdown document, for whoever keeps the record of processing activities.
+ */
+export const formatInventoryMarkdown: FormatInventoryFunction = (
+  inventory,
+  printers = LAW_PRINTERS,
+) => underEach(inventory, printers, formatMarkdownUnder);

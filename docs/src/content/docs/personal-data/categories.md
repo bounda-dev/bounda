@@ -165,8 +165,8 @@ processing](/personal-data/processing-record/), [`recipientsOf`](/personal-data/
   laws: { gdpr: { basis: "contract", special: null, criminal: null, erasureExemptions: [] } } }
 ```
 
-The [record of processing](/personal-data/processing-record/) can be drawn for one of them:
-`bounda personal-data inventory --law gdpr`.
+The [record of processing](/personal-data/processing-record/) can be drawn for one or more of
+them: `bounda personal-data inventory --law gdpr`.
 
 ### A value per law
 

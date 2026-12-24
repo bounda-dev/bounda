@@ -26,6 +26,6 @@ What to change in an app:
 | a holder or a record of the inventory | `transfer` | `laws.gdpr.transfer` |
 | what an export held back | each `withheld`'s `article` | `laws.gdpr.withheld` of the export or the record, by `reason` |
 
-- `bounda personal-data inventory --law gdpr`, and `personalDataInventory`'s `law`, draw the record for one of the laws declared; each finding says in `askedBy` which laws it matters to.
+- `bounda personal-data inventory --law gdpr`, and `personalDataInventory`'s `laws`, draw the record for those of the laws declared they name; each finding says in `askedBy` which laws it matters to.
 - A disclosure is stored with what each law said of its recipient then, so one recorded before the app declared a law is told without that law. A custom `RecipientStore` and a forget ledger of your own keep `laws` where they kept `kind` and `transfer`.
 - The types `PrivacyLaw`, `PersonalDataLaws`, `RecipientLaws` and those of what the GDPR says (`GdprCategory`, `GdprRecipient`, `GdprStore`, `GdprExport`, `GdprRecord` and the rest) are new, with `PRIVACY_LAWS`. `ExportedStore` takes the place of `ExportedTransfer`, and `StoreTransfer` that of `InventoryTransfer`.

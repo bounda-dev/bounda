@@ -139,14 +139,25 @@ describe("bounda personal-data inventory", () => {
     expect(Object.keys((JSON.parse(stdout) as PersonalDataInventory).laws)).toEqual(["gdpr"]);
     const { stdout: help } = await cli(["personal-data", "inventory", "--help"]);
     expect(help).toContain("--law <law>");
+    expect(help).not.toContain("default: []");
+    expect(help.replace(/\s+/g, " ")).toContain(
+      "a law to print the record of, among those bounda.personal-data.ts declares: once for each, instead of every one",
+    );
   });
 
-  it("exits 2 for a law the app is not under, naming those it is, and prints no record", async () => {
-    expect(await cli(["personal-data", "inventory", "--law", "ccpa"])).toEqual({
-      code: EXIT_FAILURE,
-      stdout: "",
-      stderr: 'error: the app is not under the law "ccpa": it is under "gdpr"\n',
-    });
+  it.each([
+    ["a law the app is not under", ["ccpa"]],
+    ["one beside a law it is under", ["gdpr", "ccpa"]],
+    ["a law twice", ["gdpr", "gdpr"]],
+  ])("exits 2 for %s, naming those it is under, and prints no record", async (_, laws) => {
+    const given = laws.flatMap((law) => ["--law", law]);
+    for (const format of [[], ["--json"], ["--markdown"]]) {
+      expect(await cli(["personal-data", "inventory", ...given, ...format])).toEqual({
+        code: EXIT_FAILURE,
+        stdout: "",
+        stderr: 'error: --law takes one or more of "gdpr", the laws the app is under, each once\n',
+      });
+    }
   });
 
   it("refuses --json with --markdown, as any misuse", async () => {

@@ -137,6 +137,7 @@ export type {
   PersonalDataInventory,
   PersonalDataInventoryArgs,
   PersonalDataInventoryFunction,
+  PersonalDataInventoryLaws,
 } from "./kernel/personal-data/inventory.ts";
 export {
   PERSONAL_DATA_INVENTORY_VERSION,

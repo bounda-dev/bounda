@@ -137,7 +137,7 @@ export const createExports: CreateExportsFunction = ({
         laws = lawsAsked({
           declared: personalCategories.laws,
           asked: options.laws,
-          subject: "exportPersonalData",
+          needs: "exportPersonalData needs the laws the export is asked under",
         });
         return vouchBefore(...readModelNames);
       });
