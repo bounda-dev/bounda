@@ -53,13 +53,33 @@ export const storeSafeguardUnder: StoreSafeguardUnderFunction = ({
       `${places} without a safeguard, ${home}, and ${taking.map(({ name }) => name).join(" and ")} ${take} one for ${kept(location)}: give ${each} the safeguard keeping it there rests on, or keep it where the storage is and ${fix(storage)}`,
     );
   }
-  const [first, ...more] = taking.map(({ name }) => name);
-  // `givenEachLaw` tells this one to give the value alone, which every law that takes one would
-  // then have to admit.
-  if (more.length > 0 && isRecord(given) && Object.keys(given).join() === OTHERWISE) {
-    throw new ConfigurationError(
-      `${at} gives otherwise for its safeguard and names no law: give ${first} its own beside it, { ${first}: …, otherwise: … }, or the value alone if ${[first, ...more].join(" and ")} each admit it`,
-    );
+  // `givenEachLaw` tells this one to give the value alone, which starts where every law that takes
+  // one admits it. Where one does not, that law is the one to name beside `otherwise`.
+  if (isRecord(given) && Object.keys(given).join() === OTHERWISE) {
+    const value = given[OTHERWISE];
+    const admits = (law: Law): boolean => {
+      try {
+        law.storeSafeguard({ path: at, safeguard: value });
+        law.placement({ path: at, storage, location, safeguard: value, fix });
+        return true;
+      } catch (error) {
+        if (error instanceof ConfigurationError) return false;
+        throw error;
+      }
+    };
+    const lacking = taking.filter((law) => !admits(law)).map(({ name }) => name);
+    if (taking.length > 1 && lacking.length > 0) {
+      const [does, it] = lacking.length === 1 ? ["does", "it"] : ["do", "each"];
+      const told = JSON.stringify(value) ?? String(value);
+      const named = lacking.map((name) => `${name}: …`).join(", ");
+      const own =
+        lacking.length === taking.length
+          ? `give ${it} its own, { ${named} }`
+          : `give ${it} its own beside it, { ${named}, ${OTHERWISE}: ${told} }`;
+      throw new ConfigurationError(
+        `${at} gives otherwise for its safeguard and names no law, and ${lacking.join(" and ")} ${does} not admit ${told} for ${kept(location)}: ${own}`,
+      );
+    }
   }
   return givenEachLaw({
     given,

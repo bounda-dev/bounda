@@ -90,9 +90,24 @@ describe("a store's safeguard under several laws", () => {
       `${PATH} gives its safeguard for "third", which is not a law the app is under: laws names "gdpr", "second"`,
     ],
     [
-      "otherwise beside no law where laws take one, since alone it would be each law's",
-      { location: "in", safeguard: { otherwise: "treaty" } },
-      `${PATH} gives otherwise for its safeguard and names no law: give gdpr its own beside it, { gdpr: …, otherwise: … }, or the value alone if gdpr and second each admit it`,
+      "otherwise beside no law where a law that takes one does not admit it, naming that law",
+      { location: "in", safeguard: { otherwise: "certification" } },
+      `${PATH} gives otherwise for its safeguard and names no law, and second does not admit "certification" for a store kept in "in": give it its own beside it, { second: …, otherwise: "certification" }`,
+    ],
+    [
+      "otherwise beside no law where no law that takes one admits it, naming them",
+      { location: "in", safeguard: { otherwise: "nope" } },
+      `${PATH} gives otherwise for its safeguard and names no law, and gdpr and second do not admit "nope" for a store kept in "in": give each its own, { gdpr: …, second: … }`,
+    ],
+    [
+      "otherwise beside no law that holds nothing, as a word no law admits",
+      { location: "in", safeguard: { otherwise: undefined } },
+      `${PATH} gives otherwise for its safeguard and names no law, and gdpr and second do not admit undefined for a store kept in "in": give each its own, { gdpr: …, second: … }`,
+    ],
+    [
+      "otherwise beside no law where every law that takes one admits it",
+      { location: "in", safeguard: { otherwise: "standard-contractual-clauses" } },
+      `${PATH} gives otherwise for its safeguard and names no law: give the value alone`,
     ],
     [
       "otherwise beside no law where one law takes one",
@@ -128,16 +143,40 @@ describe("a store's safeguard under several laws", () => {
     expect(judged(holder)).toBe(refusal);
   });
 
-  it("takes what each of those sentences tells to write", () => {
+  it.each([
+    ["as declared", both],
+    ["the other way round", [second, gdpr]],
+  ])("takes what each of those sentences tells to write, the laws %s", (_, laws) => {
+    const starts = (holder: object) => judged(holder, laws);
+    // Otherwise alone, by which law lacks its word: the law named, and otherwise kept as it is.
+    expect(starts({ location: "in", safeguard: { otherwise: "certification" } })).toMatch(
+      /give it its own beside it, \{ second: …, otherwise: "certification" \}$/,
+    );
     expect(
-      judged({ location: "in", safeguard: { gdpr: "certification", otherwise: "treaty" } }),
+      starts({ location: "in", safeguard: { second: "treaty", otherwise: "certification" } }),
     ).toBeNull();
-    expect(judged({ location: "in", safeguard: "standard-contractual-clauses" })).toBeNull();
-    expect(judged({ location: "us", safeguard: "data-privacy-framework" })).toBeNull();
+    expect(starts({ location: "in", safeguard: { otherwise: "treaty" } })).toMatch(
+      /give it its own beside it, \{ gdpr: …, otherwise: "treaty" \}$/,
+    );
     expect(
-      judged({ location: "in", safeguard: { gdpr: "certification", second: "treaty" } }),
+      starts({ location: "in", safeguard: { gdpr: "certification", otherwise: "treaty" } }),
     ).toBeNull();
-    expect(judged({ location: "us", safeguard: { gdpr: "data-privacy-framework" } })).toBeNull();
+    expect(starts({ location: "in", safeguard: { otherwise: "nope" } })).toMatch(
+      /give each its own, \{ (gdpr: …, second: …|second: …, gdpr: …) \}$/,
+    );
+    expect(
+      starts({ location: "in", safeguard: { gdpr: "certification", second: "treaty" } }),
+    ).toBeNull();
+    expect(
+      starts({ location: "in", safeguard: { otherwise: "standard-contractual-clauses" } }),
+    ).toMatch(/give the value alone$/);
+    expect(starts({ location: "in", safeguard: "standard-contractual-clauses" })).toBeNull();
+    // Where one law takes one, the value alone is that law's.
+    expect(starts({ location: "us", safeguard: { otherwise: "data-privacy-framework" } })).toMatch(
+      /give the value alone$/,
+    );
+    expect(starts({ location: "us", safeguard: "data-privacy-framework" })).toBeNull();
+    expect(starts({ location: "us", safeguard: { gdpr: "data-privacy-framework" } })).toBeNull();
   });
 
   it("asks a law for a safeguard by where the storage is, and not where it takes the place for adequate", () => {
