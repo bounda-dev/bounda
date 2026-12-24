@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import {
+  type PersonalDataExportOptions,
   type PersonalDataExportPart,
   personalDataExportJson,
   readTenantExport,
@@ -216,6 +217,29 @@ describe("a Bounda Durable Object", () => {
         : [],
     );
     expect(asked).toEqual([true, true, false]);
+    // The laws it is asked under cross too, and so does the object's refusal of others.
+    logs.info.length = 0;
+    await logging.exportPersonalData("ada", { laws: ["gdpr"] });
+    const refused = { laws: ["ccpa"] } as unknown as PersonalDataExportOptions;
+    expect(await rejection(logging.streamPersonalData("ada", refused))).toMatchObject({
+      name: "ValidationError",
+      code: "VALIDATION_FAILED",
+    });
+    const under = logs.info.flatMap(([message, fields]) =>
+      message === "personal data accessed"
+        ? [
+            [
+              (fields as { outcome?: string }).outcome,
+              (fields as { detail: { laws: unknown } }).detail.laws,
+            ],
+          ]
+        : [],
+    );
+    expect(under).toEqual([
+      ["started", ["gdpr"]],
+      ["ok", ["gdpr"]],
+      ["refused", []],
+    ]);
   });
 
   it("hands its tenant back over RPC, a part at a time, as JSON Lines that read back whole", async () => {
