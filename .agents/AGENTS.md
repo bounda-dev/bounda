@@ -8,6 +8,8 @@ Bounda is an event sourcing and CQRS framework for TypeScript. Users write small
 
 pnpm 12 (workspace catalog, `catalogMode: strict`), TypeScript 7, Biome (lint and format), tsdown (library build, runs publint and attw), Vitest 5, Stryker (mutation testing), Changesets (release), lefthook (pre-commit), Astro Starlight (docs). Node 22.18 or newer.
 
+In a Claude Code cloud session (`CLAUDE_CODE_REMOTE` is `true`), run `.agents/cloud-session.sh` before anything else: it installs this pnpm, starts Docker, installs the dependencies and builds. GitHub's GraphQL API is blocked there, and most of `gh pr` with it: the `git` skill, "In a cloud session", has the REST calls.
+
 ## Commands (root)
 
 | Command | What it does |

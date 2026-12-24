@@ -317,6 +317,20 @@ git push origin <branch>
 
 ---
 
+### In a cloud session
+
+A Claude Code cloud session cannot reach GitHub's GraphQL API, which `gh pr` and `gh issue` stand on. `gh api` with a REST route works, and so do `gh run` and `gh workflow`:
+
+| Instead of | Run |
+|---|---|
+| `gh pr list` | `gh api 'repos/bounda-dev/bounda/pulls?state=open'` |
+| `gh pr create` | `gh api repos/bounda-dev/bounda/pulls -f title='<title>' -f head=<branch> -f base=main -F body=@<file>` |
+| `gh pr edit <n>` | `gh api -X PATCH repos/bounda-dev/bounda/pulls/<n> -F body=@<file>` |
+| `gh pr checks <n>` | `gh api repos/bounda-dev/bounda/commits/<head sha>/check-runs` |
+| `gh pr merge <n> --squash --auto` | `gh api -X PUT repos/bounda-dev/bounda/pulls/<n>/merge-async -f sha=<head sha> -f merge_action=merge_queue`, once `CI passed` is green: nothing waits for it as `--auto` does |
+
+No REST route takes a pull request out of draft: open it once it is ready.
+
 ## Rules
 
 - All git actions follow the attribution rules in AGENTS.md (no `Co-Authored-By`, no bot signatures).
