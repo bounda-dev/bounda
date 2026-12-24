@@ -20,7 +20,7 @@ import {
 } from "./crypto.ts";
 import { buildKeyWrapper } from "./key-wrapper.ts";
 import { ephemeralMasterKey } from "./master-key.ts";
-import type { SealedAt } from "./places.ts";
+import type { SealedAt } from "./sealed-place.ts";
 import type { TenantKeys } from "./tenant-keys.ts";
 import {
   createPersonalKeyWrapping,

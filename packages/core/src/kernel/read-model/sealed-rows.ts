@@ -19,7 +19,8 @@ import {
   seal,
   unseal,
 } from "../personal-data/crypto.ts";
-import { type FieldPlaces, rowPlaces, unlessElsewhere } from "../personal-data/places.ts";
+import { rowPlaces } from "../personal-data/places.ts";
+import { type FieldPlaces, unlessElsewhere } from "../personal-data/sealed-place.ts";
 import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
 import { type Handling, type ReadValue, writtenKey } from "./written-key.ts";
 

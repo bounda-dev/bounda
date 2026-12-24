@@ -2,7 +2,7 @@ import { ValidationError } from "../../contracts/errors.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { isSealed, type PersonalKey, seal } from "./crypto.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
-import type { FieldPlaces } from "./places.ts";
+import type { FieldPlaces } from "./sealed-place.ts";
 
 export interface LifecycleStateOfFunction {
   (payload: unknown): Readonly<Record<string, unknown>> | null;

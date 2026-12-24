@@ -28,7 +28,7 @@ import { categoryOf, createDisposableKey, isSealed, unseal } from "./crypto.ts";
 import { failureText, openTextWith } from "./errors.ts";
 import type { ForgetIntentions } from "./intention.ts";
 import { olderShapeOf } from "./older-shapes.ts";
-import { eventPlaces, unlessElsewhere } from "./places.ts";
+import { eventPlaces } from "./places.ts";
 import {
   checkReachable,
   currentNamingOf,
@@ -48,6 +48,7 @@ import {
 } from "./redaction.ts";
 import { checkRedactionTargets, targetUnderCurrentName } from "./redaction-targets.ts";
 import { withdrawalOf } from "./redaction-withdrawal.ts";
+import { unlessElsewhere } from "./sealed-place.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
 

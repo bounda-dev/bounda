@@ -17,8 +17,9 @@ import { olderCommandShapeOf } from "./command-shapes.ts";
 import { commandOwner, eventOwner, STORED_AT } from "./field-categories.ts";
 import type { PersonalMarks } from "./marks.ts";
 import { type OlderShape, olderShapeOf } from "./older-shapes.ts";
-import { commandPlaces, eventPlaces, type FieldPlaces } from "./places.ts";
+import { commandPlaces, eventPlaces } from "./places.ts";
 import { lifecycleStateOf } from "./process-state.ts";
+import type { FieldPlaces } from "./sealed-place.ts";
 
 export interface PlacedValuesArgs {
   readonly categories: PersonalCategories;

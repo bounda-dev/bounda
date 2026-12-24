@@ -14,7 +14,8 @@ import { sealedKeys } from "./commands.ts";
 import { isSealed, seal, unseal } from "./crypto.ts";
 import { isEarlierAnswer } from "./earlier-answers.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
-import { answerPlace, sealedElsewhere } from "./places.ts";
+import { answerPlace } from "./places.ts";
+import { sealedElsewhere } from "./sealed-place.ts";
 import { type CategoryKey, inSealingOrder, type PersonalKeys } from "./wrapped-keys.ts";
 
 // `key` is the caller's. `marks` is the fingerprint of the marks it was sealed under, `null` in an

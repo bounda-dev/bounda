@@ -52,9 +52,10 @@ import {
   redactedFeeds,
   undeclaredIn,
 } from "./older-shapes.ts";
-import { eventPlaces, type FieldPlaces, type SealedAt, type SealedPlace } from "./places.ts";
+import { eventPlaces } from "./places.ts";
 import { lifecycleStateOf, sealState, statePersonOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
+import type { FieldPlaces, SealedAt, SealedPlace } from "./sealed-place.ts";
 import { canonicalMarks, markedOf, type RetiredMarks, retiredMarksOf } from "./stored-marks.ts";
 import { type CategoryKey, inSealingOrder, type PersonalKeys } from "./wrapped-keys.ts";
 

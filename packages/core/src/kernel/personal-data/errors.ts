@@ -5,14 +5,9 @@ import type { StoredSubscriberFailure } from "../../adapter/storage/subscriber-f
 import { type ErrorIdentity, errorDetails, errorIdentity } from "../shared/retry.ts";
 import type { KeyOfFunction } from "./commands.ts";
 import { createDisposableKey, isSealed, seal, unseal } from "./crypto.ts";
-import {
-  type FieldPlaces,
-  failurePlaces,
-  letterPlaces,
-  type SealedAt,
-  type SealedPlace,
-} from "./places.ts";
+import { failurePlaces, letterPlaces } from "./places.ts";
 import { readersOf, readUnder } from "./reads.ts";
+import type { FieldPlaces, SealedAt, SealedPlace } from "./sealed-place.ts";
 import { type CategoryKey, inSealingOrder, type PersonalKeys } from "./wrapped-keys.ts";
 
 export interface SealErrorArgs {

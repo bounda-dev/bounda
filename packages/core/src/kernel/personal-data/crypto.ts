@@ -4,7 +4,7 @@ import {
   type SealedValue,
 } from "../../adapter/storage/personal-key-store.ts";
 import { ValidationError } from "../../contracts/errors.ts";
-import { type SealedPlace, sealedElsewhere } from "./places.ts";
+import { type SealedPlace, sealedElsewhere } from "./sealed-place.ts";
 
 export type { PersonalEnvelope, SealedValue };
 

@@ -1,7 +1,8 @@
 import type { Snapshot, SnapshotStore } from "../../adapter/storage/snapshot-store.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { fromBase64, PERSONAL_KEY_ALGORITHM, toBase64 } from "./crypto.ts";
-import { type SealedPlace, sealedElsewhere, snapshotPlace } from "./places.ts";
+import { snapshotPlace } from "./places.ts";
+import { type SealedPlace, sealedElsewhere } from "./sealed-place.ts";
 
 const SALT_BYTES = 16;
 // Every record is sealed under a key of its own, so one nonce serves them all.

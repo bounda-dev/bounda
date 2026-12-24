@@ -16,18 +16,11 @@ import { type AtRestSealer, isSealedAtRest } from "./at-rest.ts";
 import { type DatabaseKey, epochNumber } from "./blind-index.ts";
 import { isSealed } from "./crypto.ts";
 import { createPause } from "./hold.ts";
-import {
-  answerPlace,
-  commandPlaces,
-  eventPlaces,
-  type FieldPlaces,
-  failurePlaces,
-  letterPlaces,
-  type SealedAt,
-} from "./places.ts";
+import { answerPlace, commandPlaces, eventPlaces, failurePlaces, letterPlaces } from "./places.ts";
 import { REDACTION_SCRUB_COMMAND, scrubPlaces } from "./redaction.ts";
 import { createRekeying, type Rekeying } from "./rekeying.ts";
 import { ROTATION_CHECK_INTERVAL_MS } from "./rotation.ts";
+import type { FieldPlaces, SealedAt } from "./sealed-place.ts";
 import type { TenantKeys } from "./tenant-keys.ts";
 import { type PersonalKeyWrapping, UNWRAPPED_KEY_TTL_MS } from "./wrapped-keys.ts";
 

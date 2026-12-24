@@ -7,8 +7,8 @@ import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
 import { openTestTenantKeys, testMaster } from "../test-support.ts";
 import { epochMark, epochNumber, indexedText, openDatabaseKey } from "./blind-index.ts";
 import { fingerprintOf, generateWrappableKey, toBase64, withRawKey } from "./crypto.ts";
-import type { SealedPlace } from "./places.ts";
 import { RESEAL_SWITCH_MS } from "./reseal.ts";
+import type { SealedPlace } from "./sealed-place.ts";
 import type { TenantKeys } from "./tenant-keys.ts";
 import { createPersonalKeyWrapping, UNWRAPPED_KEY_TTL_MS } from "./wrapped-keys.ts";
 

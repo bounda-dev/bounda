@@ -10,7 +10,7 @@ import type { OpenedPayload } from "./commands.ts";
 import { isSealed, type SealedValue, seal } from "./crypto.ts";
 import { fieldCategory, personNamedBy } from "./marks.ts";
 import { copiedFrom, undeclaredIn } from "./older-shapes.ts";
-import { commandPlaces, type FieldPlaces } from "./places.ts";
+import { commandPlaces } from "./places.ts";
 import {
   type ChosenKey,
   type FieldToSeal,
@@ -18,6 +18,7 @@ import {
   type OpenSealedFunction,
   resealElsewhere,
 } from "./resealing.ts";
+import type { FieldPlaces } from "./sealed-place.ts";
 
 export interface PlanCommandRewriteArgs {
   readonly of: CommandOf;

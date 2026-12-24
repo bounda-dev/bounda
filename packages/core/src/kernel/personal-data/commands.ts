@@ -12,7 +12,8 @@ import {
 } from "./crypto.ts";
 import type { EnvelopedField, Envelopes } from "./event-store.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
-import { commandPlaces, type FieldPlaces } from "./places.ts";
+import { commandPlaces } from "./places.ts";
+import type { FieldPlaces } from "./sealed-place.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
 export interface SealCommandPayloadArgs {

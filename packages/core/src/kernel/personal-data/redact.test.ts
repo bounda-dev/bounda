@@ -19,13 +19,7 @@ import {
   withoutLedger,
 } from "../test-support.ts";
 import { seal } from "./crypto.ts";
-import {
-  commandPlaces,
-  eventPlaces,
-  type FieldPlaces,
-  letterPlaces,
-  type SealedAt,
-} from "./places.ts";
+import { commandPlaces, eventPlaces, letterPlaces } from "./places.ts";
 import { type Redactions, redactIntended, redactPersonalData, settleRedaction } from "./redact.ts";
 import {
   REDACTION_SCRUB_COMMAND,
@@ -33,6 +27,7 @@ import {
   redactionScrubKey,
   scrubPlaces,
 } from "./redaction.ts";
+import type { FieldPlaces, SealedAt } from "./sealed-place.ts";
 import { NO_STORED_MARKS } from "./stored-marks.ts";
 import { createPersonalKeyWrapping } from "./wrapped-keys.ts";
 

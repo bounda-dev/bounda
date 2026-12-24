@@ -18,7 +18,7 @@ import { sealedKeys } from "./commands.ts";
 import { unseal } from "./crypto.ts";
 import { failureText, letterText, openTextWith } from "./errors.ts";
 import { HOLD_MS } from "./hold.ts";
-import { answerPlace, commandPlaces, eventPlaces, type SealedAt } from "./places.ts";
+import { answerPlace, commandPlaces, eventPlaces } from "./places.ts";
 import {
   createPersonalDataReseal,
   RESEAL_PREFIX,
@@ -27,6 +27,7 @@ import {
   type ResealReadModels,
 } from "./reseal.ts";
 import { ROTATION_CHECK_INTERVAL_MS } from "./rotation.ts";
+import type { SealedAt } from "./sealed-place.ts";
 import { createPersonalKeyWrapping } from "./wrapped-keys.ts";
 
 const START = new Date("2026-03-01T00:00:00.000Z");

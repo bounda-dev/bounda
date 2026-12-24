@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createDisposableKey, isSealed, seal, unseal } from "../kernel/personal-data/crypto.ts";
-import type { SealedPlace } from "../kernel/personal-data/places.ts";
+import type { SealedPlace } from "../kernel/personal-data/sealed-place.ts";
 import { openAnywhere } from "./open-anywhere.ts";
 
 const place: SealedPlace = ["readModel", "customers", "note"];

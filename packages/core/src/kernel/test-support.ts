@@ -55,13 +55,11 @@ import {
   answerPlace,
   commandPlaces,
   eventPlaces,
-  type FieldPlaces,
   failurePlaces,
   letterPlaces,
-  type SealedAt,
-  type SealedPlace,
 } from "./personal-data/places.ts";
 import { marksFingerprint, openSealedWith, resealElsewhere } from "./personal-data/resealing.ts";
+import type { FieldPlaces, SealedAt, SealedPlace } from "./personal-data/sealed-place.ts";
 import { marksSetFingerprint, withStoredMarks } from "./personal-data/stored-marks.ts";
 import { openTenantKeys, type TenantKeys } from "./personal-data/tenant-keys.ts";
 import {

@@ -8,13 +8,13 @@ import {
   type PersonalDataRedactedPayload,
 } from "../../modules/bounda-events.ts";
 import { unseal } from "../personal-data/crypto.ts";
-import { unlessElsewhere } from "../personal-data/places.ts";
 import {
   type RedactedValue,
   redactedMatcher,
   redactionScrubKey,
   scrubPlaces,
 } from "../personal-data/redaction.ts";
+import { unlessElsewhere } from "../personal-data/sealed-place.ts";
 import { openRow, type SealingContext, sealedValues } from "./sealed-rows.ts";
 
 type Row = Record<string, unknown>;

@@ -8,7 +8,7 @@ import {
   type SealedAtRest,
   sealedSnapshots,
 } from "./at-rest.ts";
-import type { SealedPlace } from "./places.ts";
+import type { SealedPlace } from "./sealed-place.ts";
 
 const baseKey = (): Promise<CryptoKey> =>
   crypto.subtle.importKey("raw", crypto.getRandomValues(new Uint8Array(32)), "HKDF", false, [

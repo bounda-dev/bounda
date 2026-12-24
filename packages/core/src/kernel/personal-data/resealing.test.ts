@@ -11,7 +11,7 @@ import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { createTestSealer, keysOver, newStoredKey, openedKey } from "../test-support.ts";
 import { categoryOf, isSealed, seal, unseal } from "./crypto.ts";
 import type { PersonalMarks } from "./marks.ts";
-import { commandPlaces, eventPlaces, type SealedAt } from "./places.ts";
+import { commandPlaces, eventPlaces } from "./places.ts";
 import {
   createResealKeys,
   marksFingerprint,
@@ -23,6 +23,7 @@ import {
   type ResealPlanOf,
   walkFingerprint,
 } from "./resealing.ts";
+import type { SealedAt } from "./sealed-place.ts";
 import { marksSetFingerprint, NO_STORED_MARKS, storedMarksOf } from "./stored-marks.ts";
 
 interface Marked {

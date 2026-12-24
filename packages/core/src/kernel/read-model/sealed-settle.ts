@@ -3,7 +3,7 @@ import type { Table } from "../../adapter/storage/table.ts";
 import type { SealedElsewhereError } from "../../contracts/errors.ts";
 import type { FieldType } from "../../modules/view.ts";
 import { type PersonalKey, seal, unseal } from "../personal-data/crypto.ts";
-import { unlessElsewhere } from "../personal-data/places.ts";
+import { unlessElsewhere } from "../personal-data/sealed-place.ts";
 import { digest } from "./fingerprint.ts";
 import {
   fingerprintIn,

@@ -16,7 +16,7 @@ import {
   rewriteWaitsFor,
   sealedBeforeIn,
 } from "./held-moves.ts";
-import type { SealedAt } from "./places.ts";
+import type { SealedAt } from "./sealed-place.ts";
 
 const AT = "2026-03-01T00:00:00.000Z";
 

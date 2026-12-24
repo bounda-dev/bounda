@@ -33,13 +33,8 @@ import {
   type StreamPersonalDataArgs,
   streamPersonalData,
 } from "./export-stream.ts";
-import {
-  answerPlace,
-  eventPlaces,
-  type FieldPlaces,
-  failurePlaces,
-  letterPlaces,
-} from "./places.ts";
+import { answerPlace, eventPlaces, failurePlaces, letterPlaces } from "./places.ts";
+import type { FieldPlaces } from "./sealed-place.ts";
 
 const NO_RECIPIENTS: RecipientsRuntime = { all: [], byPort: {}, byOwner: {} };
 

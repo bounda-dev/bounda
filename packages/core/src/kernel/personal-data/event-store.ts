@@ -24,9 +24,10 @@ import {
 } from "./crypto.ts";
 import { stampFence } from "./fences.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
-import { eventPlaces, type FieldPlaces } from "./places.ts";
+import { eventPlaces } from "./places.ts";
 import { lifecycleStateOf, sealLifecycleEvent } from "./process-state.ts";
 import { opensRequested } from "./refusal.ts";
+import type { FieldPlaces } from "./sealed-place.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
 export interface WithPersonalDataArgs {

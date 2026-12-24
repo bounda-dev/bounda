@@ -1,7 +1,7 @@
 import type { KeyedPerson, SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { categoryOf, isSealed, seal, unseal } from "./crypto.ts";
-import type { FieldPlaces, SealedAt } from "./places.ts";
+import type { FieldPlaces, SealedAt } from "./sealed-place.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
 /**

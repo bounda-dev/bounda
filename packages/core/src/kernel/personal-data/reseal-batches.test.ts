@@ -33,12 +33,13 @@ import { sealedKeys } from "./commands.ts";
 import { isSealed, seal, unseal } from "./crypto.ts";
 import { letterText, openTextWith } from "./errors.ts";
 import { withPersonalData } from "./event-store.ts";
-import { answerPlace, commandPlaces, eventPlaces, letterPlaces, type SealedAt } from "./places.ts";
+import { answerPlace, commandPlaces, eventPlaces, letterPlaces } from "./places.ts";
 import {
   type CreateResealBatchesArgs,
   createResealBatches,
   NOTHING_SEALED,
 } from "./reseal-batches.ts";
+import type { SealedAt } from "./sealed-place.ts";
 import { marksSetFingerprint, NO_STORED_MARKS, storedMarksOf } from "./stored-marks.ts";
 import { createPersonalKeyWrapping } from "./wrapped-keys.ts";
 

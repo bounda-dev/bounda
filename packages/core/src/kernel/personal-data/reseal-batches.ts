@@ -53,7 +53,7 @@ import {
 } from "./held-moves.ts";
 import { fieldCategory } from "./marks.ts";
 import { personOfEvent } from "./persons.ts";
-import { commandPlaces, eventPlaces, letterPlaces, unlessElsewhere } from "./places.ts";
+import { commandPlaces, eventPlaces, letterPlaces } from "./places.ts";
 import { lifecycleStateOf, statePersonOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
 import {
@@ -71,6 +71,7 @@ import {
   type ResealPlan,
   type SealedBefore,
 } from "./resealing.ts";
+import { unlessElsewhere } from "./sealed-place.ts";
 import { marksAgree, type StoredMarks, storedMarksOf } from "./stored-marks.ts";
 import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
 

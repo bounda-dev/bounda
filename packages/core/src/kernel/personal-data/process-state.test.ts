@@ -4,7 +4,6 @@ import { ValidationError } from "../../contracts/errors.ts";
 import { newStoredKey, openedKey } from "../test-support.ts";
 import { isSealed, unseal } from "./crypto.ts";
 import type { PersonalMarks } from "./marks.ts";
-import type { FieldPlaces } from "./places.ts";
 import {
   checkStatePerson,
   lifecycleStateOf,
@@ -12,6 +11,7 @@ import {
   sealState,
   statePersonOf,
 } from "./process-state.ts";
+import type { FieldPlaces } from "./sealed-place.ts";
 
 const byField: PersonalMarks = {
   person: "customerId",

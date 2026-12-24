@@ -36,7 +36,6 @@ import {
 } from "./held-records.ts";
 import { fieldCategory } from "./marks.ts";
 import { fedFrom, namesThrough } from "./older-shapes.ts";
-import { unlessElsewhere } from "./places.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
 import { personsAfter } from "./reseal-batches.ts";
@@ -49,6 +48,7 @@ import {
   type ResealKeys,
   type SealedBefore,
 } from "./resealing.ts";
+import { unlessElsewhere } from "./sealed-place.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
 
 /**

@@ -42,7 +42,8 @@ import { sealCommandPayload } from "./commands.ts";
 import { seal } from "./crypto.ts";
 import { sealError } from "./errors.ts";
 import type { ExportedStore } from "./export.ts";
-import { eventPlaces, type FieldPlaces, failurePlaces, letterPlaces } from "./places.ts";
+import { eventPlaces, failurePlaces, letterPlaces } from "./places.ts";
+import type { FieldPlaces } from "./sealed-place.ts";
 import type { TenantExportCounts, TenantExportPart, TenantExportRecord } from "./tenant-export.ts";
 import {
   recordedTenantExport,

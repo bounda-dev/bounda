@@ -87,13 +87,7 @@ import {
   shapeHolding,
   sourcesOf,
 } from "./older-shapes.ts";
-import {
-  commandPlaces,
-  eventPlaces,
-  type FieldPlaces,
-  textPersons,
-  unlessElsewhere,
-} from "./places.ts";
+import { commandPlaces, eventPlaces, textPersons } from "./places.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
 import { appliedParts, blockedRowOf } from "./redaction-parts.ts";
 import { redactionReach, targetUnderCurrentName, unsealedFor } from "./redaction-targets.ts";
@@ -109,6 +103,7 @@ import {
   type ResealKeys,
   type UpcastPlan,
 } from "./resealing.ts";
+import { type FieldPlaces, unlessElsewhere } from "./sealed-place.ts";
 import { eventMarksOf } from "./stored-marks.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 

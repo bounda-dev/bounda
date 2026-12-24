@@ -19,7 +19,8 @@ import { createRecordingLogger, keysOver, newStoredKey, removeKeys } from "../te
 import { heldCommandFields, openCommandPayload, sealCommandPayload } from "./commands.ts";
 import { isSealed } from "./crypto.ts";
 import { type PersonalMarks, personalMarksOf } from "./marks.ts";
-import { commandPlaces, type FieldPlaces, type StoredCommandIdentity } from "./places.ts";
+import { commandPlaces, type StoredCommandIdentity } from "./places.ts";
+import type { FieldPlaces } from "./sealed-place.ts";
 
 const received: unknown[] = [];
 // Runs inside `remindCustomer`'s handler once, before it answers.

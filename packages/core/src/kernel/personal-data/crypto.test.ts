@@ -12,7 +12,7 @@ import {
   unseal,
   withRawKey,
 } from "./crypto.ts";
-import type { SealedAt, SealedPlace } from "./places.ts";
+import type { SealedAt, SealedPlace } from "./sealed-place.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
