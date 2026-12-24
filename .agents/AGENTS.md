@@ -31,6 +31,7 @@ pnpm 12 (workspace catalog, `catalogMode: strict`), TypeScript 7, Biome (lint an
 - Delegate wide read-only exploration to sub-agents; do coherent refactors yourself so the whole import graph stays in one head.
 - Work of several commits that is mechanical (tests, code moves, docs) may go step by step through sub-agents. A change to concurrency or crash safety stays in one head, like a refactor, and is split into pull requests of one concept instead. One review per logical change, not per step. Typecheck and tests gate every change.
 - Run `/code-review` on the branch before it goes up for review, unprompted, alongside `pnpm check:affected` rather than after CI; fix what it confirms, then push (when and how: the `git` skill, "Pre-push review").
+- A change that an app would notice is also checked on a running one before its pull request: the `verify` skill says which app and what to look at.
 - Prefer the smallest change that solves the problem. Scope discipline beats "fix everything you see"; note unrelated findings instead of fixing them inline.
 - Use Context7 for library and API documentation before guessing.
 - Think about what else a change touches: docs pages, the public skill in `skills/bounda`, `create-bounda` templates, examples.
