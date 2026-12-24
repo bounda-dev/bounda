@@ -43,6 +43,28 @@ Only what is marked comes out, and that is the limit to know:
 An app that owes a person more than their marked fields takes this export and adds what it knows from
 its ports.
 
+## The laws it is asked under
+
+An export says what a [law the app is under](/personal-data/categories/#the-laws-the-app-is-under)
+makes of the person's data: their rights, each category's basis, the transfer a recipient or a store
+is. An app under one law asks nothing more, and the export is under that law.
+
+An app under two laws or more names those the person asks under, since a law need not reach every
+person:
+
+```ts
+const exported = await app.exportPersonalData("c-42", { laws: ["gdpr"] });
+```
+
+- `laws` names one or more of the app's laws, each once. `streamPersonalData` takes it too.
+- Without it the call does not compile, and the app [refuses](#when-it-is-refused) it.
+- The document says nothing under a law not asked: every `laws` in it holds the laws asked, in the
+  order `bounda.personal-data.ts` declares them, and `stores` lists a store only where one of them
+  counts its place a transfer.
+- Under one law, naming it is the same as leaving it out.
+
+One export under two laws holds what both say, side by side. An answer under each alone is two calls.
+
 ## A long history
 
 `streamPersonalData` hands out the same export a part at a time, as it reads it. At most a page of
@@ -110,6 +132,7 @@ const response = new Response(personalDataExportJson(await client.streamPersonal
 | What happened | `exportPersonalData` | `streamPersonalData` |
 |---|---|---|
 | The id is empty: `ValidationError` | Rejects | Rejects before it hands anything out |
+| [`laws`](#the-laws-it-is-asked-under) is missing under two laws or more, or is not a list of the app's laws, each once: `ValidationError` | Rejects | Rejects before it hands anything out |
 | The [tenant was forgotten](/personal-data/forgetting-a-tenant/): `TenantForgottenError` | Rejects | Rejects before it hands anything out |
 | The person was forgotten, restricted, lifted or redacted while it read: `ConcurrencyError`, code `CONCURRENCY_CONFLICT` | Reads them again, up to `runtime.commands.concurrencyRetries` more times, as a command does. Then it rejects | The reading rejects at once |
 
