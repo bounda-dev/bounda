@@ -60,11 +60,12 @@ declares no location, and on one under another regime, unless it declares the
 [`bounda personal-data inventory`](/reference/cli/declaration/#bounda-personal-data-inventory) refuses
 the same.
 
-Which regime takes which safeguard is for the privacy laws the app is under to say, so it is
-[judged where the app's registry is](/personal-data/transfers/#what-is-refused): the tenant's object
-when it starts, `createBoundaKeeper`, and a `createWorker` given the `registry`. `boundaNamespace` and
-a `createWorker` without one take the configuration alone, and refuse only what no law is needed
-for, such as a store that declares no location.
+Which regime takes which safeguard is for the privacy laws the app is under to say, and
+[everything that takes the configuration judges it under them](/personal-data/transfers/#what-is-refused).
+The tenant's object when it starts, `createBoundaKeeper` and a `createWorker` given the `registry`
+read them there. `boundaNamespace`, `tenantStub` and a `createWorker` without the `registry` take
+them as `laws`, the `laws` that `bounda.personal-data.ts` exports, and judge under the GDPR alone
+without them, as an app without that file is.
 
 | What | How it says where it is |
 | --- | --- |
