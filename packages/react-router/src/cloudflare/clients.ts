@@ -8,6 +8,7 @@ import {
   type BoundaClient,
   ConfigurationError,
   type Consistency,
+  type PrivacyLaw,
   type Registry,
 } from "@bounda-dev/core";
 import type { Config } from "@bounda-dev/core/config";
@@ -21,6 +22,9 @@ export interface CloudflareClientsArgs {
   readonly env: object;
   readonly config: Config;
   readonly consistency: Consistency;
+  // The laws the app is under, by name, which judge where the configuration keeps its stores: the
+  // GDPR alone without them.
+  readonly laws?: readonly PrivacyLaw[] | undefined;
 }
 
 /**
@@ -70,13 +74,14 @@ export const cloudflareClients: CloudflareClientsFunction = <R extends Registry>
   env,
   config,
   consistency,
+  laws,
 }: CloudflareClientsArgs): ClientOfFunction<R> => {
   if (!isCloudflareDefinition(config.storage)) {
     throw new ConfigurationError(
       "React Router on Cloudflare serves an app that runs in a Durable Object: set storage to cloudflare() in bounda.config.ts",
     );
   }
-  const namespace = boundaNamespace({ config, env });
+  const namespace = boundaNamespace({ config, env, laws });
   return (args, tenant, refuse) => {
     let stub: Promise<BoundaStub> | undefined;
     const stubOf = (): Promise<BoundaStub> => {

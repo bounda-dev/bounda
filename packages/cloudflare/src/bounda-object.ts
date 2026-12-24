@@ -28,6 +28,7 @@ import {
   type PersonalDataExport,
   type PersonalDataExportOptions,
   type PersonRecipient,
+  type PrivacyLaw,
   type QueryOptions,
   type ReadEventsArgs,
   type RebuildReadModelResult,
@@ -53,7 +54,7 @@ import {
 import type { Config } from "@bounda-dev/core/config";
 import { durableObjectAdapter } from "./adapter.ts";
 import type { RedactRequest } from "./client.ts";
-import { cloudflareStorageOf, isCloudflareDefinition, lawsUnder, NO_LAWS } from "./definition.ts";
+import { cloudflareStorageOf, isCloudflareDefinition, lawsUnder } from "./definition.ts";
 import { checkObjectJurisdiction } from "./jurisdiction.ts";
 import { workersLogger } from "./logger.ts";
 import { objectClock } from "./object-clock.ts";
@@ -302,15 +303,21 @@ const DEFAULT_EVENTS_PER_REBUILD_SLICE = 5_000;
 const MIN_RETRY_MS = 1_000;
 
 export interface ConfigForObjectFunction {
-  (config: Config, storage: DurableSqlStorage, discard?: () => Promise<void>): Config;
+  // `laws` name those the app is under, the GDPR alone without them.
+  (
+    config: Config,
+    storage: DurableSqlStorage,
+    discard?: () => Promise<void>,
+    laws?: readonly PrivacyLaw[],
+  ): Config;
 }
 
-export const configForObject: ConfigForObjectFunction = (config, storage, discard) => {
+export const configForObject: ConfigForObjectFunction = (config, storage, discard, laws) => {
   const own = (options: { readonly tablePrefix?: string }) =>
     durableObjectAdapter({ storage, options, ...(discard === undefined ? {} : { discard }) });
   return {
     ...config,
-    storage: own(cloudflareStorageOf(config, NO_LAWS).options),
+    storage: own(cloudflareStorageOf(config, lawsUnder({ laws })).options),
     ...(config.readModels === undefined
       ? {}
       : {
@@ -373,7 +380,8 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
 
     async #open(env: Cloudflare.Env): Promise<void> {
       checkGeneratedRegistry(registry);
-      const { binding, jurisdiction } = cloudflareStorageOf(config, lawsUnder(registry)).options;
+      const laws = lawsUnder({ registry });
+      const { binding, jurisdiction } = cloudflareStorageOf(config, laws).options;
       checkObjectJurisdiction({
         id: this.ctx.id,
         jurisdiction,
@@ -383,15 +391,20 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
         registry,
         // The configuration is one bundle for every environment, so `.dev.vars` decides in
         // development.
-        config: configForObject(withErrorText({ config, env }), this.ctx.storage, async () => {
-          await this.ctx.storage.deleteAll();
-          // The app over the storage just emptied is dropped: the next call opens one anew.
-          const discarded = this.#app;
-          void this.ctx.blockConcurrencyWhile(async () => {
-            await discarded?.stop().catch(() => undefined);
-            await this.#open(env);
-          });
-        }),
+        config: configForObject(
+          withErrorText({ config, env }),
+          this.ctx.storage,
+          async () => {
+            await this.ctx.storage.deleteAll();
+            // The app over the storage just emptied is dropped: the next call opens one anew.
+            const discarded = this.#app;
+            void this.ctx.blockConcurrencyWhile(async () => {
+              await discarded?.stop().catch(() => undefined);
+              await this.#open(env);
+            });
+          },
+          laws,
+        ),
         env,
         tenant: this.ctx.id.name ?? this.ctx.id.toString(),
         logger,

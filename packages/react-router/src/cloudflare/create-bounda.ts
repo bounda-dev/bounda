@@ -34,7 +34,9 @@ export interface CreateBoundaArgs {
    * The registry the Durable Objects run, whose `bounda.audit.ts` receives the host log: each
    * request refused before an object serves it, for a tenant the middleware's `tenant` does not
    * name or an actor its `actor` does not. Left out, or without `bounda.audit.ts`, the records go
-   * to `logger` at `info`.
+   * to `logger` at `info`. The privacy laws its `bounda.personal-data.ts` names judge where the
+   * configuration keeps the tenant key store and the forget ledger, as the objects do when they
+   * start; left out, or without that file, the GDPR alone does.
    */
   readonly registry?: Registry | undefined;
 }
@@ -70,7 +72,12 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
   registry,
 }: CreateBoundaArgs): Bounda<R> => {
   checkConsistency(consistency);
-  const clientOf = cloudflareClients<R>({ env, config, consistency });
+  const clientOf = cloudflareClients<R>({
+    env,
+    config,
+    consistency,
+    laws: registry?.personalData?.laws,
+  });
   return serve<R>({
     load: () => clientOf,
     handleErrorOf: cloudflareHandleError({ config: () => config, logger }),

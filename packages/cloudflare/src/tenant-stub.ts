@@ -1,7 +1,7 @@
-import { ConfigurationError } from "@bounda-dev/core";
+import { ConfigurationError, type PrivacyLaw } from "@bounda-dev/core";
 import type { Config } from "@bounda-dev/core/config";
 import type { BoundaStub } from "./client.ts";
-import { cloudflareStorageOf, NO_LAWS } from "./definition.ts";
+import { cloudflareStorageOf, lawsUnder } from "./definition.ts";
 import { namespaceIn } from "./jurisdiction.ts";
 import type { SamplesStub } from "./samples.ts";
 
@@ -14,6 +14,13 @@ export interface BoundaNamespaceArgs {
    * The Worker's bindings.
    */
   readonly env: object;
+  /**
+   * The privacy laws the app is under, as its `bounda.personal-data.ts` names them, the `laws` of
+   * its registry's `personalData`: each judges where the configuration keeps the tenant key store
+   * and the forget ledger, as the objects do when they start. Defaults to the GDPR alone, as for
+   * an app without that file.
+   */
+  readonly laws?: readonly PrivacyLaw[] | undefined;
 }
 
 export interface FindBoundaNamespaceFunction {
@@ -21,8 +28,8 @@ export interface FindBoundaNamespaceFunction {
 }
 
 // `boundaNamespace` without its refusal, for a host that answers a missing binding itself.
-export const findBoundaNamespace: FindBoundaNamespaceFunction = ({ config, env }) => {
-  const { binding, jurisdiction } = cloudflareStorageOf(config, NO_LAWS).options;
+export const findBoundaNamespace: FindBoundaNamespaceFunction = ({ config, env, laws }) => {
+  const { binding, jurisdiction } = cloudflareStorageOf(config, lawsUnder({ laws })).options;
   const namespace = Reflect.get(env, binding) as DurableObjectNamespace | undefined;
   return namespace === undefined ? undefined : namespaceIn(namespace, jurisdiction);
 };
@@ -58,12 +65,13 @@ export interface BoundaNamespaceFunction {
  * `cloudflare()` names: every id it gives is of an object in that jurisdiction. Resolve it once
  * where the Worker starts, rather than on every request. Throws `ConfigurationError` when
  * `storage` is not `cloudflare()`, when a read model on `cloudflare()` names another jurisdiction,
- * or when the Worker has no such binding.
+ * when the tenant key store or the forget ledger is kept where `laws` do not allow it, or when the
+ * Worker has no such binding.
  */
 export const boundaNamespace = ((args: BoundaNamespaceArgs): DurableObjectNamespace => {
   const namespace = findBoundaNamespace(args);
   if (namespace === undefined) {
-    const { binding } = cloudflareStorageOf(args.config, NO_LAWS).options;
+    const { binding } = cloudflareStorageOf(args.config, lawsUnder(args)).options;
     throw new ConfigurationError(
       `The Worker has no binding "${binding}": bind the Bounda Durable Object under that name in wrangler.jsonc, or name its binding with cloudflare({ binding })`,
     );

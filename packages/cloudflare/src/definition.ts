@@ -91,18 +91,22 @@ export const isCloudflareDefinition: IsCloudflareDefinitionFunction = (
   Reflect.get(value, "kind") === "bounda-adapter" &&
   Reflect.get(value, "name") === "cloudflare";
 
-// What takes the configuration alone, as the Worker in front of the objects does, judges where a
-// store is kept under: no law, so only what no law is needed for is refused there, and the object,
-// which has the app's registry, refuses the rest when it starts.
-export const NO_LAWS: readonly PrivacyLaw[] = [];
-
-export interface LawsUnderFunction {
-  (registry: Pick<Registry, "personalData">): readonly PrivacyLaw[];
+export interface LawsUnderArgs {
+  readonly registry?: Pick<Registry, "personalData"> | undefined;
+  readonly laws?: readonly PrivacyLaw[] | undefined;
 }
 
-// The laws the registry's app is under, by name: the GDPR alone without a
-// `bounda.personal-data.ts`, as at the app's start.
-export const lawsUnder: LawsUnderFunction = (registry) => registry.personalData?.laws ?? ["gdpr"];
+export interface LawsUnderFunction {
+  (args: LawsUnderArgs): readonly PrivacyLaw[];
+}
+
+const GDPR_ALONE: readonly PrivacyLaw[] = ["gdpr"];
+
+// The laws an app is under, by name, for whatever judges where its stores are kept: those its
+// registry declares, those a caller without the registry names, or the GDPR alone, as an app
+// without a `bounda.personal-data.ts` is under at its start.
+export const lawsUnder: LawsUnderFunction = ({ registry, laws }) =>
+  (registry === undefined ? laws : registry.personalData?.laws) ?? GDPR_ALONE;
 
 export interface CloudflareStorageOfFunction {
   // `laws` judge where the tenant key store and the forget ledger are kept.

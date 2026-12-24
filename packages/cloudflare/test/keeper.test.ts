@@ -10,6 +10,7 @@ import {
   type EventPayloadArgs,
   FORGET_LEDGER_GRACE_MS,
   type PersonalDataForgottenPayload,
+  type PrivacyLaw,
   personalDataInventory,
   type Registry,
   silentLogger,
@@ -29,7 +30,7 @@ import { createTestKeys } from "@bounda-dev/core/testing";
 import { describe, expect, it, vi } from "vitest";
 import { configForObject, createBoundaObject } from "../src/bounda-object.ts";
 import { connect } from "../src/client.ts";
-import { cloudflare, cloudflareStorageOf, NO_LAWS } from "../src/definition.ts";
+import { cloudflare, cloudflareStorageOf } from "../src/definition.ts";
 import { createBoundaKeeper, keeperJurisdictions } from "../src/keeper.ts";
 import {
   DEFAULT_KEEPER_BINDING,
@@ -38,6 +39,7 @@ import {
 } from "../src/keeper-stores.ts";
 import { unwrap } from "../src/outcome.ts";
 import { kvTenantKeys } from "../src/tenant-keys.ts";
+import { boundaNamespace, tenantStub } from "../src/tenant-stub.ts";
 import { createWorker } from "../src/worker.ts";
 import { inWorkerRuntime, LEDGER_IN_OBJECT, ROTATE_IN_WORKER } from "../src/worker-runtime.ts";
 import { quietRegistry } from "./app.ts";
@@ -1337,7 +1339,7 @@ describe("cloudflare() with a jurisdiction", () => {
             },
           },
         },
-        [],
+        ["gdpr"],
       ),
     ).toThrow(
       'runtime.personalData.tenantKeys keeps its data in "global" under a safeguard, and storage declares no location, so nothing tells whether that is a transfer: declare where storage keeps the app\'s data',
@@ -1391,7 +1393,7 @@ describe("cloudflare() with a jurisdiction", () => {
     }
   });
 
-  it("leaves what a law refuses of a store's place to what holds the app's registry, the object's start last", async () => {
+  it("refuses a store kept where the app's laws do not allow it wherever the configuration is taken, with the registry or without", async () => {
     const config: Config = {
       storage: eu,
       runtime: {
@@ -1403,29 +1405,56 @@ describe("cloudflare() with a jurisdiction", () => {
         },
       },
     };
-    const refused = refusal(config);
-    expect(refused).toMatch(
+    const refused = new ConfigurationError(refusal(config));
+    expect(refused.message).toMatch(
       /^runtime\.personalData\.tenantKeys keeps its data in "fedramp" without a safeguard, /,
     );
-    // The configuration alone tells no law.
-    expect(cloudflareStorageOf(config, NO_LAWS)).toBe(eu);
-    expect(() => createWorker({ config, tenantOf: () => "default" })).not.toThrow();
-    // The registry tells the app's: the GDPR, without a bounda.personal-data.ts.
-    expect(() =>
-      createWorker({ config, tenantOf: () => "default", registry: quietRegistry }),
-    ).toThrow(new ConfigurationError(refused));
-    expect(() => createBoundaKeeper({ config, registry: quietRegistry })).toThrow(
-      new ConfigurationError(refused),
-    );
+    const tenantOf = () => "default";
+    // Without the registry and without laws, under the GDPR, as an app that declares none is.
+    expect(() => createWorker({ config, tenantOf })).toThrow(refused);
+    expect(() => createWorker({ config, tenantOf, laws: ["gdpr"] })).toThrow(refused);
+    expect(() => createWorker({ config, tenantOf, registry: quietRegistry })).toThrow(refused);
+    expect(() => boundaNamespace({ config, env })).toThrow(refused);
+    expect(() => boundaNamespace({ config, env, laws: ["gdpr"] })).toThrow(refused);
+    expect(() => tenantStub({ config, env, tenant: "default" })).toThrow(refused);
+    expect(() => createBoundaKeeper({ config, registry: quietRegistry })).toThrow(refused);
     const Store = createBoundaObject({ registry: quietRegistry, config, clock });
     await expect(
       runInDurableObject(env.BARE.get(env.BARE.newUniqueId()), (_bare, state) =>
         new Store(state, env).lag(),
       ),
-    ).rejects.toThrow(refused);
+    ).rejects.toThrow(refused.message);
   });
 
-  it("refuses under no law what no law is needed for, where only the configuration is taken", () => {
+  it("judges under the laws the registry declares, or those it is handed without one", async () => {
+    const config: Config = {
+      storage: eu,
+      runtime: {
+        personalData: { keyWrapper, tenantKeys: durableObjectTenantKeys({ storage: eu }) },
+      },
+    };
+    const tenantOf = () => "default";
+    const unknown = new ConfigurationError(
+      'laws names "ccpa", which Bounda does not admit; it admits "gdpr"',
+    );
+    const laws = ["ccpa" as PrivacyLaw];
+    const declaring = { ...quietRegistry, personalData: { laws } } as unknown as Registry;
+    expect(() => createWorker({ config, tenantOf, laws })).toThrow(unknown);
+    expect(() => createWorker({ config, tenantOf, registry: declaring })).toThrow(unknown);
+    expect(() => boundaNamespace({ config, env, laws })).toThrow(unknown);
+    expect(() => tenantStub({ config, env, tenant: "default", laws })).toThrow(unknown);
+    expect(() => createBoundaKeeper({ config, registry: declaring })).toThrow(unknown);
+    const Store = createBoundaObject({ registry: declaring, config, clock });
+    await expect(
+      runInDurableObject(env.BARE.get(env.BARE.newUniqueId()), (_bare, state) =>
+        new Store(state, env).lag(),
+      ),
+    ).rejects.toThrow(unknown.message);
+    // The registry's, where both are given.
+    expect(() => createWorker({ config, tenantOf, laws, registry: quietRegistry })).not.toThrow();
+  });
+
+  it("refuses what no law is needed for too", () => {
     expect(() =>
       cloudflareStorageOf(
         {
@@ -1434,7 +1463,7 @@ describe("cloudflare() with a jurisdiction", () => {
             personalData: { keyWrapper, tenantKeys: kvTenantKeys({ binding: "TENANT_KEYS" }) },
           },
         },
-        NO_LAWS,
+        ["gdpr"],
       ),
     ).toThrow(
       'runtime.personalData.tenantKeys declares no location, and storage keeps the app\'s in "eu": every store says where it is kept, so use durableObjectTenantKeys({ storage })',

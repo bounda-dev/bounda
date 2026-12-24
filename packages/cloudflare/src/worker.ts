@@ -9,6 +9,7 @@ import {
   type Logger,
   listTenantsUnderPreviousMaster,
   listTenantsWithKeyCopies,
+  type PrivacyLaw,
   type Registry,
   type RemovedStaleTenantKeys,
   resolveErrorText,
@@ -16,7 +17,7 @@ import {
 import type { Config } from "@bounda-dev/core/config";
 import type { BoundaObjectMethods } from "./bounda-object.ts";
 import type { BoundaStub } from "./client.ts";
-import { cloudflareStorageOf, lawsUnder, NO_LAWS } from "./definition.ts";
+import { cloudflareStorageOf, lawsUnder } from "./definition.ts";
 import { workersLogger } from "./logger.ts";
 import { unwrap } from "./outcome.ts";
 import { findBoundaNamespace, objectIdOf } from "./tenant-stub.ts";
@@ -69,9 +70,17 @@ export interface CreateWorkerArgs {
   /**
    * The registry the objects run, whose `bounda.audit.ts` receives the host log: each request the
    * Worker refuses before an object serves it. Left out, or without `bounda.audit.ts`, the records
-   * go to `logger`.
+   * go to `logger`. The privacy laws its `bounda.personal-data.ts` names judge where the
+   * configuration keeps the tenant key store and the forget ledger, as the objects do when they
+   * start, the GDPR alone when it has no such file; without a registry, `laws` do.
    */
   readonly registry?: Registry;
+  /**
+   * The privacy laws the app is under, as its `bounda.personal-data.ts` names them, for a Worker
+   * that is not handed the `registry`. Defaults to the GDPR alone, as for an app without that
+   * file.
+   */
+  readonly laws?: readonly PrivacyLaw[];
 }
 
 /**
@@ -203,7 +212,8 @@ const route = (pathname: string): { readonly kind: string; readonly name: string
  * its record, as `removeKeyCopies` does, moving first into the store in force the only record of
  * a tenant it holds none of. There is no authentication and no operator
  * endpoint: it is a starting point, and an app with users writes its own `fetch` over `connect`. Throws `ConfigurationError` when `registry`'s `bounda.audit.ts` does not export `onHostRejection`, when
- * `storage` is not `cloudflare()` or for a `consistency` it does not know.
+ * `storage` is not `cloudflare()`, when the tenant key store or the forget ledger is kept where the
+ * app's laws do not allow it, or for a `consistency` it does not know.
  */
 export const createWorker: CreateWorkerFunction = ({
   config,
@@ -213,18 +223,17 @@ export const createWorker: CreateWorkerFunction = ({
   logger = workersLogger,
   maxPayloadBytes = DEFAULT_MAX_PAYLOAD_BYTES,
   registry,
+  laws: named,
 }) => {
-  const { binding } = cloudflareStorageOf(
-    config,
-    registry === undefined ? NO_LAWS : lawsUnder(registry),
-  ).options;
+  const laws = lawsUnder({ registry, laws: named });
+  const { binding } = cloudflareStorageOf(config, laws).options;
   checkConsistency(consistency);
   // A bounda.audit.ts without onHostRejection is refused here, not at the first refusal.
   hostLogOf({ registry, env: {}, logger });
   // One namespace per `env` the Worker is handed, rather than one per request.
   const namespaces = new WeakMap<object, DurableObjectNamespace | undefined>();
   const namespaceOf = (env: object): DurableObjectNamespace | undefined => {
-    if (!namespaces.has(env)) namespaces.set(env, findBoundaNamespace({ config, env }));
+    if (!namespaces.has(env)) namespaces.set(env, findBoundaNamespace({ config, env, laws }));
     return namespaces.get(env);
   };
   // Through the witness `witnessObjects` gives the Worker in a test.
@@ -274,7 +283,7 @@ export const createWorker: CreateWorkerFunction = ({
       const failures: unknown[] = [];
       const rewrap = async (): Promise<void> => {
         if (config.runtime?.personalData?.tenantKeys === undefined) return;
-        const tenants = await listTenantsUnderPreviousMaster({ config, env });
+        const tenants = await listTenantsUnderPreviousMaster({ config, env, laws });
         const failed = await reach(
           tenants,
           (tenant) => unwrap(objectOf(tenant).wake()),
@@ -289,7 +298,11 @@ export const createWorker: CreateWorkerFunction = ({
       };
       const sweep = async (): Promise<void> => {
         if ((config.runtime?.personalData?.formerTenantKeys ?? []).length === 0) return;
-        const { tenants, only, failed: unread } = await listTenantsWithKeyCopies({ config, env });
+        const {
+          tenants,
+          only,
+          failed: unread,
+        } = await listTenantsWithKeyCopies({ config, env, laws });
         for (const error of unread) {
           log().error("bounda worker could not list a former tenant key store", {
             ...errorFields({ error, errorText }),

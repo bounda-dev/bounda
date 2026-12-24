@@ -5,7 +5,7 @@ import {
   cloudflare,
   cloudflareStorageOf,
   isCloudflareDefinition,
-  NO_LAWS,
+  lawsUnder,
 } from "../src/definition.ts";
 
 describe("cloudflare", () => {
@@ -57,19 +57,38 @@ describe("cloudflareStorageOf", () => {
       ]),
     ).toBe(storage);
     expect(() =>
-      cloudflareStorageOf(
-        { storage, readModels: { orders: cloudflare({ tablePrefix: "rm_" }) } },
-        NO_LAWS,
-      ),
+      cloudflareStorageOf({ storage, readModels: { orders: cloudflare({ tablePrefix: "rm_" }) } }, [
+        "gdpr",
+      ]),
     ).toThrow(
       'The read model orders lives in the tenant\'s Durable Object, in the jurisdiction storage names: give its cloudflare() jurisdiction: "eu" too',
     );
     expect(() =>
       cloudflareStorageOf(
         { storage: cloudflare(), readModels: { orders: cloudflare({ jurisdiction: "eu" }) } },
-        NO_LAWS,
+        ["gdpr"],
       ),
     ).toThrow("give its cloudflare() no jurisdiction too");
+  });
+});
+
+describe("lawsUnder", () => {
+  const declaring = (laws: readonly string[]) => ({ personalData: { laws } }) as never;
+
+  it("is the laws the registry declares, and the GDPR alone for one without a bounda.personal-data.ts", () => {
+    expect(lawsUnder({ registry: declaring(["gdpr", "second"]) })).toEqual(["gdpr", "second"]);
+    expect(lawsUnder({ registry: {} })).toEqual(["gdpr"]);
+  });
+
+  it("is, without a registry, the laws named, and the GDPR alone without them", () => {
+    expect(lawsUnder({ laws: ["second" as never] })).toEqual(["second"]);
+    expect(lawsUnder({})).toEqual(["gdpr"]);
+  });
+
+  it("goes by the registry where both are given, one without a declaration included", () => {
+    const laws = ["second" as never];
+    expect(lawsUnder({ registry: declaring(["third"]), laws })).toEqual(["third"]);
+    expect(lawsUnder({ registry: {}, laws })).toEqual(["gdpr"]);
   });
 });
 

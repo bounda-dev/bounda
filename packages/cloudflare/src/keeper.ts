@@ -220,7 +220,8 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
   registry,
   logger = workersLogger,
 }) => {
-  const { binding, jurisdiction } = cloudflareStorageOf(config, lawsUnder(registry)).options;
+  const laws = lawsUnder({ registry });
+  const { binding, jurisdiction } = cloudflareStorageOf(config, laws).options;
   const { keys, ledger } = keeperJurisdictions(config, jurisdiction);
   const recordPrune = forgetLedgerPruneLogOf({ registry, logger });
   return class BoundaKeeper extends DurableObject implements BoundaKeeperMethods {
@@ -354,7 +355,7 @@ export const createBoundaKeeper: CreateBoundaKeeperFunction = ({
 
     // Whether the tenant's object was woken: it starts, reconciling, when it sleeps.
     async #wake(tenant: string): Promise<boolean> {
-      const namespace = findBoundaNamespace({ config, env: this.env });
+      const namespace = findBoundaNamespace({ config, env: this.env, laws });
       if (namespace === undefined) {
         logger.error("bounda keeper has no such binding", { binding });
         return false;
