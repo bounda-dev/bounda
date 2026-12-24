@@ -107,12 +107,11 @@ type AlikeLocations<Laws extends readonly PrivacyLaw[]> = {
   readonly [Location in DataLocation as Keeping<Laws, Location>]: Location;
 };
 
-type LocationsWhere<Laws extends readonly PrivacyLaw[], Taking extends string> =
-  AlikeLocations<Laws> extends infer Locations
-    ? Taking extends keyof Locations
-      ? Locations[Taking]
-      : never
-    : never;
+// What the laws take of a store kept somewhere, each the key of `AlikeLocations`, behind a
+// condition: the compiler reads the keys of a mapped type location by location wherever it meets
+// them, in this file too, where the laws are not known yet.
+type KeptSomewhere<Laws extends readonly PrivacyLaw[]> =
+  AlikeLocations<Laws> extends infer Locations ? keyof Locations & string : never;
 
 // A store under `Laws` kept in one of the locations of which they take `Taking`, a single object,
 // so that the compiler tells one of another by its location. The locations are no argument of it:
@@ -124,7 +123,10 @@ type StoreKept<Laws extends readonly PrivacyLaw[], Taking extends string> = {
 // The safeguard is optional wherever the store is kept: whether keeping it there is a transfer
 // depends on where `storage` is, which the start knows and the types do not.
 type StoreFields<Laws extends readonly PrivacyLaw[], Taking extends string> = {
-  readonly location: LocationsWhere<Laws, Taking>;
+  // By the key alone: asking for the keys reads them location by location again.
+  readonly location: AlikeLocations<Laws> extends { readonly [Key in Taking]: infer Locations }
+    ? Locations
+    : never;
 } & (Having<Laws, SafeguardAt<Taking>> extends readonly []
   ? {
       readonly safeguard?: NoSafeguard<"none: no law the app is under takes one for a store kept there">;
@@ -139,8 +141,8 @@ type StoreByLocation<Laws extends readonly PrivacyLaw[]> =
       readonly safeguard?: NoSafeguard<"none: a safeguard allows keeping data in a location, so declare the location beside it">;
     }
   | {
-      readonly [Taking in keyof AlikeLocations<Laws> & string]: StoreKept<Laws, Taking>;
-    }[keyof AlikeLocations<Laws> & string];
+      readonly [Taking in KeptSomewhere<Laws>]: StoreKept<Laws, Taking>;
+    }[KeptSomewhere<Laws>];
 
 // Under the GDPR alone `DataLocationOptions` itself, so that the compiler names an option's faults
 // by the type a reader knows.

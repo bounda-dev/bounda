@@ -59,7 +59,6 @@ export interface JudgePlacementFunction {
 export const judgePlacement: JudgePlacementFunction = ({ path, holder, where, fix, laws }) => {
   const location = locationOf(path, holder);
   const safeguard: unknown = Reflect.get(holder, "safeguard");
-  // What a law's own refusal names the store by: under which law, where the app is under several.
   const at = (law: Law): string => (laws.length === 1 ? path : `${path}, under ${law.name},`);
   // Under one law the safeguard is the law's whatever the store's place, so its word is judged
   // first; under several, which of them it is given to depends on the place.

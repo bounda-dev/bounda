@@ -20,8 +20,7 @@ type OrItsOwn<Country extends string = string> = `a safeguard or its own decisio
 export type Destination = CountryCode | "EEA" | "anywhere";
 
 // What a law takes of a transfer there, in words the compiler prints: no safeguard, one of those
-// any country takes, or one of those or the one that names its own decision for the
-// country. The
+// any country takes, or one of those or the one that names its own decision for the country. The
 // European Economic Area takes none where each of its countries does, and anywhere takes one.
 type Taken<Law extends PrivacyLaw, Where extends Destination> = LawVocabularies[Law] extends {
   readonly transfer: infer Transfer extends TransferVocabulary;
