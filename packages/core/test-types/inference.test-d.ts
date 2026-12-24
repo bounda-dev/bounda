@@ -128,9 +128,12 @@ import type {
   PersonalDataCategoriesOf,
   PersonalDataCategory,
   PersonalDataExport,
+  PersonalDataExportAsk,
   PersonalDataExportHeader,
+  PersonalDataExportLaws,
   PersonalDataExportOptions,
   PersonalDataExportPart,
+  PersonalDataExportUnderSeveralLaws,
   PersonalDataForgottenEvent,
   PersonalDataForgottenPayload,
   PersonalDataForgottenReason,
@@ -1027,6 +1030,7 @@ describe("personal data", () => {
       readonly recipients: number;
       readonly withheld: number;
       readonly includeWithheld: boolean;
+      readonly laws: readonly PrivacyLaw[];
     }>();
     expectTypeOf<
       Extract<PersonalDataAccess, { operation: "disclosure" }>["detail"]
@@ -1562,10 +1566,31 @@ describe("personal data", () => {
     >();
     expectTypeOf<PersonalDataExportOptions>().toEqualTypeOf<{
       readonly includeWithheld?: boolean;
+      readonly laws?: readonly ["gdpr"];
     }>();
     expectTypeOf<BoundaApp["exportPersonalData"]>().toEqualTypeOf<
       BoundaClient["exportPersonalData"]
     >();
+    // Under one law the export is asked as before laws, and may name its law.
+    expectTypeOf<PersonalDataExportAsk>().toEqualTypeOf<[options?: PersonalDataExportOptions]>();
+    expectTypeOf<PersonalDataExportLaws>().toEqualTypeOf<readonly ["gdpr"]>();
+    expectTypeOf<PersonalDataExportUnderSeveralLaws>().toEqualTypeOf<{
+      readonly includeWithheld?: boolean;
+      readonly laws: readonly ["gdpr"];
+    }>();
+    const client = {} as BoundaClient;
+    void client.exportPersonalData("ana");
+    void client.exportPersonalData("ana", {});
+    void client.exportPersonalData("ana", { includeWithheld: true, laws: ["gdpr"] });
+    void client.streamPersonalData("ana", { laws: ["gdpr"] });
+    // @ts-expect-error: no law is none to ask under
+    void client.exportPersonalData("ana", { laws: [] });
+    // @ts-expect-error: a law Bounda does not admit
+    void client.exportPersonalData("ana", { laws: ["ccpa"] });
+    // @ts-expect-error: a law twice
+    void client.streamPersonalData("ana", { laws: ["gdpr", "gdpr"] });
+    // @ts-expect-error: the laws are a list
+    void client.streamPersonalData("ana", { laws: "gdpr" });
     expectTypeOf(PERSONAL_DATA_EXPORT_VERSION).toEqualTypeOf<4>();
     expectTypeOf(PERSONAL_DATA_INVENTORY_VERSION).toEqualTypeOf<4>();
     expectTypeOf<PersonalDataInventory["version"]>().toEqualTypeOf<4>();

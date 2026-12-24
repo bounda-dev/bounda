@@ -24,6 +24,7 @@ import {
   scheduledCommandOf,
 } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import type { Law } from "../laws/law.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import type { SealingSource } from "../projection/runner.ts";
@@ -63,6 +64,7 @@ import {
   type PersonalDataExportPart,
   type PersonalDataExportRecord,
 } from "./export.ts";
+import { storesUnder } from "./export-laws.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { personalDataInformation } from "./information.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
@@ -113,6 +115,11 @@ export interface StreamPersonalDataArgs {
    */
   readonly stores: readonly ExportedStore[];
   readonly personId: string;
+  /**
+   * The laws the export is asked under, among the app's: it says what these say, and no other's.
+   * Every one of them when left out.
+   */
+  readonly laws?: readonly Law[];
   /**
    * Whether what article 15(4) holds back is opened, still marked.
    */
@@ -332,6 +339,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   recipients,
   stores,
   personId,
+  laws = categories.laws,
   includeWithheld,
   onPage,
 }) => {
@@ -346,6 +354,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   const restrictions = processingRestrictionsOf(await storage.persons.restrictions(personId));
   const information = personalDataInformation({
     categories,
+    laws,
     keeping: await keepingOf(storage, categories),
     keys: await storage.personalKeys.list(personId),
     person: await storage.persons.get(personId),
@@ -358,8 +367,8 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
     position,
     ...information,
     restrictions,
-    recipients: await recipientsOf({ storage, recipients, categories, personId }),
-    stores,
+    recipients: await recipientsOf({ storage, recipients, categories, personId, laws }),
+    stores: storesUnder(stores, laws),
     readModels: Object.values(readModels.byName)
       .filter(({ personalData }) => personalData !== null)
       .map(({ name }) => name),

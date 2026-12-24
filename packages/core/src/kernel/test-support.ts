@@ -40,6 +40,7 @@ import {
   TENANT_KEY_ALGORITHM,
   TENANT_KEY_USAGES,
 } from "./personal-data/crypto.ts";
+import type { PersonalDataExportUnderSeveralLaws } from "./personal-data/export.ts";
 import type { Forgetting } from "./personal-data/forgettings.ts";
 import { createForgetIntentions, type ForgetIntentions } from "./personal-data/intention.ts";
 import { buildKeyWrapper, type CryptoKeyWrapper } from "./personal-data/key-wrapper.ts";
@@ -1019,6 +1020,14 @@ export const keepsNothing: Law = lawSaying("keeps-nothing", {
   objectable: () => false,
   pendsObjection: () => false,
 });
+
+export interface AskedUnderFunction {
+  (...laws: readonly string[]): PersonalDataExportUnderSeveralLaws;
+}
+
+// An export asked under these laws, by name, those Bounda does not admit among them.
+export const askedUnder: AskedUnderFunction = (...laws) =>
+  ({ laws }) as unknown as PersonalDataExportUnderSeveralLaws;
 
 export interface UnderFunction {
   (module: Omit<PersonalDataModule, "laws">, laws: readonly Law[]): PersonalDataModule;

@@ -105,7 +105,7 @@ import { createCommittedCopies } from "./personal-data/committed-copies.ts";
 import { openEncryptedFiles } from "./personal-data/encrypted-files.ts";
 import type {
   PersonalDataExport,
-  PersonalDataExportOptions,
+  PersonalDataExportAsk,
   PersonalDataExportPart,
 } from "./personal-data/export.ts";
 import { createFileEncryptions } from "./personal-data/file-encryption.ts";
@@ -296,11 +296,14 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * history, `streamPersonalData`. Text the app's code wrote while it read data of someone else
    * besides the person, an error's or a remembered rejection's, may quote it, so article 15(4)
    * holds it back: it reads `null`, named in its record's `withheld`, unless `includeWithheld`
-   * opens it for the controller to weigh.
+   * opens it for the controller to weigh. An app under two laws or more says in `laws` which of
+   * them the export is asked under, and the export tells what those say; rejects with
+   * `ValidationError`, recorded as `refused`, without them, and under any number of laws `laws`
+   * that are not the app's, each once.
    */
   exportPersonalData(
     personId: string,
-    options?: PersonalDataExportOptions,
+    ...options: PersonalDataExportAsk
   ): Promise<PersonalDataExport>;
   /**
    * The same export, handed out a part at a time as it is read, a page of records at most held at
@@ -316,7 +319,7 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    */
   streamPersonalData(
     personId: string,
-    options?: PersonalDataExportOptions,
+    ...options: PersonalDataExportAsk
   ): Promise<AsyncIterable<PersonalDataExportPart>>;
   /**
    * The recipients of a person's data, as the export lists them, for the person to be told of on

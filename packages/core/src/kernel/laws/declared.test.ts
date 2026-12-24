@@ -5,7 +5,7 @@ import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { createApp } from "../app.ts";
-import { keepsNothing, under } from "../test-support.ts";
+import { askedUnder, keepsNothing, under } from "../test-support.ts";
 import { lawsOf, privacyLawsOf } from "./declared.ts";
 import { gdpr } from "./gdpr.ts";
 import { underLaws } from "./law.ts";
@@ -137,7 +137,8 @@ describe("a law Bounda's own tests bring", () => {
       } as unknown as Registry,
       config: { storage: memory() },
     });
-    expect(Object.keys((await app.exportPersonalData("ana")).laws)).toEqual([
+    const asked = askedUnder("gdpr", "keeps-nothing");
+    expect(Object.keys((await app.exportPersonalData("ana", asked)).laws)).toEqual([
       "gdpr",
       "keeps-nothing",
     ]);

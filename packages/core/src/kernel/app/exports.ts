@@ -10,6 +10,7 @@ import type { LetterNames } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { StoredCommands } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import type { Law } from "../laws/law.ts";
 import { checked, type RecordAccess, recorded } from "../personal-data/access.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
 import {
@@ -17,6 +18,7 @@ import {
   type PersonalDataExportOptions,
   type PersonalDataExportPart,
 } from "../personal-data/export.ts";
+import { lawsAsked } from "../personal-data/export-laws.ts";
 import {
   recordedExport,
   type StreamPersonalDataArgs,
@@ -118,18 +120,25 @@ export const createExports: CreateExportsFunction = ({
       const includeWithheld = options.includeWithheld === true;
       const exportId = ids.next();
       let others: () => readonly string[] = () => [];
+      let laws: readonly Law[] = [];
       const record = (outcome: ExportOutcome, error: unknown, counts = NO_EXPORTED_RECORDS) =>
         recordAccess({
           operation: "exportPersonalData",
-          detail: { exportId, ...counts, includeWithheld },
+          detail: { exportId, ...counts, includeWithheld, laws: laws.map(({ name }) => name) },
           actor,
           persons: isPersonId(personId) ? [personId, ...others()] : [],
           outcome,
           error,
         });
-      // A person id that is none, or a read model not served, refuses the export before it reads.
+      // A person id that is none, laws the app is not under, or a read model not served, refuses
+      // the export before it reads.
       const check = await checked(record, async () => {
         checkPersonId(personId, "exportPersonalData");
+        laws = lawsAsked({
+          declared: personalCategories.laws,
+          asked: options.laws,
+          subject: "exportPersonalData",
+        });
         return vouchBefore(...readModelNames);
       });
       const streamed = await recorded(
@@ -154,6 +163,7 @@ export const createExports: CreateExportsFunction = ({
             recipients,
             stores,
             personId,
+            laws,
             includeWithheld,
             // The header and each page, vouched for before they are handed out.
             onPage: check,

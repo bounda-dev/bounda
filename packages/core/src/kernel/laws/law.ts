@@ -247,6 +247,21 @@ export const underLaws: UnderLawsFunction = <Told>(
     readonly [Name in PrivacyLaw]: Told;
   };
 
+export interface SaidUnderFunction {
+  <Said extends { readonly [Name in PrivacyLaw]?: unknown }>(
+    said: Said,
+    laws: readonly Law[],
+  ): Said;
+}
+
+// What `said` holds of `laws` alone, by the law's name: none of a law it does not name.
+export const saidUnder: SaidUnderFunction = (said, laws) => {
+  const names = new Set<string>(laws.map(({ name }) => name));
+  return Object.fromEntries(
+    Object.entries(said).filter(([name]) => names.has(name)),
+  ) as typeof said;
+};
+
 export interface ToldDecision extends Omit<DeclaredDecision, "under"> {
   readonly laws: { readonly gdpr: GdprAutomatedDecision };
 }

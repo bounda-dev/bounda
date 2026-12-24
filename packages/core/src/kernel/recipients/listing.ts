@@ -16,7 +16,7 @@ import type {
   PersonRecipient,
   UndisclosedPersonRecipient,
 } from "../../modules/recipient.ts";
-import { underLaws } from "../laws/law.ts";
+import { type Law, saidUnder, underLaws } from "../laws/law.ts";
 import type { PersonalCategories, StoredCategoryName } from "../personal-data/categories.ts";
 import type { RecipientStatus } from "../status.ts";
 import { presumedOf, presumedOfMany } from "./addressing.ts";
@@ -34,6 +34,8 @@ export interface RecipientsOfArgs {
   readonly recipients: RecipientsRuntime;
   readonly categories: PersonalCategories;
   readonly personId: string;
+  // The laws to tell each recipient under, among the app's: every one of them when left out.
+  readonly laws?: readonly Law[];
 }
 
 export interface RecipientsOfFunction {
@@ -69,10 +71,12 @@ export const recipientsOf: RecipientsOfFunction = async ({
   recipients,
   categories,
   personId,
+  laws = categories.laws,
 }) =>
   recipientsFrom({
     recipients,
     categories,
+    laws,
     disclosures: await storage.recipients.disclosures(personId),
     // A category the person holds no key of now was never theirs, or was forgotten and its
     // recipients told.
@@ -118,6 +122,7 @@ export const recipientsOfPage: RecipientsOfPageFunction = async ({
       recipientsFrom({
         recipients,
         categories,
+        laws: categories.laws,
         disclosures: disclosures.get(personId) ?? [],
         held: new Set((keys.get(personId) ?? []).map(({ category }) => category)),
         presumed: presumed.get(personId) ?? new Map(),
@@ -130,6 +135,8 @@ export const recipientsOfPage: RecipientsOfPageFunction = async ({
 interface RecipientsFromArgs {
   readonly recipients: RecipientsRuntime;
   readonly categories: PersonalCategories;
+  // Two disclosures that differ in what another law says alone are one recipient under these.
+  readonly laws: readonly Law[];
   readonly disclosures: readonly StoredDisclosure[];
   // The categories the person holds a key of.
   readonly held: ReadonlySet<string>;
@@ -139,6 +146,7 @@ interface RecipientsFromArgs {
 const recipientsFrom = ({
   recipients,
   categories,
+  laws: asked,
   disclosures,
   held,
   presumed,
@@ -148,7 +156,7 @@ const recipientsFrom = ({
   const concerned = (names: Iterable<string>): PersonRecipient["categories"] =>
     [...new Set(names)].sort().map((name) => ({
       name: name as StoredCategoryName,
-      laws: underLaws(categories.laws, (law) => law.recipientCategory(categories.of(name))),
+      laws: underLaws(asked, (law) => law.recipientCategory(categories.of(name))),
     }));
   const declared = ({ port, implementation }: RecipientAddress): boolean =>
     recipients.byPort[port]?.implementations.has(implementation) === true;
@@ -167,7 +175,7 @@ const recipientsFrom = ({
     implementation,
     name,
     country,
-    laws,
+    laws: saidUnder(laws, asked),
     status,
     categories: concerned(names),
     firstDisclosedAt: null,
@@ -186,12 +194,13 @@ const recipientsFrom = ({
   >();
   for (const row of disclosures) {
     const { port, implementation } = addressOf(row);
+    const laws = saidUnder(row.laws, asked);
     const key = JSON.stringify([
       port,
       implementation,
       row.recipient,
       row.country,
-      recipientLawsText(row.laws),
+      recipientLawsText(laws),
     ]);
     const held = disclosed.get(key);
     if (held === undefined) {
@@ -201,7 +210,7 @@ const recipientsFrom = ({
           implementation,
           name: row.recipient,
           country: row.country as CountryCode,
-          laws: row.laws,
+          laws,
         },
         names: new Set([row.category]),
         first: row.firstAt,

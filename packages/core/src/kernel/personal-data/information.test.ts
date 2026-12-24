@@ -3,6 +3,8 @@ import type { StoredPerson } from "../../adapter/storage/person-store.ts";
 import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.ts";
 import { testPersonalKey } from "../../adapter/testing/fixtures.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
+import { gdpr } from "../laws/gdpr.ts";
+import { lawSaying, under } from "../test-support.ts";
 import { keepingOf } from "./accepted-declaration.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
 import { personalDataInformation } from "./information.ts";
@@ -182,6 +184,38 @@ describe("personalDataInformation", () => {
       held: true,
       restrictedUntil: "2026-04-02T00:00:00.000Z",
     });
+  });
+
+  it("tells it under the laws given alone, each thing under those laws' names, and under every law of the app without them", async () => {
+    const second = lawSaying("second", {});
+    const both = buildPersonalCategories({
+      module: under(module, [gdpr, second]),
+      retention: { months: 0, ms: 20 * 86_400_000 },
+    });
+    const told = async (laws?: readonly (typeof gdpr)[]) => {
+      const information = personalDataInformation({
+        categories: both,
+        keeping: await declaredBy(both),
+        keys: [key("profile", null), key("fraud", null)],
+        person: null,
+        ...(laws === undefined ? {} : { laws }),
+      });
+      return [
+        ...new Set(
+          [
+            information,
+            ...Object.values(information.categories),
+            ...information.automatedDecisions,
+          ].map(({ laws }) => Object.keys(laws).join(" ")),
+        ),
+      ];
+    };
+    expect((await told()).concat(await told([gdpr, second]))).toEqual([
+      "gdpr second",
+      "gdpr second",
+    ]);
+    expect(await told([second])).toEqual(["second"]);
+    expect(await told([gdpr])).toEqual(["gdpr"]);
   });
 
   it("tells each right with the categories it reaches, by their basis, and the decisions on what they hold", () => {

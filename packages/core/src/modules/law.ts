@@ -52,7 +52,7 @@ export type PrivacyLaw = keyof LawVocabularies;
 export const PRIVACY_LAWS: readonly PrivacyLaw[] = ["gdpr"];
 
 // Every list of `All` that names at least one and none twice.
-type Distinct<All extends string, Each extends string = All> = Each extends All
+export type Distinct<All extends string, Each extends string = All> = Each extends All
   ?
       | readonly [Each]
       | ([Exclude<All, Each>] extends [never]

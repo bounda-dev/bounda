@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Table } from "../adapter/storage/table.ts";
+import { gdpr } from "../kernel/laws/gdpr.ts";
+import { askedUnder, lawSaying, under } from "../kernel/test-support.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
@@ -73,8 +75,8 @@ const registry = stamped({
   },
 } as unknown as Registry);
 
-const setup = async () => {
-  const { app } = await createTestApp({ registry });
+const setup = async (declared: Registry = registry) => {
+  const { app } = await createTestApp({ registry: declared });
   const commands = app.commands as unknown as Record<
     string,
     (payload: unknown) => Promise<unknown>
@@ -96,6 +98,28 @@ describe("expectRestricted", () => {
     await expect(
       expectRestricted(app, "ana", { places: { "all customers": await queries.all?.() } }),
     ).resolves.toBeUndefined();
+    await app.stop();
+  });
+
+  it("reads the export under the laws it is given, which an app under two names", async () => {
+    const second = lawSaying("second", {});
+    const { app, queries } = await setup({
+      ...registry,
+      personalData: under({ categories: {}, automatedDecisions: {} }, [gdpr, second]),
+    } as unknown as Registry);
+    await app.restrict("ana", { ground: "accuracy-contested" });
+    await app.catchUpReadModels();
+    const places = { "all customers": await queries.all?.() };
+    await expect(expectRestricted(app, "ana", { places })).rejects.toThrow(
+      "exportPersonalData needs the laws the export is asked under",
+    );
+    await expect(
+      expectRestricted(app, "ana", { places, ...askedUnder("second") }),
+    ).resolves.toBeUndefined();
+    const leaked = await queries.all?.(undefined, { includeRestricted: "consent" });
+    await expect(
+      expectRestricted(app, "ana", { places: { leaked }, ...askedUnder("gdpr", "second") }),
+    ).rejects.toBeInstanceOf(NotRestrictedError);
     await app.stop();
   });
 

@@ -9,6 +9,7 @@ import type {
   GdprStore,
   WithholdingReason,
 } from "../../modules/gdpr.ts";
+import type { Distinct, PrivacyLaw } from "../../modules/law.ts";
 import type {
   AutomatedDecision,
   PersonalDataSource,
@@ -17,6 +18,7 @@ import type {
 } from "../../modules/personal-data.ts";
 import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
+import type { AppLaws } from "../../register/index.ts";
 
 /**
  * The marked fields of a stored payload, as a handler reads them: a field forgotten is `null`,
@@ -60,7 +62,39 @@ export interface PersonalDataExportOptions {
    * handed to the person as it is. Defaults to `false`.
    */
   readonly includeWithheld?: boolean;
+  /**
+   * The laws the export is asked under, among those the app is under: the laws whose rights the
+   * person exercises. The export's `laws`, and those of each category, decision, recipient and
+   * store, hold what these laws say and no other's. Defaults to the app's law where it is under
+   * one; an app under two or more names them in every export, as `PersonalDataExportAsk` takes it.
+   */
+  readonly laws?: PersonalDataExportLaws;
 }
+
+/**
+ * The laws an export may be asked under: those the project's `bounda.personal-data.ts` names, at
+ * least one and none twice.
+ */
+export type PersonalDataExportLaws = Distinct<AppLaws[number]>;
+
+/**
+ * What `exportPersonalData` and `streamPersonalData` take under two laws or more: the `laws` the
+ * export is asked under, which no law of the app is the default for.
+ */
+export interface PersonalDataExportUnderSeveralLaws extends PersonalDataExportOptions {
+  readonly laws: PersonalDataExportLaws;
+}
+
+/**
+ * What `exportPersonalData` and `streamPersonalData` take after the person's id, by the laws the
+ * project's `bounda.personal-data.ts` names: under one, `PersonalDataExportOptions`, or nothing;
+ * under two or more, the options with the `laws` the export is asked under.
+ */
+export type PersonalDataExportAsk = ExportAskUnder<AppLaws>;
+
+type ExportAskUnder<Laws extends readonly PrivacyLaw[]> = Laws extends readonly [PrivacyLaw]
+  ? [options?: PersonalDataExportOptions]
+  : [options: PersonalDataExportUnderSeveralLaws];
 
 /**
  * A category of the app as the export tells the person of it, as article 15(1) of the GDPR asks:
@@ -389,7 +423,7 @@ export type PersonalDataExportRecord = Exclude<PersonalDataExportPart, { readonl
 /**
  * How many records of each kind an export handed out.
  */
-export type ExportedCounts = Omit<ExportAccess["detail"], "exportId" | "includeWithheld">;
+export type ExportedCounts = Omit<ExportAccess["detail"], "exportId" | "includeWithheld" | "laws">;
 
 export interface CountPartFunction {
   (counts: ExportedCounts, part: PersonalDataExportPart): ExportedCounts;
