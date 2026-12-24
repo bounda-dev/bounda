@@ -139,6 +139,7 @@ import type {
   PersonalDataForgottenReason,
   PersonalDataInventory,
   PersonalDataInventoryArgs,
+  PersonalDataInventoryLaws,
   PersonalDataKind,
   PersonalDataLaws,
   PersonalDataRedactedEvent,
@@ -1624,8 +1625,10 @@ describe("personal data", () => {
     expectTypeOf<PersonalDataInventoryArgs["laws"]>().toEqualTypeOf<
       readonly ["gdpr"] | undefined
     >();
+    expectTypeOf<PersonalDataInventoryLaws>().toEqualTypeOf<readonly ["gdpr"]>();
+    expectTypeOf<PersonalDataInventoryLaws>().toExtend<readonly PrivacyLaw[]>();
     expectTypeOf<Required<PersonalDataInventoryArgs>["laws"]>().toEqualTypeOf<
-      PersonalDataExportLaws | undefined
+      PersonalDataInventoryLaws | undefined
     >();
     const drawn = (_: Pick<PersonalDataInventoryArgs, "laws">) => undefined;
     drawn({});

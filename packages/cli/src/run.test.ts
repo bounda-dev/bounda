@@ -918,8 +918,9 @@ describe("bounda forgotten and bounda forget", () => {
       ["started", ["gdpr"]],
       ["ok", ["gdpr"]],
     ]);
+    // In the flag's name: the app's own refusal names the function it was asked through.
     const refusal =
-      'error: exportPersonalData needs the laws the export is asked under: one or more of "gdpr", the laws the app is under, each once\n';
+      'error: --law takes one or more of "gdpr", the laws the app is under, each once\n';
     for (const laws of [["ccpa"], ["gdpr", "ccpa"], ["gdpr", "gdpr"]]) {
       const refused = await cli(
         ["personal-data", "export", memberId, ...laws.flatMap((law) => ["--law", law])],
@@ -929,6 +930,9 @@ describe("bounda forgotten and bounda forget", () => {
       expect(besidesLogs(refused.stderr)).toBe(refusal);
       expect(asked(refused.stderr)).toEqual([["refused", []]]);
     }
+    const help = await cli(["personal-data", "export", "--help"], fixture);
+    expect(help.stdout).toContain("--law <law>");
+    expect(help.stdout).not.toContain("default: []");
     const listed = await cli(["recipients", memberId], fixture);
     expect(listed).toMatchObject({ code: EXIT_OK, stdout: "[]\n" });
     expect(await cli(["recipients"], fixture)).toMatchObject({
@@ -955,6 +959,10 @@ describe("bounda forgotten and bounda forget", () => {
     if (process.platform !== "win32") expect((await stat(into)).mode & 0o777).toBe(0o600);
     const empty = await cli(["personal-data", "export", "", "--output", `${into}.again`], fixture);
     expect(empty.code).toBe(EXIT_FAILURE);
+    // Any refusal but that of the laws is the app's own, in its words.
+    expect(besidesLogs(empty.stderr)).toBe(
+      "error: ValidationError (VALIDATION_FAILED); its message may quote personal data: run again with --error-text to print it\n",
+    );
     await expect(stat(`${into}.again`)).rejects.toThrow();
     await expect(stat(`${into}.again.partial`)).rejects.toThrow();
 

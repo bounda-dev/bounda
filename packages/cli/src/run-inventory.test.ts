@@ -139,6 +139,7 @@ describe("bounda personal-data inventory", () => {
     expect(Object.keys((JSON.parse(stdout) as PersonalDataInventory).laws)).toEqual(["gdpr"]);
     const { stdout: help } = await cli(["personal-data", "inventory", "--help"]);
     expect(help).toContain("--law <law>");
+    expect(help).not.toContain("default: []");
     expect(help.replace(/\s+/g, " ")).toContain(
       "a law to print the record of, among those bounda.personal-data.ts declares: once for each, instead of every one",
     );
@@ -154,8 +155,7 @@ describe("bounda personal-data inventory", () => {
       expect(await cli(["personal-data", "inventory", ...given, ...format])).toEqual({
         code: EXIT_FAILURE,
         stdout: "",
-        stderr:
-          'error: personalDataInventory needs the laws the record is drawn for: one or more of "gdpr", the laws the app is under, each once\n',
+        stderr: 'error: --law takes one or more of "gdpr", the laws the app is under, each once\n',
       });
     }
   });

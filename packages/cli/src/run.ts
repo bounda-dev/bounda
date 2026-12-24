@@ -18,6 +18,7 @@ import {
   MAX_ACTOR_LENGTH,
   migrateTables,
   type PersonalDataExportLaws,
+  type PersonalDataInventoryLaws,
   type PrivacyLaw,
   type PrunedTenantForgetLedger,
   parseDuration,
@@ -39,6 +40,7 @@ import {
   type TenantExportPart,
   tenantExportJsonLines,
   unreadableParts,
+  ValidationError,
   withEncryptedFiles,
   withErrorText,
 } from "@bounda-dev/core";
@@ -439,11 +441,24 @@ const runDiscardDeadLetter = (
     return EXIT_OK;
   });
 
+// Each `--law`, in the order given: commander hands each the list so far, none before the first.
+const eachLaw = (law: string, laws: readonly string[] = []): readonly string[] => [...laws, law];
+
+// What a refusal of the laws asked says at the command line, where they are `--law`: the function
+// refuses in words that name the function. `undefined` for any other error.
+const lawFlagRefusal = (error: unknown): string | undefined => {
+  if (!(error instanceof ValidationError)) return undefined;
+  const [issue, ...others] = error.issues;
+  return issue !== undefined && others.length === 0 && issue.path.join() === "laws"
+    ? `--law takes ${issue.message.replace(/^Expected /, "")}`
+    : undefined;
+};
+
 interface ExportOptions extends ActingOptions {
   readonly output?: string;
   readonly includeWithheld: boolean;
-  // Each `--law`, in the order given: none leaves the app's own law, where it is under one.
-  readonly law: readonly string[];
+  // None leaves the app's own law, where it is under one.
+  readonly law?: readonly string[];
 }
 
 // Written as it is read, whatever the person's history: what they asked for, where the operator
@@ -456,13 +471,20 @@ const runExport = (
   stderr: Output,
 ): Promise<number> =>
   withApp(options, cwd, stderr, async (app) => {
-    const body = personalDataExportJson(
-      await actingAs(app, options).streamPersonalData(personId, {
+    let streamed: Awaited<ReturnType<App["streamPersonalData"]>>;
+    try {
+      streamed = await actingAs(app, options).streamPersonalData(personId, {
         includeWithheld: options.includeWithheld,
-        // What is no law of the app is the app's to refuse, in its words.
-        ...(options.law.length === 0 ? {} : { laws: options.law as PersonalDataExportLaws }),
-      }),
-    );
+        // What is no law of the app is the app's to refuse.
+        ...(options.law === undefined ? {} : { laws: options.law as PersonalDataExportLaws }),
+      });
+    } catch (error) {
+      const refusal = lawFlagRefusal(error);
+      if (refusal === undefined) throw error;
+      line(stderr, `error: ${refusal}`);
+      return EXIT_FAILURE;
+    }
+    const body = personalDataExportJson(streamed);
     if (options.output === undefined) {
       await writeToOutput(stdout, body);
       stdout.write("\n");
@@ -801,8 +823,8 @@ const runRecipients = (
   });
 
 interface InventoryOptions extends ProjectOptions {
-  // Each `--law`, in the order given: none draws the record of every law the app is under.
-  readonly law: readonly string[];
+  // None draws the record of every law the app is under.
+  readonly law?: readonly string[];
   readonly json: boolean;
   readonly markdown: boolean;
 }
@@ -823,11 +845,14 @@ const runInventory = async (
     inventory = personalDataInventory({
       registry: project.registry,
       config: project.config,
-      // What is no law of the app is the record's to refuse, in its words.
-      ...(options.law.length === 0 ? {} : { laws: options.law as PersonalDataExportLaws }),
+      // What is no law of the app is the record's to refuse.
+      ...(options.law === undefined ? {} : { laws: options.law as PersonalDataInventoryLaws }),
     });
   } catch (error) {
-    line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
+    line(
+      stderr,
+      `error: ${lawFlagRefusal(error) ?? (error instanceof Error ? error.message : String(error))}`,
+    );
     return EXIT_FAILURE;
   }
   line(
@@ -1990,8 +2015,7 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
       .option(
         "--law <law>",
         "a law to print the record of, among those bounda.personal-data.ts declares: once for each, instead of every one",
-        (law: string, laws: readonly string[]) => [...laws, law],
-        [],
+        eachLaw,
       )
       .addOption(new Option("--json", "print it as JSON").default(false).conflicts("markdown"))
       .addOption(new Option("--markdown", "print it as a Markdown document").default(false)),
@@ -2017,8 +2041,7 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
       .option(
         "--law <law>",
         "a law the export is asked under, among those bounda.personal-data.ts declares: once for each, and at least once where it declares two or more",
-        (law: string, laws: readonly string[]) => [...laws, law],
-        [],
+        eachLaw,
       ),
   ).action(async (personId: string, options: ExportOptions) => {
     exitCode = await runExport(personId, options, cwd, stdout, stderr);

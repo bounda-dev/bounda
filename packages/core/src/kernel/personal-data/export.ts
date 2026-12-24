@@ -72,8 +72,8 @@ export interface PersonalDataExportOptions {
 }
 
 /**
- * The laws an export may be asked under, and the record of processing drawn for: those the
- * project's `bounda.personal-data.ts` names, at least one and none twice.
+ * The laws an export may be asked under: those the project's `bounda.personal-data.ts` names, at
+ * least one and none twice.
  */
 export type PersonalDataExportLaws = Distinct<AppLaws[number]>;
 

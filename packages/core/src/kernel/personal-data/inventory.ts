@@ -11,7 +11,7 @@ import type {
   GdprRecord,
   GdprStore,
 } from "../../modules/gdpr.ts";
-import type { PrivacyLaw } from "../../modules/law.ts";
+import type { Distinct, PrivacyLaw } from "../../modules/law.ts";
 import { capitalize } from "../../modules/naming.ts";
 import type {
   AutomatedDecision,
@@ -22,6 +22,7 @@ import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import type { CountryCode, GdprRecipient } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { type FieldsRecord, fieldBuilder } from "../../modules/view.ts";
+import type { AppLaws } from "../../register/index.ts";
 import { schemaArgs } from "../aggregate/build-aggregates.ts";
 import { lawsOf } from "../laws/declared.ts";
 import {
@@ -42,7 +43,7 @@ import {
   type FieldClassification,
   schemaOf,
 } from "./classification.ts";
-import type { ExportedWithheld, PersonalDataExportLaws } from "./export.ts";
+import type { ExportedWithheld } from "./export.ts";
 import { lawsAsked } from "./export-laws.ts";
 import { ANSWER_FIELDS, TEXT_FIELDS, WITHHELD_FOR_OTHERS } from "./export-stream.ts";
 import { checkIsNot } from "./kinds.ts";
@@ -351,6 +352,12 @@ export interface PersonalDataInventory {
   readonly findings: readonly InventoryFinding[];
 }
 
+/**
+ * The laws the record of processing may be drawn for: those the project's
+ * `bounda.personal-data.ts` names, at least one and none twice.
+ */
+export type PersonalDataInventoryLaws = Distinct<AppLaws[number]>;
+
 export interface PersonalDataInventoryArgs {
   readonly registry: Registry;
   readonly config: Config;
@@ -359,7 +366,7 @@ export interface PersonalDataInventoryArgs {
    * record's `laws`, and those of each thing it lists, hold what these laws say and no other's, in
    * the order the app declares them. Defaults to every law the app is under.
    */
-  readonly laws?: PersonalDataExportLaws | undefined;
+  readonly laws?: PersonalDataInventoryLaws | undefined;
 }
 
 export interface PersonalDataInventoryFunction {
