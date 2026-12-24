@@ -147,17 +147,15 @@ const wrapperOver = (current: MasterKey, older: readonly MasterKey[]): CryptoKey
  * storage that declares a `location`, the app refuses to start on a master key that declares
  * none, or one under another legal regime without the `safeguard` it asks for.
  */
-export const masterKey: MasterKeyFunction = ({ from, previous = [], location, safeguard }) =>
-  defineCryptoKeyWrapper(
-    async ({ env }): Promise<CryptoKeyWrapper> => {
-      const current = await importMasterKey(read(env, from));
-      const older = (
-        await Promise.all(previous.map((name) => importMasterKey(read(env, name))))
-      ).filter(({ kid }) => kid !== current.kid);
-      return wrapperOver(current, older);
-    },
-    { location, safeguard },
-  );
+// The location and the safeguard go on together: one says what the other may be.
+export const masterKey: MasterKeyFunction = ({ from, previous = [], ...placed }) =>
+  defineCryptoKeyWrapper(async ({ env }): Promise<CryptoKeyWrapper> => {
+    const current = await importMasterKey(read(env, from));
+    const older = (
+      await Promise.all(previous.map((name) => importMasterKey(read(env, name))))
+    ).filter(({ kid }) => kid !== current.kid);
+    return wrapperOver(current, older);
+  }, placed);
 
 export interface EphemeralMasterKeyFunction {
   (): KeyWrapperDefinition;

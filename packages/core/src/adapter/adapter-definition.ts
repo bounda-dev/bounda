@@ -145,9 +145,9 @@ type NoStoreSafeguard<
   readonly [Key in Laws[number] | "otherwise"]?: NoSafeguard<Reason>;
 };
 
-// An alias of its own, which the compiler prints in place of its members: a store that declares no
-// location, or one under each group of locations of which the laws take the same.
-type StoreByLocation<Laws extends readonly PrivacyLaw[]> =
+// A store that declares no location, or one under each group of locations of which the laws take
+// the same.
+type StoreDeclared<Laws extends readonly PrivacyLaw[]> =
   | {
       readonly location?: never;
       readonly safeguard?: NoStoreSafeguard<
@@ -157,14 +157,19 @@ type StoreByLocation<Laws extends readonly PrivacyLaw[]> =
     }
   | {
       readonly [Taking in KeptSomewhere<Laws>]: StoreKept<Laws, Taking>;
-    }[KeptSomewhere<Laws>]
-  | Unwritable<Laws>;
+    }[KeptSomewhere<Laws>];
+
+// An alias of its own, which the compiler prints in place of its members.
+type StoreByLocation<Laws extends readonly PrivacyLaw[]> = StoreDeclared<Laws> | Unwritable<Laws>;
 
 // A store nothing declares, since nothing is kept in `never`. The compiler holds a safeguard given
 // per law to what a store takes anywhere before it tells the stores apart by `location`, and what
 // it refuses there it explains by another location's words. This one takes whatever is given per
 // law, so that the compiler goes on to the store's own location and says what is wrong there:
-// `store-errors.test.ts` pins it.
+// `store-errors.test.ts` pins it. It is for options, which have the location beside the safeguard.
+// The safeguard of the options read on its own, `AppDataLocationOptions["safeguard"]`, takes
+// anything under a law's name, so what takes a safeguard apart from its location is typed without
+// this one, as `placementOf` is.
 interface Unwritable<Laws extends readonly PrivacyLaw[]> {
   readonly location: never;
   readonly safeguard?: { readonly [Key in Laws[number] | "otherwise"]?: unknown };
@@ -228,14 +233,26 @@ export interface Placement {
   readonly safeguard?: AppStoreSafeguard;
 }
 
+// What `placementOf` is handed. Under two laws or more, a store's options whole, where the location
+// says which safeguard they take, or the two apart, the safeguard being one a store declares
+// somewhere: never `Unwritable`'s, which nothing beside it would tell from another.
+type PlacementOptions<Laws extends readonly PrivacyLaw[]> = Laws extends readonly ["gdpr"]
+  ? {
+      readonly location?: DataLocation | undefined;
+      readonly safeguard?: DataLocationOptions["safeguard"] | undefined;
+    }
+  :
+      | StoreByLocation<Laws>
+      | {
+          readonly location?: DataLocation | undefined;
+          readonly safeguard?: StoreDeclared<Laws>["safeguard"] | undefined;
+        };
+
 /**
  * `placementOf`'s signature.
  */
 export interface PlacementOfFunction {
-  (options: {
-    readonly location?: DataLocation | undefined;
-    readonly safeguard?: AppDataLocationOptions["safeguard"] | undefined;
-  }): Placement;
+  (options: PlacementOptions<AppLaws>): Placement;
 }
 
 /**

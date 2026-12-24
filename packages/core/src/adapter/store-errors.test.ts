@@ -182,8 +182,35 @@ export type carriesEach = Expect<{ readonly gdpr: "certification"; readonly seco
 export type control = Expect<"derogation" extends AppStoreSafeguard ? true : false>;
 `;
 
+// What `placementOf` is handed: the options whole, a definition's two, or the two written apart,
+// where nothing beside the safeguard says where the store is kept.
+const PLACEMENTS = `
+import { placementOf, type Placement } from "@bounda-dev/core/adapter";
+declare const options: AppDataLocationOptions & { readonly url?: string };
+declare const definition: Placement;
+export const whole = placementOf(options);
+export const carried = placementOf(definition);
+export const nothing = placementOf({});
+export const placed = placementOf({ location: "in" });
+`;
+const PLACEMENTS_UNDER_ONE = `${PLACEMENTS}
+export const apart = placementOf({ location: "de", safeguard: "certification" });
+export const perLawApart = placementOf({ location: "in", safeguard: { gdpr: "certification" } });
+export const notOptions = placementOf(42);
+`;
+const PLACEMENTS_UNDER_TWO = `${PLACEMENTS}
+export const alone = placementOf({ location: "in", safeguard: "standard-contractual-clauses" });
+export const each = placementOf({ location: "in", safeguard: { gdpr: "certification", second: "treaty" } });
+export const noSafeguard = placementOf({ location: "in", safeguard: { gdpr: 42 } });
+export const noWord = placementOf({ location: "in", safeguard: { gdpr: "nope", second: "treaty" } });
+export const noLocation = placementOf({ safeguard: { gdpr: 42 } });
+export const notOptions = placementOf(42);
+`;
+
 const PROJECTS = {
   one: { "declared.ts": cases(UNDER_ONE, ALIASES_UNDER_ONE) },
+  placedUnderOne: { "declared.ts": `${HEAD}${PLACEMENTS_UNDER_ONE}` },
+  placedUnderTwo: { "second.ts": SECOND, "declared.ts": `${HEAD}${PLACEMENTS_UNDER_TWO}` },
   taken: { "second.ts": SECOND, "declared.ts": cases(TAKEN, ALIASES_UNDER_TWO) },
   refused: { "second.ts": SECOND, "declared.ts": cases(REFUSED) },
   sites: { "second.ts": SECOND, "declared.ts": SITES },
@@ -490,5 +517,41 @@ describe("what the compiler says of a store's options under three laws, one of w
     expect(said("three", "unanswered")).toEqual([
       `Property 'second' is missing in type '{ gdpr: "certification"; }' but required in type 'EachLaw<"gdpr" | "second", ${TWO_TAKE}, "a key is a law the app is under, or otherwise for the laws not named">'.`,
     ]);
+  });
+});
+
+describe("what placementOf takes", () => {
+  it("takes the location and the safeguard apart under the GDPR alone, as it did", () => {
+    expect(refused("placedUnderOne")).toEqual(["notOptions", "perLawApart"]);
+    expect(said("placedUnderOne", "notOptions")).toEqual([
+      'Type \'42\' has no properties in common with type \'{ readonly location?: DataLocation | undefined; readonly safeguard?: "appi" | "binding-corporate-rules" | "certification" | "code-of-conduct" | "data-privacy-framework" | ... 4 more ... | undefined; }\'.',
+    ]);
+  });
+
+  it("takes under two laws the options whole, a definition's two, and one alone or per law", () => {
+    expect(refused("placedUnderTwo")).toEqual([
+      "noLocation",
+      "noSafeguard",
+      "noWord",
+      "notOptions",
+    ]);
+  });
+
+  it("refuses under two laws, with nothing beside it to say where, what no store declares under a law", () => {
+    expect(lines("placedUnderTwo", "noSafeguard")).toEqual([
+      "The types of 'safeguard.gdpr' are incompatible between these types.",
+    ]);
+    expect(said("placedUnderTwo", "noSafeguard")?.[0]).toMatch(
+      /^Type 'number' is not assignable to type /,
+    );
+    expect(lines("placedUnderTwo", "noWord")).toEqual([
+      "The types of 'safeguard.gdpr' are incompatible between these types.",
+    ]);
+    expect(said("placedUnderTwo", "noWord")?.[0]).toMatch(
+      /^Type '"nope"' is not assignable to type /,
+    );
+    expect(said("placedUnderTwo", "noLocation")?.[0]).toMatch(
+      /^Type '\{ gdpr: number; \}' is not assignable to type /,
+    );
   });
 });
