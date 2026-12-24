@@ -1566,21 +1566,20 @@ describe("personal data", () => {
     >();
     expectTypeOf<PersonalDataExportOptions>().toEqualTypeOf<{
       readonly includeWithheld?: boolean;
-      readonly laws?: PersonalDataExportLaws;
+      readonly laws?: readonly ["gdpr"];
     }>();
     expectTypeOf<BoundaApp["exportPersonalData"]>().toEqualTypeOf<
       BoundaClient["exportPersonalData"]
     >();
     // Under one law the export is asked as before laws, and may name its law.
     expectTypeOf<PersonalDataExportAsk>().toEqualTypeOf<[options?: PersonalDataExportOptions]>();
-    // The list of its one law, beside the lists nothing written fits, which say why.
-    expectTypeOf<readonly ["gdpr"]>().toExtend<PersonalDataExportLaws>();
-    expectTypeOf<Extract<PersonalDataExportLaws, readonly PrivacyLaw[]>>().toEqualTypeOf<
-      readonly ["gdpr"]
-    >();
+    expectTypeOf<PersonalDataExportLaws>().toEqualTypeOf<readonly ["gdpr"]>();
+    expectTypeOf<PersonalDataExportLaws>().toExtend<readonly PrivacyLaw[]>();
+    expectTypeOf<PersonalDataExportLaws[0]>().toEqualTypeOf<"gdpr">();
+    expectTypeOf<PersonalDataExportLaws["length"]>().toEqualTypeOf<1>();
     expectTypeOf<PersonalDataExportUnderSeveralLaws>().toEqualTypeOf<{
       readonly includeWithheld?: boolean;
-      readonly laws: PersonalDataExportLaws;
+      readonly laws: readonly ["gdpr"];
     }>();
     const client = {} as BoundaClient;
     void client.exportPersonalData("ana");

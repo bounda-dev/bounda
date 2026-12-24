@@ -57,6 +57,9 @@ const exported = await app.exportPersonalData("c-42", { laws: ["gdpr"] });
 ```
 
 - `laws` names one or more of the app's laws, each once. `streamPersonalData` takes it too.
+- An export under every law of the app takes the `laws` that `bounda.personal-data.ts` exports. A
+  list read while the app runs, as `privacyLawsOf` and `loadPrivacyLaws` answer it, does not compile
+  there: the compiler does not know which laws it names.
 - Without it the call does not compile, and the app [refuses](#when-it-is-refused) it.
 - The document says nothing under a law not asked: every `laws` in it holds the laws asked, in the
   order `bounda.personal-data.ts` declares them, and `stores` lists a store only where one of them

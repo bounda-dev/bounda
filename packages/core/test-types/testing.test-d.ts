@@ -3,7 +3,6 @@ import type {
   CreateAppArgs,
   Logger,
   PersonalDataExport,
-  PersonalDataExportLaws,
   Witness,
 } from "@bounda-dev/core";
 import type { Adapter } from "@bounda-dev/core/adapter";
@@ -156,11 +155,9 @@ describe("expectRestricted", () => {
     expectTypeOf<ExpectRestrictedOptions>().toEqualTypeOf<{
       readonly places?: Readonly<Record<string, unknown>>;
       readonly values?: readonly unknown[];
-      readonly laws?: PersonalDataExportLaws;
+      readonly laws?: readonly ["gdpr"];
     }>();
-    expectTypeOf<
-      ExpectRestrictedUnderSeveralLaws["laws"]
-    >().toEqualTypeOf<PersonalDataExportLaws>();
+    expectTypeOf<ExpectRestrictedUnderSeveralLaws["laws"]>().toEqualTypeOf<readonly ["gdpr"]>();
     const client = {} as BoundaClient;
     void expectRestricted(client, "ana");
     void expectRestricted(client, "ana", { places: {} });

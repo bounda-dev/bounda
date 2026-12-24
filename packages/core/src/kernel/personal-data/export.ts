@@ -9,7 +9,7 @@ import type {
   GdprStore,
   WithholdingReason,
 } from "../../modules/gdpr.ts";
-import type { PrivacyLaw } from "../../modules/law.ts";
+import type { Distinct, PrivacyLaw } from "../../modules/law.ts";
 import type {
   AutomatedDecision,
   PersonalDataSource,
@@ -71,36 +71,11 @@ export interface PersonalDataExportOptions {
   readonly laws?: PersonalDataExportLaws;
 }
 
-declare const unasked: unique symbol;
-
-// A list of laws no export is asked under, which nothing written fits: `Reason` is what the
-// compiler prints of it.
-type NoLaws<Reason extends string> = Reason & { readonly [unasked]: never };
-
-// Every list of `All` that names at least one and none twice, as `Distinct` holds them, and beside
-// each the one that names a law of it again, so that the compiler says why it takes none such.
-type AskedOnce<
-  All extends string,
-  Named extends string = never,
-  Each extends string = All,
-> = Each extends All
-  ?
-      | readonly [Each]
-      | readonly [Each, Named | Each, NoLaws<"name each law once">]
-      | ([Exclude<All, Each>] extends [never]
-          ? never
-          : readonly [Each, ...AskedOnce<Exclude<All, Each>, Named | Each>])
-  : never;
-
 /**
  * The laws an export may be asked under: those the project's `bounda.personal-data.ts` names, at
  * least one and none twice.
  */
-export type PersonalDataExportLaws =
-  | AskedOnce<AppLaws[number]>
-  // Not `readonly`, as `[]` written in a call is not: of the lists an empty one does not fit, the
-  // compiler names the one most like it, and so says that one law is enough.
-  | [NoLaws<"name one or more of the laws the app is under">];
+export type PersonalDataExportLaws = Distinct<AppLaws[number]>;
 
 /**
  * What `exportPersonalData` and `streamPersonalData` take under two laws or more: the `laws` the

@@ -30,10 +30,13 @@ declare module "@bounda-dev/core/register" {
 }
 `;
 
-// A client's two calls, as `BoundaClient` declares them, and the check that reads an export.
+// A client's two calls, as `BoundaClient` declares them, the check that reads an export, and the
+// app's laws as its code may hold them: read, as `privacyLawsOf` answers them.
 const HEAD = `
 import type { PersonalDataExportAsk } from "@bounda-dev/core/export";
+import type { PersonalDataLaws, PrivacyLaw } from "@bounda-dev/core/law";
 import type { ExpectRestrictedFunction } from "@bounda-dev/core/testing";
+declare const read: readonly PrivacyLaw[];
 declare const client: {
   exportPersonalData(personId: string, ...options: PersonalDataExportAsk): Promise<void>;
 };
@@ -41,12 +44,15 @@ declare const expectRestricted: ExpectRestrictedFunction;
 declare const app: Parameters<ExpectRestrictedFunction>[0];
 `;
 
+// `declared` is the list `bounda.personal-data.ts` exports as `laws`.
 const cases = (
+  declared: string,
   asked: Readonly<Record<string, string>>,
   checked: Readonly<Record<string, string>>,
 ): string =>
   [
     HEAD,
+    `const declared = ${declared} satisfies PersonalDataLaws;`,
     ...Object.entries(asked).map(
       ([name, args]) => `export const ${name} = client.exportPersonalData(${args});`,
     ),
@@ -60,9 +66,11 @@ const UNDER_ONE = {
   noOptions: '"ana", {}',
   withheld: '"ana", { includeWithheld: true }',
   itsLaw: '"ana", { laws: ["gdpr"] }',
+  asDeclared: '"ana", { laws: declared }',
   noLaw: '"ana", { laws: [] }',
   notUnder: '"ana", { laws: ["second"] }',
   twice: '"ana", { laws: ["gdpr", "gdpr"] }',
+  asRead: '"ana", { laws: read }',
 };
 
 const UNDER_TWO = {
@@ -70,12 +78,13 @@ const UNDER_TWO = {
   theOther: '"ana", { laws: ["second"], includeWithheld: true }',
   both: '"ana", { laws: ["gdpr", "second"] }',
   inAnyOrder: '"ana", { laws: ["second", "gdpr"] }',
+  asDeclared: '"ana", { laws: declared }',
   unasked: '"ana"',
   noLaws: '"ana", { includeWithheld: true }',
   noLaw: '"ana", { laws: [] }',
   notUnder: '"ana", { laws: ["gdpr", "third"] }',
   twice: '"ana", { laws: ["gdpr", "gdpr"] }',
-  again: '"ana", { laws: ["second", "gdpr", "second"] }',
+  asRead: '"ana", { laws: read }',
 };
 
 const CHECKED_UNDER_ONE = {
@@ -93,9 +102,32 @@ const CHECKED_UNDER_TWO = {
   checkedNotUnder: '"ana", { laws: ["third"] }',
 };
 
+// What code that holds the laws of an export does with them, under one law, in a project that
+// emits declarations: all of it but the last two compiles, and stops if the type gains members
+// that say why a list is refused.
+const READER = `
+import type { PersonalDataExportLaws, PersonalDataExportOptions } from "@bounda-dev/core/export";
+import type { PrivacyLaw } from "@bounda-dev/core/law";
+declare const asked: PersonalDataExportLaws;
+export const first = (options: PersonalDataExportOptions) => options.laws?.[0];
+export const copied = (options: PersonalDataExportOptions) => [...(options.laws ?? [])];
+export const listed: readonly PrivacyLaw[] = asked;
+export const its: "gdpr" = asked[0];
+export const mapped: "gdpr"[] = asked.map((law) => law);
+export const included: boolean = asked.includes("gdpr");
+export const counted: 1 = asked.length;
+export const walked = (): "gdpr"[] => { const laws: "gdpr"[] = []; for (const law of asked) laws.push(law); return laws; };
+export const beyond = asked[1];
+export const anything = (law: any): PersonalDataExportLaws => ["gdpr", "gdpr", law];
+`;
+
 const PROJECTS = {
-  one: { "declared.ts": cases(UNDER_ONE, CHECKED_UNDER_ONE) },
-  two: { "second.ts": SECOND, "declared.ts": cases(UNDER_TWO, CHECKED_UNDER_TWO) },
+  one: { "declared.ts": cases('["gdpr"]', UNDER_ONE, CHECKED_UNDER_ONE) },
+  two: {
+    "second.ts": SECOND,
+    "declared.ts": cases('["gdpr", "second"]', UNDER_TWO, CHECKED_UNDER_TWO),
+  },
+  reader: { "declared.ts": READER },
 } as const;
 
 // What the compiler says of each project's `declared.ts`, whole, by the name its line declares.
@@ -124,7 +156,7 @@ beforeAll(async () => {
           extends: join(REPO, "tsconfig.base.json"),
           compilerOptions: {
             isolatedDeclarations: false,
-            declaration: false,
+            declaration: project === "reader",
             paths: {
               "@bounda-dev/core": [source("../../modules/personal-data.ts")],
               "@bounda-dev/core/export": [source("export.ts")],
@@ -164,35 +196,40 @@ const said = (project: keyof typeof PROJECTS, name: string): readonly string[] |
   errors.get(project)?.get(name);
 
 describe("what the compiler says of an export asked under the GDPR alone", () => {
-  it("takes it without options, as before laws, and with its law named", () => {
-    expect(refused("one")).toEqual(["checkedNotUnder", "noLaw", "notUnder", "twice"]);
+  it("takes it without options, as before laws, with its law named and with the laws the app declares", () => {
+    expect(refused("one")).toEqual(["asRead", "checkedNotUnder", "noLaw", "notUnder", "twice"]);
   });
 
   it("takes a check of a restriction without options too, and refuses another law's", () => {
     expect(said("one", "checkedNotUnder")).toEqual([
-      'Type \'"second"\' is not assignable to type \'"gdpr" | NoLaws<"name one or more of the laws the app is under">\'.',
+      "Type '\"second\"' is not assignable to type '\"gdpr\"'.",
     ]);
   });
 
   it("refuses laws that name none, another law or the law twice", () => {
-    expect(said("one", "noLaw")?.slice(-2)).toEqual([
-      "Type '[]' is not assignable to type '[NoLaws<\"name one or more of the laws the app is under\">]'.",
+    expect(said("one", "noLaw")).toEqual([
+      "Type '[]' is not assignable to type 'readonly [\"gdpr\"]'.",
       "Source has 0 element(s) but target requires 1.",
     ]);
     expect(said("one", "notUnder")).toEqual([
-      'Type \'"second"\' is not assignable to type \'"gdpr" | NoLaws<"name one or more of the laws the app is under">\'.',
+      "Type '\"second\"' is not assignable to type '\"gdpr\"'.",
     ]);
-    expect(said("one", "twice")?.slice(-2)).toEqual([
-      'Type \'["gdpr", "gdpr"]\' is not assignable to type \'readonly ["gdpr", "gdpr", NoLaws<"name each law once">]\'.',
-      "Source has 2 element(s) but target requires 3.",
+    // Of the second name: the list holds one.
+    expect(said("one", "twice")).toEqual(["Type 'string' is not assignable to type 'undefined'."]);
+  });
+
+  it("refuses laws read as a list of any length, as privacyLawsOf answers them", () => {
+    expect(said("one", "asRead")).toEqual([
+      "Type 'readonly \"gdpr\"[]' is not assignable to type 'readonly [\"gdpr\"]'.",
+      "Target requires 1 element(s) but source may have fewer.",
     ]);
   });
 });
 
 describe("what the compiler says of an export asked under two laws", () => {
-  it("takes it under one of them, the other or both, in any order", () => {
+  it("takes it under one of them, the other or both, in any order, and under those the app declares", () => {
     expect(refused("two")).toEqual([
-      "again",
+      "asRead",
       "checkedNoLaws",
       "checkedNotUnder",
       "checkedUnasked",
@@ -210,7 +247,7 @@ describe("what the compiler says of an export asked under two laws", () => {
       "Property 'laws' is missing in type '{ places: {}; }' but required in type 'ExpectRestrictedUnderSeveralLaws'.",
     ]);
     expect(said("two", "checkedNotUnder")).toEqual([
-      'Type \'"third"\' is not assignable to type \'"gdpr" | "second" | NoLaws<"name one or more of the laws the app is under">\'.',
+      'Type \'"third"\' is not assignable to type \'"gdpr" | "second"\'.',
     ]);
   });
 
@@ -221,23 +258,43 @@ describe("what the compiler says of an export asked under two laws", () => {
     ]);
   });
 
-  it("refuses laws that name none, one the app is not under or one twice", () => {
-    // One is enough, whichever.
+  it("refuses laws that name none, one the app is not under or one twice, in the compiler's own words", () => {
+    // Of one of the lists it would take, not the shortest: one law is enough.
     expect(said("two", "noLaw")).toEqual([
       "Type '[]' is not assignable to type 'PersonalDataExportLaws'.",
-      "Type '[]' is not assignable to type '[NoLaws<\"name one or more of the laws the app is under\">]'.",
-      "Source has 0 element(s) but target requires 1.",
+      "Type '[]' is not assignable to type 'readonly [\"second\", \"gdpr\"]'.",
+      "Source has 0 element(s) but target requires 2.",
     ]);
     expect(said("two", "notUnder")).toEqual([
       'Type \'"third"\' is not assignable to type \'"gdpr" | "second" | undefined\'.',
     ]);
-    expect(said("two", "twice")?.slice(-2)).toEqual([
-      'Type \'["gdpr", "gdpr"]\' is not assignable to type \'readonly ["gdpr", "gdpr", NoLaws<"name each law once">]\'.',
-      "Source has 2 element(s) but target requires 3.",
+    // Of the list its first name alone makes: two laws are taken, each once.
+    expect(said("two", "twice")).toEqual([
+      "Type '[\"gdpr\", \"gdpr\"]' is not assignable to type 'PersonalDataExportLaws'.",
+      'Type \'["gdpr", "gdpr"]\' is not assignable to type \'readonly ["gdpr"]\'.',
+      "Source has 2 element(s) but target allows only 1.",
     ]);
-    expect(said("two", "again")?.slice(-2)).toEqual([
-      'Type \'["second", "gdpr", "second"]\' is not assignable to type \'readonly ["second", "gdpr", "gdpr" | "second", NoLaws<"name each law once">]\'.',
-      "Source has 3 element(s) but target requires 4.",
+  });
+
+  it("refuses laws read as a list of any length", () => {
+    expect(said("two", "asRead")?.[0]).toBe(
+      "Type 'readonly (keyof LawVocabularies)[]' is not assignable to type 'PersonalDataExportLaws'.",
+    );
+  });
+});
+
+describe("what code that holds the laws of an export does with them", () => {
+  it("reads them as a list of the app's laws, and emits declarations that name them", () => {
+    expect(refused("reader")).toEqual(["anything", "beyond"]);
+  });
+
+  it("is refused a law past the app's, and a list with one twice whatever follows", () => {
+    expect(said("reader", "beyond")).toEqual([
+      "Tuple type 'readonly [\"gdpr\"]' of length '1' has no element at index '1'.",
+    ]);
+    expect(said("reader", "anything")).toEqual([
+      "Type '[\"gdpr\", string, any]' is not assignable to type 'readonly [\"gdpr\"]'.",
+      "Source has 3 element(s) but target allows only 1.",
     ]);
   });
 });
