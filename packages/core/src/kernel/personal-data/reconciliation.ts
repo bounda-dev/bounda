@@ -35,7 +35,7 @@ import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
 import { appliedEntryOf, entryAgain } from "./applied-record.ts";
 import { type AppliedTally, appliedTally } from "./applied-tally.ts";
 import type { PersonalCategories } from "./categories.ts";
-import { mergedEnded, untoldEnded } from "./ended-moves.ts";
+import { mergedEnded, untoldEnded, untoldEntryId } from "./ended-moves.ts";
 import {
   type ForgetScope,
   type Forgotten,
@@ -467,11 +467,12 @@ export const forgetAgain: ForgetAgainFunction = async ({
       : [];
   const tell = async (): Promise<void> => {
     const untold = await untoldIn(storage);
-    if (!complete || untold.length === 0) return;
+    if (eventId === undefined || forgottenAt === undefined || reason === undefined) return;
+    if (untold.length === 0) return;
     await intentions.record({
       personId,
       categories: asked,
-      eventId: ids.next(),
+      eventId: untoldEntryId(eventId, untold),
       forgottenAt,
       reason,
       ...(fingerprints === undefined ? {} : { fingerprints }),

@@ -52,6 +52,7 @@ import {
   rewriteWaitsFor,
   sealedBeforeIn,
 } from "./held-moves.ts";
+import { holdsCommand } from "./held-records.ts";
 import { fieldCategory } from "./marks.ts";
 import { personOfEvent } from "./persons.ts";
 import { commandPlaces, eventPlaces, letterPlaces } from "./places.ts";
@@ -640,7 +641,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           : await transaction.eventStore.reseal(resealed.map(({ written }) => written)),
       );
       const done = resealed.filter(({ event }) => !left.has(event.position));
-      await keys.noteEnded(new Set(done.map(({ event }) => event.id)));
+      await keys.noteEnded(
+        new Set(resealed.flatMap(({ event }) => (left.has(event.position) ? [event.id] : []))),
+      );
       const streams = new Map<string, StoredEvent>();
       for (const { event, person, discarded, moved: sealing } of done) {
         if (discarded) discardedTypes.add(qualified(event));
@@ -783,6 +786,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       let discarded = 0;
       let resealed = 0;
       let held: HeldMoves | null = null;
+      const unwritten = new Set<string>();
       for (const { entry, plan } of items) {
         const holding = createHoldingOpen({
           transaction,
@@ -813,14 +817,19 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           payload,
           persons: personsAfter(entry.persons, plan.person, payload, opened.sealing),
         });
+        if (chosen.discarded && !(await holdsCommand(transaction, entry.dedupeKey, payload))) {
+          unwritten.add(endedCommandId(entry.dedupeKey));
+        }
         resealed += 1;
       }
+      await keys.noteEnded(unwritten);
       return { ...NOTHING_SEALED, resealed, discarded, held };
     });
     const rewrote = await perPerson(rewrites, async (items, transaction, keys) => {
       let discarded = 0;
       let resealed = 0;
       let held: HeldMoves | null = null;
+      const unwritten = new Set<string>();
       for (const { entry, rewrite: plan } of items) {
         if (
           (await rewriteWaitsFor(
@@ -859,7 +868,14 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           persons: mergedPersons(entry.persons ?? [], written.sealedFor),
           schemaVersion: { from: entry.schemaVersion, to: plan.schemaVersion },
         });
+        if (
+          written.discarded &&
+          !(await holdsCommand(transaction, entry.dedupeKey, written.payload))
+        ) {
+          unwritten.add(endedCommandId(entry.dedupeKey));
+        }
       }
+      await keys.noteEnded(unwritten);
       return { ...NOTHING_SEALED, resealed, discarded, held };
     });
     return addSealed(

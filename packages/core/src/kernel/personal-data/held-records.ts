@@ -1,3 +1,4 @@
+import type { StorageTransaction } from "../../adapter/adapter.ts";
 import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -12,6 +13,7 @@ import {
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { sameValueText } from "../shared/value-search.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { olderCommandShapeOf } from "./command-shapes.ts";
 import { endedCommandId } from "./ended-moves.ts";
@@ -124,3 +126,18 @@ export const letterRecord = (
   letter.kind === "scheduled"
     ? commandRecord(declared, letterCommandOf(letter), letter.payload)
     : null;
+
+export interface HoldsCommandFunction {
+  (
+    transaction: Pick<StorageTransaction, "scheduler">,
+    dedupeKey: string,
+    payload: unknown,
+  ): Promise<boolean>;
+}
+
+// Whether a command is stored as it was just written again: one that ran or was replaced since it
+// was read is left as it is.
+export const holdsCommand: HoldsCommandFunction = async ({ scheduler }, dedupeKey, payload) => {
+  const stored = await scheduler.get(dedupeKey);
+  return stored !== null && sameValueText(stored.command.payload) === sameValueText(payload);
+};

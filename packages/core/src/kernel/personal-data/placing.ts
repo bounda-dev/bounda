@@ -25,12 +25,14 @@ import {
 import { lastActivity } from "./activity.ts";
 import { walkAgain, walkBegun, walkedStores, walkedThrough } from "./backfill.ts";
 import { categoryOf, isSealed, type PersonalKey, type SealedValue, seal } from "./crypto.ts";
+import { endedCommandId } from "./ended-moves.ts";
 import { COMMAND_FIELDS } from "./field-categories.ts";
 import { markedIn, renamedThrough, whereaboutsOf } from "./field-moves.ts";
 import { sealedBeforeIn } from "./held-moves.ts";
 import {
   eventRecord,
   type HeldRecord,
+  holdsCommand,
   letterRecord,
   type PlacedValuesArgs,
   scheduledRecord,
@@ -495,7 +497,7 @@ interface PlacingIn {
   ): Promise<PutRecord | null>;
   // The event types a value was sealed for good in.
   readonly discarded: Set<string>;
-  finish(): Promise<PlacedSoFar>;
+  finish(unwritten?: ReadonlySet<string>): Promise<PlacedSoFar>;
 }
 
 export interface CreateValuePlacingArgs extends PlacedValuesArgs {
@@ -737,8 +739,8 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       sealedAny ||= thrownAway;
       return { payload: placed.written(sealed), sealing, discarded: thrownAway };
     };
-    const finish = async (): Promise<PlacedSoFar> => {
-      await keys.noteEnded();
+    const finish = async (unwritten?: ReadonlySet<string>): Promise<PlacedSoFar> => {
+      await keys.noteEnded(unwritten);
       if (discarded.size > 0) {
         await recordSealedForGood({
           checkpoints: transaction.checkpointStore,
@@ -834,6 +836,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     by: AskedNow | Again,
   ): Promise<PlacedSoFar> => {
     const placing = await placingIn(transaction, person, by);
+    const unwritten = new Set<string>();
     for (const entry of await transaction.scheduler.listByPerson({ person })) {
       const record = scheduledRecord(declared, entry);
       const placed =
@@ -849,6 +852,9 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         payload: sealed,
         persons: personsAfter(entry.persons, person, sealed, placed.sealing),
       });
+      if (placed.discarded && !(await holdsCommand(transaction, entry.dedupeKey, sealed))) {
+        unwritten.add(endedCommandId(entry.dedupeKey));
+      }
     }
     for (const letter of await transaction.deadLetterStore.listByPerson({ person })) {
       const record = letterRecord(declared, letter);
@@ -865,7 +871,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         persons: personsAfter(letter.persons, person, sealed, placed.sealing),
       });
     }
-    return placing.finish();
+    return placing.finish(unwritten);
   };
 
   // Of the keys in force a forgetting does not name, those given to the person after it: one that

@@ -299,10 +299,10 @@ export interface ResealKeys {
   open: OpenSealedFunction;
   /**
    * Notes on their keys, in the transaction, what moves ended among the values chosen for so far:
-   * once they are written, with the records that were, every one when left out. The entry of the
-   * forgetting that takes a key tells a restored copy.
+   * once they are written, but for the records given, which were not. The entry of the forgetting
+   * that takes a key tells a restored copy.
    */
-  noteEnded(written?: ReadonlySet<string>): Promise<void>;
+  noteEnded(unwritten?: ReadonlySet<string>): Promise<void>;
 }
 
 export interface CreateResealKeysArgs {
@@ -396,9 +396,13 @@ type KeptSource = HeldPersonalKey & {
 // `retain` and `keep` record the last activity of a key with when it was kept.
 const isKeptSource = (key: HeldPersonalKey): key is KeptSource => key.retainedSince !== null;
 
-// How many records a key names at most of those moves ended under it. An entry of the forget ledger
-// holds them all, and a store caps how much a row holds: past it a restored copy keeps the rest.
+// How many records a person's keys name at most, together, of those moves ended under them. One entry
+// of the forget ledger may hold them all, and a store caps how much a row holds: past it a restored
+// copy keeps the rest.
 const ENDED_RECORDS_LIMIT = 10_000;
+
+const recordsIn = (moves: readonly EndedMove[]): number =>
+  moves.reduce((count, { records }) => count + records.length, 0);
 
 // Each person's forgettings, keys and discarded key are read once per transaction, which a store
 // whose transactions run one at a time keeps from changing while it runs.
@@ -568,26 +572,30 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
   const taken = (person: string, category: string, record: string, acceptedAt: string): string =>
     JSON.stringify([person, category, record, acceptedAt]);
 
-  const noteEnded = async (written?: ReadonlySet<string>): Promise<void> => {
-    const byKey = new Map<
-      string,
-      { readonly person: string; readonly fingerprint: string; readonly moves: EndedMove[] }
-    >();
+  const noteEnded = async (unwritten?: ReadonlySet<string>): Promise<void> => {
+    const persons = new Map<string, Map<string, EndedMove[]>>();
     for (const { person, key: held, record, acceptedAt } of ended.splice(0)) {
-      const { category, key, successor = key.fingerprint, endedMoves = [] } = held;
-      if (written?.has(record) === false) continue;
+      const { category, key, successor = key.fingerprint } = held;
+      if (unwritten?.has(record)) continue;
       if (takenOn.has(taken(person, category, record, acceptedAt))) continue;
-      const id = JSON.stringify([person, successor]);
-      const of = byKey.get(id) ?? { person, fingerprint: successor, moves: [...endedMoves] };
-      of.moves.push({ acceptedAt, category, records: [record] });
-      byKey.set(id, of);
+      const byKey = persons.get(person) ?? new Map<string, EndedMove[]>();
+      persons.set(person, byKey);
+      const moves = byKey.get(successor) ?? [];
+      byKey.set(successor, [...moves, { acceptedAt, category, records: [record] }]);
     }
     takenOn.clear();
-    for (const { person, fingerprint, moves } of byKey.values()) {
-      const merged = mergedEnded(moves);
-      const records = merged.reduce((count, move) => count + move.records.length, 0);
-      if (records > ENDED_RECORDS_LIMIT) continue;
-      await keys.noteEnded(person, fingerprint, merged);
+    for (const [person, byKey] of persons) {
+      const listed = await keys.list(person);
+      let named = listed.reduce((count, { endedMoves = [] }) => count + recordsIn(endedMoves), 0);
+      for (const { key, endedMoves = [] } of listed) {
+        const moves = byKey.get(key.fingerprint);
+        if (moves === undefined) continue;
+        const merged = mergedEnded([...endedMoves, ...moves]);
+        const more = recordsIn(merged) - recordsIn(endedMoves);
+        if (more === 0 || named + more > ENDED_RECORDS_LIMIT) continue;
+        await keys.noteEnded(person, key.fingerprint, merged);
+        named += more;
+      }
     }
   };
 

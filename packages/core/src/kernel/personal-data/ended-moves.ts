@@ -9,6 +9,11 @@ const NAMESPACE = "8f0c6a52-6c0e-4d0f-9a44-0b7d5f1d2c3e";
 // may write: hashed, the ledger holds nothing of it.
 export const endedCommandId = (dedupeKey: string): string => uuidV5(dedupeKey, NAMESPACE);
 
+// The entry that tells what another does not: one id however often it is recorded, as when the
+// commit that follows it fails each time.
+export const untoldEntryId = (eventId: string, untold: readonly EndedMove[]): string =>
+  uuidV5(JSON.stringify([eventId, untold]), NAMESPACE);
+
 const moveOf = ({ acceptedAt, category }: EndedMove): string =>
   JSON.stringify([acceptedAt, category]);
 

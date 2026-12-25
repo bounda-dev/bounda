@@ -301,6 +301,54 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
     expect(await restored()).toEqual({ address: null });
   });
 
+  it("tells nothing of a command that ran before the walk wrote it again", async () => {
+    const ledger = ledgerStore();
+    const { adapter, deploy, stopped } = setup(ledger.store);
+    const reminding = (category: Category): Shape => ({
+      ...address(category),
+      reminding: category,
+    });
+    const live = await deploy(adapter, reminding("contact"));
+    await live.order();
+    await live.pass(TICK);
+    await (
+      live.app.commands as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>
+    ).remind?.({ customerId: "c-1", address: "the address" }, { delay: "9000d" });
+    await live.app.stop();
+    stopped(40);
+    const running: Adapter = {
+      ...adapter,
+      createStorage: async (...args) => {
+        const opened = await adapter.createStorage(...args);
+        return {
+          ...opened,
+          transact: (work) =>
+            opened.transact((transaction) =>
+              work({
+                ...transaction,
+                scheduler: {
+                  ...transaction.scheduler,
+                  reseal: async (args) => {
+                    await transaction.scheduler.cancel(args.dedupeKey);
+                    await transaction.scheduler.reseal(args);
+                  },
+                },
+              }),
+            ),
+        };
+      },
+    };
+    ledger.told.down = true;
+    await (await deploy(running, reminding("census"))).pass(TICK).catch(() => {});
+    const { personalKeys, scheduler } = await adapter.createStorage();
+    expect(await scheduler.list()).toEqual([]);
+    expect((await personalKeys.list("c-1")).map(({ category }) => category)).toContain("contact");
+    // The event it ended all the same.
+    expect(await notedOf(adapter)).toEqual([
+      { category: "contact", endedMoves: await endedOf(adapter) },
+    ]);
+  });
+
   it("tells nothing of a walk whose transaction the process never ended", async () => {
     const { adapter, deploy, restored } = await overdue();
     const cut = await deploy(stoppingPast(adapter, 0), address("census"));
@@ -593,20 +641,31 @@ describe("what a move took on beside a value it ended, on SQLite (node:sqlite)",
     ];
     ledger.told.after = () => personalKeys.noteEnded("c-1", key?.key.fingerprint ?? "", endedMoves);
     await live.pass(8);
-    await live.pass(1);
-    await live.pass(TICK);
-    expect(await live.held()).toEqual({ address: null });
-    expect(await personalKeys.list("c-1")).toEqual([]);
-    const [intention, ...since] = ledger.entries;
+    await live.app.stop();
+    const [intention] = ledger.entries;
     expect(intention).not.toHaveProperty("endedMoves");
-    expect(since.filter((entry) => entry.endedMoves !== undefined)).toEqual([
-      expect.objectContaining({
-        personId: "c-1",
-        forgottenAt: intention?.forgottenAt,
-        fingerprints: intention?.fingerprints,
-        endedMoves,
-      }),
-    ]);
+    // Told, and stopped before the commit, which the next process tells again.
+    const stopping = stoppable(adapter);
+    ledger.told.after = stopping.stop;
+    const cut = await deploy(stopping.adapter, address("offers"));
+    await cut.pass(TICK).catch(() => {});
+    await cut.app.stop();
+    expect(await personalKeys.list("c-1")).toHaveLength(1);
+    const again = await deploy(adapter, address("offers"));
+    await again.pass(TICK);
+    expect(await again.held()).toEqual({ address: null });
+    expect(await personalKeys.list("c-1")).toEqual([]);
+    const told = ledger.entries.filter(
+      ({ endedMoves: named, forgottenAt }) =>
+        named !== undefined && forgottenAt === intention?.forgottenAt,
+    );
+    expect(told).toHaveLength(2);
+    expect(new Set(told.map(({ eventId }) => eventId)).size).toBe(1);
+    expect(told[0]).toMatchObject({
+      personId: "c-1",
+      fingerprints: intention?.fingerprints,
+      endedMoves,
+    });
   });
 
   // Applied by hand to a copy the person is active in, which the retention would not forget there.

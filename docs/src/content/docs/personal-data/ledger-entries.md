@@ -91,8 +91,8 @@ leaves is past its days too, and the entry of its forgetting names the move in `
 
 A database restored from before the move ends the same values when it reads that entry, whatever
 category the code marks the field in by then, and leaves alone any other the move took on. An entry
-without `endedMoves` reaches only what its keys seal where each field was at `forgottenAt`. An entry
-names 10,000 records at most for each key: a restored database keeps the rest longer.
+without `endedMoves` reaches only what its keys seal where each field was at `forgottenAt`. The
+entries of a person name 10,000 records at most: a restored database keeps the rest longer.
 
 A restore made before that entry is in the ledger, seconds after the move unless the ledger is down,
 does not learn what the move ended.
