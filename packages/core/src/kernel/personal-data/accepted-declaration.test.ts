@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
 import type {
+  AcceptedCategory,
   AcceptedDeclaration,
   AcceptedField,
 } from "../../adapter/storage/accepted-declaration-store.ts";
@@ -1102,6 +1103,32 @@ describe("a field moved to another category", () => {
       expect(await toldBy(database.ledger)).toEqual(field);
       const { raised, ledger } = counting(database.ledger);
       const acceptance = at(now, { ...database, ledger }, days(2));
+      expect(await acceptance.walked(declaration)).toBe(true);
+      expect(raised).toHaveLength(1);
+      expect(await toldBy(database.ledger)).toEqual({ ...field, walked: 7 });
+      expect(await acceptance.walked(declaration)).toBe(true);
+      expect(raised).toHaveLength(1);
+    });
+
+    it("tells a ledger that knew it to have left events in an older shape that it left none", async () => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration: before, field } = await ended(database);
+      const left = { ...field, walked: 7, skipped: { first: 2, last: 3, version: 1 } };
+      // A change accepted while the walk had yet to go through those events again.
+      const declaration: AcceptedDeclaration = {
+        ...before,
+        categories: {
+          ...before.categories,
+          orders: { ...(before.categories.orders as AcceptedCategory), acceptedAt: days(2).now },
+        },
+      };
+      await (await readDeclarationLedger({ ledger: database.ledger })).record({
+        ...declaration,
+        fields: { [FIELD]: left },
+      });
+      expect(await toldBy(database.ledger)).toEqual(left);
+      const { raised, ledger } = counting(database.ledger);
+      const acceptance = at(now, { ...database, ledger }, days(3));
       expect(await acceptance.walked(declaration)).toBe(true);
       expect(raised).toHaveLength(1);
       expect(await toldBy(database.ledger)).toEqual({ ...field, walked: 7 });

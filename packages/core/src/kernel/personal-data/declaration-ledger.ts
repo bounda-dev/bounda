@@ -169,8 +169,8 @@ export interface DeclarationLedger {
   /**
    * Tells the ledger in force how far the walks of the declaration's fields that ended went: the
    * declaration whole when it holds none as late, and otherwise, under the latest it holds, of
-   * each field that is still where that one has it. A ledger that already tells as far takes no
-   * write.
+   * each field that is still where that one has it, with nothing left in an older shape. A ledger
+   * that already tells as much takes no write.
    */
   walked(declaration: AcceptedDeclaration): Promise<void>;
 }
@@ -294,7 +294,11 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
         return {
           ...place,
           ...(walked === undefined ? {} : { walked: walked.value }),
-          ...(first === undefined || last === undefined || version === undefined
+          // A walk that ended since left none: its first is told past its last.
+          ...(first === undefined ||
+          last === undefined ||
+          version === undefined ||
+          first.value > last.value
             ? {}
             : { skipped: { first: first.value, last: last.value, version: version.value } }),
           ...(ahead.length === 0 ? {} : { ahead }),
@@ -404,11 +408,21 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       for (const [id, { acceptedAt, walked = 0 }] of ended) {
         const known = told.get(id);
         // Another place there, as one accepted since, is told by its own walk.
-        if (known?.acceptedAt !== acceptedAt || (known.walked ?? 0) >= walked) continue;
-        await ledger.raiseMark(walkedAt(latest, id, known.before?.length ?? 0), {
-          value: walked,
-          raisedAt: acceptedAt,
-        });
+        if (known?.acceptedAt !== acceptedAt) continue;
+        const place = known.before?.length ?? 0;
+        if ((known.walked ?? 0) < walked) {
+          await ledger.raiseMark(walkedAt(latest, id, place), {
+            value: walked,
+            raisedAt: acceptedAt,
+          });
+        }
+        // What it had left in an older shape when the ledger took that change is left no longer.
+        if (known.skipped !== undefined) {
+          await ledger.raiseMark(skippedAt(latest, id, place, "first"), {
+            value: known.skipped.last + 1,
+            raisedAt: acceptedAt,
+          });
+        }
       }
     },
   };

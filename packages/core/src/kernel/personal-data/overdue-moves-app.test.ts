@@ -299,6 +299,36 @@ describe("a copy from before a move of a value past its days or not, on SQLite (
     });
   });
 
+  // Its own move, judged by when the database accepted the one that took the values out of where
+  // the copy holds them, not by when it accepted the copy's.
+  it.each([
+    { name: "keeps in both what the database moved within its days", after: 3, kept: true },
+    { name: "ends in both what the database moved past them", after: 8, kept: false },
+  ])("$name, started with code that moves the field on at once", async ({ after, kept }) => {
+    const seen = async (on: "the database" | "the copy") => {
+      const { adapter, copy } = files();
+      const clock = runningClock();
+      const deploy = deployment(undefined, clock);
+      let live = await deploy(adapter, address("offers"));
+      await live.order();
+      await live.pass(0.01);
+      const before = copy();
+      await live.app.stop();
+      clock.set(new Date(clock.now().getTime() + after * DAY));
+      live = await deploy(adapter, address("census"));
+      await live.pass(0.01);
+      await live.app.stop();
+      // Past the days of `offers` either way.
+      clock.set(new Date(clock.now().getTime() + 5 * DAY));
+      const next = await deploy(on === "the copy" ? before : adapter, address("archive"));
+      await next.pass(0.01);
+      return { held: (await next.held()).address, read: await next.exports("the address") };
+    };
+    const database = await seen("the database");
+    expect(database).toEqual({ held: kept ? "archive" : null, read: kept });
+    expect(await seen("the copy")).toEqual(database);
+  });
+
   // The copy takes them where the walk of the database did, as the forget ledger tells, and judges
   // their days by when the database accepted that move, as that walk did.
   describe("started with code that moves the field on, which waits", () => {

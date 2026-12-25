@@ -916,6 +916,41 @@ describe("a copy from before the last move the database walked, started with cod
     },
   );
 
+  it("is told the end of a walk the ledger knew to have left events in an older shape", async () => {
+    const noted: Shape["upcast"] = (payload) => ({ ...payload, note: "n" });
+    // The address moves and its events take a new shape, while the email's move waits.
+    const next: Shape = {
+      fields: { email: "contact", address: "census", note: null },
+      upcast: noted,
+    };
+    const on = async (database: "adapter" | "before") => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      const first = await deploy(adapter, { fields: { email: "census", address: "offers" } });
+      await first.order();
+      await first.pass(0.01);
+      const databases = { adapter, before: copy() };
+      await first.app.stop();
+      const live = await deploy(adapter, next);
+      await live.pass(0.01);
+      // Recorded whole while the walk has yet to rewrite those events.
+      await live.app.acceptPersonalDataChanges();
+      await live.pass(0.01);
+      await live.pass(1);
+      await live.app.stop();
+      const deployed = await deploy(databases[database], {
+        ...next,
+        fields: { ...next.fields, address: "contact" },
+      });
+      await deployed.pass(0.01);
+      await deployed.pass(31);
+      return { read: await deployed.exports("the address"), asks: await deployed.asked() };
+    };
+    const live = await on("adapter");
+    expect(live).toEqual({ read: true, asks: ["census->contact"] });
+    expect(await on("before")).toEqual(live);
+  });
+
   it("takes one mark for each field that moved, and none for a database that moves nothing", async () => {
     const still = ledgerStore(() => false);
     const {

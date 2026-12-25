@@ -596,7 +596,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       }
     };
     // What the walk of the database a copy was taken from judged the days of a value by, as it
-    // took it where the copy is yet to bring it.
+    // took it out of where the copy holds it yet, whether the copy brings it there or moves it on.
     const judgedAs = (
       { timestamp, position, schemaVersion }: HeldRecord,
       { value, history }: PlacedValue,
@@ -624,7 +624,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         keeps,
       });
       if (placed === null) return null;
-      const before = sealedBeforeIn(transaction, () => placed.owner);
+      const sealedIn = sealedBeforeIn(transaction, () => placed.owner);
       const then = again !== undefined && record.timestamp <= again.asked ? again : undefined;
       const sealed: Record<string, unknown> = {};
       const sealing: FieldToSeal[] = [];
@@ -657,15 +657,13 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         const opened = await open(value.value, record.places(stored));
         if (opened === null) continue;
         const from = [under];
-        const followed = there
-          ? null
-          : await keyFor(
-              keys,
-              into,
-              own
-                ? await before({ field, category: into, from })
-                : { from, acceptedAt: null, ...judgedAs(record, value) },
-            );
+        const before = async (): Promise<SealedBefore | undefined> => {
+          const was = own
+            ? await sealedIn({ field, category: into, from })
+            : { from, acceptedAt: null };
+          return was && { ...was, ...judgedAs(record, value) };
+        };
+        const followed = there ? null : await keyFor(keys, into, await before());
         const apart =
           then !== undefined && (followed === null || followed.key.fingerprint === given);
         const chosen =
