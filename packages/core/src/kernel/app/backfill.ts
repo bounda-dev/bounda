@@ -81,6 +81,7 @@ export interface CreateBackfillArgs {
   readonly recordsActivity: boolean;
   readonly retentionDue: RetentionDueFunction;
   readonly placing: CreatePersonalDataBackfillArgs["placing"];
+  readonly walkEnded: CreatePersonalDataBackfillArgs["walkEnded"];
   readonly config: ResolvedConfig;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -107,6 +108,7 @@ export const createBackfill: CreateBackfillFunction = ({
   recordsActivity,
   retentionDue,
   placing,
+  walkEnded,
   config,
   clock,
   logger,
@@ -135,6 +137,7 @@ export const createBackfill: CreateBackfillFunction = ({
         categories,
         retentionDue,
         placing,
+        walkEnded,
         ...(reconciliation === undefined
           ? {}
           : {

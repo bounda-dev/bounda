@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
 import type {
+  AcceptedCategory,
   AcceptedDeclaration,
   AcceptedField,
 } from "../../adapter/storage/accepted-declaration-store.ts";
@@ -29,7 +30,7 @@ import {
   walkedFields,
 } from "./accepted-declaration.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
-import { readDeclarationLedger } from "./declaration-ledger.ts";
+import { endedWalks, readDeclarationLedger } from "./declaration-ledger.ts";
 import { inPlace, movedOn, movedTo, whereaboutsOf } from "./field-moves.ts";
 
 const START = "2026-03-01T00:00:00.000Z";
@@ -247,6 +248,71 @@ describe("accepting it", () => {
     expect(refused).toBeInstanceOf(ForgetLedgerUnavailableError);
     expect(refused).toMatchObject({ cause: down });
     expect(await acceptance.changes()).toHaveLength(1);
+  });
+
+  it("asks nothing more of a ledger that refused the change", async () => {
+    const database = await waiting();
+    const asked: string[] = [];
+    let refused = false;
+    const ledger: ForgetLedger = {
+      ...database.ledger,
+      readMark: (name) => {
+        if (refused) asked.push(name);
+        return database.ledger.readMark(name);
+      },
+      raiseMark: () => {
+        refused = true;
+        return Promise.reject(new Error("the ledger is down"));
+      },
+    };
+    await expect(at(declaring(), { ...database, ledger }).accept()).rejects.toThrow(
+      ForgetLedgerUnavailableError,
+    );
+    expect(asked).toEqual([]);
+  });
+
+  // A ledger that took the change and answers nothing from then on, as it ends by telling it how
+  // far the walks went.
+  const silentOnce = ({ ledger }: { readonly ledger: ForgetLedger }) => {
+    let took = false;
+    const silent: ForgetLedger = {
+      ...ledger,
+      readMark: (name) =>
+        took ? Promise.reject(new Error("the ledger is down")) : ledger.readMark(name),
+      raiseMark: async (name, mark) => {
+        await ledger.raiseMark(name, mark);
+        took ||= name === "personal-data:declaration";
+      },
+    };
+    return { ledger: silent, took: () => took };
+  };
+  const untold = {
+    level: "error",
+    message: "the forget ledger was not told how far the walks of personal data went",
+    fields: { errorMessage: "the ledger is down" },
+  };
+
+  it("accepts what the ledger took, though the ledger is then told nothing of the walks, and says so", async () => {
+    const database = await waiting();
+    const { logger, entries } = createRecordingLogger();
+    const acceptance = at(declaring(), { ...database, ...silentOnce(database) }, { logger });
+    expect(await acceptance.accept()).toHaveLength(1);
+    expect(entries.filter(({ level }) => level === "error")).toMatchObject([untold]);
+    expect(await at(declaring(), database).changes()).toEqual([]);
+  });
+
+  it("rejects as the database did when the ledger is then told nothing of the walks either", async () => {
+    const database = await waiting();
+    const { logger, entries } = createRecordingLogger();
+    const refusal = new Error("the database is down");
+    const { ledger, took } = silentOnce(database);
+    const storage: Storage = {
+      ...database.storage,
+      transact: (work) => (took() ? Promise.reject(refusal) : database.storage.transact(work)),
+    };
+    const acceptance = at(declaring(), { storage, ledger }, { logger });
+    await expect(acceptance.accept()).rejects.toBe(refusal);
+    expect(entries.filter(({ level }) => level === "error")).toMatchObject([untold]);
   });
 
   it("rejects as the fence does when the database or the ledger is frozen", async () => {
@@ -1022,6 +1088,244 @@ describe("a field moved to another category", () => {
     expect(where(field([2, "b", "a"], [3, "c"]), "a", 1, 2)).toBe("b");
     expect(where(field([2, "a"], [3, "c"]), "a", 1, 2)).toBe("a");
     expect(where({ categories: ["a"], acceptedAt: days(2).now }, "a", 1, 3)).toBe("a");
+  });
+
+  describe("whose walk ended", () => {
+    type Database = Awaited<ReturnType<typeof opened>>;
+    // The field in `audits` since day 1, its walk ended at position 7 as the database notes it; the
+    // ledger of that day is the database's own unless another is given.
+    const ended = async (database: Database, then: ForgetLedger = database.ledger) => {
+      await at(marking("orders", "2y"), database).settle();
+      await at(marking("audits", "2y"), { ...database, ledger: then }, days(1)).settle();
+      const { behind: _, ...field } = (await fieldOf(database)) as AcceptedField;
+      const declaration: AcceptedDeclaration = {
+        ...((await database.storage.acceptedDeclaration.get()) as AcceptedDeclaration),
+        fields: { [FIELD]: { ...field, walked: 7 } },
+      };
+      await database.storage.transact((transaction) =>
+        transaction.acceptedDeclaration.put(declaration),
+      );
+      return { declaration, field };
+    };
+    const toldBy = async (ledger: ForgetLedger) =>
+      (await (await readDeclarationLedger({ ledger })).fields([FIELD], ["orders", "audits"])).get(
+        FIELD,
+      );
+    const counting = (ledger: ForgetLedger) => {
+      const raised: string[] = [];
+      const counted: ForgetLedger = {
+        ...ledger,
+        raiseMark: (name, mark) => {
+          raised.push(name);
+          return ledger.raiseMark(name, mark);
+        },
+      };
+      return { raised, ledger: counted };
+    };
+    const down: Pick<ForgetLedger, "raiseMark"> = {
+      raiseMark: () => Promise.reject(new Error("the ledger is down")),
+    };
+    const now = marking("audits", "2y");
+
+    it("tells the ledger how far it went in one mark, and nothing a second time", async () => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration, field } = await ended(database);
+      expect(await toldBy(database.ledger)).toEqual(field);
+      const { raised, ledger } = counting(database.ledger);
+      const acceptance = at(now, { ...database, ledger }, days(2));
+      expect(await acceptance.walked(declaration)).toBe(true);
+      expect(raised).toHaveLength(1);
+      expect(await toldBy(database.ledger)).toEqual({ ...field, walked: 7 });
+      expect(await acceptance.walked(declaration)).toBe(true);
+      expect(raised).toHaveLength(1);
+    });
+
+    it("tells a ledger that knew it to have left events in an older shape that it left none", async () => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration: before, field } = await ended(database);
+      const left = { ...field, walked: 7, skipped: { first: 2, last: 3, version: 1 } };
+      // A change accepted while the walk had yet to go through those events again.
+      const declaration: AcceptedDeclaration = {
+        ...before,
+        categories: {
+          ...before.categories,
+          orders: { ...(before.categories.orders as AcceptedCategory), acceptedAt: days(2).now },
+        },
+      };
+      await (await readDeclarationLedger({ ledger: database.ledger })).record({
+        ...declaration,
+        fields: { [FIELD]: left },
+      });
+      expect(await toldBy(database.ledger)).toEqual(left);
+      const { raised, ledger } = counting(database.ledger);
+      const acceptance = at(now, { ...database, ledger }, days(3));
+      expect(await acceptance.walked(declaration)).toBe(true);
+      expect(raised).toHaveLength(1);
+      expect(await toldBy(database.ledger)).toEqual({ ...field, walked: 7 });
+      expect(await acceptance.walked(declaration)).toBe(true);
+      expect(raised).toHaveLength(1);
+    });
+
+    it.each<readonly [string, Partial<AcceptedField>]>([
+      ["left values where they were", { walked: 7, behind: { orders: "audits" } }],
+      ["left events in an older shape", { walked: 7, skipped: { first: 2, last: 3, version: 1 } }],
+      ["is yet to bring those of a copy", { walked: 7, brought: {} }],
+      ["never began", {}],
+    ])("tells nothing of one that %s", async (_, walk) => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration, field } = await ended(database);
+      const { raised, ledger } = counting(database.ledger);
+      const cut = { ...declaration, fields: { [FIELD]: { ...field, ...walk } } };
+      expect(await at(now, { ...database, ledger }, days(2)).walked(cut)).toBe(true);
+      expect(raised).toEqual([]);
+      expect(endedWalks(cut)).toBe(0);
+    });
+
+    it("tells nothing while the tenant's fence is not open, nor without a ledger", async () => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration, field } = await ended(database);
+      expect(await at(now, { ...database, ledger: null }, days(2)).walked(declaration)).toBe(false);
+      await database.storage.fence.set({ state: "frozen", tenant: "default", since: START });
+      const { raised, ledger } = counting(database.ledger);
+      expect(await at(now, { ...database, ledger }, days(2)).walked(declaration)).toBe(false);
+      expect(raised).toEqual([]);
+      expect(await toldBy(database.ledger)).toEqual(field);
+    });
+
+    it("rejects when the ledger takes no mark, which is told the next time", async () => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration, field } = await ended(database);
+      const ledger = { ...database.ledger, ...down };
+      await expect(at(now, { ...database, ledger }, days(2)).walked(declaration)).rejects.toThrow(
+        "the ledger is down",
+      );
+      expect(await at(now, database, days(2)).walked(declaration)).toBe(true);
+      expect(await toldBy(database.ledger)).toEqual({ ...field, walked: 7 });
+    });
+
+    it("records the declaration whole in a ledger that missed the change", async () => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration, field } = await ended(database, { ...database.ledger, ...down });
+      expect(await toldBy(database.ledger)).toEqual({ categories: ["orders"], acceptedAt: START });
+      expect(await at(now, database, days(2)).walked(declaration)).toBe(true);
+      expect(await toldBy(database.ledger)).toEqual({ ...field, walked: 7 });
+      expect((await readDeclarationLedger(database)).latest).toBe(Date.parse(days(1).now));
+    });
+
+    it("tells nothing over a ledger that holds a later change, where the field moved on", async () => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration, field } = await ended(database);
+      const later = movedTo(field, ["orders"], days(2).now);
+      await (await readDeclarationLedger(database)).record({
+        ...declaration,
+        fields: { [FIELD]: later },
+      });
+      const { raised, ledger } = counting(database.ledger);
+      expect(await at(now, { ...database, ledger }, days(3)).walked(declaration)).toBe(true);
+      expect(raised).toEqual([]);
+      const { behind: _, ...told } = later;
+      expect(await toldBy(database.ledger)).toEqual(told);
+    });
+
+    it("tells it under the latest change the ledger holds, of a field still where that one has it", async () => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration, field } = await ended(database);
+      // Another category's change, which the database never took.
+      await (await readDeclarationLedger(database)).record({
+        categories: {
+          ...declaration.categories,
+          orders: {
+            ...(declaration.categories.orders as AcceptedCategory),
+            acceptedAt: days(2).now,
+          },
+        },
+        fields: { [FIELD]: field },
+      });
+      expect((await readDeclarationLedger(database)).latest).toBe(Date.parse(days(2).now));
+      expect(await at(now, database, days(3)).walked(declaration)).toBe(true);
+      expect(await toldBy(database.ledger)).toEqual({ ...field, walked: 7 });
+    });
+
+    it("tells nothing of a place the ledger has under the same number, accepted at another time", async () => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration, field } = await ended(database);
+      // As of a database that put the field there a day later, its walk less far.
+      const theirs = { ...field, acceptedAt: days(2).now, walked: 3 };
+      await (await readDeclarationLedger(database)).record({
+        ...declaration,
+        fields: { [FIELD]: theirs },
+      });
+      const { raised, ledger } = counting(database.ledger);
+      expect(await at(now, { ...database, ledger }, days(3)).walked(declaration)).toBe(true);
+      expect(raised).toEqual([]);
+      expect(await toldBy(database.ledger)).toEqual(theirs);
+    });
+
+    it("reads two marks of a field whose walk the ledger already tells of", async () => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration } = await ended(database);
+      const read: string[] = [];
+      const ledger: ForgetLedger = {
+        ...database.ledger,
+        readMark: (name) => {
+          if (name.includes(FIELD)) read.push(name);
+          return database.ledger.readMark(name);
+        },
+      };
+      const acceptance = at(now, { ...database, ledger }, days(2));
+      await acceptance.walked(declaration);
+      read.length = 0;
+      await acceptance.walked(declaration);
+      expect(read).toHaveLength(2);
+    });
+
+    it("is told under the change the same reading recorded first", async () => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration, field } = await ended(database, { ...database.ledger, ...down });
+      const read = await readDeclarationLedger(database);
+      await read.record({ ...declaration, fields: { [FIELD]: field } });
+      expect(await toldBy(database.ledger)).toEqual(field);
+      await read.walked(declaration);
+      expect(await toldBy(database.ledger)).toEqual({ ...field, walked: 7 });
+    });
+
+    it("gives the walks that ended one digest, whatever the order of the fields", () => {
+      const other = "event:customer.ordered:other";
+      const place = { categories: ["audits"], acceptedAt: days(1).now };
+      const of = (fields: Readonly<Record<string, AcceptedField>>) =>
+        endedWalks({ categories: {}, fields });
+      const both = of({ [FIELD]: { ...place, walked: 7 }, [other]: { ...place, walked: 3 } });
+      expect(both).toBeGreaterThan(0);
+      expect(of({ [other]: { ...place, walked: 3 }, [FIELD]: { ...place, walked: 7 } })).toBe(both);
+      expect(of({ [FIELD]: { ...place, walked: 8 }, [other]: { ...place, walked: 3 } })).not.toBe(
+        both,
+      );
+      expect(of({ [FIELD]: { ...place, walked: 7 } })).not.toBe(both);
+      expect(
+        of({
+          [FIELD]: { ...place, acceptedAt: days(2).now, walked: 7 },
+          [other]: { ...place, walked: 3 },
+        }),
+      ).not.toBe(both);
+      // The same walks, in a declaration that changed since.
+      expect(
+        endedWalks({
+          categories: {
+            orders: {
+              retention: null,
+              survivesRequest: false,
+              survivesObjection: false,
+              survivesTenant: false,
+              acceptedAt: days(3).now,
+            },
+          },
+          fields: { [FIELD]: { ...place, walked: 7 }, [other]: { ...place, walked: 3 } },
+        }),
+      ).not.toBe(both);
+      expect(of({ [FIELD]: place })).toBe(0);
+      expect(endedWalks(null)).toBe(0);
+      expect(endedWalks({ categories: {} })).toBe(0);
+    });
   });
 
   it("is told by the ledger to a restored copy whose code dropped it, with nothing of it elsewhere once it was back", async () => {

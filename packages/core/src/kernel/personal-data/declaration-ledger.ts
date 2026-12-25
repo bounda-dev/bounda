@@ -1,3 +1,4 @@
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import type {
   AcceptedCategory,
   AcceptedDeclaration,
@@ -110,6 +111,29 @@ const decoded = (value: number): Rule => {
 
 type MarkStore = Pick<ForgetLedger, "readMark" | "raiseMark">;
 
+// Whether the walk that brings a field's values where it is reached the end, with none left on the
+// way: a field that never moved tells of no walk.
+const walkEnded = ({ walked, skipped, behind, brought }: AcceptedField): boolean =>
+  walked !== undefined && skipped === undefined && behind === undefined && brought === undefined;
+
+export interface EndedWalksFunction {
+  (declaration: AcceptedDeclaration | null): number;
+}
+
+/**
+ * A digest of how far the walks of the declaration's fields that ended went, and of when the
+ * declaration last changed, `0` when none ended: what a ledger was told of them holds while it is
+ * the same, as a change since may have been recorded without them.
+ */
+export const endedWalks: EndedWalksFunction = (declaration) => {
+  const ended = Object.entries(declaration?.fields ?? {})
+    .filter(([, field]) => walkEnded(field))
+    .map(([id, { acceptedAt, walked }]) => [id, acceptedAt, walked] as const)
+    .sort(([one], [other]) => codePointOrder(one, other));
+  // Past zero, which stands for none.
+  return ended.length === 0 ? 0 : named(JSON.stringify([latestOf(declaration), ended])) + 1;
+};
+
 export interface FormerDeclarationLedgersFunction {
   (): Promise<{
     readonly ledgers: readonly { readonly ledger: MarkStore }[];
@@ -139,9 +163,18 @@ export interface DeclarationLedger {
   renamed(): Promise<readonly string[]>;
   /**
    * Records the declaration in the ledger in force, whole or not at all, unless it holds one as
-   * late.
+   * late. `committing` runs before the write that puts it in force: when this rejects without
+   * it, the ledger holds what it held.
    */
-  record(declaration: AcceptedDeclaration): Promise<void>;
+  record(declaration: AcceptedDeclaration, committing?: () => void): Promise<void>;
+  /**
+   * Tells the ledger in force how far the walks of the declaration's fields that ended went: the
+   * declaration whole when it holds none as late. Otherwise, under the latest it holds, of each
+   * field that is still where that one has it, with nothing left in an older shape, and of the
+   * place a field has left there since, when the ledger already tells of that place's walk. A
+   * ledger that already tells as much takes no write.
+   */
+  walked(declaration: AcceptedDeclaration): Promise<void>;
 }
 
 export interface ReadDeclarationLedgerArgs {
@@ -191,7 +224,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
     }
   }
   const { store, at: latest } = last;
-  return {
+  const held: DeclarationLedger = {
     latest,
     rules: async (categories) => {
       const rules = new Map<string, AcceptedCategory>();
@@ -263,7 +296,11 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
         return {
           ...place,
           ...(walked === undefined ? {} : { walked: walked.value }),
-          ...(first === undefined || last === undefined || version === undefined
+          // A walk that ended since left none: its first is told past its last.
+          ...(first === undefined ||
+          last === undefined ||
+          version === undefined ||
+          first.value > last.value
             ? {}
             : { skipped: { first: first.value, last: last.value, version: version.value } }),
           ...(ahead.length === 0 ? {} : { ahead }),
@@ -288,7 +325,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       }
       return read;
     },
-    record: async (declaration) => {
+    record: async (declaration, committing) => {
       let at = latestOf(declaration);
       if (ledger === null || at <= inForce) return;
       while ((await ledger.readMark(begunAt(at))).length > 0) at += 1;
@@ -355,8 +392,52 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
           await ledger.raiseMark(nameAt(at, index, nth), { value, raisedAt });
         }
       }
+      committing?.();
       await ledger.raiseMark(CHANGES, { value: at, raisedAt });
       inForce = at;
     },
+    walked: async (declaration) => {
+      if (ledger === null) return;
+      if (latestOf(declaration) > inForce) return held.record(declaration);
+      // `record` put one there since this was read.
+      if (latest !== inForce) return (await readDeclarationLedger({ ledger })).walked(declaration);
+      const ended = Object.entries(declaration.fields ?? {}).filter(([, field]) =>
+        walkEnded(field),
+      );
+      for (const [id, { acceptedAt, walked = 0, before = [] }] of ended) {
+        // The mark of how far the walk of a place went is raised as of when that place was
+        // accepted: one there under the place's number says the ledger holds the same places
+        // before it, with no need to read them.
+        const [mark] = await ledger.readMark(walkedAt(latest, id, before.length));
+        const known =
+          mark?.raisedAt === acceptedAt
+            ? { place: before.length, walked: mark.value }
+            : await (async () => {
+                const told = (await held.fields([id], [])).get(id);
+                // Another place there, as one accepted since, is told by its own walk.
+                return told?.acceptedAt === acceptedAt
+                  ? { place: told.before?.length ?? 0, walked: told.walked ?? 0 }
+                  : undefined;
+              })();
+        if (known === undefined) continue;
+        if (known.walked < walked) {
+          await ledger.raiseMark(walkedAt(latest, id, known.place), {
+            value: walked,
+            raisedAt: acceptedAt,
+          });
+        }
+        // What it had left in an older shape when the ledger took that change is left no longer.
+        const [first] = await ledger.readMark(skippedAt(latest, id, known.place, "first"));
+        if (first === undefined) continue;
+        const [last] = await ledger.readMark(skippedAt(latest, id, known.place, "last"));
+        if (last !== undefined && first.value <= last.value) {
+          await ledger.raiseMark(skippedAt(latest, id, known.place, "first"), {
+            value: last.value + 1,
+            raisedAt: acceptedAt,
+          });
+        }
+      }
+    },
   };
+  return held;
 };

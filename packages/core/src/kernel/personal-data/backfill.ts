@@ -23,7 +23,7 @@ import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
 import { acceptedFieldOf, clearAt, walkedFields } from "./accepted-declaration.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import type { PersonalCategories } from "./categories.ts";
-import { latestOf } from "./declaration-ledger.ts";
+import { endedWalks, latestOf } from "./declaration-ledger.ts";
 import { COMMAND_FIELDS, eventOwner } from "./field-categories.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { addHeld, type HeldMoves } from "./held-moves.ts";
@@ -192,6 +192,9 @@ export interface CreatePersonalDataBackfillArgs {
   // By which a value past its days where it was ends with them rather than moving; none does without.
   readonly retentionDue?: RetentionDueFunction;
   readonly placing?: Pick<ValuePlacing, "bring"> | undefined;
+  // Tells the forget ledger how far the walks that ended went, resolving to whether it tells it
+  // now; left out without a ledger.
+  readonly walkEnded?: ((declaration: AcceptedDeclaration) => Promise<boolean>) | undefined;
 }
 
 export interface CreatePersonalDataBackfillFunction {
@@ -417,6 +420,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   categories,
   retentionDue,
   placing,
+  walkEnded,
 }) => {
   const { checkpointStore } = storage;
   const rows = rowsOf(marks);
@@ -452,6 +456,10 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     readonly through: number;
   } | null = null;
   const warnedUnread = new Set<string>();
+  // What this process last found the ledger told of the walks that ended, kept by no row: one that
+  // starts asks the ledger, which may be another than the last one did.
+  let told = endedWalks(null);
+  let refused = false;
 
   const reseal: ResealBatches = createResealBatches({
     storage,
@@ -698,8 +706,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       left: readonly StoredEvent[];
       ended: boolean;
     }>,
-  ): Promise<void> => {
-    if (categories === undefined) return;
+  ): Promise<boolean> => {
+    if (categories === undefined) return false;
     const skipped = new Map<string, { first: number; last: number; version: number }>();
     for (const event of left) {
       const owner = eventOwner({ aggregates, processes }, event);
@@ -731,11 +739,38 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         ended: ended && waiting.length === 0,
       });
     };
-    if ((await walked(storage)) === null) return;
-    await storage.transact(async (transaction) => {
+    if ((await walked(storage)) === null) return false;
+    return storage.transact(async (transaction) => {
       const declaration = await walked(transaction);
       if (declaration !== null) await transaction.acceptedDeclaration.put(declaration);
+      return declaration !== null;
     });
+  };
+
+  // Tells the ledger how far the walks that ended went, after the database noted it, which stands
+  // whatever the ledger does: one that was down, or a process that stopped between the two, is
+  // told on a later pass. So is one that took a change of the declaration meanwhile, from an
+  // instance that had yet to read of the walk's end: what was told covers when it last changed.
+  // `seen` is the declaration as the pass read it, read anew unless it still says what was told.
+  const tellEnded = async (seen: AcceptedDeclaration | null, noted: boolean): Promise<void> => {
+    if (walkEnded === undefined || (!noted && endedWalks(seen) === told)) return;
+    const declaration = await storage.acceptedDeclaration.get();
+    const ended = endedWalks(declaration);
+    if (declaration === null || ended === told) return;
+    try {
+      if (!(await walkEnded(declaration))) return;
+    } catch (error) {
+      if (!refused) {
+        logger.error(
+          "the forget ledger did not take how far the walk of personal data went: until it does, a copy restored from before that walk judges its values where it holds them",
+          { error },
+        );
+      }
+      refused = true;
+      return;
+    }
+    told = ended;
+    refused = false;
   };
 
   // Once the database accepted anything since it left values where they were, the walk goes back
@@ -1099,7 +1134,10 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     caughtUp = !others && (await checkpointStore.get(rows.rewrite)) === 0;
     // Not while a value waits where it was: these marks do not say where every value is.
     if (caughtUp && (await checkpointStore.get(rows.waiting)) === 0) await recordSealed(listed);
-    if (caughtUp) await noteWalked(walkedHere, { through: walkedHere, left: [], ended: true });
+    if (caughtUp) {
+      const noted = await noteWalked(walkedHere, { through: walkedHere, left: [], ended: true });
+      await tellEnded(declaration, noted);
+    }
     restUntil = at + BACKFILL_FOLLOW_INTERVAL_MS;
     await releaseHold();
     await removeStale(at, listed);
