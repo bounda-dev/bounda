@@ -28,6 +28,7 @@ import {
   latestOf,
   type ReadDeclarationLedgerArgs,
   readDeclarationLedger,
+  wentFurther,
 } from "./declaration-ledger.ts";
 import { COMMAND_FIELDS, STORED_AT } from "./field-categories.ts";
 import {
@@ -1079,7 +1080,18 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
             known,
           ),
         )
-      : new Map();
+      : await fromLedger(async () => {
+          const further = await held.further(
+            Object.fromEntries(
+              Object.entries(current?.fields ?? {}).filter(([id]) => categories.fields.has(id)),
+            ),
+          );
+          if (further.size === 0) return new Map<string, AcceptedField>();
+          const told = await held.fields([...further.keys()], known);
+          return new Map(
+            [...told].filter(([id, listed]) => wentFurther(current?.fields?.[id], listed)),
+          );
+        });
     const differs =
       declared.some(({ name, rule }) => {
         const known = since.get(name) ?? acceptedOf(current, name);
@@ -1112,10 +1124,13 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         const placedOf = fields.map(([id, { category: own }]) => {
           const inCopy = acceptedFieldOf(accepted, id);
           const former = inCopy ?? inheritedOf(accepted, categories, id);
-          const listed = taking ? sinceFields.get(id) : undefined;
-          // Of a place the copy is in too, the copy knows more: how far its own walk went.
+          const told = sinceFields.get(id);
+          const midWalk = wentFurther(inCopy, told);
+          const listed = taking || midWalk ? told : undefined;
+          // Of a place the copy is in too, the copy knows more: how far its own walk went, unless
+          // the database's went on.
           const inLedger =
-            listed === undefined || listed.acceptedAt === inCopy?.acceptedAt
+            listed === undefined || (listed.acceptedAt === inCopy?.acceptedAt && !midWalk)
               ? undefined
               : withEarlier(listed, inCopy);
           // A copy that knows nothing of the field has in the clear what it holds of it, until its
@@ -1142,7 +1157,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
                 )
               : broughtIn(former, inLedger, last);
           const clear = unsealed && placed !== undefined ? takenInTheClear(placed) : [];
-          return { id, own, inCopy, inLedger, placed, values, brought, unsealed, clear };
+          return { id, own, inCopy, inLedger, placed, values, brought, unsealed, clear, midWalk };
         });
         // A category holds what is on its way there too: what a move that no walk followed yet took,
         // and what waits to go where the code still marks it.
@@ -1215,7 +1230,9 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
                 ...renamed,
               }),
             );
-          } else if (placed !== inCopy) {
+          } else if (placed !== inCopy && !held.midWalk) {
+            // One taken mid-walk whose field stays in that place goes on with its own walk, which
+            // takes its values where the database's did, at every start.
             const { walked } = held.unsealed ? placed : {};
             replacedFields.set(
               id,

@@ -12,6 +12,7 @@ import {
 import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { type BoundaApp, createApp } from "../../kernel/app.ts";
+import { BACKFILL_LEASE_MS } from "../../kernel/personal-data/backfill.ts";
 import { EARLIER_ANSWERS_FILED } from "../../kernel/personal-data/earlier-answers.ts";
 import {
   defineForgetLedger,
@@ -528,6 +529,73 @@ const unexempted = {
     },
   },
 } as unknown as Registry;
+
+// The same with the newsletter address in another category, among them one kept a week.
+const billedIn = (category: "trial" | "invoices" | "marketing"): Registry => {
+  const { customer } = categorized.aggregates;
+  return {
+    ...categorized,
+    aggregates: {
+      customer: {
+        ...customer,
+        events: {
+          customerBilled: {
+            ...customer?.events.customerBilled,
+            payload: ({ z, personal }: EventPayloadArgs) =>
+              z.object({
+                newsletter: personal(z.string(), { category }),
+                taxId: personal(z.string(), { category: "invoices" }),
+                name: personal(z.string()),
+              }),
+          },
+        },
+      },
+    },
+    personalData: {
+      ...categorized.personalData,
+      categories: {
+        ...categorized.personalData?.categories,
+        trial: { ...categorized.personalData?.categories.marketing, retention: "7d" },
+      },
+    },
+  } as unknown as Registry;
+};
+
+// A storage whose walk of personal data stops for good past a position, as a process that died:
+// the adapter a file under its tenant's keys opens included, which is the one the app uses.
+const stoppingPast = (adapter: Adapter, position: number): Adapter => {
+  const { encryptedFile } = adapter;
+  return {
+    ...adapter,
+    ...(encryptedFile === undefined
+      ? {}
+      : {
+          encryptedFile: {
+            ...encryptedFile,
+            open: async (args) => stoppingPast(await encryptedFile.open(args), position),
+          },
+        }),
+    createStorage: async (...args) => {
+      const opened = await adapter.createStorage(...args);
+      return {
+        ...opened,
+        transact: (work) =>
+          opened.transact((transaction) =>
+            work({
+              ...transaction,
+              eventStore: {
+                ...transaction.eventStore,
+                reseal: (events) =>
+                  events.some((event) => event.position > position)
+                    ? Promise.reject(new Error("the process stopped"))
+                    : transaction.eventStore.reseal(events),
+              },
+            }),
+          ),
+      };
+    },
+  };
+};
 
 const billOf = (person: string) => ({
   newsletter: `${person}.newsletter@example.com`,
@@ -3179,6 +3247,82 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         await restored.app.runUntilIdle();
         expect(await restored.app.personalDataChanges()).toEqual([]);
         expect(await taxIdOf(restored, "ana")).toBeNull();
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "takes where a walk the database finished after the copy was taken went what that walk had yet to reach, once, whatever starts come before its own ends",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const persons = ["ana", "bob", "cho"] as const;
+        const open = (storage: Adapter, category: Parameters<typeof billedIn>[0]) =>
+          start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+            registry: billedIn(category),
+          });
+        // Where each newsletter address is, and the field as the database accepted it.
+        const held = async ({ app }: Started) => {
+          const stores = await openedAs(app.config.storage).createStorage();
+          try {
+            const events = await stores.eventStore.readAll({ afterPosition: 0, limit: 1_000 });
+            const billed = persons.map((person) => {
+              const event = events.find(({ aggregateId }) => aggregateId === person);
+              if (event === undefined) throw new Error(`${person} was billed nothing`);
+              const { newsletter } = event.payload as {
+                newsletter: { $personal: { category?: string } };
+              };
+              return { position: event.position, category: newsletter.$personal.category };
+            });
+            const fields = Object.entries((await stores.acceptedDeclaration.get())?.fields ?? {});
+            const field = fields.find(([id]) => id.endsWith(":newsletter"))?.[1];
+            return { billed, field, categories: billed.map(({ category }) => category) };
+          } finally {
+            await stores.close();
+          }
+        };
+        const first = await open(target.storage, "trial");
+        for (const person of persons) {
+          await first.commands.billCustomer?.({ customerId: person, ...billOf(person) });
+        }
+        await first.app.runUntilIdle();
+        const [ana, bob] = (await held(first)).billed;
+        await first.app.stop();
+        clock.advance(60_000);
+        // The walk to what keeps for longer took the first address, and the copy was taken.
+        const cut = await open(stoppingPast(target.storage, ana?.position ?? 0), "invoices");
+        await cut.app.runUntilIdle().catch(() => undefined);
+        expect((await held(cut)).categories).toEqual(["invoices", "trial", "trial"]);
+        await target.backUp();
+        await cut.app.stop();
+        clock.advance(60_000);
+        const finishing = await open(target.storage, "invoices");
+        await finishing.app.runUntilIdle();
+        expect((await held(finishing)).categories).toEqual(["invoices", "invoices", "invoices"]);
+        await finishing.app.stop();
+
+        // Under code that marks it where less is kept, which the database would ask about.
+        const copy = await target.restore();
+        const starts: unknown[] = [];
+        for (const _ of persons) {
+          // Past the lease the last walk that stopped holds.
+          clock.advance(BACKFILL_LEASE_MS);
+          const again = await open(stoppingPast(copy, bob?.position ?? 0), "marketing");
+          await again.app.runUntilIdle().catch(() => undefined);
+          const { field, categories } = await held(again);
+          expect(categories).toEqual(["invoices", "invoices", "trial"]);
+          starts.push(field);
+          await again.app.stop();
+        }
+        expect(starts[0]).toMatchObject({ categories: ["invoices", "marketing"] });
+        expect(starts).toEqual([starts[0], starts[0], starts[0]]);
+        clock.advance(BACKFILL_LEASE_MS);
+        const restored = await open(copy, "marketing");
+        await restored.app.runUntilIdle();
+        expect((await held(restored)).categories).toEqual(["invoices", "invoices", "invoices"]);
+        expect(await restored.app.personalDataChanges()).toMatchObject([
+          { category: "marketing", moved: { from: "invoices" } },
+        ]);
       },
       RESTORE_CASE_TIMEOUT_MS,
     );
