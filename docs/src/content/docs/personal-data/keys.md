@@ -120,7 +120,9 @@ which creates its table there (`bounda_tenant_keys`), or a store of your own fro
 record in a keeper Durable Object of its own, in the app's jurisdiction, and `kvTenantKeys({ binding
 })` in a KV namespace, for an app that names none (see [Cloudflare](/adapters/cloudflare/keys/#tenant-keys)). One store serves any number of
 tenants, one record each, and an adapter that points at the storage's own database is refused at
-the start: every copy of the database would carry the key that unlocks it.
+the start: every copy of the database would carry the key that unlocks it. The start compares
+configurations, so it does not notice the same database under another host name or path: check that
+yourself.
 
 ```ts
 import { defineConfig, masterKey } from "@bounda-dev/core/config";

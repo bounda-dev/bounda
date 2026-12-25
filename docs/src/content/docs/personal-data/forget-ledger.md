@@ -47,7 +47,8 @@ export default defineConfig({
   the adapter's `tablePrefix`, and `bounda_migrations`, which versions them ([what an adapter
   creates](/adapters/tables/#what-an-adapter-creates)).
 - **The storage's own database is refused.** A restore would roll the ledger back with it, so the
-  start fails with a `ConfigurationError`.
+  start fails with a `ConfigurationError`. It does not notice the same database under another host
+  name or path: check that yourself.
 - **Tenants can share one ledger.** Its table keeps each tenant's entries apart.
 - **A plain file of your own** gains nothing: a SQLite file already is one, written atomically.
 

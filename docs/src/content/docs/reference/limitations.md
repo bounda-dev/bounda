@@ -19,7 +19,7 @@ discovers it the hard way. Each has its reason, and what to do meanwhile when th
 | [Copies of a tenant's key no configuration reaches](#copies-of-a-tenants-key-no-configuration-reaches) | Those in a store nothing names any more |
 | [A key copy of another lineage](#a-key-copy-of-another-lineage) | It stays until `--despite-lost-keys` |
 | [A store of your own defined anew for each tenant](#a-store-of-your-own-defined-anew-for-each-tenant) | Without `storeId` it counts as many |
-| [A database someone else writes to](#a-database-someone-else-writes-to) | They cannot read what is sealed, but can change what is not |
+| [A database someone else writes to](#a-database-someone-else-writes-to) | They cannot read what is sealed, but can change what is not and bring back someone forgotten |
 | [What the access log does not see](#the-access-log) | Reads that go around the app's client |
 | [What the host log does not see](#the-host-log) | Refusals made before Bounda |
 | [What a restriction does not cover](#restricted-rows) | Fields in the clear read directly, and SQL that skips its check |
@@ -198,7 +198,7 @@ restored, is not detected as such. This is what whoever makes one gets without t
 | Read a sealed value | They cannot |
 | Have the app open it in another record or field, or for someone else | It [does not open there](/personal-data/keys/#a-value-opens-only-where-it-was-sealed) |
 | Put a record back as it was before | It opens, as it was sealed there |
-| Put back the key of someone forgotten, from a copy taken before | The app reads that person again. Neither the forget ledger nor a restore's checks notice, since the database did not go back |
+| Put back the key of someone forgotten, from a copy taken before | The app reads that person again, and the forget ledger does not notice: the database holds their forgetting already. It stops working once the tenant's key is [rotated and the older version retired](/personal-data/rotating-keys/#rotating-the-tenants-key) |
 | Change what is in the clear: an amount, the customer a command names beside a sealed address, the order or the number of the events | The app takes it for what happened. If it decides who sees a record by a field in the clear, it shows the record to whom that field now says |
 | Remove a value or a key | It reads as forgotten |
 
