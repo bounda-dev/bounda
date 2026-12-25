@@ -1,6 +1,7 @@
 import type { KeyedPerson, SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { categoryOf, isSealed, seal, unseal } from "./crypto.ts";
+import type { FieldPlaces, SealedAt } from "./sealed-place.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
 /**
@@ -13,18 +14,18 @@ export interface Rekeying {
    * reseal superseded is sealed again under the key in its place, and a layer under a key no store
    * keeps, with what it holds, becomes `null` under a key no one keeps, as a forgetting leaves it,
    * so no copy of the key that sealed it opens it again; one a redaction sealed for good stays
-   * marked so.
+   * marked so. Every layer is sealed for the same place.
    */
-  sealed(value: SealedValue): Promise<SealedValue>;
+  sealed(value: SealedValue, at: SealedAt): Promise<SealedValue>;
   /**
    * The text of an error, sealed or in the clear.
    */
-  text<Text extends string | SealedValue>(value: Text): Promise<Text>;
+  text<Text extends string | SealedValue>(value: Text, at: SealedAt): Promise<Text>;
   /**
    * A payload or a state: its fields that hold a sealed value, those of its `state` that do, and
    * the sealed values of a field that holds a list of them.
    */
-  payload<Value>(value: Value): Promise<Value>;
+  payload<Value>(value: Value, places: FieldPlaces): Promise<Value>;
   /**
    * Whom a record names, each under the key in place of the one it was named under.
    */
@@ -53,8 +54,9 @@ const sealedIn = (value: unknown): readonly SealedValue[] => {
  * key in force, which it opens only to look inside it.
  */
 export const createRekeying: CreateRekeyingFunction = (keys) => {
-  const forgotten = async (value: SealedValue): Promise<SealedValue> =>
+  const forgotten = async (value: SealedValue, { place }: SealedAt): Promise<SealedValue> =>
     seal({
+      place,
       key: await keys.discarded(value.$personal.person),
       person: value.$personal.person,
       category: categoryOf(value),
@@ -62,34 +64,39 @@ export const createRekeying: CreateRekeyingFunction = (keys) => {
       redacted: value.$personal.redacted === true,
     });
 
-  const sealed = async (value: SealedValue): Promise<SealedValue> => {
+  const sealed = async (value: SealedValue, at: SealedAt): Promise<SealedValue> => {
     const { person, key: fingerprint } = value.$personal;
     const category = categoryOf(value);
     const key = await keys.opened(person, fingerprint);
-    if (key === null) return forgotten(value);
-    const opened = await unseal({ key, sealed: value });
-    const inside = isSealed(opened) ? await sealed(opened) : opened;
+    if (key === null) return forgotten(value, at);
+    const opened = await unseal({ key, sealed: value, ...at });
+    const inside = isSealed(opened) ? await sealed(opened, at) : opened;
     if (key.successor === undefined && inside === opened) return value;
     const under = key.successor === undefined ? key : await keys.opened(person, key.successor);
-    if (under === null) return forgotten(value);
-    return seal({ key: under, person, category, value: inside });
+    if (under === null) return forgotten(value, at);
+    return seal({ key: under, place: at.place, person, category, value: inside });
   };
 
-  const field = async (value: unknown): Promise<unknown> => {
-    if (isSealed(value)) return sealed(value);
+  const field = async (name: string, value: unknown, places: FieldPlaces): Promise<unknown> => {
+    if (isSealed(value)) return sealed(value, places(name));
     if (!Array.isArray(value) || !value.some(isSealed)) return value;
-    const each = await Promise.all(value.map((item) => (isSealed(item) ? sealed(item) : item)));
+    const each = await Promise.all(
+      value.map((item, index) => (isSealed(item) ? sealed(item, places(name, index)) : item)),
+    );
     return each.every((item, index) => item === value[index]) ? value : each;
   };
 
   const fields = async (
     record: Readonly<Record<string, unknown>>,
+    places: FieldPlaces,
   ): Promise<Readonly<Record<string, unknown>>> => {
     let changed = false;
     const written: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(record)) {
       const next: unknown =
-        name === STATE && isRecord(value) ? await fields(value) : await field(value);
+        name === STATE && isRecord(value)
+          ? await fields(value, places)
+          : await field(name, value, places);
       written[name] = next;
       changed ||= next !== value;
     }
@@ -108,8 +115,10 @@ export const createRekeying: CreateRekeyingFunction = (keys) => {
 
   return {
     sealed,
-    text: async (value) => (typeof value === "string" ? value : sealed(value)) as typeof value,
-    payload: async (value) => (isRecord(value) ? ((await fields(value)) as typeof value) : value),
+    text: async (value, at) =>
+      (typeof value === "string" ? value : sealed(value, at)) as typeof value,
+    payload: async (value, places) =>
+      isRecord(value) ? ((await fields(value, places)) as typeof value) : value,
     persons: async (persons) => {
       let changed = false;
       const written = await Promise.all(

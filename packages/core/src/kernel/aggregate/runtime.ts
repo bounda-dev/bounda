@@ -154,6 +154,11 @@ export interface AggregatesRuntime {
    */
   readonly storedMarks: StoredMarks;
   /**
+   * What the store keeps a stream under, named by any name of its aggregate's or process's lineage,
+   * as `withLineage` keeps it: what a sealed value of its events is bound to, which a rename leaves.
+   */
+  readonly storedStream: (aggregateType: string) => string;
+  /**
    * The categories of personal data `bounda.personal-data.ts` declares or retired, and the default
    * one: those a set of marks recorded for a retired type may seal its values under.
    */

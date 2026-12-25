@@ -1,10 +1,11 @@
 import { ForgottenSinceLoadError } from "../../adapter/storage/append-checks.ts";
 import type { AppendArgs, EventStore, PendingEvent } from "../../adapter/storage/event-store.ts";
 import { type KeyedPerson, keyedPersonId } from "../../adapter/storage/personal-key-store.ts";
-import { ValidationError } from "../../contracts/errors.ts";
+import { SealedElsewhereError, ValidationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { holderOf } from "../aggregate/stored-types.ts";
+import { keepsUnread, markUnread } from "../aggregate/unread.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { stateKeys } from "../process/state-keys.ts";
@@ -23,8 +24,10 @@ import {
 } from "./crypto.ts";
 import { stampFence } from "./fences.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import { eventPlaces } from "./places.ts";
 import { lifecycleStateOf, sealLifecycleEvent } from "./process-state.ts";
 import { opensRequested } from "./refusal.ts";
+import type { FieldPlaces } from "./sealed-place.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
 export interface WithPersonalDataArgs {
@@ -123,33 +126,15 @@ const fedIn = (event: StoredEvent): FedEnvelopes => {
 };
 
 export interface EnvelopesInFunction {
-  (event: StoredEvent, person?: string): Envelopes;
+  (event: StoredEvent): Envelopes;
 }
 
 /**
  * The fields `event` held sealed in the store, by name, as their envelopes say: what a type no
  * schema marks any more, as a retired one, holds personal. In a copy an upcast made, by the fields
- * of its shape each value gives, a field the values of several persons give standing for `person`
- * with their envelope, if one is theirs. None for an event this store did not hand out.
+ * of its shape each value gives. None for an event this store did not hand out.
  */
-export const envelopesIn: EnvelopesInFunction = (event, person) => {
-  const { envelopes: fed, shared } = fedIn(event);
-  // Every field shared is one of the copy's fields.
-  return Object.fromEntries(
-    Object.entries(fed).map(([field, own]) => [
-      field,
-      own.person === person
-        ? own
-        : (shared[field]?.find((enveloped) => enveloped.person === person) ?? own),
-    ]),
-  );
-};
-
-export interface SharedInFunction {
-  (event: StoredEvent): FedEnvelopes["shared"];
-}
-
-export const sharedIn: SharedInFunction = (event) => fedIn(event).shared;
+export const envelopesIn: EnvelopesInFunction = (event) => fedIn(event).envelopes;
 
 export interface KeysHoldingArgs {
   readonly event: StoredEvent;
@@ -379,6 +364,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
       process,
       marks,
       event,
+      places: eventPlaces(aggregates, event),
       key: stateKeys({ state, keys, eventStore, inForce: key, onKept }),
     });
     if (sealed.person !== null) touched.add(sealed.person);
@@ -406,12 +392,19 @@ export const withPersonalData: WithPersonalDataFunction = ({
     const person =
       marks.person === null ? event.aggregateId : personOf(event, event.payload, marks.person);
     touched.add(person);
+    const places = eventPlaces(aggregates, event);
     const payload: Record<string, unknown> = { ...event.payload };
     for (const field of marks.fields) {
       const value = payload[field];
       if (value === undefined) continue;
       const category = fieldCategory(marks, field);
-      payload[field] = await seal({ key: await key(person, category), person, category, value });
+      payload[field] = await seal({
+        key: await key(person, category),
+        place: places(field).place,
+        person,
+        category,
+        value,
+      });
     }
     return { ...event, payload, person };
   };
@@ -421,6 +414,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
   // `sealed`, every field that held an envelope.
   const openFields = async (
     fields: Readonly<Record<string, unknown>>,
+    places: FieldPlaces,
     key: OpeningKey,
     read: Map<string, KeyedPerson>,
     kept: string[],
@@ -439,7 +433,11 @@ export const withPersonalData: WithPersonalDataFunction = ({
         category: categoryOf(value as SealedValue),
         ...(personal === null ? {} : { key: heldFingerprint(personal) }),
       };
-      unsealed[field] = await unseal({ key: personal, sealed: value as SealedValue });
+      unsealed[field] = await unseal({
+        key: personal,
+        sealed: value as SealedValue,
+        ...places(field),
+      });
       if (personal !== null) {
         const held = keyedOf(person, personal);
         read.set(keyedPersonId(held), held);
@@ -461,7 +459,8 @@ export const withPersonalData: WithPersonalDataFunction = ({
     const kept: string[] = [];
     const redacted: string[] = [];
     const sealed: Record<string, EnvelopedField> = {};
-    const fields = await openFields(holder, key, read, kept, redacted, sealed);
+    const places = eventPlaces(aggregates, event);
+    const fields = await openFields(holder, places, key, read, kept, redacted, sealed);
     for (const [id, held] of read) opened.set(id, held);
     const result = { ...event, payload: placed(fields) };
     openings.set(result, [...read.values()]);
@@ -486,6 +485,19 @@ export const withPersonalData: WithPersonalDataFunction = ({
     return result;
   };
 
+  // The event as stored, marked as one the read could not open, for a reader that keeps those.
+  const keptUnread = async (
+    event: StoredEvent,
+    opened: Promise<StoredEvent>,
+  ): Promise<StoredEvent> => {
+    try {
+      return await opened;
+    } catch (error) {
+      if (!(error instanceof SealedElsewhereError)) throw error;
+      return markUnread({ ...event }, { error });
+    }
+  };
+
   // Most events hold nothing sealed, and a batch is read once per subscriber per pass: such an
   // event comes back as it is, with no promise and no copy. Sealed fields sit at the top of a
   // domain event's payload, in the state of a process's lifecycle event.
@@ -506,10 +518,21 @@ export const withPersonalData: WithPersonalDataFunction = ({
       : event;
   };
 
-  const settled = (events: readonly (StoredEvent | Promise<StoredEvent>)[]) =>
-    events.some((event) => event instanceof Promise)
+  // `keepUnread`: an event that holds a value sealed elsewhere comes out marked, not rejected.
+  const unsealedAll = (
+    stored: readonly StoredEvent[],
+    key: OpeningKey,
+    opened: Map<string, KeyedPerson>,
+    keepUnread: boolean,
+  ): Promise<StoredEvent[]> => {
+    const events = stored.map((event) => {
+      const read = unsealed(event, key, opened);
+      return keepUnread && read instanceof Promise ? keptUnread(event, read) : read;
+    });
+    return events.some((event) => event instanceof Promise)
       ? Promise.all(events)
       : Promise.resolve(events as StoredEvent[]);
+  };
 
   const opening = (): OpeningKey => {
     const cache = keyCache<PersonalKey | null>();
@@ -579,7 +602,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
       const key = opening();
       const opened = new Map<string, KeyedPerson>();
       const events = fencing(
-        await settled(loaded.events.map((e) => unsealed(e, key, opened))),
+        await unsealedAll(loaded.events, key, opened, keepsUnread(args)),
         position,
       );
       return { ...loaded, events, opened: [...opened.values()] };
@@ -587,16 +610,16 @@ export const withPersonalData: WithPersonalDataFunction = ({
     readOne: async (args) => {
       const position = await fence();
       const event = await eventStore.readOne(args);
-      return event === null
-        ? null
-        : (fencing([await unsealed(event, opening(), new Map())], position)[0] as StoredEvent);
+      if (event === null) return null;
+      const read = await unsealedAll([event], opening(), new Map(), keepsUnread(args));
+      return fencing(read, position)[0] as StoredEvent;
     },
     readAll: async (args) => {
       const position = await fence();
       const key = opening();
       const ignored = new Map<string, KeyedPerson>();
       return fencing(
-        await settled((await eventStore.readAll(args)).map((e) => unsealed(e, key, ignored))),
+        await unsealedAll(await eventStore.readAll(args), key, ignored, keepsUnread(args)),
         position,
       );
     },
@@ -605,7 +628,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
       const key = opening();
       const ignored = new Map<string, KeyedPerson>();
       return fencing(
-        await settled((await eventStore.readByPerson(args)).map((e) => unsealed(e, key, ignored))),
+        await unsealedAll(await eventStore.readByPerson(args), key, ignored, keepsUnread(args)),
         position,
       );
     },
@@ -616,10 +639,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
       const ignored = new Map<string, KeyedPerson>();
       const loaded = new Map<string, readonly StoredEvent[]>();
       for (const [id, events] of await eventStore.loadMany(args)) {
-        loaded.set(
-          id,
-          fencing(await settled(events.map((e) => unsealed(e, key, ignored))), position),
-        );
+        loaded.set(id, fencing(await unsealedAll(events, key, ignored, false), position));
       }
       return loaded;
     },

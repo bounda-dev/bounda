@@ -12,6 +12,7 @@ import {
   PERSONAL_DATA_REDACTED_EVENT,
   type PersonalDataRedactedPayload,
 } from "../../modules/bounda-events.ts";
+import { readOrThrow } from "../aggregate/unread.ts";
 import {
   type CheckpointClaim,
   type CheckpointedSubscriber,
@@ -210,8 +211,11 @@ export const projectBatch: ProjectBatchFunction = async ({
     current = event;
     handling = null;
     opened = [];
-    const qualified = qualifiedEventType(event.aggregateType, event.type);
+    const projections =
+      readModel.projectionsByEvent[qualifiedEventType(event.aggregateType, event.type)] ?? [];
     try {
+      // One nothing here takes passes by, whatever kept it from being read.
+      if (projections.length > 0 || isForgetting(event) || isRedaction(event)) readOrThrow(event);
       if (isForgetting(event) && sealing.layout.personal.length > 0) {
         await applyForgetting({
           layout: sealing.layout,
@@ -229,6 +233,11 @@ export const projectBatch: ProjectBatchFunction = async ({
           derives:
             (rebuilding === undefined || event.position > rebuilding.startedAt) &&
             projectsRedacted(readModel, event),
+          onElsewhere: (error) =>
+            logger.warn(
+              "a sealed value does not open where it is stored; the redaction goes on without it",
+              { readModel: readModel.name, eventId: event.id, error },
+            ),
         });
       }
     } catch (error) {
@@ -237,7 +246,7 @@ export const projectBatch: ProjectBatchFunction = async ({
       }
       throw new PartialBatchError(done, error);
     }
-    for (const projection of readModel.projectionsByEvent[qualified] ?? []) {
+    for (const projection of projections) {
       handling = { event, reads: [] };
       try {
         await traced({

@@ -108,6 +108,7 @@ const RULES: ReconciliationRules = {
     storedMarks: NO_STORED_MARKS,
     categories: new Set(["default"]),
     retiredAggregates: [],
+    storedStream: (type: string) => type,
   } as unknown as AggregatesRuntime,
   processes: { byName: {} },
   batchSize: 100,

@@ -30,7 +30,12 @@ import {
 } from "../aggregate/stored-types.ts";
 import { PartialBatchError } from "../dispatch/delivery.ts";
 import { appStorage } from "../events/app-event-store.ts";
-import { type StreamNames, streamNamesOf, withLineage } from "../events/stream-lineage.ts";
+import {
+  type StreamNames,
+  streamNamesOf,
+  withLineage,
+  withStreamNames,
+} from "../events/stream-lineage.ts";
 import { lawsOf } from "../laws/declared.ts";
 import { epochMark, openDatabaseKey } from "../personal-data/blind-index.ts";
 import {
@@ -486,14 +491,14 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       names: await opened.eventStore.lineageNames(),
       types: await opened.eventStore.types(),
     });
-    const aggregates = lineage.aggregates;
     const streams = streamNamesOf({
-      aggregates,
+      aggregates: lineage.aggregates,
       processes: resolvedProcessLineages(
-        processLineagesOf({ registry, aggregates }),
+        processLineagesOf({ registry, aggregates: lineage.aggregates }),
         lineage.processes,
       ),
     });
+    const aggregates = withStreamNames(lineage.aggregates, streams);
     const storage = withLineage({ storage: opened, names: streams });
     const { eventStore, personalKeys } = appStorage({
       storage,
@@ -613,8 +618,14 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           });
           return { events, position, done: false };
         }
-        const batch = await eventStore.readAll({ afterPosition: position, limit: batchSize });
-        if (batch.length === 0) break;
+        const { events: batch, unreadable } = await eventStore.readReadable({
+          afterPosition: position,
+          limit: batchSize,
+        });
+        if (batch.length === 0) {
+          if (unreadable !== undefined) throw unreadable.error;
+          break;
+        }
         const done = await withKeys({
           keys: sealing.keys,
           events: batch,
@@ -655,9 +666,8 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         own === undefined || own === config.storage || position === 0
           ? undefined
           : (
-              (
-                await eventStore.readAll({ afterPosition: position - 1, limit: 1 })
-              )[0] as StoredEvent
+              (await eventStore.readReadable({ afterPosition: position - 1, limit: 1 }))
+                .events[0] as StoredEvent
             ).id;
       const held = sealsUnder(await rebuild.checkpointStore.list(), sealedFromPrefix(name));
       // The table it puts in place is as this layout and key would settle it.

@@ -52,8 +52,10 @@ import {
   redactedFeeds,
   undeclaredIn,
 } from "./older-shapes.ts";
+import { eventPlaces } from "./places.ts";
 import { lifecycleStateOf, sealState, statePersonOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
+import type { FieldPlaces, SealedAt, SealedPlace } from "./sealed-place.ts";
 import { canonicalMarks, markedOf, type RetiredMarks, retiredMarksOf } from "./stored-marks.ts";
 import { type CategoryKey, inSealingOrder, type PersonalKeys } from "./wrapped-keys.ts";
 
@@ -331,9 +333,34 @@ export interface OpenSealedWithFunction {
 }
 
 // Opens a value under the key its envelope names, of any person, while they still hold it.
-export const openSealedWith: OpenSealedWithFunction = (keys) => async (sealed) => {
+export const openSealedWith: OpenSealedWithFunction = (keys) => async (sealed, at) => {
   const key = await keys.opened(sealed.$personal.person, sealed.$personal.key);
-  return key === null ? null : { value: await unseal({ key, sealed }) };
+  return key === null ? null : { value: await unseal({ key, sealed, ...at }), key };
+};
+
+export interface ResealElsewhereFunction {
+  (args: {
+    readonly sealed: SealedValue;
+    readonly from: SealedAt;
+    readonly to: SealedPlace;
+    readonly open: OpenSealedFunction;
+  }): Promise<SealedValue>;
+}
+
+/**
+ * A value its record keeps under another name from then on, sealed there under the key it has: as it
+ * is once that key is gone, which opens nowhere.
+ */
+export const resealElsewhere: ResealElsewhereFunction = async ({ sealed, from, to, open }) => {
+  const opened = await open(sealed, from);
+  if (opened === null) return sealed;
+  return seal({
+    key: opened.key,
+    place: to,
+    person: sealed.$personal.person,
+    category: categoryOf(sealed),
+    value: opened.value,
+  });
 };
 
 // Whether the category the value goes to kept what the forgetting reached when it was asked for.
@@ -697,11 +724,19 @@ export interface OpenedReseal<Value> {
 }
 
 /**
- * Opens a sealed value, `null` when no key the person holds opens it any more, or, for the value of
- * `field` moving `into` another category, when it stays where it is.
+ * A value opened, with the key it was under.
+ */
+export interface OpenedValue {
+  readonly value: unknown;
+  readonly key: PersonalKey;
+}
+
+/**
+ * Opens a sealed value found `at` its place, `null` when no key the person holds opens it any more,
+ * or, for the value of `field` moving `into` another category, when it stays where it is.
  */
 export interface OpenSealedFunction {
-  (sealed: SealedValue, into?: string, field?: string): Promise<{ readonly value: unknown } | null>;
+  (sealed: SealedValue, at: SealedAt, into?: string, field?: string): Promise<OpenedValue | null>;
 }
 
 /**
@@ -714,12 +749,19 @@ export type ResealPlanOf<Value> = ResealPlan<Value> | "unsealable" | null;
 const sealFields = async (
   payload: Readonly<Record<string, unknown>>,
   sealing: readonly FieldToSeal[],
+  places: FieldPlaces,
   person: string,
   keyOf: (field: string) => PersonalKey,
 ): Promise<Record<string, unknown>> => {
   const sealed: Record<string, unknown> = { ...payload };
   for (const { field, category } of sealing) {
-    sealed[field] = await seal({ key: keyOf(field), person, category, value: payload[field] });
+    sealed[field] = await seal({
+      key: keyOf(field),
+      place: places(field).place,
+      person,
+      category,
+      value: payload[field],
+    });
   }
   return sealed;
 };
@@ -748,6 +790,7 @@ interface Opened {
 
 const openMoved = async (
   fields: Readonly<Record<string, unknown>>,
+  places: FieldPlaces,
   clear: readonly string[],
   moved: readonly string[],
   open: OpenSealedFunction,
@@ -764,7 +807,7 @@ const openMoved = async (
   for (const field of moved) {
     const sealed = fields[field] as SealedValue;
     const category = fieldCategory(marks, field);
-    const value = await open(sealed, category, field);
+    const value = await open(sealed, places(field), category, field);
     if (value === null) continue;
     opened[field] = value.value;
     sealing.push({ field, category, from: [sealed.$personal.key] });
@@ -801,6 +844,10 @@ export interface PlanPayloadResealArgs {
    * The id of the aggregate, which names the person when the marks name no field.
    */
   readonly aggregateId: string;
+  /**
+   * Of the stored command it is the payload of.
+   */
+  readonly places: FieldPlaces;
   readonly clearIn?: ClearInFunction | undefined;
 }
 
@@ -817,6 +864,7 @@ export const planPayloadReseal: PlanPayloadResealFunction = ({
   marks: declared,
   payload,
   aggregateId,
+  places,
   clearIn,
 }) => {
   if (declared === null || !isRecord(payload)) return null;
@@ -831,9 +879,17 @@ export const planPayloadReseal: PlanPayloadResealFunction = ({
   return {
     person,
     opened: async (open) => {
-      const { fields, sealing } = await openMoved(payload, clear, moved, open, marks, clearIn);
+      const { fields, sealing } = await openMoved(
+        payload,
+        places,
+        clear,
+        moved,
+        open,
+        marks,
+        clearIn,
+      );
       if (sealing.length === 0) return null;
-      return { sealing, seal: (keyOf) => sealFields(fields, sealing, person, keyOf) };
+      return { sealing, seal: (keyOf) => sealFields(fields, sealing, places, person, keyOf) };
     },
   };
 };
@@ -856,6 +912,7 @@ const holdsValue = (value: unknown): boolean => value !== undefined && value !==
 // sealed under another category than the field's move to it only when `moves`.
 const planned = <Value>(
   event: StoredEvent,
+  places: FieldPlaces,
   marks: PersonalMarks,
   fields: Readonly<Record<string, unknown>>,
   clear: readonly string[],
@@ -879,6 +936,7 @@ const planned = <Value>(
     opened: async (open) => {
       const { fields: opened, sealing } = await openMoved(
         fields,
+        places,
         clear,
         moved,
         open,
@@ -916,6 +974,7 @@ export const planEventReseal: PlanEventResealFunction = ({
   processes,
   clearIn,
 }) => {
+  const places = eventPlaces(aggregates, event);
   const retired = isRetiredType(aggregates, event.aggregateType, event.type);
   if (retired && clearIn !== undefined) return null;
   const retiredMarks = (): RetiredMarks =>
@@ -940,6 +999,7 @@ export const planEventReseal: PlanEventResealFunction = ({
     const person = statePersonOf({ marks, state, instanceId: event.aggregateId });
     const plan = planned(
       event,
+      places,
       marks,
       state,
       clear,
@@ -949,6 +1009,7 @@ export const planEventReseal: PlanEventResealFunction = ({
         state: await sealState({
           marks,
           state: opened,
+          places,
           person: named,
           key: async (_person, category, field) => ({ key: await keyOf(field), category }),
         }),
@@ -973,11 +1034,12 @@ export const planEventReseal: PlanEventResealFunction = ({
   const person = marks.person === null ? event.aggregateId : personNamedBy(payload[marks.person]);
   const plan = planned(
     event,
+    places,
     marks,
     payload,
     clear,
     person,
-    (named, opened, sealing, keyOf) => sealFields(opened, sealing, named, keyOf),
+    (named, opened, sealing, keyOf) => sealFields(opened, sealing, places, named, keyOf),
     !retired && clearIn === undefined,
     clearIn,
   );
@@ -1048,6 +1110,16 @@ interface Undeclared {
   readonly derived: ReadonlySet<string>;
 }
 
+interface UndeclaredArgs {
+  readonly schema: z.ZodType | null;
+  // As the event holds it, and with every value it holds sealed opened.
+  readonly stored: unknown;
+  readonly opened: unknown;
+  readonly shape: (payload: unknown) => unknown;
+  readonly places: FieldPlaces;
+  readonly open: OpenSealedFunction;
+}
+
 // What the upcasts make of the payload as stored, or that payload when they make no object of it,
 // as when they cannot read an envelope where they expected a value.
 const passedAlong = (
@@ -1062,15 +1134,30 @@ const passedAlong = (
   }
 };
 
+export interface HoldingFunction {
+  (held: Readonly<Record<string, unknown>>, sealed: SealedValue): string | undefined;
+}
+
+/**
+ * The field that holds the envelope, whose nonce no other has.
+ */
+export const holding: HoldingFunction = (held, { $personal: { key, iv } }) =>
+  Object.keys(held).find((field) => {
+    const value = held[field];
+    return isSealed(value) && value.$personal.key === key && value.$personal.iv === iv;
+  });
+
 // A key no schema declares holds, once the upcasts ran over what was opened, an envelope they
-// passed along, which keeps it unopened, or a value they made from an opened one, which is sealed
-// again as `derived`: any value they did not pass along as it is counts as made from one.
-const undeclaredOf = (
-  schema: z.ZodType | null,
-  stored: unknown,
-  opened: unknown,
-  shape: (payload: unknown) => unknown,
-): Undeclared => {
+// passed along, which stays under the key it has, or a value they made from an opened one, which is
+// sealed again as `derived`: any value they did not pass along as it is counts as made from one.
+const undeclaredOf = async ({
+  schema,
+  stored,
+  opened,
+  shape,
+  places,
+  open,
+}: UndeclaredArgs): Promise<Undeclared> => {
   const derived = new Set<string>();
   if (!isRecord(opened) || !isRecord(stored) || !Object.values(stored).some(isSealed)) {
     return { current: opened, derived };
@@ -1078,8 +1165,14 @@ const undeclaredOf = (
   const current: Record<string, unknown> = { ...opened };
   const passed = passedAlong(stored, shape);
   for (const field of undeclaredIn(schema, opened)) {
-    if (isSealed(passed[field])) current[field] = passed[field];
-    else if (
+    const sealed = passed[field];
+    if (isSealed(sealed)) {
+      const from = holding(stored, sealed);
+      current[field] =
+        from === undefined || from === field
+          ? sealed
+          : await resealElsewhere({ sealed, from: places(from), to: places(field).place, open });
+    } else if (
       holdsValue(opened[field]) &&
       JSON.stringify(passed[field]) !== JSON.stringify(opened[field])
     ) {
@@ -1106,12 +1199,13 @@ const openedAll = async (
   payload: Readonly<Record<string, unknown>>,
   open: OpenSealedFunction,
   person: string,
+  places: FieldPlaces,
 ): Promise<OpenedPayload> => {
   const fields: Record<string, unknown> = { ...payload };
   const from = new Map<string, string>();
   for (const [field, value] of Object.entries(payload)) {
     if (!isSealed(value)) continue;
-    const opened = await open(value);
+    const opened = await open(value, places(field));
     fields[field] = opened?.value ?? null;
     if (opened !== null && value.$personal.person === person) from.set(field, value.$personal.key);
   }
@@ -1139,8 +1233,13 @@ const redactedFields = (payload: unknown): readonly string[] =>
 
 const NOTHING_REDACTED: RedactedFeeds = { fields: [], guessed: false };
 
-const upcastPlanOf = (event: StoredEvent, rewrite: UpcastRewrite, person: string): UpcastPlan => {
+const upcastPlanOf = (
+  { event, aggregates }: UpcastRewriteArgs,
+  rewrite: UpcastRewrite,
+  person: string,
+): UpcastPlan => {
   const { runtime, marks, state } = rewrite;
+  const places = eventPlaces(aggregates, event);
   const shaped = shapedOf(event, rewrite);
   const held = heldIn(event, rewrite);
   const redacted = redactedFields(held);
@@ -1152,10 +1251,17 @@ const upcastPlanOf = (event: StoredEvent, rewrite: UpcastRewrite, person: string
     person,
     schemaVersion: runtime.schemaVersion,
     opened: async (open) => {
-      const all = isRecord(held) ? await openedAll(held, open, person) : null;
+      const all = isRecord(held) ? await openedAll(held, open, person, places) : null;
       const stored = all?.fields ?? held;
       const shape = shaped(stored);
-      const { current, derived } = undeclaredOf(runtime.schema, held, shape, shaped);
+      const { current, derived } = await undeclaredOf({
+        schema: runtime.schema,
+        stored: held,
+        opened: shape,
+        shape: shaped,
+        places,
+        open,
+      });
       // What a redaction sealed for good reads `null` once opened: what it gives in the current
       // shape is sealed for good again there, never for the person. What holds fields it sealed is
       // a record.
@@ -1212,12 +1318,13 @@ const upcastPlanOf = (event: StoredEvent, rewrite: UpcastRewrite, person: string
         ...(feeds.guessed && gone.length > 0 ? { guessed: gone } : {}),
         seal: async (keyOf) => {
           if (!isRecord(current)) return withHolder(event, current);
-          const written = await sealFields(current, sealing, person, keyOf);
+          const written = await sealFields(current, sealing, places, person, keyOf);
           if (gone.length === 0) return withHolder(event, written);
           const disposable = await createDisposableKey();
           for (const field of gone) {
             written[field] = await seal({
               key: disposable,
+              place: places(field).place,
               person,
               category: fieldCategory(sealed, field),
               value: current[field],
@@ -1250,7 +1357,7 @@ const personIn = (event: StoredEvent, { marks, state }: UpcastRewrite, current: 
  * shape, and what the marks of today name in it is sealed as the event store seals it as it
  * appends, under the person it was sealed for, or else the one the current shape names. Nothing
  * it held sealed is written back in the clear under a key the current schema does not declare: an
- * envelope the upcasts carried there keeps it, unopened, and a value they made there from an
+ * envelope the upcasts carried there stays under the key it has, and a value they made there from an
  * opened one is sealed in the default category. `null` for any other event.
  */
 export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
@@ -1274,7 +1381,7 @@ export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
         : { bare: withHolder(event, current), schemaVersion: runtime.schemaVersion };
     }
   }
-  return upcastPlanOf(event, rewrite, person);
+  return upcastPlanOf(args, rewrite, person);
 };
 
 export interface PlanUpcastRewriteArgs extends UpcastRewriteArgs {
@@ -1288,5 +1395,5 @@ export interface PlanUpcastRewriteFunction {
 // `planUpcastReseal` of an event that names `person`.
 export const planUpcastRewrite: PlanUpcastRewriteFunction = ({ person, ...args }) => {
   const rewrite = rewriteOf(args);
-  return rewrite === null ? null : upcastPlanOf(args.event, rewrite, person);
+  return rewrite === null ? null : upcastPlanOf(args, rewrite, person);
 };

@@ -1,6 +1,8 @@
 import type { StoredPersonalField } from "../../adapter/storage/sealed-fields.ts";
 import type { FindManyArgs, Table, Where } from "../../adapter/storage/table.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
+import { asRead } from "../personal-data/crypto.ts";
+import { sameValueText } from "../shared/value-search.ts";
 import {
   indexesOf,
   type OpenedRow,
@@ -118,16 +120,24 @@ export interface SealedTableFunction {
 }
 
 export interface OpenRowsFunction {
-  (context: SealingContext, rows: readonly Row[]): Promise<readonly OpenedRow[]>;
+  (
+    context: SealingContext,
+    rows: readonly Row[],
+    selected?: boolean,
+  ): Promise<readonly OpenedRow[]>;
 }
 
-// Every row opened, none left unopened or out: what a projection reads of its own read model.
-export const openAll: OpenRowsFunction = (context, rows) =>
-  Promise.all(rows.map((stored) => openRow({ context, stored, hideRetained: false })));
+// Every row opened, none left unopened or out: what a projection reads of its own read model,
+// `selected` when a statement of its own answered them.
+export const openAll: OpenRowsFunction = (context, rows, selected = false) =>
+  Promise.all(rows.map((stored) => openRow({ context, stored, hideRetained: false, selected })));
 
 // The read model's table as projections and queries use it, over the adapter's: what is written
-// goes in sealed, what is read comes out opened. A patch of personal fields that does not name the
-// row's person reads the rows it changes first, to seal each under its person's key.
+// goes in sealed, what is read comes out opened. A patch of personal fields reads the rows it changes
+// first, to seal each value for its own row and under its person's key. One that names another person
+// throws `ConfigurationError` where it would leave a row with a personal value of the one before,
+// which their forgetting could then no longer find, and one that changes the primary key, where it
+// would leave a value sealed for the row it was.
 export const sealedTable: SealedTableFunction = ({
   context,
   table,
@@ -140,33 +150,67 @@ export const sealedTable: SealedTableFunction = ({
     return typeof value === "string" ? value : null;
   };
   const whole = async (row: Row): Promise<Row> =>
-    sealedValues({ context, values: row, person: personOf(row), whole: true });
+    sealedValues({
+      context,
+      values: row,
+      key: row[layout.primaryKey],
+      person: personOf(row),
+      whole: true,
+    });
   const opened = async (
     rows: readonly Row[],
     where: Where<Row> | undefined,
   ): Promise<readonly Row[]> => (await read(rows, where)).map(({ row }) => row);
+  // The values a row holds are its person's, under their key, and those sealed are its own: they
+  // never go to someone else, or to another row, with it.
+  const checkIdentity = (patch: Row, rows: readonly Row[]): void => {
+    const { person, primaryKey } = layout;
+    const left = layout.personal.filter(({ field }) => patch[field] === undefined);
+    const text = (value: unknown): string => sameValueText(asRead(value ?? null));
+    for (const row of rows) {
+      const holds = left.filter(({ field }) => row[field] !== undefined && row[field] !== null);
+      const changed = (name: string): boolean =>
+        patch[name] !== undefined && text(patch[name]) !== text(row[name]);
+      const [kept] = holds;
+      if (kept !== undefined && person !== null && changed(person)) {
+        throw new ConfigurationError(
+          `Read model "${layout.readModel}": an update names another person in "${person}" and leaves "${kept.field}", marked .personal(), which holds a value of the one before: write "${kept.field}" too, or delete the row and insert it again`,
+        );
+      }
+      const bound = holds.find(({ sealed }) => sealed);
+      if (bound !== undefined && changed(primaryKey)) {
+        throw new ConfigurationError(
+          `Read model "${layout.readModel}": an update changes "${primaryKey}", the primary key, and leaves "${bound.field}", marked .personal(), which is sealed for the row it was: write "${bound.field}" too, or delete the row and insert it again`,
+        );
+      }
+    }
+  };
   return {
     upsert: async (row) => table.upsert(await whole(row)),
     insert: async (row) => table.insert(await whole(row)),
     update: async (where, patch) => {
       const stored = await storedWhere({ context, where });
       const touches = layout.personal.some(({ field }) => patch[field] !== undefined);
+      const { person, primaryKey } = layout;
+      const names = [person, primaryKey].some((name) => name !== null && patch[name] !== undefined);
+      if (layout.personal.length === 0 || !(touches || names)) {
+        return table.update(stored ?? {}, patch);
+      }
+      const rows = await unfiltered.findMany(stored === undefined ? {} : { where: stored });
+      checkIdentity(patch, rows);
       if (!touches) return table.update(stored ?? {}, patch);
-      if (layout.person !== null && typeof patch[layout.person] === "string") {
+      for (const row of rows) {
+        const as = (name: string): Row => (patch[name] === undefined ? row : patch);
         const values = await sealedValues({
           context,
           values: patch,
-          person: personOf(patch),
+          key: as(primaryKey)[primaryKey],
+          person: person === null ? null : personOf(as(person)),
           whole: false,
         });
-        return table.update(stored ?? {}, values);
-      }
-      const rows = await unfiltered.findMany(stored === undefined ? {} : { where: stored });
-      const persons = new Set(rows.map(personOf));
-      for (const person of persons) {
-        const values = await sealedValues({ context, values: patch, person, whole: false });
+        // The condition as given when it matched one row alone: a key may read back altered.
         await table.update(
-          layout.person === null ? (stored ?? {}) : { ...stored, [layout.person]: person },
+          rows.length === 1 ? (stored ?? {}) : { ...stored, [primaryKey]: row[primaryKey] },
           values,
         );
       }

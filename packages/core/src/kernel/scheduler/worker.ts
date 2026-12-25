@@ -41,6 +41,7 @@ import { sealError } from "../personal-data/errors.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
 import { personOfEventNow } from "../personal-data/fresh-marks.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
+import { commandPlaces, letterPlaces } from "../personal-data/places.ts";
 import type { ForgetLedgerReconciliation } from "../personal-data/reconciliation.ts";
 import { REDACTION_SCRUB_COMMAND, type RedactionScrubPayload } from "../personal-data/redaction.ts";
 import { restrictedPersonOf } from "../personal-data/refusal.ts";
@@ -462,6 +463,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     reason: DeadLetterErrorType,
     event: StoredEvent | undefined,
   ): Promise<NewDeadLetter> => {
+    const id = ids.next();
     const person = await personOf(entry, event, error, storage.eventStore);
     // A scheduled command's payload needs nothing here: a forget cancels the command, so this run
     // has lost its claim and files no letter.
@@ -470,12 +472,13 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       person,
       keys: storage.personalKeys,
       read: event === undefined ? [] : openedUnder(event),
+      places: letterPlaces({ id, person }),
     });
     const now = clock.now().toISOString();
     if (delayedPolicies.isDelayedPolicy(entry)) {
       const payload = delayedPolicies.payloadOf(entry);
       return {
-        id: ids.next(),
+        id,
         kind: "policy",
         handler: payload.policy,
         eventId: payload.eventId,
@@ -496,7 +499,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       };
     }
     return {
-      id: ids.next(),
+      id,
       kind: "scheduled",
       handler: entry.command.type,
       eventId: entry.dedupeKey,
@@ -687,6 +690,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
           }
           const { payload, forgotten, opened } = await openCommandPayload({
             payload: entry.command.payload,
+            places: commandPlaces(stored),
             keys: storage.personalKeys,
           });
           // Its person was forgotten since the seal. A forget that cancelled the command leaves

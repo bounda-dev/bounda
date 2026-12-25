@@ -8,9 +8,10 @@ import type { Logger } from "../../contracts/logger.ts";
 import type { AccessOutcome } from "../../modules/audit.ts";
 import type { RecordAccess } from "../personal-data/access.ts";
 import { sealedKeys } from "../personal-data/commands.ts";
-import { openTextWith, textPersons } from "../personal-data/errors.ts";
+import { failureText, openTextWith } from "../personal-data/errors.ts";
 import { HELD_RECHECK_MS, stillOpens } from "../personal-data/held-text.ts";
 import { createPause } from "../personal-data/hold.ts";
+import { textPersons } from "../personal-data/places.ts";
 import { restrictedAmong } from "../personal-data/restricted-reads.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 import type { UnreadableRetentionStatus } from "../shared/retention-status.ts";
@@ -153,7 +154,7 @@ export const createSubscriberFailureRetention: CreateSubscriberFailureRetentionF
       const holds = await Promise.all(sealedUnder.map(restricted));
       if (!holds.includes(true)) {
         due.push({ failure, holders: sealedUnder });
-      } else if (await stillOpens(open, failure.errorMessage)) {
+      } else if (await stillOpens(open, failureText(failure))) {
         held += 1;
       } else {
         due.push({ failure, holders: [] });

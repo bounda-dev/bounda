@@ -4,7 +4,11 @@ import {
   DEFAULT_PERSONAL_CATEGORY,
   type SealedValue,
 } from "../../adapter/storage/personal-key-store.ts";
-import { DeadLetterNotRetriableError, ValidationError } from "../../contracts/errors.ts";
+import {
+  DeadLetterNotRetriableError,
+  SealedElsewhereError,
+  ValidationError,
+} from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { PersonalDataForgottenEvent } from "../../modules/bounda-events.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
@@ -15,6 +19,8 @@ import { createRecordingLogger, keysOver, newStoredKey, removeKeys } from "../te
 import { heldCommandFields, openCommandPayload, sealCommandPayload } from "./commands.ts";
 import { isSealed } from "./crypto.ts";
 import { type PersonalMarks, personalMarksOf } from "./marks.ts";
+import { commandPlaces, type StoredCommandIdentity } from "./places.ts";
+import type { FieldPlaces } from "./sealed-place.ts";
 
 const received: unknown[] = [];
 // Runs inside `remindCustomer`'s handler once, before it answers.
@@ -138,9 +144,18 @@ describe("sealCommandPayload and openCommandPayload", () => {
   const marks = (shape: z.ZodRawShape) =>
     personalMarksOf({ schema: z.object(shape), path: "aggregates.customer.commands.c" });
 
+  const placesFor = (type: string, ...persons: readonly string[]): FieldPlaces =>
+    commandPlaces({
+      dedupeKey: "command:c",
+      type,
+      aggregateId: "c-1",
+      persons: (persons.length === 0 ? ["c-1"] : persons).map((person) => ({ person })),
+    });
+
   it("seals the marked fields with the key of the aggregate's person, creating it", async () => {
     const storage = await memory().createStorage();
     const sealed = await sealCommandPayload({
+      dedupeKey: "command:c",
       type: "RemindCustomer",
       aggregateId: "c-1",
       payload: { customerId: "c-1", email: "ana@example.com" },
@@ -152,7 +167,13 @@ describe("sealCommandPayload and openCommandPayload", () => {
     const payload = sealed.payload as { customerId: unknown; email: unknown };
     expect(payload.customerId).toBe("c-1");
     expect(isSealed(payload.email)).toBe(true);
-    expect(await openCommandPayload({ payload, keys: keysOver(storage.personalKeys) })).toEqual({
+    expect(
+      await openCommandPayload({
+        payload,
+        places: placesFor("RemindCustomer"),
+        keys: keysOver(storage.personalKeys),
+      }),
+    ).toEqual({
       payload: { customerId: "c-1", email: "ana@example.com" },
       forgotten: false,
       opened: [{ person: "c-1", fingerprint: key?.fingerprint }],
@@ -163,6 +184,7 @@ describe("sealCommandPayload and openCommandPayload", () => {
   it("seals the fields of each category under the person's key of that category", async () => {
     const storage = await memory().createStorage();
     const sealed = await sealCommandPayload({
+      dedupeKey: "command:c",
       type: "RemindCustomer",
       aggregateId: "c-1",
       payload: { email: "ana@example.com", iban: "ES00", name: "Ana" },
@@ -191,7 +213,13 @@ describe("sealCommandPayload and openCommandPayload", () => {
       key: invoices?.fingerprint,
     });
     await storage.personalKeys.remove("c-1", invoices?.fingerprint ?? "");
-    expect(await openCommandPayload({ payload, keys: keysOver(storage.personalKeys) })).toEqual({
+    expect(
+      await openCommandPayload({
+        payload,
+        places: placesFor("RemindCustomer"),
+        keys: keysOver(storage.personalKeys),
+      }),
+    ).toEqual({
       payload: { email: "ana@example.com", iban: null, name: "Ana" },
       forgotten: true,
       opened: [{ person: "c-1", fingerprint: profile?.fingerprint }],
@@ -211,6 +239,7 @@ describe("sealCommandPayload and openCommandPayload", () => {
       await newStoredKey(),
     );
     const sealed = await sealCommandPayload({
+      dedupeKey: "command:c",
       type: "IntroduceFriend",
       aggregateId: "c-1",
       payload: { customerId: "c-1", friendId: "f-1", note: "old friend" },
@@ -231,6 +260,7 @@ describe("sealCommandPayload and openCommandPayload", () => {
     ] as const) {
       expect(
         await sealCommandPayload({
+          dedupeKey: "command:c",
           type: "IntroduceFriend",
           aggregateId: "c-1",
           payload,
@@ -248,6 +278,7 @@ describe("sealCommandPayload and openCommandPayload", () => {
       const storage = await memory().createStorage();
       await expect(
         sealCommandPayload({
+          dedupeKey: "command:c",
           type: "IntroduceFriend",
           aggregateId: "c-1",
           payload: { friendId, note: "hi" },
@@ -274,6 +305,7 @@ describe("sealCommandPayload and openCommandPayload", () => {
     ] as const) {
       await expect(
         sealCommandPayload({
+          dedupeKey: "command:c",
           type: "IntroduceFriend",
           aggregateId: "c-1",
           payload,
@@ -293,6 +325,7 @@ describe("sealCommandPayload and openCommandPayload", () => {
   it("opens to null, telling it forgotten, a field whose key is gone or was replaced", async () => {
     const storage = await memory().createStorage();
     const { payload } = await sealCommandPayload({
+      dedupeKey: "command:c",
       type: "RemindCustomer",
       aggregateId: "c-1",
       payload: { email: "ana@example.com", plan: "pro" },
@@ -306,18 +339,27 @@ describe("sealCommandPayload and openCommandPayload", () => {
       opened: [],
       envelopes: { email: { person: "c-1", category: DEFAULT_PERSONAL_CATEGORY } },
     };
-    expect(await openCommandPayload({ payload, keys: keysOver(storage.personalKeys) })).toEqual(
-      forgotten,
-    );
+    expect(
+      await openCommandPayload({
+        payload,
+        places: placesFor("RemindCustomer"),
+        keys: keysOver(storage.personalKeys),
+      }),
+    ).toEqual(forgotten);
     await storage.personalKeys.add("c-1", DEFAULT_PERSONAL_CATEGORY, await newStoredKey());
-    expect(await openCommandPayload({ payload, keys: keysOver(storage.personalKeys) })).toEqual(
-      forgotten,
-    );
+    expect(
+      await openCommandPayload({
+        payload,
+        places: placesFor("RemindCustomer"),
+        keys: keysOver(storage.personalKeys),
+      }),
+    ).toEqual(forgotten);
   });
 
   it("names a person by a numeric id, as text", async () => {
     const storage = await memory().createStorage();
     const sealed = await sealCommandPayload({
+      dedupeKey: "command:c",
       type: "IntroduceFriend",
       aggregateId: "c-1",
       payload: { friendId: 7, note: "hi" },
@@ -337,6 +379,7 @@ describe("sealCommandPayload and openCommandPayload", () => {
     const sealedFor = async (friendId: string, a: string, b: string) =>
       (
         await sealCommandPayload({
+          dedupeKey: "command:c",
           type: "IntroduceFriend",
           aggregateId: "c-1",
           payload: { friendId, a, b },
@@ -344,6 +387,7 @@ describe("sealCommandPayload and openCommandPayload", () => {
           keys: keysOver(storage.personalKeys),
         })
       ).payload as Record<string, unknown>;
+    const introduced = placesFor("IntroduceFriend", "f-1", "f-2");
     const ana = await sealedFor("f-1", "a1", "b1");
     const bo = await sealedFor("f-2", "a2", "b2");
     const reads: string[] = [];
@@ -356,7 +400,7 @@ describe("sealCommandPayload and openCommandPayload", () => {
     });
     const anaKey = await storage.personalKeys.get("f-1", DEFAULT_PERSONAL_CATEGORY);
     const boKey = await storage.personalKeys.get("f-2", DEFAULT_PERSONAL_CATEGORY);
-    expect(await openCommandPayload({ payload: ana, keys })).toEqual({
+    expect(await openCommandPayload({ payload: ana, places: introduced, keys })).toEqual({
       payload: { friendId: "f-1", a: "a1", b: "b1" },
       forgotten: false,
       opened: [{ person: "f-1", fingerprint: anaKey?.fingerprint }],
@@ -366,7 +410,9 @@ describe("sealCommandPayload and openCommandPayload", () => {
       },
     });
     expect(reads).toEqual(["f-1"]);
-    expect(await openCommandPayload({ payload: { a: ana.a, b: bo.b }, keys })).toEqual({
+    expect(
+      await openCommandPayload({ payload: { a: ana.a, b: bo.b }, places: introduced, keys }),
+    ).toEqual({
       payload: { a: "a1", b: "b2" },
       forgotten: false,
       opened: [
@@ -380,10 +426,54 @@ describe("sealCommandPayload and openCommandPayload", () => {
     });
   });
 
+  it("opens a field only in the command it was sealed for, and only for those that command names", async () => {
+    const storage = await memory().createStorage();
+    const keys = keysOver(storage.personalKeys);
+    const { payload } = await sealCommandPayload({
+      dedupeKey: "command:c",
+      type: "RemindCustomer",
+      aggregateId: "c-1",
+      payload: { email: "ana@example.com", backup: "ana@example.org" },
+      marks: marks({ email: personal(z.email()), backup: personal(z.email()) }),
+      keys,
+    });
+    const { email, backup } = payload as Record<string, unknown>;
+    const own = {
+      dedupeKey: "command:c",
+      type: "RemindCustomer",
+      aggregateId: "c-1",
+      persons: [{ person: "c-1" }],
+    };
+    const open = (held: unknown, command: StoredCommandIdentity) =>
+      openCommandPayload({ payload: held, places: commandPlaces(command), keys });
+    expect(await open(payload, own)).toMatchObject({
+      payload: { email: "ana@example.com", backup: "ana@example.org" },
+    });
+    for (const other of [
+      { ...own, dedupeKey: "command:d" },
+      { ...own, type: "CallCustomer" },
+      { ...own, aggregateId: "c-2" },
+      { ...own, persons: [{ person: "c-2" }] },
+      { ...own, persons: [] },
+      { ...own, persons: undefined },
+    ]) {
+      await expect(open(payload, other)).rejects.toThrow(SealedElsewhereError);
+    }
+    await expect(open({ email: backup, backup: email }, own)).rejects.toThrow(
+      'The sealed value in "email" of command RemindCustomer, scheduled as command:c does not open there',
+    );
+  });
+
   it("opens a payload that holds nothing sealed as it is", async () => {
     const storage = await memory().createStorage();
     for (const payload of [{ email: "ana@example.com" }, "text", null]) {
-      expect(await openCommandPayload({ payload, keys: keysOver(storage.personalKeys) })).toEqual({
+      expect(
+        await openCommandPayload({
+          payload,
+          places: placesFor("RemindCustomer"),
+          keys: keysOver(storage.personalKeys),
+        }),
+      ).toEqual({
         payload,
         forgotten: false,
         opened: [],

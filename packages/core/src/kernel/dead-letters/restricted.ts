@@ -10,6 +10,7 @@ import {
 import type { Logger } from "../../contracts/logger.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { sealError } from "../personal-data/errors.ts";
+import { letterPlaces } from "../personal-data/places.ts";
 import { restrictedPersonOf } from "../personal-data/refusal.ts";
 import { classifyFailure } from "../shared/retry.ts";
 import type { UnitOfWork } from "../unit-of-work/unit-of-work.ts";
@@ -85,7 +86,13 @@ export const createRestrictedRetries: CreateRestrictedRetriesFunction = ({
       person,
       ...(statePerson === null ? {} : { statePerson }),
       errorType: "terminal",
-      ...(await sealError({ error, person, statePerson, keys: storage.personalKeys })),
+      ...(await sealError({
+        error,
+        person,
+        statePerson,
+        keys: storage.personalKeys,
+        places: letterPlaces(letter),
+      })),
       attempts: letter.attempts + 1,
       lastFailedAt: clock.now().toISOString(),
     });

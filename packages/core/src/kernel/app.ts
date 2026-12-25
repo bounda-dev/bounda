@@ -82,7 +82,12 @@ import type { SubscriberFailures } from "./dispatch/subscriber-failures.ts";
 import { appStorage } from "./events/app-event-store.ts";
 import { createGlobalStream, type GlobalStream } from "./events/global-stream.ts";
 import { withEventGuard } from "./events/guarded-storage.ts";
-import { type StreamNames, streamNamesOf, withLineage } from "./events/stream-lineage.ts";
+import {
+  type StreamNames,
+  streamNamesOf,
+  withLineage,
+  withStreamNames,
+} from "./events/stream-lineage.ts";
 import { forgottenApp } from "./forgotten-app.ts";
 import { createHostLog } from "./host-log.ts";
 import { lawsOf } from "./laws/declared.ts";
@@ -1076,7 +1081,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // the identity of its aggregate's or process's lineage, and the marks and the walk key each
     // event's lineage by the identity recorded.
     const storedLineageNames = await raw.eventStore.lineageNames();
-    const lineage = storedLineageOf({
+    const recordedLineage = storedLineageOf({
       aggregates: registered,
       processes: builtProcesses,
       names: storedLineageNames,
@@ -1084,13 +1089,17 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     });
     const processDefinitions = withProcessIdentities(
       builtProcesses,
-      lineage.aggregates,
-      lineage.processes,
+      recordedLineage.aggregates,
+      recordedLineage.processes,
     );
     const streams = streamNamesOf({
-      aggregates: lineage.aggregates,
+      aggregates: recordedLineage.aggregates,
       processes: processDefinitions,
     });
+    const lineage = {
+      ...recordedLineage,
+      aggregates: withStreamNames(recordedLineage.aggregates, streams),
+    };
     const adapted = withLineage({ storage: raw, names: streams });
     // Before the checks below read the types and marks: seeds land in the storage the app reads.
     const seeded = await test?.seed({ storage: adapted, aggregates: lineage.aggregates, streams });
@@ -1712,6 +1721,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const { reseal, rotation } = createRekeying({
       hierarchy,
       databaseKey,
+      aggregates,
       written,
       wrapping,
       readModels,

@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import type { SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import { testSealedValue } from "../../adapter/testing/fixtures.ts";
 import type { CommandOf } from "../aggregate/runtime.ts";
 import type { StoredCommand } from "../command/stored-commands.ts";
 import { planCommandRewrite, rewriteCommand } from "./command-rewrite.ts";
 import type { OpenedPayload } from "./commands.ts";
-import { createDisposableKey, isSealed } from "./crypto.ts";
+import { createDisposableKey, isSealed, seal, unseal } from "./crypto.ts";
 import type { Envelopes } from "./event-store.ts";
+import { commandPlaces } from "./places.ts";
 
 const commandOf = (
   upcasts: readonly ((payload: never) => unknown)[] | CommandOf["command"]["upcasts"],
@@ -24,10 +26,12 @@ const commandOf = (
   }) as unknown as CommandOf;
 
 const stored: StoredCommand = {
+  dedupeKey: "command:c",
   type: "RemindCustomer",
   aggregateId: "o-1",
   timestamp: "2026-06-01T00:00:00.000Z",
   schemaVersion: 1,
+  persons: [],
 };
 
 const ADA = testSealedValue("c-1", "1");
@@ -57,6 +61,8 @@ describe("planCommandRewrite", () => {
       person: "c-1",
       persons: ["c-1"],
       schemaVersion: 2,
+      renamed: {},
+      places: expect.any(Function),
       sealing: [{ field: "email", person: "c-1", category: "contact", from: [] }],
       current: { customerId: "c-1", name: ADA, email: "ada@example.com" },
     });
@@ -164,6 +170,8 @@ describe("planCommandRewrite", () => {
       person: "c-1",
       persons: ["c-1", "c-9"],
       schemaVersion: 2,
+      renamed: {},
+      places: expect.any(Function),
       sealing: [
         {
           field: "email",
@@ -220,6 +228,8 @@ describe("planCommandRewrite", () => {
       person: "c-1",
       persons: ["c-1"],
       schemaVersion: 2,
+      renamed: {},
+      places: expect.any(Function),
       sealing: [{ field: "email", person: "c-1", category: "contact", from: [ADA.$personal.key] }],
       current: { customerId: "c-1", email: "ada@example.com" },
     });
@@ -243,6 +253,8 @@ describe("planCommandRewrite", () => {
       person: "c-9",
       persons: ["c-9"],
       schemaVersion: 2,
+      renamed: {},
+      places: expect.any(Function),
       sealing: [
         {
           field: "email",
@@ -311,6 +323,8 @@ describe("planCommandRewrite", () => {
   });
 });
 
+const places = commandPlaces({ ...stored, persons: [{ person: "c-1" }, { person: "c-9" }] });
+
 describe("rewriteCommand", () => {
   it("seals each value under the key chosen for it, naming whom it is sealed for", async () => {
     const key = await createDisposableKey();
@@ -320,6 +334,8 @@ describe("rewriteCommand", () => {
         person: "c-1",
         persons: ["c-1", "c-9"],
         schemaVersion: 2,
+        places,
+        renamed: {},
         sealing: [
           { field: "name", person: "c-1", category: "contact", from: [] },
           { field: "email", person: "c-1", category: "contact", from: ["k"] },
@@ -337,12 +353,22 @@ describe("rewriteCommand", () => {
         chosen.push(`${field}:${person}:${category}:${from}`);
         return { key, discarded: person === "c-9" };
       },
+      async () => null,
     );
     expect(chosen).toEqual(["name:c-1:contact:", "email:c-1:contact:k", "phone:c-9:contact:"]);
     expect(written.discarded).toBe(true);
     const kept = await rewriteCommand(
-      { person: "c-1", persons: ["c-1"], schemaVersion: 2, sealing: [], current: { old: ADA } },
+      {
+        person: "c-1",
+        persons: ["c-1"],
+        schemaVersion: 2,
+        places,
+        renamed: {},
+        sealing: [],
+        current: { old: ADA },
+      },
       async () => ({ key, discarded: true }),
+      async () => null,
     );
     expect(kept).toEqual({
       payload: { old: ADA },
@@ -353,10 +379,47 @@ describe("rewriteCommand", () => {
     for (const field of ["name", "email", "phone", "old"]) {
       expect(isSealed(written.payload[field])).toBe(true);
     }
+    expect(
+      await unseal({ key, sealed: written.payload.phone as SealedValue, ...places("phone") }),
+    ).toBe("600");
     expect(written.sealedFor).toEqual([
       { person: "c-1", fingerprint: key.fingerprint },
       { person: "c-9", fingerprint: key.fingerprint },
       { person: "c-1", fingerprint: ADA.$personal.key },
     ]);
+  });
+
+  it("seals anew, under the key it has, a value its command keeps in a field of another name", async () => {
+    const key = await createDisposableKey();
+    const seal1 = (field: string, value: string) =>
+      seal({ key, place: places(field).place, person: "c-1", category: "contact", value });
+    const [mail, gone] = [await seal1("mail", "ada@example.com"), await seal1("tel", "600")];
+    const asked: unknown[] = [];
+    const { payload, sealedFor, discarded } = await rewriteCommand(
+      {
+        person: "c-1",
+        persons: ["c-1"],
+        schemaVersion: 2,
+        places,
+        sealing: [],
+        current: { email: mail, phone: gone },
+        renamed: { email: { sealed: mail, from: "mail" }, phone: { sealed: gone, from: "tel" } },
+      },
+      async () => {
+        throw new Error("nothing to choose a key for");
+      },
+      async (sealed, at) => {
+        asked.push(at);
+        return sealed === gone ? null : { value: await unseal({ key, sealed, ...at }), key };
+      },
+    );
+    expect(asked).toEqual([places("mail"), places("tel")]);
+    const moved = payload.email as SealedValue;
+    expect(moved.$personal).toMatchObject({ category: "contact", key: key.fingerprint });
+    expect(await unseal({ key, sealed: moved, ...places("email") })).toBe("ada@example.com");
+    // Whose key is gone opens nowhere, so it stays as it is.
+    expect(payload.phone).toEqual(gone);
+    expect(sealedFor).toEqual([{ person: "c-1", fingerprint: key.fingerprint }]);
+    expect(discarded).toBe(false);
   });
 });

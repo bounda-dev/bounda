@@ -59,6 +59,8 @@ export {
   ScheduledClaimLostError,
   SchemaAheadError,
   type SchemaAheadErrorArgs,
+  SealedElsewhereError,
+  type SealedElsewhereErrorArgs,
   SnapshotError,
   StorageSchemaTooNewError,
   type StorageSchemaTooNewErrorArgs,

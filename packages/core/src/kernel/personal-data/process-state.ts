@@ -2,6 +2,7 @@ import { ValidationError } from "../../contracts/errors.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { isSealed, type PersonalKey, seal } from "./crypto.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import type { FieldPlaces } from "./sealed-place.ts";
 
 export interface LifecycleStateOfFunction {
   (payload: unknown): Readonly<Record<string, unknown>> | null;
@@ -80,6 +81,10 @@ export interface SealedUnder {
 export interface SealStateArgs {
   readonly marks: PersonalMarks;
   readonly state: Readonly<Record<string, unknown>>;
+  /**
+   * Of the lifecycle event that carries the state.
+   */
+  readonly places: FieldPlaces;
   readonly person: string;
   /**
    * `null` for a field no one may read, which is stored as `null`.
@@ -98,13 +103,14 @@ export interface SealStateFunction {
  * written before its fields were marked can be sealed in place with what it still has in the
  * clear.
  */
-export const sealState: SealStateFunction = async ({ marks, state, person, key }) => {
+export const sealState: SealStateFunction = async ({ marks, state, places, person, key }) => {
   const sealed: Record<string, unknown> = { ...state };
   for (const field of marks.fields) {
     const value = state[field];
     if (!holdsValue(value) || isSealed(value)) continue;
     const under = await key(person, fieldCategory(marks, field), field);
-    sealed[field] = under === null ? null : await seal({ ...under, person, value });
+    sealed[field] =
+      under === null ? null : await seal({ ...under, place: places(field).place, person, value });
   }
   return sealed;
 };
@@ -113,6 +119,7 @@ export interface SealLifecycleEventArgs<Event extends LifecycleEvent> {
   readonly process: string;
   readonly marks: PersonalMarks;
   readonly event: Event;
+  readonly places: FieldPlaces;
   readonly key: SealStateArgs["key"];
 }
 
@@ -135,6 +142,7 @@ export const sealLifecycleEvent: SealLifecycleEventFunction = async ({
   process,
   marks,
   event,
+  places,
   key,
 }) => {
   const state = lifecycleStateOf(event.payload);
@@ -147,7 +155,7 @@ export const sealLifecycleEvent: SealLifecycleEventFunction = async ({
     ...event,
     payload: {
       ...(event.payload as object),
-      state: await sealState({ marks, state, person, key }),
+      state: await sealState({ marks, state, places, person, key }),
     },
     person,
   };

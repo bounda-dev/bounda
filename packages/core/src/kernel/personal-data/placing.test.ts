@@ -14,10 +14,10 @@ import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { withReadGuard } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processAggregateType } from "../process/lifecycle.ts";
-import { newStoredKey, openedKey, testWrapping } from "../test-support.ts";
+import { createTestSealer, newStoredKey, openedKey, testWrapping } from "../test-support.ts";
 import { BACKFILL_PREFIX } from "./backfill.ts";
 import { buildPersonalCategories } from "./categories.ts";
-import { seal } from "./crypto.ts";
+import { commandPlaces, eventPlaces } from "./places.ts";
 import { createValuePlacing } from "./placing.ts";
 import { NEVER_DUE } from "./reconciliation.ts";
 import { NO_STORED_MARKS } from "./stored-marks.ts";
@@ -76,6 +76,7 @@ const aggregatesOf = (ordered: object): AggregatesRuntime =>
     ]),
     storedMarks: NO_STORED_MARKS,
     retiredAggregates: [],
+    storedStream: (type: string) => type,
   }) as unknown as AggregatesRuntime;
 
 const AGGREGATES = aggregatesOf({ personal, schemaVersion: 1 });
@@ -130,6 +131,7 @@ const opened = async (
   const orders = await newStoredKey();
   await storage.personalKeys.add("c-1", "orders", orders);
   const told: string[] = [];
+  const sealer = createTestSealer();
   const placing = createValuePlacing({
     storage,
     categories,
@@ -143,7 +145,12 @@ const opened = async (
     retentionDue: NEVER_DUE,
   });
   const sealedIn = async (category: string, key = orders, person = "c-1") => ({
-    address: await seal({ key: await openedKey(key), person, category, value: "1 Main St" }),
+    address: await sealer.seal({
+      key: await openedKey(key),
+      person,
+      category,
+      value: "1 Main St",
+    }),
   });
   const versions = new Map<string, number>();
   const write = async (
@@ -154,6 +161,8 @@ const opened = async (
   ): Promise<void> => {
     const expectedVersion = versions.get(aggregateType) ?? 0;
     versions.set(aggregateType, expectedVersion + 1);
+    const id = `${aggregateType}-${expectedVersion}`;
+    const event = { id, aggregateType, aggregateId: "c-1", type, person: "c-1" };
     await storage.eventStore.append({
       aggregateType,
       aggregateId: "c-1",
@@ -167,8 +176,8 @@ const opened = async (
             type,
           }),
           metadata: { ...testMetadata, schemaVersion },
-          id: `${aggregateType}-${expectedVersion}`,
-          payload,
+          id,
+          payload: await sealer.keptIn(payload, eventPlaces(aggregates, event)),
           timestamp,
           person: "c-1",
         },
@@ -196,6 +205,7 @@ const opened = async (
     orders,
     placing,
     told,
+    sealer,
     sealedIn,
     write,
     events,
@@ -431,7 +441,7 @@ describe("before a forgetting asked for now", () => {
     await placing.now("c-1", () => true);
     expect((await events())[0]?.payload).toMatchObject({
       address: { $personal: { category: "audits" } },
-      partner,
+      partner: { $personal: { person: "c-2", key: other.fingerprint, category: "orders" } },
     });
   });
 
@@ -677,7 +687,7 @@ describe("a forgetting applied again", () => {
 
   describe("to what waits in the stores of commands", () => {
     const stores = async () => {
-      const { storage, placing, sealedIn } = await opened();
+      const { storage, placing, sealer, sealedIn } = await opened();
       const reaches = (asked: string): Promise<boolean> =>
         placing.reaches(storage, "c-1", asked, ({ category }) => category === "orders");
       const declare = (field: AcceptedField): Promise<void> =>
@@ -693,9 +703,11 @@ describe("a forgetting applied again", () => {
         return [{ person: "c-1", fingerprint: $personal.key }];
       };
       const schedule = async (type: string, payload: object, schemaVersion = 2): Promise<void> => {
+        const dedupeKey = `${type}:${schemaVersion}`;
+        const places = commandPlaces({ dedupeKey, type, aggregateId: "c-1" });
         await storage.scheduler.schedule({
-          dedupeKey: `${type}:${schemaVersion}`,
-          command: { type, aggregateId: "c-1", payload },
+          dedupeKey,
+          command: { type, aggregateId: "c-1", payload: await sealer.keptIn(payload, places) },
           executeAt: new Date(day(90)),
           scheduledAt: new Date(day(1)),
           schemaVersion,
@@ -704,8 +716,14 @@ describe("a forgetting applied again", () => {
         });
       };
       const file = async (kind: "policy" | "scheduled", payload: object): Promise<void> => {
+        const letter = testDeadLetter(kind);
+        const places = commandPlaces({
+          dedupeKey: letter.eventId,
+          type: "Remind",
+          aggregateId: "c-1",
+        });
         await storage.deadLetterStore.add({
-          ...testDeadLetter(kind),
+          ...letter,
           kind,
           eventType: "Remind",
           aggregateType: "customer",
@@ -713,7 +731,7 @@ describe("a forgetting applied again", () => {
           person: "c-1",
           schemaVersion: 2,
           firstFailedAt: day(1),
-          payload,
+          payload: await sealer.keptIn(payload, places),
           persons: await persons(payload),
         });
       };

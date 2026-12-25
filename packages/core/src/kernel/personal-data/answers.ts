@@ -1,4 +1,8 @@
-import type { DispatchOutcome, StoredAnswer } from "../../adapter/storage/idempotency-store.ts";
+import type {
+  DispatchOutcome,
+  IdempotencyRecord,
+  StoredAnswer,
+} from "../../adapter/storage/idempotency-store.ts";
 import {
   DEFAULT_PERSONAL_CATEGORY,
   type KeyedPerson,
@@ -10,6 +14,8 @@ import { sealedKeys } from "./commands.ts";
 import { isSealed, seal, unseal } from "./crypto.ts";
 import { isEarlierAnswer } from "./earlier-answers.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import { answerPlace } from "./places.ts";
+import { sealedElsewhere } from "./sealed-place.ts";
 import { type CategoryKey, inSealingOrder, type PersonalKeys } from "./wrapped-keys.ts";
 
 // `key` is the caller's. `marks` is the fingerprint of the marks it was sealed under, `null` in an
@@ -30,6 +36,8 @@ export interface AnswerSealing {
 
 export interface SealAnswerArgs extends AnswerSealing {
   readonly answer: RememberedAnswer;
+  // What the store files it under.
+  readonly filed: string;
   // Whom the command touches.
   readonly person: string | null;
   // The person gets a key of every category the payload holds a value of, so forgetting that
@@ -88,11 +96,13 @@ export const sealAnswer: SealAnswerFunction = async ({
   keys,
   atRest,
   answer,
+  filed,
   person,
   marks,
   payload,
   read,
 }) => {
+  const { place } = answerPlace({ key: filed, persons: [] });
   if (atRest === null) return { answer: { ...answer }, persons: [] };
   const persons = [
     ...new Set([...(person === null ? [] : [person]), ...read.map((r) => r.person)]),
@@ -108,7 +118,7 @@ export const sealAnswer: SealAnswerFunction = async ({
     );
     if (layers === null) return { answer: null, persons: [] };
     for (const { category, key } of layers) {
-      sealed = await seal({ key, person: one, category, value: sealed });
+      sealed = await seal({ key, place, person: one, category, value: sealed });
       named.set(keyedPersonId({ person: one, fingerprint: key.fingerprint }), {
         person: one,
         fingerprint: key.fingerprint,
@@ -116,29 +126,33 @@ export const sealAnswer: SealAnswerFunction = async ({
     }
   }
   if (named.size > 0) return { answer: sealed as StoredAnswer, persons: [...named.values()] };
-  return { answer: await atRest.seal(JSON.stringify(answer)), persons: [] };
+  return { answer: await atRest.seal(JSON.stringify(answer), place), persons: [] };
 };
 
 export interface OpenAnswerArgs extends AnswerSealing {
-  readonly answer: StoredAnswer;
+  readonly record: IdempotencyRecord;
 }
 
 export interface OpenAnswerFunction {
   (args: OpenAnswerArgs): Promise<RememberedAnswer | null>;
 }
 
-// `null` once a key it was sealed under is gone. An app with keys keeps no answer in the clear:
-// one is from before answers were sealed, and is no answer.
-export const openAnswer: OpenAnswerFunction = async ({ keys, atRest, answer }) => {
-  if (atRest !== null && isEarlierAnswer(answer)) return null;
+// `null` for one erased, and once a key it was sealed under is gone. An app with keys keeps no answer
+// in the clear: one is from before answers were sealed, and is no answer.
+export const openAnswer: OpenAnswerFunction = async ({ keys, atRest, record }) => {
+  const { answer } = record;
+  if (answer === null || (atRest !== null && isEarlierAnswer(answer))) return null;
+  const at = answerPlace(record);
   let opened: unknown = answer;
   const keyOf = sealedKeys(keys);
   while (isSealed(opened)) {
     const { person, key } = opened.$personal;
-    opened = await unseal({ key: await keyOf(person, key), sealed: opened });
+    opened = await unseal({ key: await keyOf(person, key), sealed: opened, ...at });
     if (opened === null) return null;
   }
   if (!isSealedAtRest(opened)) return opened as RememberedAnswer;
   if (atRest === null) return null;
-  return JSON.parse(await atRest.open(opened)) as RememberedAnswer;
+  // What names nobody is sealed so, and is listed, kept back and forgotten for nobody.
+  if (at.named.length > 0) throw sealedElsewhere(at.place);
+  return JSON.parse(await atRest.open(opened, at.place)) as RememberedAnswer;
 };

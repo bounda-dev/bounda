@@ -19,6 +19,7 @@ discovers it the hard way. Each has its reason, and what to do meanwhile when th
 | [Copies of a tenant's key no configuration reaches](#copies-of-a-tenants-key-no-configuration-reaches) | Those in a store nothing names any more |
 | [A key copy of another lineage](#a-key-copy-of-another-lineage) | It stays until `--despite-lost-keys` |
 | [A store of your own defined anew for each tenant](#a-store-of-your-own-defined-anew-for-each-tenant) | Without `storeId` it counts as many |
+| [A database someone else writes to](#a-database-someone-else-writes-to) | They cannot read what is sealed, but can change what is not |
 | [What the access log does not see](#the-access-log) | Reads that go around the app's client |
 | [What the host log does not see](#the-host-log) | Refusals made before Bounda |
 | [What a restriction does not cover](#restricted-rows) | Fields in the clear read directly, and SQL that skips its check |
@@ -186,6 +187,22 @@ Give it a `storeId`, or define it outside the function.
 A forget ledger's definition that opens another store depending on the tenant **must** give a `storeId`.
 Otherwise every store it opens reads as one, and a tenant's entries left in another tenant's store are
 read where they are not.
+
+## A database someone else writes to
+
+A write that goes around the app, with a leaked connection string or in a copy altered before it is
+restored, is not detected as such. This is what whoever makes one gets without the app's keys:
+
+| They try to | What happens |
+| --- | --- |
+| Read a sealed value | They cannot |
+| Have the app open it in another record or field, or for someone else | It [does not open there](/personal-data/keys/#a-value-opens-only-where-it-was-sealed) |
+| Put a record back as it was before | It opens, as it was sealed there |
+| Change what is in the clear: an amount, the customer a command names beside a sealed address, the order or the number of the events | The app takes it for what happened |
+| Remove a value or a key | It reads as forgotten |
+
+So keep write access to the database to the app and to who operates it. A signature over the whole
+history, which would tell such a change, is not there yet.
 
 ## The access log
 

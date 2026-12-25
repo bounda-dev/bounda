@@ -7,14 +7,20 @@ import type {
 import type { RestrictionView } from "../../adapter/storage/restricted-persons.ts";
 import type { ErrorText } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { DeadLetterSettledError, NotFoundError } from "../../contracts/errors.ts";
+import {
+  DeadLetterSettledError,
+  NotFoundError,
+  SealedElsewhereError,
+} from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CallOutcome } from "../../modules/audit.ts";
 import { type LetterNames, letterUnderCurrentName, storedHandler } from "../aggregate/lineage.ts";
+import { letterCommandOf } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { checked, type RecordAccess, recorded } from "../personal-data/access.ts";
 import { type KeyOfFunction, openCommandPayload, sealedKeys } from "../personal-data/commands.ts";
-import { openTextWith, textPersons } from "../personal-data/errors.ts";
+import { letterText, openedText, openTextWith } from "../personal-data/errors.ts";
+import { commandPlaces, textPersons } from "../personal-data/places.ts";
 import {
   checkIncludeRestricted,
   type IncludeRestrictedOptions,
@@ -45,7 +51,9 @@ export interface DeadLetters {
    * `schemaVersion` it gives, and a `handler` that names a command takes the letters filed under
    * any of its names. A letter that names a person whose processing is restricted, or holds fields
    * a forgetting kept under a legal obligation, keeps them sealed, reading as `null`, and says
-   * `restricted`, unless `includeRestricted` names the basis it is read on.
+   * `restricted`, unless `includeRestricted` names the basis it is read on. Rejects with
+   * `SealedElsewhereError`, naming the letter, when one holds a sealed value that was not sealed for
+   * it: discard that one by its id.
    */
   list(
     args?: ListDeadLettersArgs,
@@ -86,7 +94,8 @@ export interface DeadLetters {
    * instance with `ProcessAbandoned` in the same transaction, acted by the client's actor: the
    * events parked behind it stay unhandled, and later ones are no longer parked. Rejects a letter
    * that is missing, and with `DeadLetterSettledError` one that is no longer `failed`, or that a
-   * retry settled while this ran.
+   * retry settled while this ran. What was not sealed for the letter reads as `null` in what it
+   * resolves to.
    */
   discard(id: string): Promise<DeadLetter>;
 }
@@ -187,6 +196,22 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
     return letter;
   };
 
+  // The letter with its text read as `null` and its payload as it is stored.
+  const unopened = (stored: StoredDeadLetter): DeadLetter => {
+    const {
+      errorMessage: _message,
+      errorStack,
+      payload,
+      ...letter
+    } = letterUnderCurrentName(names, stored);
+    return {
+      ...letter,
+      errorMessage: null,
+      ...(errorStack === undefined ? {} : { errorStack: null }),
+      ...(payload === undefined ? {} : { payload: sealedLeft(payload) }),
+    };
+  };
+
   // A forgotten person's error text and fields read as `null`, as an event's do; a restricted
   // person's stay sealed, read as `null` too, unless the view lets them out.
   const opened = async (
@@ -196,14 +221,13 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
     restricted: (person: string) => Promise<boolean> = restrictedAmong(storage.persons),
     letThrough: Set<string> = new Set(),
   ): Promise<DeadLetter> => {
-    const { errorMessage, errorStack, payload, ...letter } = letterUnderCurrentName(names, stored);
-    const sealed = (): DeadLetter => ({
-      ...letter,
-      errorMessage: null,
-      ...(errorStack === undefined ? {} : { errorStack: null }),
-      ...(payload === undefined ? {} : { payload: sealedLeft(payload) }),
-      restricted: true,
-    });
+    const {
+      errorMessage: _message,
+      errorStack: _stack,
+      payload,
+      ...letter
+    } = letterUnderCurrentName(names, stored);
+    const sealed = (): DeadLetter => ({ ...unopened(stored), restricted: true });
     for (const person of personsOf(letter)) {
       if (!(await restricted(person))) continue;
       if (view !== "all") return sealed();
@@ -213,21 +237,33 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
     const fields =
       payload === undefined
         ? undefined
-        : await openCommandPayload({ payload, keys: storage.personalKeys, keyOf });
+        : await openCommandPayload({
+            payload,
+            places: commandPlaces(letterCommandOf(stored)),
+            keys: storage.personalKeys,
+            keyOf,
+          });
     const kept = (fields?.opened ?? []).filter(({ retained }) => retained === true);
     if (view === "unrestricted" && kept.length > 0) return sealed();
     for (const { person } of kept) letThrough.add(person);
     return {
       ...letter,
-      errorMessage: await open(errorMessage),
-      ...(errorStack === undefined ? {} : { errorStack: await open(errorStack) }),
+      ...(await openedText(open, letterText(stored))),
       ...(fields === undefined ? {} : { payload: fields.payload }),
     };
   };
 
+  // A letter once settled: rejecting for what does not open in it, as `list` and `get` do, would say
+  // it was not.
+  const openedSettled = (letter: StoredDeadLetter): Promise<DeadLetter> =>
+    opened(letter).catch((error: unknown) => {
+      if (error instanceof SealedElsewhereError) return unopened(letter);
+      throw error;
+    });
+
   // The letter as its retry left it, with the `resolvedAt` the retry stored.
   const retried = async (letter: StoredDeadLetter): Promise<DeadLetter> => ({
-    ...(await opened((await storage.deadLetterStore.get(letter.id)) ?? letter)),
+    ...(await openedSettled((await storage.deadLetterStore.get(letter.id)) ?? letter)),
     status: "retried",
   });
 
@@ -372,7 +408,11 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
           handler: letterUnderCurrentName(names, letter).handler,
           ...actedBy(actor),
         });
-        return { ...(await opened(letter)), status: "discarded", resolvedAt: at.toISOString() };
+        return {
+          ...(await openedSettled(letter)),
+          status: "discarded",
+          resolvedAt: at.toISOString(),
+        };
       });
     },
   };

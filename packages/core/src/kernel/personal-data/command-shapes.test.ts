@@ -20,10 +20,12 @@ const commandOf = (
   }) as unknown as CommandOf;
 
 const stored = (schemaVersion: number): StoredCommand => ({
+  dedupeKey: "command:c",
   type: "RemindCustomer",
   aggregateId: "c-1",
   timestamp: "2026-06-01T00:00:00.000Z",
   schemaVersion,
+  persons: [],
 });
 
 const contact = { person: "c-1", category: "contact" };

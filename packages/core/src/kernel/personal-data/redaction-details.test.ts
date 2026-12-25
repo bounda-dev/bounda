@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { FixedClock } from "../../contracts/clock.ts";
@@ -22,12 +23,20 @@ import { stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { createApp } from "../app.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
-import { testWrapping } from "../test-support.ts";
-import { isSealed } from "./crypto.ts";
+import { scheduledCommandOf } from "../command/stored-commands.ts";
+import { appKeys, sealedTo, testWrapping } from "../test-support.ts";
+import { isSealed, type SealedValue } from "./crypto.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
+import { commandPlaces, eventPlaces } from "./places.ts";
 import { WITHDRAWAL_ATTEMPTS, WITHDRAWAL_BACKOFF_MS } from "./redact.ts";
-import { type RedactionScrubPayload, redactionScrubKey, redactWithin } from "./redaction.ts";
+import {
+  type RedactionScrubPayload,
+  redactionScrubKey,
+  redactWithin,
+  scrubPlaces,
+} from "./redaction.ts";
 import { refusalRowOf, withdrawalOf } from "./redaction-withdrawal.ts";
+import { openSealedWith } from "./resealing.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
 type Events = Record<string, (payload: unknown) => unknown>;
@@ -1180,18 +1189,28 @@ describe("redact, in detail", () => {
     ]);
   });
 
-  it("seals a value held in the clear, and keeps it for the read models only under a key the person holds, beside one sealed as the event held it", async () => {
-    const { app, register, appendRaw, target, scrubs } = await setUp();
+  it("seals a value held in the clear, and keeps it for the read models only under a key the person holds, beside one under the key the event held it under", async () => {
+    const adapter = memory();
+    const { app, register, appendRaw, target, scrubs } = await setUp(undefined, adapter);
     const registered = await register("ana", "ana@old.example");
     const clear = await appendRaw("ana", "ana", "ana@clear.example");
     await app.redact("ana", { events: [target(registered, ["email"]), target(clear, ["email"])] });
-    const [kept, ...others] = (await scrubs()).map(
-      ({ command }) => (command.payload as RedactionScrubPayload).values,
-    );
+    const [entry, ...others] = await scrubs();
+    if (entry === undefined) throw new Error("no scrub");
     expect(others).toEqual([]);
-    expect(kept).toEqual([(registered.payload as { email: unknown }).email, expect.anything()]);
-    expect(kept?.[1]).toMatchObject({ $personal: { person: "ana" } });
-    expect(kept?.[1]).not.toMatchObject({ $personal: { redacted: true } });
+    const { values } = entry.command.payload as RedactionScrubPayload;
+    const { email } = registered.payload as { readonly email: SealedValue };
+    expect(values).toHaveLength(2);
+    for (const { $personal } of values) {
+      expect($personal).toMatchObject({ person: "ana", key: email.$personal.key });
+      expect($personal).not.toHaveProperty("redacted");
+    }
+    const open = openSealedWith(await appKeys({ adapter }));
+    const places = scrubPlaces({ dedupeKey: entry.dedupeKey, personId: "ana" });
+    const kept = await Promise.all(
+      values.map((sealed, index) => open(sealed, places("values", index))),
+    );
+    expect(kept.map((opened) => opened?.value)).toEqual(["ana@old.example", "ana@clear.example"]);
     await app.runUntilIdle();
     const exported = await app.exportPersonalData("ana");
     expect(exported.events.find(({ id }) => id === clear.id)).toMatchObject({
@@ -1338,7 +1357,11 @@ describe("redact, in detail", () => {
   });
 
   it("cancels a command, and removes a letter, that holds an old value sealed for the person, though no mark names the field or the app no longer has the command, or in the clear where it marks it", async () => {
-    const { app, storage, commands, register, target, redactions } = await setUp();
+    const adapter = memory();
+    const { app, storage, commands, register, target, redactions } = await setUp(
+      undefined,
+      adapter,
+    );
     const registered = await register("ana", "ana@old.example");
     await commands.remindCustomer?.(
       { customerId: "ana", email: "ana@old.example", note: "n" },
@@ -1349,8 +1372,28 @@ describe("redact, in detail", () => {
       { delay: "2d" },
     );
     const [old, current] = await storage.scheduler.list();
-    const sealed = old?.command.payload as Record<string, unknown>;
-    const persons = old?.persons ?? [];
+    if (old === undefined || current === undefined) throw new Error("not scheduled");
+    const persons = old.persons ?? [];
+    const keys = await appKeys({ adapter });
+    // What one of them holds sealed, as the command another is filed as holds the same.
+    const sealedAs = async (
+      { dedupeKey, type }: { readonly dedupeKey: string; readonly type: string },
+      entry: ScheduledCommand,
+      named: (field: string) => string = (field) => field,
+    ): Promise<Record<string, unknown>> => {
+      const from = commandPlaces(scheduledCommandOf(entry));
+      const to = commandPlaces({ dedupeKey, type, aggregateId: "ana" });
+      return Object.fromEntries(
+        await Promise.all(
+          Object.entries(entry.command.payload as object).map(async ([field, value]) => [
+            named(field),
+            isSealed(value)
+              ? await sealedTo(keys, value, from(field), to(named(field)))
+              : (value as unknown),
+          ]),
+        ),
+      );
+    };
     const scheduled = (dedupeKey: string, type: string, payload: unknown) =>
       storage.scheduler.schedule({
         dedupeKey,
@@ -1361,10 +1404,12 @@ describe("redact, in detail", () => {
         persons,
       });
     // Sealed by code that had the command, or that marked one more field.
-    await scheduled("command:gone", "Gone", sealed);
-    await scheduled("command:former", "RemindCustomer", {
-      ...(current?.command.payload as Record<string, unknown>),
-      formerEmail: sealed.email,
+    const gone = { dedupeKey: "command:gone", type: "Gone" };
+    await scheduled(gone.dedupeKey, gone.type, await sealedAs(gone, old));
+    const former = { dedupeKey: "command:former", type: "RemindCustomer" };
+    await scheduled(former.dedupeKey, former.type, {
+      ...(await sealedAs(former, old, (field) => (field === "email" ? "formerEmail" : field))),
+      ...(await sealedAs(former, current)),
     });
     // Held in the clear where the command marks it, as code before the mark wrote it.
     const clear = { customerId: "ana", email: "ana@old.example", note: "n" };
@@ -1393,13 +1438,13 @@ describe("redact, in detail", () => {
       id: "gone-letter",
       kind: "scheduled",
       handler: "Gone",
-      eventId: "e-0",
+      eventId: gone.dedupeKey,
       eventType: "Gone",
       aggregateType: "customer",
       aggregateId: "ana",
       person: "ana",
       persons,
-      payload: sealed,
+      payload: await sealedAs(gone, old),
       errorType: "terminal",
       errorName: "Error",
       errorMessage: "refused",
@@ -1416,19 +1461,13 @@ describe("redact, in detail", () => {
       readonly cancelledCommands?: readonly { readonly commandId: string }[];
     };
     expect(cancelledCommands.map(({ commandId }) => commandId).toSorted()).toEqual(
-      [
-        scheduledCommandId(old?.dedupeKey ?? ""),
-        "gone",
-        "former",
-        "clear",
-        "deferred:clear",
-      ].toSorted(),
+      [scheduledCommandId(old.dedupeKey), "gone", "former", "clear", "deferred:clear"].toSorted(),
     );
     expect(
       (await storage.scheduler.list())
         .map(({ dedupeKey }) => dedupeKey)
         .filter((key) => key.startsWith("command:")),
-    ).toEqual([current?.dedupeKey]);
+    ).toEqual([current.dedupeKey]);
   });
 
   it("keeps the letter of an event's handler whose payload holds an old value, which only a scheduled command's letter loses", async () => {
@@ -1594,7 +1633,20 @@ describe("redact, in detail", () => {
     const old = (stored?.payload as { readonly email: unknown } | undefined)?.email;
     expect(isSealed(old)).toBe(true);
     await app.redact("ana", { events: [target(registered, ["email"])] });
-    await storage.eventStore.append(mailing("mailing-2", 2, "ana", old));
+    const email = (event: Pick<StoredEvent, "id" | "aggregateType" | "aggregateId" | "type">) =>
+      eventPlaces({ storedStream: (type) => type }, { ...event, person: "ana" })("email");
+    const there = await sealedTo(
+      await appKeys({ adapter }),
+      old,
+      email(registered),
+      email({
+        id: "mailing-2",
+        aggregateType: "mailing",
+        aggregateId: "m-1",
+        type: "RecipientAdded",
+      }),
+    );
+    await storage.eventStore.append(mailing("mailing-2", 2, "ana", there));
     // One that holds no fields, passed over.
     await storage.eventStore.append(mailing("mailing-3", 3, "ana", old, "a note"));
     await app.runUntilIdle();
@@ -1609,7 +1661,7 @@ describe("redact, in detail", () => {
       aggregateId: "m-1",
       eventId: "mailing-2",
     });
-    expect((copied?.payload as { readonly email: unknown } | undefined)?.email).not.toEqual(old);
+    expect((copied?.payload as { readonly email: unknown } | undefined)?.email).not.toEqual(there);
   });
 
   it("cancels, and logs by id, a command holding an old value that work running at the redaction scheduled after it", async () => {

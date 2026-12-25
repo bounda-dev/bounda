@@ -6,6 +6,7 @@ import type { RecordAccessArgs } from "../personal-data/access.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { HELD_RECHECK_MS } from "../personal-data/held-text.ts";
 import { HOLD_MS } from "../personal-data/hold.ts";
+import { failurePlaces } from "../personal-data/places.ts";
 import { createRecordingLogger, keysOver } from "../test-support.ts";
 import { createSubscriberFailureRetention } from "./failure-retention.ts";
 
@@ -62,9 +63,14 @@ const setUp = async (subscribers: readonly string[] = ["projection:orders", "pol
   const restrict = (person: string) =>
     persons.restrict(person, { ground: "legal-claims", categories: null, since: start, by: "r-1" });
   // Text sealed under the person's key, as a delivery seals it.
-  const sealed = async (person: string) => {
+  const sealed = async (subscriber: string, person: string) => {
     await keys.create(person, "default");
-    const { errorMessage } = await sealError({ error: new Error("boom"), person, keys });
+    const { errorMessage } = await sealError({
+      error: new Error("boom"),
+      places: failurePlaces({ subscriber, eventId: "e-3", person }),
+      person,
+      keys,
+    });
     return { person, errorMessage };
   };
   return {
@@ -260,8 +266,8 @@ describe("the retention of subscriber failures", () => {
 
   it("keeps a failure for a restriction only while its text still opens", async () => {
     const { store, personalKeys, clock, retention, resolved, restrict, sealed } = await setUp();
-    await resolved("projection:orders", start, await sealed("c-1"));
-    await resolved("policies", start, await sealed("c-2"));
+    await resolved("projection:orders", start, await sealed("projection:orders", "c-1"));
+    await resolved("policies", start, await sealed("policies", "c-2"));
     await restrict("c-1");
     await restrict("c-2");
     // c-2 forgotten while restricted: the restriction outlives the key, which nothing brings back.
@@ -293,7 +299,7 @@ describe("the retention of subscriber failures", () => {
 
   it("keeps for its restriction a failure whose text cannot be read, and purges the others", async () => {
     const { store, keys, logs, retention, resolved, restrict, sealed } = await setUp();
-    await resolved("projection:orders", start, await sealed("c-1"));
+    await resolved("projection:orders", start, await sealed("projection:orders", "c-1"));
     await resolved("policies", start);
     await restrict("c-1");
     const opened = keys.opened;
@@ -308,7 +314,7 @@ describe("the retention of subscriber failures", () => {
 
   it("opens no text of a failure none of whose persons is restricted", async () => {
     const { store, keys, retention, resolved, sealed } = await setUp();
-    await resolved("policies", start, await sealed("c-1"));
+    await resolved("policies", start, await sealed("policies", "c-1"));
     keys.opened = () => Promise.reject(new Error("opened"));
     expect(await retention.sweep(later(7 * DAY))).toBe(1);
     expect(await store.list()).toEqual([]);

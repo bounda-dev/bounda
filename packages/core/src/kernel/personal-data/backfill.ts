@@ -761,7 +761,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     if (warnedUnread.has(event.id)) return;
     warnedUnread.add(event.id);
     logger.warn(
-      "an event stored in an older shape stays as stored, its upcasts throwing; what only its current shape marks stays in the clear until code that reads it runs",
+      "an event stored in an older shape stays as stored, as the error says; what only its current shape marks stays in the clear until code that reads it runs",
       { eventId: event.id, eventType: `${event.aggregateType}.${event.type}`, error },
     );
   };

@@ -69,7 +69,9 @@ export const appStorage: AppStorageFunction = ({
     stores: Stores,
   ): Pick<Storage, "snapshotStore"> => ({
     snapshotStore:
-      atRest === null ? stores.snapshotStore : sealedSnapshots(stores.snapshotStore, atRest),
+      atRest === null
+        ? stores.snapshotStore
+        : sealedSnapshots(stores.snapshotStore, atRest, aggregates),
   });
   return {
     ...storage,

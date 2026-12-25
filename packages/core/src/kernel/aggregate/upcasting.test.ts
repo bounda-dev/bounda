@@ -25,13 +25,8 @@ import { choosePorts, defaultPorts, orderAggregateEntry } from "../test-support.
 import { contextOf, storedTypeOf } from "./as-stored.ts";
 import { buildAggregates } from "./build-aggregates.ts";
 import { storedTypesOf } from "./stored-types.ts";
-import {
-  keepingUnread,
-  unreadOf,
-  upcastPayload,
-  withReadGuard,
-  withUpcasting,
-} from "./upcasting.ts";
+import { keepingUnread, unreadOf } from "./unread.ts";
+import { upcastPayload, withReadGuard, withUpcasting } from "./upcasting.ts";
 
 interface PlacedV1 {
   readonly total: number;

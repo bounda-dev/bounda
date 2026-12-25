@@ -42,6 +42,8 @@ import { sealCommandPayload } from "./commands.ts";
 import { seal } from "./crypto.ts";
 import { sealError } from "./errors.ts";
 import type { ExportedStore } from "./export.ts";
+import { eventPlaces, failurePlaces, letterPlaces } from "./places.ts";
+import type { FieldPlaces } from "./sealed-place.ts";
 import type { TenantExportCounts, TenantExportPart, TenantExportRecord } from "./tenant-export.ts";
 import {
   recordedTenantExport,
@@ -306,8 +308,9 @@ const setup = async (from: Registry = registry) => {
     append("customer", aggregateId, "CustomerRegistered", { email, plan: "pro" });
   const place = (aggregateId: string, payload: object) =>
     append("order", aggregateId, "OrderPlaced", payload);
-  const reminder = (customerId: string, email: string) =>
+  const reminder = (dedupeKey: string, customerId: string, email: string) =>
     sealCommandPayload({
+      dedupeKey,
       type: "RemindCustomer",
       aggregateId: customerId,
       payload: { customerId, email },
@@ -322,11 +325,17 @@ const setup = async (from: Registry = registry) => {
     );
     return { person, fingerprint: held?.key.fingerprint ?? "" };
   };
-  const failure = async (person: string | null, message: string, read?: readonly string[]) => {
+  const failure = async (
+    places: FieldPlaces,
+    person: string | null,
+    message: string,
+    read?: readonly string[],
+  ) => {
     const error = new Error(message);
     error.stack = `Error: ${message}\n    at handler`;
     return sealError({
       error,
+      places,
       person,
       ...(read === undefined ? {} : { read: await Promise.all(read.map(keyed)) }),
       keys: keysOver(storage.personalKeys),
@@ -362,6 +371,14 @@ const of = <Kind extends TenantExportPart["kind"]>(
   parts.filter(
     (part): part is Extract<TenantExportPart, { readonly kind: Kind }> => part.kind === kind,
   );
+
+// Where a dead letter keeps its error text, and the event of an order a field.
+const textIn = (id: string) => letterPlaces({ id, person: null });
+const inOrder = (field: string) =>
+  eventPlaces(
+    { storedStream: (type) => type },
+    { ...(pendingEvent({ aggregateId: "o-1", version: 1 }) as StoredEvent), person: "c-1" },
+  )(field).place;
 
 describe("streamTenantExport", () => {
   it("hands out every event up to the head, its whole payload opened and its marked fields named", async () => {
@@ -491,44 +508,10 @@ describe("streamTenantExport", () => {
     ]);
   });
 
-  it("restricts each field by the person its envelope names, as an event written past the runtime may hold values sealed for two persons", async () => {
-    const { exported, register, restrict, storage, written } = await setup();
-    await register("c-1", "ana@example.com");
-    await register("c-2", "bo@example.com");
-    const [ana, bo] = await written.eventStore.readAll({ afterPosition: 0, limit: 10 });
-    const envelope = (event: StoredEvent | undefined) =>
-      (event?.payload as { email: unknown } | undefined)?.email;
-    await written.eventStore.append({
-      aggregateType: "order",
-      aggregateId: "o-1",
-      expectedVersion: 0,
-      events: [
-        pendingEvent({
-          aggregateId: "o-1",
-          version: 1,
-          person: "c-1",
-          payload: { customerId: "c-1", contact: envelope(ana), gift: envelope(bo), total: 10 },
-        }),
-      ],
-    });
-    const order = async () =>
-      of(await exported(), "event").find(({ event }) => event.aggregateType === "order")?.event;
-    expect(await order()).toMatchObject({
-      person: "c-1",
-      payload: { contact: "ana@example.com", gift: "bo@example.com" },
-      categories: { contact: "default", gift: "default" },
-      restricted: [],
-    });
-    await restrict("c-2", null);
-    expect((await order())?.restricted).toEqual(["gift"]);
-    await storage.persons.unrestrict("c-2", await storage.persons.restrictions("c-2"));
-    await restrict("c-1", null);
-    expect((await order())?.restricted).toEqual(["contact"]);
-  });
-
   it("names a sealed field an upcast renamed by its current name, in the category its envelope names, and restricts it by that category", async () => {
     const { exported, restrict, storage, written } = await setup(renamed);
     const remark = await seal({
+      place: inOrder("remark"),
       key: await storage.personalKeys.create("c-1", "default"),
       person: "c-1",
       category: "default",
@@ -582,6 +565,7 @@ describe("streamTenantExport", () => {
     } as Registry;
     const { exported, storage, written } = await setup(memoed);
     const remark = await seal({
+      place: inOrder("remark"),
       key: await storage.personalKeys.create("c-1", "invoices"),
       person: "c-1",
       category: "invoices",
@@ -601,62 +585,6 @@ describe("streamTenantExport", () => {
       ],
     });
     expect(of(await exported(), "event")[0]?.event.categories).toEqual({ memo: "invoices" });
-  });
-
-  it("restricts a field an upcast made of the values of two persons by the restrictions of either", async () => {
-    const joined = {
-      ...renamed,
-      aggregates: {
-        ...renamed.aggregates,
-        order: {
-          ...renamed.aggregates.order,
-          upcasts: {
-            orderPlaced: {
-              upcasts: [
-                ({ remark, gift, ...payload }: Readonly<Record<string, unknown>>) => ({
-                  ...payload,
-                  note: `${remark} / ${gift}`,
-                }),
-              ],
-            },
-          },
-        },
-      },
-    } as Registry;
-    const { exported, restrict, storage, written } = await setup(joined);
-    const sealedFor = async (person: string, value: string) =>
-      seal({
-        key: await storage.personalKeys.create(person, "default"),
-        person,
-        category: "default",
-        value,
-      });
-    // Written past the runtime: the gift's envelope names another person.
-    await written.eventStore.append({
-      aggregateType: "order",
-      aggregateId: "o-1",
-      expectedVersion: 0,
-      events: [
-        pendingEvent({
-          aggregateId: "o-1",
-          version: 1,
-          person: "c-1",
-          payload: {
-            customerId: "c-1",
-            remark: await sealedFor("c-1", "ring twice"),
-            gift: await sealedFor("c-2", "flowers"),
-            total: 10,
-          },
-        }),
-      ],
-    });
-    const order = async () => of(await exported(), "event")[0]?.event;
-    expect(await order()).toMatchObject({
-      payload: { note: "ring twice / flowers" },
-      restricted: [],
-    });
-    await restrict("c-2", ["default"]);
-    expect((await order())?.restricted).toEqual(["note"]);
   });
 
   it("names the fields of a process's lifecycle event its state marks, none of one that carries no state, and none of a process it does not have", async () => {
@@ -735,46 +663,6 @@ describe("streamTenantExport", () => {
     ]);
   });
 
-  it("restricts a field by a key a forgetting kept only when its own person's key that opened it was kept, whatever another person's in the event was", async () => {
-    const { exported, place, storage, written } = await setup();
-    const keep = async (person: string) => {
-      const invoiceKey = (await storage.personalKeys.list(person)).find(
-        ({ category }) => category === "invoices",
-      );
-      await storage.personalKeys.retain(person, invoiceKey?.key.fingerprint ?? "", {
-        since: "2026-01-10T00:00:00.000Z",
-        lastActiveAt: "2026-01-05T00:00:00.000Z",
-      });
-    };
-    await place("o-1", { customerId: "c-1", note: "ring twice", total: 10 });
-    await keep("c-1");
-    // Under the key ana holds in force since she came back.
-    await place("o-2", { customerId: "c-1", note: "back again", total: 20 });
-    await place("o-3", { customerId: "c-2", note: "for bo", total: 30 });
-    await keep("c-2");
-    const [, back, forBo] = await written.eventStore.readAll({ afterPosition: 0, limit: 10 });
-    const envelope = (event: StoredEvent | undefined) =>
-      (event?.payload as { note: unknown } | undefined)?.note;
-    await written.eventStore.append({
-      aggregateType: "order",
-      aggregateId: "o-4",
-      expectedVersion: 0,
-      events: [
-        pendingEvent({
-          aggregateId: "o-4",
-          version: 1,
-          person: "c-1",
-          payload: { customerId: "c-1", contact: envelope(back), gift: envelope(forBo), total: 40 },
-        }),
-      ],
-    });
-    const order = of(await exported(), "event").find(({ event }) => event.aggregateId === "o-4");
-    expect(order?.event).toMatchObject({
-      categories: { contact: "invoices", gift: "invoices" },
-      restricted: ["gift"],
-    });
-  });
-
   it("hands out every person once, from their keys and their records, in order, a page at a time", async () => {
     const { exported, register, restrict, storage } = await setup();
     for (const person of ["c-3", "c-1", "c-5"]) await register(person, `${person}@example.com`);
@@ -815,16 +703,16 @@ describe("streamTenantExport", () => {
 
   it("hands out every scheduled command and dead letter, payload and error text opened, whoever they name", async () => {
     const { exported, storage, reminder, failure, restrict } = await setup();
-    const ana = await reminder("c-1", "ana@example.com");
-    const bo = await reminder("c-2", "bo@example.com");
-    for (const [key, sealed, executeAt] of [
-      ["command:b", bo, "2026-01-02T00:00:00.000Z"],
-      ["command:a", ana, "2026-01-03T00:00:00.000Z"],
-      ["command:c", ana, "2026-01-01T00:00:00.000Z"],
+    const ana = await reminder("command:a", "c-1", "ana@example.com");
+    for (const [key, person, email, executeAt] of [
+      ["command:b", "c-2", "bo@example.com", "2026-01-02T00:00:00.000Z"],
+      ["command:a", "c-1", "ana@example.com", "2026-01-03T00:00:00.000Z"],
+      ["command:c", "c-1", "ana@example.com", "2026-01-01T00:00:00.000Z"],
     ] as const) {
+      const sealed = await reminder(key, person, email);
       await storage.scheduler.schedule({
         dedupeKey: key,
-        command: { type: "RemindCustomer", aggregateId: "c", payload: sealed.payload },
+        command: { type: "RemindCustomer", aggregateId: person, payload: sealed.payload },
         executeAt: new Date(executeAt),
         scheduledAt: new Date("2026-01-01T00:00:00.000Z"),
         context: testContext,
@@ -833,8 +721,10 @@ describe("streamTenantExport", () => {
     }
     await storage.deadLetterStore.add({
       ...testDeadLetter("dl-2"),
-      ...(await failure("c-1", "no mailbox for ana@example.com", ["c-2"])),
+      ...(await failure(textIn("dl-2"), "c-1", "no mailbox for ana@example.com", ["c-2"])),
       kind: "scheduled",
+      eventId: "command:a",
+      aggregateId: "c-1",
       handler: "RemindCustomer",
       eventType: "RemindCustomer",
       person: "c-1",
@@ -844,7 +734,7 @@ describe("streamTenantExport", () => {
     });
     await storage.deadLetterStore.add({
       ...testDeadLetter("dl-1"),
-      ...(await failure("c-2", "bo@example.com bounced")),
+      ...(await failure(textIn("dl-1"), "c-2", "bo@example.com bounced")),
       errorStack: undefined,
       person: "c-2",
     } as never);
@@ -860,7 +750,7 @@ describe("streamTenantExport", () => {
       {
         dedupeKey: "command:a",
         type: "RemindCustomer",
-        aggregateId: "c",
+        aggregateId: "c-1",
         payload: { customerId: "c-1", email: "ana@example.com" },
         executeAt: "2026-01-03T00:00:00.000Z",
         scheduledAt: "2026-01-01T00:00:00.000Z",
@@ -942,6 +832,7 @@ describe("streamTenantExport", () => {
     const { exported, storage, restrict } = await setup();
     // Sealed by code that marked the email in `invoices`, and the phone too.
     const { payload, persons } = await sealCommandPayload({
+      dedupeKey: "command:a",
       type: "RemindCustomer",
       aggregateId: "c-1",
       payload: { customerId: "c-1", email: "ana@example.com", phone: "555 0100" },
@@ -963,6 +854,8 @@ describe("streamTenantExport", () => {
     await storage.deadLetterStore.add({
       ...testDeadLetter("dl-1"),
       kind: "scheduled",
+      eventId: "command:a",
+      aggregateId: "c-1",
       handler: "RemindCustomer",
       eventType: "RemindCustomer",
       person: "c-1",
@@ -990,7 +883,12 @@ describe("streamTenantExport", () => {
   it("hands out every subscriber's last failure, its text opened, marked while one it is sealed under is restricted", async () => {
     const { exported, storage, failure, restrict, keyed } = await setup();
     await keyed("c-1");
-    const sealed = await failure("c-1", "cannot index ana@example.com", ["c-2"]);
+    const sealed = await failure(
+      failurePlaces({ subscriber: "projection:a", eventId: "e-1", person: null }),
+      "c-1",
+      "cannot index ana@example.com",
+      ["c-2"],
+    );
     await storage.subscriberFailures.record({
       subscriber: "projection:a",
       position: 1,
@@ -1053,6 +951,7 @@ describe("streamTenantExport", () => {
     };
     for (const filed of ["h-2", "h-1", "h-3"]) {
       const sealed = await sealAnswer({
+        filed,
         keys: storage.personalKeys,
         atRest: storage.atRest,
         answer: { key: `confirm-${filed}`, fingerprint: "fp", outcome },
@@ -1169,12 +1068,12 @@ describe("streamTenantExport", () => {
 
   it("marks what a command or letter holds of anyone restricted, or of a key a forgetting kept", async () => {
     const { exported, storage, reminder, restrict, keyed } = await setup();
-    const ana = await reminder("c-1", "ana@example.com");
+    const ana = await reminder("command:a", "c-1", "ana@example.com");
     const bo = await keyed("c-2");
     // Stored before Bounda recorded when a command was scheduled.
     await storage.scheduler.schedule({
       dedupeKey: "command:a",
-      command: { type: "RemindCustomer", aggregateId: "c", payload: ana.payload },
+      command: { type: "RemindCustomer", aggregateId: "c-1", payload: ana.payload },
       executeAt: new Date("2026-01-03T00:00:00.000Z"),
       scheduledAt: new Date("2026-01-01T00:00:00.000Z"),
       context: testContext,
@@ -1188,6 +1087,8 @@ describe("streamTenantExport", () => {
     await storage.deadLetterStore.add({
       ...testDeadLetter("dl-1"),
       kind: "scheduled",
+      eventId: "command:a",
+      aggregateId: "c-1",
       handler: "RemindCustomer",
       eventType: "RemindCustomer",
       payload: ana.payload,
@@ -1665,6 +1566,7 @@ describe("streamTenantExport", () => {
       failedAt: "2026-01-01T00:00:00.000Z",
     });
     const sealed = await sealAnswer({
+      filed: "place-o-1",
       keys: storage.personalKeys,
       atRest: storage.atRest,
       answer: {

@@ -10,6 +10,7 @@ import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { appStorage } from "../events/app-event-store.ts";
 import { createDisposableKey, type PersonalKey, seal } from "../personal-data/crypto.ts";
 import type { Forgetting } from "../personal-data/forgettings.ts";
+import { eventPlaces } from "../personal-data/places.ts";
 import type { CategoryKey } from "../personal-data/wrapped-keys.ts";
 import { batchPersons } from "../projection/runner.ts";
 import { eachPerson, sealingKeysOf, testWrapping } from "../test-support.ts";
@@ -235,7 +236,13 @@ describe("the key an event opened under", () => {
         person: "ana",
         payload: {
           ...(written.payload as object),
-          address: await seal({ key: kept, person: "ana", category: "invoices", value: address }),
+          address: await seal({
+            key: kept,
+            place: eventPlaces({ storedStream: (type) => type }, written)("address").place,
+            person: "ana",
+            category: "invoices",
+            value: address,
+          }),
         },
       },
     ]);
