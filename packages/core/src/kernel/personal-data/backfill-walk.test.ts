@@ -2832,6 +2832,13 @@ describe("what the backfill tells the forget ledger of the walks that ended", ()
     const { heard, walk, pass } = telling(storage);
     const backfill = walk();
     await pass(backfill);
+    // A field that never moved, at the first pass of another process too.
+    await put(storage, {
+      categories: {},
+      fields: { [FIELD]: { categories: ["audits"], acceptedAt: START.toISOString() } },
+    });
+    await pass(backfill);
+    await pass(walk());
     await put(storage, declared(3, true));
     await pass(backfill);
     expect((await backfill.status()).caughtUp).toBe(true);
