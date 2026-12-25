@@ -561,29 +561,41 @@ const billedIn = (category: "trial" | "invoices" | "marketing"): Registry => {
   } as unknown as Registry;
 };
 
-// A storage whose walk of personal data stops for good past a position, as a process that died.
-const stoppingPast = (adapter: Adapter, position: number): Adapter => ({
-  ...adapter,
-  createStorage: async (...args) => {
-    const opened = await adapter.createStorage(...args);
-    return {
-      ...opened,
-      transact: (work) =>
-        opened.transact((transaction) =>
-          work({
-            ...transaction,
-            eventStore: {
-              ...transaction.eventStore,
-              reseal: (events) =>
-                events.some((event) => event.position > position)
-                  ? Promise.reject(new Error("the process stopped"))
-                  : transaction.eventStore.reseal(events),
-            },
-          }),
-        ),
-    };
-  },
-});
+// A storage whose walk of personal data stops for good past a position, as a process that died:
+// the adapter a file under its tenant's keys opens included, which is the one the app uses.
+const stoppingPast = (adapter: Adapter, position: number): Adapter => {
+  const { encryptedFile } = adapter;
+  return {
+    ...adapter,
+    ...(encryptedFile === undefined
+      ? {}
+      : {
+          encryptedFile: {
+            ...encryptedFile,
+            open: async (args) => stoppingPast(await encryptedFile.open(args), position),
+          },
+        }),
+    createStorage: async (...args) => {
+      const opened = await adapter.createStorage(...args);
+      return {
+        ...opened,
+        transact: (work) =>
+          opened.transact((transaction) =>
+            work({
+              ...transaction,
+              eventStore: {
+                ...transaction.eventStore,
+                reseal: (events) =>
+                  events.some((event) => event.position > position)
+                    ? Promise.reject(new Error("the process stopped"))
+                    : transaction.eventStore.reseal(events),
+              },
+            }),
+          ),
+      };
+    },
+  };
+};
 
 const billOf = (person: string) => ({
   newsletter: `${person}.newsletter@example.com`,
@@ -3250,43 +3262,43 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
             registry: billedIn(category),
           });
         // Where each newsletter address is, and the field as the database accepted it.
-        const held = async (storage: Adapter) => {
-          const { eventStore, acceptedDeclaration } = await storage.createStorage();
-          const events = await eventStore.readAll({ afterPosition: 0, limit: 1_000 });
-          const billed = persons.map((person) => {
-            const event = events.find(({ aggregateId }) => aggregateId === person);
-            if (event === undefined) throw new Error(`${person} was billed nothing`);
-            const { newsletter } = event.payload as {
-              newsletter: { $personal: { category?: string } };
-            };
-            return { position: event.position, category: newsletter.$personal.category };
-          });
-          const fields = Object.entries((await acceptedDeclaration.get())?.fields ?? {});
-          const field = fields.find(([id]) => id.endsWith(":newsletter"))?.[1];
-          return { billed, field, categories: billed.map(({ category }) => category) };
+        const held = async ({ app }: Started) => {
+          const stores = await openedAs(app.config.storage).createStorage();
+          try {
+            const events = await stores.eventStore.readAll({ afterPosition: 0, limit: 1_000 });
+            const billed = persons.map((person) => {
+              const event = events.find(({ aggregateId }) => aggregateId === person);
+              if (event === undefined) throw new Error(`${person} was billed nothing`);
+              const { newsletter } = event.payload as {
+                newsletter: { $personal: { category?: string } };
+              };
+              return { position: event.position, category: newsletter.$personal.category };
+            });
+            const fields = Object.entries((await stores.acceptedDeclaration.get())?.fields ?? {});
+            const field = fields.find(([id]) => id.endsWith(":newsletter"))?.[1];
+            return { billed, field, categories: billed.map(({ category }) => category) };
+          } finally {
+            await stores.close();
+          }
         };
         const first = await open(target.storage, "trial");
         for (const person of persons) {
           await first.commands.billCustomer?.({ customerId: person, ...billOf(person) });
         }
         await first.app.runUntilIdle();
-        const [ana, bob] = (await held(target.storage)).billed;
+        const [ana, bob] = (await held(first)).billed;
         await first.app.stop();
         clock.advance(60_000);
         // The walk to what keeps for longer took the first address, and the copy was taken.
         const cut = await open(stoppingPast(target.storage, ana?.position ?? 0), "invoices");
         await cut.app.runUntilIdle().catch(() => undefined);
-        expect((await held(target.storage)).categories).toEqual(["invoices", "trial", "trial"]);
+        expect((await held(cut)).categories).toEqual(["invoices", "trial", "trial"]);
         await target.backUp();
         await cut.app.stop();
         clock.advance(60_000);
         const finishing = await open(target.storage, "invoices");
         await finishing.app.runUntilIdle();
-        expect((await held(target.storage)).categories).toEqual([
-          "invoices",
-          "invoices",
-          "invoices",
-        ]);
+        expect((await held(finishing)).categories).toEqual(["invoices", "invoices", "invoices"]);
         await finishing.app.stop();
 
         // Under code that marks it where less is kept, which the database would ask about.
@@ -3297,7 +3309,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           clock.advance(BACKFILL_LEASE_MS);
           const again = await open(stoppingPast(copy, bob?.position ?? 0), "marketing");
           await again.app.runUntilIdle().catch(() => undefined);
-          const { field, categories } = await held(copy);
+          const { field, categories } = await held(again);
           expect(categories).toEqual(["invoices", "invoices", "trial"]);
           starts.push(field);
           await again.app.stop();
@@ -3307,7 +3319,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         clock.advance(BACKFILL_LEASE_MS);
         const restored = await open(copy, "marketing");
         await restored.app.runUntilIdle();
-        expect((await held(copy)).categories).toEqual(["invoices", "invoices", "invoices"]);
+        expect((await held(restored)).categories).toEqual(["invoices", "invoices", "invoices"]);
         expect(await restored.app.personalDataChanges()).toMatchObject([
           { category: "marketing", moved: { from: "invoices" } },
         ]);
