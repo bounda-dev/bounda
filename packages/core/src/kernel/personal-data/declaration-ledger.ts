@@ -160,7 +160,8 @@ export interface DeclarationLedger {
   /**
    * Of `fields` as a database holds them, how far the latest declaration they hold tells the walk
    * of the place each is in went, for those it tells went further than the database holds: read
-   * of that place's own marks, where `fields` reads every place of a field.
+   * of that place's own marks, where `fields` reads every place of a field, unless they number
+   * the field's places otherwise.
    */
   further(
     fields: Readonly<Record<string, AcceptedField>>,
@@ -372,15 +373,36 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       for (const [id, field] of Object.entries(fields)) {
         if (!cutShort(field)) continue;
         const { acceptedAt, before = [] } = field;
+        // The latest declaration holds no place accepted since.
+        if (Date.parse(acceptedAt) > latest) continue;
+        const place = before.length;
         // The mark of how far the walk of a place went is raised as of when that place was
         // accepted: one there under the place's number is of this place.
-        const [mark] = await store.readMark(walkedAt(latest, id, before.length));
-        if (mark?.raisedAt !== acceptedAt) continue;
-        // Whatever it left in an older shape, it went no further.
-        if (!wentFurther(field, { acceptedAt, walked: mark.value })) continue;
-        const skipped = await skippedIn(store, latest, id, before.length);
-        const told = { walked: mark.value, ...(skipped === undefined ? {} : { skipped }) };
-        if (wentFurther(field, { acceptedAt, ...told })) further.set(id, told);
+        const [mark] = await store.readMark(walkedAt(latest, id, place));
+        let told: WalkTold | undefined;
+        if (mark?.raisedAt === acceptedAt) {
+          // Whatever it left in an older shape, it went no further.
+          if (!wentFurther(field, { acceptedAt, walked: mark.value })) continue;
+          const skipped = await skippedIn(store, latest, id, place);
+          told = { acceptedAt, walked: mark.value, ...(skipped === undefined ? {} : { skipped }) };
+        } else {
+          // No mark of this place under its number says no walk of it was told only where the
+          // ledger numbers it so, with as many places before it: a ledger that never took a
+          // place the database was in, or took one it never was in, has it under another.
+          const [next, last] = await Promise.all([
+            store.readMark(placeAt(latest, id, place, 0)),
+            place === 0 ? undefined : store.readMark(placeAt(latest, id, place - 1, 0)),
+          ]);
+          if (next.length === 0 && last?.length !== 0) continue;
+          told = (await held.fields([id], [])).get(id);
+        }
+        if (told !== undefined && wentFurther(field, told)) {
+          const { walked, skipped } = told;
+          further.set(id, {
+            ...(walked === undefined ? {} : { walked }),
+            ...(skipped === undefined ? {} : { skipped }),
+          });
+        }
       }
       return further;
     },

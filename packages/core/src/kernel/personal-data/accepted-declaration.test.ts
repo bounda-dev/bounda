@@ -4,6 +4,7 @@ import type {
   AcceptedCategory,
   AcceptedDeclaration,
   AcceptedField,
+  AcceptedFieldPlace,
 } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
@@ -1331,6 +1332,7 @@ describe("a field moved to another category", () => {
   describe("whose walk was cut short, in a copy of a database that went on", () => {
     const LEFT = { first: 2, last: 3, version: 1 };
     const behind = { orders: "audits" };
+    const EARLIER: AcceptedFieldPlace = { categories: ["orders"], acceptedAt: days(-1).now };
     // The field in `audits` since day 1, and a ledger told on day 2 what its database held of that
     // place's walk; what the ledger tells went further than `held`, and the marks read to say so.
     const toldOf = async (walk: Pick<AcceptedField, "walked" | "skipped">) => {
@@ -1409,14 +1411,21 @@ describe("a field moved to another category", () => {
         {},
         { skipped: LEFT, behind },
         undefined,
-        1,
+        3,
       ],
       [
         "further, of a place accepted at another time",
         { walked: 7 },
+        { walked: 3, behind, acceptedAt: days(1.5).now },
+        undefined,
+        3,
+      ],
+      [
+        "further, of a place accepted since its latest declaration",
+        { walked: 7 },
         { walked: 3, behind, acceptedAt: days(3).now },
         undefined,
-        1,
+        0,
       ],
       [
         "further, where its values are being brought",
@@ -1430,6 +1439,25 @@ describe("a field moved to another category", () => {
       const { further } = await toldOf(inLedger);
       expect(await further(inDatabase)).toEqual({ told, read });
     });
+
+    // A ledger that never took a place the database was in, or took one it never was in, has
+    // the place the field is in under another number: the field is read whole to find it.
+    it.each([
+      [
+        "one place more before it",
+        (before: readonly AcceptedFieldPlace[]) => [EARLIER, ...before],
+        19,
+      ],
+      ["one place fewer before it", () => [], 18],
+    ] as const)(
+      "is told by the ledger further, of a place the database holds with %s",
+      async (_, places, read) => {
+        const { field, further } = await toldOf({ walked: 7 });
+        const before = places(field.before ?? []);
+        expect(before).not.toHaveLength(field.before?.length ?? 0);
+        expect(await further({ walked: 3, behind, before })).toEqual({ told: { walked: 7 }, read });
+      },
+    );
 
     it("takes a ledger told of no walk for one that went no further, whatever the database left in an older shape", async () => {
       const { field } = await toldOf({});

@@ -431,6 +431,112 @@ describe("a backup of a restored copy, taken while it brought what the database'
   });
 });
 
+// A field that began twice, in a database whose ledger refused its first place and in a backup
+// from before the field, restored: the two hold the place its last move took it to with another
+// number of places before.
+describe("a copy whose ledger numbers the places of its field otherwise, on SQLite (node:sqlite)", () => {
+  const OTHERS = ["o-1", "o-2", "o-3", "o-4", "o-5"] as const;
+  const without: Shape = { fields: { email: "census" } };
+  const marked = (category: Category, email: Category = "census"): Shape =>
+    shapeIn(category, email);
+  // The ledger's store, which takes no declaration while refusing.
+  const refusing = () => {
+    const store = memory();
+    let refuses = false;
+    const over: Adapter = {
+      ...store,
+      createForgetLedger: async (args) => {
+        const ledger = await store.createForgetLedger(args);
+        return {
+          ...ledger,
+          raiseMark: async (name, mark) => {
+            if (refuses && name.startsWith("personal-data:declaration")) throw new Error("refused");
+            await ledger.raiseMark(name, mark);
+          },
+        };
+      },
+    };
+    return {
+      store: over,
+      refuse: (now: boolean) => {
+        refuses = now;
+      },
+    };
+  };
+  // Two databases from before the field: `first`, which marks it while the ledger refuses, and
+  // `second`, where it begins again, each with the orders of its own customers.
+  const begunTwice = async (people: {
+    readonly first: readonly string[];
+    readonly second: readonly string[];
+  }) => {
+    const { adapter: second, copy } = files();
+    const ledger = refusing();
+    const deploy = deployment(ledger.store);
+    const zero = await deploy(second, without);
+    await zero.pass(0.01);
+    const first = copy("first");
+    await zero.app.stop();
+    // Where the first order of each is.
+    const positions: number[] = [];
+    for (const [database, customers] of [
+      [first, people.first],
+      [second, people.second],
+    ] as const) {
+      ledger.refuse(database === first);
+      const begun = await deploy(database, marked("offers"));
+      for (const customer of customers) await begun.order(customer);
+      await begun.pass(0.01);
+      positions.push((await begun.ordered(customers[0])).position);
+      await begun.app.stop();
+    }
+    const walk = async (database: Adapter, shape: Shape, past?: number) => {
+      const walking = await deploy(
+        past === undefined ? database : stoppingPast(database, past),
+        shape,
+      );
+      await walking.pass(0.01).catch(() => {});
+      await walking.app.stop();
+    };
+    return { first, second, positions, copy, deploy, walk };
+  };
+  const kept = { address: "census", read: true };
+  const asked = { orders: [kept, kept, kept], asks: ["census->contact"] };
+
+  it("holds and asks what the database does, where it holds a place the ledger never took", async () => {
+    const { first, second, positions, deploy, walk } = await begunTwice({
+      first: CUSTOMERS,
+      second: OTHERS,
+    });
+    const [position] = positions;
+    // The other's walk ends past every event of this one, which then takes that move, cut.
+    await walk(second, marked("census"));
+    await walk(first, marked("census"), position);
+    expect(await fieldIn(first)).toMatchObject({ walked: position, before: [{}, {}] });
+    const deployed = await deploy(first, marked("contact"));
+    await deployed.pass(0.01);
+    expect((await followed(deployed)).slice(0, 3)).toMatchObject([asked, asked, asked]);
+  });
+
+  it("holds and asks what the database does, where the ledger took a place it never held", async () => {
+    const { first, second, positions, copy, deploy, walk } = await begunTwice({
+      first: OTHERS,
+      second: CUSTOMERS,
+    });
+    const [, position] = positions;
+    await walk(second, marked("census"), position);
+    const half = copy("half");
+    await walk(second, marked("census"));
+    // The first takes that move after its own place, and records another field's with both.
+    await walk(first, marked("census"));
+    await walk(first, marked("census", "archive"));
+    await walk(half, marked("census", "archive"), position);
+    expect(await fieldIn(half)).toMatchObject({ walked: position, before: [{}] });
+    const deployed = await deploy(half, marked("contact", "archive"));
+    await deployed.pass(0.01);
+    expect((await followed(deployed)).slice(0, 3)).toMatchObject([asked, asked, asked]);
+  });
+});
+
 // The database tells the ledger how far a walk went only once it noted as much itself, and nothing
 // takes that back: what the ledger tells of a place is never past what its database holds.
 describe("a database that went on, stopped with a walk cut half way, on SQLite (node:sqlite)", () => {
@@ -586,16 +692,36 @@ describe("a database that went on, stopped with a walk cut half way, on SQLite (
     expect(stored).toEqual((await lived(ledgerStore(true))).stored);
   });
 
-  it("reads of the ledger one mark of a field whose walk is cut, at a start and at an acceptance", async () => {
+  it("reads no mark of the ledger for the place a deploy moves a field to", async () => {
+    const { adapter, cutting, deploy, ledger } = await ordered(billed("offers"));
+    ledger.readSince();
+    // The ledger holds no declaration with a place accepted since its latest.
+    const cut = await deploy(cutting, billed("census"));
+    expect(ledger.readSince()).toEqual([]);
+    await cut.pass(0.01).catch(() => {});
+    await cut.app.stop();
+    ledger.readSince();
+    // The place its walk is cut in, as at any start, and none for the one it moves on to.
+    await (await deploy(adapter, billed("archive"))).app.stop();
+    expect(ledger.readSince()).toEqual([
+      `walked:${FIELD}:1`,
+      `before:${FIELD}:1:0`,
+      `before:${FIELD}:0:0`,
+    ]);
+  });
+
+  it("reads of the ledger one to three marks of a field whose walk is cut, at a start and at an acceptance", async () => {
     const { cutting, deploy, ledger } = await ordered(billed("offers"));
     const cut = await deploy(cutting, billed("census", asking));
     await cut.pass(0.01).catch(() => {});
     await cut.app.stop();
     ledger.readSince();
+    // How far its walk went, which the ledger was not told, and that it has one place before.
+    const untold = [`walked:${FIELD}:1`, `before:${FIELD}:1:0`, `before:${FIELD}:0:0`];
     const again = await deploy(cutting, billed("census", asking));
-    expect(ledger.readSince()).toEqual([`walked:${FIELD}:1`]);
+    expect(ledger.readSince()).toEqual(untold);
     await again.app.acceptPersonalDataChanges();
-    expect(ledger.readSince()).toEqual([`walked:${FIELD}:1`]);
+    expect(ledger.readSince()).toEqual(untold);
     await again.app.stop();
     // Told as far as the database holds by that acceptance.
     await (await deploy(cutting, billed("census", asking))).app.stop();
