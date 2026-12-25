@@ -198,7 +198,8 @@ restored, is not detected as such. This is what whoever makes one gets without t
 | Read a sealed value | They cannot |
 | Have the app open it in another record or field, or for someone else | It [does not open there](/personal-data/keys/#a-value-opens-only-where-it-was-sealed) |
 | Put a record back as it was before | It opens, as it was sealed there |
-| Change what is in the clear: an amount, the customer a command names beside a sealed address, the order or the number of the events | The app takes it for what happened |
+| Put back the key of someone forgotten, from a copy taken before | The app reads that person again. Neither the forget ledger nor a restore's checks notice, since the database did not go back |
+| Change what is in the clear: an amount, the customer a command names beside a sealed address, the order or the number of the events | The app takes it for what happened. If it decides who sees a record by a field in the clear, it shows the record to whom that field now says |
 | Remove a value or a key | It reads as forgotten |
 
 So keep write access to the database to the app and to who operates it. A signature over the whole
