@@ -327,6 +327,37 @@ export const stoppingPast = (adapter: Adapter, position: number): Adapter => ({
   },
 });
 
+// A database on which something happens once the walk has read every event, and whose walk seals
+// nothing from then on.
+export const onceAllRead = (adapter: Adapter, happens: () => Promise<unknown>): Adapter => {
+  let happened = false;
+  const stopping = stoppingPast(adapter, 0);
+  return {
+    ...adapter,
+    createStorage: async (...args) => {
+      const [opened, stopped] = [
+        await adapter.createStorage(...args),
+        await stopping.createStorage(...args),
+      ];
+      return {
+        ...opened,
+        transact: (work) => (happened ? stopped : opened).transact(work),
+        checkpointStore: {
+          ...opened.checkpointStore,
+          // What it reads next, before it goes through the commands and the dead letters.
+          get: async (subscriber) => {
+            if (subscriber.endsWith(":stores") && !happened) {
+              happened = true;
+              await happens();
+            }
+            return opened.checkpointStore.get(subscriber);
+          },
+        },
+      };
+    },
+  };
+};
+
 // Databases in files, which a copy is taken of as a backup takes it.
 export const files = () => {
   const directory = mkdtempSync(join(tmpdir(), "bounda-unwalked-moves-"));

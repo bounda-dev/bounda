@@ -1054,6 +1054,17 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       throw new ForgetLedgerUnavailableError(error);
     }
   };
+  // Whether the database is a copy taken while the walk of the place the field is in ran, of a
+  // database that went on with it: it left values behind and the ledger tells that walk went
+  // further, which the database it was taken from told only once it had noted as much itself. Not
+  // one that is bringing values from the ledger already, which says where they go.
+  const further = (inCopy: AcceptedField | undefined, listed: AcceptedField | undefined): boolean =>
+    inCopy !== undefined &&
+    listed !== undefined &&
+    listed.acceptedAt === inCopy.acceptedAt &&
+    inCopy.brought === undefined &&
+    (inCopy.behind !== undefined || inCopy.skipped !== undefined) &&
+    (listed.walked ?? 0) > (inCopy.walked ?? 0);
   let warnedOf = "";
   const takeIn = async (): Promise<void> => {
     const current = await storage.acceptedDeclaration.get();
@@ -1079,7 +1090,16 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
             known,
           ),
         )
-      : new Map();
+      : await fromLedger(async () => {
+          const cut = Object.entries(current?.fields ?? {})
+            .filter(([, { behind, skipped }]) => behind !== undefined || skipped !== undefined)
+            .map(([id]) => id);
+          if (cut.length === 0) return new Map<string, AcceptedField>();
+          const told = await held.fields(cut, known);
+          return new Map(
+            [...told].filter(([id, listed]) => further(current?.fields?.[id], listed)),
+          );
+        });
     const differs =
       declared.some(({ name, rule }) => {
         const known = since.get(name) ?? acceptedOf(current, name);
@@ -1112,10 +1132,13 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         const placedOf = fields.map(([id, { category: own }]) => {
           const inCopy = acceptedFieldOf(accepted, id);
           const former = inCopy ?? inheritedOf(accepted, categories, id);
-          const listed = taking ? sinceFields.get(id) : undefined;
-          // Of a place the copy is in too, the copy knows more: how far its own walk went.
+          const told = sinceFields.get(id);
+          const midWalk = further(inCopy, told);
+          const listed = taking || midWalk ? told : undefined;
+          // Of a place the copy is in too, the copy knows more: how far its own walk went, unless
+          // the database's went on.
           const inLedger =
-            listed === undefined || listed.acceptedAt === inCopy?.acceptedAt
+            listed === undefined || (listed.acceptedAt === inCopy?.acceptedAt && !midWalk)
               ? undefined
               : withEarlier(listed, inCopy);
           // A copy that knows nothing of the field has in the clear what it holds of it, until its
@@ -1142,7 +1165,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
                 )
               : broughtIn(former, inLedger, last);
           const clear = unsealed && placed !== undefined ? takenInTheClear(placed) : [];
-          return { id, own, inCopy, inLedger, placed, values, brought, unsealed, clear };
+          return { id, own, inCopy, inLedger, placed, values, brought, unsealed, clear, midWalk };
         });
         // A category holds what is on its way there too: what a move that no walk followed yet took,
         // and what waits to go where the code still marks it.
@@ -1215,7 +1238,9 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
                 ...renamed,
               }),
             );
-          } else if (placed !== inCopy) {
+          } else if (placed !== inCopy && !held.midWalk) {
+            // One taken mid-walk whose field stays in that place goes on with its own walk, which
+            // takes its values where the database's did, at every start.
             const { walked } = held.unsealed ? placed : {};
             replacedFields.set(
               id,
