@@ -325,7 +325,9 @@ The response is the JSON document of `personalDataExportJson`, with these header
 
 A third argument, a `ResponseInit`, adds to the response, its headers over these. Its
 `includeWithheld` opens what [article 15(4)](/personal-data/exporting/#someone-elses-data) holds back:
-for a route the controller reviews an export on, never for the person's own download.
+for a route the controller reviews an export on, never for the person's own download. Its `laws`
+are the [laws the export is asked under](/personal-data/exporting/#the-laws-it-is-asked-under), which
+an app under two laws or more has to name: there the third argument is required.
 
 | What can happen | What the browser gets |
 |---|---|

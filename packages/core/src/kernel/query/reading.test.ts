@@ -5,7 +5,8 @@ import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
 import type { BlindIndexer } from "../personal-data/blind-index.ts";
-import { createDisposableKey, type PersonalKey } from "../personal-data/crypto.ts";
+import { createDisposableKey, type PersonalKey, seal } from "../personal-data/crypto.ts";
+import { rowPlaces } from "../personal-data/places.ts";
 import { sealedLayoutOf } from "../read-model/sealed-rows.ts";
 import type { SealingKeyRing } from "../read-model/sealing-keys.ts";
 import { type ReadingArgs, reading } from "./reading.ts";
@@ -183,7 +184,7 @@ describe("reading", () => {
     });
   });
 
-  it("drops from what the client reads the rows of the persons its view leaves out, telling whose a row is by its sealed values when the statement left the person out, and hands its driver through", async () => {
+  it("drops from what the client reads the rows of the persons its view leaves out, refuses one that shows a sealed value without its person, and hands its driver through", async () => {
     const { layout, keys, storage } = await setUp();
     const sealer = reading({ storage, layout, keys, indexer: null, view: "all" });
     await sealer.table.insert({ orderId: "o-1", customerId: "ana", email: "a@x" });
@@ -228,14 +229,13 @@ describe("reading", () => {
     expect(await stores.client.get("bo")).toBeNull();
     expect(await stores.client.get("none")).toBeNull();
     expect((await stores.client.all("all", [1])).map((row) => row.email)).toEqual(["a@x", "c@x"]);
-    expect((await stores.client.all("without person")).map((row) => row.email)).toEqual([
-      "a@x",
-      "c@x",
-    ]);
-    expect(asked).toEqual([["ana"], ["bo"], ["ana", "bo", "cy"], ["ana", "bo", "cy"]]);
+    await expect(stores.client.all("without person")).rejects.toThrow(
+      'selected "email", marked .personal(), without "customerId", the field marked .person()',
+    );
+    expect(asked).toEqual([["ana"], ["bo"], ["ana", "bo", "cy"]]);
     expect(stores.client.raw).toBe(raw);
     expect(stores.unattributed).toBe(false);
-    expect(stores.persons).toEqual(["ana", "ana", "cy", "ana", "cy"]);
+    expect(stores.persons).toEqual(["ana", "ana", "cy"]);
   });
 
   it("reads every row through the client for a view that leaves out nobody, asking nothing", async () => {
@@ -461,11 +461,19 @@ describe("reading what a copy has not caught up with", () => {
     await writer.table.insert({ orderId: "kept", customerId: "cy", email: "old@x" });
     await writer.table.insert({ orderId: "mixed", customerId: "cy", email: "old@x" });
     await writer.table.insert({ orderId: "given", customerId: "ana", note: "n" });
-    // The projection has not marked the kept keys yet; `mixed` was given a note since.
-    const [given] = await storage.table.findMany({ where: { orderId: "given" } });
+    // The projection has not marked the kept keys yet; `mixed` was given a note since, under the
+    // key its person came back with.
+    const since = await createDisposableKey();
+    const note = await seal({
+      place: rowPlaces({ readModel: layout.readModel, key: "mixed", person: "cy" })("note").place,
+      key: since,
+      person: "cy",
+      category: "default",
+      value: "n",
+    });
     await storage.table.update(
       { orderId: "mixed" },
-      { note: given?.note, note__key: given?.note__key },
+      { note: JSON.stringify(note), note__key: since.fingerprint },
     );
     for (const orderId of ["kept", "mixed"]) {
       const [row] = await storage.table.findMany({ where: { orderId } });
@@ -481,7 +489,11 @@ describe("reading what a copy has not caught up with", () => {
         client: { get: async () => null, all: () => storage.table.findMany(), raw: null },
       },
       layout,
-      keys,
+      keys: {
+        ...keys,
+        forOpen: async (person, fingerprint) =>
+          fingerprint === since.fingerprint ? since : keys.forOpen(person, fingerprint),
+      },
       indexer,
       view: "unrestricted",
     });

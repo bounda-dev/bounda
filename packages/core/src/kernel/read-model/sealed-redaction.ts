@@ -1,5 +1,6 @@
 import type { SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import type { Table } from "../../adapter/storage/table.ts";
+import type { SealedElsewhereError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import {
   BOUNDA_AGGREGATE,
@@ -7,9 +8,14 @@ import {
   type PersonalDataRedactedPayload,
 } from "../../modules/bounda-events.ts";
 import { unseal } from "../personal-data/crypto.ts";
-import { type RedactedValue, redactedMatcher } from "../personal-data/redaction.ts";
+import {
+  type RedactedValue,
+  redactedMatcher,
+  redactionScrubKey,
+  scrubPlaces,
+} from "../personal-data/redaction.ts";
+import { unlessElsewhere } from "../personal-data/sealed-place.ts";
 import { openRow, type SealingContext, sealedValues } from "./sealed-rows.ts";
-import { primaryKeyOf } from "./sealed-settle.ts";
 
 type Row = Record<string, unknown>;
 
@@ -27,13 +33,16 @@ export interface ApplyRedactionArgs {
   // The adapter's table, on the stored fields.
   readonly table: Table<Row>;
   readonly event: StoredEvent;
-  // The old values as the redaction kept them, sealed under the person's keys; none once every
-  // read model passed it, or when it kept none.
+  // The old values as its scrub's entry keeps them, in order, sealed under the person's keys; none
+  // once every read model passed it, or when it kept none.
   readonly values: readonly SealedValue[];
   // Whether the read model projects an event type the redaction reached, and so may hold what it
   // derived from an old value without quoting it: every personal value of the person then reads
   // `null` until the rebuild that follows takes the table's place.
   readonly derives: boolean;
+  // Told of an old value or a row's that is sealed elsewhere: the first is not looked for, and the
+  // second stays as stored, for whoever reads its row to fail on.
+  readonly onElsewhere: (error: SealedElsewhereError) => void;
 }
 
 export interface ApplyRedactionFunction {
@@ -50,18 +59,25 @@ export const applyRedaction: ApplyRedactionFunction = async ({
   event,
   values,
   derives,
+  onElsewhere,
 }) => {
   const { layout } = context;
   if (layout.person === null || layout.personal.length === 0) return;
   const { personId } = event.payload as PersonalDataRedactedPayload;
+  const places = scrubPlaces({ dedupeKey: redactionScrubKey(event.id), personId });
   const old: RedactedValue[] = [];
-  for (const sealed of values) {
+  for (const [index, sealed] of values.entries()) {
     const key = await context.keys.forOpen(personId, sealed.$personal.key);
-    if (key !== null) old.push({ category: "", value: await unseal({ key, sealed }), sealed });
+    if (key === null) continue;
+    const opened = await unlessElsewhere(
+      unseal({ key, sealed, ...places("values", index) }).then((value) => ({ value })),
+      onElsewhere,
+    );
+    if (opened !== null) old.push({ category: "", value: opened.value, key });
   }
   if (old.length === 0 && !derives) return;
   const matcher = redactedMatcher(personId, old);
-  const primaryKey = primaryKeyOf(context);
+  const primaryKey = layout.primaryKey;
   for (let after: unknown; ; ) {
     const rows = await table.findMany({
       where: {
@@ -72,7 +88,7 @@ export const applyRedaction: ApplyRedactionFunction = async ({
       limit: PAGE,
     });
     for (const stored of rows) {
-      const { row } = await openRow({ context, stored, hideRetained: false });
+      const { row } = await openRow({ context, stored, hideRetained: false, onElsewhere });
       const patch: Row = {};
       for (const { field, sealed } of layout.personal) {
         const value = sealed ? row[field] : stored[field];
@@ -94,7 +110,13 @@ export const applyRedaction: ApplyRedactionFunction = async ({
       }
       await table.update(
         { [primaryKey]: stored[primaryKey] },
-        await sealedValues({ context, values: patch, person: personId, whole: false }),
+        await sealedValues({
+          context,
+          values: patch,
+          key: stored[primaryKey],
+          person: personId,
+          whole: false,
+        }),
       );
     }
     after = rows.at(-1)?.[primaryKey];

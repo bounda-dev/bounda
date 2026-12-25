@@ -10,8 +10,13 @@ import {
   recipientKey,
   type StoredDisclosure,
 } from "../../adapter/storage/recipient-store.ts";
-import type { CountryCode, PersonRecipient, RecipientLaws } from "../../modules/recipient.ts";
-import { underLaws } from "../laws/law.ts";
+import type {
+  CountryCode,
+  DisclosedPersonRecipient,
+  PersonRecipient,
+  UndisclosedPersonRecipient,
+} from "../../modules/recipient.ts";
+import { type Law, saidUnder, underLaws } from "../laws/law.ts";
 import type { PersonalCategories, StoredCategoryName } from "../personal-data/categories.ts";
 import type { RecipientStatus } from "../status.ts";
 import { presumedOf, presumedOfMany } from "./addressing.ts";
@@ -29,16 +34,17 @@ export interface RecipientsOfArgs {
   readonly recipients: RecipientsRuntime;
   readonly categories: PersonalCategories;
   readonly personId: string;
+  // The laws to tell each recipient under, among the app's: every one of them when left out.
+  readonly laws?: readonly Law[];
 }
 
 export interface RecipientsOfFunction {
   (args: RecipientsOfArgs): Promise<readonly PersonRecipient[]>;
 }
 
-interface Identity extends Omit<ImplementationRecipient, "laws"> {
-  readonly port: string;
-  readonly laws: RecipientLaws;
-}
+// A recipient as a disclosure recorded it, in the order a listing gives it.
+interface Disclosed
+  extends Pick<DisclosedPersonRecipient, "port" | "implementation" | "name" | "country" | "laws"> {}
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -65,10 +71,12 @@ export const recipientsOf: RecipientsOfFunction = async ({
   recipients,
   categories,
   personId,
+  laws = categories.laws,
 }) =>
   recipientsFrom({
     recipients,
     categories,
+    laws,
     disclosures: await storage.recipients.disclosures(personId),
     // A category the person holds no key of now was never theirs, or was forgotten and its
     // recipients told.
@@ -114,6 +122,7 @@ export const recipientsOfPage: RecipientsOfPageFunction = async ({
       recipientsFrom({
         recipients,
         categories,
+        laws: categories.laws,
         disclosures: disclosures.get(personId) ?? [],
         held: new Set((keys.get(personId) ?? []).map(({ category }) => category)),
         presumed: presumed.get(personId) ?? new Map(),
@@ -126,6 +135,8 @@ export const recipientsOfPage: RecipientsOfPageFunction = async ({
 interface RecipientsFromArgs {
   readonly recipients: RecipientsRuntime;
   readonly categories: PersonalCategories;
+  // Two disclosures that differ in what another law says alone are one recipient under these.
+  readonly laws: readonly Law[];
   readonly disclosures: readonly StoredDisclosure[];
   // The categories the person holds a key of.
   readonly held: ReadonlySet<string>;
@@ -135,32 +146,41 @@ interface RecipientsFromArgs {
 const recipientsFrom = ({
   recipients,
   categories,
+  laws: asked,
   disclosures,
   held,
   presumed,
 }: RecipientsFromArgs): readonly PersonRecipient[] => {
   const listed: PersonRecipient[] = [];
   const addressOf = currentAddress(recipients);
-  const entry = (
-    identity: Identity,
-    status: PersonRecipient["status"],
-    names: Iterable<string>,
-    times: { readonly first: string | null; readonly last: string | null },
-  ): PersonRecipient => ({
-    port: identity.port,
-    implementation: identity.implementation,
-    name: identity.name,
-    country: identity.country,
-    laws: identity.laws,
-    status,
-    categories: [...new Set(names)].sort().map((name) => ({
+  const concerned = (names: Iterable<string>): PersonRecipient["categories"] =>
+    [...new Set(names)].sort().map((name) => ({
       name: name as StoredCategoryName,
-      laws: underLaws(categories.laws, (law) => law.recipientCategory(categories.of(name))),
-    })),
-    firstDisclosedAt: times.first,
-    lastDisclosedAt: times.last,
-    declared:
-      recipients.byPort[identity.port]?.implementations.has(identity.implementation) === true,
+      laws: underLaws(asked, (law) => law.recipientCategory(categories.of(name))),
+    }));
+  const declared = ({ port, implementation }: RecipientAddress): boolean =>
+    recipients.byPort[port]?.implementations.has(implementation) === true;
+  const undisclosed = (
+    {
+      port,
+      implementation,
+      name,
+      country,
+      laws,
+    }: { readonly port: string } & ImplementationRecipient,
+    status: UndisclosedPersonRecipient["status"],
+    names: Iterable<string>,
+  ): UndisclosedPersonRecipient => ({
+    port,
+    implementation,
+    name,
+    country,
+    laws: saidUnder(laws, asked),
+    status,
+    categories: concerned(names),
+    firstDisclosedAt: null,
+    lastDisclosedAt: null,
+    declared: declared({ port, implementation }),
   });
   // What went through one implementation says nothing of what another may receive.
   const covered = new Map<string, Set<string>>();
@@ -170,16 +190,17 @@ const recipientsFrom = ({
   };
   const disclosed = new Map<
     string,
-    { identity: Identity; names: Set<string>; first: string; last: string }
+    { identity: Disclosed; names: Set<string>; first: string; last: string }
   >();
   for (const row of disclosures) {
     const { port, implementation } = addressOf(row);
+    const laws = saidUnder(row.laws, asked);
     const key = JSON.stringify([
       port,
       implementation,
       row.recipient,
       row.country,
-      recipientLawsText(row.laws),
+      recipientLawsText(laws),
     ]);
     const held = disclosed.get(key);
     if (held === undefined) {
@@ -189,7 +210,7 @@ const recipientsFrom = ({
           implementation,
           name: row.recipient,
           country: row.country as CountryCode,
-          laws: row.laws,
+          laws,
         },
         names: new Set([row.category]),
         first: row.firstAt,
@@ -203,16 +224,23 @@ const recipientsFrom = ({
     cover({ port, implementation }, [row.category]);
   }
   for (const { identity, names, first, last } of disclosed.values()) {
-    listed.push(entry(identity, "disclosed", names, { first, last }));
+    listed.push({
+      ...identity,
+      status: "disclosed",
+      categories: concerned(names),
+      firstDisclosedAt: first,
+      lastDisclosedAt: last,
+      declared: declared(identity),
+    });
   }
   for (const [key, names] of presumed) {
     const { port, implementation } = recipientAddress(key);
     const recipient = recipients.byPort[port]?.implementations.get(implementation) ?? null;
     if (recipient === null) continue;
-    const identity: Identity = { port, ...recipient };
+    const identity = { port, ...recipient };
     const left = [...names].filter((name) => held.has(name) && !covered.get(key)?.has(name));
     if (left.length === 0) continue;
-    listed.push(entry(identity, "presumed", left, { first: null, last: null }));
+    listed.push(undisclosed(identity, "presumed", left));
     cover(identity, left);
   }
   for (const { port, recipient, categories: sent } of recipients.all) {
@@ -222,7 +250,7 @@ const recipientsFrom = ({
       (name) => held.has(name) && !covered.get(recipientKey(identity))?.has(name),
     );
     if (left.length === 0) continue;
-    listed.push(entry(identity, "declared", left, { first: null, last: null }));
+    listed.push(undisclosed(identity, "declared", left));
   }
   return listed.sort(
     (a, b) =>

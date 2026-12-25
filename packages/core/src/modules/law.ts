@@ -1,9 +1,50 @@
+import type {
+  AutomatedDecisionGround,
+  CriminalOffenceData,
+  DeclaredErasureExemption,
+  LegalBasis,
+  SpecialCategoryData,
+} from "./personal-data.ts";
+import type {
+  AdequateCountry,
+  EeaCountry,
+  PartiallyAdequateCountry,
+  PartialSafeguard,
+  RecipientKind,
+  TransferSafeguard,
+} from "./recipient.ts";
+
+// What each law Bounda admits has a say on in a declaration, by the law's name, and the words it
+// admits there: the keys are the laws, and a law has no key for what it has no notion of. Its
+// `transfer` is a `TransferVocabulary`: where sending data is a transfer under it, and what one
+// rests on. `law-errors.test.ts` and `recipient-errors.test.ts` add a law of their own to it, which
+// is how they hold an app under two.
+export interface LawVocabularies {
+  readonly gdpr: {
+    readonly basis: LegalBasis;
+    readonly special: SpecialCategoryData;
+    readonly criminal: CriminalOffenceData;
+    readonly erasureExemption: DeclaredErasureExemption;
+    readonly ground: AutomatedDecisionGround;
+    readonly kind: RecipientKind;
+    readonly transfer: {
+      readonly within: EeaCountry;
+      readonly adequate: AdequateCountry;
+      readonly partial: {
+        readonly [Country in PartiallyAdequateCountry]: PartialSafeguard<Country>;
+      };
+      readonly safeguard: Exclude<TransferSafeguard, PartialSafeguard>;
+      readonly occasional: "derogation";
+    };
+  };
+}
+
 /**
  * A privacy law Bounda admits: one whose rights, articles, legal bases and transfers it knows how
  * to tell, as `bounda.personal-data.ts` names it in `laws`. `gdpr` is the General Data Protection
  * Regulation, Regulation (EU) 2016/679.
  */
-export type PrivacyLaw = "gdpr";
+export type PrivacyLaw = keyof LawVocabularies;
 
 /**
  * Every law Bounda admits.
@@ -11,7 +52,7 @@ export type PrivacyLaw = "gdpr";
 export const PRIVACY_LAWS: readonly PrivacyLaw[] = ["gdpr"];
 
 // Every list of `All` that names at least one and none twice.
-type Distinct<All extends string, Each extends string = All> = Each extends All
+export type Distinct<All extends string, Each extends string = All> = Each extends All
   ?
       | readonly [Each]
       | ([Exclude<All, Each>] extends [never]
@@ -26,3 +67,14 @@ type Distinct<All extends string, Each extends string = All> = Each extends All
  * without a `bounda.personal-data.ts` is under the GDPR.
  */
 export type PersonalDataLaws = Distinct<PrivacyLaw>;
+
+// The laws a project registered: the GDPR alone where it registered none, or what it registered is
+// not `PersonalDataLaws`, `any` included, as a `Register` written by hand may be, so that no list
+// of laws leaves a declaration under none.
+export type RegisteredLaws<Registered> = Registered extends {
+  readonly laws: infer Laws extends PersonalDataLaws;
+}
+  ? 0 extends 1 & Laws
+    ? ["gdpr"]
+    : Laws
+  : ["gdpr"];

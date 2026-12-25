@@ -18,19 +18,15 @@ import type { UpcastContext, Upcasts } from "../../modules/upcast.ts";
 import { fieldBuilder } from "../../modules/view.ts";
 import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { rebuildReadModel } from "../read-model/rebuild.ts";
 import { choosePorts, defaultPorts, orderAggregateEntry } from "../test-support.ts";
 import { contextOf, storedTypeOf } from "./as-stored.ts";
 import { buildAggregates } from "./build-aggregates.ts";
 import { storedTypesOf } from "./stored-types.ts";
-import {
-  keepingUnread,
-  unreadOf,
-  upcastPayload,
-  withReadGuard,
-  withUpcasting,
-} from "./upcasting.ts";
+import { keepingUnread, unreadOf } from "./unread.ts";
+import { upcastPayload, withReadGuard, withUpcasting } from "./upcasting.ts";
 
 interface PlacedV1 {
   readonly total: number;
@@ -100,7 +96,7 @@ const registry = stamped({
   readModels: {},
 } satisfies HandBuiltRegistry);
 
-const config = resolveConfig({ storage: memory(), ports: defaultPorts(registry) });
+const config = resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]);
 const aggregates = buildAggregates({
   registry,
   ports: choosePorts(registry, config),

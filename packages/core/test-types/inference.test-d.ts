@@ -12,6 +12,7 @@ import type {
   AutomatedDecision,
   AutomatedDecisionGround,
   AutomatedDecisions,
+  AutomatedDecisionsOf,
   BoundaApp,
   BoundaClient,
   CallOutcome,
@@ -40,6 +41,8 @@ import type {
   DeadLettersPurgeAccess,
   DecidedDispatch,
   DeclaredErasureExemption,
+  DeclaredRecipientLaws,
+  DisclosedPersonRecipient,
   DispatchOptions,
   DispatchResult,
   DomainError,
@@ -122,16 +125,21 @@ import type {
   PersonalDataAccess,
   PersonalDataBackfillLag,
   PersonalDataCategories,
+  PersonalDataCategoriesOf,
   PersonalDataCategory,
   PersonalDataExport,
+  PersonalDataExportAsk,
   PersonalDataExportHeader,
+  PersonalDataExportLaws,
   PersonalDataExportOptions,
   PersonalDataExportPart,
+  PersonalDataExportUnderSeveralLaws,
   PersonalDataForgottenEvent,
   PersonalDataForgottenPayload,
   PersonalDataForgottenReason,
   PersonalDataInventory,
   PersonalDataInventoryArgs,
+  PersonalDataInventoryLaws,
   PersonalDataKind,
   PersonalDataLaws,
   PersonalDataRedactedEvent,
@@ -215,6 +223,7 @@ import type {
   Table,
   TenantKeyCopyAccess,
   TransferSafeguard,
+  UndisclosedPersonRecipient,
   UnreadablePartsFunction,
   UnreadableRetentionStatus,
   UnreadableSchemaStatus,
@@ -1022,6 +1031,7 @@ describe("personal data", () => {
       readonly recipients: number;
       readonly withheld: number;
       readonly includeWithheld: boolean;
+      readonly laws: readonly PrivacyLaw[];
     }>();
     expectTypeOf<
       Extract<PersonalDataAccess, { operation: "disclosure" }>["detail"]
@@ -1325,9 +1335,60 @@ describe("personal data", () => {
     expectTypeOf<
       typeof import("./fixtures/order-app/bounda.personal-data.ts").laws
     >().toEqualTypeOf<["gdpr"]>();
+    // By the laws the declaration names. Under the GDPR alone, `PersonalDataCategories` and
+    // `AutomatedDecisions` themselves: each value alone, and the form per law is for two laws.
+    type Declared = typeof import("./fixtures/order-app/bounda.personal-data.ts");
+    type UnderGdpr = { readonly laws: ["gdpr"] };
+    expectTypeOf<PersonalData.Categories>().toEqualTypeOf<PersonalDataCategoriesOf<Declared>>();
     expectTypeOf<PersonalData.Categories>().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<AutomatedDecisionsOf<Declared>>();
     expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<AutomatedDecisions>();
+    expectTypeOf<PersonalDataCategoriesOf<UnderGdpr>>().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<
+      PersonalDataCategoriesOf<{ readonly laws: readonly ["gdpr"] }>
+    >().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<AutomatedDecisionsOf<UnderGdpr>>().toEqualTypeOf<AutomatedDecisions>();
+    // For a module without laws, or with laws whose type does not say which they are, what the
+    // GDPR admits: `PersonalDataDeclaration` is what says so.
+    expectTypeOf<
+      PersonalDataCategoriesOf<{ readonly other: true }>
+    >().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<
+      PersonalDataCategoriesOf<{ readonly laws: PrivacyLaw[] }>
+    >().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<
+      PersonalDataCategoriesOf<{ readonly laws: string[] }>
+    >().toEqualTypeOf<PersonalDataCategories>();
+    expectTypeOf<
+      AutomatedDecisionsOf<{ readonly other: true }>
+    >().toEqualTypeOf<AutomatedDecisions>();
+    expectTypeOf<
+      AutomatedDecisionsOf<{ readonly laws: PrivacyLaw[] }>
+    >().toEqualTypeOf<AutomatedDecisions>();
+    expectTypeOf<AutomatedDecisionsOf<UnderGdpr, "profile">>().toEqualTypeOf<
+      AutomatedDecisions<"profile">
+    >();
+    // So a hover on the declaration's own types prints what it did before laws.
+    type Declarable = Exclude<PersonalData.Categories[string], { readonly holds: undefined }>;
+    expectTypeOf<Declarable["basis"]>().toEqualTypeOf<LegalBasis>();
+    expectTypeOf<Declarable["special"]>().toEqualTypeOf<SpecialCategoryData | undefined>();
+    expectTypeOf<Declarable["criminal"]>().toEqualTypeOf<CriminalOffenceData | undefined>();
+    expectTypeOf<Declarable["erasureExemption"]>().toEqualTypeOf<
+      DeclaredErasureExemption | undefined
+    >();
+    expectTypeOf<
+      PersonalData.AutomatedDecisions[string]["ground"]
+    >().toEqualTypeOf<AutomatedDecisionGround>();
+    // The category every value of which is given alone reads as it did before laws.
     expectTypeOf<PersonalDataCategory["basis"]>().toEqualTypeOf<LegalBasis>();
+    expectTypeOf((category: PersonalDataCategory): LegalBasis => category.basis).toBeFunction();
+    expectTypeOf(
+      (category: PersonalDataCategory): SpecialCategoryCondition | undefined =>
+        category.special?.condition,
+    ).toBeFunction();
+    expectTypeOf(
+      (decision: AutomatedDecision): AutomatedDecisionGround => decision.ground,
+    ).toBeFunction();
     expectTypeOf<PersonalDataCategory["retention"]>().toEqualTypeOf<RetentionInput>();
     expectTypeOf<PersonalDataCategory["purposes"]>().toEqualTypeOf<
       readonly [string, ...string[]]
@@ -1442,7 +1503,6 @@ describe("personal data", () => {
       | "derived"
       | { readonly kind: "third-party" | "public"; readonly name: string }
     >();
-    expectTypeOf<PersonalData.AutomatedDecisions>().toEqualTypeOf<AutomatedDecisions>();
     expectTypeOf<AutomatedDecisions>().toEqualTypeOf<Readonly<Record<string, AutomatedDecision>>>();
     // The app's categories, so a decision's keep their names and an undeclared one is refused.
     expectTypeOf<AutomatedDecision>().toEqualTypeOf<{
@@ -1507,10 +1567,34 @@ describe("personal data", () => {
     >();
     expectTypeOf<PersonalDataExportOptions>().toEqualTypeOf<{
       readonly includeWithheld?: boolean;
+      readonly laws?: readonly ["gdpr"];
     }>();
     expectTypeOf<BoundaApp["exportPersonalData"]>().toEqualTypeOf<
       BoundaClient["exportPersonalData"]
     >();
+    // Under one law the export is asked as before laws, and may name its law.
+    expectTypeOf<PersonalDataExportAsk>().toEqualTypeOf<[options?: PersonalDataExportOptions]>();
+    expectTypeOf<PersonalDataExportLaws>().toEqualTypeOf<readonly ["gdpr"]>();
+    expectTypeOf<PersonalDataExportLaws>().toExtend<readonly PrivacyLaw[]>();
+    expectTypeOf<PersonalDataExportLaws[0]>().toEqualTypeOf<"gdpr">();
+    expectTypeOf<PersonalDataExportLaws["length"]>().toEqualTypeOf<1>();
+    expectTypeOf<PersonalDataExportUnderSeveralLaws>().toEqualTypeOf<{
+      readonly includeWithheld?: boolean;
+      readonly laws: readonly ["gdpr"];
+    }>();
+    const client = {} as BoundaClient;
+    void client.exportPersonalData("ana");
+    void client.exportPersonalData("ana", {});
+    void client.exportPersonalData("ana", { includeWithheld: true, laws: ["gdpr"] });
+    void client.streamPersonalData("ana", { laws: ["gdpr"] });
+    // @ts-expect-error: no law is none to ask under
+    void client.exportPersonalData("ana", { laws: [] });
+    // @ts-expect-error: a law Bounda does not admit
+    void client.exportPersonalData("ana", { laws: ["ccpa"] });
+    // @ts-expect-error: a law twice
+    void client.streamPersonalData("ana", { laws: ["gdpr", "gdpr"] });
+    // @ts-expect-error: the laws are a list
+    void client.streamPersonalData("ana", { laws: "gdpr" });
     expectTypeOf(PERSONAL_DATA_EXPORT_VERSION).toEqualTypeOf<4>();
     expectTypeOf(PERSONAL_DATA_INVENTORY_VERSION).toEqualTypeOf<4>();
     expectTypeOf<PersonalDataInventory["version"]>().toEqualTypeOf<4>();
@@ -1537,7 +1621,26 @@ describe("personal data", () => {
       readonly gdpr: GdprAutomatedDecision;
     }>();
     expectTypeOf<InventoryFinding["askedBy"]>().toEqualTypeOf<readonly PrivacyLaw[]>();
-    expectTypeOf<PersonalDataInventoryArgs["law"]>().toEqualTypeOf<PrivacyLaw | undefined>();
+    // The record is drawn for laws as an export is asked under them, and for every law without.
+    expectTypeOf<PersonalDataInventoryArgs["laws"]>().toEqualTypeOf<
+      readonly ["gdpr"] | undefined
+    >();
+    expectTypeOf<PersonalDataInventoryLaws>().toEqualTypeOf<readonly ["gdpr"]>();
+    expectTypeOf<PersonalDataInventoryLaws>().toExtend<readonly PrivacyLaw[]>();
+    expectTypeOf<Required<PersonalDataInventoryArgs>["laws"]>().toEqualTypeOf<
+      PersonalDataInventoryLaws | undefined
+    >();
+    const drawn = (_: Pick<PersonalDataInventoryArgs, "laws">) => undefined;
+    drawn({});
+    drawn({ laws: ["gdpr"] });
+    // @ts-expect-error: no law is none to draw it for
+    drawn({ laws: [] });
+    // @ts-expect-error: a law twice
+    drawn({ laws: ["gdpr", "gdpr"] });
+    // @ts-expect-error: one law alone is no list
+    drawn({ laws: "gdpr" });
+    // @ts-expect-error: the argument that took one law is gone
+    drawn({ law: "gdpr" });
     expectTypeOf<PersonalDataExport>().toEqualTypeOf<{
       readonly version: 4;
       readonly personId: string;
@@ -1673,22 +1776,83 @@ describe("personal data", () => {
     expectTypeOf<BoundaClient["recipientsOf"]>().toEqualTypeOf<
       (personId: string) => Promise<readonly PersonRecipient[]>
     >();
-    expectTypeOf<PersonRecipient>().toEqualTypeOf<{
+    expectTypeOf<PersonRecipient>().toEqualTypeOf<
+      DisclosedPersonRecipient | UndisclosedPersonRecipient
+    >();
+    expectTypeOf<DisclosedPersonRecipient>().toEqualTypeOf<{
       readonly port: string;
       readonly implementation: string;
       readonly name: string;
       readonly country: CountryCode;
-      readonly status: "disclosed" | "presumed" | "declared";
+      readonly status: "disclosed";
       readonly categories: readonly {
         readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
         readonly laws: { readonly gdpr: GdprRecipientCategory };
       }[];
-      readonly firstDisclosedAt: string | null;
-      readonly lastDisclosedAt: string | null;
+      readonly firstDisclosedAt: string;
+      readonly lastDisclosedAt: string;
       readonly declared: boolean;
       // Left out of what it was disclosed under before the app declared the law.
       readonly laws: { readonly gdpr?: GdprRecipient };
     }>();
+    expectTypeOf<UndisclosedPersonRecipient>().toEqualTypeOf<{
+      readonly port: string;
+      readonly implementation: string;
+      readonly name: string;
+      readonly country: CountryCode;
+      readonly status: "presumed" | "declared";
+      readonly categories: readonly {
+        readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
+        readonly laws: { readonly gdpr: GdprRecipientCategory };
+      }[];
+      readonly firstDisclosedAt: null;
+      readonly lastDisclosedAt: null;
+      readonly declared: boolean;
+      // What the declaration reads now answers every law the app is under.
+      readonly laws: { readonly gdpr: GdprRecipient };
+    }>();
+    expectTypeOf<DeclaredRecipientLaws>().toEqualTypeOf<{ readonly gdpr: GdprRecipient }>();
+    // Its status tells one from the other.
+    const listed = {} as PersonRecipient;
+    if (listed.status === "disclosed") {
+      expectTypeOf(listed).toEqualTypeOf<DisclosedPersonRecipient>();
+      expectTypeOf(listed.laws.gdpr).toEqualTypeOf<GdprRecipient | undefined>();
+    } else {
+      expectTypeOf(listed).toEqualTypeOf<UndisclosedPersonRecipient>();
+      expectTypeOf(listed.laws.gdpr).toEqualTypeOf<GdprRecipient>();
+    }
+    if (listed.status === "declared") expectTypeOf(listed.firstDisclosedAt).toEqualTypeOf<null>();
+    // Built by hand, as a test's fake is: one that was not disclosed gives every law and no date.
+    const undisclosed = {} as UndisclosedPersonRecipient;
+    void ({
+      ...undisclosed,
+      status: "declared",
+      laws: { gdpr: { kind: "processor", transfer: null } },
+    } satisfies PersonRecipient);
+    // @ts-expect-error one that was not disclosed answers every law the app is under
+    void ({ ...undisclosed, laws: {} } satisfies PersonRecipient);
+    // @ts-expect-error a disclosed one has its dates, which one presumed does not
+    void ({ ...listed, status: "presumed" } satisfies PersonRecipient);
+    void (listed.status === "disclosed"
+      ? listed
+      : ({ ...listed, status: "presumed" } satisfies PersonRecipient));
+    void ({
+      ...listed,
+      status: "presumed",
+      laws: undisclosed.laws,
+      firstDisclosedAt: null,
+      lastDisclosedAt: null,
+    } satisfies PersonRecipient);
+    const over = {} as Partial<UndisclosedPersonRecipient>;
+    void ({ ...undisclosed, ...over } satisfies UndisclosedPersonRecipient);
+    // @ts-expect-error what overrides one is of its status
+    void ({ ...undisclosed, ...({} as Partial<PersonRecipient>) } satisfies PersonRecipient);
+    // Extended as an intersection, or from one of the two: a union has no members to extend.
+    type Noted = PersonRecipient & { readonly note: string };
+    expectTypeOf<Noted["note"]>().toEqualTypeOf<string>();
+    expectTypeOf<
+      Extract<Noted, { status: "disclosed" }>["firstDisclosedAt"]
+    >().toEqualTypeOf<string>();
     expectTypeOf<GdprRecipientCategory>().toEqualTypeOf<{ readonly basis: LegalBasis | null }>();
     expectTypeOf<RecipientKind>().toEqualTypeOf<"processor" | "joint-controller" | "third-party">();
     expectTypeOf<TransferSafeguard>().toEqualTypeOf<

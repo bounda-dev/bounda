@@ -1,4 +1,4 @@
-import type { DataLocationOptions } from "../../adapter/adapter-definition.ts";
+import type { AppDataLocationOptions } from "../../adapter/adapter-definition.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
@@ -24,7 +24,7 @@ const WRAP_ALGORITHM = "AES-KW";
 /**
  * Options of `masterKey`; `location` declares where the host whose environment holds the key runs.
  */
-export type MasterKeyOptions = DataLocationOptions & {
+export type MasterKeyOptions = AppDataLocationOptions & {
   /**
    * The name of the environment variable that holds the master key, never the key itself.
    */
@@ -147,17 +147,15 @@ const wrapperOver = (current: MasterKey, older: readonly MasterKey[]): CryptoKey
  * storage that declares a `location`, the app refuses to start on a master key that declares
  * none, or one under another legal regime without the `safeguard` it asks for.
  */
-export const masterKey: MasterKeyFunction = ({ from, previous = [], location, safeguard }) =>
-  defineCryptoKeyWrapper(
-    async ({ env }): Promise<CryptoKeyWrapper> => {
-      const current = await importMasterKey(read(env, from));
-      const older = (
-        await Promise.all(previous.map((name) => importMasterKey(read(env, name))))
-      ).filter(({ kid }) => kid !== current.kid);
-      return wrapperOver(current, older);
-    },
-    { location, safeguard },
-  );
+// The location and the safeguard go on together: one says what the other may be.
+export const masterKey: MasterKeyFunction = ({ from, previous = [], ...placed }) =>
+  defineCryptoKeyWrapper(async ({ env }): Promise<CryptoKeyWrapper> => {
+    const current = await importMasterKey(read(env, from));
+    const older = (
+      await Promise.all(previous.map((name) => importMasterKey(read(env, name))))
+    ).filter(({ kid }) => kid !== current.kid);
+    return wrapperOver(current, older);
+  }, placed);
 
 export interface EphemeralMasterKeyFunction {
   (): KeyWrapperDefinition;

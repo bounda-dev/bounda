@@ -15,7 +15,7 @@ import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { gdpr } from "../laws/gdpr.ts";
 import type { Law } from "../laws/law.ts";
-import { keepsNothing, ledgerFor, under } from "../test-support.ts";
+import { keepsNothing, lawSaying, ledgerFor, under } from "../test-support.ts";
 
 const DAY = 86_400_000;
 const START = new Date("2026-03-01T00:00:00.000Z");
@@ -584,11 +584,9 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
     // Under the GDPR it outlives a forgetting on request, and an objection the app upholds ends it.
     const official: Deploy = { orders: { basis: "public-task", retention: "6y" } };
     // A law that lets everything outlive both.
-    const lets: Law = {
-      ...keepsNothing,
-      name: "lets" as Law["name"],
+    const lets = lawSaying("lets", {
       keeps: () => ({ obliged: false, request: true, objection: true }),
-    };
+    });
     const forgotten = async (
       laws: readonly Law[],
       options?: { readonly objection: true },

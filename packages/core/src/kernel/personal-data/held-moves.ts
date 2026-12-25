@@ -175,8 +175,8 @@ export const createHoldingOpen: CreateHoldingOpenFunction = ({
     return accepted !== undefined && markedIn(accepted) !== into;
   };
   return {
-    open: async (sealed, into, field) => {
-      const opened = await open(sealed);
+    open: async (sealed, at, into, field) => {
+      const opened = await open(sealed, at);
       const from = categoryOf(sealed);
       if (opened === null || into === undefined || from === into) return opened;
       if (

@@ -2,16 +2,19 @@ import { describe, expect, it } from "vitest";
 import { buildPersonalCategories } from "../personal-data/categories.ts";
 import { gdpr } from "./gdpr.ts";
 import type { KeptUnderLaw, Law } from "./law.ts";
-import { objectable, pendsObjection, survives } from "./together.ts";
+import { contradiction, objectable, pendsObjection, survives } from "./together.ts";
 
 const category = buildPersonalCategories({ module: undefined, retention: null }).default;
 
 const NOTHING: KeptUnderLaw = { obliged: false, request: false, objection: false };
 
 // A law that says of every category what it is given to say.
-const saying = (said: Partial<Pick<Law, "keeps" | "objectable" | "pendsObjection">>): Law => ({
+const saying = (
+  said: Partial<Pick<Law, "keeps" | "ends" | "objectable" | "pendsObjection">>,
+): Law => ({
   ...gdpr,
   keeps: () => NOTHING,
+  ends: () => null,
   objectable: () => false,
   pendsObjection: () => false,
   ...said,
@@ -96,5 +99,58 @@ describe("objectable and pendsObjection", () => {
   it("answer by one law's objection and by another's weighing apart", () => {
     expect(objectable([saying({ pendsObjection: () => true })], category)).toBe(false);
     expect(pendsObjection([saying({ objectable: () => true })], category)).toBe(false);
+  });
+});
+
+describe("contradiction", () => {
+  const named = (name: string, law: Law): Law => ({ ...law, name: name as Law["name"] });
+  const requires = named("first", keeping({ obliged: true }));
+  const ends = named("second", saying({ ends: () => "it is on consent" }));
+
+  it("is none while no law requires the category kept, or none has it end", () => {
+    expect(contradiction([ends, named("third", ends)], category)).toBeNull();
+    expect(contradiction([requires, saying({})], category)).toBeNull();
+    expect(contradiction([], category)).toBeNull();
+  });
+
+  it("names the laws that require it kept and why each other has it end", () => {
+    expect(contradiction([requires, ends], category)).toBe(
+      "must be kept under first, while under second it is on consent: declare two categories",
+    );
+    const both = [
+      requires,
+      ends,
+      named("third", keeping({ obliged: true })),
+      named("fourth", saying({ ends: () => "an objection stops it" })),
+    ];
+    expect(contradiction(both, category)).toBe(
+      "must be kept under first and third, while under second it is on consent, and under fourth an objection stops it: declare two categories",
+    );
+  });
+
+  it("leaves to a law what it says against itself, of the category it is asked of", () => {
+    const asked: unknown[] = [];
+    const torn = named(
+      "first",
+      saying({
+        keeps: () => ({ ...NOTHING, obliged: true }),
+        ends: (given) => {
+          asked.push(given);
+          return "it ends";
+        },
+      }),
+    );
+    expect(contradiction([torn], category)).toBeNull();
+    expect(asked).toEqual([]);
+    contradiction([requires, named("second", torn)], category);
+    expect(asked).toEqual([]);
+    const asking = saying({
+      ends: (given) => {
+        asked.push(given);
+        return null;
+      },
+    });
+    contradiction([requires, asking], category);
+    expect(asked).toEqual([category]);
   });
 });

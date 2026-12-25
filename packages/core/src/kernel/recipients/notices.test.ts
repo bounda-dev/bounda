@@ -8,6 +8,7 @@ import { memory } from "../../memory/index.ts";
 import type { PersonalDataAccess } from "../../modules/audit.ts";
 import type { NotifiedRecipient } from "../../modules/recipient.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import type { RecordAccess } from "../personal-data/access.ts";
 import { deriveDeadLetterId, deriveIdempotencyKey } from "../shared/idempotency-key.ts";
 import { ignoredRetries } from "../shared/pending-retries.ts";
@@ -100,10 +101,13 @@ const recordAccess: RecordAccess = async (args) => {
   accesses.push({ ...args, persons: [...args.persons] } as unknown as PersonalDataAccess);
 };
 
-const config = resolveConfig({
-  storage: memory(),
-  runtime: { policies: { retry: { strategy: "none" } } },
-});
+const config = resolveConfig(
+  {
+    storage: memory(),
+    runtime: { policies: { retry: { strategy: "none" } } },
+  },
+  [gdpr],
+);
 
 // Appends one event of the runtime's to the person's stream, and answers it as stored.
 const append = async (
@@ -806,10 +810,13 @@ describe("createRecipientDelivery", () => {
       recipients: runtime,
       notices: notices(),
       storage,
-      config: resolveConfig({
-        storage: memory(),
-        runtime: { overrides: { customer: { policies: { retry: { strategy: "none" } } } } },
-      }),
+      config: resolveConfig(
+        {
+          storage: memory(),
+          runtime: { overrides: { customer: { policies: { retry: { strategy: "none" } } } } },
+        },
+        [gdpr],
+      ),
       clock,
       pendingRetries: ignoredRetries,
       logger: createRecordingLogger().logger,
@@ -826,7 +833,7 @@ describe("createRecipientDelivery", () => {
       recipients: runtime,
       notices: notices(),
       storage,
-      config: resolveConfig({ storage: memory() }),
+      config: resolveConfig({ storage: memory() }, [gdpr]),
       clock,
       pendingRetries: ignoredRetries,
       logger: recording.logger,

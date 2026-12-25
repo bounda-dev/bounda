@@ -5,12 +5,13 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { storedAggregateType } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { readOrThrow } from "../aggregate/upcasting.ts";
+import { readOrThrow } from "../aggregate/unread.ts";
 import type { Subscriber } from "../dispatch/dispatcher.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
 import { personOfEvent } from "../personal-data/persons.ts";
+import { letterPlaces } from "../personal-data/places.ts";
 import { restrictedPersonOf } from "../personal-data/refusal.ts";
 import { deriveDeadLetterId } from "../shared/idempotency-key.ts";
 import { deliverInOrder, type ReactionOutcome } from "../shared/in-order.ts";
@@ -78,7 +79,13 @@ export const createPolicySubscriber: CreatePolicySubscriberFunction = ({
       aggregateId: event.aggregateId,
       person,
       errorType,
-      ...(await sealError({ error, person, keys: storage.personalKeys, read: openedUnder(event) })),
+      ...(await sealError({
+        error,
+        person,
+        keys: storage.personalKeys,
+        read: openedUnder(event),
+        places: letterPlaces({ id, person }),
+      })),
       attempts,
       firstFailedAt: now,
       lastFailedAt: now,

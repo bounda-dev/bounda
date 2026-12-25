@@ -562,6 +562,7 @@ export const personalDataExportContract: PersonalDataExportContractFunction = ({
             recipients: 0,
             withheld: 0,
             includeWithheld: false,
+            laws: ["gdpr"],
           },
         },
       ]);

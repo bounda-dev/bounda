@@ -11,7 +11,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { sealedKeys } from "../personal-data/commands.ts";
 import { isSealed } from "../personal-data/crypto.ts";
-import { openTextWith } from "../personal-data/errors.ts";
+import { letterText, openTextWith } from "../personal-data/errors.ts";
 import { type FakeTelemetry, installFakeTelemetry } from "../telemetry-fake.ts";
 import { createRecordingLogger, keysOver, newStoredKey } from "../test-support.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
@@ -285,12 +285,16 @@ describe("letterOf", () => {
     const outer = letter.errorMessage;
     expect(outer).toMatchObject({ $personal: { person: "c-2" } });
     const keys = keysOver(storage.personalKeys);
-    const opened = await openTextWith(sealedKeys(keys))(outer);
+    const opened = await openTextWith(sealedKeys(keys))(
+      letterText({ ...letter, status: "failed" }),
+      "errorMessage",
+    );
     expect(opened).toBe("cannot mail ana@example.com");
     expect(isSealed(letter.errorStack)).toBe(true);
     const ofState = await storage.personalKeys.get("c-2", DEFAULT_PERSONAL_CATEGORY);
     await storage.personalKeys.remove("c-2", ofState?.fingerprint ?? "");
-    expect(await openTextWith(sealedKeys(keysOver(storage.personalKeys)))(outer)).toBeNull();
+    const open = openTextWith(sealedKeys(keysOver(storage.personalKeys)));
+    expect(await open(letterText({ ...letter, status: "failed" }), "errorMessage")).toBeNull();
   });
 
   it("names the state's person once when a restriction of theirs failed the step", async () => {

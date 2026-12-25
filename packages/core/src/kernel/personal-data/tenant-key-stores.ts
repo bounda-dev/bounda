@@ -18,8 +18,11 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { checkActor } from "../../contracts/metadata.ts";
 import type { CallOutcome, TenantKeyCopyAccess } from "../../modules/audit.ts";
+import type { PrivacyLaw } from "../../modules/law.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
+import { lawsGiven } from "../laws/declared.ts";
+import type { Law } from "../laws/law.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { tenantIdOf } from "../tenant.ts";
@@ -112,6 +115,13 @@ export interface TenantKeyStoresArgs {
    * names them, `loadProject`'s `tenants()`.
    */
   readonly tenants?: readonly string[];
+  /**
+   * The privacy laws the app is under, as its `bounda.personal-data.ts` names them: each judges
+   * where the configuration keeps every store, as the app's start does. Defaults to the GDPR alone,
+   * as for an app without that file. Refused with `ConfigurationError` when it names none, a law
+   * Bounda does not admit, or one twice.
+   */
+  readonly laws?: readonly PrivacyLaw[];
 }
 
 /**
@@ -196,7 +206,9 @@ export interface RemoveStaleTenantKeysArgs extends TenantKeyStoresArgs {
   /**
    * The project's registry: its `bounda.audit.ts` receives a record of each copy judged, with the
    * copy's tenant, as an app's access log does. Left out, or without `bounda.audit.ts`, the records
-   * go to `logger` at `info`.
+   * go to `logger` at `info`. The privacy laws its `bounda.personal-data.ts` names judge where each
+   * configuration reached keeps its stores, the GDPR alone when it has no such file; without a
+   * registry, `laws` do.
    */
   readonly registry?: Registry | undefined;
   readonly logger: Logger;
@@ -373,15 +385,15 @@ const openerIn = (env: AppEnv): Opener => {
   };
 };
 
-const walk = async ({
-  config,
-  env,
-  tenant: named,
-  tenants = [],
-}: TenantKeyStoresArgs): Promise<Walked> => {
+// Under `laws` in place of those `args` names, for a caller that has the app's own.
+const walk = async (
+  { config, env, tenant: named, tenants = [], laws: names }: TenantKeyStoresArgs,
+  laws: readonly Law[] = lawsGiven({ laws: names }),
+): Promise<Walked> => {
   const first = tenantIdOf(named);
   const { configs, keyStores, keyStoresOf, unreached } = await reachTenants({
     config,
+    laws,
     env,
     first,
     firstConfig: configForTenant({ config, tenant: first }),
@@ -938,7 +950,7 @@ export const removeStaleTenantKeys: RemoveStaleTenantKeysFunction = async ({
       if (actor !== undefined) checkActor(actor);
       by = actor;
       const named = only === undefined ? null : new Set(only.map((tenant) => tenantIdOf(tenant)));
-      return { walked: await walk(args), wanted: named };
+      return { walked: await walk(args, lawsGiven({ registry, laws: args.laws })), wanted: named };
     },
   );
   return removeFrom(walked, {
@@ -961,6 +973,8 @@ export interface AppProject {
 export interface RemoveKeyCopiesOfArgs {
   // Without it, the stores `config` names alone.
   readonly project: AppProject | undefined;
+  // Those the app is under, which judge each configuration `project` reaches.
+  readonly laws: readonly Law[];
   // The app's own configuration.
   readonly config: ResolvedConfig;
   readonly env: AppEnv;
@@ -979,6 +993,7 @@ export interface RemoveKeyCopiesOfFunction {
 // not reach is `unreached` under the tenant.
 export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
   project,
+  laws,
   config,
   env,
   tenant,
@@ -1003,15 +1018,18 @@ export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
     const walked =
       project === undefined
         ? await ownWalk(config, env, tenant)
-        : await walk({
-            config: project.config,
-            env,
-            tenant,
-            tenants:
-              typeof project.tenants === "function"
-                ? await project.tenants()
-                : (project.tenants ?? []),
-          });
+        : await walk(
+            {
+              config: project.config,
+              env,
+              tenant,
+              tenants:
+                typeof project.tenants === "function"
+                  ? await project.tenants()
+                  : (project.tenants ?? []),
+            },
+            laws,
+          );
     return await removeFrom(walked, {
       wanted: new Set([tenant]),
       despite: { lostKeys: false, forgetting: despiteForgetting },
@@ -1026,6 +1044,7 @@ export const removeKeyCopiesOf: RemoveKeyCopiesOfFunction = async ({
 export interface MoveFormerTenantKeyArgs {
   // The app's own configuration.
   readonly config: ResolvedConfig;
+  readonly laws: readonly Law[];
   readonly env: AppEnv;
   readonly tenant: string;
   readonly recordAccess: RecordAccess;
@@ -1041,6 +1060,7 @@ export interface MoveFormerTenantKeyFunction {
 // `removeKeyCopies` moves it. Rejects while one may hold the tenant's record and none moved.
 export const moveFormerTenantKey: MoveFormerTenantKeyFunction = async ({
   config,
+  laws,
   env,
   tenant,
   recordAccess,
@@ -1055,6 +1075,7 @@ export const moveFormerTenantKey: MoveFormerTenantKeyFunction = async ({
   }
   const { removed, refused, unreached } = await removeKeyCopiesOf({
     project: undefined,
+    laws,
     config,
     env,
     tenant,
@@ -1080,6 +1101,13 @@ export interface ListTenantsWithKeyCopiesArgs {
    * The environment the stores read, such as the Worker's `env`.
    */
   readonly env: AppEnv;
+  /**
+   * The privacy laws the app is under, as its `bounda.personal-data.ts` names them: each judges
+   * where the configuration keeps every store, as the app's start does. Defaults to the GDPR alone,
+   * as for an app without that file. Refused with `ConfigurationError` when it names none, a law
+   * Bounda does not admit, or one twice.
+   */
+  readonly laws?: readonly PrivacyLaw[];
 }
 
 /**
@@ -1118,8 +1146,9 @@ export interface ListTenantsWithKeyCopiesFunction {
 export const listTenantsWithKeyCopies: ListTenantsWithKeyCopiesFunction = async ({
   config,
   env,
+  laws,
 }) => {
-  const resolved = resolveConfig(config);
+  const resolved = resolveConfig(config, lawsGiven({ laws }));
   const { storage } = resolved;
   const opener = openerIn(env);
   const listed = new Set<string>();

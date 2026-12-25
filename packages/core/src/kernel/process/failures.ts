@@ -12,6 +12,7 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
 import { personOfEvent } from "../personal-data/persons.ts";
+import { letterPlaces } from "../personal-data/places.ts";
 import { restrictedPersonOf } from "../personal-data/refusal.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 import { classifyFailure } from "../shared/retry.ts";
@@ -101,11 +102,12 @@ export const createProcessFailures: CreateProcessFailuresFunction = ({
     };
   },
   letterOf: async (process, subject, error, attempts, errorType) => {
+    const id = ids.next();
     const person = restrictedPersonOf(error) ?? subject.person;
     const statePerson = subject.statePerson === person ? null : subject.statePerson;
     const now = clock.now().toISOString();
     return {
-      id: ids.next(),
+      id,
       kind: "process",
       handler: process.identity,
       eventId: subject.id,
@@ -116,7 +118,14 @@ export const createProcessFailures: CreateProcessFailuresFunction = ({
       ...(statePerson === null ? {} : { statePerson }),
       ...(subject.instanceId === null ? {} : { instanceId: subject.instanceId }),
       errorType,
-      ...(await sealError({ error, person, statePerson, keys, read: subject.read })),
+      ...(await sealError({
+        error,
+        person,
+        statePerson,
+        keys,
+        read: subject.read,
+        places: letterPlaces({ id, person }),
+      })),
       attempts,
       firstFailedAt: now,
       lastFailedAt: now,

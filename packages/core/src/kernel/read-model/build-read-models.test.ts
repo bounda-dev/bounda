@@ -8,6 +8,7 @@ import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { ReadModelEntry, Registry } from "../../modules/registry.ts";
 import { type FieldsArgs, type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { choosePorts, defaultPorts } from "../test-support.ts";
 import {
   buildReadModels,
@@ -63,7 +64,7 @@ describe("buildReadModels", () => {
   it("indexes projections by the qualified events they declare, defaulting to the capitalized key", async () => {
     const readModels = await buildReadModels({
       registry,
-      config: resolveConfig({ storage: memory() }),
+      config: resolveConfig({ storage: memory() }, [gdpr]),
       logger: silentLogger,
     });
     const byEvent = readModels.byName.orderSummary?.projectionsByEvent ?? {};
@@ -103,7 +104,7 @@ describe("buildReadModels", () => {
           },
         },
       },
-      config: resolveConfig({ storage: memory() }),
+      config: resolveConfig({ storage: memory() }, [gdpr]),
       logger: silentLogger,
     });
     expect(
@@ -118,10 +119,13 @@ describe("buildReadModels", () => {
     await expect(
       buildReadModels({
         registry,
-        config: resolveConfig({
-          storage: memory(),
-          readModels: { orderSummary: { kind: "bounda-adapter", name: "sqlite", options: {} } },
-        }),
+        config: resolveConfig(
+          {
+            storage: memory(),
+            readModels: { orderSummary: { kind: "bounda-adapter", name: "sqlite", options: {} } },
+          },
+          [gdpr],
+        ),
         logger: silentLogger,
       }),
     ).rejects.toThrow(
@@ -133,7 +137,7 @@ describe("buildReadModels", () => {
     const { adapter, closes } = countingAdapter();
     const readModels = await buildReadModels({
       registry,
-      config: resolveConfig({ storage: adapter }),
+      config: resolveConfig({ storage: adapter }, [gdpr]),
       logger: silentLogger,
     });
     expect(closes()).toBe(0);
@@ -273,7 +277,7 @@ describe("personalDataOf", () => {
             },
           },
         },
-        config: resolveConfig({ storage: counted }),
+        config: resolveConfig({ storage: counted }, [gdpr]),
         logger: silentLogger,
       }),
     ).rejects.toBeInstanceOf(ConfigurationError);
@@ -336,7 +340,7 @@ describe("checkReadModelPersons", () => {
         registry,
         ports: choosePorts(
           registry,
-          resolveConfig({ storage: memory(), ports: defaultPorts(registry) }),
+          resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]),
         ),
       }),
     });

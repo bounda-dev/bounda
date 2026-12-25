@@ -1,6 +1,11 @@
 import type { PartiallyAdequateLocation, PartialSafeguard, StoreSafeguard } from "@bounda-dev/core";
 import { ConfigurationError } from "@bounda-dev/core";
-import { type ForgetLedger, runtimeText, type TenantKeyStore } from "@bounda-dev/core/adapter";
+import {
+  type AppSafeguardIn,
+  type ForgetLedger,
+  runtimeText,
+  type TenantKeyStore,
+} from "@bounda-dev/core/adapter";
 import {
   defineForgetLedger,
   defineTenantKeyStore,
@@ -8,6 +13,7 @@ import {
   type StoreDefinitionOptions,
   type TenantKeyStoreDefinition,
 } from "@bounda-dev/core/config";
+import type { AppLaws } from "@bounda-dev/core/register";
 import { type CloudflareDefinition, isCloudflareDefinition } from "./definition.ts";
 import { isJurisdiction, JURISDICTIONS_LISTED, namespaceIn } from "./jurisdiction.ts";
 import { type BoundaKeeperMethods, KEEPER_DIRECTORY, keeperNameOf } from "./keeper.ts";
@@ -34,7 +40,23 @@ export type DurableObjectKeeperOptions = {
    * Defaults to `DEFAULT_KEEPER_BINDING`.
    */
   readonly binding?: string;
-} & (
+} & KeeperPlaceUnder<AppLaws>;
+
+// Under the GDPR alone as it was before an app could be under several laws, so that the compiler
+// names an option's faults as a reader knows them; under two laws or more, each jurisdiction with
+// the safeguard those laws take for a store kept in it.
+type KeeperPlaceUnder<Laws> = Laws extends readonly ["gdpr"]
+  ? KeeperPlace
+  :
+      | { readonly jurisdiction?: never; readonly safeguard?: never }
+      | {
+          readonly [Jurisdiction in DurableObjectJurisdiction]: {
+            readonly jurisdiction: Jurisdiction;
+            readonly safeguard?: AppSafeguardIn<Jurisdiction>;
+          };
+        }[DurableObjectJurisdiction];
+
+type KeeperPlace =
   | {
       readonly jurisdiction?: never;
       readonly safeguard?: never;
@@ -56,8 +78,7 @@ export type DurableObjectKeeperOptions = {
        * List, as `PARTIAL_ADEQUACY` gives the condition.
        */
       readonly safeguard?: PartialSafeguard<"US"> | Exclude<StoreSafeguard, PartialSafeguard>;
-    }
-);
+    };
 
 export interface DurableObjectTenantKeysFunction {
   (options: DurableObjectKeeperOptions): TenantKeyStoreDefinition;
@@ -77,13 +98,13 @@ const isNamespace = (value: unknown): value is DurableObjectNamespace =>
   typeof Reflect.get(value, "idFromName") === "function" &&
   typeof Reflect.get(value, "get") === "function";
 
-interface KeeperPlace {
+interface PlacedKeeper {
   readonly jurisdiction: DurableObjectJurisdiction | undefined;
   readonly placement: StoreDefinitionOptions;
 }
 
 // A Worker's code is not always type-checked.
-const placeOf = (options: DurableObjectKeeperOptions, what: string): KeeperPlace => {
+const placeOf = (options: DurableObjectKeeperOptions, what: string): PlacedKeeper => {
   const { storage, safeguard } = options;
   const own: unknown = options.jurisdiction;
   if (!isCloudflareDefinition(storage)) {

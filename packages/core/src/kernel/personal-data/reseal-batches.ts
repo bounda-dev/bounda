@@ -4,11 +4,12 @@ import type { EventStore, ResealedEvent, ResealedFrom } from "../../adapter/stor
 import type { IdempotencyRecord } from "../../adapter/storage/idempotency-store.ts";
 import { type KeyedPerson, keyedPersonId } from "../../adapter/storage/personal-key-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
+import { SealedElsewhereError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { isRetiredType } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { keepingUnread, readOrThrow, unreadOf } from "../aggregate/upcasting.ts";
+import { keepingUnread, readOrThrow, unreadOf } from "../aggregate/unread.ts";
 import {
   letterCommandOf,
   type StoredCommand,
@@ -52,6 +53,7 @@ import {
 } from "./held-moves.ts";
 import { fieldCategory } from "./marks.ts";
 import { personOfEvent } from "./persons.ts";
+import { commandPlaces, eventPlaces, letterPlaces } from "./places.ts";
 import { lifecycleStateOf, statePersonOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
 import {
@@ -69,6 +71,7 @@ import {
   type ResealPlan,
   type SealedBefore,
 } from "./resealing.ts";
+import { unlessElsewhere } from "./sealed-place.ts";
 import { marksAgree, type StoredMarks, storedMarksOf } from "./stored-marks.ts";
 import type { PersonalKeyWrapping } from "./wrapped-keys.ts";
 
@@ -346,8 +349,15 @@ const unsealable = (count: number, types: Iterable<string>): Sealed => ({
   unsealableTypes: new Set(types),
 });
 
+// Leaves where it is a value sealed elsewhere, as one whose key is gone, and tells `met`.
+const leavingElsewhere =
+  (open: OpenSealedFunction, met: (error: SealedElsewhereError) => void): OpenSealedFunction =>
+  (...args) =>
+    unlessElsewhere(open(...args), met);
+
 // A plan that writes its event in its current shape fails, but through `open`, on what its upcasts
 // throw on what the event holds, opened: that event is left as stored, the rest of the batch sealed.
+// So is one that holds a value sealed elsewhere, which its current shape would be written without.
 const openedOrUnread = async (
   plan: ResealPlan<unknown> & { readonly schemaVersion?: number },
   open: OpenSealedFunction,
@@ -355,16 +365,16 @@ const openedOrUnread = async (
   if (plan.schemaVersion === undefined) return plan.opened(open);
   const opening = { failed: false };
   try {
-    return await plan.opened(async (sealed) => {
+    return await plan.opened(async (sealed, at) => {
       try {
-        return await open(sealed);
+        return await open(sealed, at);
       } catch (error) {
         opening.failed = true;
         throw error;
       }
     });
   } catch (error) {
-    if (opening.failed) throw error;
+    if (opening.failed && !(error instanceof SealedElsewhereError)) throw error;
     return { unread: error };
   }
 };
@@ -388,6 +398,14 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   const current = new Map<string, number>();
   const outside = wrapping.over(storage.personalKeys);
 
+  const warnElsewhere =
+    (fields: Readonly<Record<string, unknown>>) =>
+    (error: SealedElsewhereError): void =>
+      logger.warn("a sealed value does not open where it is stored; it stays as it is", {
+        ...fields,
+        error,
+      });
+
   const commandOwnerOf = ({ type }: StoredCommand): string | null => {
     const of = aggregates.commandLineage.get(type);
     return of === undefined ? null : commandOwner(of);
@@ -408,9 +426,12 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const held =
       process === null ? event.payload : isRecord(event.payload) ? event.payload.state : undefined;
     if (marks === undefined || marks === null || !isRecord(held)) return false;
+    const places = eventPlaces(aggregates, event);
     for (const field of marks.fields) {
       const value = held[field];
-      if (isSealed(value)) await holding.open(value, fieldCategory(marks, field), field);
+      if (isSealed(value)) {
+        await holding.open(value, places(field), fieldCategory(marks, field), field);
+      }
     }
     return (
       holding.held() ||
@@ -569,12 +590,19 @@ export const createResealBatches: CreateResealBatchesFunction = ({
             ...(whole ? { whole: position, wholes: new Set([position]) } : {}),
           });
         };
+        const leaving = leavingElsewhere(holding.open, warnElsewhere({ eventId: event.id }));
         // Rewritten in its current shape, an event is sealed anew whole.
-        if (plan.schemaVersion !== undefined && (await holdsMoveIn(event, holding, transaction))) {
+        if (
+          plan.schemaVersion !== undefined &&
+          (await holdsMoveIn(event, { ...holding, open: leaving }, transaction))
+        ) {
           await hold(true);
           continue;
         }
-        const opened = await openedOrUnread(plan, holding.open);
+        const opened = await openedOrUnread(
+          plan,
+          plan.schemaVersion === undefined ? leaving : holding.open,
+        );
         if (holding.held()) await hold(false);
         if (opened !== null && "unread" in opened) {
           unreadOfPerson.push({ event, error: opened.unread });
@@ -680,14 +708,24 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const known = of?.command.schemaVersion ?? stored.schemaVersion;
     if (of === undefined || stored.schemaVersion === known) return "other";
     if (!rewrite || stored.schemaVersion > known || of.command.personal === null) return null;
-    const opened = await openCommandPayload({ payload, keys: outside, keyOf });
-    return planCommandRewrite({ of, stored, payload, opened });
+    try {
+      const opened = await openCommandPayload({
+        payload,
+        places: commandPlaces(stored),
+        keys: outside,
+        keyOf,
+      });
+      return planCommandRewrite({ of, stored, payload, opened });
+    } catch (error) {
+      if (!(error instanceof SealedElsewhereError)) throw error;
+      return { left: "throws", error };
+    }
   };
 
   const warnLeft = (fields: Readonly<Record<string, unknown>>, left: LeftCommand): void => {
     if (left.left === "throws") {
       logger.warn(
-        "a scheduled command stored in an older shape stays as stored, its upcasts throwing; it fails when it runs",
+        "a scheduled command stored in an older shape stays as stored, as the error says; it fails when it runs",
         { ...fields, error: left.error },
       );
     } else {
@@ -734,6 +772,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         marks: aggregates.commandLineage.get(stored.type)?.command.personal ?? null,
         payload: entry.command.payload,
         aggregateId: entry.command.aggregateId,
+        places: commandPlaces(stored),
         clearIn: clearInOf(clear, () => commandOwnerOf(stored), stored.timestamp, STORED_AT),
       });
       if (plan === "unsealable") nameless.push(entry);
@@ -747,7 +786,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const holding = createHoldingOpen({
           transaction,
           categories,
-          open: keys.open,
+          open: leavingElsewhere(keys.open, warnElsewhere({ dedupeKey: entry.dedupeKey })),
           owner: () => commandOwnerOf(scheduledCommandOf(entry)),
         });
         const opened = await plan.opened(holding.open);
@@ -792,13 +831,16 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         }
         resealed += 1;
         const before = sealedBeforeIn(transaction, () => commandOwnerOf(scheduledCommandOf(entry)));
-        const written = await rewriteCommand(plan, async (value) =>
-          keys.payload(
-            value.person,
-            value.category,
-            entry.scheduledAt ?? null,
-            await before(value),
-          ),
+        const written = await rewriteCommand(
+          plan,
+          async (value) =>
+            keys.payload(
+              value.person,
+              value.category,
+              entry.scheduledAt ?? null,
+              await before(value),
+            ),
+          keys.open,
         );
         if (written.discarded) discarded += 1;
         await transaction.scheduler.reseal({
@@ -934,6 +976,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
                 : null,
             payload: letter.payload,
             aggregateId: letter.aggregateId,
+            places: commandPlaces(stored),
             clearIn: clearInOf(clear, () => commandOwnerOf(stored), stored.timestamp, STORED_AT),
           })
         : null;
@@ -976,6 +1019,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     let discarded = false;
     let changed = false;
     let held = false;
+    const { place: message } = letterPlaces(now)("errorMessage");
+    const { place: stack } = letterPlaces(now)("errorStack");
     const before = sealedBeforeIn(transaction, () => commandOwnerOf(letterCommandOf(letter)));
     const rewriting =
       payloadAsRead &&
@@ -990,8 +1035,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     if (whole) held = true;
     if (rewriting) {
       changed = true;
-      const written = await rewriteCommand(rewrite, async (value) =>
-        keys.payload(value.person, value.category, letter.firstFailedAt, await before(value)),
+      const written = await rewriteCommand(
+        rewrite,
+        async (value) =>
+          keys.payload(value.person, value.category, letter.firstFailedAt, await before(value)),
+        keys.open,
       );
       discarded ||= written.discarded;
       stored = written.payload;
@@ -1001,7 +1049,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       const holding = createHoldingOpen({
         transaction,
         categories,
-        open: keys.open,
+        open: leavingElsewhere(keys.open, warnElsewhere({ deadLetter: letter.id })),
         owner: () => commandOwnerOf(letterCommandOf(letter)),
       });
       const opened = await payload.opened(holding.open);
@@ -1030,8 +1078,10 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       discarded ||= thrownAway;
       person = named;
       // Around what the work's other readers sealed it under already, if anyone.
-      errorMessage = await sealUnderAll(under, named, errorMessage);
-      if (errorStack !== undefined) errorStack = await sealUnderAll(under, named, errorStack);
+      errorMessage = await sealUnderAll(under, named, errorMessage, message);
+      if (errorStack !== undefined) {
+        errorStack = await sealUnderAll(under, named, errorStack, stack);
+      }
     }
     const sealedForState = textAsRead ? statePerson : null;
     // A move that waits leaves it so, and so does a value no key opens any more.
@@ -1042,9 +1092,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         letter.lastFailedAt,
       );
       discarded ||= thrownAway;
-      errorMessage = await sealUnderAll(under, sealedForState, errorMessage);
+      errorMessage = await sealUnderAll(under, sealedForState, errorMessage, message);
       if (errorStack !== undefined) {
-        errorStack = await sealUnderAll(under, sealedForState, errorStack);
+        errorStack = await sealUnderAll(under, sealedForState, errorStack, stack);
       }
     }
     const ofState = sealedForState ?? now.statePerson;
@@ -1135,7 +1185,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   const answers = async (records: readonly IdempotencyRecord[], now: Date): Promise<Sealed> => {
     let erased = 0;
     for (const [known, until] of current) if (until <= now.getTime()) current.delete(known);
-    for (const { key, answer, expiresAt } of records) {
+    for (const record of records) {
+      const { key, answer, expiresAt } = record;
       const known = `${key}\n${expiresAt}`;
       if (answer === null || current.has(known)) continue;
       if (isEarlierAnswer(answer)) {
@@ -1144,7 +1195,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         erased += 1;
         continue;
       }
-      const opened = await openAnswer({ keys: outside, atRest, answer });
+      // One sealed elsewhere is no answer, as one under a key that is gone.
+      const opened = await unlessElsewhere(openAnswer({ keys: outside, atRest, record }));
       if (opened !== null && (opened.marks ?? null) === marks) {
         current.set(known, Date.parse(expiresAt));
         continue;

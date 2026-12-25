@@ -1,13 +1,14 @@
 import type { Adapter } from "../adapter/adapter.ts";
 import type { InspectedStore, InspectedTable } from "../adapter/storage/inspection.ts";
 import type { SealedValue } from "../adapter/storage/personal-key-store.ts";
-import { isSealed, unseal } from "../kernel/personal-data/crypto.ts";
+import { isSealed } from "../kernel/personal-data/crypto.ts";
 import {
   REDACTION_SCRUB_COMMAND,
   type RedactionScrubPayload,
 } from "../kernel/personal-data/redaction.ts";
 import { leavesIn, needlesOf } from "../kernel/shared/value-search.ts";
 import type { Witness } from "../kernel/witness.ts";
+import { openAnywhere } from "./open-anywhere.ts";
 import type { PersonData } from "./person-data.ts";
 import {
   type FoundValue,
@@ -176,7 +177,7 @@ const openedNow = async (
   const { person, key: fingerprint } = sealed.$personal;
   const key = witness.keyOf(person, fingerprint);
   if (key === null || !held.has(JSON.stringify([person, fingerprint]))) return undefined;
-  const value = await unseal({ key, sealed });
+  const value = await openAnywhere(key, sealed);
   return isSealed(value) ? openedNow(value, witness, held) : value;
 };
 

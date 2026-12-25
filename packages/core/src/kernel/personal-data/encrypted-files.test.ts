@@ -7,6 +7,7 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { toBase64 } from "./crypto.ts";
 import { openEncryptedFiles, withEncryptedFiles } from "./encrypted-files.ts";
 import { buildKeyWrapper } from "./key-wrapper.ts";
@@ -45,6 +46,7 @@ const storeOf = () => {
 };
 
 const args = async () => ({
+  laws: [gdpr],
   master: await buildKeyWrapper({ definition: masterKey({ from: "MASTER" }), env }),
   tenant: "acme",
   env,

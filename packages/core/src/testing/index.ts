@@ -279,8 +279,10 @@ export type {
 } from "./expect-redacted.ts";
 export { expectRedacted, NotRedactedError } from "./expect-redacted.ts";
 export type {
+  ExpectRestrictedAsk,
   ExpectRestrictedFunction,
   ExpectRestrictedOptions,
+  ExpectRestrictedUnderSeveralLaws,
   RestrictedValueFound,
 } from "./expect-restricted.ts";
 export { expectRestricted, NotRestrictedError } from "./expect-restricted.ts";

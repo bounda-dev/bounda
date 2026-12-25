@@ -9,6 +9,7 @@ import type { AggregatesRuntime } from "../kernel/aggregate/runtime.ts";
 import type { StreamNames } from "../kernel/events/stream-lineage.ts";
 import { isSealed, seal } from "../kernel/personal-data/crypto.ts";
 import { fieldCategory, type PersonalMarks } from "../kernel/personal-data/marks.ts";
+import { eventPlaces } from "../kernel/personal-data/places.ts";
 import { lifecycleStateOf, sealState } from "../kernel/personal-data/process-state.ts";
 import { markSet } from "../kernel/personal-data/stored-marks.ts";
 import type { PersonalKeys } from "../kernel/personal-data/wrapped-keys.ts";
@@ -169,8 +170,10 @@ const toSealOf = (event: StoredEvent, seeded: SeededEvent): readonly ToSeal[] =>
 // process's lifecycle event, those of its state that hold a value; `null` when none is.
 const sealedPayload = async (
   { event, marks, person }: ToSeal,
+  aggregates: AggregatesRuntime,
   keys: Pick<PersonalKeys, "held" | "create">,
 ): Promise<object | null> => {
+  const places = eventPlaces(aggregates, event);
   const key = async (person: string, category: string) =>
     (await keys.held(person, category)) ?? (await keys.create(person, category));
   if (processOfStream(event.aggregateType) !== null) {
@@ -178,6 +181,7 @@ const sealedPayload = async (
     const sealed = await sealState({
       marks,
       state,
+      places,
       person,
       key: async (named, category) => ({ key: await key(named, category), category }),
     });
@@ -193,6 +197,7 @@ const sealedPayload = async (
     const category = fieldCategory(marks, field);
     payload[field] = await seal({
       key: await key(person, category),
+      place: places(field).place,
       person,
       category,
       value: payload[field],
@@ -202,11 +207,14 @@ const sealedPayload = async (
 };
 
 // Only what is still in the clear: an earlier boot may have sealed some, a walk or a forget since.
-const sealing = (storage: Storage, toSeal: readonly ToSeal[]): SeededHistory => ({
+const sealing = (
+  { storage, aggregates }: Pick<SeedEventsArgs, "storage" | "aggregates">,
+  toSeal: readonly ToSeal[],
+): SeededHistory => ({
   seal: async (keys) => {
     const resealed: ResealedEvent[] = [];
     for (const each of toSeal) {
-      const payload = await sealedPayload(each, keys);
+      const payload = await sealedPayload(each, aggregates, keys);
       if (payload !== null) {
         resealed.push({ position: each.event.position, payload, person: each.person });
       }
@@ -237,7 +245,7 @@ export const seedEvents: SeedEventsFunction = async ({
     if (problem !== null) throw new ConfigurationError(problem);
     // A boot refused after it appended them left them to this one to seal.
     return sealing(
-      storage,
+      { storage, aggregates },
       events.flatMap((seeded, index) => toSealOf(stored[index] as StoredEvent, seeded)),
     );
   }
@@ -279,5 +287,5 @@ export const seedEvents: SeedEventsFunction = async ({
     });
     toSeal.push(...toSealOf(appended.events[0] as StoredEvent, seeded));
   }
-  return sealing(storage, toSeal);
+  return sealing({ storage, aggregates }, toSeal);
 };

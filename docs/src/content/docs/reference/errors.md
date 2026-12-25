@@ -56,6 +56,7 @@ try {
 | [`RESTORE_UNRECONCILED`](#restore_unreconciled) | The database was restored and is not settled yet | a read's answer |
 | [`SCHEDULED_CLAIM_LOST`](#scheduled_claim_lost) | Another instance took the scheduled run over | handled by the runtime |
 | [`SCHEMA_AHEAD`](#schema_ahead) | Newer code wrote what this code cannot read | waited out, never given up |
+| [`SEALED_ELSEWHERE`](#sealed_elsewhere) | Something other than the app wrote a sealed value where it is | retried |
 | [`SNAPSHOT_FAILED`](#snapshot_failed) | A snapshot does not match its stream | only under `createTestApp` |
 | [`STORAGE_SCHEMA_TOO_NEW`](#storage_schema_too_new) | The app does not start: a newer Bounda migrated the tables | at the start |
 | [`TENANT_FORGOTTEN`](#tenant_forgotten) | The tenant was forgotten | the app runs none any more |
@@ -406,6 +407,37 @@ such an entry of them.
 names an event's fields in a later schema version ([across
 releases](/personal-data/how-a-correction-works/#redactions-across-releases)). `redaction` is then its id. This
 code leaves the redaction for the newer code to apply.
+
+## A database written to by something else
+
+### `SEALED_ELSEWHERE`
+
+`SealedElsewhereError`. A sealed value does not open where the database holds it: it was [sealed for
+another record, field or person](/personal-data/keys/#a-value-opens-only-where-it-was-sealed), or
+altered since. Bounda never leaves one so. Something else wrote to the database, or Bounda 0.7 or
+earlier sealed the value. Nothing of the record is handed out.
+
+Carries `record`, the record that holds it, and `field`.
+
+**Put the record back from a backup.** It reads again as soon as it is as it was. For a read model,
+[rebuild it](/guides/rebuilding/). For a dead letter, [discard it](/guides/dead-letters/) by its id.
+
+**What each piece of work does when it meets one**:
+
+| Work | What it does |
+| --- | --- |
+| A command whose aggregate's stream holds it, a redaction of that event, a query, an export | Rejects with it |
+| A projection or another subscriber | Stops before an event of a type it handles, as it does before any it fails on, and passes any other |
+| A [rebuild](/guides/rebuilding/) | Rejects with it at an event of a type the read model projects, and passes any other |
+| What a redaction leaves to do | Goes on past it and logs it. It ends with a rebuild, though: while that rebuild rejects, the personal fields of whoever was redacted read `null` in the read model |
+| A policy, a process, a scheduled command | Fails with it: tried again, then a dead letter |
+| `deadLetters.list` and `get`, `subscriberFailures.list` and `get` | Reject, naming the letter or the failure |
+| `deadLetters.retry` | Rejects and leaves the letter `failed`, when it is in the payload of its command |
+| `deadLetters.discard` | Discards the letter, and hands out what does not open as `null` |
+| A load from a snapshot | Ignores the snapshot and folds the stream from the start |
+| The start of an app, and what seals data stored before its marks | Leave it as it is, log it and go on with the rest |
+| A forgetting | Goes on: whatever a person's keys sealed goes with them, wherever it was copied |
+| A [reseal](/personal-data/rotating-keys/#recovering-from-a-full-compromise) | Waits at the record and logs it |
 
 ## Operating
 

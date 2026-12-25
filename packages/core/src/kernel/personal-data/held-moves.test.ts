@@ -16,6 +16,7 @@ import {
   rewriteWaitsFor,
   sealedBeforeIn,
 } from "./held-moves.ts";
+import type { SealedAt } from "./sealed-place.ts";
 
 const AT = "2026-03-01T00:00:00.000Z";
 
@@ -50,19 +51,30 @@ const marking = buildPersonalCategories({
   fields: new Map([[FIELD, { name: "customer.Ordered.address", category: "contact" }]]),
 });
 
+const at: SealedAt = {
+  place: ["event", "e-1", "Ordered", "customer", "c-1", "address"],
+  named: ["c-1"],
+};
+
 describe("opening what a reseal moves while its move waits", () => {
   const holding = async (categories: readonly string[] | null) => {
     const key = await createDisposableKey();
-    const sealed = await seal({ key, person: "c-1", category: "invoices", value: "1 Main St" });
+    const sealed = await seal({
+      key,
+      place: at.place,
+      person: "c-1",
+      category: "invoices",
+      value: "1 Main St",
+    });
     const open = createHoldingOpen({
       transaction: {
         acceptedDeclaration: { get: async () => declared(categories), put: async () => {} },
       },
       categories: marking,
-      open: async () => ({ value: "1 Main St" }),
+      open: async () => ({ value: "1 Main St", key }),
       owner: () => FIELD.slice(0, FIELD.lastIndexOf(":")),
     });
-    return { open, sealed };
+    return { open, sealed, key };
   };
 
   it.each([
@@ -73,7 +85,7 @@ describe("opening what a reseal moves while its move waits", () => {
     "leaves where it is a value moved to a category that keeps less while %s",
     async (_while, categories) => {
       const { open, sealed } = await holding(categories);
-      expect(await open.open(sealed, "contact")).toBeNull();
+      expect(await open.open(sealed, at, "contact")).toBeNull();
       expect(open.held()).toBe(true);
     },
   );
@@ -83,8 +95,8 @@ describe("opening what a reseal moves while its move waits", () => {
     ["it stays in its category", ["invoices", "contact"], "invoices"],
     ["it is not told where it goes", ["invoices", "contact"], undefined],
   ] as const)("opens it when %s", async (_when, categories, into) => {
-    const { open, sealed } = await holding(categories);
-    expect(await open.open(sealed, into)).toEqual({ value: "1 Main St" });
+    const { open, sealed, key } = await holding(categories);
+    expect(await open.open(sealed, at, into)).toEqual({ value: "1 Main St", key });
     expect(open.held()).toBe(false);
   });
 
@@ -111,6 +123,7 @@ describe("the move that rewriting a payload in its current shape waits for", () 
   it("is that of any value it holds, whatever its name, and none of what holds none", async () => {
     const sealed = await seal({
       key: await createDisposableKey(),
+      place: at.place,
       person: "c-1",
       category: "invoices",
       value: "1 Main St",

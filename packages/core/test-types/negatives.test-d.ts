@@ -706,6 +706,94 @@ describe("what does not compile", () => {
     void checks;
   });
 
+  it("a value per law under one law, which takes each alone", () => {
+    type Expect<Check extends true> = Check;
+    const said = {
+      retention: "1y",
+      purposes: ["Serve them"],
+      holds: ["identifiers"],
+      sources: ["data-subject"],
+    } as const;
+    const named = {
+      orders: {
+        ...said,
+        // @ts-expect-error a basis under the law's name
+        basis: { gdpr: "legal-obligation" },
+      },
+      care: {
+        ...said,
+        basis: "contract",
+        holds: ["health"],
+        // @ts-expect-error a condition under the law's name
+        special: { gdpr: { condition: "health-or-social-care" } },
+      },
+      rest: {
+        ...said,
+        // @ts-expect-error otherwise, where it would answer for no law
+        basis: { otherwise: "contract" },
+      },
+      exempt: {
+        ...said,
+        basis: "contract",
+        // @ts-expect-error an exemption under the law's name
+        erasureExemption: { gdpr: "legal-claims" },
+      },
+    } satisfies PersonalData.Categories;
+    const decisions = {
+      scoring: {
+        categories: ["delivery"],
+        logic: "A score",
+        significance: "Credit",
+        consequences: "None",
+        profiling: true,
+        // @ts-expect-error a ground under the law's name
+        ground: { gdpr: "contract" },
+      },
+    } satisfies PersonalData.AutomatedDecisions;
+    void [named, decisions];
+    interface Care {
+      readonly basis: "legal-obligation";
+      readonly retention: "1y";
+      readonly purposes: readonly ["Treat them"];
+      readonly holds: readonly ["health"];
+      readonly sources: readonly ["data-subject"];
+      readonly special: { readonly condition: "legal-claims" };
+    }
+    type Declaring<Category, Decisions = Readonly<Record<string, never>>> = {
+      readonly laws: readonly ["gdpr"];
+      readonly categories: { readonly care: Category };
+      readonly automatedDecisions: Decisions;
+    };
+    interface Triage {
+      readonly categories: readonly ["care"];
+      readonly logic: "A score";
+      readonly significance: "How soon";
+      readonly consequences: "Later";
+      readonly profiling: true;
+      readonly ground: { readonly gdpr: "contract" };
+      readonly measures: "A nurse reviews it";
+    }
+    type Complete = Expect<DeclaresPersonalData<Declaring<Care>>>;
+    type Based = Omit<Care, "basis"> & { readonly basis: { readonly gdpr: "legal-obligation" } };
+    // @ts-expect-error a basis under the law's name
+    type Named = Expect<DeclaresPersonalData<Declaring<Based>>>;
+    type Conditioned = Omit<Care, "special"> & {
+      readonly special: { readonly gdpr: { readonly condition: "legal-claims" } };
+    };
+    // @ts-expect-error a condition under the law's name
+    type Whole = Expect<DeclaresPersonalData<Declaring<Conditioned>>>;
+    type Unsaid = Omit<Care, "special"> & { readonly special: { readonly gdpr: undefined } };
+    // @ts-expect-error undefined under the law's name
+    type Unanswered = Expect<DeclaresPersonalData<Declaring<Unsaid>>>;
+    type Left = Omit<Care, "basis"> & { readonly basis: { readonly otherwise: "contract" } };
+    // @ts-expect-error otherwise, where it would answer for no law
+    type Rest = Expect<DeclaresPersonalData<Declaring<Left>>>;
+    // @ts-expect-error a ground under the law's name
+    type Grounded = Expect<DeclaresPersonalData<Declaring<Care, { readonly triage: Triage }>>>;
+    const checks: [Complete?, Named?, Whole?, Unanswered?, Rest?, Grounded?] = [];
+    void checks;
+  });
+
   it("purposes and erasure exemptions that articles 17(3), 21 and 89(1) do not allow", () => {
     type Expect<Check extends true> = Check;
     const said = {

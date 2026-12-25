@@ -27,6 +27,7 @@ import {
 } from "./backfill.ts";
 import { seal } from "./crypto.ts";
 import { HOLD_MS } from "./hold.ts";
+import { answerPlace } from "./places.ts";
 import { waitsRowOf } from "./redaction-waits.ts";
 import { currentMarkSets, NO_STORED_MARKS } from "./stored-marks.ts";
 
@@ -89,6 +90,7 @@ const aggregates = {
   storedMarks: NO_STORED_MARKS,
   categories: new Set(["default"]),
   retiredAggregates: [],
+  storedStream: (type: string) => type,
 } as unknown as AggregatesRuntime;
 
 // `aggregates`, but the upcasts of `ContactAdded` throw on the contacts `unread` names.
@@ -1963,9 +1965,10 @@ describe("the backfill's walk beside an instance on other marks", () => {
     const storage = await memory().createStorage();
     const stored = await storage.personalKeys.add("c-1", "default", await newStoredKey());
     const key = await openedKey(stored);
-    const answer = (marks: string) =>
+    const answer = (id: string, marks: string) =>
       seal({
         key,
+        place: answerPlace({ key: id, persons: [] }).place,
         person: "c-1",
         category: "default",
         value: { key: "k", fingerprint: "fp", outcome: {}, marks },
@@ -1973,7 +1976,7 @@ describe("the backfill's walk beside an instance on other marks", () => {
     const remember = async (id: string, marks: string) =>
       storage.idempotencyStore.put({
         key: id,
-        answer: await answer(marks),
+        answer: await answer(id, marks),
         expiresAt: new Date(START.getTime() + 86_400_000).toISOString(),
         persons: [{ person: "c-1", fingerprint: stored.fingerprint }],
         now: START,
@@ -2046,7 +2049,7 @@ describe("the backfill's walk past an event its upcasts throw on", () => {
     expect(logs.filter(([level]) => level === "warn")).toEqual([
       [
         "warn",
-        "an event stored in an older shape stays as stored, its upcasts throwing; what only its current shape marks stays in the clear until code that reads it runs",
+        "an event stored in an older shape stays as stored, as the error says; what only its current shape marks stays in the clear until code that reads it runs",
         expect.objectContaining({ eventId: "contact-c-1-ContactAdded" }),
       ],
     ]);

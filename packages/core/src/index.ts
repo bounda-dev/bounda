@@ -72,6 +72,8 @@ export type {
   RecordHostRejectionArgs,
 } from "./kernel/host-log.ts";
 export { HOST_REJECTED, hostLogOf } from "./kernel/host-log.ts";
+export type { PrivacyLawsOfArgs, PrivacyLawsOfFunction } from "./kernel/laws/declared.ts";
+export { privacyLawsOf } from "./kernel/laws/declared.ts";
 export type { MigrateTablesArgs, MigrateTablesFunction } from "./kernel/migrate.ts";
 export { migrateTables } from "./kernel/migrate.ts";
 export type { PersonalDataChange } from "./kernel/personal-data/accepted-declaration.ts";
@@ -101,9 +103,12 @@ export type {
   ExportedSubscriberFailure,
   ExportedWithheld,
   PersonalDataExport,
+  PersonalDataExportAsk,
   PersonalDataExportHeader,
+  PersonalDataExportLaws,
   PersonalDataExportOptions,
   PersonalDataExportPart,
+  PersonalDataExportUnderSeveralLaws,
 } from "./kernel/personal-data/export.ts";
 export { PERSONAL_DATA_EXPORT_VERSION } from "./kernel/personal-data/export.ts";
 export type { PersonalDataExportJsonFunction } from "./kernel/personal-data/export-json.ts";
@@ -132,6 +137,7 @@ export type {
   PersonalDataInventory,
   PersonalDataInventoryArgs,
   PersonalDataInventoryFunction,
+  PersonalDataInventoryLaws,
 } from "./kernel/personal-data/inventory.ts";
 export {
   PERSONAL_DATA_INVENTORY_VERSION,

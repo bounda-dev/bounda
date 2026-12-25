@@ -10,8 +10,10 @@ import {
   PARTIAL_ADEQUACY,
   type RecipientTransfer,
 } from "../../modules/recipient.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { recipientTransferOf } from "../laws/gdpr-transfer.ts";
 import { buildPersonalCategories } from "../personal-data/categories.ts";
+import { lawSaying } from "../test-support.ts";
 import type { ImplementationRecipient, RecipientRuntime, RecipientsRuntime } from "./build.ts";
 import { recipientStatuses, recipientsOf, recipientsOfPage } from "./listing.ts";
 
@@ -652,6 +654,88 @@ describe("recipientsOf, merged and ordered", () => {
       ["US", SCC, "2026-02-01T00:00:00.000Z", "2026-02-05T00:00:00.000Z", ["contact", "invoices"]],
       ["CA", canada, "2026-02-03T00:00:00.000Z", "2026-02-03T00:00:00.000Z", ["invoices"]],
       ["US", adequacy, "2026-02-03T00:00:00.000Z", "2026-02-03T00:00:00.000Z", ["contact"]],
+    ]);
+  });
+
+  it("lists under the laws asked alone, two disclosures that differ in what another law says being one recipient", async () => {
+    const second = lawSaying("second", {});
+    await key("c-1", "contact");
+    const told = (kind: string): Disclosure =>
+      ({
+        ...disclosure({}),
+        laws: { gdpr: { kind: "processor", transfer: SCC }, second: { kind, transfer: null } },
+      }) as Disclosure;
+    await storage.recipients.disclose([told("service-provider")], "2026-02-01T00:00:00.000Z");
+    await storage.recipients.disclose([told("third-party")], "2026-02-05T00:00:00.000Z");
+    const listed = async (laws: readonly (typeof gdpr)[]) =>
+      (
+        await recipientsOf({
+          storage,
+          recipients: { ...runtime, all: [MAILER] },
+          categories,
+          personId: "c-1",
+          laws,
+        })
+      ).map(({ status, laws, firstDisclosedAt, lastDisclosedAt, categories: names }) => [
+        status,
+        laws,
+        firstDisclosedAt,
+        lastDisclosedAt,
+        names.map((category) => Object.keys(category.laws)),
+      ]);
+    const scc = { kind: "processor", transfer: SCC };
+    expect(await listed([gdpr, second])).toEqual([
+      [
+        "disclosed",
+        { gdpr: scc, second: { kind: "service-provider", transfer: null } },
+        "2026-02-01T00:00:00.000Z",
+        "2026-02-01T00:00:00.000Z",
+        [["gdpr", "second"]],
+      ],
+      [
+        "disclosed",
+        { gdpr: scc, second: { kind: "third-party", transfer: null } },
+        "2026-02-05T00:00:00.000Z",
+        "2026-02-05T00:00:00.000Z",
+        [["gdpr", "second"]],
+      ],
+    ]);
+    expect(await listed([gdpr])).toEqual([
+      [
+        "disclosed",
+        { gdpr: scc },
+        "2026-02-01T00:00:00.000Z",
+        "2026-02-05T00:00:00.000Z",
+        [["gdpr"]],
+      ],
+    ]);
+    // A law the disclosure was not recorded with has nothing to say of it.
+    expect((await listed([second])).map(([, laws]) => laws)).toEqual([
+      { second: { kind: "service-provider", transfer: null } },
+      { second: { kind: "third-party", transfer: null } },
+    ]);
+  });
+
+  it("lists one that may still receive under the laws asked alone", async () => {
+    const second = lawSaying("second", {});
+    await key("c-1", "contact");
+    const mailchimp = {
+      ...MAILCHIMP,
+      laws: { ...MAILCHIMP.laws, second: { kind: "service-provider", transfer: null } },
+    } as ImplementationRecipient;
+    const mailer = recipient({
+      recipient: mailchimp,
+      implementations: new Map([["mailchimp", mailchimp]]),
+    });
+    const listed = await recipientsOf({
+      storage,
+      recipients: { all: [mailer], byPort: { "customer.mailer": mailer }, byOwner: {} },
+      categories,
+      personId: "c-1",
+      laws: [second],
+    });
+    expect(listed.map(({ status, laws }) => [status, laws])).toEqual([
+      ["declared", { second: { kind: "service-provider", transfer: null } }],
     ]);
   });
 

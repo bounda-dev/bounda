@@ -1,5 +1,6 @@
 import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { EventStore, LineageName } from "../../adapter/storage/event-store.ts";
+import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import { CommandAheadError } from "../../contracts/errors.ts";
 import { isCommandType } from "../../modules/command-lineage.ts";
@@ -13,6 +14,14 @@ import { upcastPayload } from "../aggregate/upcasting.ts";
  */
 export interface StoredCommand extends CommandUpcastContext {
   readonly schemaVersion: number;
+  /**
+   * What it was scheduled under.
+   */
+  readonly dedupeKey: string;
+  /**
+   * Whom its payload is sealed for.
+   */
+  readonly persons: readonly KeyedPerson[];
 }
 
 export interface ScheduledCommandOfFunction {
@@ -24,6 +33,8 @@ export const scheduledCommandOf: ScheduledCommandOfFunction = (entry) => ({
   aggregateId: entry.command.aggregateId,
   timestamp: entry.scheduledAt ?? entry.executeAt,
   schemaVersion: entry.schemaVersion,
+  dedupeKey: entry.dedupeKey,
+  persons: entry.persons ?? [],
 });
 
 export interface LetterCommandOfFunction {
@@ -37,6 +48,8 @@ export const letterCommandOf: LetterCommandOfFunction = (letter) => ({
   aggregateId: letter.aggregateId,
   timestamp: letter.scheduledAt ?? letter.firstFailedAt,
   schemaVersion: letter.schemaVersion ?? 1,
+  dedupeKey: letter.eventId,
+  persons: letter.persons ?? [],
 });
 
 export interface StoredCommands {

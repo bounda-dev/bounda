@@ -24,6 +24,7 @@ import {
   scheduledCommandOf,
 } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import type { Law } from "../laws/law.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import type { SealingSource } from "../projection/runner.ts";
@@ -43,7 +44,14 @@ import { openAnswer } from "./answers.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { commandAsHeld } from "./command-shapes.ts";
 import { openCommandPayload, sealedKeys } from "./commands.ts";
-import { type OpenTextFunction, openTextWith, textPersons } from "./errors.ts";
+import {
+  failureText,
+  type HeldText,
+  letterText,
+  type OpenTextFunction,
+  openedText,
+  openTextWith,
+} from "./errors.ts";
 import { type Envelopes, envelopesIn, openedUnder, redactedIn } from "./event-store.ts";
 import {
   collectPersonalDataExport,
@@ -63,9 +71,11 @@ import {
   type PersonalDataExportPart,
   type PersonalDataExportRecord,
 } from "./export.ts";
+import { storesUnder } from "./export-laws.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { personalDataInformation } from "./information.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import { commandPlaces, textPersons } from "./places.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import { restrictedAmong } from "./restricted-reads.ts";
 import { processingRestrictionsOf } from "./restriction.ts";
@@ -114,6 +124,11 @@ export interface StreamPersonalDataArgs {
   readonly stores: readonly ExportedStore[];
   readonly personId: string;
   /**
+   * The laws the export is asked under, among the app's: it says what these say, and no other's.
+   * Every one of them when left out.
+   */
+  readonly laws?: readonly Law[];
+  /**
    * Whether what article 15(4) holds back is opened, still marked.
    */
   readonly includeWithheld: boolean;
@@ -161,8 +176,9 @@ const markedFields = (marks: PersonalMarks | null, payload: unknown): Marked => 
   };
 };
 
-// What the marks name, and every other field the store held sealed under the person: a type
-// retired, or a field no longer marked, still holds their data. A sealed field is of the category
+// What the marks name, but for a field the store held sealed under someone else, whose data it is,
+// and every other field it held sealed under the person: a type retired, or a field no longer
+// marked, still holds their data. A sealed field is of the category
 // its envelope names, since code that marked it in another may have sealed it; the marks give the
 // category only of a value in the clear.
 const heldFields = (
@@ -171,11 +187,13 @@ const heldFields = (
   sealed: Envelopes,
   personId: string,
 ): Marked => {
-  const marked = markedFields(marks, payload);
-  if (!isRecord(payload)) return marked;
+  if (!isRecord(payload)) return NOTHING_MARKED;
+  const theirs = Object.entries(payload).filter(
+    ([field]) => (sealed[field]?.person ?? personId) === personId,
+  );
+  const marked = markedFields(marks, Object.fromEntries(theirs));
   const enveloped = Object.entries(sealed).filter(
-    ([field, { person }]) =>
-      (field in marked.data || person === personId) && payload[field] !== undefined,
+    ([field, { person }]) => person === personId && payload[field] !== undefined,
   );
   return {
     data: {
@@ -332,6 +350,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   recipients,
   stores,
   personId,
+  laws = categories.laws,
   includeWithheld,
   onPage,
 }) => {
@@ -346,6 +365,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   const restrictions = processingRestrictionsOf(await storage.persons.restrictions(personId));
   const information = personalDataInformation({
     categories,
+    laws,
     keeping: await keepingOf(storage, categories),
     keys: await storage.personalKeys.list(personId),
     person: await storage.persons.get(personId),
@@ -358,8 +378,8 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
     position,
     ...information,
     restrictions,
-    recipients: await recipientsOf({ storage, recipients, categories, personId }),
-    stores,
+    recipients: await recipientsOf({ storage, recipients, categories, personId, laws }),
+    stores: storesUnder(stores, laws),
     readModels: Object.values(readModels.byName)
       .filter(({ personalData }) => personalData !== null)
       .map(({ name }) => name),
@@ -398,13 +418,13 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
     const process = processOfStream(event.aggregateType);
     if (process === null) {
       const marks = eventMarksOf({ aggregates, event });
-      return heldFields(marks, event.payload, envelopesIn(event, personId), personId);
+      return heldFields(marks, event.payload, envelopesIn(event), personId);
     }
     const running = processes.byName[process];
     return heldFields(
       running === undefined ? eventMarksOf({ aggregates, event }) : running.personal,
       lifecycleStateOf(event.payload),
-      envelopesIn(event, personId),
+      envelopesIn(event),
       personId,
     );
   };
@@ -419,7 +439,12 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
         payload: unknown,
       ): Promise<{ readonly type: string; readonly data: Marked }> => {
         const of = await storedCommands.of(stored);
-        const opened = await openCommandPayload({ payload, keys: storage.personalKeys, keyOf });
+        const opened = await openCommandPayload({
+          payload,
+          places: commandPlaces(stored),
+          keys: storage.personalKeys,
+          keyOf,
+        });
         const held = commandAsHeld({ of, stored, ...opened, person: personId });
         return {
           type: of?.command.type ?? stored.type,
@@ -465,18 +490,13 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   const exportedText = async (
     openText: OpenTextFunction,
     sealedUnder: readonly string[],
-    { errorMessage, errorStack }: Pick<StoredDeadLetter, "errorMessage" | "errorStack">,
-  ) => {
-    const opened = {
-      errorMessage: await openText(errorMessage),
-      ...(errorStack === undefined ? {} : { errorStack: await openText(errorStack) }),
-    };
-    return await shared(
+    text: HeldText,
+  ) =>
+    shared(
       sealedUnder,
-      opened,
-      errorStack === undefined ? ["errorMessage"] : TEXT_FIELDS,
+      { ...(await openedText(openText, text)) },
+      text.errorStack === undefined ? ["errorMessage"] : TEXT_FIELDS,
     );
-  };
   // A letter's error text is the person's only when it is sealed under them: one listed for the
   // persons its payload names keeps whatever its own `person` holds.
   const exportedLetter = async (
@@ -485,7 +505,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   ): Promise<ExportedDeadLetter> => {
     const sealedUnder = textPersons(letter);
     const theirs = sealedUnder.includes(personId);
-    const text = theirs ? await exportedText(openText, sealedUnder, letter) : null;
+    const text = theirs ? await exportedText(openText, sealedUnder, letterText(letter)) : null;
     const { data } =
       letter.kind === "scheduled"
         ? await openedData(letterCommandOf(letter), letter.payload)
@@ -587,7 +607,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       const sealedUnder = textPersons(stored);
       if (!sealedUnder.includes(personId)) return null;
       const failure = await failureUnderCurrentName(stored);
-      const text = await exportedText(openText, sealedUnder, failure);
+      const text = await exportedText(openText, sealedUnder, failureText(stored));
       return {
         kind: "subscriberFailure",
         subscriberFailure: {
@@ -620,14 +640,11 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       ({ key }) => key,
       (records) =>
         built(records, async (record) => {
-          const remembered =
-            record.answer === null
-              ? null
-              : await openAnswer({
-                  keys: storage.personalKeys,
-                  atRest: storage.atRest,
-                  answer: record.answer,
-                });
+          const remembered = await openAnswer({
+            keys: storage.personalKeys,
+            atRest: storage.atRest,
+            record,
+          });
           if (remembered === null) return null;
           const opened = await shared(
             record.persons.map(({ person }) => person),

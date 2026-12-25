@@ -839,6 +839,7 @@ type Expect<Check extends true> = Check;
 
 export type PersonalCategory = never;
 export type RetiredPersonalCategory = never;
+export type DeclaredLaws = ["gdpr"];
 
 export type ForgettingReadModel = never;
 
@@ -1008,9 +1009,9 @@ describe("emitTypes and emitRegister for the read models that project the forget
     expect(forgetting([])).toBe("export type ForgettingReadModel = never;");
   });
 
-  it("registers them, beside the categories", () => {
+  it("registers them, beside the categories and the laws", () => {
     expect(emitRegister({ path: "/project/.bounda/register.d.ts" }).content).toContain(
-      "    readonly forgettingReadModels: ForgettingReadModel;\n",
+      "    readonly forgettingReadModels: ForgettingReadModel;\n    readonly laws: DeclaredLaws;\n",
     );
   });
 });
@@ -1064,8 +1065,8 @@ describe("emitTypes for the files at the project root", () => {
     const personalDataContract = [
       "export declare namespace PersonalData {",
       "  type Laws = core.PersonalDataLaws;",
-      "  type Categories = core.PersonalDataCategories;",
-      "  type AutomatedDecisions = core.AutomatedDecisions;",
+      '  type Categories = core.PersonalDataCategoriesOf<typeof import("../bounda.personal-data.ts")>;',
+      '  type AutomatedDecisions = core.AutomatedDecisionsOf<typeof import("../bounda.personal-data.ts")>;',
       "}",
     ].join("\n");
     const auditContract = [
@@ -1078,6 +1079,7 @@ describe("emitTypes for the files at the project root", () => {
       [
         'export type PersonalCategory = core.PersonalCategoriesOf<typeof import("../bounda.personal-data.ts")>;',
         'export type RetiredPersonalCategory = core.RetiredPersonalCategoriesOf<typeof import("../bounda.personal-data.ts")>;',
+        'export type DeclaredLaws = core.PersonalDataLawsOf<typeof import("../bounda.personal-data.ts")>;',
         'export type PersonalDataDeclaration = Expect<core.DeclaresPersonalData<typeof import("../bounda.personal-data.ts")>>;',
         "",
         personalDataContract,
@@ -1087,7 +1089,7 @@ describe("emitTypes for the files at the project root", () => {
     );
     expect(typesOf({ personalData })).not.toContain("namespace Audit");
     expect(typesOf({ audit })).toContain(
-      `export type PersonalCategory = never;\nexport type RetiredPersonalCategory = never;\n\n${auditContract}\n\nexport type`,
+      `export type PersonalCategory = never;\nexport type RetiredPersonalCategory = never;\nexport type DeclaredLaws = ["gdpr"];\n\n${auditContract}\n\nexport type`,
     );
     expect(typesOf({ personalData, audit })).toContain(
       `${personalDataContract}\n\n${auditContract}\n\nexport type`,
@@ -1339,7 +1341,7 @@ describe("emitProject with a port that sends personal data", () => {
         "export declare namespace Port {",
         '  type ReturnsPersonalData = core.ReturnsPersonalData<generated.OrderPorts["mailer"]>;',
         "  type SendsPersonalData = core.SendsPersonalData;",
-        "  type Recipient = core.RecipientDeclaration;",
+        "  type Recipient = core.AppRecipientDeclaration;",
         "  type OnPersonalDataForgottenArgs = core.RecipientForgottenArgs<Ports>;",
         "  type OnProcessingRestrictedArgs = core.RecipientRestrictedArgs<Ports>;",
         "  type OnProcessingRestrictionLiftAnnouncedArgs = core.RecipientLiftAnnouncedArgs<Ports>;",

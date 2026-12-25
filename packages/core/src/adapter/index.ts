@@ -27,13 +27,16 @@ export type {
 export { isAdapter } from "./adapter.ts";
 export type {
   AdapterDefinition,
+  AppDataLocationOptions,
+  AppSafeguardIn,
+  AppStoreSafeguard,
   DataLocationOptions,
   Placement,
   PlacementOfFunction,
 } from "./adapter-definition.ts";
 export { placementOf } from "./adapter-definition.ts";
-export type { CheckPlacementArgs, CheckPlacementFunction } from "./placement.ts";
-export { checkPlacement } from "./placement.ts";
+export type { CheckPlacementArgs, CheckPlacementFunction } from "./check-placement.ts";
+export { checkPlacement } from "./check-placement.ts";
 export type { RebuildFencing, RebuildFencingFunction } from "./rebuild-fencing.ts";
 export { rebuildFencing } from "./rebuild-fencing.ts";
 export type {

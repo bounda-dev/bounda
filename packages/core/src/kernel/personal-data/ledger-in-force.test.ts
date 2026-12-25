@@ -19,6 +19,7 @@ import type { FieldsArgs } from "../../modules/view.ts";
 import { createTestApp, createTestKeys } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { type BoundaApp, createApp } from "../app.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { defineForgetLedger } from "./forget-ledger.ts";
 import { declaresPersonalData, withForgetLedgerInForce } from "./ledger-in-force.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
@@ -150,22 +151,25 @@ describe("the forget ledger in force", () => {
 
   it("is the one the configuration names, whatever the app declares", () => {
     const named = memory();
-    const config = resolveConfig({
-      storage: memory(),
-      runtime: { personalData: { forgetLedger: { store: named } } },
-    });
+    const config = resolveConfig(
+      {
+        storage: memory(),
+        runtime: { personalData: { forgetLedger: { store: named } } },
+      },
+      [gdpr],
+    );
     for (const declared of [null, "The registry marks fields personal() or person()"]) {
       expect(withForgetLedgerInForce({ config, declared, fallback })).toBe(config);
     }
   });
 
   it("is none for an app that declares no personal data and names none", () => {
-    const config = resolveConfig({ storage: memory() });
+    const config = resolveConfig({ storage: memory() }, [gdpr]);
     expect(withForgetLedgerInForce({ config, declared: null, fallback })).toBe(config);
   });
 
   it("is the fallback, with the defaults, for an app that declares personal data and names none", () => {
-    const config = resolveConfig({ storage: memory() });
+    const config = resolveConfig({ storage: memory() }, [gdpr]);
     const kept = withForgetLedgerInForce({ config, declared: "declared", fallback });
     expect(kept.runtime.personalData.forgetLedger).toEqual({
       store: fallback,
@@ -182,7 +186,7 @@ describe("the forget ledger in force", () => {
     const refusal = (config: Config) => {
       try {
         withForgetLedgerInForce({
-          config: resolveConfig(config),
+          config: resolveConfig(config, [gdpr]),
           declared: "bounda.personal-data.ts declares categories",
           fallback: undefined,
         });

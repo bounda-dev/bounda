@@ -28,6 +28,7 @@ The document holds:
 | Flag | What it does |
 | --- | --- |
 | `--output <file>` | Write it to this file instead of standard output, readable by its owner alone. It is written beside it as `<file>.partial` and moved into place once whole, so a failed export leaves no file |
+| `--law <law>` | A [law the export is asked under](/personal-data/exporting/#the-laws-it-is-asked-under), among those `bounda.personal-data.ts` declares. Give it once for each. An app under one law needs none; one under two or more needs at least one |
 | `--include-withheld` | Open, still marked, the text that may quote [someone else's data](/personal-data/exporting/#someone-elses-data), which is held back as article 15(4) asks. The controller weighs it before handing the export over |
 
 Takes the [project flags](/reference/cli/shared/#project-flags) and

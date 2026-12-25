@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { SealedElsewhereError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
 import type { DatabaseIndexer } from "../personal-data/blind-index.ts";
-import { createDisposableKey, type PersonalKey, seal } from "../personal-data/crypto.ts";
+import { createDisposableKey, type PersonalKey, seal, unseal } from "../personal-data/crypto.ts";
+import { rowPlaces } from "../personal-data/places.ts";
 import { eachPerson } from "../test-support.ts";
 import { parseEnvelope, sealedLayoutOf } from "./sealed-rows.ts";
 import {
@@ -74,8 +76,16 @@ const keysOf = (retained: readonly string[] = [], gone: readonly string[] = []):
 const layout = sealedLayoutOf({ readModel: "customers", fields });
 const contextOf = (keys: SealingKeys) => ({ layout, keys, indexer, event: () => null });
 
-const sealedFor = async (key: PersonalKey, person: string, value: unknown) =>
-  JSON.stringify(await seal({ key, person, category: "default", value }));
+const sealedFor = async (field: string, key: PersonalKey, person: string, value: unknown) =>
+  JSON.stringify(
+    await seal({
+      place: rowPlaces({ readModel: "customers", key: person, person })(field).place,
+      key,
+      person,
+      category: "default",
+      value,
+    }),
+  );
 
 describe("settledPatch", () => {
   it("seals values left in the clear in sealed fields as the field's type reads them, under the row's person", async () => {
@@ -101,19 +111,13 @@ describe("settledPatch", () => {
     expect(patch).not.toHaveProperty("phone");
     expect(patch).not.toHaveProperty("born__index");
     const opened = async (field: string) => {
-      const envelope = JSON.parse(String(patch?.[field]));
-      return JSON.parse(
-        new TextDecoder().decode(
-          await crypto.subtle.decrypt(
-            {
-              name: "AES-GCM",
-              iv: Uint8Array.from(atob(envelope.$personal.iv), (c) => c.charCodeAt(0)),
-            },
-            key.cryptoKey,
-            Uint8Array.from(atob(envelope.$personal.data), (c) => c.charCodeAt(0)),
-          ),
-        ),
-      );
+      const sealed = parseEnvelope(patch?.[field]);
+      if (sealed === null) throw new Error(`"${field}" is not sealed`);
+      return unseal({
+        key,
+        sealed,
+        ...rowPlaces({ readModel: "customers", key: "ana", person: "ana" })(field),
+      });
     };
     expect(await opened("born")).toBe("1990-01-02T00:00:00.000Z");
     expect(await opened("tags")).toEqual(["a"]);
@@ -140,7 +144,7 @@ describe("settledPatch", () => {
         context: contextOf(keys),
         stored: {
           customerId: person,
-          email: await sealedFor(key, person, `${person}@x`),
+          email: await sealedFor("email", key, person, `${person}@x`),
           phone: "1",
           phone__key: "k",
         },
@@ -159,7 +163,7 @@ describe("settledPatch", () => {
         context: contextOf(keys),
         stored: {
           customerId: "ana",
-          email: await sealedFor(ana, "ana", "a@x"),
+          email: await sealedFor("email", ana, "ana", "a@x"),
           email__key: ana.fingerprint,
           email__index: "set",
           phone: "1",
@@ -178,9 +182,9 @@ describe("settledPatch", () => {
         context: contextOf(keys),
         stored: {
           customerId: "ana",
-          joined: await sealedFor(ana, "ana", "2026-01-01T00:00:00.000Z"),
-          phone: await sealedFor(ana, "ana", "555"),
-          email: await sealedFor(ana, "ana", "a@x"),
+          joined: await sealedFor("joined", ana, "ana", "2026-01-01T00:00:00.000Z"),
+          phone: await sealedFor("phone", ana, "ana", "555"),
+          email: await sealedFor("email", ana, "ana", "a@x"),
           email__key: ana.fingerprint,
           email__index: "set",
         },
@@ -196,9 +200,9 @@ describe("settledPatch", () => {
         context: contextOf(keys),
         stored: {
           customerId: "cy",
-          joined: await sealedFor(cy, "cy", "2026-01-01T00:00:00.000Z"),
-          phone: await sealedFor(cy, "cy", "555"),
-          email: await sealedFor(cy, "cy", "c@x"),
+          joined: await sealedFor("joined", cy, "cy", "2026-01-01T00:00:00.000Z"),
+          phone: await sealedFor("phone", cy, "cy", "555"),
+          email: await sealedFor("email", cy, "cy", "c@x"),
           email__key: cy.fingerprint,
         },
       }),
@@ -215,7 +219,7 @@ describe("settledPatch", () => {
         stored: {
           customerId: "bo",
           phone: "555",
-          email: await sealedFor(bo, "bo", "b@x"),
+          email: await sealedFor("email", bo, "bo", "b@x"),
           email__key: `retained:${bo.fingerprint}`,
           email__index: "set",
         },
@@ -228,7 +232,7 @@ describe("settledPatch", () => {
           customerId: "ana",
           phone: "555",
           phone__key: null,
-          email: await sealedFor(ana, "ana", "a@x"),
+          email: await sealedFor("email", ana, "ana", "a@x"),
           email__key: ana.fingerprint,
           email__index: "set",
         },
@@ -268,6 +272,10 @@ describe("settledPatch", () => {
   });
 });
 
+const onElsewhere = (error: Error): void => {
+  throw error;
+};
+
 describe("settling a table", () => {
   const setUp = async (rows: number) => {
     const { keys } = keysOf();
@@ -285,21 +293,30 @@ describe("settling a table", () => {
 
   it("settles page after page in primary key order, each row by its key alone", async () => {
     const { storage, context } = await setUp(101);
-    const first = await settlePage({ context, table: storage.table, after: undefined });
+    const first = await settlePage({
+      context,
+      table: storage.table,
+      after: undefined,
+      onElsewhere,
+    });
     expect(first).toEqual({ last: "c-099", done: false });
     const stored = await storage.table.findMany({
       orderBy: { field: "customerId", direction: "asc" },
     });
     expect(stored.filter((row) => String(row.email).startsWith('{"$personal"'))).toHaveLength(100);
     expect(stored.at(-1)?.email).toBe("c-100@x");
-    expect(await settlePage({ context, table: storage.table, after: first.last })).toEqual({
+    expect(
+      await settlePage({ context, table: storage.table, after: first.last, onElsewhere }),
+    ).toEqual({
       last: "c-100",
       done: true,
     });
     expect(
       (await storage.table.findMany()).every((row) => String(row.email).startsWith('{"$personal"')),
     ).toBe(true);
-    expect(await settlePage({ context, table: storage.table, after: "c-100" })).toEqual({
+    expect(
+      await settlePage({ context, table: storage.table, after: "c-100", onElsewhere }),
+    ).toEqual({
       last: undefined,
       done: true,
     });
@@ -380,6 +397,36 @@ describe("settleReadModels", () => {
     });
     expect(logged).toEqual(["read model settled"]);
     void keys;
+  });
+
+  it("settles every other row past a value sealed for someone else, which it leaves and says", async () => {
+    const { keyOf } = keysOf();
+    const storage = await memory().createReadModel<Record<string, unknown>>({
+      name: "customers",
+      fields: layout.stored,
+      logger: silentLogger,
+    });
+    const ana = await keyOf("ana");
+    const copied = await sealedFor("email", ana, "ana", "a@x");
+    const rest = { phone: "1", phone__key: "k" };
+    await storage.table.upsert({ customerId: "bo", email: copied, email__key: "k", ...rest });
+    await storage.table.upsert({ customerId: "cy", email: "c@x", ...rest });
+    const warnings: unknown[] = [];
+    await settleReadModels({
+      readModels: [{ name: "customers", layout, storage }],
+      sealing: {
+        keys: eachPerson(async (person: string) => [
+          { category: "default", key: await keyOf(person), retainedSince: null },
+        ]),
+        indexer,
+        redactions: async () => [],
+      },
+      logger: { ...silentLogger, warn: (_, fields) => warnings.push(fields) },
+    });
+    expect(warnings).toEqual([{ readModel: "customers", error: expect.any(SealedElsewhereError) }]);
+    expect(await storage.table.findOne({ customerId: "bo" })).toMatchObject({ email: copied });
+    expect((await storage.table.findOne({ customerId: "bo" }))?.email__index ?? null).toBeNull();
+    expect((await storage.table.findOne({ customerId: "cy" }))?.email__index).toBe('email="c@x"');
   });
 
   it("gives an indexer only to read models with a blind index, and refuses one without keys", async () => {
@@ -467,9 +514,9 @@ describe("settling at its edges", () => {
         context: contextOf(keys),
         stored: {
           customerId: "ana",
-          email: await sealedFor(ana, "ana", "a@x"),
+          email: await sealedFor("email", ana, "ana", "a@x"),
           email__index: "set",
-          born: await sealedFor(ana, "ana", "1990-01-02T00:00:00.000Z"),
+          born: await sealedFor("born", ana, "ana", "1990-01-02T00:00:00.000Z"),
           phone: "1",
           phone__key: "k",
         },
@@ -480,7 +527,7 @@ describe("settling at its edges", () => {
   it("computes every blind index anew when told to reindex, and patches only one that differs", async () => {
     const { keys, keyOf } = keysOf();
     const ana = await keyOf("ana");
-    const email = await sealedFor(ana, "ana", "a@x");
+    const email = await sealedFor("email", ana, "ana", "a@x");
     const stored = {
       customerId: "ana",
       email,
@@ -545,13 +592,18 @@ describe("settling at its edges", () => {
     });
     await storage.table.upsert({
       customerId: "ana",
-      email: await sealedFor(ana, "ana", "a@x"),
+      email: await sealedFor("email", ana, "ana", "a@x"),
       email__key: ana.fingerprint,
       email__index: "under the key before",
       phone: "1",
       phone__key: "k",
     });
-    await settlePage({ context: contextOf(keys), table: storage.table, after: undefined });
+    await settlePage({
+      context: contextOf(keys),
+      table: storage.table,
+      after: undefined,
+      onElsewhere,
+    });
     expect((await storage.table.findOne({ customerId: "ana" }))?.email__index).toBe('email="a@x"');
   });
 
@@ -564,7 +616,7 @@ describe("settling at its edges", () => {
     });
     await storage.table.upsert({ customerId: "ana", email: "a@x", phone: "1", phone__key: "k" });
     const context = contextOf(keys);
-    await settlePage({ context, table: storage.table, after: undefined });
+    await settlePage({ context, table: storage.table, after: undefined, onElsewhere });
     const writes: unknown[] = [];
     const counting = {
       ...storage.table,
@@ -573,7 +625,7 @@ describe("settling at its edges", () => {
         return storage.table.update(where, patch);
       },
     };
-    expect(await settlePage({ context, table: counting, after: undefined })).toEqual({
+    expect(await settlePage({ context, table: counting, after: undefined, onElsewhere })).toEqual({
       last: "ana",
       done: true,
     });

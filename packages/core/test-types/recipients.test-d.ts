@@ -1,4 +1,5 @@
 import type {
+  AppRecipientDeclaration,
   NamesRecipient,
   NotifiesRecipient,
   PersonalCategoryName,
@@ -13,6 +14,7 @@ import type {
   RetiredPersonalCategoryName,
   SendsPersonalData,
 } from "@bounda-dev/core";
+import type { AppLaws } from "@bounda-dev/core/register";
 import { standInFor } from "@bounda-dev/core/testing";
 import { describe, expectTypeOf, it } from "vitest";
 import type { registry } from "./fixtures/order-app/.bounda/registry.ts";
@@ -41,6 +43,9 @@ describe("recipients", () => {
   });
 
   it("types who receives it through an implementation, and its transfer by its country", () => {
+    // Under the GDPR alone, the laws the fixture registers, it is the declaration as before laws.
+    expectTypeOf<AppLaws>().toEqualTypeOf<["gdpr"]>();
+    expectTypeOf<Port.Recipient>().toEqualTypeOf<AppRecipientDeclaration>();
     expectTypeOf<Port.Recipient>().toEqualTypeOf<RecipientDeclaration>();
     expectTypeOf<typeof postmark.recipient>().toExtend<Port.Recipient>();
     const inside = { name: "Brevo", kind: "processor", country: "FR" } as const;
@@ -62,6 +67,14 @@ describe("recipients", () => {
     void ({ ...inside, categories: ["delivery"] } as const satisfies Port.Recipient);
     // @ts-expect-error a kind the GDPR does not name
     void ({ ...inside, kind: "partner" } as const satisfies Port.Recipient);
+    // @ts-expect-error nor one per law, under one law
+    void ({ ...inside, kind: { gdpr: "processor" } } as const satisfies Port.Recipient);
+    void ({
+      ...inside,
+      country: "IN",
+      // @ts-expect-error nor a safeguard per law
+      safeguard: { gdpr: "certification" },
+    } as const satisfies Port.Recipient);
     // @ts-expect-error a country that is no ISO 3166-1 code
     void ({ ...inside, country: "XX" } as const satisfies Port.Recipient);
     // @ts-expect-error it names who receives the data
@@ -250,6 +263,26 @@ describe("recipients", () => {
     expectTypeOf<
       NamesRecipient<"order.mailer.brevo", { recipient: RecipientDeclaration | null }>
     >().toEqualTypeOf<true>();
+    // One per law, under one law, in the words of the start.
+    expectTypeOf<
+      NamesRecipient<
+        "order.mailer.http",
+        { recipient: { name: string; kind: { gdpr: "processor" }; country: "FR" } }
+      >
+    >().toEqualTypeOf<"Implementation order.mailer.http: recipient gives its kind per law, and the app is under one: give the value alone">();
+    expectTypeOf<
+      NamesRecipient<
+        "order.mailer.http",
+        {
+          recipient: {
+            name: string;
+            kind: "processor";
+            country: "IN";
+            safeguard: { otherwise: "certification" };
+          };
+        }
+      >
+    >().toEqualTypeOf<"Implementation order.mailer.http: recipient gives its safeguard per law, and the app is under one: give the value alone">();
   });
 
   it("says what to write when the safeguard is not the one the recipient's country takes", () => {

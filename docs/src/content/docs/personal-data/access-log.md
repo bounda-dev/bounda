@@ -174,6 +174,7 @@ data may be quoted by the values it opened in spite of [article
 | `events`, `redactions`, `scheduledCommands`, `deadLetters`, `subscriberFailures`, `answers`, `readModelRows`, `recipients` | How many of each it had handed out by then |
 | `withheld` | How many of those held a value back under article 15(4), or opened it with `includeWithheld` |
 | `includeWithheld` | Whether it was asked for with it |
+| `laws` | The [laws it was asked under](/personal-data/exporting/#the-laws-it-is-asked-under), by name. Empty when it was refused for the person's id or for its `laws` |
 
 **A tenant's export**, `exportTenant`, names the first persons it handed out, none at its start, and
 `personCount` counts all of them so far. Its `detail` holds:

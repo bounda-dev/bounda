@@ -1,6 +1,10 @@
 import { recipientLawsText } from "../../adapter/storage/recipient-laws.ts";
 import type { ForgottenRecipient } from "../../adapter/storage/recipient-store.ts";
-import type { CountryCode, PersonRecipient } from "../../modules/recipient.ts";
+import type {
+  CountryCode,
+  DisclosedPersonRecipient,
+  PersonRecipient,
+} from "../../modules/recipient.ts";
 import { underLaws } from "../laws/law.ts";
 import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import type { PersonalCategories, StoredCategoryName } from "./categories.ts";
@@ -23,7 +27,10 @@ export interface TallyRecipientsFunction {
   (args: TallyRecipientsArgs): RecipientTally;
 }
 
-type Identity = Pick<PersonRecipient, "port" | "implementation" | "name" | "country" | "laws">;
+type Identity = Pick<
+  DisclosedPersonRecipient,
+  "port" | "implementation" | "name" | "country" | "laws"
+>;
 
 type Told = PersonRecipient["categories"][number]["laws"];
 
@@ -78,22 +85,23 @@ export const tallyRecipients: TallyRecipientsFunction = ({ recipients, categorie
       }
     },
     recipients: () => {
-      const listed: TenantExportRecipient[] = [...tallied.values()].map(
-        ({ recipient, categories: named, persons, first, last }) => ({
-          ...recipient,
-          categories: [...named.keys()].sort(byText).map((name) => ({
-            name: name as StoredCategoryName,
-            laws: named.get(name) as Told,
-          })),
-          firstDisclosedAt: first,
-          lastDisclosedAt: last,
-          persons,
-        }),
+      const listed = [...tallied.values()].map(
+        ({ recipient, categories: named, persons, first, last }) =>
+          ({
+            ...recipient,
+            categories: [...named.keys()].sort(byText).map((name) => ({
+              name: name as StoredCategoryName,
+              laws: named.get(name) as Told,
+            })),
+            firstDisclosedAt: first,
+            lastDisclosedAt: last,
+            persons,
+          }) as TenantExportRecipient,
       );
       const identities = new Set(listed.map(identityOf));
       for (const declared of recipients.all) {
         if (declared.recipient === null) continue;
-        const recipient: Identity = { port: declared.port, ...declared.recipient };
+        const recipient = { port: declared.port, ...declared.recipient };
         if (identities.has(identityOf(recipient))) continue;
         listed.push({
           ...recipient,

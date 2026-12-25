@@ -8,7 +8,13 @@ import type { CallOutcome } from "../../modules/audit.ts";
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import { checked, type RecordAccess, recorded } from "../personal-data/access.ts";
 import { sealedKeys } from "../personal-data/commands.ts";
-import { openTextWith, textPersons } from "../personal-data/errors.ts";
+import {
+  failureText,
+  type OpenTextFunction,
+  openedText,
+  openTextWith,
+} from "../personal-data/errors.ts";
+import { textPersons } from "../personal-data/places.ts";
 import {
   checkIncludeRestricted,
   type IncludeRestrictedOptions,
@@ -94,22 +100,20 @@ export const createSubscriberFailures: CreateSubscriberFailuresFunction = ({
   vouch,
 }) => {
   const opened = async (
-    { errorMessage, errorStack, ...failure }: StoredSubscriberFailure,
-    open: (value: StoredSubscriberFailure["errorMessage"]) => Promise<string | null>,
+    stored: StoredSubscriberFailure,
+    open: OpenTextFunction,
     sealed: boolean,
-  ): Promise<SubscriberFailure> =>
-    sealed
+  ): Promise<SubscriberFailure> => {
+    const { errorMessage: _message, errorStack, ...failure } = await underCurrentName(stored);
+    return sealed
       ? {
           ...failure,
           errorMessage: null,
           ...(errorStack === undefined ? {} : { errorStack: null }),
           restricted: true,
         }
-      : {
-          ...failure,
-          errorMessage: await open(errorMessage),
-          ...(errorStack === undefined ? {} : { errorStack: await open(errorStack) }),
-        };
+      : { ...failure, ...(await openedText(open, failureText(stored))) };
+  };
 
   // A failure's text is sealed under the person its event named and those its delivery read data
   // of, so only their restriction keeps it sealed; `erasure-exemption` opens none of it.
@@ -129,7 +133,7 @@ export const createSubscriberFailures: CreateSubscriberFailuresFunction = ({
         const holds = await Promise.all(sealedUnder.map((person) => restricted(person)));
         const held = sealedUnder.filter((_, index) => holds[index]);
         if (opens) letThrough.push(...held);
-        return opened(await underCurrentName(failure), open, held.length > 0 && !opens);
+        return opened(failure, open, held.length > 0 && !opens);
       }),
     );
   };

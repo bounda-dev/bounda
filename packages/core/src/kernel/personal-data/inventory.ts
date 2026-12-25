@@ -1,10 +1,9 @@
 import type { z } from "zod";
 import { type AdapterDefinition, isAdapterDefinition } from "../../adapter/adapter-definition.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
-import { chosenImplementations, describeNames } from "../../config/ports.ts";
+import { chosenImplementations } from "../../config/ports.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config, ResolvedConfig } from "../../config/types.ts";
-import { ConfigurationError } from "../../contracts/errors.ts";
 import type { DataLocation } from "../../modules/data-location.ts";
 import type {
   GdprAutomatedDecision,
@@ -12,7 +11,7 @@ import type {
   GdprRecord,
   GdprStore,
 } from "../../modules/gdpr.ts";
-import type { PrivacyLaw } from "../../modules/law.ts";
+import type { Distinct, PrivacyLaw } from "../../modules/law.ts";
 import { capitalize } from "../../modules/naming.ts";
 import type {
   AutomatedDecision,
@@ -23,8 +22,17 @@ import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import type { CountryCode, GdprRecipient } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { type FieldsRecord, fieldBuilder } from "../../modules/view.ts";
+import type { AppLaws } from "../../register/index.ts";
 import { schemaArgs } from "../aggregate/build-aggregates.ts";
-import { decisionUnderLaws, type Law, type PlacedStore, underLaws } from "../laws/law.ts";
+import { lawsOf } from "../laws/declared.ts";
+import {
+  decisionUnderLaws,
+  type Law,
+  type PlacedStore,
+  saidUnder,
+  underLaws,
+} from "../laws/law.ts";
+import { saidOfStore } from "../laws/store-safeguard.ts";
 import { buildPortReturns, portsByCategory } from "../ports/returns.ts";
 import { processStateArgs } from "../process/deadlines.ts";
 import { implementationRecipients } from "../recipients/build.ts";
@@ -36,6 +44,7 @@ import {
   schemaOf,
 } from "./classification.ts";
 import type { ExportedWithheld } from "./export.ts";
+import { lawsAsked } from "./export-laws.ts";
 import { ANSWER_FIELDS, TEXT_FIELDS, WITHHELD_FOR_OTHERS } from "./export-stream.ts";
 import { checkIsNot } from "./kinds.ts";
 import { kindsNamedBy, looksPersonal, type NamedKinds } from "./looks-personal.ts";
@@ -343,13 +352,21 @@ export interface PersonalDataInventory {
   readonly findings: readonly InventoryFinding[];
 }
 
+/**
+ * The laws the record of processing may be drawn for: those the project's
+ * `bounda.personal-data.ts` names, at least one and none twice.
+ */
+export type PersonalDataInventoryLaws = Distinct<AppLaws[number]>;
+
 export interface PersonalDataInventoryArgs {
   readonly registry: Registry;
   readonly config: Config;
   /**
-   * The one law to draw the record for; every law `bounda.personal-data.ts` declares when left out.
+   * The laws to draw the record for, among those `bounda.personal-data.ts` declares, each once: the
+   * record's `laws`, and those of each thing it lists, hold what these laws say and no other's, in
+   * the order the app declares them. Defaults to every law the app is under.
    */
-  readonly law?: PrivacyLaw | undefined;
+  readonly laws?: PersonalDataInventoryLaws | undefined;
 }
 
 export interface PersonalDataInventoryFunction {
@@ -411,14 +428,31 @@ interface KeptIn {
   readonly laws: { readonly gdpr: GdprStore };
 }
 
+// The laws a record is drawn under. What the app declares is read under all of them, as its start
+// reads it, since a value may be given per law; the record tells what those asked say.
+interface RecordLaws {
+  readonly declared: readonly Law[];
+  readonly asked: readonly Law[];
+}
+
+const storeUnder = (
+  { declared, asked }: RecordLaws,
+  storage: PlacedStore,
+  store: PlacedStore,
+): KeptIn["laws"] =>
+  saidUnder(
+    saidOfStore({ laws: declared, storage, store }, (law, own) => law.store(storage, own)),
+    asked,
+  );
+
 interface KeptInFunction {
-  (config: ResolvedConfig, laws: readonly Law[], definition: AdapterDefinition): KeptIn;
+  (config: ResolvedConfig, laws: RecordLaws, definition: AdapterDefinition): KeptIn;
 }
 
 const keptIn: KeptInFunction = ({ storage }, laws, definition) => ({
   database: definition.name,
   location: definition.location ?? null,
-  laws: underLaws(laws, (law) => law.store(storage, definition)),
+  laws: storeUnder(laws, storage, definition),
 });
 
 const reviewSchema = (
@@ -482,7 +516,7 @@ const undeclaredKinds = (
 const sealingOf = (field: FieldsRecord[string]): InventorySealing =>
   field.clear ? "clear" : field.isIndexed || field.isUnique ? "sealed-indexed" : "sealed";
 
-const collect = (registry: Registry, config: ResolvedConfig, laws: readonly Law[]): Collected => {
+const collect = (registry: Registry, config: ResolvedConfig, laws: RecordLaws): Collected => {
   const collected: Collected = { holders: [], notPersonal: [], unmarked: [], findings: [] };
   const storage = keptIn(config, laws, config.storage);
   for (const [aggregate, entry] of Object.entries(registry.aggregates)) {
@@ -557,7 +591,7 @@ const collect = (registry: Registry, config: ResolvedConfig, laws: readonly Law[
 const recipientsOf = (
   registry: Registry,
   config: ResolvedConfig,
-  laws: readonly Law[],
+  { declared, asked }: RecordLaws,
 ): InventoryRecipient[] =>
   [
     ...Object.entries(registry.aggregates).map(
@@ -579,7 +613,7 @@ const recipientsOf = (
       const received = implementationRecipients({
         port,
         implementations: ports[name] ?? {},
-        laws,
+        laws: declared,
       });
       return [...received.values()].flatMap((recipient) =>
         recipient === null
@@ -588,6 +622,7 @@ const recipientsOf = (
               {
                 port,
                 ...recipient,
+                laws: saidUnder(recipient.laws, asked),
                 chosen: recipient.implementation === chosen[name],
                 categories: [...sendsPersonalData.categories],
               },
@@ -607,13 +642,13 @@ const heldBack = (fields: readonly string[]): ExportedWithheld[] =>
 const recordsOf = (
   registry: Registry,
   config: ResolvedConfig,
-  laws: readonly Law[],
+  laws: RecordLaws,
   recipients: readonly InventoryRecipient[],
 ): InventoryRecord[] => {
   const { database: where, ...placed } = keptIn(config, laws, config.storage);
   const placedIn = (store: PlacedStore) => ({
     location: store.location ?? null,
-    laws: underLaws(laws, (law) => law.store(config.storage, store)),
+    laws: storeUnder(laws, config.storage, store),
   });
   const storage = { where, ...placed };
   const {
@@ -804,33 +839,34 @@ const unlocated = (
     }));
 };
 
-const lawsAsked = (declared: readonly Law[], law: PrivacyLaw | undefined): readonly Law[] => {
-  if (law === undefined) return declared;
-  const asked = declared.filter(({ name }) => name === law);
-  if (asked.length === 0) {
-    throw new ConfigurationError(
-      `the app is not under the law "${law}": it is under ${describeNames(declared.map(({ name }) => name))}`,
-    );
-  }
-  return asked;
-};
-
 /**
  * The record of processing activities (article 30) the app's registry and configuration hold: what
  * personal data is kept where, by whom it is received and on what each transfer rests, and what the
  * runtime keeps about persons. Throws `ConfigurationError` where the app would refuse to start: a
  * store kept where it may not be, a recipient whose transfer
- * nothing it declares allows, or a port with no implementation chosen; and for a `law` it is not
- * under.
+ * nothing it declares allows, or a port with no implementation chosen. Throws `ValidationError` for
+ * `laws` that are not laws the app is under, each once.
  */
-export const personalDataInventory: PersonalDataInventoryFunction = ({ registry, config, law }) => {
-  const resolved = resolveConfig(config);
+export const personalDataInventory: PersonalDataInventoryFunction = ({
+  registry,
+  config,
+  laws: asked,
+}) => {
+  const resolved = resolveConfig(config, lawsOf(registry.personalData));
   const categories = buildPersonalCategories({
     module: registry.personalData,
     retention: resolved.runtime.personalData.retention,
   });
-  const laws = lawsAsked(categories.laws, law);
-  const collected = collect(registry, resolved, laws);
+  const laws =
+    asked === undefined
+      ? categories.laws
+      : lawsAsked({
+          declared: categories.laws,
+          asked,
+          needs: "personalDataInventory needs the laws the record is drawn for",
+        });
+  const reading: RecordLaws = { declared: categories.laws, asked: laws };
+  const collected = collect(registry, resolved, reading);
   const counts = new Map<string, number>();
   for (const holder of collected.holders) {
     for (const field of holder.fields) {
@@ -870,7 +906,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
         'runtime.telemetry.errorText is "include": logs and spans carry the text of errors, which may quote personal data no forgetting reaches',
     });
   }
-  const recipients = recipientsOf(registry, resolved, laws);
+  const recipients = recipientsOf(registry, resolved, reading);
   findings.push(...unlocated(resolved, collected.holders, recipients));
   const returning = portsByCategory(buildPortReturns({ registry, categories }));
   return {
@@ -891,7 +927,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({ registry,
     automatedDecisions: categories.decisions.map((decision) => decisionUnderLaws(laws, decision)),
     holders: collected.holders,
     recipients,
-    records: recordsOf(registry, resolved, laws, recipients),
+    records: recordsOf(registry, resolved, reading, recipients),
     notPersonal: collected.notPersonal,
     unmarked: collected.unmarked,
     security: {

@@ -8,45 +8,68 @@ import type {
   GdprWithholding,
 } from "../../modules/gdpr.ts";
 import type { PrivacyLaw } from "../../modules/law.ts";
+import type { LawField } from "../../modules/per-law.ts";
 import type { SpecificPurpose } from "../../modules/personal-data.ts";
 import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
-import type {
-  CountryCode,
-  GdprRecipient,
-  RecipientKind,
-  StoreSafeguard,
-  TransferSafeguard,
-} from "../../modules/recipient.ts";
-import type {
-  DeclaredDecision,
-  DeclaredPersonalCategory,
-  PersonalCategories,
-  PersonalCategory,
-} from "../personal-data/categories.ts";
+import type { CountryCode, GdprRecipient } from "../../modules/recipient.ts";
+import type { DeclaredDecision, DeclaredPersonalCategory } from "../personal-data/categories.ts";
 import type { InventoryFindingKind } from "../personal-data/inventory.ts";
 
 /**
- * Where an adapter or a store declares it keeps its data, and what allows it there.
+ * Where an adapter or a store declares it keeps its data, and what allows it there, unchecked: as
+ * the store declares it, alone or one per law, or as one law is given it.
  */
 export interface PlacedStore {
   readonly location?: DataLocation | undefined;
-  readonly safeguard?: StoreSafeguard | undefined;
+  readonly safeguard?: unknown;
 }
 
-export interface DeclaredReceiver {
-  readonly kind: RecipientKind;
+export interface ReadRecipientArgs {
+  // What the implementation gives the law as the recipient's kind and as its safeguard,
+  // unchecked: `undefined` for what it gives none of.
+  readonly kind: unknown;
+  readonly safeguard: unknown;
   readonly country: CountryCode;
-  readonly safeguard: TransferSafeguard | undefined;
+  // Refuses the declaration, with what is wrong with it after who declares it.
+  readonly fail: (message: string) => never;
 }
 
-export interface RightsArgs {
-  readonly categories: Pick<PersonalCategories, "all" | "declared">;
+export interface ReadStoreSafeguardArgs {
+  // The store, as a refusal names it.
+  readonly path: string;
+  // What the store gives the law as its safeguard, unchecked: `undefined` for none.
+  readonly safeguard: unknown;
+}
+
+export interface ReadPlacementArgs extends ReadStoreSafeguardArgs {
+  // Where `storage` keeps the app's data, and where the store keeps its own.
+  readonly storage: DataLocation;
+  readonly location: DataLocation;
+  // How to keep the store where `storage` is, for the refusal.
+  readonly fix: (storage: DataLocation) => string;
+}
+
+// A category as one law reads it: what the app declares of it whatever the law, with the values the
+// law's own `readCategory` gave of it.
+export type CategoryUnder<Values> = Omit<DeclaredPersonalCategory, "under"> & Values;
+
+// A decision as one law reads it, with the ground its `readDecision` gave.
+export interface DecisionUnder<Ground> extends Omit<DeclaredDecision, "under"> {
+  readonly ground: Ground;
+}
+
+export interface RightsArgs<Category = DeclaredPersonalCategory, Decision = DeclaredDecision> {
+  readonly categories: {
+    readonly all: readonly Category[];
+    readonly declared: readonly Category[];
+  };
   // Those that decide on a category the person has data of.
-  readonly decisions: readonly DeclaredDecision[];
+  readonly decisions: readonly Decision[];
 }
 
-export interface CheckCategoryArgs {
-  // What `bounda.personal-data.ts` writes of the category where a law has a say, unchecked.
+export interface ReadCategoryArgs {
+  // What `bounda.personal-data.ts` gives the law of the category where a law has a say, unchecked:
+  // `undefined` for what it gives none of.
   readonly written: {
     readonly basis: unknown;
     readonly special: unknown;
@@ -59,12 +82,12 @@ export interface CheckCategoryArgs {
   readonly at: string;
 }
 
-export interface CheckDecisionArgs {
-  // What `bounda.personal-data.ts` writes as the decision's ground, unchecked.
+export interface ReadDecisionArgs<Category = DeclaredPersonalCategory> {
+  // What `bounda.personal-data.ts` gives the law as the decision's ground, unchecked.
   readonly ground: unknown;
   readonly measures: string | undefined;
   // Those it decides on, in the order the app declares them.
-  readonly categories: readonly DeclaredPersonalCategory[];
+  readonly categories: readonly Category[];
   // The decision, as a message names it.
   readonly at: string;
 }
@@ -81,35 +104,135 @@ export interface KeptUnderLaw {
 }
 
 /**
- * What a privacy law says of personal data: the one place that knows its articles, its bases, what
- * it admits in a declaration, what it keeps past a forgetting and its territory.
+ * What a privacy law says of personal data, of a category and a decision as it reads them itself:
+ * the one place that knows its articles, its vocabulary, what it admits in a declaration, what it
+ * keeps past a forgetting, its territory and the countries it takes for adequate.
  */
-export interface Law {
-  readonly name: PrivacyLaw;
+export interface LawReading<Values, Ground> {
+  // What it has a notion of among what a declaration may give one per law.
+  readonly fields: readonly LawField[];
+  // Its values of a category that declares none, as the default one.
+  readonly undeclared: Values;
   /**
-   * Throws `ConfigurationError` for what the law does not admit of a category, which the types
-   * would have refused.
+   * The law's values of a category as it is declared for it. Throws `ConfigurationError` for what
+   * the law does not admit, which the types would have refused.
    */
-  readonly checkCategory: (args: CheckCategoryArgs) => void;
-  // As `checkCategory`, of an automated decision.
-  readonly checkDecision: (args: CheckDecisionArgs) => void;
-  readonly keeps: (category: DeclaredPersonalCategory) => KeptUnderLaw;
+  readonly readCategory: (args: ReadCategoryArgs) => Values;
+  // As `readCategory`, of an automated decision's ground.
+  readonly readDecision: (args: ReadDecisionArgs<CategoryUnder<Values>>) => Ground;
+  readonly keeps: (category: CategoryUnder<Values>) => KeptUnderLaw;
+  // Why the law has the category end whatever keeps it, as a consent withdrawn does, in words that
+  // follow the law's name; `null` when nothing does.
+  readonly ends: (category: CategoryUnder<Values>) => string | null;
   // Whether an objection the law gives the person reaches the category.
-  readonly objectable: (category: DeclaredPersonalCategory) => boolean;
+  readonly objectable: (category: CategoryUnder<Values>) => boolean;
   // Whether such an objection is weighed for it, so that it can be held while it is.
-  readonly pendsObjection: (category: DeclaredPersonalCategory) => boolean;
-  readonly category: (category: PersonalCategory) => GdprCategory;
-  readonly decision: (decision: DeclaredDecision) => GdprAutomatedDecision;
-  readonly recipient: (recipient: DeclaredReceiver) => GdprRecipient;
+  readonly pendsObjection: (category: CategoryUnder<Values>) => boolean;
+  readonly category: (category: CategoryUnder<Values>) => GdprCategory;
+  readonly decision: (decision: DecisionUnder<Ground>) => GdprAutomatedDecision;
+  // Whether sending data to a recipient in the country rests on a safeguard its declaration gives
+  // the law: not within its territory, nor where it takes the country for adequate as a whole.
+  readonly takesSafeguard: (country: CountryCode) => boolean;
+  /**
+   * The recipient as the law reads its declaration. Refuses, through `fail`, a kind it does not
+   * admit, a safeguard where it takes none, and none, or one it does not admit there, where it
+   * takes one.
+   */
+  readonly recipient: (args: ReadRecipientArgs) => GdprRecipient;
   // `undefined` for a category the app no longer has.
-  readonly recipientCategory: (category: PersonalCategory | undefined) => GdprRecipientCategory;
+  readonly recipientCategory: (
+    category: CategoryUnder<Values> | undefined,
+  ) => GdprRecipientCategory;
+  // Refuses, with `ConfigurationError`, a safeguard that is no word the law has for a store,
+  // wherever the store is kept.
+  readonly storeSafeguard: (args: ReadStoreSafeguardArgs) => void;
+  // Refuses, with `ConfigurationError`, a store kept where the law does not allow it, the app's
+  // data being where `storage` is: a safeguard where it takes none, and none, or one it does not
+  // admit there, where it takes one.
+  readonly placement: (args: ReadPlacementArgs) => void;
+  // Whether keeping a store in `location` rests on a safeguard the store gives the law, the app's
+  // data being where `storage` is.
+  readonly keepsUnderSafeguard: (storage: DataLocation, location: DataLocation) => boolean;
+  // What the law says of the store, given the safeguard the store gives it.
   readonly store: (storage: PlacedStore, store: PlacedStore) => GdprStore;
-  readonly rights: (args: RightsArgs) => readonly ExportedRight[];
+  readonly rights: (
+    args: RightsArgs<CategoryUnder<Values>, DecisionUnder<Ground>>,
+  ) => readonly ExportedRight[];
   readonly withheld: readonly GdprWithholding[];
   // The article that asks for the record of processing.
   readonly record: string;
   readonly findings: readonly InventoryFindingKind[];
 }
+
+/**
+ * A law as the app is under it: what it says of a category and a decision as the app declares
+ * them, of which it reads what the declaration gives under its own name.
+ */
+export interface Law {
+  readonly name: PrivacyLaw;
+  readonly fields: readonly LawField[];
+  readonly undeclared: unknown;
+  readonly readCategory: (args: ReadCategoryArgs) => unknown;
+  readonly readDecision: (args: ReadDecisionArgs) => unknown;
+  readonly keeps: (category: DeclaredPersonalCategory) => KeptUnderLaw;
+  readonly ends: (category: DeclaredPersonalCategory) => string | null;
+  readonly objectable: (category: DeclaredPersonalCategory) => boolean;
+  readonly pendsObjection: (category: DeclaredPersonalCategory) => boolean;
+  readonly category: (category: DeclaredPersonalCategory) => GdprCategory;
+  readonly decision: (decision: DeclaredDecision) => GdprAutomatedDecision;
+  readonly takesSafeguard: (country: CountryCode) => boolean;
+  readonly recipient: (args: ReadRecipientArgs) => GdprRecipient;
+  readonly recipientCategory: (
+    category: DeclaredPersonalCategory | undefined,
+  ) => GdprRecipientCategory;
+  readonly storeSafeguard: (args: ReadStoreSafeguardArgs) => void;
+  readonly placement: (args: ReadPlacementArgs) => void;
+  readonly keepsUnderSafeguard: (storage: DataLocation, location: DataLocation) => boolean;
+  readonly store: (storage: PlacedStore, store: PlacedStore) => GdprStore;
+  readonly rights: (args: RightsArgs) => readonly ExportedRight[];
+  readonly withheld: readonly GdprWithholding[];
+  readonly record: string;
+  readonly findings: readonly InventoryFindingKind[];
+}
+
+export interface LawOfFunction {
+  <Values, Ground>(name: string, reading: LawReading<Values, Ground>): Law;
+}
+
+// The law of that name: each thing it is asked of a category or a decision, it reads as the
+// declaration gave it under its name.
+export const lawOf: LawOfFunction = <Values, Ground>(
+  name: string,
+  reading: LawReading<Values, Ground>,
+) => {
+  const seen = ({ under, ...category }: DeclaredPersonalCategory): CategoryUnder<Values> => ({
+    ...category,
+    ...(under[name] as Values),
+  });
+  const decided = ({ under, ...decision }: DeclaredDecision): DecisionUnder<Ground> => ({
+    ...decision,
+    ground: under[name] as Ground,
+  });
+  return {
+    ...reading,
+    name: name as PrivacyLaw,
+    readDecision: ({ categories, ...args }) =>
+      reading.readDecision({ ...args, categories: categories.map(seen) }),
+    keeps: (category) => reading.keeps(seen(category)),
+    ends: (category) => reading.ends(seen(category)),
+    objectable: (category) => reading.objectable(seen(category)),
+    pendsObjection: (category) => reading.pendsObjection(seen(category)),
+    category: (category) => reading.category(seen(category)),
+    decision: (decision) => reading.decision(decided(decision)),
+    recipientCategory: (category) =>
+      reading.recipientCategory(category === undefined ? undefined : seen(category)),
+    rights: ({ categories, decisions }) =>
+      reading.rights({
+        categories: { all: categories.all.map(seen), declared: categories.declared.map(seen) },
+        decisions: decisions.map(decided),
+      }),
+  };
+};
 
 export interface UnderLawsFunction {
   <Told>(laws: readonly Law[], tell: (law: Law) => Told): { readonly [Name in PrivacyLaw]: Told };
@@ -124,7 +247,22 @@ export const underLaws: UnderLawsFunction = <Told>(
     readonly [Name in PrivacyLaw]: Told;
   };
 
-export interface ToldDecision extends Omit<DeclaredDecision, "ground"> {
+export interface SaidUnderFunction {
+  <Said extends { readonly [Name in PrivacyLaw]?: unknown }>(
+    said: Said,
+    laws: readonly Law[],
+  ): Said;
+}
+
+// What `said` holds of `laws` alone, by the law's name: none of a law it does not name.
+export const saidUnder: SaidUnderFunction = (said, laws) => {
+  const names = new Set<string>(laws.map(({ name }) => name));
+  return Object.fromEntries(
+    Object.entries(said).filter(([name]) => names.has(name)),
+  ) as typeof said;
+};
+
+export interface ToldDecision extends Omit<DeclaredDecision, "under"> {
   readonly laws: { readonly gdpr: GdprAutomatedDecision };
 }
 
@@ -134,6 +272,6 @@ export interface DecisionUnderLawsFunction {
 
 // A decision as an export and the record tell it: what allows it is each law's to say.
 export const decisionUnderLaws: DecisionUnderLawsFunction = (laws, decision) => {
-  const { ground: _ground, ...told } = decision;
+  const { under: _under, ...told } = decision;
   return { ...told, laws: underLaws(laws, (law) => law.decision(decision)) };
 };

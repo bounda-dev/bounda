@@ -41,14 +41,15 @@ import { openAnswer } from "./answers.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { type CommandAsHeld, commandAsHeld } from "./command-shapes.ts";
 import { openCommandPayload, sealedKeys } from "./commands.ts";
-import { openTextWith, textPersons } from "./errors.ts";
-import { type Envelopes, envelopesIn, openedUnder, redactedIn, sharedIn } from "./event-store.ts";
+import { failureText, letterText, openedText, openTextWith } from "./errors.ts";
+import { type Envelopes, envelopesIn, openedUnder, redactedIn } from "./event-store.ts";
 import type { ExportedCategories, ExportedRestricted, ExportedStore } from "./export.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { personalDataInformation } from "./information.ts";
 import { FORGET_LEDGER_SUBSCRIBER } from "./ledger-outbox.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { mergedIds } from "./merged-ids.ts";
+import { commandPlaces, textPersons } from "./places.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import { handedOutEntry } from "./redaction-targets.ts";
 import { processingRestrictionsOf } from "./restriction.ts";
@@ -324,40 +325,18 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
         person === null ? Promise.resolve(NOT_RESTRICTED) : restrictionsOf(person),
       ),
     );
-  // Each field is restricted by the person its envelope names, else the event's: one event may hold
-  // values sealed for more than one person, as an envelope a payload carried in names another. One
-  // the values of several persons give is restricted by any of theirs, each in its own category.
+  // An event says the keys it was opened under, all of the one person it names: what a forgetting
+  // kept is restricted only when one of them is a key it kept.
   const eventRestricted = async (
     event: StoredEvent,
     of: ExportedCategories,
     restrictionsOf: (person: string) => Promise<PersonRestrictions>,
-  ): Promise<ExportedRestricted> => {
-    const envelopes = envelopesIn(event);
-    const shared = sharedIn(event);
-    const holdersOf = (field: string, category: string) =>
-      shared[field] ?? [{ person: envelopes[field]?.person ?? event.person, category }];
-    const owners = [
-      ...new Set(
-        Object.entries(of).flatMap(([field, category]) =>
-          holdersOf(field, category).map(({ person }) => person),
-        ),
-      ),
-    ];
-    const restrictions = await restrictionsOfAll(restrictionsOf, owners);
-    const opened = openedUnder(event);
-    return Object.entries(of)
-      .filter(([field, category]) =>
-        holdersOf(field, category).some((holder) => {
-          const { whole, requested, kept } =
-            restrictions[owners.indexOf(holder.person)] ?? NOT_RESTRICTED;
-          const retained = opened.some(
-            ({ person, retained: held }) => person === holder.person && held === true,
-          );
-          return whole || requested.has(holder.category) || (retained && kept.has(holder.category));
-        }),
-      )
-      .map(([field]) => field);
-  };
+  ): Promise<ExportedRestricted> =>
+    restrictedOf(
+      of,
+      await restrictionsOfAll(restrictionsOf, [event.person]),
+      openedUnder(event).some(({ retained }) => retained === true),
+    );
   // A stored command in the shape its command takes now, under its current name; one newer code
   // stored fails the export whole.
   const commandOf = async (
@@ -368,7 +347,12 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
     CommandAsHeld & { readonly type: string; readonly categories: ExportedCategories }
   > => {
     const of = await storedCommands.of(stored);
-    const opened = await openCommandPayload({ payload, keys: storage.personalKeys, keyOf });
+    const opened = await openCommandPayload({
+      payload,
+      places: commandPlaces(stored),
+      keys: storage.personalKeys,
+      keyOf,
+    });
     const held = commandAsHeld({ of, stored, ...opened });
     return {
       ...held,
@@ -538,17 +522,6 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
       batchSize,
     );
 
-  // An error's text, opened, `null` once anyone it is sealed under is forgotten.
-  const openedText = async (
-    keyOf: ReturnType<typeof sealedKeys>,
-    { errorMessage, errorStack }: Pick<StoredDeadLetter, "errorMessage" | "errorStack">,
-  ) => {
-    const openText = openTextWith(keyOf);
-    return {
-      errorMessage: await openText(errorMessage),
-      ...(errorStack === undefined ? {} : { errorStack: await openText(errorStack) }),
-    };
-  };
   const textRestricted = (
     restrictions: readonly PersonRestrictions[],
     { errorStack }: Pick<StoredDeadLetter, "errorStack">,
@@ -563,6 +536,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
       ({ id }) => id,
       (letters) => {
         const keyOf = sealedKeys(storage.personalKeys);
+        const openText = openTextWith(keyOf);
         const restrictionsOf = restrictionsOfPage();
         return built(letters, async (letter) => {
           // A scheduled command's payload is handed out in its current shape, which its version
@@ -589,7 +563,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
             kind: "deadLetter",
             deadLetter: {
               ...rest,
-              ...(await openedText(keyOf, letter)),
+              ...(await openedText(openText, letterText(letter))),
               ...(held === null || stored === undefined ? {} : { payload: held.payload }),
               persons,
               categories: of,
@@ -603,7 +577,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
 
   // One row per subscriber: few enough to read whole, as one page.
   const failuresPage = async (): Promise<readonly TenantExportRecord[]> => {
-    const keyOf = sealedKeys(storage.personalKeys);
+    const openText = openTextWith(sealedKeys(storage.personalKeys));
     const restrictionsOf = restrictionsOfPage();
     return built(await storage.subscriberFailures.list(), async (failure) => {
       const {
@@ -615,7 +589,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
         kind: "subscriberFailure",
         subscriberFailure: {
           ...rest,
-          ...(await openedText(keyOf, failure)),
+          ...(await openedText(openText, failureText(failure))),
           restricted: textRestricted(
             await restrictionsOfAll(restrictionsOf, textPersons(failure)),
             failure,
@@ -635,14 +609,11 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
       (records) => {
         const restrictionsOf = restrictionsOfPage();
         return built(records, async (record) => {
-          const remembered =
-            record.answer === null
-              ? null
-              : await openAnswer({
-                  keys: storage.personalKeys,
-                  atRest: storage.atRest,
-                  answer: record.answer,
-                });
+          const remembered = await openAnswer({
+            keys: storage.personalKeys,
+            atRest: storage.atRest,
+            record,
+          });
           if (remembered === null) return null;
           const persons = distinct(record.persons);
           return {

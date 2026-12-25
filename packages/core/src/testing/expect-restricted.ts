@@ -1,6 +1,12 @@
 import type { BoundaClient } from "../kernel/app.ts";
-import type { PersonalDataExport } from "../kernel/personal-data/export.ts";
+import type {
+  PersonalDataExport,
+  PersonalDataExportAsk,
+  PersonalDataExportLaws,
+} from "../kernel/personal-data/export.ts";
 import { leavesIn, matches, needlesOf } from "../kernel/shared/value-search.ts";
+import type { PrivacyLaw } from "../modules/law.ts";
+import type { AppLaws } from "../register/index.ts";
 
 /**
  * One value of a restricted person that something the app handed out holds.
@@ -51,15 +57,43 @@ export interface ExpectRestrictedOptions {
    * projection or a handler derived from their fields.
    */
   readonly values?: readonly unknown[];
+  /**
+   * The laws the export it reads is asked under, as `exportPersonalData` takes them: what a
+   * restriction covers is the same under each. Defaults to the app's law where it is under one; an
+   * app under two or more names them in every check, as `ExpectRestrictedAsk` takes it.
+   */
+  readonly laws?: PersonalDataExportLaws;
 }
+
+/**
+ * What `expectRestricted` takes under two laws or more: the `laws` the export it reads is asked
+ * under, which no law of the app is the default for.
+ */
+export interface ExpectRestrictedUnderSeveralLaws extends ExpectRestrictedOptions {
+  readonly laws: PersonalDataExportLaws;
+}
+
+/**
+ * What `expectRestricted` takes after the person's id, by the laws the project's
+ * `bounda.personal-data.ts` names: under one, `ExpectRestrictedOptions`, or nothing; under two or
+ * more, the options with the `laws` its export is asked under.
+ */
+export type ExpectRestrictedAsk = AppLaws extends readonly [PrivacyLaw]
+  ? [options?: ExpectRestrictedOptions]
+  : [options: ExpectRestrictedUnderSeveralLaws];
 
 export interface ExpectRestrictedFunction {
   (
     app: Pick<BoundaClient, "exportPersonalData" | "deadLetters" | "subscriberFailures">,
     personId: string,
-    options?: ExpectRestrictedOptions,
+    ...options: ExpectRestrictedAsk
   ): Promise<void>;
 }
+
+// What the export is asked with: nothing where the check names no law, which an app under one
+// takes and an app under several refuses, as the compiler does a check without `laws`.
+const exportAsk = (laws: PersonalDataExportLaws | undefined): PersonalDataExportAsk =>
+  (laws === undefined ? [] : [{ laws }]) as PersonalDataExportAsk;
 
 // The values of every field the export marks restricted.
 const restrictedValues = (exported: PersonalDataExport): readonly unknown[] =>
@@ -82,14 +116,12 @@ const pathOf = (path: readonly string[]): string =>
  * as an operator lists them. The values looked for are those their export marks restricted,
  * whose restrictions it reads, and `values`. Rejects with `NotRestrictedError`, naming each value
  * found and where, and with an `Error` for a person with no restriction, or none of whose values
- * a restriction covers. Exporting the person is recorded in the access log, as any export.
+ * a restriction covers, and with `ValidationError` for an app under two laws or more without
+ * `laws`. Exporting the person is recorded in the access log, as any export.
  */
-export const expectRestricted: ExpectRestrictedFunction = async (
-  app,
-  personId,
-  { places = {}, values = [] } = {},
-) => {
-  const exported = await app.exportPersonalData(personId);
+export const expectRestricted: ExpectRestrictedFunction = async (app, personId, ...options) => {
+  const { places = {}, values = [], laws } = options[0] ?? {};
+  const exported = await app.exportPersonalData(personId, ...exportAsk(laws));
   const kept = Object.values(exported.categories).some(
     ({ restrictedUntil }) => restrictedUntil !== null,
   );

@@ -96,12 +96,13 @@ type Expect<Check extends true> = Check;
 
 export type PersonalCategory = core.PersonalCategoriesOf<typeof import("../bounda.personal-data.ts")>;
 export type RetiredPersonalCategory = core.RetiredPersonalCategoriesOf<typeof import("../bounda.personal-data.ts")>;
+export type DeclaredLaws = core.PersonalDataLawsOf<typeof import("../bounda.personal-data.ts")>;
 export type PersonalDataDeclaration = Expect<core.DeclaresPersonalData<typeof import("../bounda.personal-data.ts")>>;
 
 export declare namespace PersonalData {
   type Laws = core.PersonalDataLaws;
-  type Categories = core.PersonalDataCategories;
-  type AutomatedDecisions = core.AutomatedDecisions;
+  type Categories = core.PersonalDataCategoriesOf<typeof import("../bounda.personal-data.ts")>;
+  type AutomatedDecisions = core.AutomatedDecisionsOf<typeof import("../bounda.personal-data.ts")>;
 }
 
 export declare namespace Audit {

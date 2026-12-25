@@ -30,6 +30,7 @@ import type {
   PersonalDataForgottenReason,
   PersonalSchema,
   PersonSchema,
+  PrivacyLaw,
   RecipientKind,
   RecipientLaws,
   RecipientStatus,
@@ -69,6 +70,9 @@ import {
 import type {
   Adapter,
   AdapterDefinition,
+  AppDataLocationOptions,
+  AppSafeguardIn,
+  AppStoreSafeguard,
   BringsForgetLedger,
   CheckPlacementArgs,
   CheckPlacementFunction,
@@ -1056,6 +1060,18 @@ describe("location", () => {
     expectTypeOf(checkPlacement).toEqualTypeOf<CheckPlacementFunction>();
     expectTypeOf(checkPlacement).parameter(0).toEqualTypeOf<CheckPlacementArgs>();
     expectTypeOf<CheckPlacementArgs["where"]>().toEqualTypeOf<DataLocation | undefined>();
+    // The laws that judge it, by name, required.
+    expectTypeOf<CheckPlacementArgs["laws"]>().toEqualTypeOf<readonly PrivacyLaw[]>();
+    const placed = { path: "readModels.search", holder: {}, where: undefined, fix: () => "" };
+    checkPlacement({ ...placed, laws: ["gdpr"] });
+    // @ts-expect-error the laws are said, never presumed
+    checkPlacement(placed);
+    // @ts-expect-error a law Bounda does not admit
+    checkPlacement({ ...placed, laws: ["ccpa"] });
+    // An adapter's own check is handed them with the configuration.
+    expectTypeOf<NonNullable<AdapterDefinition["check"]>>().toEqualTypeOf<
+      (config: Config, laws: readonly PrivacyLaw[]) => void
+    >();
   });
 
   it("takes no safeguard in the European Economic Area, or where an adequacy decision covers the whole country", () => {
@@ -1141,6 +1157,21 @@ describe("location", () => {
     >();
     expectTypeOf<AdapterDefinition["safeguard"]>().toEqualTypeOf<StoreSafeguard | undefined>();
     expectTypeOf<StoreDefinitionOptions>().toEqualTypeOf<DataLocationOptions>();
+    // Under the GDPR alone, what follows the app's laws is what it was before them.
+    expectTypeOf<AppDataLocationOptions>().toEqualTypeOf<DataLocationOptions>();
+    expectTypeOf<AppStoreSafeguard>().toEqualTypeOf<StoreSafeguard>();
+    expectTypeOf<Placement["safeguard"]>().toEqualTypeOf<StoreSafeguard | undefined>();
+    expectTypeOf<AppSafeguardIn<"eu" | "ch">>().toBeNever();
+    expectTypeOf<AppSafeguardIn<"us" | "fedramp">>().toEqualTypeOf<
+      PartialSafeguard<"US"> | Exclude<StoreSafeguard, PartialSafeguard>
+    >();
+    expectTypeOf<AppSafeguardIn<"in" | "global">>().toEqualTypeOf<
+      Exclude<StoreSafeguard, PartialSafeguard>
+    >();
+    // @ts-expect-error one per law is for an app under two laws or more
+    memory({ location: "in", safeguard: { gdpr: "certification" } });
+    // @ts-expect-error and so is otherwise
+    memory({ location: "in", safeguard: { otherwise: "certification" } });
     expectTypeOf<TenantKeyStoreDefinition["safeguard"]>().toEqualTypeOf<
       StoreSafeguard | undefined
     >();

@@ -393,7 +393,7 @@ const portFiles = (owner: AggregateModel | ReadModelModel, typesPath: string): G
         ...(port.sends
           ? [
               ["SendsPersonalData", "core.SendsPersonalData"] as const,
-              ["Recipient", "core.RecipientDeclaration"] as const,
+              ["Recipient", "core.AppRecipientDeclaration"] as const,
               ...RECIPIENT_ARGS.map(([name, type]) => [name, `${type}<Ports>`] as const),
             ]
           : []),

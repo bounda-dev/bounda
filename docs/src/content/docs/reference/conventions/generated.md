@@ -57,7 +57,10 @@ their layout.
 - the categories of personal data, in use and retired, as `personalCategories` and
   `retiredPersonalCategories`, so `personal({ category })` and `forget` check them;
 - the read models that project `PersonalDataForgotten`, as `forgettingReadModels`, so `defineConfig`
-  asks for a forget ledger as the start does.
+  asks for a forget ledger as the start does;
+- the privacy laws `bounda.personal-data.ts` names, as `laws`, the GDPR alone without that file, so
+  `Port.Recipient` takes a `kind` and a `safeguard` as [those laws
+  do](/personal-data/recipients/#under-several-laws).
 
 ### The shared types
 
@@ -73,6 +76,9 @@ their layout.
   its `on` as the generator read it, or by its file's name without one. `never` when there is none;
 - `PersonalData` (`Laws`, `Categories`, `AutomatedDecisions`) and `Audit` (`OnPersonalDataAccess`,
   `OnHostRejection`), each when its [file at the root](/reference/conventions/root/) exists.
+  `Categories` and `AutomatedDecisions` take what the laws the file exports as `laws` admit: under
+  one law `PersonalDataCategories` and `AutomatedDecisions` of `@bounda-dev/core`, each value alone,
+  and under two or more also [one per law](/personal-data/categories/#a-value-per-law).
 
 ### The types of a module
 

@@ -118,6 +118,8 @@ export const RETIRED_PERSONAL_CATEGORY_TYPE_NAME = "RetiredPersonalCategory";
 
 export const FORGETTING_READ_MODEL_TYPE_NAME = "ForgettingReadModel";
 
+export const DECLARED_LAWS_TYPE_NAME = "DeclaredLaws";
+
 const PERSONAL_DATA_CHECK_TYPE_NAME = "PersonalDataDeclaration";
 
 // The files at the project root have no `+types` folder: they import these from `.bounda/types.ts`.
@@ -138,6 +140,7 @@ export const APP_TYPE_NAMES: readonly string[] = [
   PERSONAL_CATEGORY_TYPE_NAME,
   RETIRED_PERSONAL_CATEGORY_TYPE_NAME,
   FORGETTING_READ_MODEL_TYPE_NAME,
+  DECLARED_LAWS_TYPE_NAME,
   PERSONAL_DATA_CHECK_TYPE_NAME,
   PERSONAL_DATA_CONTRACT_NAME,
   AUDIT_CONTRACT_NAME,
@@ -395,17 +398,20 @@ const contract = (name: string, members: readonly (readonly [string, string])[])
 
 /**
  * The categories `bounda.personal-data.ts` declares in use and those it retired, `never` without
- * it, and a type that fails to compile while it declares `default` or a category that is not one.
+ * it, the laws it names, the GDPR alone without it, and a type that fails to compile while it
+ * declares `default` or a category that is not one.
  */
 const emitPersonalData = (model: ProjectModel, path: string): string =>
   model.personalData === undefined
     ? [
         `export type ${PERSONAL_CATEGORY_TYPE_NAME} = never;`,
         `export type ${RETIRED_PERSONAL_CATEGORY_TYPE_NAME} = never;`,
+        `export type ${DECLARED_LAWS_TYPE_NAME} = ["gdpr"];`,
       ].join("\n")
     : [
         `export type ${PERSONAL_CATEGORY_TYPE_NAME} = core.PersonalCategoriesOf<${typeofImport(path, model.personalData.path)}>;`,
         `export type ${RETIRED_PERSONAL_CATEGORY_TYPE_NAME} = core.RetiredPersonalCategoriesOf<${typeofImport(path, model.personalData.path)}>;`,
+        `export type ${DECLARED_LAWS_TYPE_NAME} = core.PersonalDataLawsOf<${typeofImport(path, model.personalData.path)}>;`,
         `export type ${PERSONAL_DATA_CHECK_TYPE_NAME} = ${EXPECT_TYPE_NAME}<core.DeclaresPersonalData<${typeofImport(path, model.personalData.path)}>>;`,
       ].join("\n");
 
@@ -420,14 +426,20 @@ const emitForgettingReadModels = (model: ProjectModel): string => {
 };
 
 // The contracts the files at the project root import, for those the project has.
-const emitRootContracts = (model: ProjectModel): readonly string[] => [
+const emitRootContracts = (model: ProjectModel, path: string): readonly string[] => [
   ...(model.personalData === undefined
     ? []
     : [
         contract(PERSONAL_DATA_CONTRACT_NAME, [
           ["Laws", "core.PersonalDataLaws"],
-          ["Categories", "core.PersonalDataCategories"],
-          ["AutomatedDecisions", "core.AutomatedDecisions"],
+          [
+            "Categories",
+            `core.PersonalDataCategoriesOf<${typeofImport(path, model.personalData.path)}>`,
+          ],
+          [
+            "AutomatedDecisions",
+            `core.AutomatedDecisionsOf<${typeofImport(path, model.personalData.path)}>`,
+          ],
         ]),
       ]),
   ...(model.audit === undefined
@@ -500,7 +512,7 @@ export const emitTypes: EmitTypesFunction = ({ model, path, inferredStates = {} 
     sections.push(`type ${EXPECT_TYPE_NAME}<Check extends true> = Check;`);
   }
   sections.push(emitPersonalData(model, path));
-  sections.push(...emitRootContracts(model));
+  sections.push(...emitRootContracts(model, path));
   sections.push(emitForgettingReadModels(model));
   for (const readModel of model.readModels) {
     sections.push(

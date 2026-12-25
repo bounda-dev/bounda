@@ -1,4 +1,4 @@
-import { ConfigurationError } from "@bounda-dev/core";
+import { ConfigurationError, type PrivacyLaw } from "@bounda-dev/core";
 import { type AdapterDefinition, checkPlacement } from "@bounda-dev/core/adapter";
 import type { Config } from "@bounda-dev/core/config";
 import { isJurisdiction, JURISDICTIONS_LISTED } from "./jurisdiction.ts";
@@ -71,7 +71,7 @@ export const cloudflare: CloudflareFunction = ({ binding = "STORE", ...options }
     name: "cloudflare",
     options: { ...options, binding },
     ...(jurisdiction === undefined ? {} : { location: jurisdiction }),
-    check: (config) => void cloudflareStorageOf(config),
+    check: (config, laws) => void cloudflareStorageOf(config, laws),
   };
 };
 
@@ -92,10 +92,11 @@ export const isCloudflareDefinition: IsCloudflareDefinitionFunction = (
   Reflect.get(value, "name") === "cloudflare";
 
 export interface CloudflareStorageOfFunction {
-  (config: Config): CloudflareDefinition;
+  // `laws` judge where the tenant key store and the forget ledger are kept.
+  (config: Config, laws: readonly PrivacyLaw[]): CloudflareDefinition;
 }
 
-export const cloudflareStorageOf: CloudflareStorageOfFunction = (config) => {
+export const cloudflareStorageOf: CloudflareStorageOfFunction = (config, laws) => {
   // A Worker's code is not always type-checked.
   const storage = (config as Partial<Config> | undefined)?.storage;
   if (!isCloudflareDefinition(storage)) {
@@ -115,6 +116,7 @@ export const cloudflareStorageOf: CloudflareStorageOfFunction = (config) => {
   }
   const personalData: unknown = (config as Partial<Config>).runtime?.personalData;
   checkKeptIn({
+    laws,
     where: jurisdiction,
     path: "runtime.personalData.tenantKeys",
     source: valueAt(personalData, "tenantKeys"),
@@ -122,6 +124,7 @@ export const cloudflareStorageOf: CloudflareStorageOfFunction = (config) => {
     define: "defineTenantKeyStore",
   });
   checkKeptIn({
+    laws,
     where: jurisdiction,
     path: "runtime.personalData.forgetLedger.store",
     source: valueAt(valueAt(personalData, "forgetLedger"), "store"),
@@ -135,6 +138,7 @@ const valueAt = (holder: unknown, key: string): unknown =>
   typeof holder === "object" && holder !== null ? Reflect.get(holder, key) : undefined;
 
 interface CheckKeptInArgs {
+  readonly laws: readonly PrivacyLaw[];
   readonly where: DurableObjectJurisdiction | undefined;
   readonly path: string;
   readonly source: unknown;
@@ -143,12 +147,13 @@ interface CheckKeptInArgs {
 }
 
 // The tenant key store and the forget ledger hold wrapped keys and the ids of persons: kept under
-// another legal regime than the tenants' objects, they would be transferred out of it, which chapter V
-// of the GDPR must allow. Checked here as well as by `checkLocations`, since the Worker and the keeper
-// start without resolving the configuration.
-const checkKeptIn = ({ where, path, source, keeper, define }: CheckKeptInArgs): void => {
+// another legal regime than the tenants' objects, they would be transferred out of it, which each
+// law the app is under must allow. Checked here as well as by `checkLocations`, since the Worker and
+// the keeper start without resolving the configuration.
+const checkKeptIn = ({ laws, where, path, source, keeper, define }: CheckKeptInArgs): void => {
   if (source === undefined) return;
   checkPlacement({
+    laws,
     path,
     holder: Object(source),
     where,

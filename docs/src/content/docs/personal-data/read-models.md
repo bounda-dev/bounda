@@ -59,6 +59,11 @@ goes around them sees ciphertext: a statement run on the database, a copy or a b
 `client.raw`. Beside it the table keeps `<column>__key`, the fingerprint of the key the value went
 in under, which says nothing of the value.
 
+A value opens only [in its row and column, for its person](/personal-data/keys/#a-value-opens-only-where-it-was-sealed).
+So an update that changes the primary key or names another person in the `.person()` field writes
+every personal field the row holds a value in, and is refused with `ConfigurationError` if it leaves
+one out: that value was sealed for the row, or for the person, before.
+
 Once the person's category is forgotten its key is gone, so the column reads as `null` from then
 on, in every copy of the table ever made: forgetting does not depend on what the read model's
 projections do, and a read model needs no projection of `PersonalDataForgotten` for a sealed
@@ -207,6 +212,12 @@ a projection makes out of them, or one both hold alike, counts as kept.
 
 ### In SQL you write
 
+`client.get` and `client.all` open each sealed field a statement selects under its own name, by `*`
+too. A value opens only in its row, so select the primary key and the `.person()` field beside it,
+and rename or combine fields in code, once the query has read them. `SELECT previous AS address` and
+`COALESCE(previous, address) AS address` are refused with `ConfigurationError`, as is a statement
+without the key or the person. One of another read model's table does not open: query that read model.
+
 Your SQL sees what is stored, so it would match a row by the value that was kept. `client.unrestricted()`
 therefore leaves out every row that holds one, whatever else is in it, and a page, a count or a total
 of the statement lacks rows that `table` reads. To read them, name in `matching` every sealed field the
@@ -282,7 +293,9 @@ no basis includes a row that holds such a value beside a kept one, though no que
 
 A projection that takes `client.raw` writes through the driver, around the runtime. Whatever it
 leaves in a sealed column in the clear, or in a personal column without its key field, is sealed
-before the batch commits, so nothing it wrote in the clear is ever stored. A projection that writes
+before the batch commits, so nothing it wrote in the clear is ever stored. It never copies an
+envelope from one row or column to another, where it [would not open](/personal-data/keys/#a-value-opens-only-where-it-was-sealed):
+read the value through `table` and write it there. A projection that writes
 a value of another person through the driver still names the row's person in the `person` column.
 
 ## Changing a column's mark

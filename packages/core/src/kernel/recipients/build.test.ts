@@ -3,8 +3,17 @@ import type { RecipientAddress } from "../../adapter/storage/recipient-store.ts"
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { RecipientDeclaration } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { gdpr } from "../laws/gdpr.ts";
+import type { Law } from "../laws/law.ts";
 import { buildPersonalCategories } from "../personal-data/categories.ts";
-import { buildRecipients, currentAddress, declaredPorts, recipientRenames } from "./build.ts";
+import { lawSaying } from "../test-support.ts";
+import {
+  buildRecipients,
+  currentAddress,
+  declaredPorts,
+  implementationRecipients,
+  recipientRenames,
+} from "./build.ts";
 
 const categories = buildPersonalCategories({
   module: {
@@ -255,6 +264,10 @@ describe("buildRecipients", () => {
       through({ ...MAILCHIMP, country: 840 }),
       "recipient.country 840 is not an ISO 3166-1 alpha-2 code",
     );
+    refusedThrough(
+      through({ ...MAILCHIMP, country: 840, kind: "partner" }),
+      "recipient.country 840 is not an ISO 3166-1 alpha-2 code",
+    );
     refusedSending(
       { categories: [7] },
       "sendsPersonalData.categories names 7, which the app does not have",
@@ -381,5 +394,176 @@ describe("buildRecipients", () => {
         ports: { chosen: {}, implementation: async () => undefined },
       }),
     ).toThrow("Port customer.ghost: it sends personal data and has no implementation");
+  });
+});
+
+describe("implementationRecipients", () => {
+  // A law of another territory and other words, which tells what it is given: Great Britain and
+  // what it takes for adequate take no safeguard, and any other country one of its own.
+  const second = lawSaying("second", {
+    takesSafeguard: (country) => !["GB", "FR", "US"].includes(country),
+    recipient: ({ kind, country, safeguard, fail }) => {
+      if (kind !== "service-provider" && kind !== "third-party") {
+        fail(`second has no kind ${JSON.stringify(kind)}`);
+      }
+      if (safeguard !== undefined && safeguard !== "treaty") {
+        fail(`second takes no ${JSON.stringify(safeguard)} in ${country}`);
+      }
+      return { kind, transfer: safeguard ?? null } as never;
+    },
+  });
+  const AT = 'Port customer.mailer, implementation "acme"';
+
+  const read = (recipient: object, laws: readonly Law[] = [gdpr, second]) =>
+    implementationRecipients({
+      port: "customer.mailer",
+      implementations: { acme: through({ name: "Acme", ...recipient }) },
+      laws,
+    }).get("acme")?.laws;
+
+  const refusal = (recipient: object, laws?: readonly Law[]): string | null => {
+    try {
+      read(recipient, laws);
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigurationError);
+      return (error as Error).message;
+    }
+    return null;
+  };
+
+  const SCC = {
+    safeguard: "standard-contractual-clauses",
+    article: "46(2)(c)",
+    regime: "IN",
+    partialAdequacy: null,
+  };
+
+  it("gives every law a kind and a safeguard given alone, and each the one under its name", () => {
+    expect(read({ kind: "third-party", country: "IN", safeguard: "treaty" }, [second])).toEqual({
+      second: { kind: "third-party", transfer: "treaty" },
+    });
+    expect(
+      read({
+        kind: { gdpr: "processor", second: "service-provider" },
+        country: "IN",
+        safeguard: { gdpr: "standard-contractual-clauses", otherwise: "treaty" },
+      }),
+    ).toEqual({
+      gdpr: { kind: "processor", transfer: SCC },
+      second: { kind: "service-provider", transfer: "treaty" },
+    });
+    expect(
+      read({
+        kind: { second: "service-provider", otherwise: "joint-controller" },
+        country: "FR",
+      }),
+    ).toEqual({
+      gdpr: { kind: "joint-controller", transfer: null },
+      second: { kind: "service-provider", transfer: null },
+    });
+  });
+
+  it("gives a safeguard to the laws that take one in the country alone, the others unnamed", () => {
+    expect(
+      read({ kind: "third-party", country: "US", safeguard: "standard-contractual-clauses" }),
+    ).toEqual({
+      gdpr: { kind: "third-party", transfer: { ...SCC, regime: "US" } },
+      second: { kind: "third-party", transfer: null },
+    });
+    expect(read({ kind: "third-party", country: "CH", safeguard: "treaty" })).toEqual({
+      gdpr: {
+        kind: "third-party",
+        transfer: { safeguard: "adequacy", article: "45", regime: "CH", partialAdequacy: null },
+      },
+      second: { kind: "third-party", transfer: "treaty" },
+    });
+    expect(read({ kind: "third-party", country: "CH", safeguard: { second: "treaty" } })).toEqual(
+      read({ kind: "third-party", country: "CH", safeguard: "treaty" }),
+    );
+    expect(read({ kind: "third-party", country: "FR" })).toEqual({
+      gdpr: { kind: "third-party", transfer: null },
+      second: { kind: "third-party", transfer: null },
+    });
+  });
+
+  it("refuses a safeguard given for a law that takes none in the country, or where no law does", () => {
+    expect(
+      refusal({
+        kind: "third-party",
+        country: "US",
+        safeguard: { gdpr: "data-privacy-framework", second: "treaty" },
+      }),
+    ).toBe(
+      `${AT}: recipient gives its safeguard for second, which takes none in US: leave second out`,
+    );
+    for (const safeguard of ["treaty", { gdpr: "certification" }, null]) {
+      expect(refusal({ kind: "third-party", country: "FR", safeguard })).toBe(
+        `${AT}: no law the app is under takes a safeguard in FR, so recipient takes none: remove it`,
+      );
+    }
+  });
+
+  it("refuses none given where a law takes one, naming the laws that do", () => {
+    expect(refusal({ kind: "third-party", country: "IN" })).toBe(
+      `${AT}: recipient gives no safeguard, and gdpr and second take one in IN: give each the safeguard the transfer rests on`,
+    );
+    expect(refusal({ kind: "third-party", country: "US" })).toBe(
+      `${AT}: recipient gives no safeguard, and gdpr takes one in US: give it the safeguard the transfer rests on`,
+    );
+    expect(refusal({ kind: "third-party", country: "CH" })).toBe(
+      `${AT}: recipient gives no safeguard, and second takes one in CH: give it the safeguard the transfer rests on`,
+    );
+  });
+
+  it("refuses to leave a law unanswered, in its kind or in the safeguard it takes", () => {
+    expect(refusal({ kind: { gdpr: "processor" }, country: "FR" })).toBe(
+      `${AT}: recipient gives its kind under gdpr and leaves second unanswered: add second, or otherwise for the laws not named`,
+    );
+    expect(
+      refusal({ kind: "third-party", country: "IN", safeguard: { gdpr: "certification" } }),
+    ).toBe(
+      `${AT}: recipient gives its safeguard under gdpr and leaves second unanswered: add second, or otherwise for the laws not named`,
+    );
+  });
+
+  it("leaves a word to the law it is given to, which refuses it in its own words", () => {
+    expect(refusal({ kind: "processor", country: "FR" })).toBe(
+      `${AT}: second has no kind "processor"`,
+    );
+    expect(refusal({ kind: "third-party", country: "CH", safeguard: "certification" })).toBe(
+      `${AT}: second takes no "certification" in CH`,
+    );
+    expect(
+      refusal({
+        kind: "third-party",
+        country: "IN",
+        safeguard: { gdpr: "treaty", second: "treaty" },
+      }),
+    ).toBe(
+      `${AT}: recipient.country IN is outside the European Economic Area and no adequacy decision of the European Commission covers it, and recipient.safeguard is "treaty": declare the safeguard the transfer rests on, one of "standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"`,
+    );
+  });
+
+  it("refuses a kind or a safeguard given per law while the app is under one law", () => {
+    const underOne = (field: string) =>
+      `${AT}: recipient gives its ${field} per law, and the app is under one: give the value alone`;
+    expect(refusal({ kind: { gdpr: "processor" }, country: "FR" }, [gdpr])).toBe(underOne("kind"));
+    expect(
+      refusal({ kind: "processor", country: "IN", safeguard: { gdpr: "certification" } }, [gdpr]),
+    ).toBe(underOne("safeguard"));
+    expect(
+      refusal({ kind: "processor", country: "FR", safeguard: { otherwise: "certification" } }, [
+        gdpr,
+      ]),
+    ).toBe(underOne("safeguard"));
+  });
+
+  it("leaves what a country asks of a safeguard to the law, under one", () => {
+    expect(refusal({ kind: "processor", country: "FR", safeguard: "certification" }, [gdpr])).toBe(
+      `${AT}: recipient.country FR is in the European Economic Area, so it takes no safeguard: remove it`,
+    );
+    expect(refusal({ kind: "processor", country: "IN" }, [gdpr])).toBe(
+      `${AT}: recipient.country IN is outside the European Economic Area and no adequacy decision of the European Commission covers it: declare the safeguard the transfer rests on, one of "standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"`,
+    );
   });
 });

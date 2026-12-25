@@ -16,6 +16,7 @@ import type { Registry } from "../modules/registry.ts";
 import { stamped } from "../testing/stamped.ts";
 import { type BoundaApp, createApp } from "./app.ts";
 import { createForgottenRunner, forgottenApp } from "./forgotten-app.ts";
+import { gdpr } from "./laws/gdpr.ts";
 import { ignoredRetries } from "./shared/pending-retries.ts";
 import { unreadableParts } from "./status.ts";
 import { tracer } from "./telemetry.ts";
@@ -347,7 +348,7 @@ describe("the runner of a forgotten tenant", () => {
       names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
-      config: resolveConfig({ storage: adapter }),
+      config: resolveConfig({ storage: adapter }, [gdpr]),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -412,7 +413,7 @@ describe("the runner of a forgotten tenant", () => {
           },
         },
       } as never,
-      config: resolveConfig({ storage: adapter }),
+      config: resolveConfig({ storage: adapter }, [gdpr]),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -478,7 +479,7 @@ describe("the runner of a forgotten tenant", () => {
       names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
-      config: resolveConfig({ storage: adapter }),
+      config: resolveConfig({ storage: adapter }, [gdpr]),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -521,7 +522,7 @@ describe("the runner of a forgotten tenant", () => {
       names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
-      config: resolveConfig({ storage: adapter }),
+      config: resolveConfig({ storage: adapter }, [gdpr]),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -580,7 +581,7 @@ describe("the runner of a forgotten tenant", () => {
       names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
-      config: resolveConfig({ storage: adapter }),
+      config: resolveConfig({ storage: adapter }, [gdpr]),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -633,7 +634,7 @@ describe("the runner of a forgotten tenant", () => {
       names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
-      config: resolveConfig({ storage: adapter }),
+      config: resolveConfig({ storage: adapter }, [gdpr]),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -671,7 +672,7 @@ describe("the runner of a forgotten tenant", () => {
       names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
-      config: resolveConfig({ storage: adapter }),
+      config: resolveConfig({ storage: adapter }, [gdpr]),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -723,7 +724,7 @@ describe("the runner of a forgotten tenant", () => {
 
 describe("forgetTenant on a forgotten tenant's app", () => {
   it("records a call failed once the copies it tries again may have gone", async () => {
-    const config = resolveConfig({ storage: memory() });
+    const config = resolveConfig({ storage: memory() }, [gdpr]);
     const down = new Error("key store down");
     const records: unknown[][] = [];
     const app = forgottenApp<Registry>({

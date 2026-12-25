@@ -24,7 +24,6 @@ import {
   RECIPIENT_HANDLERS,
   type RecipientHandlerName,
 } from "../../modules/recipient.ts";
-
 import type { CurrentNamesArgs } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { Subscriber } from "../dispatch/dispatcher.ts";
@@ -32,6 +31,7 @@ import type { AppStorage } from "../events/app-event-store.ts";
 import { type RecordAccess, recorded } from "../personal-data/access.ts";
 import type { StoredCategoryName } from "../personal-data/categories.ts";
 import { sealError } from "../personal-data/errors.ts";
+import { letterPlaces } from "../personal-data/places.ts";
 import { handedOutPayload } from "../personal-data/redaction-targets.ts";
 import { keyedReturned } from "../personal-data/returned.ts";
 import { bindReturns, type PortReturns } from "../ports/returns.ts";
@@ -424,17 +424,24 @@ export const createRecipientDelivery: CreateRecipientDeliveryFunction = ({
         run: (unit, attempt) => notices.run({ recipient, event, attempt, told, within: unit }),
         giveUp: async (unit, error, attempts, errorType: DeadLetterErrorType) => {
           const now = clock.now().toISOString();
+          const id = letterIdOf(recipient, event);
+          const person = personOf(event);
           await unit.deadLetterStore.add({
-            id: letterIdOf(recipient, event),
+            id,
             kind: "recipient",
             handler: recipient,
             eventId: event.id,
             eventType: event.type,
             aggregateType: event.aggregateType,
             aggregateId: event.aggregateId,
-            person: personOf(event),
+            person,
             errorType,
-            ...(await sealError({ error, person: personOf(event), keys: storage.personalKeys })),
+            ...(await sealError({
+              error,
+              person,
+              keys: storage.personalKeys,
+              places: letterPlaces({ id, person }),
+            })),
             attempts,
             firstFailedAt: now,
             lastFailedAt: now,

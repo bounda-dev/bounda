@@ -118,6 +118,34 @@ export default defineConfig({
 On Cloudflare, a keeper takes a `jurisdiction` and a `safeguard` of its own: see [keepers in another
 jurisdiction](/adapters/cloudflare/data-location/#keepers-in-another-jurisdiction).
 
+### Under several laws
+
+A store's `safeguard` is a law's word, as a
+[recipient's](/personal-data/recipients/#under-several-laws) is. An app under one law gives it alone,
+as above. An app under two laws or more can give one per law, under each law's name, with
+`otherwise` for the laws not named:
+
+```ts
+search: postgresql({
+  url: process.env.SEARCH_URL!,
+  location: "us",
+  safeguard: { gdpr: "data-privacy-framework", otherwise: "standard-contractual-clauses" },
+}),
+```
+
+Each law says for itself whether keeping the store there takes a safeguard:
+
+- **A law answers only where it takes one.** A law that takes none there is not named, and a
+  safeguard given alone goes to the laws that take one.
+- **Where no law takes one, the store declares none.** Where one does and none is declared, the
+  refusal names the laws that take it.
+- **Alone, a word is every law's that answers**, so it compiles only when each of them admits it
+  there. A word only one of them has goes under that law's name.
+- **Under one law the form per law is refused**, since alone the value says the same.
+
+The compiler goes by the store's `location`. The app's start knows where `storage` is too, and
+refuses the rest by the store's name.
+
 ## What is refused
 
 The app does not start, with a `ConfigurationError` that names the store and says what to write, on:
@@ -136,8 +164,23 @@ The app does not start, with a `ConfigurationError` that names the store and say
   as long as the app runs.
 
 The types refuse a `safeguard` its `location` does not take too.
-[`bounda personal-data inventory`](/reference/cli/declaration/#bounda-personal-data-inventory)
-refuses to draw the record on the same.
+
+Whether keeping a store somewhere is a transfer, and what it then rests on, is for the privacy laws
+the app is under to say, and the app's declaration names them. Everything that reads the
+configuration judges it under those laws, and writes nothing to a store they refuse: the app's
+start, [`bounda personal-data inventory`](/reference/cli/declaration/#bounda-personal-data-inventory),
+which refuses to draw the record on the same, a rebuild, and every other command.
+
+A command that loads the project's registry reads the laws there. `bounda migrate`, `bounda rekey`,
+`bounda tenant-key rewrap-master` and `bounda tenant-key status` do not load it, so that they run
+even while a module of the app does not import: they read `bounda.personal-data.ts` alone, and stop
+when its `laws` is refused or the file does not import. The functions
+[they call](/reference/cli/in-code/#the-laws-a-function-judges-under) take the `registry`, or the
+laws by name. Given neither, they judge under the GDPR alone, as an app without a
+`bounda.personal-data.ts` is.
+
+Where the app is under several laws, each judges every store, and a refusal names the law it is
+under: `readModels.search, under gdpr, keeps its data in "us" without a safeguard`.
 
 ## Countries a decision covers whole
 

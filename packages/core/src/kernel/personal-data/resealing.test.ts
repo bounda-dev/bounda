@@ -8,9 +8,10 @@ import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/b
 import type { EventLineage } from "../../modules/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
-import { keysOver, newStoredKey, openedKey } from "../test-support.ts";
+import { createTestSealer, keysOver, newStoredKey, openedKey } from "../test-support.ts";
 import { categoryOf, isSealed, seal, unseal } from "./crypto.ts";
 import type { PersonalMarks } from "./marks.ts";
+import { commandPlaces, eventPlaces } from "./places.ts";
 import {
   createResealKeys,
   marksFingerprint,
@@ -22,6 +23,7 @@ import {
   type ResealPlanOf,
   walkFingerprint,
 } from "./resealing.ts";
+import type { SealedAt } from "./sealed-place.ts";
 import { marksSetFingerprint, NO_STORED_MARKS, storedMarksOf } from "./stored-marks.ts";
 
 interface Marked {
@@ -118,6 +120,7 @@ const runtimes = ({
       },
     },
     retiredAggregates: [],
+    storedStream: (type: string) => type,
     commandsByType: {},
     storedMarks: NO_STORED_MARKS,
     categories: new Set(["default"]),
@@ -155,6 +158,10 @@ const event = (overrides: Partial<StoredEvent>): StoredEvent => ({
   person: null,
   ...overrides,
 });
+
+// Where an event keeps a field, naming `c-1` unless told otherwise.
+const inEvent = (field: string, overrides: Partial<StoredEvent> = {}): SealedAt =>
+  eventPlaces({ storedStream: (type) => type }, event({ person: "c-1", ...overrides }))(field);
 
 const byAggregate: PersonalMarks = { person: null, fields: ["email"], categories: {} };
 const byField: PersonalMarks = { person: "customerId", fields: ["address"], categories: {} };
@@ -508,7 +515,9 @@ describe("planEventReseal", () => {
     const { email, name } = value as { email: unknown; name: unknown };
     expect(name).toBe("Ada");
     expect(isSealed(email)).toBe(true);
-    expect(await unseal({ key, sealed: email as never })).toBe("ada@example.com");
+    expect(await unseal({ key, sealed: email as never, ...inEvent("email") })).toBe(
+      "ada@example.com",
+    );
 
     const ordered = await sealedWith(
       plan({ type: "OrderPlaced", payload: { customerId: 7, address: "Bilbao" } }),
@@ -543,12 +552,20 @@ describe("planEventReseal", () => {
       category: "profile",
       key: keys.profile.fingerprint,
     });
-    expect(await unseal({ key: keys.profile, sealed: value.phone as never })).toBe("1");
+    expect(
+      await unseal({ key: keys.profile, sealed: value.phone as never, ...inEvent("phone") }),
+    ).toBe("1");
   });
 
   it("keeps what is sealed already and seals the rest, and seals a null as the event store does", async () => {
     const key = await openedKey(await newStoredKey());
-    const address = await seal({ key, person: "c-2", category: "default", value: "Bilbao" });
+    const address = await seal({
+      place: inEvent("address").place,
+      key,
+      person: "c-2",
+      category: "default",
+      value: "Bilbao",
+    });
     const partly = planEventReseal({
       event: event({ payload: { email: null }, person: null }),
       aggregates: runtimes({
@@ -658,12 +675,17 @@ describe("planEventReseal", () => {
 
   it("seals anew under its category's key a value the state of a process lifecycle event holds sealed under another", async () => {
     const key = await openedKey(await newStoredKey());
-    const email = await seal({ key, person: "c-1", category: "default", value: "a@b.c" });
+    const handled = {
+      aggregateType: "process:signup.onboarding",
+      aggregateId: "s-1",
+      type: "ProcessHandled",
+    };
+    const at = inEvent("email", handled);
+    const { place } = at;
+    const email = await seal({ place, key, person: "c-1", category: "default", value: "a@b.c" });
     const planned = planEventReseal({
       event: event({
-        aggregateType: "process:signup.onboarding",
-        aggregateId: "s-1",
-        type: "ProcessHandled",
+        ...handled,
         payload: { step: "x", state: { customerId: "c-1", email } },
         person: "c-1",
       }),
@@ -672,8 +694,9 @@ describe("planEventReseal", () => {
       }),
     });
     if (planned === null || planned === "unsealable") throw new Error("no plan");
-    const opened = await planned.opened(async (sealed) => ({
-      value: await unseal({ key, sealed }),
+    const opened = await planned.opened(async (sealed, at) => ({
+      value: await unseal({ key, sealed, ...at }),
+      key,
     }));
     if (opened === null) throw new Error("nothing to seal");
     expect(opened).toMatchObject({
@@ -681,14 +704,22 @@ describe("planEventReseal", () => {
     });
     const { state } = (await opened.seal(() => key)) as { state: Record<string, unknown> };
     expect(categoryOf(state.email as never)).toBe("profile");
-    expect(await unseal({ key, sealed: state.email as never })).toBe("a@b.c");
+    expect(await unseal({ key, sealed: state.email as never, ...at })).toBe("a@b.c");
   });
 });
 
 describe("planPayloadReseal", () => {
+  const places = commandPlaces({
+    dedupeKey: "command:c",
+    type: "NameCustomer",
+    aggregateId: "c-1",
+    persons: [{ person: "c-1" }],
+  });
+
   it("seals a command's marked fields in the clear under whom its marks name", async () => {
     const { person, value } = await sealedWith(
       planPayloadReseal({
+        places,
         marks: byField,
         payload: { customerId: "c-2", address: "Bilbao" },
         aggregateId: "o-1",
@@ -698,11 +729,17 @@ describe("planPayloadReseal", () => {
     expect(isSealed(value.address)).toBe(true);
     expect(value.customerId).toBe("c-2");
     const byId = await sealedWith(
-      planPayloadReseal({ marks: byAggregate, payload: { email: "a" }, aggregateId: "c-1" }),
+      planPayloadReseal({
+        places,
+        marks: byAggregate,
+        payload: { email: "a" },
+        aggregateId: "c-1",
+      }),
     );
     expect(byId).toMatchObject({ person: "c-1", categories: ["default"] });
     const categorized = await sealedWith(
       planPayloadReseal({
+        places,
         marks: { ...byAggregate, categories: { email: "profile" } },
         payload: { email: "a" },
         aggregateId: "c-1",
@@ -714,12 +751,21 @@ describe("planPayloadReseal", () => {
 
   it("has nothing to seal without a value in the clear, and nobody to seal under without a person", () => {
     expect(
-      planPayloadReseal({ marks: null, payload: { email: "a" }, aggregateId: "c-1" }),
+      planPayloadReseal({ places, marks: null, payload: { email: "a" }, aggregateId: "c-1" }),
     ).toBeNull();
-    expect(planPayloadReseal({ marks: byAggregate, payload: 1, aggregateId: "c-1" })).toBeNull();
-    expect(planPayloadReseal({ marks: byAggregate, payload: {}, aggregateId: "c-1" })).toBeNull();
     expect(
-      planPayloadReseal({ marks: byField, payload: { address: "Bilbao" }, aggregateId: "o-1" }),
+      planPayloadReseal({ places, marks: byAggregate, payload: 1, aggregateId: "c-1" }),
+    ).toBeNull();
+    expect(
+      planPayloadReseal({ places, marks: byAggregate, payload: {}, aggregateId: "c-1" }),
+    ).toBeNull();
+    expect(
+      planPayloadReseal({
+        places,
+        marks: byField,
+        payload: { address: "Bilbao" },
+        aggregateId: "o-1",
+      }),
     ).toBe("unsealable");
   });
 
@@ -730,16 +776,18 @@ describe("planPayloadReseal", () => {
       fields: ["nickname"],
       categories: { nickname: "profile" },
     };
-    const sealedFor = (person: string) => seal({ key, person, category: "default", value: "Ada" });
+    const sealedFor = (person: string) =>
+      seal({ place: places("nickname").place, key, person, category: "default", value: "Ada" });
     expect(
       planPayloadReseal({
+        places,
         marks,
         payload: { nickname: await sealedFor("c-2") },
         aggregateId: "c-1",
       }),
     ).toBeNull();
     const nickname = await sealedFor("c-1");
-    const payload = planPayloadReseal({ marks, payload: { nickname }, aggregateId: "c-1" });
+    const payload = planPayloadReseal({ places, marks, payload: { nickname }, aggregateId: "c-1" });
     if (payload === null || payload === "unsealable") throw new Error("no plan");
     expect(await payload.opened(async () => null)).toBeNull();
     const named = planEventReseal({
@@ -1599,7 +1647,13 @@ describe("planEventReseal of a retired type", () => {
 
   it("leaves what it holds sealed as it is, under whatever category, since no schema says which is its own", async () => {
     const key = await openedKey(await newStoredKey());
-    const email = await seal({ key, person: "c-1", category: "default", value: "ana@example.com" });
+    const email = await seal({
+      place: inEvent("email").place,
+      key,
+      person: "c-1",
+      category: "default",
+      value: "ana@example.com",
+    });
     const { aggregates, processes } = retiredWith([
       { person: null, fields: ["email"], categories: { email: "profile" } },
     ]);
@@ -1704,6 +1758,7 @@ describe("planUpcastReseal", () => {
           commands: {},
         },
       },
+      storedStream: (type: string) => type,
       commandsByType: {},
       storedMarks: NO_STORED_MARKS,
       categories: new Set(["default"]),
@@ -1769,6 +1824,7 @@ describe("planUpcastReseal", () => {
           commands: {},
         },
       },
+      storedStream: (type: string) => type,
       commandsByType: {},
     } as unknown as AggregatesRuntime;
     const held = older({ aggregateId: "c-7", version: 5, payload: { note: "x" } });
@@ -1784,6 +1840,7 @@ describe("planUpcastReseal", () => {
   it("opens what it holds sealed, null where no key opens it, upcasts it and seals the current fields", async () => {
     const key = await openedKey(await newStoredKey());
     const sealed = await seal({
+      place: inEvent("mail").place,
       key,
       person: "c-1",
       category: "default",
@@ -1801,8 +1858,8 @@ describe("planUpcastReseal", () => {
         throw new Error("no plan");
       }
       expect(planned).toMatchObject({ person: "c-1", schemaVersion: 2 });
-      const opened = await planned.opened(async (value) =>
-        opens ? { value: await unseal({ key, sealed: value }) } : null,
+      const opened = await planned.opened(async (value, at) =>
+        opens ? { value: await unseal({ key, sealed: value, ...at }), key } : null,
       );
       expect(opened?.sealing).toEqual([
         { field: "email", category: "default", from: opens ? [key.fingerprint] : [] },
@@ -1810,7 +1867,9 @@ describe("planUpcastReseal", () => {
       const rewritten = (await opened?.seal(() => key)) as Record<string, unknown>;
       expect(rewritten.customerId).toBe("c-1");
       expect(rewritten).not.toHaveProperty("mail");
-      expect(await unseal({ key, sealed: rewritten.email as never })).toBe(expected);
+      expect(await unseal({ key, sealed: rewritten.email as never, ...inEvent("email") })).toBe(
+        expected,
+      );
     }
   });
 
@@ -1832,8 +1891,18 @@ describe("planUpcastReseal", () => {
     const noted = await openedKey(await newStoredKey());
     const keys = [mailed, noted];
     const of = { person: "c-1", category: "default" };
-    const mail = await seal({ ...of, key: mailed, value: "ana@example.com" });
-    const note = await seal({ ...of, key: noted, value: "subscribed" });
+    const mail = await seal({
+      ...of,
+      place: inEvent("mail").place,
+      key: mailed,
+      value: "ana@example.com",
+    });
+    const note = await seal({
+      ...of,
+      place: inEvent("note").place,
+      key: noted,
+      value: "subscribed",
+    });
     const followed = async (email: Upcast) => {
       const planned = plan(upcasting(marked, email), {
         person: "c-1",
@@ -1844,6 +1913,7 @@ describe("planUpcastReseal", () => {
       }
       const opened = await planned.opened(async (value) => ({
         value: value === mail ? "ana@example.com" : "subscribed",
+        key: value === mail ? mailed : noted,
       }));
       return opened?.sealing[0]?.from.map((of) => keys.findIndex((key) => key.fingerprint === of));
     };
@@ -1899,6 +1969,7 @@ describe("planUpcastReseal", () => {
           commands: {},
         },
       },
+      storedStream: (type: string) => type,
       commandsByType: {},
       storedMarks: NO_STORED_MARKS,
       categories: new Set(["default"]),
@@ -1910,15 +1981,18 @@ describe("planUpcastReseal", () => {
     marks: PersonalMarks = marked,
   ) => {
     const key = await openedKey(await newStoredKey());
-    const stored = await payload((value) =>
-      seal({ key, person: "c-1", category: "default", value }),
+    const sealer = createTestSealer();
+    const stored = await sealer.keptIn(
+      await payload((value) => sealer.seal({ key, person: "c-1", category: "default", value })),
+      (field) => inEvent(field),
     );
     const planned = plan(reshaping(upcast, marks), { person: "c-1", payload: stored });
     if (planned === null || planned === "unsealable" || "bare" in planned) {
       throw new Error("no plan");
     }
-    const opened = await planned.opened(async (value) => ({
-      value: await unseal({ key, sealed: value }),
+    const opened = await planned.opened(async (value, at) => ({
+      value: await unseal({ key, sealed: value, ...at }),
+      key,
     }));
     if (opened === null) throw new Error("nothing to seal");
     const rewritten = (await opened.seal(() => key)) as Record<string, unknown>;
@@ -1928,6 +2002,7 @@ describe("planUpcastReseal", () => {
   // What a redaction sealed for good, as it leaves it, under a key no store keeps.
   const redactedValue = async (value: string) =>
     seal({
+      place: inEvent("mail").place,
       key: await openedKey(await newStoredKey()),
       person: "c-1",
       category: "default",
@@ -1946,8 +2021,10 @@ describe("planUpcastReseal", () => {
       throw new Error("no plan");
     }
     // A key that sealed a value for good is in no store: nothing opens it.
-    const opened = await planned.opened(async (value) =>
-      value.$personal.redacted === true ? null : { value: await unseal({ key, sealed: value }) },
+    const opened = await planned.opened(async (value, at) =>
+      value.$personal.redacted === true
+        ? null
+        : { value: await unseal({ key, sealed: value, ...at }), key },
     );
     const rewritten = (await opened.seal(() => key)) as Record<string, unknown>;
     return { key, opened, rewritten };
@@ -1961,7 +2038,13 @@ describe("planUpcastReseal", () => {
 
   it("seals for good again, in the current shape, what a redaction sealed for good gives, never for the person", async () => {
     const key = await openedKey(await newStoredKey());
-    const name = await seal({ key, person: "c-1", category: "default", value: "Ana" });
+    const name = await seal({
+      place: inEvent("name").place,
+      key,
+      person: "c-1",
+      category: "default",
+      value: "Ana",
+    });
     const { opened, rewritten } = await redactedBy(
       (payload) => ({ customerId: payload.customerId, email: payload.mail, name: payload.name }),
       { person: "customerId", fields: ["email", "name"], categories: { email: "contact" } },
@@ -1970,7 +2053,9 @@ describe("planUpcastReseal", () => {
     expect(categoriesIn(opened)).toEqual([]);
     expect(opened.guessed).toBeUndefined();
     expect(redactedAgain(rewritten.email, "contact")).toBe(true);
-    await expect(unseal({ key, sealed: rewritten.email as never })).resolves.toBeNull();
+    await expect(
+      unseal({ key, sealed: rewritten.email as never, ...inEvent("email") }),
+    ).resolves.toBeNull();
     // Passed along to a key the schema does not declare, it keeps its envelope.
     expect(rewritten.name).toEqual(name);
   });
@@ -2010,7 +2095,7 @@ describe("planUpcastReseal", () => {
     expect(isSealed(rewritten.name)).toBe(true);
   });
 
-  it("keeps, unopened, an envelope the upcasts carry to a key the current schema does not declare, under its own name or another", async () => {
+  it("keeps an envelope the upcasts carry to a key the current schema does not declare, as it is under its own name, and sealed under the same key there under another", async () => {
     const { key, stored, rewritten } = await rewrittenBy(
       (payload) => ({ ...payload, email: payload.mail, legacy: payload.note }),
       async (sealed) => ({
@@ -2022,15 +2107,19 @@ describe("planUpcastReseal", () => {
     );
     expect(rewritten.mail).toEqual(stored.mail);
     expect(rewritten.note).toEqual(stored.note);
-    expect(rewritten.legacy).toEqual(stored.note);
+    const legacy = rewritten.legacy as SealedValue;
+    expect(legacy.$personal.key).toBe(key.fingerprint);
+    expect(await unseal({ key, sealed: legacy, ...inEvent("legacy") })).toBe("call after 5");
     expect(rewritten.source).toBe("web");
     expect(rewritten.email).not.toEqual(stored.mail);
-    expect(await unseal({ key, sealed: rewritten.email as never })).toBe("ana@example.com");
+    expect(await unseal({ key, sealed: rewritten.email as never, ...inEvent("email") })).toBe(
+      "ana@example.com",
+    );
     expect(JSON.stringify(rewritten)).not.toContain("call after 5");
   });
 
-  it("leaves as it is an envelope the upcasts carry to a key the marks name and the current schema does not declare", async () => {
-    const { stored, opened, rewritten } = await rewrittenBy(
+  it("keeps under the key and category it has an envelope the upcasts carry to a key the marks name and the current schema does not declare", async () => {
+    const { key, opened, rewritten } = await rewrittenBy(
       (payload) => ({ customerId: payload.customerId, email: payload.mail, legacy: payload.note }),
       async (sealed) => ({
         customerId: "c-1",
@@ -2039,7 +2128,9 @@ describe("planUpcastReseal", () => {
       }),
       { ...marked, fields: ["email", "legacy"], categories: { legacy: "profile" } },
     );
-    expect(rewritten.legacy).toEqual(stored.note);
+    const legacy = rewritten.legacy as SealedValue;
+    expect(categoryOf(legacy)).toBe("default");
+    expect(await unseal({ key, sealed: legacy, ...inEvent("legacy") })).toBe("call after 5");
     expect(categoriesIn(opened)).toEqual(["default"]);
   });
 
@@ -2058,7 +2149,9 @@ describe("planUpcastReseal", () => {
     expect(categoryOf(rewritten.email as never)).toBe("profile");
     expect(rewritten.domain).toMatchObject({ $personal: { person: "c-1" } });
     expect(categoryOf(rewritten.domain as never)).toBe("default");
-    expect(await unseal({ key, sealed: rewritten.domain as never })).toBe("example.com");
+    expect(await unseal({ key, sealed: rewritten.domain as never, ...inEvent("domain") })).toBe(
+      "example.com",
+    );
     expect(rewritten.source).toBe("web");
     expect(JSON.stringify(rewritten)).not.toContain("example.com");
   });
@@ -2074,8 +2167,12 @@ describe("planUpcastReseal", () => {
       }),
       async (sealed) => ({ customerId: "c-1", mail: await sealed("ana@example.com"), kept: 7 }),
     );
-    expect(await unseal({ key, sealed: rewritten.domain as never })).toBe("example.com");
-    expect(await unseal({ key, sealed: rewritten.source as never })).toBe("web");
+    expect(await unseal({ key, sealed: rewritten.domain as never, ...inEvent("domain") })).toBe(
+      "example.com",
+    );
+    expect(await unseal({ key, sealed: rewritten.source as never, ...inEvent("source") })).toBe(
+      "web",
+    );
     expect(rewritten.kept).toBe(7);
     expect(JSON.stringify(rewritten)).not.toContain("example.com");
   });
@@ -2117,8 +2214,10 @@ describe("planUpcastReseal", () => {
       }),
     );
     expect(rewritten.note).toEqual(stored.note);
-    expect(await unseal({ key, sealed: rewritten.hint as never })).toBe(7);
-    expect(await unseal({ key, sealed: rewritten.email as never })).toBe("ana@example.com");
+    expect(await unseal({ key, sealed: rewritten.hint as never, ...inEvent("hint") })).toBe(7);
+    expect(await unseal({ key, sealed: rewritten.email as never, ...inEvent("email") })).toBe(
+      "ana@example.com",
+    );
   });
 });
 
@@ -2161,6 +2260,7 @@ describe("planUpcastReseal of a process's lifecycle event", () => {
           },
         },
       },
+      storedStream: (type: string) => type,
       commandsByType: {},
       storedMarks: NO_STORED_MARKS,
       categories: new Set(["default"]),
@@ -2174,6 +2274,7 @@ describe("planUpcastReseal of a process's lifecycle event", () => {
       metadata: { ...event({}).metadata, system: true },
       ...overrides,
     });
+  const inState = (field: string): SealedAt => inEvent(field, lifecycle({}, { person: "c-1" }));
   const sealedState = (plan: ReturnType<typeof planUpcastReseal>) => {
     if (plan !== null && plan !== "unsealable" && "bare" in plan) throw new Error("planned bare");
     return sealedWith(plan);
@@ -2227,7 +2328,13 @@ describe("planUpcastReseal of a process's lifecycle event", () => {
 
   it("seals the field its upcasts rename under the person the current state names, keeping unopened an envelope they carry to a key the schema no longer declares", async () => {
     const key = await openedKey(await newStoredKey());
-    const note = await seal({ key, person: "c-1", category: "default", value: "ring twice" });
+    const note = await seal({
+      place: inState("note").place,
+      key,
+      person: "c-1",
+      category: "default",
+      value: "ring twice",
+    });
     const sealed = await sealedState(
       planUpcastReseal({
         event: lifecycle({ email: "ana@example.com", buyerId: "c-1", note }),
@@ -2242,9 +2349,13 @@ describe("planUpcastReseal of a process's lifecycle event", () => {
     expect(payload.state.note).toEqual(note);
     expect(payload.state.customerId).toBe("c-1");
     expect(isSealed(payload.state.contact)).toBe(true);
-    expect(await unseal({ key: sealed.key, sealed: payload.state.contact as SealedValue })).toBe(
-      "ana@example.com",
-    );
+    expect(
+      await unseal({
+        key: sealed.key,
+        sealed: payload.state.contact as SealedValue,
+        ...inState("contact"),
+      }),
+    ).toBe("ana@example.com");
   });
 
   it("keeps a personal field that holds null so, as the store writes a state", async () => {

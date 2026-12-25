@@ -26,8 +26,10 @@ import {
   type PersonalDataChange,
   type PersonalDataChangesPreview,
   type PersonalDataExport,
-  type PersonalDataExportOptions,
+  type PersonalDataExportAsk,
   type PersonRecipient,
+  type PrivacyLaw,
+  privacyLawsOf,
   type QueryOptions,
   type ReadEventsArgs,
   type RebuildReadModelResult,
@@ -170,21 +172,22 @@ export interface BoundaObjectMethods {
     actor?: string,
   ): Promise<RpcOutcome<StoredDispatch>>;
   /**
-   * Exports a person's data, as `BoundaClient.exportPersonalData` does.
+   * Exports a person's data, as `BoundaClient.exportPersonalData` does: after the `actor`, the
+   * `options`, which an app under two laws or more gives with the `laws` the export is asked
+   * under.
    */
   exportPersonalData(
     personId: string,
-    actor?: string,
-    options?: PersonalDataExportOptions,
+    ...asked: [actor?: string, ...PersonalDataExportAsk]
   ): Promise<RpcOutcome<PersonalDataExport>>;
   /**
-   * Streams a person's data, as `BoundaClient.streamPersonalData` does: once the header is read,
-   * the parts, one JSON per line, read only as the stream is; cancelling it stops the export.
+   * Streams a person's data, as `BoundaClient.streamPersonalData` does, and takes what
+   * `exportPersonalData` here does: once the header is read, the parts, one JSON per line, read
+   * only as the stream is; cancelling it stops the export.
    */
   streamPersonalData(
     personId: string,
-    actor?: string,
-    options?: PersonalDataExportOptions,
+    ...asked: [actor?: string, ...PersonalDataExportAsk]
   ): Promise<RpcOutcome<ReadableStream<Uint8Array>>>;
   /**
    * The recipients of a person's data, as `BoundaClient.recipientsOf` lists them.
@@ -302,15 +305,21 @@ const DEFAULT_EVENTS_PER_REBUILD_SLICE = 5_000;
 const MIN_RETRY_MS = 1_000;
 
 export interface ConfigForObjectFunction {
-  (config: Config, storage: DurableSqlStorage, discard?: () => Promise<void>): Config;
+  // `laws` name those the app is under, the GDPR alone without them.
+  (
+    config: Config,
+    storage: DurableSqlStorage,
+    discard?: () => Promise<void>,
+    laws?: readonly PrivacyLaw[],
+  ): Config;
 }
 
-export const configForObject: ConfigForObjectFunction = (config, storage, discard) => {
+export const configForObject: ConfigForObjectFunction = (config, storage, discard, laws) => {
   const own = (options: { readonly tablePrefix?: string }) =>
     durableObjectAdapter({ storage, options, ...(discard === undefined ? {} : { discard }) });
   return {
     ...config,
-    storage: own(cloudflareStorageOf(config).options),
+    storage: own(cloudflareStorageOf(config, privacyLawsOf({ laws })).options),
     ...(config.readModels === undefined
       ? {}
       : {
@@ -373,7 +382,8 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
 
     async #open(env: Cloudflare.Env): Promise<void> {
       checkGeneratedRegistry(registry);
-      const { binding, jurisdiction } = cloudflareStorageOf(config).options;
+      const laws = privacyLawsOf({ registry });
+      const { binding, jurisdiction } = cloudflareStorageOf(config, laws).options;
       checkObjectJurisdiction({
         id: this.ctx.id,
         jurisdiction,
@@ -383,15 +393,20 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
         registry,
         // The configuration is one bundle for every environment, so `.dev.vars` decides in
         // development.
-        config: configForObject(withErrorText({ config, env }), this.ctx.storage, async () => {
-          await this.ctx.storage.deleteAll();
-          // The app over the storage just emptied is dropped: the next call opens one anew.
-          const discarded = this.#app;
-          void this.ctx.blockConcurrencyWhile(async () => {
-            await discarded?.stop().catch(() => undefined);
-            await this.#open(env);
-          });
-        }),
+        config: configForObject(
+          withErrorText({ config, env }),
+          this.ctx.storage,
+          async () => {
+            await this.ctx.storage.deleteAll();
+            // The app over the storage just emptied is dropped: the next call opens one anew.
+            const discarded = this.#app;
+            void this.ctx.blockConcurrencyWhile(async () => {
+              await discarded?.stop().catch(() => undefined);
+              await this.#open(env);
+            });
+          },
+          laws,
+        ),
         env,
         tenant: this.ctx.id.name ?? this.ctx.id.toString(),
         logger,
@@ -622,18 +637,18 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
     exportPersonalData(
       personId: string,
       actor?: string,
-      options?: PersonalDataExportOptions,
+      ...options: PersonalDataExportAsk
     ): Promise<RpcOutcome<PersonalDataExport>> {
-      return settle(async () => (await this.#as(actor)).exportPersonalData(personId, options));
+      return settle(async () => (await this.#as(actor)).exportPersonalData(personId, ...options));
     }
 
     streamPersonalData(
       personId: string,
       actor?: string,
-      options?: PersonalDataExportOptions,
+      ...options: PersonalDataExportAsk
     ): Promise<RpcOutcome<ReadableStream<Uint8Array>>> {
       return settle(async () =>
-        partLines(await (await this.#as(actor)).streamPersonalData(personId, options)),
+        partLines(await (await this.#as(actor)).streamPersonalData(personId, ...options)),
       );
     }
 

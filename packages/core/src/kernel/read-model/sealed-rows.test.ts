@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ConfigurationError, SealedElsewhereError } from "../../contracts/errors.ts";
 import { type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
 import type { BlindIndexer } from "../personal-data/blind-index.ts";
 import { createDisposableKey, type PersonalKey } from "../personal-data/crypto.ts";
@@ -67,6 +68,7 @@ describe("sealedValues and openRow", () => {
     const stored = await sealedValues({
       context,
       values: { id: "r-1", customerId: "ana", email: null, phone: "555" },
+      key: "r-1",
       person: "ana",
       whole: true,
     });
@@ -92,11 +94,17 @@ describe("sealedValues and openRow", () => {
     const dated = await sealedValues({
       context,
       values: { born },
+      key: "r-1",
       person: "ana",
       whole: false,
     });
     expect(Object.keys(dated)).toEqual(["born", "born__key"]);
-    expect((await openRow({ context, stored: dated, hideRetained: false })).row).toEqual({ born });
+    const patched = { id: "r-1", customerId: "ana", ...dated };
+    expect((await openRow({ context, stored: patched, hideRetained: false })).row).toEqual({
+      id: "r-1",
+      customerId: "ana",
+      born,
+    });
   });
 
   it("leaves out of a patch the fields it does not change, and refuses a value of no person", async () => {
@@ -106,18 +114,20 @@ describe("sealedValues and openRow", () => {
       await sealedValues({
         context,
         values: { phone: undefined, id: "r" },
+        key: "r",
         person: "ana",
         whole: false,
       }),
     ).toEqual({ phone: undefined, id: "r" });
     await expect(
-      sealedValues({ context, values: { phone: "1" }, person: null, whole: false }),
+      sealedValues({ context, values: { phone: "1" }, key: "r", person: null, whole: false }),
     ).rejects.toThrow(
       'a row writes "phone", marked .personal(), without naming its person in "customerId"',
     );
     const blank = await sealedValues({
       context,
       values: { id: "r", email: null, phone: null },
+      key: "r",
       person: null,
       whole: false,
     });
@@ -125,12 +135,13 @@ describe("sealedValues and openRow", () => {
     expect(blank.phone__key).toBeNull();
   });
 
-  it("notes the persons a row names and the fields under a key a forgetting kept, leaving those unopened when asked", async () => {
+  it("notes the fields under a key a forgetting kept, leaving those unopened when asked", async () => {
     const { keys, keyOf } = keysOf(["bo"]);
     const context = { layout, keys, indexer: null, event: () => null };
     const stored = await sealedValues({
       context,
       values: { id: "r", customerId: "bo", email: "b@x", phone: "1" },
+      key: "r",
       person: "bo",
       whole: true,
     });
@@ -138,7 +149,6 @@ describe("sealedValues and openRow", () => {
     expect(stored.phone__key).toBe(`retained:${bo.fingerprint}`);
     const shown = await openRow({ context, stored, hideRetained: false });
     expect(shown).toMatchObject({
-      persons: ["bo"],
       retained: true,
       retainedFields: ["email", "phone"],
     });
@@ -171,17 +181,10 @@ describe("sealedValues and openRow", () => {
     });
     expect(unmarked).toEqual({
       row: { id: "r", customerId: "ana", phone: "1" },
-      persons: ["ana"],
       retained: false,
       retainedFields: [],
       inForce: true,
     });
-    const withoutPerson = await openRow({
-      context,
-      stored: { id: "r", email: stored.email },
-      hideRetained: false,
-    });
-    expect(withoutPerson.persons).toEqual(["bo"]);
   });
 
   it("tells whoever asks of each value it opens, sealed or in the clear, with the key it is under", async () => {
@@ -199,6 +202,7 @@ describe("sealedValues and openRow", () => {
     const ana = await sealedValues({
       context,
       values: { id: "a", customerId: "ana", email: "a@x", phone: "1" },
+      key: "a",
       person: "ana",
       whole: true,
     });
@@ -211,6 +215,7 @@ describe("sealedValues and openRow", () => {
     const bo = await sealedValues({
       context,
       values: { id: "b", customerId: "bo", email: "b@x", phone: "2" },
+      key: "b",
       person: "bo",
       whole: true,
     });
@@ -228,7 +233,7 @@ describe("sealedValues and openRow", () => {
     // Nothing to read, a key gone, a clear value without its key field or its person: no one.
     await openRow({
       context,
-      stored: { id: "c", customerId: "cai", email: ana.email, phone: null, phone__key: "k" },
+      stored: { id: "a", customerId: "ana", email: ana.email, phone: null, phone__key: "k" },
       hideRetained: false,
     });
     await openRow({
@@ -250,6 +255,146 @@ describe("sealedValues and openRow", () => {
       hideRetained: false,
     });
     expect(opened).toEqual([{ person: "ana", fingerprint: anaKey.fingerprint }]);
+  });
+
+  it("opens a sealed value only in its field of a row that names its person", async () => {
+    const { keys, keyOf } = keysOf();
+    const context = { layout, keys, indexer: null, event: () => null };
+    const born = new Date("1990-01-02T00:00:00.000Z");
+    const stored = await sealedValues({
+      context,
+      values: { id: "r", customerId: "ana", email: "a@x", born },
+      key: "r",
+      person: "ana",
+      whole: true,
+    });
+    await keyOf("bo");
+    const open = (row: Record<string, unknown>) =>
+      openRow({ context, stored: row, hideRetained: false });
+    for (const copied of [
+      { ...stored, customerId: "bo" },
+      { ...stored, customerId: null },
+      { ...stored, email: stored.born },
+      { ...stored, id: "r-2" },
+    ]) {
+      await expect(open(copied)).rejects.toThrow(
+        'The sealed value in "email" of a row of read model customers does not open there',
+      );
+    }
+    // Nor for whom an edited envelope says it is.
+    const envelope = parseEnvelope(stored.email)?.$personal;
+    const boKey = (await keyOf("bo")).fingerprint;
+    const renamed = JSON.stringify({ $personal: { ...envelope, person: "bo", key: boKey } });
+    await expect(open({ ...stored, customerId: "bo", email: renamed })).rejects.toThrow(
+      SealedElsewhereError,
+    );
+  });
+
+  it("refuses what a statement selected without the row's key or person, or under another field's name", async () => {
+    const { keys, keyOf } = keysOf();
+    const context = { layout, keys, indexer: null, event: () => null };
+    const stored = await sealedValues({
+      context,
+      values: { id: "r", customerId: "ana", email: "a@x", born: new Date(0) },
+      key: "r",
+      person: "ana",
+      whole: true,
+    });
+    await keyOf("bo");
+    const selected = (row: Record<string, unknown>) =>
+      openRow({ context, stored: row, hideRetained: false, selected: true });
+    const { id, customerId, ...sealed } = stored;
+    for (const [row, missing] of [
+      [{ id, ...sealed }, '"customerId", the field marked .person()'],
+      [{ customerId, ...sealed }, '"id", the primary key'],
+      [sealed, '"customerId", the field marked .person(), and "id", the primary key'],
+    ] as const) {
+      const refused = selected(row);
+      await expect(refused).rejects.toBeInstanceOf(ConfigurationError);
+      await expect(refused).rejects.toThrow(
+        `a statement run through client selected "email", marked .personal(), without ${missing}: select it too`,
+      );
+    }
+    const renamed = selected({ id, customerId, email: stored.born });
+    await expect(renamed).rejects.toBeInstanceOf(ConfigurationError);
+    await expect(renamed).rejects.toThrow(
+      'answered "born", marked .personal(), under the name "email": select each sealed field under its own name',
+    );
+    // What was sealed for another row stays that, whatever name it comes under.
+    await expect(selected({ ...stored, id: "r-2" })).rejects.toThrow(SealedElsewhereError);
+    // With nothing sealed among what it selected, a row need say neither.
+    expect((await selected({ nickname: null })).row).toEqual({ nickname: null });
+  });
+
+  it("reads a row that names no one, a required field as null", async () => {
+    const { keys } = keysOf();
+    const context = { layout, keys, indexer: null, event: () => null };
+    const { customerId: _none, ...stored } = await sealedValues({
+      context,
+      values: { id: "r", customerId: null, email: null },
+      key: "r",
+      person: null,
+      whole: true,
+    });
+    for (const selected of [false, true]) {
+      const { row } = await openRow({ context, stored, hideRetained: false, selected });
+      expect(row).toMatchObject({ id: "r", email: null });
+    }
+  });
+
+  it("tells whoever asks of a value sealed elsewhere, which then reads as null", async () => {
+    const { keys } = keysOf();
+    const context = { layout, keys, indexer: null, event: () => null };
+    const stored = await sealedValues({
+      context,
+      values: { id: "r", customerId: "ana", email: "a@x", phone: "1" },
+      key: "r",
+      person: "ana",
+      whole: true,
+    });
+    const met: SealedElsewhereError[] = [];
+    const { row } = await openRow({
+      context,
+      stored: { ...stored, id: "r-2" },
+      hideRetained: false,
+      onElsewhere: (error) => met.push(error),
+    });
+    expect(row).toMatchObject({ id: "r-2", email: null, phone: "1" });
+    expect(met.map(({ field }) => field)).toEqual(["email"]);
+  });
+
+  it("binds a row's values to its key however the database gives it back", async () => {
+    const { keys } = keysOf();
+    for (const [field, written, read] of [
+      [f.string(), "a\ud800", "a\ufffd"],
+      [f.string(), "a\0b", "a"],
+      [f.number(), 7, 7],
+      [f.date(), new Date(5), new Date(5)],
+      [f.json(), { b: 1, a: 2 }, { a: 2, b: 1 }],
+    ] as const) {
+      const keyed = sealedLayoutOf({
+        readModel: "customers",
+        fields: {
+          id: (field as ReturnType<typeof f.string>).primaryKey(),
+          customerId: f.string().person(),
+          email: f.string().personal(),
+        },
+      });
+      const context = { layout: keyed, keys, indexer: null, event: () => null };
+      const stored = await sealedValues({
+        context,
+        values: { id: written, customerId: "ana", email: "a@x" },
+        key: written,
+        person: "ana",
+        whole: true,
+      });
+      const { row } = await openRow({
+        context,
+        stored: { ...stored, id: read },
+        hideRetained: false,
+      });
+      expect(row.email).toBe("a@x");
+    }
   });
 
   it("notes what is read in the clear under the key its key field names, looked up only for one kept", async () => {
@@ -311,6 +456,7 @@ describe("sealedValues and openRow", () => {
       sealedValues({
         context: { layout: indexed, keys: under, indexer, event: () => null },
         values: { id: "r-1", customerId: person, email },
+        key: "r-1",
         person,
         whole: true,
       });

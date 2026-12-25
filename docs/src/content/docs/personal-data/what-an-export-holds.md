@@ -129,7 +129,9 @@ Read it when you explain an export to the person it is about, or write a program
 | `position` | The head of the stream when the export began. `events` holds those up to it |
 | `laws` | What each [law the app is under](/personal-data/categories/#the-laws-the-app-is-under) says of the export as a whole: the person's [rights](#their-rights), and the article behind each value [held back](/personal-data/exporting/#someone-elses-data) |
 
-What a law says of a category, a decision, a recipient or a store is in that one's own `laws`.
+What a law says of a category, a decision, a recipient or a store is in that one's own `laws`. Each
+`laws` holds the laws the export was [asked under](/personal-data/exporting/#the-laws-it-is-asked-under),
+the app's own when it is under one.
 
 ### Versions of the format
 

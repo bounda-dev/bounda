@@ -34,19 +34,20 @@ const listed = ({
   kind = "processor",
   transfer = SCC_TRANSFER,
   ...recipient
-}: Partial<PersonRecipient & GdprRecipient> = {}): PersonRecipient => ({
-  port: "customer.mailer",
-  implementation: "postmark",
-  name: "Postmark",
-  laws: { gdpr: { kind, transfer } },
-  country: "US",
-  status: "disclosed",
-  categories: [{ name: "default", laws: { gdpr: { basis: null } } }],
-  firstDisclosedAt: "2026-01-02T00:00:00.000Z",
-  lastDisclosedAt: "2026-01-02T00:00:00.000Z",
-  declared: true,
-  ...recipient,
-});
+}: Partial<PersonRecipient & GdprRecipient> = {}): PersonRecipient =>
+  ({
+    port: "customer.mailer",
+    implementation: "postmark",
+    name: "Postmark",
+    laws: { gdpr: { kind, transfer } },
+    country: "US",
+    status: "disclosed",
+    categories: [{ name: "default", laws: { gdpr: { basis: null } } }],
+    firstDisclosedAt: "2026-01-02T00:00:00.000Z",
+    lastDisclosedAt: "2026-01-02T00:00:00.000Z",
+    declared: true,
+    ...recipient,
+  }) as PersonRecipient;
 
 const tallied = (
   persons: readonly (readonly PersonRecipient[])[],

@@ -7,7 +7,7 @@ import type {
   ReadModelStorage,
   Storage,
 } from "../adapter/adapter.ts";
-import { type DataLocationOptions, placementOf } from "../adapter/adapter-definition.ts";
+import { type AppDataLocationOptions, placementOf } from "../adapter/adapter-definition.ts";
 import { rebuildFencing } from "../adapter/rebuild-fencing.ts";
 import { sqliteDialect } from "../adapter/sql/dialect.ts";
 import { DEFAULT_TABLE_PREFIX, tableNameFor } from "../adapter/sql/identifiers.ts";
@@ -63,7 +63,7 @@ import {
 /**
  * Options of `memory()`: where the process that holds the data runs.
  */
-export type MemoryOptions = DataLocationOptions;
+export type MemoryOptions = AppDataLocationOptions;
 
 /**
  * The adapter `memory()` returns: what `bounda.config.ts` holds under `storage` or `readModels`.

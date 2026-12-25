@@ -40,7 +40,7 @@ export interface SealedClientFunction {
 export const sealedClient: SealedClientFunction = ({
   context,
   client,
-  read = (rows) => openAll(context, rows),
+  read = (rows) => openAll(context, rows, true),
   onRaw = () => undefined,
   rawRead = async () => undefined,
   unrestricted = () => "(1 = 1)",

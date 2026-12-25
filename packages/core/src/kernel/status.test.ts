@@ -7,6 +7,7 @@ import { createNodeSqliteAdapter } from "../adapter/sqlite/node-sqlite.ts";
 import { resolveConfig } from "../config/schema.ts";
 import { silentLogger } from "../contracts/logger.ts";
 import { memory } from "../memory/index.ts";
+import { gdpr } from "./laws/gdpr.ts";
 import type { RestoreWatch } from "./shared/restores.ts";
 import {
   type AppStatus,
@@ -26,10 +27,13 @@ describe("databasesOf", () => {
     const alsoStorage = createNodeSqliteAdapter(join(directory, "storage.db")).adapter;
     const reports = createNodeSqliteAdapter(join(directory, "reports.db")).adapter;
     const names = databasesOf(
-      resolveConfig({
-        storage,
-        readModels: { orders: alsoStorage, reports, totals: reports, notes: memory() },
-      }),
+      resolveConfig(
+        {
+          storage,
+          readModels: { orders: alsoStorage, reports, totals: reports, notes: memory() },
+        },
+        [gdpr],
+      ),
     ).map(({ database, scopes }) => [database, scopes]);
     expect(names).toEqual([
       ["storage", ["storage", "checkpoints"]],
@@ -45,11 +49,14 @@ describe("databasesOf", () => {
     const keys = createNodeSqliteAdapter(join(directory, "keys.db")).adapter;
     const scopesOf = (tenantKeys: typeof keys) =>
       databasesOf(
-        resolveConfig({
-          storage,
-          readModels: { reports },
-          runtime: { personalData: { tenantKeys } },
-        }),
+        resolveConfig(
+          {
+            storage,
+            readModels: { reports },
+            runtime: { personalData: { tenantKeys } },
+          },
+          [gdpr],
+        ),
       ).map(({ database, scopes }) => [database, scopes]);
     expect(scopesOf(createNodeSqliteAdapter(join(directory, "reports.db")).adapter)).toEqual([
       ["storage", ["storage", "checkpoints"]],
@@ -79,7 +86,9 @@ const down = (part: string) => async (): Promise<never> => {
 };
 
 // A definition without factories, as a Cloudflare one is outside its object: no tables to read.
-const tableless = resolveConfig({ storage: { kind: "bounda-adapter", name: "x", options: {} } });
+const tableless = resolveConfig({ storage: { kind: "bounda-adapter", name: "x", options: {} } }, [
+  gdpr,
+]);
 
 const lagOf = (subscribers: StatusLag["subscribers"]): StatusLag => ({
   lastPosition: 9,
@@ -190,7 +199,7 @@ describe("readAppStatus", () => {
     const storage = createNodeSqliteAdapter(join(directory, "storage.db")).adapter;
     const reports = createNodeSqliteAdapter(join(directory, "reports.db")).adapter;
     const brokenReports: Adapter = { ...reports, schemaVersions: down("the reports database") };
-    const config = resolveConfig({ storage, readModels: { reports: brokenReports } });
+    const config = resolveConfig({ storage, readModels: { reports: brokenReports } }, [gdpr]);
     const { logger, entries } = createRecordingLogger();
     const status = await readAppStatus({
       failureUnderCurrentName: async (failure) => failure,

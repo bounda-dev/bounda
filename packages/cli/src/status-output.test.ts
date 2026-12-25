@@ -1,6 +1,12 @@
-import { type AppStatus, PARTIAL_ADEQUACY, type SubscriberFailure } from "@bounda-dev/core";
+import {
+  type AppStatus,
+  PARTIAL_ADEQUACY,
+  type RecipientStatus,
+  type SubscriberFailure,
+} from "@bounda-dev/core";
 import { describe, expect, it } from "vitest";
-import { formatRestored, formatSchema, formatStatus } from "./status-output.ts";
+import { gdprPrinter, type LawPrinter, type LawPrinters } from "./law-output.ts";
+import { formatRecipients, formatRestored, formatSchema, formatStatus } from "./status-output.ts";
 
 const failure = {
   subscriber: "projection:orders",
@@ -626,5 +632,68 @@ describe("formatRestored", () => {
     expect(formatRestored(3, { counted: false })).toBe(
       "nothing counted: the database stands exactly where handling the last restore left it, as when this already ran or a start found that restore; if it was restored from a copy taken right then, run bounda restored --again",
     );
+  });
+});
+
+describe("formatRecipients of an app under two laws", () => {
+  // A law of the test's own, with its own words for a recipient.
+  const second: LawPrinter<"gdpr"> = {
+    ...gdprPrinter,
+    recipient: ({ kind, transfer }) => ({
+      kind: `a ${kind}`,
+      transfer: transfer === null ? null : `sent abroad under ${transfer.safeguard}`,
+    }),
+  };
+  const printers = { gdpr: gdprPrinter, second } as unknown as LawPrinters;
+  const CLAUSES = {
+    safeguard: "standard-contractual-clauses",
+    article: "46(2)(c)",
+    regime: "US",
+    partialAdequacy: null,
+  } as const;
+  const disclosed = { persons: 2, catchingUp: false, failedNotices: 0 };
+  const recipients = [
+    {
+      port: "customer.crm",
+      implementation: "brevo",
+      declared: {
+        chosen: true,
+        recipient: {
+          name: "Brevo",
+          country: "FR",
+          laws: {
+            gdpr: { kind: "processor", transfer: null },
+            second: { kind: "third-party", transfer: CLAUSES },
+          },
+        },
+        categories: ["contact"],
+      },
+      ...disclosed,
+    },
+    {
+      port: "customer.mailer",
+      implementation: "mailchimp",
+      declared: {
+        chosen: false,
+        recipient: {
+          name: "Mailchimp",
+          country: "US",
+          laws: {
+            gdpr: { kind: "processor", transfer: CLAUSES },
+            second: { kind: "processor", transfer: null },
+          },
+        },
+        categories: ["contact"],
+      },
+      ...disclosed,
+    },
+  ] as unknown as readonly RecipientStatus[];
+
+  it("says after a recipient's name what each law says of it, in the order the app declares them", () => {
+    expect(formatRecipients(recipients, printers)).toEqual([
+      "recipients",
+      "  customer.crm.brevo (chosen)  Brevo, FR (gdpr: processor; second: a third-party, sent abroad under standard-contractual-clauses): contact; 2 persons disclosed through it",
+      "  customer.mailer.mailchimp  Mailchimp, US (gdpr: processor, transferred to US under standard-contractual-clauses (article 46(2)(c)); second: a processor): contact; 2 persons disclosed through it",
+    ]);
   });
 });

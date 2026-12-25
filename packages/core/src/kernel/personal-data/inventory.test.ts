@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Config } from "../../config/types.ts";
-import { ConfigurationError } from "../../contracts/errors.ts";
+import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
@@ -9,6 +9,8 @@ import type { ProcessStateArgs } from "../../modules/process.ts";
 import { PARTIAL_ADEQUACY } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { gdpr } from "../laws/gdpr.ts";
+import { lawSaying, under } from "../test-support.ts";
 import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
 import { personalDataInventory } from "./inventory.ts";
 import type { KeyWrapperDefinition } from "./key-wrapper.ts";
@@ -209,15 +211,21 @@ describe("personalDataInventory", () => {
     expect(Object.keys(inventory)[0]).toBe("version");
   });
 
-  it("says what each law the app is under asks, and what it alone does for one of them, refusing one it is not under", () => {
+  it("says what each law the app is under asks, and what those it is drawn for do, refusing what is not its laws each once", () => {
     const inventory = personalDataInventory({ registry, config });
     expect(inventory.laws).toEqual({
       gdpr: { article: "30", withheld: [{ reason: "rights-of-others", article: "15(4)" }] },
     });
-    expect(personalDataInventory({ registry, config, law: "gdpr" })).toEqual(inventory);
-    expect(() => personalDataInventory({ registry, config, law: "ccpa" as never })).toThrow(
-      new ConfigurationError('the app is not under the law "ccpa": it is under "gdpr"'),
-    );
+    expect(personalDataInventory({ registry, config, laws: ["gdpr"] })).toEqual(inventory);
+    const expected = 'one or more of "gdpr", the laws the app is under, each once';
+    for (const laws of [["ccpa"], [], ["gdpr", "gdpr"], "gdpr"]) {
+      expect(() => personalDataInventory({ registry, config, laws: laws as never })).toThrow(
+        new ValidationError(
+          `personalDataInventory needs the laws the record is drawn for: ${expected}`,
+          [{ path: ["laws"], message: `Expected ${expected}` }],
+        ),
+      );
+    }
   });
 
   it("is under the GDPR without a bounda.personal-data.ts", () => {
@@ -537,6 +545,178 @@ describe("personalDataInventory", () => {
     });
     expect(apart.holders.find(({ name }) => name === "customers")?.location).toBe("us");
     expect(apart.holders.find(({ name }) => name === "customer.onboarding")?.location).toBeNull();
+  });
+
+  it("tells each law of a store kept abroad with the safeguard the store gives that law", () => {
+    // A law that reads as the GDPR does, under a name of its own.
+    const second = lawSaying("second", {});
+    const each = { gdpr: "certification", second: "standard-contractual-clauses" } as never;
+    const options = { location: "in", safeguard: each } as const;
+    const inventory = personalDataInventory({
+      registry: {
+        ...registry,
+        personalData: under(registry.personalData as never, [gdpr, second]),
+      },
+      config: {
+        ...config,
+        storage: memory({ location: "eu" }),
+        readModels: { customers: memory(options) },
+        runtime: {
+          personalData: {
+            keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", ...options }),
+            tenantKeys: defineTenantKeyStore(createMemoryTenantKeyStore, options),
+            forgetLedger: {
+              store: defineForgetLedger(() => createMemoryForgetLedgers().ledgerOf("t"), options),
+            },
+          },
+        },
+      },
+    });
+    const told = ({ name, laws }: { readonly name: string; readonly laws: object }) => [
+      name,
+      Object.entries(laws).map(([law, { transfer }]) => [
+        law,
+        transfer?.safeguard,
+        transfer?.article,
+      ]),
+    ];
+    const abroad = [
+      ["gdpr", "certification", "46(2)(f)"],
+      ["second", "standard-contractual-clauses", "46(2)(c)"],
+    ];
+    expect(inventory.holders.filter(({ location }) => location === "in").map(told)).toEqual([
+      ["customers", abroad],
+    ]);
+    expect(inventory.records.filter(({ location }) => location === "in").map(told)).toEqual([
+      ["master-key", abroad],
+      ["tenant-keys", abroad],
+      ["forget-ledger", abroad],
+    ]);
+  });
+
+  it("draws the record of one law of several from what the app declares under all of them: that law's part of the whole record", () => {
+    // A law that reads as the GDPR does, under a name of its own, and asks for one finding less.
+    const second = lawSaying("second", {
+      findings: gdpr.findings.filter((kind) => kind !== "no-basis"),
+    });
+    const each = { gdpr: "certification", second: "standard-contractual-clauses" } as never;
+    const options = { location: "in", safeguard: each } as const;
+    const { customer } = registry.aggregates;
+    const personal = registry.personalData as unknown as {
+      readonly categories: Readonly<Record<string, object>>;
+    };
+    const declared = {
+      ...personal,
+      categories: {
+        ...personal.categories,
+        contact: { ...personal.categories.contact, basis: { gdpr: "consent", second: "contract" } },
+      },
+      automatedDecisions: {
+        scoring: {
+          categories: ["contact"],
+          logic: "A score of their answers",
+          significance: "Whether they may pay later",
+          consequences: "Paying upfront",
+          profiling: true,
+          ground: { gdpr: "explicit-consent", second: "contract" },
+        },
+      },
+    };
+    const drawn = (laws?: readonly string[]) =>
+      personalDataInventory({
+        registry: {
+          ...registry,
+          personalData: under(declared as never, [gdpr, second]),
+          aggregates: {
+            customer: {
+              ...customer,
+              ports: {
+                ...customer?.ports,
+                mailer: {
+                  mailchimp: {
+                    default: {},
+                    recipient: {
+                      name: "Mailchimp",
+                      kind: { gdpr: "processor", second: "joint-controller" },
+                      country: "US",
+                      safeguard: { gdpr: "standard-contractual-clauses", second: "certification" },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        } as unknown as Registry,
+        config: {
+          ...config,
+          storage: memory({ location: "eu" }),
+          readModels: { customers: memory(options) },
+          runtime: {
+            personalData: {
+              keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", ...options }),
+              formerTenantKeys: [defineTenantKeyStore(createMemoryTenantKeyStore, options)],
+            },
+          },
+        },
+        laws: laws as never,
+      });
+    const whole = drawn();
+    // What a law says of each thing the record tells, by the thing's name.
+    const said = (things: readonly { readonly laws: object }[], law: string) =>
+      things.map(({ laws }) => (laws as Readonly<Record<string, unknown>>)[law]);
+    expect(said(whole.recipients, "gdpr")).toMatchObject([
+      { kind: "processor", transfer: { safeguard: "standard-contractual-clauses" } },
+    ]);
+    expect(said(whole.recipients, "second")).toMatchObject([
+      { kind: "joint-controller", transfer: { safeguard: "certification" } },
+    ]);
+    const abroad = whole.records.filter(({ location }) => location === "in");
+    expect(abroad.map(({ name }) => name)).toEqual(["master-key", "tenant-keys"]);
+    expect(
+      said([...whole.holders.filter(({ location }) => location === "in"), ...abroad], "gdpr"),
+    ).toMatchObject(
+      Array(3).fill({ transfer: { safeguard: "certification", article: "46(2)(f)" } }),
+    );
+    expect(said(abroad, "second")).toMatchObject(
+      Array(2).fill({ transfer: { safeguard: "standard-contractual-clauses" } }),
+    );
+    const contact = whole.categories.filter(({ name }) => name === "contact");
+    expect(said(contact, "gdpr")).toMatchObject([{ basis: "consent" }]);
+    expect(said(contact, "second")).toMatchObject([{ basis: "contract" }]);
+    expect(said(whole.automatedDecisions, "gdpr")).toMatchObject([{ ground: "explicit-consent" }]);
+    expect(said(whole.automatedDecisions, "second")).toMatchObject([{ ground: "contract" }]);
+    expect(new Set(whole.findings.map(({ askedBy }) => askedBy.join(" ")))).toEqual(
+      new Set(["gdpr", "gdpr second"]),
+    );
+
+    const partOf = (value: unknown, law: string): unknown => {
+      if (Array.isArray(value)) return value.map((held) => partOf(held, law));
+      if (typeof value !== "object" || value === null) return value;
+      return Object.fromEntries(
+        Object.entries(value).map(([key, held]) => [
+          key,
+          key === "laws" ? { [law]: held[law] } : partOf(held, law),
+        ]),
+      );
+    };
+    // Whatever order they are asked in, the record tells them in the order the app declares them.
+    const reversed = drawn(["second", "gdpr"]);
+    expect(reversed).toEqual(whole);
+    expect(Object.keys(reversed.laws)).toEqual(["gdpr", "second"]);
+    expect(reversed.findings.map(({ askedBy }) => askedBy)).toEqual(
+      whole.findings.map(({ askedBy }) => askedBy),
+    );
+    expect(() => drawn(["gdpr", "third"])).toThrow(
+      'personalDataInventory needs the laws the record is drawn for: one or more of "gdpr", "second", the laws the app is under, each once',
+    );
+    for (const law of ["gdpr", "second"]) {
+      expect(drawn([law])).toEqual({
+        ...(partOf(whole, law) as typeof whole),
+        findings: whole.findings
+          .filter(({ askedBy }) => askedBy.includes(law as never))
+          .map((finding) => ({ ...finding, askedBy: [law] })),
+      });
+    }
   });
 
   it("names the transfer of every store kept out of the storage's location, with its safeguard, regime and partial decision", () => {

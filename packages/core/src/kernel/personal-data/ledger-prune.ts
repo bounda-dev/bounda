@@ -28,7 +28,14 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { storedLineageOf } from "../aggregate/stored-lineage.ts";
 import { checkRetiredMarks, checkStoredTypes } from "../aggregate/stored-types.ts";
 import { withEventGuard } from "../events/guarded-storage.ts";
-import { type StreamNames, streamNamesOf, withLineage } from "../events/stream-lineage.ts";
+import {
+  type StreamNames,
+  streamNamesOf,
+  withLineage,
+  withStreamNames,
+} from "../events/stream-lineage.ts";
+import { lawsOf } from "../laws/declared.ts";
+import type { Law } from "../laws/law.ts";
 import {
   buildProcesses,
   type ProcessesRuntime,
@@ -188,12 +195,13 @@ export const databaseRulesOf: DatabaseRulesOfFunction = ({ registry, config, rec
     processLineagesOf({ registry, aggregates: lineage.aggregates }),
     lineage.processes,
   );
+  const names = streamNamesOf({ aggregates: lineage.aggregates, processes });
   return {
-    ...withRecordedMarks({ ...rules, aggregates: lineage.aggregates }, recorded.marks),
-    streams: {
-      names: streamNamesOf({ aggregates: lineage.aggregates, processes }),
-      problems: lineage.problems,
-    },
+    ...withRecordedMarks(
+      { ...rules, aggregates: withStreamNames(lineage.aggregates, names) },
+      recorded.marks,
+    ),
+    streams: { names, problems: lineage.problems },
   };
 };
 
@@ -676,6 +684,8 @@ export const refused: RefusedFunction = (message) => runtimeText(new Configurati
 
 export interface PrunableArgs {
   readonly config: Config;
+  // Those the caller's app is under.
+  readonly laws: readonly Law[];
   readonly env: AppEnv;
   readonly tenant: string;
   // Opened in place of the store the configuration names, as it opens for `through`.
@@ -703,8 +713,8 @@ export interface PrunableFunction {
 
 // The ledger the configuration names for the tenant, or the store given, with its `keepFor`,
 // refused when there is nothing for an operator to prune.
-export const prunable: PrunableFunction = async ({ config, env, tenant, store, through }) => {
-  const resolved = resolveConfig(config);
+export const prunable: PrunableFunction = async ({ config, laws, env, tenant, store, through }) => {
+  const resolved = resolveConfig(config, laws);
   const ledgerConfig = resolved.runtime.personalData.forgetLedger;
   if (ledgerConfig === null) {
     throw refused("Pruning the forget ledger needs runtime.personalData.forgetLedger");
@@ -874,8 +884,10 @@ const pruneOpened = async ({
   now,
   changing,
 }: PruneOpenedArgs): Promise<PrunedTenantForgetLedger> => {
+  const laws = lawsOf(registry.personalData);
   const opened = await prunable({
     config,
+    laws,
     env,
     tenant,
     store,
@@ -958,6 +970,7 @@ const pruneOpened = async ({
       withStorage: (work) =>
         withTenantStorage({
           config,
+          laws,
           env,
           tenant,
           rules: (recorded) => {
@@ -1018,6 +1031,8 @@ export interface RecordedByDatabase {
 
 export interface WithTenantStorageArgs<T> {
   readonly config: Config;
+  // Those the app whose registry gives `rules` is under.
+  readonly laws: readonly Law[];
   readonly env: AppEnv;
   readonly tenant: string;
   // Asked once the database is open, with what it recorded, to check what it holds as an app's
@@ -1035,6 +1050,7 @@ export interface WithTenantStorageFunction {
 // after `work`; a database without Bounda's tables has applied nothing, and stays without them.
 export const withTenantStorage: WithTenantStorageFunction = ({
   config,
+  laws,
   env,
   tenant,
   rules,
@@ -1045,7 +1061,7 @@ export const withTenantStorage: WithTenantStorageFunction = ({
     env,
     tenant,
     work: async (keyed) => {
-      const adapter = resolveConfig(keyed).storage as Adapter;
+      const adapter = resolveConfig(keyed, laws).storage as Adapter;
       const versions = await adapter.schemaVersions();
       if (versions.some(({ scope, version }) => scope === "storage" && version === 0)) {
         return work(null);
@@ -1053,7 +1069,7 @@ export const withTenantStorage: WithTenantStorageFunction = ({
       const created = await adapter.createStorage();
       try {
         // What a frozen tenant's pending declarations name, as if they were written.
-        const resolved = resolveConfig(config);
+        const resolved = resolveConfig(config, laws);
         const pending = (
           await tenantRecordOf({
             storage: resolved.storage as Adapter,

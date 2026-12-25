@@ -60,6 +60,13 @@ declares no location, and on one under another regime, unless it declares the
 [`bounda personal-data inventory`](/reference/cli/declaration/#bounda-personal-data-inventory) refuses
 the same.
 
+Which regime takes which safeguard is for the privacy laws the app is under to say, and
+[everything that takes the configuration judges it under them](/personal-data/transfers/#what-is-refused).
+The tenant's object when it starts, `createBoundaKeeper` and a `createWorker` given the `registry`
+read them there. `boundaNamespace`, `tenantStub` and a `createWorker` without the `registry` take
+them as `laws`, the `laws` that `bounda.personal-data.ts` exports, and judge under the GDPR alone
+without them, as an app without that file is.
+
 | What | How it says where it is |
 | --- | --- |
 | Keepers: `durableObjectTenantKeys({ storage })`, `durableObjectForgetLedger({ storage })` | They are in `storage`'s jurisdiction, unless they name [one of their own](#keepers-in-another-jurisdiction) |
@@ -135,6 +142,8 @@ the organisations on its list. Naming it says you verified that Cloudflare is on
 - **The app refuses to start** on a keeper under another legal regime without the safeguard it takes, and
   on one under `storage`'s with a safeguard. The types take a `safeguard` only beside a `jurisdiction` in
   the United States.
+- **Under two laws or more** a keeper's `safeguard`, and a Workers KV store's, can be given
+  [one per law](/personal-data/transfers/#under-several-laws), as any store's.
 - **Choose before the first keeper exists**, as for the objects. A tenant whose key is reached in a new
   jurisdiction finds none there. To move keepers that exist, name the ones they leave as
   [former stores](/adapters/cloudflare/keys/#moving-tenant-keys).

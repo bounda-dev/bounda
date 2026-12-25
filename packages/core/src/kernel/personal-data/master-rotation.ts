@@ -9,7 +9,9 @@ import { configForTenant } from "../../config/define-config.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config, ProjectConfig } from "../../config/types.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
+import type { PrivacyLaw } from "../../modules/law.ts";
 import type { AppEnv } from "../../register/index.ts";
+import { lawsGiven } from "../laws/declared.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { tenantIdOf } from "../tenant.ts";
 import { fromBase64, tenantFingerprintOf, toBase64 } from "./crypto.ts";
@@ -188,6 +190,13 @@ export interface ListTenantsUnderPreviousMasterArgs {
    * The environment the key wrapper and the store read, such as `process.env`.
    */
   readonly env: AppEnv;
+  /**
+   * The privacy laws the app is under, as its `bounda.personal-data.ts` names them: each judges
+   * where the configuration keeps every store, as the app's start does. Defaults to the GDPR alone,
+   * as for an app without that file. Refused with `ConfigurationError` when it names none, a law
+   * Bounda does not admit, or one twice.
+   */
+  readonly laws?: readonly PrivacyLaw[];
 }
 
 export interface ListTenantsUnderPreviousMasterFunction {
@@ -198,8 +207,8 @@ const NEEDS_KEYS =
   "Rewrapping the tenants' keys needs runtime.personalData.keyWrapper and runtime.personalData.tenantKeys";
 
 // The master key and the tenant key store the configuration names, both built from `env`.
-const opened = async ({ config, env }: ListTenantsUnderPreviousMasterArgs) => {
-  const resolved = resolveConfig(config);
+const opened = async ({ config, env, laws }: ListTenantsUnderPreviousMasterArgs) => {
+  const resolved = resolveConfig(config, lawsGiven({ laws }));
   const { keyWrapper, tenantKeys } = resolved.runtime.personalData;
   if (keyWrapper === null || tenantKeys === null) {
     throw runtimeText(new ConfigurationError(NEEDS_KEYS));
@@ -248,6 +257,13 @@ export interface RewrapTenantKeysArgs {
    * names them, `loadProject`'s `tenants()`.
    */
   readonly tenants?: readonly string[];
+  /**
+   * The privacy laws the app is under, as its `bounda.personal-data.ts` names them: each judges
+   * where the configuration keeps every store, as the app's start does. Defaults to the GDPR alone,
+   * as for an app without that file. Refused with `ConfigurationError` when it names none, a law
+   * Bounda does not admit, or one twice.
+   */
+  readonly laws?: readonly PrivacyLaw[];
 }
 
 export interface RewrappedTenantKeys {
@@ -336,10 +352,12 @@ export const rewrapTenantKeys: RewrapTenantKeysFunction = async ({
   env,
   tenant: named,
   tenants = [],
+  laws: names,
 }) => {
   const first = tenantIdOf(named);
   const firstConfig = configForTenant({ config, tenant: first });
-  const { keyWrapper, tenantKeys } = resolveConfig(firstConfig).runtime.personalData;
+  const laws = lawsGiven({ laws: names });
+  const { keyWrapper, tenantKeys } = resolveConfig(firstConfig, laws).runtime.personalData;
   if (keyWrapper === null || tenantKeys === null) {
     throw runtimeText(new ConfigurationError(NEEDS_KEYS));
   }
@@ -347,6 +365,7 @@ export const rewrapTenantKeys: RewrapTenantKeysFunction = async ({
   await masterOf(keyWrapper);
   const { configs, keyStores, unreached } = await reachTenants({
     config,
+    laws,
     env,
     first,
     firstConfig,

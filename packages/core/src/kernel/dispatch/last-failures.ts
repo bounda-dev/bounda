@@ -6,6 +6,7 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
 import { personOfEventNow } from "../personal-data/fresh-marks.ts";
+import { failurePlaces } from "../personal-data/places.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 
 export interface RecordLastFailureArgs {
@@ -76,7 +77,13 @@ export const createLastFailures: CreateLastFailuresFunction = ({
   const file = async ({ subscriber, event, error, at }: RecordLastFailureArgs): Promise<void> => {
     for (let attempt = 1; attempt <= FILE_ATTEMPTS; attempt += 1) {
       const person = await personOf(event, error, storage.eventStore);
-      const sealed = await sealError({ error, person, keys, read: openedUnder(event) });
+      const sealed = await sealError({
+        error,
+        person,
+        keys,
+        read: openedUnder(event),
+        places: failurePlaces({ subscriber, eventId: event.id, person }),
+      });
       const filed = await storage.transact(async (transaction) => {
         if ((await personOf(event, error, transaction.eventStore)) !== person) return false;
         await transaction.subscriberFailures.record({

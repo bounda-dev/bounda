@@ -302,15 +302,15 @@ export const openDatabaseKey: OpenDatabaseKeyFunction = async ({
     ],
   });
   const heldSealer = (inForce: OpenedKey, before: OpenedKey | null): HeldSealer => ({
-    seal: (text) => inForce.atRest.seal(text),
+    seal: (text, place) => inForce.atRest.seal(text, place),
     // A record sealed under the previous key fails to open under the key in force: GCM's tag says
     // which opens it.
-    open: async (sealed) => {
+    open: async (sealed, place) => {
       try {
-        return await inForce.atRest.open(sealed);
+        return await inForce.atRest.open(sealed, place);
       } catch (error) {
         if (before === null) throw error;
-        return before.atRest.open(sealed);
+        return before.atRest.open(sealed, place);
       }
     },
     lookup: (key) => inForce.atRest.lookup(key),
@@ -339,8 +339,8 @@ export const openDatabaseKey: OpenDatabaseKeyFunction = async ({
     held: indexerNow,
   };
   const atRest: DatabaseSealer = {
-    seal: async (text) => (await sealerNow()).seal(text),
-    open: async (sealed) => (await sealerNow()).open(sealed),
+    seal: async (text, place) => (await sealerNow()).seal(text, place),
+    open: async (sealed, place) => (await sealerNow()).open(sealed, place),
     lookup: async (key) => (await sealerNow()).lookup(key),
     lookups: async (key) => (await sealerNow()).lookups(key),
     held: sealerNow,

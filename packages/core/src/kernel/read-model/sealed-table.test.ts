@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import { ConfigurationError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -186,6 +188,134 @@ describe("sealedTable", () => {
     ).toEqual(["bo"]);
     await table.delete({ email: "a@x" });
     expect(await table.count()).toBe(1);
+  });
+
+  it("gives a row to another person only with every personal value it holds written anew", async () => {
+    const { table, storage } = await setUp();
+    await table.upsert({ customerId: "ana", email: "a@x", plan: "pro" });
+    const before = await storage.table.findMany();
+    const refused = table.update({ plan: "pro" }, { customerId: "bo", note: "bo's" });
+    await expect(refused).rejects.toThrow(ConfigurationError);
+    await expect(refused).rejects.toThrow(
+      'Read model "customers": an update names another person in "customerId" and leaves "email", marked .personal(), which holds a value of the one before: write "email" too, or delete the row and insert it again',
+    );
+    expect(await storage.table.findMany()).toEqual(before);
+    // Naming whom the row already names leaves its values theirs.
+    await table.update({ plan: "pro" }, { customerId: "ana", plan: "free" });
+    expect(await table.findOne({ customerId: "ana" })).toMatchObject({ email: "a@x" });
+    // What it leaves holds no value: nothing of Ana goes with the row.
+    await table.update({ plan: "free" }, { customerId: "bo", email: "b@x" });
+    expect(await table.findMany()).toMatchObject([{ customerId: "bo", email: "b@x" }]);
+    // A `null` written is sealed as any value, for whom the row names.
+    await table.update({ customerId: "bo" }, { email: null });
+    await expect(table.update({ customerId: "bo" }, { customerId: "cy" })).rejects.toThrow(
+      ConfigurationError,
+    );
+  });
+
+  it("changes a row's primary key only with every sealed value it holds written anew", async () => {
+    const layout = sealedLayoutOf({
+      readModel: "orders",
+      fields: {
+        orderId: f.string().primaryKey(),
+        customerId: f.string().optional().person(),
+        address: f.string().optional().personal(),
+        note: f.string().optional().personal({ clear: true }),
+      },
+    });
+    const storage = await memory().createReadModel<Record<string, unknown>>({
+      name: "orders",
+      fields: layout.stored,
+      logger: silentLogger,
+    });
+    const context = { layout, keys: keysOf(), indexer: null, event: () => null };
+    const table = sealedTable({ context, table: storage.table });
+    const orders = () => table.findMany({ orderBy: { field: "orderId", direction: "asc" } });
+    await table.insert({ orderId: "o-1", customerId: "ana", address: "Main 1", note: "n" });
+    const refused = table.update({ orderId: "o-1" }, { orderId: "o-2", note: "m" });
+    await expect(refused).rejects.toThrow(ConfigurationError);
+    await expect(refused).rejects.toThrow(
+      'Read model "orders": an update changes "orderId", the primary key, and leaves "address", marked .personal(), which is sealed for the row it was: write "address" too, or delete the row and insert it again',
+    );
+    await table.update({ orderId: "o-1" }, { orderId: "o-2", address: "Main 2" });
+    expect(await orders()).toEqual([
+      { orderId: "o-2", customerId: "ana", address: "Main 2", note: "n" },
+    ]);
+    // One patch reaches rows of one person, or of several, each sealed for its own.
+    await table.insert({ orderId: "o-3", customerId: "ana", address: "Main 3" });
+    await table.insert({ orderId: "o-4", customerId: "bo", address: "Main 4" });
+    await table.update({}, { address: "Main 5" });
+    expect((await orders()).map(({ address }) => address)).toEqual(["Main 5", "Main 5", "Main 5"]);
+    await table.update({ customerId: "ana" }, { customerId: "cy", address: "Main 6", note: "o" });
+    expect((await orders()).map(({ customerId, address }) => [customerId, address])).toEqual([
+      ["cy", "Main 6"],
+      ["cy", "Main 6"],
+      ["bo", "Main 5"],
+    ]);
+  });
+
+  it.each(["o\0z", "o\ud800"])(
+    "updates the row of id %j, which its database gives back altered",
+    async (orderId) => {
+      const layout = sealedLayoutOf({
+        readModel: "orders",
+        fields: {
+          orderId: f.string().primaryKey(),
+          customerId: f.string().person(),
+          address: f.string().personal(),
+          status: f.string(),
+        },
+      });
+      const { adapter } = createNodeSqliteAdapter();
+      const storage = await adapter.createReadModel<Record<string, unknown>>({
+        name: "orders",
+        fields: layout.stored,
+        logger: silentLogger,
+      });
+      const context = { layout, keys: keysOf(), indexer: null, event: () => null };
+      const table = sealedTable({ context, table: storage.table });
+      const row = { orderId, customerId: "ana", address: "Main 1", status: "placed" };
+      await table.insert(row);
+      await table.update({ orderId }, { orderId, status: "paid" });
+      await table.update({ orderId }, { orderId, address: "Main 2" });
+      expect(await table.findOne({ orderId })).toMatchObject({ address: "Main 2", status: "paid" });
+    },
+  );
+
+  it("takes the person off a row only with no personal value left or written in it", async () => {
+    const layout = sealedLayoutOf({
+      readModel: "orders",
+      fields: {
+        orderId: f.string().primaryKey(),
+        customerId: f.string().optional().person(),
+        address: f.string().optional().personal(),
+        email: f.string().personal(),
+      },
+    });
+    const storage = await memory().createReadModel<Record<string, unknown>>({
+      name: "orders",
+      fields: layout.stored,
+      logger: silentLogger,
+    });
+    const context = { layout, keys: keysOf(), indexer: null, event: () => null };
+    const table = sealedTable({ context, table: storage.table });
+    await table.insert({ orderId: "o-1", customerId: "ana", address: "Main 1", email: "a@x" });
+    const before = await storage.table.findMany();
+    for (const [patch, refusal] of [
+      [{ customerId: null }, 'an update names another person in "customerId"'],
+      [
+        { customerId: null, address: "shop", email: null },
+        'a row writes "address", marked .personal(), without naming its person in "customerId"',
+      ],
+    ] as const) {
+      const refused = table.update({ orderId: "o-1" }, patch);
+      await expect(refused).rejects.toThrow(ConfigurationError);
+      await expect(refused).rejects.toThrow(refusal);
+    }
+    expect(await storage.table.findMany()).toEqual(before);
+    await table.update({ orderId: "o-1" }, { customerId: null, address: null, email: null });
+    const [row] = await table.findMany();
+    expect([row?.customerId ?? null, row?.address ?? null, row?.email]).toEqual([null, null, null]);
   });
 
   it("refuses to sort by a sealed field", async () => {

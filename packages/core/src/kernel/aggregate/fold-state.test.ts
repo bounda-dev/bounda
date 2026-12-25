@@ -4,6 +4,7 @@ import { resolveConfig } from "../../config/schema.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { gdpr } from "../laws/gdpr.ts";
 import { NO_STORED_MARKS, storedMarksOf } from "../personal-data/stored-marks.ts";
 import { choosePorts, orderRegistry } from "../test-support.ts";
 import { buildAggregates } from "./build-aggregates.ts";
@@ -15,7 +16,7 @@ import type { AggregateRuntime } from "./runtime.ts";
 
 const ports = choosePorts(
   orderRegistry,
-  resolveConfig({ storage: memory(), ports: { order: { notifier: "silent" } } }),
+  resolveConfig({ storage: memory(), ports: { order: { notifier: "silent" } } }, [gdpr]),
 );
 const aggregate = buildAggregates({ registry: orderRegistry, ports }).byName.order;
 if (aggregate === undefined) throw new Error("no order aggregate");

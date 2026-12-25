@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
+import type { IdempotencyRecord } from "../../adapter/storage/idempotency-store.ts";
 import { DEFAULT_PERSONAL_CATEGORY as D } from "../../adapter/storage/personal-key-store.ts";
 import { testOutcome } from "../../adapter/testing/fixtures.ts";
+import { SealedElsewhereError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import { keysOver, newStoredKey } from "../test-support.ts";
 import { type AnswerSealing, openAnswer, type RememberedAnswer, sealAnswer } from "./answers.ts";
 import { createAtRestSealer } from "./at-rest.ts";
 import { isSealed } from "./crypto.ts";
 import type { PersonalMarks } from "./marks.ts";
+import { answerPlace } from "./places.ts";
 
 const answer: RememberedAnswer = {
   key: "k-1",
@@ -18,6 +21,8 @@ const answer: RememberedAnswer = {
     aggregateId: "c-1",
   },
 };
+
+const FILED = "k-1";
 
 const marks: PersonalMarks = {
   person: null,
@@ -37,9 +42,21 @@ const setup = async () => {
   const atRest = createAtRestSealer(base);
   const sealing = { keys, atRest };
   const sealed = (args: Partial<Parameters<typeof sealAnswer>[0]> = {}) =>
-    sealAnswer({ ...sealing, answer, person: null, marks: null, payload: {}, read: [], ...args });
-  const opened = (stored: object, by: AnswerSealing = sealing) =>
-    openAnswer({ ...by, answer: stored });
+    sealAnswer({
+      ...sealing,
+      filed: FILED,
+      answer,
+      person: null,
+      marks: null,
+      payload: {},
+      read: [],
+      ...args,
+    });
+  const opened = (
+    stored: Pick<IdempotencyRecord, "answer" | "persons">,
+    by: AnswerSealing = sealing,
+    key = FILED,
+  ) => openAnswer({ ...by, record: { ...stored, key, expiresAt: "2026-02-01T00:00:00.000Z" } });
   return { keys, atRest, sealed, opened };
 };
 
@@ -50,12 +67,13 @@ describe("sealAnswer", () => {
     expect(stored.persons).toEqual([]);
     expect(JSON.stringify(stored)).not.toContain("ana@example.com");
     expect(JSON.stringify(stored)).not.toContain('"fp"');
-    expect(await opened(stored.answer ?? {})).toEqual(answer);
-    expect(await opened(stored.answer ?? {}, { keys, atRest: null })).toBeNull();
+    expect(await opened(stored)).toEqual(answer);
+    expect(await opened(stored, { keys, atRest: null })).toBeNull();
 
     const clear = await sealAnswer({
       keys,
       atRest: null,
+      filed: FILED,
       answer,
       person: "c-1",
       marks,
@@ -64,7 +82,7 @@ describe("sealAnswer", () => {
     });
     expect(clear).toEqual({ answer, persons: [] });
     expect(await keys.list("c-1")).toEqual([]);
-    expect(await opened(clear.answer ?? {}, { keys, atRest: null })).toEqual(answer);
+    expect(await opened(clear, { keys, atRest: null })).toEqual(answer);
   });
 
   it("seals it under every key the command's person holds in force, one inside the other, and opens it only while each is", async () => {
@@ -84,9 +102,9 @@ describe("sealAnswer", () => {
       { person: "c-1", fingerprint: own.fingerprint },
     ]);
     expect(JSON.stringify(stored)).not.toContain("ana@example.com");
-    expect(await opened(stored.answer ?? {})).toEqual(answer);
+    expect(await opened(stored)).toEqual(answer);
     await keys.remove("c-1", billing.fingerprint);
-    expect(await opened(stored.answer ?? {})).toBeNull();
+    expect(await opened(stored)).toBeNull();
     expect((await keys.list("c-1")).map(({ category }) => category).sort()).toEqual([
       D,
       "invoices",
@@ -103,7 +121,7 @@ describe("sealAnswer", () => {
     const [own] = await keys.list("c-1");
     expect(own?.category).toBe(D);
     expect(stored.persons).toEqual([{ person: "c-1", fingerprint: own?.key.fingerprint }]);
-    expect(await opened(stored.answer ?? {})).toEqual(answer);
+    expect(await opened(stored)).toEqual(answer);
 
     const billed = await sealed({ person: "c-1", marks, payload: { iban: "ES00" } });
     const billing = await keys.get("c-1", "billing");
@@ -145,9 +163,9 @@ describe("sealAnswer", () => {
       { person: "c-1", fingerprint: own.fingerprint },
       { person: "c-2", fingerprint: other.fingerprint },
     ]);
-    expect(await opened(stored.answer ?? {})).toEqual(answer);
+    expect(await opened(stored)).toEqual(answer);
     await keys.remove("c-2", other.fingerprint);
-    expect(await opened(stored.answer ?? {})).toBeNull();
+    expect(await opened(stored)).toBeNull();
 
     const nobody = await sealed({ read: [{ person: "c-3", fingerprint: null }] });
     expect(nobody.persons).toEqual([
@@ -196,13 +214,34 @@ describe("openAnswer", () => {
   it("reads no answer kept in the clear in an app with keys: it is from before answers were sealed", async () => {
     const { keys, atRest, opened } = await setup();
     const outcome = testOutcome("1");
-    const earlier = { fingerprint: "fp", outcome: await atRest.seal(JSON.stringify(outcome)) };
-    expect(await opened(earlier)).toBeNull();
-    expect(await opened({ fingerprint: "fp", outcome })).toBeNull();
-    expect(await opened({ key: "k", fingerprint: "fp", outcome }, { keys, atRest: null })).toEqual({
-      key: "k",
+    const { place } = answerPlace({ key: FILED, persons: [] });
+    const earlier = {
       fingerprint: "fp",
-      outcome,
-    });
+      outcome: await atRest.seal(JSON.stringify(outcome), place),
+    };
+    expect(await opened({ answer: earlier, persons: [] })).toBeNull();
+    expect(await opened({ answer: { fingerprint: "fp", outcome }, persons: [] })).toBeNull();
+    const clear = { key: "k", fingerprint: "fp", outcome };
+    expect(await opened({ answer: clear, persons: [] }, { keys, atRest: null })).toEqual(clear);
+  });
+
+  it("opens an answer only as what it was filed under, and only for those its record names", async () => {
+    const { keys, sealed, opened } = await setup();
+    const stored = await sealed({ person: "c-1", read: [{ person: "c-2", fingerprint: null }] });
+    expect(stored.persons.map(({ person }) => person)).toEqual(["c-1", "c-2"]);
+    expect(await opened(stored)).toEqual(answer);
+    await expect(opened(stored, undefined, "another")).rejects.toThrow(
+      'The sealed value in "answer" of the remembered answer another does not open there',
+    );
+    await keys.create("c-3", D);
+    for (const named of [["c-1"], ["c-2"], ["c-3"], []]) {
+      const persons = named.map((person) => ({ person, fingerprint: null }));
+      await expect(opened({ ...stored, persons })).rejects.toThrow(SealedElsewhereError);
+    }
+    const nobody = await sealed();
+    await expect(opened(nobody, undefined, "another")).rejects.toThrow(SealedElsewhereError);
+    await expect(opened({ ...nobody, persons: stored.persons })).rejects.toThrow(
+      SealedElsewhereError,
+    );
   });
 });

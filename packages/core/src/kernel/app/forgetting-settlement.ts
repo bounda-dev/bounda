@@ -13,6 +13,7 @@ import { withReadGuard } from "../aggregate/upcasting.ts";
 import { appStorage } from "../events/app-event-store.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import { createForgottenRunner, type ForgottenRunner } from "../forgotten-app.ts";
+import type { Law } from "../laws/law.ts";
 import {
   ledgerClearRecorder,
   ledgerPruneRecorder,
@@ -43,6 +44,7 @@ import type { PendingWriters } from "./recipient-declarations.ts";
 export interface CreateForgettingSettlementArgs {
   readonly registry: Registry;
   readonly project: AppProject | undefined;
+  readonly laws: readonly Law[];
   // As resolved before the tenant's keys opened its files.
   readonly unkeyed: ResolvedConfig;
   readonly config: ResolvedConfig;
@@ -96,6 +98,7 @@ export interface CreateForgettingSettlementFunction {
 export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
   registry,
   project,
+  laws,
   unkeyed,
   config,
   env,
@@ -151,6 +154,7 @@ export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
       : () =>
           reachLedgersLeft({
             project,
+            laws,
             config: unkeyed,
             env,
             tenant: tenantId,

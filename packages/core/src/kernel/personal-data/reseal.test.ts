@@ -6,15 +6,19 @@ import {
 } from "../../adapter/storage/personal-key-store.ts";
 import { pendingEvent, testContext, testDeadLetter } from "../../adapter/testing/fixtures.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import type { LogFields, Logger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
+import { letterCommandOf, scheduledCommandOf } from "../command/stored-commands.ts";
 import { LEASE_MS } from "../shared/lease.ts";
-import { openTestTenantKeys, testMaster } from "../test-support.ts";
+import { createTestSealer, openTestTenantKeys, placeWrites, testMaster } from "../test-support.ts";
 import type { RecordAccessArgs } from "./access.ts";
 import { epochNumber, openDatabaseKey } from "./blind-index.ts";
-import { seal, unseal } from "./crypto.ts";
-import { sealUnderAll } from "./errors.ts";
+import { sealedKeys } from "./commands.ts";
+import { unseal } from "./crypto.ts";
+import { failureText, letterText, openTextWith } from "./errors.ts";
 import { HOLD_MS } from "./hold.ts";
+import { answerPlace, commandPlaces, eventPlaces } from "./places.ts";
 import {
   createPersonalDataReseal,
   RESEAL_PREFIX,
@@ -23,6 +27,7 @@ import {
   type ResealReadModels,
 } from "./reseal.ts";
 import { ROTATION_CHECK_INTERVAL_MS } from "./rotation.ts";
+import type { SealedAt } from "./sealed-place.ts";
 import { createPersonalKeyWrapping } from "./wrapped-keys.ts";
 
 const START = new Date("2026-03-01T00:00:00.000Z");
@@ -42,6 +47,8 @@ const recording = (): Logger & { readonly logged: Logged[] } => {
   return { logged, debug: at("debug"), info: at("info"), warn: at("warn"), error: at("error") };
 };
 
+const aggregates = { storedStream: (type: string) => type };
+
 const setUp = async (readModels: ResealReadModels = { advance: async () => "ready" }) => {
   const clock = createFixedClock(START);
   const storage = await memory().createStorage();
@@ -54,6 +61,7 @@ const setUp = async (readModels: ResealReadModels = { advance: async () => "read
   const hook = { fails: false };
   const reseal = createPersonalDataReseal({
     storage,
+    aggregates,
     wrapping,
     tenantKeys,
     databaseKey,
@@ -76,10 +84,17 @@ const setUp = async (readModels: ResealReadModels = { advance: async () => "read
     for (const row of rows) await reseal.replace(row);
     return rows.length;
   };
+  // Each is kept as sealed for whatever record a test writes it in.
+  const sealer = createTestSealer();
+  placeWrites(storage, sealer);
   const sealed = async (person: string, value: unknown): Promise<SealedValue> =>
-    seal({ key: await keys.create(person, D), person, category: D, value });
-  const open = async (value: SealedValue) =>
-    unseal({ key: await keys.opened(value.$personal.person, value.$personal.key), sealed: value });
+    sealer.seal({ key: await keys.create(person, D), person, category: D, value });
+  const open = async (value: SealedValue, at: SealedAt) =>
+    unseal({
+      key: await keys.opened(value.$personal.person, value.$personal.key),
+      sealed: value,
+      ...at,
+    });
   const row = (name: string) => checkpointRow(storage.checkpointStore, name);
   // From the start through the switch window, the keys replaced.
   const begun = async () => {
@@ -317,15 +332,7 @@ describe("createPersonalDataReseal", () => {
       scheduledAt: START,
       context: testContext,
     });
-    const layered = await sealUnderAll(
-      [{ category: D, key: await keys.create("bob", D), retainedSince: null }],
-      "bob",
-      await sealUnderAll(
-        [{ category: D, key: await keys.create("ana", D), retainedSince: null }],
-        "ana",
-        "cannot mail ana@x",
-      ),
-    );
+    const layered = await sealed("bob", await sealed("ana", "cannot mail ana@x"));
     await storage.deadLetterStore.add({
       ...testDeadLetter("d-1"),
       person: "bob",
@@ -368,7 +375,10 @@ describe("createPersonalDataReseal", () => {
     });
     await storage.idempotencyStore.put({
       key: "a-2",
-      answer: await databaseKey.atRest.seal("at rest"),
+      answer: await databaseKey.atRest.seal(
+        "at rest",
+        answerPlace({ key: "a-2", persons: [] }).place,
+      ),
       expiresAt: new Date(START.getTime() + DAY).toISOString(),
       persons: [],
       now: clock.now(),
@@ -427,22 +437,34 @@ describe("createPersonalDataReseal", () => {
     ]);
     for (const fingerprint of old) expect(text).not.toContain(fingerprint);
     const [first, plain, state] = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
-    expect(await open(field(first?.payload, "email"))).toBe("ana@x");
+    const inEvent = (event: StoredEvent | undefined) =>
+      eventPlaces(aggregates, event as StoredEvent);
+    expect(await open(field(first?.payload, "email"), inEvent(first)("email"))).toBe("ana@x");
     expect(plain?.payload).toEqual({ total: 2 });
-    expect(await open(field(field(state?.payload, "state"), "contact"))).toBe("ana@x");
+    expect(
+      await open(field(field(state?.payload, "state"), "contact"), inEvent(state)("contact")),
+    ).toBe("ana@x");
     const mail = await storage.scheduler.get("mail-ana");
     const mailed = field(mail?.command.payload, "email");
-    expect(await open(mailed)).toBe("ana@x");
+    if (mail === null) throw new Error("cancelled");
+    expect(await open(mailed, commandPlaces(scheduledCommandOf(mail))("email"))).toBe("ana@x");
     expect(mail?.persons?.[0]?.fingerprint).toBe(mailed.$personal.key);
     expect((await storage.scheduler.get("plain"))?.command.payload).toEqual({ n: 1 });
     const letter = await storage.deadLetterStore.get("d-1");
     expect(letter).toMatchObject({ person: "bob", statePerson: "ana", readPersons: ["cai"] });
-    expect(await open(field(letter?.payload, "email"))).toBe("ana@x");
+    if (letter === null) throw new Error("removed");
+    expect(
+      await open(field(letter.payload, "email"), commandPlaces(letterCommandOf(letter))("email")),
+    ).toBe("ana@x");
+    const readText = openTextWith(sealedKeys(keys));
+    expect(await readText(letterText(letter), "errorMessage")).toBe("cannot mail ana@x");
+    expect(await readText(letterText(letter), "errorStack")).toBe("cannot mail ana@x");
     const failures = await storage.subscriberFailures.list();
     expect(failures.find(({ eventId }) => eventId === "e-2")?.errorMessage).toBe("in the clear");
     const failure = failures.find(({ eventId }) => eventId === "e-1");
-    expect(await open(failure?.errorMessage as SealedValue)).toBe("ana@x");
-    expect(await open(failure?.errorStack as SealedValue)).toBe("ana@x");
+    if (failure === undefined) throw new Error("no failure");
+    expect(await readText(failureText(failure), "errorMessage")).toBe("ana@x");
+    expect(await readText(failureText(failure), "errorStack")).toBe("ana@x");
     expect((await storage.idempotencyStore.get({ key: "a-3", now: clock.now() }))?.answer).toBe(
       null,
     );
@@ -451,7 +473,8 @@ describe("createPersonalDataReseal", () => {
     });
     const answer = await storage.idempotencyStore.get({ key: "a-1", now: clock.now() });
     const remembered = answer?.answer as SealedValue;
-    expect(await open(remembered)).toBe("ana@x");
+    if (answer === null) throw new Error("no answer");
+    expect(await open(remembered, answerPlace(answer))).toBe("ana@x");
     expect(answer?.persons[0]?.fingerprint).toBe(remembered.$personal.key);
     expect(await storage.snapshotStore.get({ aggregateType: "customer", aggregateId: "ana" })).toBe(
       null,
@@ -487,7 +510,7 @@ describe("createPersonalDataReseal", () => {
   });
 
   it("writes in each pass only what changes, unwraps ahead each key a batch names, and rewrites nothing again", async () => {
-    const { reseal, storage, clock, keys, sealed, begun, databaseKey, row } = await setUp();
+    const { reseal, storage, clock, sealed, begun, databaseKey, row } = await setUp();
     const ana = await sealed("ana", "ana@x");
     const bob = await sealed("bob", "bob@x");
     const carl = await sealed("carl", "carl@x");
@@ -497,8 +520,18 @@ describe("createPersonalDataReseal", () => {
       ...customer,
       expectedVersion: 0,
       events: [
-        pendingEvent({ ...customer, version: 1, payload: { email: ana, again: ana, other: bob } }),
-        pendingEvent({ ...customer, version: 2, payload: { state: { contact: ana } } }),
+        pendingEvent({
+          ...customer,
+          version: 1,
+          payload: { email: ana, again: ana },
+          person: "ana",
+        }),
+        pendingEvent({
+          ...customer,
+          version: 2,
+          payload: { state: { contact: bob } },
+          person: "bob",
+        }),
         pendingEvent({ ...customer, version: 3 }),
         pendingEvent({ ...customer, version: 4 }),
       ],
@@ -512,36 +545,37 @@ describe("createPersonalDataReseal", () => {
         context: testContext,
         ...(persons === undefined ? {} : { persons: persons as never }),
       });
-    await schedule("s-1", 1, { email: ana });
-    await schedule("s-2", 2, { n: 1 }, [{ person: "ana", fingerprint: A }]);
-    await schedule("s-3", 3, { n: 2 });
-    const layered = await sealUnderAll(
-      [{ category: D, key: await keys.create("bob", D), retainedSince: null }],
-      "bob",
-      await sealUnderAll(
-        [{ category: D, key: await keys.create("ana", D), retainedSince: null }],
-        "ana",
-        "cannot mail ana@x",
-      ),
-    );
-    const stack = await sealUnderAll(
-      [{ category: D, key: await keys.create("carl", D), retainedSince: null }],
-      "carl",
-      "at carl@x",
-    );
     const named = [{ person: "ana", fingerprint: A }];
+    await schedule("s-1", 1, { email: ana }, named);
+    await schedule("s-2", 2, { n: 1 }, named);
+    await schedule("s-3", 3, { n: 2 });
+    const layered = await sealed("bob", await sealed("ana", "cannot mail ana@x"));
+    const stack = await sealed("carl", "at carl@x");
     await storage.deadLetterStore.add({
       ...testDeadLetter("d-1"),
       person: "bob",
       statePerson: "ana",
+      readPersons: ["carl"],
       errorMessage: layered,
       errorStack: stack,
       payload: { email: ana },
       persons: named,
     });
-    await storage.deadLetterStore.add({ ...testDeadLetter("d-2"), errorMessage: ana });
-    await storage.deadLetterStore.add({ ...testDeadLetter("d-3"), errorStack: carl });
-    await storage.deadLetterStore.add({ ...testDeadLetter("d-4"), payload: { email: ana } });
+    await storage.deadLetterStore.add({
+      ...testDeadLetter("d-2"),
+      person: "ana",
+      errorMessage: ana,
+    });
+    await storage.deadLetterStore.add({
+      ...testDeadLetter("d-3"),
+      person: "carl",
+      errorStack: carl,
+    });
+    await storage.deadLetterStore.add({
+      ...testDeadLetter("d-4"),
+      payload: { email: ana },
+      persons: named,
+    });
     await storage.deadLetterStore.add({ ...testDeadLetter("d-5"), persons: named });
     await storage.deadLetterStore.add(testDeadLetter("d-6"));
     const fail = (subscriber: string, errorMessage: unknown, errorStack?: unknown) =>
@@ -569,13 +603,17 @@ describe("createPersonalDataReseal", () => {
         now: clock.now(),
       });
     await remember("a-1", ana, named, 3);
-    await remember("a-2", await databaseKey.atRest.seal("at rest"), []);
+    await remember(
+      "a-2",
+      await databaseKey.atRest.seal("at rest", answerPlace({ key: "a-2", persons: [] }).place),
+      [],
+    );
     await remember("a-3", { $sealed: { salt: "AAAAAAAAAAAAAAAAAAAAAA==", data: "AAAA" } }, []);
     await remember("a-4", { outcome: "in the clear" }, []);
     await remember("a-5", ana, []);
     await storage.idempotencyStore.erase({ key: "a-5", now: clock.now() });
     await remember("a-6", { outcome: "in the clear" }, named);
-    await remember("a-7", ana, [], 3);
+    await remember("a-7", ana, named, 3);
 
     await begun();
     const fresh = new Map<string, string>();
@@ -811,7 +849,10 @@ describe("createPersonalDataReseal", () => {
 
   it("reseals without a database key of its own, and leaves an answer sealed at rest as it is", async () => {
     const { storage, clock, wrapping, tenantKeys, databaseKey, replaceAll } = await setUp();
-    const atRest = await databaseKey.atRest.seal("at rest");
+    const atRest = await databaseKey.atRest.seal(
+      "at rest",
+      answerPlace({ key: "a-1", persons: [] }).place,
+    );
     await storage.idempotencyStore.put({
       key: "a-1",
       answer: atRest,
@@ -822,6 +863,7 @@ describe("createPersonalDataReseal", () => {
     const from = await storage.indexKeys.get();
     const reseal = createPersonalDataReseal({
       storage,
+      aggregates,
       wrapping,
       tenantKeys,
       databaseKey: null,
@@ -860,6 +902,7 @@ describe("createPersonalDataReseal", () => {
     const wrapping = createPersonalKeyWrapping({ tenantKeys, master: testMaster, clock });
     const reseal = createPersonalDataReseal({
       storage,
+      aggregates,
       wrapping,
       tenantKeys,
       databaseKey: null,
@@ -905,7 +948,7 @@ describe("createPersonalDataReseal", () => {
     await storage.eventStore.append({
       ...customer,
       expectedVersion: 0,
-      events: [pendingEvent({ ...customer, version: 1, payload: { email } })],
+      events: [pendingEvent({ ...customer, version: 1, payload: { email }, person: "ana" })],
     });
     await storage.scheduler.schedule({
       dedupeKey: "mail",
@@ -922,6 +965,11 @@ describe("createPersonalDataReseal", () => {
       persons: [],
       now: clock.now(),
     });
+    const held = async () => [
+      await storage.eventStore.readAll({ afterPosition: 0, limit: 1 }),
+      await storage.idempotencyStore.get({ key: "a-1", now: clock.now() }),
+    ];
+    const before = await held();
     await begun();
     const reads: Readonly<Record<string, string>> = {
       eventStore: "readOne",
@@ -946,11 +994,7 @@ describe("createPersonalDataReseal", () => {
     );
     await sweepUntil("snapshots");
     expect(logger.logged.filter(({ level }) => level === "error")).toEqual([]);
-    const [event] = await storage.eventStore.readAll({ afterPosition: 0, limit: 1 });
-    expect(field(event?.payload, "email")).toEqual(email);
-    expect((await storage.idempotencyStore.get({ key: "a-1", now: clock.now() }))?.answer).toEqual(
-      email,
-    );
+    expect(await held()).toEqual(before);
   });
 
   it("pages the answers past the furthest key its rows name, whichever order they are listed in", async () => {

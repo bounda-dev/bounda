@@ -17,11 +17,14 @@ import {
   listTenants,
   MAX_ACTOR_LENGTH,
   migrateTables,
+  type PersonalDataExportLaws,
+  type PersonalDataInventoryLaws,
   type PrivacyLaw,
   type PrunedTenantForgetLedger,
   parseDuration,
   personalDataExportJson,
   personalDataInventory,
+  privacyLawsOf,
   pruneTenantForgetLedger,
   RESTRICTION_GROUNDS,
   type Registry,
@@ -37,6 +40,7 @@ import {
   type TenantExportPart,
   tenantExportJsonLines,
   unreadableParts,
+  ValidationError,
   withEncryptedFiles,
   withErrorText,
 } from "@bounda-dev/core";
@@ -47,7 +51,7 @@ import {
   type Storage,
 } from "@bounda-dev/core/adapter";
 import type { Config, ErrorText, ProjectConfig } from "@bounda-dev/core/config";
-import { boot, createConsoleLogger, loadProject } from "@bounda-dev/core/node";
+import { boot, createConsoleLogger, loadPrivacyLaws, loadProject } from "@bounda-dev/core/node";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { formatLetter, formatRetried } from "./dead-letter-output.ts";
 import { formatPersonalDataChanges } from "./declaration-output.ts";
@@ -165,6 +169,22 @@ const rootOf = (options: Pick<ProjectOptions, "root">, cwd: string): string =>
 
 // Only the configuration is read: the tables are migrated before any app of this release starts.
 const NO_REGISTRY: Registry = { aggregates: {}, readModels: {} };
+
+// The laws a command that reads the configuration alone judges it under, where it keeps each
+// store: those `bounda.personal-data.ts` names, read without any other module of the app, so the
+// command runs where one of them does not import. `undefined` once the failure is printed.
+const loadLaws = async (
+  options: Pick<ProjectOptions, "root">,
+  cwd: string,
+  stderr: Output,
+): Promise<readonly PrivacyLaw[] | undefined> => {
+  try {
+    return await loadPrivacyLaws({ root: rootOf(options, cwd) });
+  } catch (error) {
+    line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+};
 
 // What fails while the project's modules load, or a `BOUNDA_ERROR_TEXT` it does not know, tells of
 // files, exports and settings, never of data a handler read, so it is printed in full.
@@ -421,9 +441,24 @@ const runDiscardDeadLetter = (
     return EXIT_OK;
   });
 
+// Each `--law`, in the order given: commander hands each the list so far, none before the first.
+const eachLaw = (law: string, laws: readonly string[] = []): readonly string[] => [...laws, law];
+
+// What a refusal of the laws asked says at the command line, where they are `--law`: the function
+// refuses in words that name the function. `undefined` for any other error.
+const lawFlagRefusal = (error: unknown): string | undefined => {
+  if (!(error instanceof ValidationError)) return undefined;
+  const [issue, ...others] = error.issues;
+  return issue !== undefined && others.length === 0 && issue.path.join() === "laws"
+    ? `--law takes ${issue.message.replace(/^Expected /, "")}`
+    : undefined;
+};
+
 interface ExportOptions extends ActingOptions {
   readonly output?: string;
   readonly includeWithheld: boolean;
+  // None leaves the app's own law, where it is under one.
+  readonly law?: readonly string[];
 }
 
 // Written as it is read, whatever the person's history: what they asked for, where the operator
@@ -436,11 +471,20 @@ const runExport = (
   stderr: Output,
 ): Promise<number> =>
   withApp(options, cwd, stderr, async (app) => {
-    const body = personalDataExportJson(
-      await actingAs(app, options).streamPersonalData(personId, {
+    let streamed: Awaited<ReturnType<App["streamPersonalData"]>>;
+    try {
+      streamed = await actingAs(app, options).streamPersonalData(personId, {
         includeWithheld: options.includeWithheld,
-      }),
-    );
+        // What is no law of the app is the app's to refuse.
+        ...(options.law === undefined ? {} : { laws: options.law as PersonalDataExportLaws }),
+      });
+    } catch (error) {
+      const refusal = lawFlagRefusal(error);
+      if (refusal === undefined) throw error;
+      line(stderr, `error: ${refusal}`);
+      return EXIT_FAILURE;
+    }
+    const body = personalDataExportJson(streamed);
     if (options.output === undefined) {
       await writeToOutput(stdout, body);
       stdout.write("\n");
@@ -478,6 +522,7 @@ const runForgotten = async (
   try {
     const lines = await withEncryptedFiles({
       config: project.config,
+      registry: project.registry,
       env: process.env,
       ...(project.tenant === undefined ? {} : { tenant: project.tenant }),
       work: async (config) => {
@@ -778,8 +823,8 @@ const runRecipients = (
   });
 
 interface InventoryOptions extends ProjectOptions {
-  // Any name: the record refuses one the app is not under, naming those it is.
-  readonly law?: PrivacyLaw;
+  // None draws the record of every law the app is under.
+  readonly law?: readonly string[];
   readonly json: boolean;
   readonly markdown: boolean;
 }
@@ -800,10 +845,14 @@ const runInventory = async (
     inventory = personalDataInventory({
       registry: project.registry,
       config: project.config,
-      law: options.law,
+      // What is no law of the app is the record's to refuse.
+      ...(options.law === undefined ? {} : { laws: options.law as PersonalDataInventoryLaws }),
     });
   } catch (error) {
-    line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
+    line(
+      stderr,
+      `error: ${lawFlagRefusal(error) ?? (error instanceof Error ? error.message : String(error))}`,
+    );
     return EXIT_FAILURE;
   }
   line(
@@ -1103,6 +1152,7 @@ const runPersonalDataChanges = async (
   try {
     const { tenants, failed, unreached } = await listTenants({
       config: project.projectConfig,
+      laws: privacyLawsOf({ registry: project.registry }),
       env: process.env,
       tenants: await project.tenants(),
       ...(project.tenant === undefined ? {} : { tenant: project.tenant }),
@@ -1155,11 +1205,12 @@ const runRestore = async (
     refusal: RESTORED_BY_ITS_OBJECT,
   });
   if (project === undefined) return EXIT_FAILURE;
-  const { config, tenant } = project;
+  const { config, registry, tenant } = project;
   let unsupported: string | null = null;
   try {
     await withEncryptedFiles({
       config,
+      registry,
       env: process.env,
       logger,
       ...(tenant === undefined ? {} : { tenant }),
@@ -1201,10 +1252,13 @@ const runRekey = async (
     registry: NO_REGISTRY,
   });
   if (project === undefined) return EXIT_FAILURE;
+  const laws = await loadLaws(options, cwd, stderr);
+  if (laws === undefined) return EXIT_FAILURE;
   const { config, tenant } = project;
   try {
     const files = await withEncryptedFiles({
       config,
+      laws,
       env: process.env,
       logger,
       ...(tenant === undefined ? {} : { tenant }),
@@ -1254,10 +1308,13 @@ const runMigrate = async (
     registry: NO_REGISTRY,
   });
   if (project === undefined) return EXIT_FAILURE;
+  const laws = await loadLaws(options, cwd, stderr);
+  if (laws === undefined) return EXIT_FAILURE;
   const { config, tenant } = project;
   try {
     const migrated = await migrateTables({
       config,
+      laws,
       env: process.env,
       ...(tenant === undefined ? {} : { tenant }),
     });
@@ -1274,6 +1331,8 @@ interface TenantKeyProject {
   readonly tenants: readonly string[];
   readonly errorText: ErrorText;
   readonly registry: Registry;
+  // Those the project is under, for a command that does not load its registry.
+  readonly laws?: readonly PrivacyLaw[];
 }
 
 // The whole project, as every command over every tenant key store reads it, with its registry
@@ -1301,6 +1360,7 @@ const loadKeyProject = async (
       tenants: await project.tenants(),
       errorText: resolveErrorText(errorTextArgs(options, project.config)),
       registry: project.registry,
+      ...(audited ? {} : { laws: await loadPrivacyLaws({ root: rootOf(options, cwd) }) }),
     };
   } catch (error) {
     line(stderr, `error: ${error instanceof Error ? error.message : String(error)}`);
@@ -1308,11 +1368,12 @@ const loadKeyProject = async (
   }
 };
 
-const walkOf = ({ config, tenant, tenants }: TenantKeyProject) => ({
+const walkOf = ({ config, tenant, tenants, laws }: TenantKeyProject) => ({
   config,
   env: process.env,
   tenants,
   ...(tenant === undefined ? {} : { tenant }),
+  ...(laws === undefined ? {} : { laws }),
 });
 
 // Every tenant key store the configuration can name, as a configuration that is a function of the
@@ -1509,6 +1570,7 @@ const runPruneLedger = async (
     }
     const { tenants, stores, unreached } = await listForgetLedgerTenants({
       config: project.projectConfig,
+      laws: privacyLawsOf({ registry }),
       env: process.env,
       tenants: listed,
       ...named,
@@ -1952,7 +2014,8 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
       )
       .option(
         "--law <law>",
-        "print what this one of the laws bounda.personal-data.ts declares asks, instead of every one",
+        "a law to print the record of, among those bounda.personal-data.ts declares: once for each, instead of every one",
+        eachLaw,
       )
       .addOption(new Option("--json", "print it as JSON").default(false).conflicts("markdown"))
       .addOption(new Option("--markdown", "print it as a Markdown document").default(false)),
@@ -1974,6 +2037,11 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
         "--include-withheld",
         "open, still marked, the text article 15(4) holds back because it may quote someone else's data, for the controller to weigh before handing it over",
         false,
+      )
+      .option(
+        "--law <law>",
+        "a law the export is asked under, among those bounda.personal-data.ts declares: once for each, and at least once where it declares two or more",
+        eachLaw,
       ),
   ).action(async (personId: string, options: ExportOptions) => {
     exitCode = await runExport(personId, options, cwd, stdout, stderr);
