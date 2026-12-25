@@ -1365,61 +1365,82 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           ]),
         );
       changing?.();
-      await recorded(() =>
-        held.record({
-          ...listed,
-          categories: { ...listed.categories, ...acceptingAt(at) },
-          fields: { ...listed.fields, ...movingAt(listed, at) },
-        }),
-      );
-      // Only what was listed: a category that code keeping it for longer widened meanwhile, and a
-      // field code marked in another category meanwhile, wait on. Accepted past what the ledger
-      // just took, which lacks what changed meanwhile.
+      // A walk that ended since the declaration was read told the ledger under the change before
+      // this one, which the ledger now takes as read then: whether the writes below take or not,
+      // the ledger is told again of the walks that ended in what the database holds by then.
+      const tellEnded = async (): Promise<void> => {
+        try {
+          const now = ledger === null ? null : await storage.acceptedDeclaration.get();
+          if (now !== null) await (await readDeclarationLedger({ ledger, formers })).walked(now);
+        } catch (error) {
+          logger.error("the forget ledger was not told how far the walks of personal data went", {
+            error,
+          });
+        }
+      };
       let taken: readonly string[] = [];
       let movedNow: readonly string[] = [];
-      await replace(async (_, accepted) => {
-        const known = (name: string) => acceptedOf(accepted, name) as AcceptedCategory;
-        taken = accepting
-          .filter(
-            ({ name, rule }) =>
-              sameRule(known(name), rule) ||
-              sameRule(known(name), acceptedOf(listed, name) as AcceptedCategory),
-          )
-          .map(({ name }) => name);
-        const knownField = (id: string) => acceptedFieldOf(accepted, id) as AcceptedField;
-        movedNow = moving.filter(
-          (id) =>
-            solelyIn(knownField(id), ownOf(id)) ||
-            sameCategories(
-              knownField(id).categories,
-              (acceptedFieldOf(listed, id) as AcceptedField).categories,
-            ),
+      try {
+        await recorded(() =>
+          held.record({
+            ...listed,
+            categories: { ...listed.categories, ...acceptingAt(at) },
+            fields: { ...listed.fields, ...movingAt(listed, at) },
+          }),
         );
-        const latest = latestOf(accepted);
-        const unchanged = latest === latestOf(listed);
-        const time = unchanged ? at : Math.max(latest, at) + 1;
-        const rules = acceptingAt(time);
-        const placed = movingAt(accepted, time);
-        return {
-          categories: Object.fromEntries(
-            accepting.map(({ name }) => [
-              name,
-              taken.includes(name)
-                ? (rules[name] as AcceptedCategory)
-                : { ...known(name), acceptedAt: new Date(time).toISOString() },
-            ]),
-          ),
-          fields: Object.fromEntries(
-            moving.map((id) => [
-              id,
-              movedNow.includes(id)
-                ? (placed[id] as AcceptedField)
-                : movedTo(knownField(id), knownField(id).categories, new Date(time).toISOString()),
-            ]),
-          ),
-        };
-      });
-      await recordIn(held);
+        // Only what was listed: a category that code keeping it for longer widened meanwhile, and a
+        // field code marked in another category meanwhile, wait on. Accepted past what the ledger
+        // just took, which lacks what changed meanwhile.
+        await replace(async (_, accepted) => {
+          const known = (name: string) => acceptedOf(accepted, name) as AcceptedCategory;
+          taken = accepting
+            .filter(
+              ({ name, rule }) =>
+                sameRule(known(name), rule) ||
+                sameRule(known(name), acceptedOf(listed, name) as AcceptedCategory),
+            )
+            .map(({ name }) => name);
+          const knownField = (id: string) => acceptedFieldOf(accepted, id) as AcceptedField;
+          movedNow = moving.filter(
+            (id) =>
+              solelyIn(knownField(id), ownOf(id)) ||
+              sameCategories(
+                knownField(id).categories,
+                (acceptedFieldOf(listed, id) as AcceptedField).categories,
+              ),
+          );
+          const latest = latestOf(accepted);
+          const unchanged = latest === latestOf(listed);
+          const time = unchanged ? at : Math.max(latest, at) + 1;
+          const rules = acceptingAt(time);
+          const placed = movingAt(accepted, time);
+          return {
+            categories: Object.fromEntries(
+              accepting.map(({ name }) => [
+                name,
+                taken.includes(name)
+                  ? (rules[name] as AcceptedCategory)
+                  : { ...known(name), acceptedAt: new Date(time).toISOString() },
+              ]),
+            ),
+            fields: Object.fromEntries(
+              moving.map((id) => [
+                id,
+                movedNow.includes(id)
+                  ? (placed[id] as AcceptedField)
+                  : movedTo(
+                      knownField(id),
+                      knownField(id).categories,
+                      new Date(time).toISOString(),
+                    ),
+              ]),
+            ),
+          };
+        });
+        await recordIn(held);
+      } finally {
+        await tellEnded();
+      }
       const done = [
         ...[...waiting.values()].filter(({ category }) => taken.includes(category)),
         ...moves

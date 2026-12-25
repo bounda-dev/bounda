@@ -971,6 +971,88 @@ describe("a copy from before the last move the database walked, started with cod
     expect(walks).toHaveLength(1);
   });
 
+  // The acceptance read the declaration before the walk ended, and tells the ledger of its change
+  // after: whether its own write then takes or not, it ends by telling how far the walks went.
+  it.each([
+    ["whose answer was lost once the ledger took its change", "the ledger"],
+    ["that the database did not take", "the database"],
+    ["that took, in a process stopped before its next pass", null],
+  ] as const)("is told the end of a walk that ended during an acceptance %s", async (_, fails) => {
+    const billed = (address: Category): Shape => ({
+      fields: { email: "invoices", address },
+      as: { invoices: "receipts" },
+    });
+    const { adapter, copy } = files();
+    const store = memory();
+    let armed = false;
+    let raced = false;
+    let pass: () => Promise<unknown> = async () => {};
+    const operators: Adapter = {
+      ...store,
+      createForgetLedger: async (args) => {
+        const ledger = await store.createForgetLedger(args);
+        return {
+          ...ledger,
+          raiseMark: async (name, mark) => {
+            if (armed && !raced && /^personal-data:declaration:\d+$/.test(name)) {
+              raced = true;
+              await pass();
+            }
+            await ledger.raiseMark(name, mark);
+            if (armed && fails === "the ledger" && name === "personal-data:declaration") {
+              throw new Error("the answer was lost");
+            }
+          },
+        };
+      },
+    };
+    const refusing: Adapter = {
+      ...adapter,
+      createStorage: async (...args) => {
+        const opened = await adapter.createStorage(...args);
+        return {
+          ...opened,
+          transact: (work) =>
+            opened.transact((transaction) =>
+              work({
+                ...transaction,
+                acceptedDeclaration: {
+                  ...transaction.acceptedDeclaration,
+                  put: (declaration) =>
+                    armed && fails === "the database"
+                      ? Promise.reject(new Error("the database is down"))
+                      : transaction.acceptedDeclaration.put(declaration),
+                },
+              }),
+            ),
+        };
+      },
+    };
+    const deploy = deployment(store);
+    const first = await deploy(adapter, { fields: { email: "invoices", address: "offers" } });
+    await first.order("c-1");
+    await first.order("c-2");
+    await first.pass(0.01);
+    const before = copy();
+    await first.app.stop();
+    const walking = await deploy(adapter, billed("census"));
+    pass = () => walking.pass(0.01);
+    const operator = await deploy(refusing, billed("census"), operators);
+    armed = true;
+    const accepted = operator.app.acceptPersonalDataChanges();
+    await (fails === null ? accepted : expect(accepted).rejects.toThrow());
+    expect(raced).toBe(true);
+    armed = false;
+    await operator.app.stop();
+    await walking.app.stop();
+    const restored = await deploy(before, billed("contact"));
+    await restored.pass(0.01);
+    expect(await seen(restored)).toMatchObject({
+      orders: [{ address: "census" }, { address: "census" }],
+      asks: ["census->contact"],
+    });
+  });
+
   it("gives the mark to a store that replaced the ledger's, though it refused the start", async () => {
     const { adapter, before, deploy, live } = await moved(["offers", "census"]);
     await live.app.stop();
