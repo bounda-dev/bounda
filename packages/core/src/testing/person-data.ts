@@ -4,7 +4,6 @@ import type {
   ReadModelStorage,
   ReadModelTransaction,
   Storage,
-  StorageTransaction,
 } from "../adapter/adapter.ts";
 import {
   DEFAULT_PERSONAL_CATEGORY,
@@ -60,8 +59,8 @@ export interface PersonData {
    */
   keyOf(person: string, fingerprint: string): PersonalKey | null;
   /**
-   * The envelopes sealed under the person's keys, with the key that opens each when the app held
-   * it.
+   * The envelopes of the values sealed under the person's keys, with the key that opens each when
+   * the app held it. Not those of the answers remembered under idempotency keys.
    */
   sealedFor(person: string): readonly SealedFor[];
   /**
@@ -85,6 +84,13 @@ export interface PersonData {
  * fields they came from, and a whole message would match every other letter that failed alike.
  */
 const ERROR_TEXT = new Set(["errorMessage", "errorStack"]);
+
+/**
+ * The stores that seal a record of the runtime's own whole under a person's keys, not the values
+ * of their fields: a remembered answer holds the caller's key, ids, types and versions, which stay
+ * by design, or a rejection's message, left out as `ERROR_TEXT` is.
+ */
+const SEALED_WHOLE: ReadonlySet<string> = new Set<keyof Storage>(["idempotencyStore"]);
 
 export interface CreatePersonDataFunction {
   (): PersonData;
@@ -146,27 +152,21 @@ export const createPersonData: CreatePersonDataFunction = () => {
       },
     });
 
-  const observedTransaction = (transaction: StorageTransaction): StorageTransaction =>
+  const observedStores = <T extends object>(stores: T): T =>
     Object.fromEntries(
-      Object.entries(transaction).map(([name, store]) => [
+      Object.entries(stores).map(([name, member]) => [
         name,
-        typeof store === "object" && store !== null ? observed(store) : store,
+        typeof member === "object" && member !== null && !SEALED_WHOLE.has(name)
+          ? observed(member)
+          : member,
       ]),
-    ) as unknown as StorageTransaction;
+    ) as T;
 
-  const observedStorage = (storage: Storage): Storage => {
-    const stores = Object.fromEntries(
-      Object.entries(storage).map(([name, member]) => [
-        name,
-        typeof member === "object" && member !== null ? observed(member) : member,
-      ]),
-    ) as unknown as Storage;
-    return {
-      ...stores,
-      forgotten: () => observedStorage(storage.forgotten()),
-      transact: (work) => storage.transact((transaction) => work(observedTransaction(transaction))),
-    };
-  };
+  const observedStorage = (storage: Storage): Storage => ({
+    ...observedStores(storage),
+    forgotten: () => observedStorage(storage.forgotten()),
+    transact: (work) => storage.transact((transaction) => work(observedStores(transaction))),
+  });
 
   const keep = (row: Record<string, unknown>, marks: ReadModelMarks): void => {
     observeArgs([row]);

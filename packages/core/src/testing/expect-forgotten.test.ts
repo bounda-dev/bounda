@@ -379,6 +379,59 @@ describe.each(adapters)("expectForgotten on %s", (_name, adapterOf) => {
     await app.stop();
   });
 
+  it("looks for nothing of the answer remembered under an idempotency key", async () => {
+    const { app } = await createTestApp({ registry, adapter: adapterOf() });
+    await app.commands.registerCustomer(ana, { idempotencyKey: "register-ana" });
+    await app.runUntilIdle();
+    await app.forget("c-1");
+    await app.runUntilIdle();
+    await expectForgotten(app, "c-1", { places: { requests: ["register-ana"] } });
+    const error = (await rejection(
+      expectForgotten(app, "c-1", { places: { outbox: ["ana@example.com"] } }),
+    )) as NotForgottenError;
+    expect(error.found).toEqual([
+      { value: "ana@example.com", store: "outbox", row: "as given", field: "[0]" },
+    ]);
+    await app.stop();
+  });
+
+  it("has nothing to look for of a person only a remembered answer was sealed for", async () => {
+    const { app } = await createTestApp({ registry, adapter: adapterOf() });
+    await app.commands.greetCustomer({ customerId: "c-2" }, { idempotencyKey: "greet-1" });
+    await app.runUntilIdle();
+    await app.forget("c-2");
+    await expect(expectForgotten(app, "c-2")).rejects.toThrow(
+      'expectForgotten found no value of "c-2" to look for',
+    );
+    await app.stop();
+  });
+
+  it("looks for nothing of a remembered answer once its tenant is forgotten", async () => {
+    const { app } = await createTestApp({ registry, adapter: adapterOf() });
+    await app.commands.registerCustomer(ana, { idempotencyKey: "register-ana" });
+    await app.runUntilIdle();
+    await app.forgetTenant("default", { despiteLegalObligations: true });
+    await expectTenantForgotten(app);
+    await app.stop();
+  });
+
+  it("finds no redacted value in the answer remembered since", async () => {
+    const { app } = await createTestApp({ registry, adapter: adapterOf() });
+    await app.commands.registerCustomer(ana, { idempotencyKey: "register-ana" });
+    await app.runUntilIdle();
+    const [registered] = (await app.exportPersonalData("c-1")).events;
+    if (registered === undefined) throw new Error("no event exported");
+    await app.redact("c-1", {
+      events: [
+        { ...registered, aggregateType: "customer", type: "CustomerRegistered", fields: ["email"] },
+      ],
+    } as never);
+    await app.commands.greetCustomer({ customerId: "c-1" }, { idempotencyKey: "greet-1" });
+    await app.runUntilIdle();
+    await expectRedacted(app, "c-1");
+    await app.stop();
+  });
+
   it("looks for what a scheduled command held, though forgetting cancelled it", async () => {
     const { app } = await createTestApp({ registry, adapter: adapterOf() });
     await app.commands.registerCustomer(ana);
