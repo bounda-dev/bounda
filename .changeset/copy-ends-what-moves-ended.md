@@ -1,5 +1,5 @@
 ---
-"@bounda-dev/core": patch
+"@bounda-dev/core": minor
 "@bounda-dev/postgresql": patch
 "@bounda-dev/cli": patch
 ---
@@ -10,4 +10,4 @@ The worker now records on the key, in the transaction that destroys the value, w
 
 What the ledger does not hold yet a copy cannot learn: one restored between the move and that forgetting, seconds unless the ledger is down, keeps the value.
 
-The SQL databases and ledgers gain a column each as they migrate. A storage adapter of your own adds `noteEnded` to its `personalKeys`, and hands what it noted back in `endedMoves`; a ledger of your own keeps `endedMoves` as appended. `personalKeyStoreContract` and `forgetLedgerContract` test both.
+The SQL databases and ledgers gain a column each as they migrate. A storage adapter of your own stops type-checking until its `personalKeys` has `noteEnded`, a new method of `PersonalKeyStore`: add it, and hand what it noted back in `endedMoves`. A ledger of your own keeps `endedMoves` as appended. `personalKeyStoreContract` and `forgetLedgerContract` test both.
