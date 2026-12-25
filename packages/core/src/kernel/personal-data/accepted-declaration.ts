@@ -1300,6 +1300,11 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       return known === undefined || !known.categories.includes(category);
     });
 
+  const walked: DeclarationAcceptance["walked"] = async (declaration) => {
+    if (ledger === null || (await storage.fence.read()).state !== "open") return false;
+    await (await readDeclarationLedger({ ledger, formers })).walked(declaration);
+    return true;
+  };
   return {
     settle,
     current,
@@ -1313,11 +1318,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       }
     },
     changes: async () => changesIn(await storage.acceptedDeclaration.get()),
-    walked: async (declaration) => {
-      if (ledger === null || (await storage.fence.read()).state !== "open") return false;
-      await (await readDeclarationLedger({ ledger, formers })).walked(declaration);
-      return true;
-    },
+    walked,
     accept: async (changing) => {
       // Told before the ledger hears of it, which a fence may not cover.
       const fence = await storage.fence.read();
@@ -1371,7 +1372,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       const tellEnded = async (): Promise<void> => {
         try {
           const now = ledger === null ? null : await storage.acceptedDeclaration.get();
-          if (now !== null) await (await readDeclarationLedger({ ledger, formers })).walked(now);
+          if (now !== null) await walked(now);
         } catch (error) {
           logger.error("the forget ledger was not told how far the walks of personal data went", {
             error,
