@@ -77,6 +77,7 @@ import type {
   CheckPlacementArgs,
   CheckPlacementFunction,
   DataLocationOptions,
+  EndedMove,
   ForgetLedger,
   ForgetLedgerAppliedAgain,
   ForgetLedgerEntry,
@@ -727,7 +728,7 @@ describe("defineConfig", () => {
       readonly committed?: false;
       readonly reached?: LedgerReached;
       readonly appliedAgain?: ForgetLedgerAppliedAgain;
-      readonly endedMoves?: readonly string[];
+      readonly endedMoves?: readonly EndedMove[];
     }>();
     // A record of a hand application, or a copy carried, names the entry it stands for by where it
     // sits in a ledger, and whether the ledger read it committed.

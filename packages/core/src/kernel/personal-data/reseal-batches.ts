@@ -39,6 +39,7 @@ import {
 import { type KeyOfFunction, openCommandPayload, sealedKeys } from "./commands.ts";
 import { isSealed, type PersonalKey } from "./crypto.ts";
 import { isEarlierAnswer } from "./earlier-answers.ts";
+import { endedCommandId } from "./ended-moves.ts";
 import { sealUnderAll } from "./errors.ts";
 import { envelopesIn } from "./event-store.ts";
 import { commandOwner, eventOwner, STORED_AT } from "./field-categories.ts";
@@ -471,17 +472,16 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     let sealed = NOTHING_SEALED;
     for (const [person, { items, others }] of byPerson) {
       await outside.heldAllOf([person, ...others]);
-      const committed = await storage.transact((transaction) =>
-        work(
-          items,
+      const committed = await storage.transact(async (transaction) => {
+        const keys = createResealKeys({
           transaction,
-          createResealKeys({
-            transaction,
-            keys: wrapping.over(transaction.personalKeys),
-            ...(due === undefined ? {} : { due }),
-          }),
-        ),
-      );
+          keys: wrapping.over(transaction.personalKeys),
+          ...(due === undefined ? {} : { due }),
+        });
+        const sealed = await work(items, transaction, keys);
+        await keys.noteEnded();
+        return sealed;
+      });
       if (committed.discardedTypes.size > 0) sealedForGood?.();
       sealed = addSealed(sealed, committed);
     }
@@ -617,7 +617,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         }
         const chosen = await chosenFor(
           opened.sealing,
-          sealedBeforeIn(transaction, () => eventOwner({ aggregates, processes }, event)),
+          sealedBeforeIn(transaction, () => eventOwner({ aggregates, processes }, event), event.id),
           (category, before, was) => keys.event(plan.person, category, event.position, before, was),
         );
         resealed.push({
@@ -640,6 +640,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           : await transaction.eventStore.reseal(resealed.map(({ written }) => written)),
       );
       const done = resealed.filter(({ event }) => !left.has(event.position));
+      await keys.noteEnded(new Set(done.map(({ event }) => event.id)));
       const streams = new Map<string, StoredEvent>();
       for (const { event, person, discarded, moved: sealing } of done) {
         if (discarded) discardedTypes.add(qualified(event));
@@ -796,7 +797,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         if (opened === null) continue;
         const chosen = await chosenFor(
           opened.sealing,
-          sealedBeforeIn(transaction, () => commandOwnerOf(scheduledCommandOf(entry))),
+          sealedBeforeIn(
+            transaction,
+            () => commandOwnerOf(scheduledCommandOf(entry)),
+            endedCommandId(entry.dedupeKey),
+          ),
           (category, before, was) =>
             keys.payload(plan.person, category, entry.scheduledAt ?? null, before, was),
         );
@@ -830,7 +835,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           continue;
         }
         resealed += 1;
-        const before = sealedBeforeIn(transaction, () => commandOwnerOf(scheduledCommandOf(entry)));
+        const before = sealedBeforeIn(
+          transaction,
+          () => commandOwnerOf(scheduledCommandOf(entry)),
+          endedCommandId(entry.dedupeKey),
+        );
         const written = await rewriteCommand(
           plan,
           async (value) =>
@@ -1021,7 +1030,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     let held = false;
     const { place: message } = letterPlaces(now)("errorMessage");
     const { place: stack } = letterPlaces(now)("errorStack");
-    const before = sealedBeforeIn(transaction, () => commandOwnerOf(letterCommandOf(letter)));
+    const before = sealedBeforeIn(
+      transaction,
+      () => commandOwnerOf(letterCommandOf(letter)),
+      endedCommandId(letter.eventId),
+    );
     const rewriting =
       payloadAsRead &&
       rewrite !== null &&

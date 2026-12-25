@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { StorageTransaction } from "../../adapter/adapter.ts";
 import { codePointOrder } from "../../adapter/sql/order.ts";
 import type { AcceptedCategory } from "../../adapter/storage/accepted-declaration-store.ts";
+import type { EndedMove } from "../../adapter/storage/ended-moves.ts";
 import {
   DEFAULT_PERSONAL_CATEGORY,
   type HeldPersonalKey,
@@ -32,6 +33,7 @@ import {
   seal,
   unseal,
 } from "./crypto.ts";
+import { mergedEnded } from "./ended-moves.ts";
 import {
   coverOf,
   type Forgetting,
@@ -206,6 +208,10 @@ export interface ChosenKeys {
  */
 export interface SealedBefore {
   /**
+   * What holds it, as the note of what a move ended names it; nothing is noted without it.
+   */
+  readonly record?: string;
+  /**
    * The fingerprint of each key the values it is made of opened under.
    */
   readonly from: readonly string[];
@@ -291,6 +297,12 @@ export interface ResealKeys {
    * Opens a value sealed under a key the person still holds, in force or kept, to seal it anew.
    */
   open: OpenSealedFunction;
+  /**
+   * Notes on their keys, in the transaction, what moves ended among the values chosen for so far:
+   * once they are written, with the records that were, every one when left out. The entry of the
+   * forgetting that takes a key tells a restored copy.
+   */
+  noteEnded(written?: ReadonlySet<string>): Promise<void>;
 }
 
 export interface CreateResealKeysArgs {
@@ -384,6 +396,10 @@ type KeptSource = HeldPersonalKey & {
 // `retain` and `keep` record the last activity of a key with when it was kept.
 const isKeptSource = (key: HeldPersonalKey): key is KeptSource => key.retainedSince !== null;
 
+// How many records a key names at most of those moves ended under it. An entry of the forget ledger
+// holds them all, and a store caps how much a row holds: past it a restored copy keeps the rest.
+const ENDED_RECORDS_LIMIT = 10_000;
+
 // Each person's forgettings, keys and discarded key are read once per transaction, which a store
 // whose transactions run one at a time keeps from changing while it runs.
 export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, due }) => {
@@ -394,7 +410,15 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
   const discarded = cached<PersonalKey>();
   const sources = cached<HeldPersonalKey | null>();
   const following = cached<PersonalKey>();
-  const noted = cached<void>();
+  // The values chosen for since the last note: those a move ended, by their key, and those one took
+  // on. A record is named for a move only when it ended all the record held of the category.
+  const ended: {
+    readonly person: string;
+    readonly key: HeldPersonalKey;
+    readonly record: string;
+    readonly acceptedAt: string;
+  }[] = [];
+  const takenOn = new Set<string>();
 
   const forgettingsOf = (person: string): Promise<readonly Forgetting[]> =>
     forgettings(person, async () => {
@@ -541,17 +565,29 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
     );
   };
 
-  // Told on the keys in the transaction that ends the value, so the entry of the forgetting that
-  // takes them tells a copy, once for all the values a move ended under one.
-  const noteEnded = async (
-    person: string,
-    held: readonly HeldPersonalKey[],
-    acceptedAt: string,
-  ): Promise<void> => {
-    for (const { key, successor = key.fingerprint } of held) {
-      await noted(JSON.stringify([person, successor, acceptedAt]), () =>
-        keys.noteEnded(person, successor, acceptedAt),
-      );
+  const taken = (person: string, category: string, record: string, acceptedAt: string): string =>
+    JSON.stringify([person, category, record, acceptedAt]);
+
+  const noteEnded = async (written?: ReadonlySet<string>): Promise<void> => {
+    const byKey = new Map<
+      string,
+      { readonly person: string; readonly fingerprint: string; readonly moves: EndedMove[] }
+    >();
+    for (const { person, key: held, record, acceptedAt } of ended.splice(0)) {
+      const { category, key, successor = key.fingerprint, endedMoves = [] } = held;
+      if (written?.has(record) === false) continue;
+      if (takenOn.has(taken(person, category, record, acceptedAt))) continue;
+      const id = JSON.stringify([person, successor]);
+      const of = byKey.get(id) ?? { person, fingerprint: successor, moves: [...endedMoves] };
+      of.moves.push({ acceptedAt, category, records: [record] });
+      byKey.set(id, of);
+    }
+    takenOn.clear();
+    for (const { person, fingerprint, moves } of byKey.values()) {
+      const merged = mergedEnded(moves);
+      const records = merged.reduce((count, move) => count + move.records.length, 0);
+      if (records > ENDED_RECORDS_LIMIT) continue;
+      await keys.noteEnded(person, fingerprint, merged);
     }
   };
 
@@ -563,7 +599,7 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
     before: SealedBefore,
     written: (forgetting: Forgetting) => boolean,
   ): Promise<ChosenKey> => {
-    const { from, acceptedAt } = before;
+    const { from, acceptedAt, record } = before;
     const found = await Promise.all(
       from.map((fingerprint) =>
         sources(JSON.stringify([person, fingerprint]), () => keys.find(person, fingerprint)),
@@ -583,10 +619,14 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
       });
       if (forgotten) return thrownAway(person);
     }
-    if (await pastItsDays(person, category, held, before)) {
-      await noteEnded(person, held, acceptedAt as string);
-      return thrownAway(person);
+    const past = await pastItsDays(person, category, held, before);
+    if (record !== undefined && acceptedAt !== null) {
+      for (const key of held) {
+        if (past) ended.push({ person, key, record, acceptedAt });
+        else takenOn.add(taken(person, key.category, record, acceptedAt));
+      }
     }
+    if (past) return thrownAway(person);
     const reaching =
       acceptedAt === null || held.every((one) => one.category === category)
         ? []
@@ -638,6 +678,7 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
 
   return {
     open: openSealedWith(keys),
+    noteEnded,
     event: async (person, category, position, before, was) => {
       const written = (one: Forgetting): boolean => one.position > position;
       if (before !== undefined) return followed(person, category, before, written);

@@ -1744,7 +1744,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       }
     });
 
-    it("keeps the moves that ended values under a forgetting's keys from the twentieth version, none for an entry before", async () => {
+    it("keeps what moves had ended under a forgetting's keys from the twentieth version, none for an entry before", async () => {
       const target = await create();
       const table = quoteIdentifier(
         storageTableNameFor({ prefix: target.prefix, table: "forgetLedger" }),
@@ -1775,7 +1775,9 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           ...before,
           eventId: "e-2",
           forgottenAt: "2026-01-01T00:00:02.000Z",
-          endedMoves: ["2025-12-01T00:00:00.000Z"],
+          endedMoves: [
+            { acceptedAt: "2025-12-01T00:00:00.000Z", category: "contact", records: ["e-0"] },
+          ],
         };
         await ledger.append([since]);
         expect(await ledger.read({ limit: 10 })).toEqual([before, since]);
@@ -1784,7 +1786,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       }
     });
 
-    it("adds, at migration 24, the moves that ended values under each key, none for a key made before", async () => {
+    it("adds, at migration 24, what moves ended under each key, nothing for a key made before", async () => {
       const target = await create();
       const keys = quoteIdentifier(
         storageTableNameFor({ prefix: target.prefix, table: "personalKeys" }),
@@ -1805,9 +1807,16 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           lastActiveAt: null,
         };
         expect(await personalKeys.list("p-1")).toEqual([kept]);
-        await personalKeys.noteEnded("p-1", "f-1", "2025-12-01T00:00:00.000Z");
+        await personalKeys.noteEnded("p-1", "f-1", [
+          { acceptedAt: "2025-12-01T00:00:00.000Z", category: "contact", records: ["e-0"] },
+        ]);
         expect(await personalKeys.list("p-1")).toEqual([
-          { ...kept, endedMoves: ["2025-12-01T00:00:00.000Z"] },
+          {
+            ...kept,
+            endedMoves: [
+              { acceptedAt: "2025-12-01T00:00:00.000Z", category: "contact", records: ["e-0"] },
+            ],
+          },
         ]);
       } finally {
         await close?.();

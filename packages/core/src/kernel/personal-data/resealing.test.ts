@@ -2445,13 +2445,21 @@ describe("createResealKeys of a value moved past its days", () => {
       from: readonly StoredPersonalKey[],
       accepted: number,
       ruleOf: (category: string) => AcceptedCategory | undefined = (name) => rules.get(name),
+      record = "e-1",
     ) =>
       keys.event("ana", "census", 1, {
+        record,
         from: from.map(({ fingerprint }) => fingerprint),
         acceptedAt: at(accepted),
         ruleOf,
       });
-    return { offers, contact, own, asked, keys, moved };
+    const noted = async () =>
+      Object.fromEntries(
+        (await storage.personalKeys.list("ana")).flatMap(({ category, endedMoves }) =>
+          endedMoves === undefined ? [] : [[category, endedMoves]],
+        ),
+      );
+    return { offers, contact, own, asked, keys, moved, noted, storage };
   };
 
   it("discards it when the retention ends every key it opened under, as of the move", async () => {
@@ -2505,5 +2513,68 @@ describe("createResealKeys of a value moved past its days", () => {
     expect(stays.asked).toEqual([]);
     const blind = await setup({ due: false });
     expect(await blind.moved([blind.offers], 40)).toMatchObject({ discarded: false });
+  });
+
+  const ruleOf = (name: string): AcceptedCategory | undefined => rules.get(name);
+
+  it("notes on each key the records it ended, beside those noted before, once they are written", async () => {
+    const { offers, contact, keys, moved, noted } = await setup();
+    await moved([offers, contact], 40, ruleOf, "e-2");
+    await moved([offers], 40, ruleOf, "e-3");
+    expect(await noted()).toEqual({});
+    await keys.noteEnded(new Set(["e-2"]));
+    const ended = (category: string, day: number, ...records: readonly string[]) => ({
+      acceptedAt: at(day),
+      category,
+      records,
+    });
+    expect(await noted()).toEqual({
+      offers: [ended("offers", 40, "e-2")],
+      contact: [ended("contact", 40, "e-2")],
+    });
+    await keys.noteEnded();
+    expect((await noted()).offers).toEqual([ended("offers", 40, "e-2")]);
+  });
+
+  it("names no record that holds another value of the category the move took on", async () => {
+    const { offers, contact, keys, moved, noted } = await setup();
+    await moved([offers], 40);
+    await moved([offers, contact], 10);
+    await moved([offers], 40, () => undefined);
+    await keys.noteEnded();
+    expect(await noted()).toEqual({});
+    await moved([offers], 40);
+    await keys.noteEnded();
+    expect(await noted()).toEqual({
+      offers: [{ acceptedAt: at(40), category: "offers", records: ["e-1"] }],
+    });
+  });
+
+  it("names no more records than a row of any store holds, keeping those it had", async () => {
+    const { offers, keys, moved, noted, storage } = await setup();
+    const records = Array.from({ length: 9_999 }, (_, index) => `a-${index}`).sort();
+    const before = { acceptedAt: at(40), category: "offers", records };
+    await storage.personalKeys.noteEnded("ana", offers.fingerprint, [before]);
+    const again = createResealKeys({
+      transaction: storage,
+      keys: keysOver(storage.personalKeys),
+      due: async () => true,
+    });
+    const end = (record: string) =>
+      again.event("ana", "census", 1, {
+        record,
+        from: [offers.fingerprint],
+        acceptedAt: at(40),
+        ruleOf,
+      });
+    await end("b-1");
+    await end("b-2");
+    await again.noteEnded();
+    expect(await noted()).toEqual({ offers: [before] });
+    await end("b-1");
+    await again.noteEnded();
+    expect(await noted()).toEqual({ offers: [{ ...before, records: [...records, "b-1"] }] });
+    await moved([offers], 40);
+    await keys.noteEnded();
   });
 });

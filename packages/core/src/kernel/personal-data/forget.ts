@@ -1,5 +1,5 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
-import type { HeldPersonalKey, RetainKeyArgs } from "../../adapter/storage/personal-key-store.ts";
+import type { RetainKeyArgs } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
 import { CategoryAheadError, ValidationError } from "../../contracts/errors.ts";
@@ -30,6 +30,7 @@ import {
   type PersonalCategories,
   type StoredCategoryName,
 } from "./categories.ts";
+import { untoldEnded } from "./ended-moves.ts";
 import { coveredBy, type ForgetIntention, type ForgetIntentions } from "./intention.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 
@@ -106,17 +107,6 @@ export const STALE_INTENTION: "stale" = "stale";
 
 export type ForgetOutcome = Forgotten | HeldForgetting | typeof STALE_INTENTION;
 
-export interface EndedUnderFunction {
-  (keys: readonly Pick<HeldPersonalKey, "endedMoves">[]): readonly string[];
-}
-
-/**
- * The moves that ended values under the keys, as an entry of the forgetting that takes them names
- * them.
- */
-export const endedUnder: EndedUnderFunction = (keys) =>
-  [...new Set(keys.flatMap(({ endedMoves = [] }) => endedMoves))].sort();
-
 export interface ForgetWithinFunction {
   (args: ForgetWithinArgs): Promise<ForgetOutcome>;
 }
@@ -168,12 +158,12 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
       (fingerprints === undefined || fingerprints.includes(key.fingerprint)),
   );
   if (!checked && asked.length < covered.length) return STALE_INTENTION;
-  // A move ended a value under one of them after it was written: the ledger is to say so, and only an
-  // intention written now does, once the key is gone.
+  // A move ended a value under one of them after it was written: the ledger is to say so before the
+  // key, which alone does, is gone.
   if (
     !checked &&
     fingerprints !== undefined &&
-    endedUnder(asked).some((acceptedAt) => !intention.endedMoves?.includes(acceptedAt))
+    untoldEnded(asked, intention.endedMoves).length > 0
   ) {
     return STALE_INTENTION;
   }

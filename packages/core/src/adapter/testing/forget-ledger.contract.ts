@@ -710,9 +710,13 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await ledger.read({ personId: "c-1", limit: 10 })).toEqual([committed, record]);
     });
 
-    it("keeps the moves that had ended values under a forgetting's keys, as they were appended, once it is committed too", async () => {
+    it("keeps what moves had ended under a forgetting's keys, as it was appended, once it is committed too", async () => {
       const endedMoves = [entry("c-1", "m-1", 1), entry("c-1", "m-2", 2)].map(
-        ({ forgottenAt }) => forgottenAt,
+        ({ eventId, forgottenAt }) => ({
+          acceptedAt: forgottenAt,
+          category: "contact",
+          records: [eventId, `other-${eventId}`],
+        }),
       );
       const intention: ForgetLedgerEntry = {
         ...entry("c-1", "e-1", 3),

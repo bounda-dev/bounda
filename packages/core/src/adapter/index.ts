@@ -82,6 +82,8 @@ export type {
   FileKeyAccess,
   OpenEncryptedFileArgs,
 } from "./storage/encrypted-file.ts";
+export type { EndedMove, EndedMovesOfFunction } from "./storage/ended-moves.ts";
+export { endedMovesOf } from "./storage/ended-moves.ts";
 export type { EventListener, EventNotifier, Unsubscribe } from "./storage/event-notifier.ts";
 export type {
   AppendArgs,

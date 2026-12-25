@@ -2,6 +2,7 @@ import type { GdprRecipient, RecipientLaws } from "@bounda-dev/core";
 import type {
   DeclaredRecipient,
   Disclosure,
+  EndedMove,
   EventStore,
   ForgottenRecipient,
   IdempotencyStore,
@@ -123,7 +124,7 @@ describe("an adapter of your own", () => {
       [person: string, from: StoredPersonalKey, to: SupersedingKey]
     >();
     expectTypeOf<PersonalKeyStore["noteEnded"]>().parameters.toEqualTypeOf<
-      [person: string, fingerprint: string, acceptedAt: string]
+      [person: string, fingerprint: string, endedMoves: readonly EndedMove[]]
     >();
     expectTypeOf<SubscriberFailureStore["reseal"]>().parameters.toEqualTypeOf<
       [subscriber: string, failure: ResealedSubscriberFailure]

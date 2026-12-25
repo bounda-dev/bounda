@@ -1,5 +1,6 @@
 import { codePointOrder } from "../adapter/sql/order.ts";
 import type { KeyRead } from "../adapter/storage/append-checks.ts";
+import type { EndedMove } from "../adapter/storage/ended-moves.ts";
 import type { Hold } from "../adapter/storage/hold.ts";
 import { isReleasedBy } from "../adapter/storage/hold.ts";
 import { pageByKey } from "../adapter/storage/person-page.ts";
@@ -75,7 +76,7 @@ interface KeptPersonalKey extends StoredPersonalKey {
   readonly lastActiveAt: string | null;
   readonly retainedSince: string | null;
   readonly dueHold: Hold | null;
-  readonly endedMoves?: readonly string[];
+  readonly endedMoves?: readonly EndedMove[];
 }
 
 // A key a reseal superseded, `key` and `kid` `null` once destroyed.
@@ -310,11 +311,9 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
           }
         }
       },
-      noteEnded: async (person, fingerprint, acceptedAt) => {
+      noteEnded: async (person, fingerprint, endedMoves) => {
         const kept = keys.get(idOf(person, fingerprint));
-        if (kept === undefined) return;
-        const endedMoves = [...new Set([...(kept.endedMoves ?? []), acceptedAt])];
-        update(kept, { endedMoves: endedMoves.sort(codePointOrder) });
+        if (kept !== undefined) update(kept, { endedMoves });
       },
       listDue: async ({ category, activeBefore, releasedBy, limit }) => {
         const before = activeBefore?.toISOString();

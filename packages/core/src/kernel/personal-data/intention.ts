@@ -1,3 +1,4 @@
+import type { EndedMove } from "../../adapter/storage/ended-moves.ts";
 import type {
   ForgetLedger,
   ForgetLedgerEntry,
@@ -27,7 +28,8 @@ import {
 import { actedBy } from "../shared/causation.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import { appliedEntryOf, readCommitted } from "./applied-record.ts";
-import { endedUnder, type ForgetScope } from "./forget.ts";
+import { endedUnder } from "./ended-moves.ts";
+import type { ForgetScope } from "./forget.ts";
 import type { BoundedForgetLedger } from "./forget-ledger.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
 import type { ValuePlacing } from "./placing.ts";
@@ -52,9 +54,9 @@ export interface ForgetIntention {
    */
   readonly fingerprints?: readonly string[] | undefined;
   /**
-   * The moves that had ended values under those keys, as the entry names them.
+   * What moves had ended under those keys, as the entry names it.
    */
-  readonly endedMoves?: readonly string[] | undefined;
+  readonly endedMoves?: readonly EndedMove[] | undefined;
 }
 
 // A restriction as it was asked, under the id and time its event has once it commits.

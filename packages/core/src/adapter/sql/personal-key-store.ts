@@ -1,3 +1,4 @@
+import { endedMovesOf } from "../storage/ended-moves.ts";
 import type {
   DueKey,
   HeldPersonalKey,
@@ -42,15 +43,16 @@ const keyOf = (row: Record<string, unknown>): StoredPersonalKey => ({
   kid: row.kid === null ? null : String(row.kid),
 });
 
-const heldOf = (row: Record<string, unknown>): HeldPersonalKey => ({
-  category: String(row.category),
-  key: keyOf(row),
-  retainedSince: text(row.retained_since),
-  lastActiveAt: text(row.last_active_at),
-  ...(row.ended_moves === null
-    ? {}
-    : { endedMoves: String(row.ended_moves).split(" ").sort(codePointOrder) }),
-});
+const heldOf = (row: Record<string, unknown>): HeldPersonalKey => {
+  const endedMoves = endedMovesOf(JSON.parse(String(row.ended_moves)));
+  return {
+    category: String(row.category),
+    key: keyOf(row),
+    retainedSince: text(row.retained_since),
+    lastActiveAt: text(row.last_active_at),
+    ...(endedMoves === null ? {} : { endedMoves }),
+  };
+};
 
 const HELD = `"category", "key", "fingerprint", "kid", "retained_since", "last_active_at", "ended_moves"`;
 
@@ -260,11 +262,10 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
         [lastActiveAt, person, lastActiveAt],
       );
     },
-    // The times, apart by a space, which none holds.
-    noteEnded: async (person, fingerprint, acceptedAt) => {
+    noteEnded: async (person, fingerprint, endedMoves) => {
       await db.run(
-        `UPDATE ${table} SET "ended_moves" = CASE WHEN "ended_moves" IS NULL THEN ${p(1)} ELSE "ended_moves" || ' ' || ${p(2)} END WHERE "person" = ${p(3)} AND "fingerprint" = ${p(4)} AND ("ended_moves" IS NULL OR "ended_moves" NOT LIKE ${p(5)})`,
-        [acceptedAt, acceptedAt, person, fingerprint, `%${acceptedAt}%`],
+        `UPDATE ${table} SET "ended_moves" = ${p(1)} WHERE "person" = ${p(2)} AND "fingerprint" = ${p(3)}`,
+        [JSON.stringify(endedMoves), person, fingerprint],
       );
     },
     listDue: async ({ category, activeBefore, releasedBy, limit }) => {

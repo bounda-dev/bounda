@@ -58,7 +58,7 @@ describe("the SQL forget ledger", () => {
     );
   });
 
-  it("adds the column of the moves that ended values, if missing on PostgreSQL, which SQLite checks before", () => {
+  it("adds the column of what moves had ended, if missing on PostgreSQL, which SQLite checks before", () => {
     expect(forgetLedgerEndedMovesStatement(`"t"`, postgresqlDialect)).toBe(
       `ALTER TABLE "t" ADD COLUMN IF NOT EXISTS "ended_moves" TEXT`,
     );
@@ -303,7 +303,9 @@ describe("the SQL forget ledger", () => {
         committed: false,
         reached: { position: 7, generation: 1 },
         appliedAgain: { eventId: "e-2", forgottenAt: "2025-12-01T00:00:00.000Z" },
-        endedMoves: ["2025-11-01T00:00:00.000Z", "2025-11-02T00:00:00.000Z"],
+        endedMoves: [
+          { acceptedAt: "2025-11-01T00:00:00.000Z", category: "contact", records: ["e-0"] },
+        ],
       },
     ]);
     // The fence of the tenant first, in the same transaction, then the landings it reserves.
@@ -435,7 +437,7 @@ describe("the SQL forget ledger", () => {
       0,
       JSON.stringify({ position: 7, generation: 1 }),
       JSON.stringify({ eventId: "e-2", forgottenAt: "2025-12-01T00:00:00.000Z" }),
-      `["2025-11-01T00:00:00.000Z","2025-11-02T00:00:00.000Z"]`,
+      `[{"acceptedAt":"2025-11-01T00:00:00.000Z","category":"contact","records":["e-0"]}]`,
       1_000,
     ]);
   });

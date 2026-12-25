@@ -37,7 +37,7 @@ an entry holds ids, names, a time and fingerprints, and no field of theirs.
 | `committed` | `false` on an intention, until its commit is copied. Missing on an entry that committed |
 | `reached` | On an intention, where the database stood when it was written: the `position` of its newest event and its restore `generation` |
 | `appliedAgain` | On an entry that stands for another, [that one's id and time](#an-entry-that-stands-for-another) |
-| `endedMoves` | On a forgetting whose keys sealed values [a move of their field had ended](#what-a-move-had-ended), when the database accepted each of those moves |
+| `endedMoves` | On a forgetting whose keys sealed values [a move of their field had ended](#what-a-move-had-ended): each of those moves, and what held the values |
 
 ## The kinds of entry
 
@@ -81,11 +81,18 @@ It comes with `committed: true` when the ledger had read that entry committed.
 
 Mark a field in [another category](/personal-data/changing-the-declaration/) and a value already past
 its days in the old one is destroyed, not moved. That writes no entry of its own. The key the value
-leaves is past its days too, and the entry of its forgetting names the move in `endedMoves`.
+leaves is past its days too, and the entry of its forgetting names the move in `endedMoves`:
+
+| Field | What it holds |
+| --- | --- |
+| `acceptedAt` | when the database accepted the move |
+| `category` | the category it took the field from |
+| `records` | what held the values: an event's id, or an id derived from what a command was scheduled under |
 
 A database restored from before the move ends the same values when it reads that entry, whatever
-category the code marks the field in by then. An entry without `endedMoves` reaches only what its keys
-seal where each field was at `forgottenAt`.
+category the code marks the field in by then, and leaves alone any other the move took on. An entry
+without `endedMoves` reaches only what its keys seal where each field was at `forgottenAt`. An entry
+names 10,000 records at most for each key: a restored database keeps the rest longer.
 
 A restore made before that entry is in the ledger, seconds after the move unless the ledger is down,
 does not learn what the move ended.

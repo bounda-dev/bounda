@@ -190,7 +190,7 @@ describe("parseForgetList", () => {
   it("reads back what bounda forgotten prints: the reason, the keys and who asked a forgetting names", () => {
     expect(
       parseForgetList(
-        '{"personId":"c-1","eventId":"e-1","forgottenAt":"t","reason":"retention","fingerprints":["k-1"],"actor":"officer-1","endedMoves":["2026-01-02T00:00:00.000Z"]}\n{"personId":"c-2","reason":"requested","fingerprints":[]}',
+        '{"personId":"c-1","eventId":"e-1","forgottenAt":"t","reason":"retention","fingerprints":["k-1"],"actor":"officer-1","endedMoves":[{"acceptedAt":"2026-01-02T00:00:00.000Z","category":"contact","records":["e-0"]}]}\n{"personId":"c-2","reason":"requested","fingerprints":[]}',
       ),
     ).toStrictEqual([
       {
@@ -200,7 +200,9 @@ describe("parseForgetList", () => {
         reason: "retention",
         fingerprints: ["k-1"],
         actor: "officer-1",
-        endedMoves: ["2026-01-02T00:00:00.000Z"],
+        endedMoves: [
+          { acceptedAt: "2026-01-02T00:00:00.000Z", category: "contact", records: ["e-0"] },
+        ],
       },
       { personId: "c-2", reason: "requested", fingerprints: [] },
     ]);
@@ -221,7 +223,7 @@ describe("parseForgetList", () => {
       '{"personId":"c-1","actor":3}',
     ]) {
       expect(() => parseForgetList(`c-0\n${line}`)).toThrow(
-        'line 2 needs a "personId" string; "eventId" and "forgottenAt" only as strings, "reason" only as "requested", "objection" or "retention", "fingerprints" only as a list of strings, "categories" only as null or a list of names, "actor" only as a string, and "endedMoves" only as a list of times',
+        'line 2 needs a "personId" string; "eventId" and "forgottenAt" only as strings, "reason" only as "requested", "objection" or "retention", "fingerprints" only as a list of strings, "categories" only as null or a list of names, "actor" only as a string, and "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids',
       );
     }
     expect(() => parseForgetList("{not json")).toThrow("line 1 is neither a person's id nor JSON");

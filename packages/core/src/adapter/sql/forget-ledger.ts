@@ -1,5 +1,6 @@
 import { adapterStoreOf } from "../../kernel/personal-data/forget-ledger.ts";
 import { DEFAULT_TENANT } from "../../kernel/personal-data/tenant-keys.ts";
+import { endedMovesOf } from "../storage/ended-moves.ts";
 import {
   type ForgetLedger,
   type ForgetLedgerEntry,
@@ -480,8 +481,8 @@ export interface ForgetLedgerEndedMovesStatementFunction {
 }
 
 /**
- * The twentieth version: the moves that had ended values under the keys a forgetting names, as a
- * JSON array of times, `NULL` for an entry that names none, which every entry written before does.
+ * The twentieth version: what moves had ended under the keys a forgetting names, as a JSON array,
+ * `NULL` for an entry that names none, which every entry written before does.
  * SQLite has no `IF NOT EXISTS` there, so its caller runs it only on a table without the column.
  */
 export const forgetLedgerEndedMovesStatement: ForgetLedgerEndedMovesStatementFunction = (
@@ -535,7 +536,7 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
       `The forget ledger's entry ${String(row.event_id)} records an application it cannot read`,
     );
   }
-  const endedMoves: unknown = JSON.parse(String(row.ended_moves ?? null));
+  const endedMoves = endedMovesOf(JSON.parse(String(row.ended_moves ?? null)));
   return {
     ...entry,
     ...(Array.isArray(fingerprints) ? { fingerprints: fingerprints.map(String) } : {}),
@@ -546,7 +547,7 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
     ...(Number(row.committed) === 0 ? { committed: false as const } : {}),
     ...(reached === null ? {} : { reached }),
     ...(appliedAgain === null ? {} : { appliedAgain }),
-    ...(Array.isArray(endedMoves) ? { endedMoves: endedMoves.map(String) } : {}),
+    ...(endedMoves === null ? {} : { endedMoves }),
   };
 };
 

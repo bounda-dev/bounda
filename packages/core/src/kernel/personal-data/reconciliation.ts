@@ -1,4 +1,5 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
+import type { EndedMove } from "../../adapter/storage/ended-moves.ts";
 import type {
   ForgetLedger,
   ForgetLedgerEntry,
@@ -34,6 +35,7 @@ import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
 import { appliedEntryOf, entryAgain } from "./applied-record.ts";
 import { type AppliedTally, appliedTally } from "./applied-tally.ts";
 import type { PersonalCategories } from "./categories.ts";
+import { mergedEnded, untoldEnded } from "./ended-moves.ts";
 import {
   type ForgetScope,
   type Forgotten,
@@ -130,10 +132,9 @@ export interface ForgetAgainEntry {
    */
   readonly fingerprints?: readonly string[];
   /**
-   * The moves that had ended values under those keys before the forgetting, which end the same
-   * values again.
+   * What moves had ended under those keys before the forgetting, which ends again.
    */
-  readonly endedMoves?: readonly string[];
+  readonly endedMoves?: readonly EndedMove[];
   /**
    * The categories the forgetting asked for: `null`, or left out, for the person as a whole; none
    * for a forgetting of what an earlier one retained, which the retention ends again on its own.
@@ -332,7 +333,7 @@ export const dueKeysOf: DueKeysOfFunction =
       personId,
       asked,
       (key) => takes(key) && (reason !== "retention" || ended.has(pair(key))),
-      { moves: endedMoves, covers: takes },
+      endedMoves,
     );
     return reached ? covered : null;
   };
@@ -450,8 +451,45 @@ export const forgetAgain: ForgetAgainFunction = async ({
   }
   const correlationId = ids.next();
   if (complete) await placing?.unwrap(personId);
-  // A complete entry is due only while the person holds a key it names, so it is never stale; an
-  // intention of its own takes another that names a key given meanwhile, as `forget` does.
+  // What moves ended under the keys of a complete entry since it was written. It goes in an entry of
+  // its own, under the same keys, before they go: a copy applies that one after this.
+  let told = endedMoves;
+  const untoldIn = async ({
+    personalKeys,
+  }: Pick<Storage, "personalKeys">): Promise<readonly EndedMove[]> =>
+    complete && fingerprints !== undefined
+      ? untoldEnded(
+          (await personalKeys.list(personId)).filter(({ key }) =>
+            fingerprints.includes(key.fingerprint),
+          ),
+          told,
+        )
+      : [];
+  const tell = async (): Promise<void> => {
+    const untold = await untoldIn(storage);
+    if (!complete || untold.length === 0) return;
+    await intentions.record({
+      personId,
+      categories: asked,
+      eventId: ids.next(),
+      forgottenAt,
+      reason,
+      ...(fingerprints === undefined ? {} : { fingerprints }),
+      endedMoves: untold,
+      ...actedBy(by),
+    });
+    told = mergedEnded([...(told ?? []), ...untold]);
+  };
+  const dueWithoutEnded = dueKeysOf({
+    entry: { ...entry, endedMoves: [] },
+    categories,
+    retentionDue,
+    clock,
+    reaches: placing?.reaches,
+  });
+  // A complete entry is due only while the person holds a key it names, so it is stale only for what
+  // a move ended under one since; an intention of its own takes another that names a key given
+  // meanwhile, as `forget` does.
   for (;;) {
     const intention: ForgetIntention = complete
       ? { eventId, forgottenAt, reason, fingerprints, endedMoves }
@@ -471,6 +509,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
         placed = undefined;
         const covered = await dueKeys(transaction);
         if (covered === null) return null;
+        if ((await untoldIn(transaction)).length > 0) return STALE_INTENTION;
         let scope = scopeOf(covered);
         if (complete) {
           const then = await keepingOf(transaction, categories, forgottenAt);
@@ -479,6 +518,12 @@ export const forgetAgain: ForgetAgainFunction = async ({
             asked: forgottenAt,
             fingerprints,
             endedMoves,
+            // The retention would forget nothing else of theirs now.
+            endedAlone:
+              byKeys &&
+              covered.length === 0 &&
+              endedMoves !== undefined &&
+              (await dueWithoutEnded(transaction)) === null,
             covers: (key) => coveredBy(asScope, [key]).length > 0,
             reached: (key) => coveredBy(asScope, [key], then.ends(reason)).length > 0,
             kept: (category) =>
@@ -514,6 +559,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
     });
     placed?.committed();
     if (outcome !== STALE_INTENTION) return outcome === null || "held" in outcome ? null : outcome;
+    await tell();
   }
 };
 

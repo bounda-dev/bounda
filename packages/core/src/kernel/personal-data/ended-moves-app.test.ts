@@ -105,10 +105,15 @@ const notedOf = async (adapter: Adapter, person = "c-1") =>
     ({ category, endedMoves }) => (endedMoves === undefined ? [] : [{ category, endedMoves }]),
   );
 
-const acceptedAtOf = async (adapter: Adapter): Promise<string | undefined> =>
-  (await (await adapter.createStorage()).acceptedDeclaration.get())?.fields?.[
-    "event:customer.Ordered:address"
-  ]?.acceptedAt;
+// What the walk notes of the address c-1 ordered with, ended as it left the category, `contact`
+// where not said: the move by when the database accepted it, and the event.
+const endedOf = async (adapter: Adapter, category: Category = "contact") => {
+  const { acceptedDeclaration, eventStore } = await adapter.createStorage();
+  const accepted = (await acceptedDeclaration.get())?.fields?.["event:customer.Ordered:address"];
+  const events = await eventStore.readAll({ afterPosition: 0, limit: 100 });
+  const records = events.filter(({ type }) => type === "Ordered").map(({ id }) => id);
+  return [{ acceptedAt: accepted?.acceptedAt, category, records }];
+};
 
 describe("a copy from before a move that ended a value past its days, on SQLite (node:sqlite)", () => {
   // The address of c-1 through each category in turn, whose days end meanwhile, a copy taken
@@ -275,8 +280,8 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
     ledger.told.down = true;
     const refused = await deploy(adapter, address("census"));
     await refused.pass(TICK).catch(() => {});
-    const acceptedAt = await acceptedAtOf(adapter);
-    const noted = [{ category: "contact", endedMoves: [acceptedAt] }];
+    const endedMoves = await endedOf(adapter);
+    const noted = [{ category: "contact", endedMoves }];
     expect(await refused.held()).toEqual({ address: null });
     expect(await refused.exports("the address")).toBe(false);
     expect(await notedOf(adapter)).toEqual(noted);
@@ -289,7 +294,7 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
     expect(ledger.entries[0]).toMatchObject({
       reason: "retention",
       committed: false,
-      endedMoves: [acceptedAt],
+      endedMoves,
     });
     expect(new Set(ledger.entries.map(({ eventId }) => eventId)).size).toBe(1);
     await live.app.stop();
@@ -331,10 +336,10 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
     const cut = await deploy(stopping, address("census"));
     await cut.pass(TICK).catch(() => {});
     await cut.app.stop();
-    const acceptedAt = await acceptedAtOf(adapter);
-    const intention = { committed: false, endedMoves: [acceptedAt] };
+    const endedMoves = await endedOf(adapter);
+    const intention = { committed: false, endedMoves };
     expect(ledger.entries).toMatchObject([intention]);
-    expect(await notedOf(adapter)).toEqual([{ category: "contact", endedMoves: [acceptedAt] }]);
+    expect(await notedOf(adapter)).toEqual([{ category: "contact", endedMoves }]);
     expect(await restored()).toEqual({ address: null });
     // A copy taken now holds the key, and what it tells, as the database does.
     const since = copy("since");
@@ -355,7 +360,7 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
     await live.forget("c-1");
     expect(ledger.entries[0]).toMatchObject({
       reason: "requested",
-      endedMoves: [await acceptedAtOf(adapter)],
+      endedMoves: await endedOf(adapter),
     });
     await live.app.stop();
     expect(await restored()).toEqual({ address: null });
@@ -367,8 +372,8 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
     const live = await deploy(adapter, address("contact"));
     const { personalKeys, eventStore } = await adapter.createStorage();
     const [key] = await personalKeys.list("c-1");
-    const move = "2026-03-11T00:00:00.000Z";
-    ledger.told.after = () => personalKeys.noteEnded("c-1", key?.key.fingerprint ?? "", move);
+    const move = { acceptedAt: "2026-03-11T00:00:00.000Z", category: "contact", records: ["e-1"] };
+    ledger.told.after = () => personalKeys.noteEnded("c-1", key?.key.fingerprint ?? "", [move]);
     await live.forget("c-1");
     const events = await eventStore.readAll({ afterPosition: 0, limit: 100 });
     const forgettings = events.filter(({ type }) => type === PERSONAL_DATA_FORGOTTEN_EVENT);
@@ -387,13 +392,13 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
     ];
     await Promise.all(instances.map(({ pass }) => pass(TICK)));
     await Promise.all(instances.map(({ pass }) => pass(TICK)));
-    const acceptedAt = await acceptedAtOf(adapter);
+    const endedMoves = await endedOf(adapter);
     const committed = new Set(
       ledger.entries.filter(({ committed }) => committed !== false).map(({ eventId }) => eventId),
     );
     expect(committed.size).toBe(1);
     const told = ledger.entries.find(({ eventId }) => committed.has(eventId));
-    expect(told).toMatchObject({ committed: false, endedMoves: [acceptedAt] });
+    expect(told).toMatchObject({ committed: false, endedMoves });
     expect(await notedOf(adapter)).toEqual([]);
     for (const { app } of instances) await app.stop();
     expect(await restored()).toEqual({ address: null });
@@ -414,7 +419,7 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
     const { ledger, adapter, deploy, before } = await overdue();
     const live = await deploy(adapter, address("census"));
     await live.pass(TICK);
-    const acceptedAt = await acceptedAtOf(adapter);
+    const endedMoves = await endedOf(adapter);
     await live.app.stop();
     const [intention] = ledger.entries;
     // The ledger the copy runs with tells where the field went, and has lost the entry.
@@ -434,8 +439,212 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
     expect(await restored.held()).toEqual({ address: null });
     expect(ledger.entries[0]).toMatchObject({
       appliedAgain: { eventId: intention?.eventId },
-      endedMoves: [acceptedAt],
+      endedMoves,
     });
+  });
+});
+
+// The category of each field of each order of c-1, `kept` past a forgetting, `gone` with its key.
+const ordersOf = async (adapter: Adapter) => {
+  const { eventStore, personalKeys } = await adapter.createStorage();
+  const keys = new Map(
+    (await personalKeys.list("c-1")).map((held) => [held.key.fingerprint, held]),
+  );
+  const events = await eventStore.readAll({ afterPosition: 0, limit: 1000 });
+  return events
+    .filter(({ type }) => type === "Ordered")
+    .map(({ payload }) =>
+      Object.values(payload as object).map((value) => {
+        if (!isSealed(value)) return "in the clear";
+        const key = keys.get(value.$personal.key);
+        if (key === undefined) return "gone";
+        return key.retainedSince === null ? key.category : `${key.category}, kept`;
+      }),
+    );
+};
+
+// A database whose process stops for good once `stop` is called.
+const stoppable = (adapter: Adapter) => {
+  let stopped = false;
+  const stop = async () => {
+    stopped = true;
+  };
+  const stopping: Adapter = {
+    ...adapter,
+    createStorage: async (...args) => {
+      const opened = await adapter.createStorage(...args);
+      return {
+        ...opened,
+        transact: (work) =>
+          stopped ? Promise.reject(new Error("the process stopped")) : opened.transact(work),
+      };
+    },
+  };
+  return { adapter: stopping, stop };
+};
+
+describe("what a move took on beside a value it ended, on SQLite (node:sqlite)", () => {
+  const next: Shape = { fields: { email: "census", address: "census" } };
+
+  // One deploy moves both to `census`: the address, past its days in `offers`, ends, and the email,
+  // within those of `contact`, goes there, which the law keeps through a request.
+  const moved = async () => {
+    const ledger = ledgerStore();
+    const { copy, adapter, deploy, stopped } = setup(ledger.store);
+    const live = await deploy(adapter, { fields: { email: "contact", address: "offers" } });
+    await live.order();
+    await live.pass(TICK);
+    const before = copy();
+    await live.app.stop();
+    stopped(10);
+    return { ledger, adapter, before, deploy };
+  };
+  const KEPT = [["census, kept", "gone"]];
+
+  it("stays in a copy, though one forgetting of the person took both keys", async () => {
+    const { adapter, before, deploy } = await moved();
+    const live = await deploy(adapter, next);
+    await live.forget("c-1");
+    await live.pass(TICK);
+    expect(await ordersOf(adapter)).toEqual(KEPT);
+    await live.app.stop();
+    const restored = await deploy(before, next);
+    await restored.pass(TICK);
+    expect(await ordersOf(before)).toEqual(KEPT);
+  });
+
+  it("stays in the database that commits its own intention after a process stopped", async () => {
+    const { ledger, adapter, deploy } = await moved();
+    const stopping = stoppable(adapter);
+    const cut = await deploy(stopping.adapter, next);
+    ledger.told.after = stopping.stop;
+    await expect(cut.forget("c-1")).rejects.toThrow("the process stopped");
+    await cut.app.stop();
+    const live = await deploy(adapter, next);
+    await live.pass(TICK);
+    expect(await ordersOf(adapter)).toEqual(KEPT);
+  });
+
+  // The address of the first of two orders ended by a walk that stops there, and that of the second
+  // moved on alive by the next, the person active since.
+  const activeBetween = async () => {
+    const ledger = ledgerStore();
+    const { copy, adapter, deploy, stopped } = setup(ledger.store);
+    let live = await deploy(adapter, address("census"));
+    await live.order();
+    await live.order();
+    await live.pass(TICK);
+    const before = copy();
+    await live.app.stop();
+    live = await deploy(adapter, address("contact"));
+    await live.app.acceptPersonalDataChanges();
+    await live.pass(TICK);
+    await live.pass(TICK);
+    await live.app.stop();
+    stopped(400);
+    const cut = await deploy(stoppingPast(adapter, 1), address("census"));
+    await cut.pass(TICK).catch(() => {});
+    await cut.app.stop();
+    live = await deploy(adapter, address("census"));
+    await live.order();
+    await live.pass(TICK);
+    expect(await ordersOf(adapter)).toEqual([["gone"], ["census"], ["census"]]);
+    return { ledger, adapter, before, deploy, live };
+  };
+
+  it("stays in a copy when the person was active between two batches of the walk", async () => {
+    const { adapter, before, deploy, live } = await activeBetween();
+    await live.pass(31);
+    await live.pass(TICK);
+    expect(await notedOf(adapter)).toEqual([]);
+    expect(await ordersOf(adapter)).toEqual([["gone"], ["census"], ["census"]]);
+    await live.app.stop();
+    const restored = await deploy(before, address("census"));
+    await restored.pass(TICK);
+    expect(await ordersOf(before)).toEqual([["gone"], ["census"]]);
+  });
+
+  it("stays in the database that commits its own intention later", async () => {
+    const { ledger, adapter, deploy, live } = await activeBetween();
+    await live.app.stop();
+    const stopping = stoppable(adapter);
+    const cut = await deploy(stopping.adapter, address("census"));
+    ledger.told.after = stopping.stop;
+    await expect(cut.forget("c-1", "contact")).rejects.toThrow("the process stopped");
+    await cut.app.stop();
+    const again = await deploy(adapter, address("census"));
+    await again.pass(TICK);
+    expect(await notedOf(adapter)).toEqual([]);
+    expect(await ordersOf(adapter)).toEqual([["gone"], ["census"], ["census"]]);
+  });
+
+  // A retention's intention its database leaves is committed as it is by the next reconciliation.
+  it("is told apart in an entry of its own when an intention that says nothing of it is committed", async () => {
+    const ledger = ledgerStore();
+    const { adapter, deploy } = setup(ledger.store);
+    const live = await deploy(adapter, address("offers"));
+    await live.order();
+    await live.pass(TICK);
+    ledger.entries.length = 0;
+    const { personalKeys } = await adapter.createStorage();
+    const [key] = await personalKeys.list("c-1");
+    const endedMoves = [
+      { acceptedAt: "2026-03-02T00:00:00.000Z", category: "offers", records: ["e-1"] },
+    ];
+    ledger.told.after = () => personalKeys.noteEnded("c-1", key?.key.fingerprint ?? "", endedMoves);
+    await live.pass(8);
+    await live.pass(1);
+    await live.pass(TICK);
+    expect(await live.held()).toEqual({ address: null });
+    expect(await personalKeys.list("c-1")).toEqual([]);
+    const [intention, ...since] = ledger.entries;
+    expect(intention).not.toHaveProperty("endedMoves");
+    expect(since.filter((entry) => entry.endedMoves !== undefined)).toEqual([
+      expect.objectContaining({
+        personId: "c-1",
+        forgottenAt: intention?.forgottenAt,
+        fingerprints: intention?.fingerprints,
+        endedMoves,
+      }),
+    ]);
+  });
+
+  // Applied by hand to a copy the person is active in, which the retention would not forget there.
+  it("stays in a copy whose person is active, and what the move ended ends", async () => {
+    const ledger = ledgerStore();
+    const { copy, adapter, deploy, stopped } = setup(ledger.store);
+    const at = (email: Category, address: Category): Shape => ({ fields: { email, address } });
+    let live = await deploy(adapter, at("census", "census"));
+    await live.order();
+    await live.pass(TICK);
+    const before = copy();
+    await live.app.stop();
+    live = await deploy(adapter, at("contact", "contact"));
+    await live.app.acceptPersonalDataChanges();
+    await live.pass(TICK);
+    await live.app.stop();
+    stopped(400);
+    live = await deploy(adapter, at("contact", "census"));
+    await live.pass(TICK);
+    expect(await ordersOf(adapter)).toEqual([["gone", "gone"]]);
+    await live.app.stop();
+    const entry = ledger.entries.find(({ endedMoves }) => endedMoves !== undefined);
+    const unread: Adapter = {
+      ...ledger.store,
+      createForgetLedger: async (args) => ({
+        ...(await ledger.store.createForgetLedger(args)),
+        readLanded: async () => [],
+        read: async () => [],
+      }),
+    };
+    const restored = await deploy(before, at("contact", "census"), unread);
+    await restored.order();
+    await restored.pass(TICK);
+    await restored.app.applyAgain([entry as ForgetLedgerEntry]);
+    expect(await ordersOf(before)).toEqual([
+      ["contact", "gone"],
+      ["contact", "census"],
+    ]);
   });
 });
 

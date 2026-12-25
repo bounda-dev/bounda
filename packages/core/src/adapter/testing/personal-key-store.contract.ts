@@ -828,16 +828,23 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
       expect(many.get("c-1")).toHaveLength(4);
     });
 
-    it("keeps the moves that ended values under a key, each once and earliest first, for as long as it keeps the key", async () => {
-      const [first, second] = ["2026-01-02T00:00:00.000Z", "2026-01-03T00:00:00.000Z"] as const;
+    it("keeps what moves ended under a key, as last noted, for as long as it keeps the key", async () => {
+      const first = { acceptedAt: "2026-01-02T00:00:00.000Z", category: D, records: ["e-1"] };
+      const second = {
+        acceptedAt: "2026-01-03T00:00:00.000Z",
+        category: 'it\'s "quoted"',
+        records: ["e-1", "e-2"],
+      };
       const movesOf = async () =>
         (await store.list("c-1")).map(({ key, endedMoves }) => [key.fingerprint, endedMoves]);
       await store.add("c-1", D, stored("old"));
       await store.add("c-1", "invoices", stored("other"));
       await store.add("c-2", D, stored("old"));
-      for (const move of [second, first, second]) await store.noteEnded("c-1", "f-old", move);
+      for (const moves of [[second], [first, second]]) {
+        await store.noteEnded("c-1", "f-old", moves);
+      }
       // Of a key they do not hold.
-      await store.noteEnded("c-1", "f-none", first);
+      await store.noteEnded("c-1", "f-none", [first]);
       expect(await movesOf()).toEqual([
         ["f-old", [first, second]],
         ["f-other", undefined],

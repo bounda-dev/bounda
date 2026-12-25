@@ -248,9 +248,9 @@ const trackedPersonalKeys = (
         (await personalKeys.list(person)).map(({ key }) => id(person, key.fingerprint)),
         () => personalKeys.touch(person, lastActiveAt),
       ),
-    noteEnded: (person, fingerprint, acceptedAt) =>
+    noteEnded: (person, fingerprint, endedMoves) =>
       tracked(entries, id(person, fingerprint), () =>
-        personalKeys.noteEnded(person, fingerprint, acceptedAt),
+        personalKeys.noteEnded(person, fingerprint, endedMoves),
       ),
     listDue: (args) => personalKeys.listDue(args),
     holdDue: (person, fingerprint, lastActiveAt, hold) =>
